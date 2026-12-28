@@ -20,6 +20,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import at.bitfire.cert4android.CustomCertManager
 import at.bitfire.ical4android.TaskProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -45,18 +46,15 @@ import io.silentsuite.sync.syncadapter.requestSystemSync
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
 import io.silentsuite.sync.syncadapter.requestSync
-import io.silentsuite.sync.ui.AboutActivity
 import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.account.SystemAppActions
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.NativeSyncSettings
-import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.SchedulingDiagnostics
 import io.silentsuite.sync.ui.etebase.CollectionActivity
-import io.silentsuite.sync.ui.report.ReportProblemActivity
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
 import io.silentsuite.sync.ui.setup.LoginActivity
@@ -85,6 +83,7 @@ internal class WebSettingsActions(
     }
 
     val profileName get() = profile
+    private val licenses = WebLicenses(activity)
     private val reminders = ReminderBridge(activity, profile)
     fun invalidateReminders() = reminders.invalidate()
     /** The account's session for its own empty web home, or null. Shared rows only. */
@@ -141,6 +140,7 @@ internal class WebSettingsActions(
     }
 
     private val manager get() = AccountManager.get(activity)
+    private val reports = WebReports(activity)
     private var dialog: AlertDialog? = null
     private var loadingTransfers = false
     private var openingNativeScreen = false
@@ -169,7 +169,13 @@ internal class WebSettingsActions(
         storageReview = null
     }
 
+    fun leaveReport() {
+        activity.reportDraft = null
+        reports.clear()
+    }
+
     fun leaveAndroidSettings() {
+        reports.clear()
         activity.taskReminderHidden = false
     }
 
@@ -181,6 +187,7 @@ internal class WebSettingsActions(
         request: WebSettingsProtocol.Request,
         androidSettings: Boolean,
         allowed: () -> Boolean,
+        syncReport: Boolean = false,
         complete: (JSONObject?, WebSettingsProtocol.Error?) -> Unit,
     ) {
         fun done(success: Boolean = true) = complete(null, if (success) null else WebSettingsProtocol.Error.FAILED)
@@ -190,17 +197,33 @@ internal class WebSettingsActions(
                 unavailable()
                 return
             }
+            var accepted = false
+            fun cancel() {
+                if (request.operation == Operation.useReport) return // Dismiss also covers interruption by pause.
+                complete(null, WebSettingsProtocol.Error.CANCELLED)
+            }
             dialog = MaterialAlertDialogBuilder(activity)
                 .setTitle(title)
                 .apply { if (content != null) setView(content) }
                 .setMessage(message)
                 .setPositiveButton(positiveLabel) { _, _ ->
-                    if (allowed()) apply()
+                    if (allowed()) {
+                        accepted = true
+                        apply()
+                    }
                 }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> complete(null, WebSettingsProtocol.Error.CANCELLED) }
-                .setOnCancelListener { complete(null, WebSettingsProtocol.Error.CANCELLED) }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> cancel() }
+                .setOnCancelListener { cancel() }
                 .show().also { shown ->
-                    shown.setOnDismissListener { if (dialog === shown) dialog = null }
+                    shown.setOnDismissListener {
+                        if (dialog === shown) dialog = null
+                        // On pause Android dismisses the confirmation without invoking Cancel.
+                        if (request.operation == Operation.useReport && !accepted) {
+                            activity.lifecycleScope.launch {
+                                activity.lifecycle.withResumed { complete(null, WebSettingsProtocol.Error.CANCELLED) }
+                            }
+                        }
+                    }
                 }
         }
 
@@ -395,8 +418,14 @@ internal class WebSettingsActions(
                                 PendingNotesStore.forIdentity(activity, row.type, row.name, row.creationId).unsynced().anything
                             }.getOrDefault(true)
                         }
+                        val failures = if (syncReport && allowed() && repairsEnabled(row))
+                            withContext(Dispatchers.IO) { reports.failures(row) } else null
                         if (allowed()) {
                             val snapshot = runCatching { accountSnapshot(row, account, hasUnsyncedNotes, androidSettings) }.getOrNull()
+                            if (failures != null) snapshot?.optJSONObject("repairs")?.apply {
+                                put("failures", reports.offers(failures))
+                                put("failureDraft", activity.reportDraft != null)
+                            }
                             if (snapshot == null) done(false) else complete(snapshot, null)
                         }
                     }
@@ -718,9 +747,23 @@ internal class WebSettingsActions(
                 WebSettingsProtocol.Operation.recoverDeletedContacts ->
                     done(open(AppSettingsActivity.newRecoverContactsIntent(activity, account, row.creationId)))
                 WebSettingsProtocol.Operation.openUnsyncedNotes -> done(open(AppSettingsActivity.newUnsyncedNotesIntent(activity)))
-                WebSettingsProtocol.Operation.openLicenses -> done(open(Intent(activity, AboutActivity::class.java)))
-                WebSettingsProtocol.Operation.requestFeature -> done(open(ReportProblemActivity.newFeatureIntent(activity)))
-                WebSettingsProtocol.Operation.reportProblem -> done(open(ReportProblemActivity.newIntent(activity)))
+                Operation.readCredits, Operation.readLicense -> activity.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (request.operation == Operation.readCredits) licenses.credits()
+                            else licenses.page(request.integer("index").toInt(), request.integer("offset").toInt())
+                        }.getOrNull()
+                    }
+                    if (allowed()) {
+                        if (result == null) unavailable() else complete(result, null)
+                    }
+                }
+                Operation.saveReportDraft, Operation.readReportDraft,
+                Operation.readReportPreview, Operation.useReport, Operation.useDebugInfo ->
+                    reports.run(row, request, allowed, complete) { title, message, apply ->
+                        val label = if (request.args["action"] == "clear") R.string.report_sync_clear else R.string.report_problem_send
+                        confirmAction(title, message, label, apply = apply)
+                    }
                 WebSettingsProtocol.Operation.setNativeProxy -> {
                     val previous = WebSettingsProtocol.Endpoint(prefs.proxyHost, prefs.proxyPort)
                     val endpoint = request.proxyEndpoint ?: previous
@@ -767,8 +810,18 @@ internal class WebSettingsActions(
                         else R.string.web_settings_disable_verbose_logging)) {
                         storeBoolean(prefs, AppPreferences.KEY_LOG_VERBOSE, request.enabled)
                     }
-                WebSettingsProtocol.Operation.openSchedulingDiagnostics -> done(open(DebugInfoActivity.newSchedulingIntent(activity)))
-                WebSettingsProtocol.Operation.openDebugInfo -> done(open(DebugInfoActivity.newWebSettingsIntent(activity)))
+                Operation.readSignOutCount -> activity.lifecycleScope.launch {
+                    // Only the aggregate leaves Android. The native confirmation reads fresh keys and Notes.
+                    val count = withContext(Dispatchers.IO) {
+                        runCatching {
+                            if (DeviceSignOut.readMarker(activity)?.row == row) return@runCatching null
+                            val notes = PendingNotesStore.forIdentity(activity, row.type, row.name, row.creationId).unsynced()
+                            if (notes.unreadable) return@runCatching null
+                            DeviceSignOut.nativeKeys(activity, row)?.let { it.size.toLong() + notes.count }
+                        }.getOrNull()
+                    }
+                    if (allowed()) complete(JSONObject().put("count", count ?: JSONObject.NULL), null)
+                }
                 // Both open the one native sign-out question. Nothing the page sends can remove anything: only
                 // the tap on that native screen can. The old entry has no count, so its count is unknown.
                 WebSettingsProtocol.Operation.reviewRemoveAccount, WebSettingsProtocol.Operation.reviewDeviceSignOut -> {

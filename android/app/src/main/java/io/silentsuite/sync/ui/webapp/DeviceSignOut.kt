@@ -31,6 +31,9 @@ import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.setup.ExactAccountRouting
+import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
+import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -60,6 +63,8 @@ internal object DeviceSignOut {
     private val reviews = mutableMapOf<ExactAccountIdentity, Review>()
     private val syncFirst = mutableSetOf<Pair<ExactAccountIdentity, String>>()
 
+    /** The marker's profile for a row that never had one, for example on another server. No real name is empty. */
+    internal const val NO_PROFILE = ""
     private const val MARKER_FILE = "device_sign_out_v1"
     private const val WEB_LOGOUT_MS = 5_000L
     /** The hosted Billing API, whose session cookie the web home holds; only hosted rows have one. */
@@ -79,6 +84,43 @@ internal object DeviceSignOut {
             context.startActivity(DeviceSignOutActivity.newIntent(context, target))
         }.onFailure { dropReview(review.row) }.isSuccess
     }
+
+    /**
+     * Opens the same question for any set-up row without its page, main thread: from a notification, or when the
+     * page cannot run. False when this row cannot be signed out this way now; nothing was opened then.
+     */
+    fun start(context: Context, row: ExactAccountIdentity): Boolean {
+        val target = target(row) ?: return false
+        if (!ready(context, row)) return false
+        dropReview(row)
+        return runCatching {
+            context.startActivity(DeviceSignOutActivity.newIntent(context, target))
+        }.isSuccess
+    }
+
+    /**
+     * What signing out [row] would remove from the web app: its one live profile, kept data included, or
+     * [NO_PROFILE]. Null while that is unclear. An unreadable ledger can hold unsent edits and is never "none".
+     */
+    fun target(row: ExactAccountIdentity): Marker? {
+        val calendar = WebCalendar.get()
+        if (!calendar.current(row)) return null
+        val live = calendar.records()?.filter { it.owner == row && it.live } ?: return null
+        if (live.isEmpty()) return Marker(row, NO_PROFILE, 0)
+        return live.singleOrNull()?.takeIf { it.allowsCalendar || it.state == WebCalendarProfileState.KEPT }
+            ?.let { Marker(row, it.name, it.generation) }
+    }
+
+    /** The exact row still exists and finished setup, so its removal is a sign-out and not a setup cancellation. */
+    fun ready(context: Context, row: ExactAccountIdentity): Boolean {
+        val manager = AccountManager.get(context)
+        val account = Account(row.name, row.type)
+        return ExactAccountRouting.validate(account, row.creationId, App.accountType, manager) != null &&
+            App.postLoginBootstrapSucceeded &&
+            AccountSettings.setupState(manager, account, PostLoginSetupMigration.isBootstrapped(context)) ==
+                PostLoginSetupState.COMPLETE
+    }
+
     fun review(row: ExactAccountIdentity): Review? = reviews[row]
     fun dropReview(row: ExactAccountIdentity) { reviews.remove(row) }
 
@@ -240,7 +282,8 @@ internal object DeviceSignOut {
         if (present) return
         Thread {
             if (!departProfile(context, marker)) return@Thread
-            ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(marker.row, marker.profile))
+            if (marker.profile != NO_PROFILE)
+                ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(marker.row, marker.profile))
             val sameName = runCatching { manager.getAccountsByType(marker.row.type).any { it.name == marker.row.name } }
                 .getOrDefault(true)
             if (!sameName) runCatching { io.silentsuite.sync.EtebaseLocalCache.clearUserCache(context, marker.row.name) }
@@ -381,11 +424,13 @@ internal object DeviceSignOut {
             val review = DeviceSignOut.onMain { DeviceSignOut.review(main)?.takeIf { it.profile == profile } }
             // Recovery and process death can leave us unable to verify a separate web session.
             val ended = DeviceSignOut.endSessions(context, main, review, server, cookies)
-            return ended && review != null
+            return ended && (review != null || profile == NO_PROFILE)
         }
         override fun departProfile(main: ExactAccountIdentity) = DeviceSignOut.departProfile(context, marker)
-        override fun disableReminders(main: ExactAccountIdentity) =
-            ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(main, profile))
+        override fun disableReminders(main: ExactAccountIdentity) {
+            if (profile != NO_PROFILE)
+                ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(main, profile))
+        }
         override fun deleteMarker(main: ExactAccountIdentity) {
             DeviceSignOut.deleteMarker(context, main)
             DeviceSignOut.onMain { DeviceSignOut.dropReview(main) }

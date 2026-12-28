@@ -1,8 +1,37 @@
 'use client'
 
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { captureSignOutAccount, readLocalOnlyChanges } from '@/app/lib/local-only-changes'
+import { captureSignOutAccount, isSignOutAccountCurrent, readLocalOnlyChanges, type SignOutAccount } from '@/app/lib/local-only-changes'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+
+async function pageCount(account: SignOutAccount) {
+  try {
+    const changes = await readLocalOnlyChanges(account)
+    if (changes && Number.isSafeInteger(changes.count) && changes.count >= 0) return changes.count
+  } catch {
+    // An unreadable queue is never an empty queue.
+  }
+  return -1
+}
+
+/** Display only. Neither this count nor a successful sync authorizes removal. */
+export async function deviceSignOutCount(account: SignOutAccount): Promise<number | null> {
+  const client = connectAndroidSettings()
+  if (!client) return null
+  try {
+    const [web, native] = await Promise.all([
+      pageCount(account),
+      client.request({ operation: 'readSignOutCount', args: {} }),
+    ])
+    if (!isSignOutAccountCurrent(account) || web < 0 || native.count === null) return null
+    const total = web + native.count
+    return Number.isSafeInteger(total) ? total : null
+  } catch {
+    return null
+  } finally {
+    client.close()
+  }
+}
 
 /**
  * Android handles sign-out for the current account on this device. The web home opens the native
@@ -12,18 +41,13 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
  *   Android account's session sends the same token, which Android's own logout ends anyway.
  * Nothing sent here can remove anything: only the tap on the native question can.
  */
-export async function reviewDeviceSignOut(): Promise<'opened' | 'failed' | 'unavailable'> {
+export async function reviewDeviceSignOut(account = captureSignOutAccount(), active = () => true): Promise<'opened' | 'failed' | 'unavailable'> {
   const client = connectAndroidSettings()
   // Without the native bridge (not the Android home) the page keeps its own sign-out.
   if (!client) return 'unavailable'
   try {
-    let webCount = -1
-    try {
-      const changes = await readLocalOnlyChanges(captureSignOutAccount())
-      if (changes && Number.isSafeInteger(changes.count) && changes.count >= 0) webCount = changes.count
-    } catch {
-      // Uncounted stays unknown.
-    }
+    const webCount = await pageCount(account)
+    if (!active() || !isSignOutAccountCurrent(account)) return 'failed'
     const token = ownSyncToken()
     await client.request({ operation: 'reviewDeviceSignOut', args: token ? { webCount, webToken: token } : { webCount } })
     return 'opened'
@@ -44,43 +68,51 @@ function ownSyncToken(): string | undefined {
   }
 }
 
-/**
- * Sync first, chosen on the native question: Android dispatches `devicesignoutsync` when the home is back in
- * front. The page sends what it holds, waits for Android's own syncs, and opens the question again with a fresh
- * count. Returns the cleanup.
- */
-export function watchDeviceSignOutSync(): () => void {
-  if (typeof window === 'undefined') return () => {}
-  let running = false
-  const onSync = async () => {
-    if (running) return
-    running = true
-    try {
+/** A native Sync now has already requested Android syncs before resuming the page. */
+export async function syncBeforeSignOut(account: SignOutAccount, startNative: boolean) {
+  const client = connectAndroidSettings()
+  try {
+    // A provider failure must not prevent the page from settling a draft, or vice versa.
+    const phone = async () => {
+      if (!client || !isSignOutAccountCurrent(account)) throw new Error('Android sync unavailable')
+      if (startNative) await client.request({ operation: 'syncAll', args: {} })
+      if (isSignOutAccountCurrent(account)) await client.request({ operation: 'awaitDeviceSync', args: {} })
+    }
+    const page = async () => {
       const [{ settleNoteTextForCount }, { useSyncStore }] = await Promise.all([
         import('@/app/stores/use-note-store'), import('@/app/stores/use-sync-store'),
       ])
-      try {
-        await settleNoteTextForCount()
-        await useSyncStore.getState().replayOfflineQueue()
-      } catch {
-        // The fresh count says what is still only here.
-      }
-      const client = connectAndroidSettings()
-      if (client) {
-        try {
-          await client.request({ operation: 'awaitDeviceSync', args: {} })
-        } catch {
-          // Android's count says what is still unsent.
-        } finally {
-          client.close()
-        }
-      }
-      await reviewDeviceSignOut()
+      if (!isSignOutAccountCurrent(account)) return
+      await settleNoteTextForCount()
+      if (isSignOutAccountCurrent(account)) await useSyncStore.getState().replayOfflineQueue()
+    }
+    const results = await Promise.allSettled([phone(), page()])
+    if (results.some(result => result.status === 'rejected')) throw new Error('Sync incomplete')
+  } finally {
+    client?.close()
+  }
+}
+
+export function watchDeviceSignOutSync(reopen: (account: SignOutAccount) => void): () => void {
+  let running = false
+  let active = true
+  const onSync = async () => {
+    if (running) return
+    running = true
+    const account = captureSignOutAccount()
+    try {
+      await syncBeforeSignOut(account, false)
+    } catch {
+      // Recount even after an unsuccessful attempt.
     } finally {
       running = false
     }
+    if (active && isSignOutAccountCurrent(account)) reopen(account)
   }
   const listener = () => { void onSync() }
   window.addEventListener('devicesignoutsync', listener)
-  return () => window.removeEventListener('devicesignoutsync', listener)
+  return () => {
+    active = false
+    window.removeEventListener('devicesignoutsync', listener)
+  }
 }

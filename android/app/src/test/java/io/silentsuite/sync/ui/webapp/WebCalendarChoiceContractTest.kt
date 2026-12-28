@@ -12,10 +12,11 @@ class WebCalendarChoiceContractTest {
     @Test
     fun systemCommandsRequireTheMatchingTypeRoute() {
         val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp", "createCollection")
-        val androidOnly = setOf("reviewWebAppData", "confirmWebDataDeletion",
-            "readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide")
+        val androidOnly = setOf("readCredits", "readLicense", "reviewWebAppData", "confirmWebDataDeletion",
+            "readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide",
+            "readReportPreview", "useReport", "useDebugInfo", "saveReportDraft", "readReportDraft")
         val shared = setOf("readPresentation", "readNavigation", "syncAll", "readReminders", "beginReminders",
-            "stageReminder", "commitReminders", "revokeReminders", "reviewDeviceSignOut", "awaitDeviceSync")
+            "stageReminder", "commitReminders", "revokeReminders", "readSignOutCount", "reviewDeviceSignOut", "awaitDeviceSync")
         for (op in WebSettingsProtocol.Operation.entries) {
             val request = WebSettingsProtocol.Request("id", op, mapOf("type" to "calendar"))
             val global = op.name in shared
@@ -43,6 +44,19 @@ class WebCalendarChoiceContractTest {
             }
             if (setup) assertFalse(request.allowedOn("/setup/", settings = false))
         }
+    }
+
+    @Test
+    fun licenseReadsAcceptOnlyAnIndexAndOffset() {
+        val page = WebSettingsProtocol.Operation.readLicense
+        val args = mapOf("index" to 0L, "offset" to 0L)
+        assertTrue(WebSettingsProtocol.Operation.readCredits.accepts(emptyMap()))
+        assertFalse(WebSettingsProtocol.Operation.readCredits.accepts(args))
+        assertTrue(page.accepts(args))
+        assertFalse(page.accepts(args + ("file" to "other.txt")))
+        assertFalse(page.accepts(args + ("index" to -1L)))
+        assertFalse(page.accepts(args + ("offset" to Long.MAX_VALUE)))
+        assertFalse(page.accepts(args - "index"))
     }
 
     @Test

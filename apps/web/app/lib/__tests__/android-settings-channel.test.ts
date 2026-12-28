@@ -38,3 +38,18 @@ it('bounds phone reviews and rejects raw provider details and incomplete progres
   expect(status.safeParse({ state: 'choice', id, done: 0, total: 3 }).success).toBe(true)
   expect(status.safeParse({ state: 'running', done: -1 }).success).toBe(false)
 })
+
+it('accepts HTTPS credits and requires each notice page to make bounded progress', () => {
+  const { readCredits, readLicense } = androidSettingsReadResults
+  const catalog = (website: string) => ({
+    warranty: 'No warranty', components: [{ title: 'Project', website, copyright: 'Authors' }],
+  })
+  expect(readCredits.safeParse(catalog('https://example.org/')).success).toBe(true)
+  for (const url of ['javascript:void(0)', 'file:///notice', 'http://example.org/']) {
+    expect(readCredits.safeParse(catalog(url)).success).toBe(false)
+  }
+  expect(readLicense.safeParse({ text: 'a'.repeat(6000), more: true }).success).toBe(true)
+  for (const text of ['', 'a'.repeat(6001)]) {
+    expect(readLicense.safeParse({ text, more: true }).success).toBe(false)
+  }
+})

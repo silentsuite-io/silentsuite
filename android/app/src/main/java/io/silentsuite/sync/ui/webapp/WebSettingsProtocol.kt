@@ -13,6 +13,7 @@ internal object WebSettingsProtocol {
     const val BRIDGE = "silentSuiteAndroidSettings"
     private const val VERSION = 1
     private const val REQUEST_BYTES = 4096
+    private const val REPORT_BYTES = 32 * 1024
     private const val REPLY_BYTES = 8192
     private val idPattern = Regex(
         "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}" +
@@ -29,7 +30,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { PROFILE, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP }
+    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -50,13 +51,17 @@ internal object WebSettingsProtocol {
         setBackgroundRefresh(Shape.ENABLED), setNewSync(Shape.ENABLED),
         clearLegacyWifiNetwork, setPreferTasksOrg(Shape.ENABLED), openNotificationSettings,
         setChangeNotifications(Shape.ENABLED), setTheme(Shape.THEME), resetHints, recoverDeletedContacts,
-        openUnsyncedNotes, reportProblem, requestFeature, openLicenses,
+        saveReportDraft(Shape.SAVE_DRAFT), readReportDraft(Shape.READ_DRAFT),
+        openUnsyncedNotes, readReportPreview(Shape.PREVIEW), useReport(Shape.REPORT), useDebugInfo(Shape.DEBUG), readCredits, readLicense(Shape.LICENSE),
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
-        openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount, adoptSession,
-        reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
+        reviewRemoveAccount, adoptSession,
+        readSignOutCount, reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
         // Only the setup channel admits it; see WebSettingsChannel.
         saveSetupModes(Shape.SETUP);
+
+        val reporting: Boolean get() = this == saveReportDraft || this == readReportDraft ||
+            this == readReportPreview || this == useReport || this == useDebugInfo
 
         val syncRepair: Boolean get() = when (this) {
             resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings -> true
@@ -87,6 +92,25 @@ internal object WebSettingsProtocol {
                         (if (offset == 0L) args["id"] == "" else id(args["id"]) != null) &&
                         (if (args["file"] == true) offset == 0L else args["type"] != "tasks")
                 }
+                Shape.SAVE_DRAFT -> args.keys == setOf("owner", "text") &&
+                    ((args["owner"] as? String)?.length ?: 0) in 1..1024 && args["text"] is String
+                Shape.READ_DRAFT -> args.keys == setOf("owner", "offset") &&
+                    ((args["owner"] as? String)?.length ?: 0) in 1..1024 && (args["offset"] as? Long ?: -1L) in 0L..32768L
+                Shape.PREVIEW -> args.keys - "failure" == setOf("scope", "preview", "offset") &&
+                    ("failure" !in args || (args["scope"] == "report" && id(args["failure"]) != null)) &&
+                    args["scope"] in setOf("report", "debug", "scheduling") &&
+                    (if (args["offset"] == 0L) args["preview"] == ""
+                    else id(args["preview"]) != null && (args["offset"] as? Long ?: -1L) in 1L..Int.MAX_VALUE.toLong())
+                Shape.DEBUG -> args.keys == setOf("preview", "action") && id(args["preview"]) != null &&
+                    args["action"] in setOf("copy", "share")
+                Shape.REPORT -> if (args["action"] == "clear") {
+                    args.keys == setOf("preview", "action") && id(args["preview"]) != null
+                } else args.keys - "includeSync" == setOf("preview", "action", "kind", "summary", "description", "email", "include") &&
+                    ("includeSync" !in args || args["includeSync"] is Boolean &&
+                        (args["includeSync"] == false || args["kind"] == "problem")) &&
+                    id(args["preview"]) != null && args["action"] in setOf("copy", "email", "send") &&
+                    args["kind"] in setOf("problem", "feature") && args["include"] is Boolean &&
+                    args["summary"] is String && args["description"] is String && args["email"] is String
                 Shape.GUIDE_PAGE -> {
                     val offset = args["offset"] as? Long ?: return false
                     !collection && guideKeys == setOf("type", "offset", "id") && offset in 0L..510L && offset % 6 == 0L &&
@@ -125,6 +149,9 @@ internal object WebSettingsProtocol {
                     ((args["title"] as? String)?.toByteArray()?.size ?: -1) in 0..512
                 Shape.COMMIT -> args.keys == setOf("lease") && id(args["lease"]) != null
                 Shape.PROFILE -> args.keys == setOf("offer") && id(args["offer"]) != null
+                Shape.LICENSE -> args.keys == setOf("index", "offset") &&
+                    (args["index"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
+                    (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true
                 Shape.PAGE -> args.keys == setOf("offset") && (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true
                 Shape.EXPORT -> {
                     val uid = args["uid"] as? String
@@ -180,11 +207,14 @@ internal object WebSettingsProtocol {
         fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
             Operation.readPresentation, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
-            Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
+            Operation.readSignOutCount, Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
             Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp, Operation.createCollection -> path == "/${args["type"]}/"
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
             Operation.reviewWebAppData, Operation.confirmWebDataDeletion,
             Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
+            Operation.readCredits, Operation.readLicense,
+            Operation.saveReportDraft, Operation.readReportDraft,
+            Operation.readReportPreview, Operation.useReport, Operation.useDebugInfo,
             Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
             Operation.openSignInAgain -> settings && path == "/settings/account/"
             Operation.refreshAfterInvitation -> settings && path == "/settings/sharing/"
@@ -200,7 +230,10 @@ internal object WebSettingsProtocol {
 
     /** If the request has no unambiguous bounded ID, callers cannot reply. */
     fun decode(raw: String): Pair<String, Request?>? {
-        if (raw.length > REQUEST_BYTES || raw.toByteArray(Charsets.UTF_8).size > REQUEST_BYTES) return null
+        // Only a report draft can contain a 4,000-code-point description.
+        if (raw.length > REPORT_BYTES) return null
+        val size = raw.toByteArray(Charsets.UTF_8).size
+        if (size > REPORT_BYTES) return null
         var offset = 0
         for (token in wireToken.findAll(raw)) {
             if (token.range.first != offset) return null
@@ -218,6 +251,7 @@ internal object WebSettingsProtocol {
         }
         val id = id(fields["id"]) ?: return null
         val operation = Operation.entries.firstOrNull { it.name == fields["operation"] }
+        if (size > REQUEST_BYTES && operation != Operation.useReport && operation != Operation.saveReportDraft) return null
         @Suppress("UNCHECKED_CAST") // readObject constructs all nested maps.
         val args = fields["args"] as? Map<String, Any>
         val request = if (fields.keys == setOf("version", "id", "operation", "args") &&

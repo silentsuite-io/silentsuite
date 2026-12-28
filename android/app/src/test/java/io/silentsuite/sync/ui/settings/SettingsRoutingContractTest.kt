@@ -59,8 +59,33 @@ class SettingsRoutingContractTest {
         assertTrue(sync.contains("extras.getParcelable<Account>(Constants.KEY_ACCOUNT)"))
         assertTrue(sync.contains("fun setAccount(account: Account, capturedCreationId: String?)"))
         assertTrue(sync.contains("AppSettingsActivity.EXTRA_CREATION_ID"))
-        assertTrue(logger.contains("SettingsCategory.ADVANCED"))
+        assertFalse(logger.contains("AppSettingsActivity"))
+        assertTrue(logger.contains("LoggingControlsActivity.newIntent(context, ActiveAccountManager.getActiveIdentity(context))"))
+        assertTrue(logger.contains("PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE"))
+        val logging = File(sourceRoot, "ui/LoggingControlsActivity.kt").readText()
+        assertTrue(logging.contains("ExactAccountRouting.validate("))
+        assertFalse(logging.contains("ActiveAccountManager"))
+        assertFalse(logging.contains("DebugInfoActivity"))
+        assertTrue(logging.contains("DiagnosticsPreview(this, ::current)"))
+        assertTrue(logging.contains("diagnostics.showScheduling(it)"))
+        assertTrue(logging.contains("diagnostics.show(it)"))
         assertTrue(drawer.contains("AppSettingsActivity.newIntent(this, account, accountCreationId)"))
+    }
+
+    @Test
+    fun recoveryAndLoggingPreviewTheSameTextTheyCopyAndShare() {
+        val recovery = File(sourceRoot, "ui/webapp/WebRecoveryActivity.kt").readText()
+        assertTrue(recovery.contains("DiagnosticsPreview(this, ::canRetry)"))
+        assertTrue(recovery.contains("putString(DebugInfoActivity.KEY_WEB_RECOVERY, reason.name)"))
+        val preview = File(sourceRoot, "ui/DiagnosticsPreview.kt").readText()
+        assertTrue(preview.contains("DebugInfoActivity.ReportBuilder("))
+        assertTrue(preview.contains("host.lifecycle.withResumed"))
+        assertTrue(preview.contains("ready() && SensitiveClip.copy(host, host.getString(R.string.debug_info_title), text)"))
+        val share = preview.substringAfter("BUTTON_POSITIVE")
+        assertTrue(share.contains("if (!ready()) return@setOnClickListener"))
+        assertTrue(share.contains("Intent.createChooser("))
+        assertTrue(share.contains("putExtra(Intent.EXTRA_TEXT, text)"))
+        assertFalse(share.contains("EXTRA_STREAM"))
     }
 
     @Test

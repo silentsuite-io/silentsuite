@@ -1,13 +1,11 @@
 package io.silentsuite.sync.ui.report
 
-import android.accounts.AccountManager
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -25,16 +23,12 @@ import androidx.lifecycle.viewModelScope
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
-import io.silentsuite.sync.AccountSettings
-import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
-import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SyncFailureHistory
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.report.ProblemReportFlow.State
-import io.silentsuite.sync.ui.setup.PostLoginStartupChecks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -67,7 +61,7 @@ class ReportProblemActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_report_problem)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        model.prepare(savedInstanceState, { collectDiagnostics(applicationContext) }) {
+        model.prepare(savedInstanceState, { ReportDiagnostics.collect(applicationContext) }) {
             reportRef()?.let(syncStore::reportSnapshot)
         }
 
@@ -131,8 +125,6 @@ class ReportProblemActivity : BaseActivity() {
                 showMessage(R.string.report_sync_clear_failed)
             }
         }
-        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_FEATURE, false))
-            kindGroup.check(R.id.report_kind_feature)
         refreshContext()
         listOf(summary, description, email).forEach { input ->
             input.doAfterTextChanged { updateSendAvailability() }
@@ -323,9 +315,6 @@ class ReportProblemActivity : BaseActivity() {
     }
 
     companion object {
-        private const val EXTRA_FEATURE = "report_feature"
-        internal fun newFeatureIntent(context: Context) = newIntent(context).putExtra(EXTRA_FEATURE, true)
-
         private const val EXTRA_OWNER = "report_sync_owner"
         private const val EXTRA_SERVICE = "report_sync_service"
         private const val EXTRA_EVENT = "report_sync_event"
@@ -336,39 +325,6 @@ class ReportProblemActivity : BaseActivity() {
             .putExtra(EXTRA_OWNER, ref.owner.storageKey)
             .putExtra(EXTRA_SERVICE, ref.service.name)
             .putExtra(EXTRA_EVENT, ref.event.toString())
-
-        /** Local reads only (accounts, sync evidence, in-memory startup snapshot); no network. */
-        internal fun collectDiagnostics(context: Context): String {
-            val manager = AccountManager.get(context)
-            val store = SyncStatusStore(context)
-            val hosted = Constants.serviceUrl.toString()
-            val accounts = manager.getAccountsByType(App.accountType).map { account ->
-                val statuses = SyncStatusStore.Service.values().mapNotNull { service ->
-                    try {
-                        store.status(account, service)
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-                ProblemReport.AccountState(
-                    customServer = ProblemReport.isCustomServer(manager.getUserData(account, AccountSettings.KEY_URI), hosted),
-                    statuses = statuses,
-                )
-            }
-            val outcome = PostLoginStartupChecks.snapshot().outcome
-            return ProblemReport.diagnosticsJson(ProblemReport.DiagnosticsInput(
-                versionName = BuildConfig.VERSION_NAME,
-                versionCode = BuildConfig.VERSION_CODE,
-                androidSdk = Build.VERSION.SDK_INT,
-                accounts = accounts,
-                startupOutcome = when {
-                    outcome == null -> ProblemReport.StartupOutcome.NOT_RECORDED
-                    outcome.succeeded -> ProblemReport.StartupOutcome.SUCCEEDED
-                    else -> ProblemReport.StartupOutcome.FAILED
-                },
-                nowMillis = System.currentTimeMillis(),
-            ))
-        }
     }
 }
 

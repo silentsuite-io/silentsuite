@@ -1206,7 +1206,7 @@ class AppSettingsActivity : BaseActivity() {
                 true
             }
             requirePreference<Preference>("show_debug_info").setOnPreferenceClickListener {
-                startActivity(DebugInfoActivity.newIntent(requireContext()))
+                startActivity(DebugInfoActivity.newSettingsIntent(requireContext()))
                 true
             }
         }

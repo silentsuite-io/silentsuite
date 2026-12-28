@@ -103,6 +103,7 @@ import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.account.SystemAppActions
 import io.silentsuite.sync.ui.notes.SensitiveClip
+import io.silentsuite.sync.ui.report.ProblemReportTransport
 import io.silentsuite.sync.ui.AccountInfo
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.CollectionListItemInfo
@@ -112,6 +113,8 @@ import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.NativeSyncSettings
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
+import io.silentsuite.sync.ui.CurrentAccountSignOutState
+import io.silentsuite.sync.ui.finishSignOut
 import io.silentsuite.sync.ui.CurrentAccountSignOutViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
@@ -1616,6 +1619,188 @@ class WebAppActivityRuntimeTest {
 
         fun answer(result: Int, uri: Uri) {
             assertTrue(dispatchResult(checkNotNull(code), result, Intent().setData(uri)))
+        }
+    }
+
+    @Test
+    fun syncReportOffersStayBoundToTheDisplayedFailureAndClearingRevokesThePreview() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        withHomeFixture {
+            val account = addHostedAccount("channel-sync-report")
+            val row = identity(account)
+            assertTrue(onMain { WebHome.setChoice(context, row, true) })
+            val store = SyncStatusStore(context)
+            val owner = store.identity(account, row.creationId)
+            val service = SyncStatusStore.Service.CALENDAR
+            try {
+                val now = System.currentTimeMillis()
+                assertTrue(store.beginAttempt(account, service, "private-attempt", now, null))
+                assertTrue(store.recordFailure(account, service, "private-attempt", SyncStatusStore.FailureCategory.NETWORK, now))
+                launchWebHome(account).use { scenario ->
+                    awaitPage(scenario, START_TITLE)
+                    loadSettings(scenario)
+                    evaluate(scenario, "location.hash = 'system-sync'; true")
+                    fun offer(recent: Boolean): String {
+                        val item = settingsCommand(scenario, "readAccountSettings").getJSONObject("result")
+                            .getJSONObject("repairs").getJSONArray("failures").getJSONObject(0)
+                        assertEquals(setOf("service", "recent", "ticket"), item.keys().asSequence().toSet())
+                        assertEquals("calendar", item.getString("service"))
+                        assertEquals(recent, item.getBoolean("recent"))
+                        val ref = checkNotNull(store.reportFailure(owner, service, store.status(owner, service)))
+                        return item.getString("ticket").also { assertNotEquals(ref.event.toString(), it) }
+                    }
+                    fun read(ticket: String, preview: String = "", offset: Int = 0) =
+                        settingsCommand(scenario, "readReportPreview",
+                            """{"scope":"report","failure":"$ticket","preview":"$preview","offset":$offset}""")
+                    val current = offer(false)
+                    val recovered = System.currentTimeMillis()
+                    assertTrue(store.beginAttempt(account, service, "recovery-attempt", recovered, null))
+                    assertTrue(store.recordSuccess(account, service, "recovery-attempt", recovered))
+                    assertEquals("stale", read(current).getString("error"))
+                    val recent = offer(true)
+                    assertNotEquals(current, recent)
+                    evaluate(scenario, "location.hash = 'help'; true")
+                    assertEquals("unavailable", read(recent).getString("error"))
+                    evaluate(scenario, "location.hash = 'system-sync'; true")
+                    val selected = offer(true)
+                    val first = read(selected).getJSONObject("result")
+                    val preview = first.getString("preview")
+                    val history = StringBuilder()
+                    var part = first
+                    var offset = 0
+                    while (true) {
+                        val text = part.getString("text")
+                        if (part.optBoolean("history")) history.append(text)
+                        if (!part.getBoolean("more")) break
+                        offset += text.length
+                        part = read(selected, preview, offset).getJSONObject("result")
+                    }
+                    val json = JSONObject(history.toString())
+                    assertEquals("network", json.getJSONObject("failure").getString("reason"))
+                    assertEquals("recovered", json.getJSONArray("history").getJSONObject(1).getString("kind"))
+                    for (privateValue in listOf(account.name, row.creationId, owner.storageKey, "private-attempt", "recovery-attempt"))
+                        assertFalse(history.contains(privateValue))
+                    val args = JSONObject().put("action", "send").put("preview", preview).put("includeSync", true)
+                        .put("kind", "problem").put("summary", "Example").put("description", "").put("email", "").put("include", false)
+                    val review = postSettings(scenario, "useReport", args.toString())
+                    onView(withId(android.R.id.message)).inRoot(isDialog()).check { view, missing ->
+                        if (missing != null) throw missing
+                        assertTrue((view as android.widget.TextView).text.contains(history.toString()))
+                    }
+                    onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click())
+                    assertEquals("cancelled", awaitSettingsReply(scenario, review).getString("error"))
+                    val clear = postSettings(scenario, "useReport", """{"action":"clear","preview":"$preview"}""")
+                    onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                    assertEquals("cleared", awaitSettingsReply(scenario, clear).getJSONObject("result").getString("status"))
+                    args.put("action", "copy")
+                    assertEquals("expired", settingsCommand(scenario, "useReport", args.toString())
+                        .getJSONObject("result").getString("status"))
+                    assertNull(store.reportFailure(owner, service, store.status(owner, service)))
+                }
+            } finally {
+                store.clear(account)
+            }
+        }
+    }
+
+    @Test
+    fun reportConfirmationCancelsOnPauseAndOnlyTheSameOwnerCanRestoreADraft() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        withHomeFixture {
+            val account = addHostedAccount("channel-draft")
+            assertTrue(onMain { WebHome.setChoice(context, identity(account), true) })
+            launchWebHome(account).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                evaluate(scenario, "location.hash = 'help'; true")
+                val draft = JSONObject().put("owner", "first").put("text", "local draft")
+                assertTrue(settingsCommand(scenario, "saveReportDraft", draft.toString()).getBoolean("ok"))
+                val preview = settingsCommand(scenario, "readReportPreview",
+                    """{"scope":"report","preview":"","offset":0}""").getJSONObject("result")
+                val args = JSONObject().put("preview", preview.getString("preview")).put("action", "send")
+                    .put("kind", "problem").put("summary", "Example").put("description", "😀".repeat(4000))
+                    .put("email", "").put("include", false)
+                val raw = settingsMessage(UUID.randomUUID().toString(), "useReport", args.toString())
+                assertTrue(raw.toByteArray().size > 4096)
+                assertNotNull(WebSettingsProtocol.decode(raw)?.second)
+                args.put("summary", "x".repeat(121))
+                val invalid = settingsCommand(scenario, "useReport", args.toString()).getJSONObject("result")
+                assertEquals("SUMMARY", invalid.getString("field"))
+                assertEquals("tooLong", invalid.getString("status"))
+                args.put("summary", "Example").put("description", "Review before sending")
+                fun confirm(): String {
+                    val id = postSettings(scenario, "useReport", args.toString())
+                    onView(withText(R.string.report_problem_send)).inRoot(isDialog()).check(matches(isDisplayed()))
+                    return id
+                }
+                val cancelled = confirm()
+                onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click())
+                assertEquals("cancelled", awaitSettingsReply(scenario, cancelled).getString("error"))
+                val paused = confirm()
+                scenario.moveToState(Lifecycle.State.STARTED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                assertEquals("cancelled", awaitSettingsReply(scenario, paused).getString("error"))
+                scenario.recreate()
+                awaitPage(scenario, SETTINGS_TITLE)
+                awaitSettings(scenario)
+                fun restore(owner: String) = settingsCommand(scenario, "readReportDraft",
+                    """{"owner":"$owner","offset":0}""")
+                val restored = restore("first").getJSONObject("result")
+                assertEquals("local draft", restored.getString("text"))
+                assertFalse(restored.getBoolean("locked"))
+                assertTrue(restore("second").isNull("result"))
+                assertTrue(restore("first").isNull("result"))
+
+                // Only the confirmed tap posts, once. An answer that never came is not sent again.
+                val sent = CopyOnWriteArrayList<String>()
+                WebReports.transportForTesting = {
+                    sent += it.toString(Charsets.UTF_8)
+                    ProblemReportTransport.Result.UNCONFIRMED
+                }
+                try {
+                    assertTrue(settingsCommand(scenario, "saveReportDraft", draft.toString()).getBoolean("ok"))
+                    args.put("preview", settingsCommand(scenario, "readReportPreview",
+                        """{"scope":"report","preview":"","offset":0}""").getJSONObject("result").getString("preview"))
+                    val confirmed = confirm()
+                    assertTrue(sent.isEmpty())
+                    onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                    assertEquals("unconfirmed", awaitSettingsReply(scenario, confirmed)
+                        .getJSONObject("result").getString("status"))
+                    assertEquals("unconfirmed", settingsCommand(scenario, "useReport", args.toString())
+                        .getJSONObject("result").getString("status"))
+                    assertTrue(restore("first").getJSONObject("result").getBoolean("locked"))
+                    assertEquals("Review before sending", JSONObject(sent.single()).getString("description"))
+                } finally {
+                    WebReports.transportForTesting = null
+                }
+            }
+        }
+    }
+
+    @Test
+    fun settingsReportsSeparateHelpFromSchedulingAndRejectStaleSnapshots() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        withHomeFixture {
+            val account = addHostedAccount("channel-report")
+            assertTrue(onMain { WebHome.setChoice(context, identity(account), true) })
+            launchWebHome(account).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                fun read(scope: String) = settingsCommand(scenario, "readReportPreview",
+                    """{"scope":"$scope","preview":"","offset":0}""")
+                assertEquals("unavailable", read("report").getString("error"))
+                evaluate(scenario, "location.hash = 'help'; true")
+                assertEquals("unavailable", read("debug").getString("error"))
+                val report = read("report").getJSONObject("result")
+                assertTrue(JSONObject(report.getString("text")).has("app_version"))
+                assertFalse(report.getString("text").contains(account.name))
+                evaluate(scenario, "location.hash = 'diagnostics'; true")
+                val scheduling = read("scheduling").getJSONObject("result")
+                assertTrue(scheduling.getString("text").startsWith("--- BEGIN SCHEDULING DIAGNOSTICS"))
+                fun copy(id: String) = settingsCommand(scenario, "useDebugInfo", """{"preview":"$id","action":"copy"}""")
+                assertEquals("stale", copy(report.getString("preview")).getString("error"))
+                assertEquals("failed", copy(scheduling.getString("preview")).getString("error"))
+            }
         }
     }
 
@@ -3720,6 +3905,12 @@ class WebAppActivityRuntimeTest {
                     true.takeIf { scenario.state == Lifecycle.State.RESUMED }
                 }
                 awaitSettings(scenario)
+                val preview = settingsCommand(scenario, "readSignOutCount").getJSONObject("result")
+                assertEquals(1, preview.length())
+                assertTrue(preview.has("count") && (preview.isNull("count") || preview.getLong("count") >= 0))
+                assertNull(onMain { DeviceSignOut.review(identity(account)) })
+                assertNull(DeviceSignOut.readMarker(context))
+                assertTrue(account in manager.getAccountsByType(App.accountType))
                 // Fail after writing the marker but before clearing Notes or removing the account.
                 val previous = CurrentAccountSignOutViewModel.seamsFactory
                 CurrentAccountSignOutViewModel.seamsFactory = { app, exact, id ->
@@ -3769,6 +3960,64 @@ class WebAppActivityRuntimeTest {
         } finally {
             AppSettingsActivity.recoveryAddressBooksOverride = null
             if (activeBefore != null) onMain { ActiveAccountManager.setActiveAccount(context, activeBefore) }
+        }
+
+        // A web sign-out can also start over a native overview. Exercise the successful
+        // routing step with a real local removal and a sibling that chose web home.
+        withHomeFixture {
+            val row = identity(account)
+            val next = identity(sibling)
+            assertTrue(onMain { WebHome.setChoice(context, next, enabled = true) })
+            context.startActivity(AccountActivity.newIntent(context, account, row.creationId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val overview = awaitNativeDashboard(account)
+            assertTrue(onMain { WebCalendar.get().open(overview, row) })
+            val page = await("the page above the overview") {
+                onMain {
+                    ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<WebAppActivity>().singleOrNull { it.matchesBoundRow(row) }
+                }
+            }
+            // A removal refused in Android's own account settings leads to the same question.
+            onMain {
+                val offer = checkNotNull(WebCalendar.get().enabledProfile(row)).offer()
+                page.startActivity(Intent(context, WebCalendarChoiceActivity::class.java)
+                    .setData(Uri.parse("silentsuite-internal://web-calendar-choice/${offer.profileName}/" +
+                        "${offer.generation}/${offer.keptCount}/2"))
+                    .putExtra("accountType", row.type).putExtra("account", row.name)
+                    .putExtra("creationId", row.creationId))
+            }
+            awaitSignOutReview(account)
+            onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+            await("the page after the cancelled sign-out") {
+                onMain {
+                    true.takeIf { page in ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED) }
+                }
+            }
+            assertTrue(account in manager.getAccountsByType(App.accountType))
+            onMain {
+                val profile = checkNotNull(WebCalendar.get().enabledProfile(row))
+                assertTrue(DeviceSignOut.open(page, DeviceSignOut.Review(row, profile.name, 0L, null)))
+            }
+            val question = awaitSignOutReview(account)
+            onMain { DeviceSignOut.dropReview(row) }
+            removeAccountAndWait(account)
+            assertTrue(ActiveAccountManager.setActiveAccount(context, next))
+            onMain { question.finishSignOut(CurrentAccountSignOutState.Complete(next)) }
+            val home = await("the sibling's web home after removal") {
+                onMain {
+                    ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<WebAppActivity>().singleOrNull { it.isHome && it.matchesBoundRow(next) }
+                }
+            }
+            try {
+                await("the removed account to leave Back history") {
+                    onMain { true.takeIf { overview.isDestroyed && page.isDestroyed } }
+                }
+                assertEquals(next, ActiveAccountManager.getActiveIdentity(context))
+            } finally {
+                onMain { home.finish() }
+            }
         }
     }
 

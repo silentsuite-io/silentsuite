@@ -272,6 +272,12 @@
             android:theme="@style/Theme.Transparent" />
 
         <activity
+            android:name=".ui.LoggingControlsActivity"
+            android:exported="false"
+            android:label="@string/app_settings_debug"
+            android:theme="@style/AppTheme.Material3" />
+
+        <activity
             android:name=".ui.AppSettingsActivity"
             android:exported="false"
             android:label="@string/app_settings"
@@ -354,8 +360,8 @@
         <activity
             android:name=".ui.DebugInfoActivity"
             android:exported="false"
-            android:label="@string/debug_info_title">
-        </activity>
+            android:label="@string/debug_info_title"
+            android:theme="@style/AppTheme.Material3.NoActionBar" />
 
         <activity
             android:name=".ui.WebViewActivity"
@@ -375,7 +381,7 @@
         <activity
             android:name=".ui.webapp.DeviceSignOutActivity"
             android:exported="false"
-            android:theme="@style/AppTheme.Material3" />
+            android:theme="@style/AppTheme.Material3.NoActionBar" />
         <activity
             android:name=".ui.webapp.WebRecoveryActivity"
             android:exported="false"
@@ -383,7 +389,7 @@
         <activity
             android:name=".ui.webapp.WebCalendarChoiceActivity"
             android:exported="false"
-            android:theme="@style/AppTheme.Material3" />
+            android:theme="@style/AppTheme.Material3.NoActionBar" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

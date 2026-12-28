@@ -10,13 +10,14 @@ import { collectionLabels, openCollectionMenu, useCollectionType } from './colle
 import { AndroidDrawer } from './android-drawer'
 import { AndroidSearch } from './android-search'
 import { PremiumButton } from './premium-offer'
-import { showErrorToast } from '@/app/stores/use-toast-store'
+import { AndroidSignOutReview } from './android-sign-out-review'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { Ellipsis, LogOut, Menu, Settings, Lock, UserRound } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
 import { SignOutDialog } from '@/app/components/SignOutDialog'
-import { reviewDeviceSignOut, watchDeviceSignOutSync } from '@/app/lib/android-device-sign-out'
+import { watchDeviceSignOutSync } from '@/app/lib/android-device-sign-out'
 import {
   captureSignOutAccount,
   isSignOutAccountCurrent,
@@ -37,13 +38,13 @@ const titleKeys: Record<string, 'calendar' | 'tasks' | 'notes' | 'contacts' | 's
 export function Header() {
   const pathname = usePathname()
   const t = useTranslations('Navigation')
-  const android = useTranslations('AndroidSettings')
   const chrome = useTranslations('SharedChrome')
   const { user, logout } = useAuthStore()
   const collection = useCollectionType()
   const collections = useTranslations('Collections')
   const [menuOpen, setMenuOpen] = useState(false)
   // Changes only on this device that a sign-out would delete, counted for this account.
+  const [deviceReview, setDeviceReview] = useState<SignOutAccount | null>(null)
   const [signOutCheck, setSignOutCheck] = useState<{ account: SignOutAccount; changes: LocalOnlyChanges | null } | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -84,16 +85,20 @@ export function Header() {
   // browser's tabs, so it counts them first; a count that fails counts as having
   // changes (#1113 D1).
   const logoutCheckRunning = useRef(false)
-  // Android asks for confirmation before signing out the current account.
-  useEffect(() => isAndroidBundle ? watchDeviceSignOutSync() : undefined, [])
+  // A native Sync now returns to the web review. Never replace a review already in progress.
+  useEffect(() => isAndroidBundle ? watchDeviceSignOutSync(account => setDeviceReview(previous => previous ?? account)) : undefined, [])
   const handleLogout = async () => {
     if (logoutCheckRunning.current) return
     logoutCheckRunning.current = true
     try {
       if (isAndroidBundle) {
-        const review = await reviewDeviceSignOut()
-        if (review === 'failed') showErrorToast(android('controlUnavailable'))
-        if (review !== 'unavailable') return
+        // Standalone web sessions without a native settings channel keep browser logout.
+        const client = connectAndroidSettings()
+        if (client) {
+          client.close()
+          setDeviceReview(captureSignOutAccount())
+          return
+        }
       }
       const account = captureSignOutAccount()
       const changes = await readLocalOnlyChanges(account)
@@ -234,6 +239,7 @@ export function Header() {
           </button>
         )}
       </div>
+      {deviceReview && <AndroidSignOutReview account={deviceReview} onClose={() => setDeviceReview(null)} />}
       {signOutCheck && (
         <SignOutDialog
           account={signOutCheck.account}

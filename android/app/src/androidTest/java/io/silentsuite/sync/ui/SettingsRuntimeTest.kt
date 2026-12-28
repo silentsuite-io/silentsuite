@@ -19,6 +19,7 @@ import android.provider.CalendarContract
 import android.service.notification.StatusBarNotification
 import android.system.Os
 import android.system.OsConstants
+import android.view.View
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
@@ -36,15 +37,19 @@ import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.Espresso.pressBackUnconditionally
+import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import at.bitfire.ical4android.TaskProvider
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
@@ -83,6 +88,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import org.hamcrest.CoreMatchers.containsString
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -362,13 +368,50 @@ class SettingsRuntimeTest {
         val loggerIntent = Logger.notificationSettingsIntent(context)
 
         try {
-            ActivityScenario.launch<AppSettingsActivity>(Intent(loggerIntent)).use { scenario ->
+            val prefs = AppPreferences(context)
+            val file = prefs.logToFile
+            val verbose = prefs.verboseLogging
+            val scope = context.getString(R.string.web_settings_device_scope)
+            fun question(warning: Int) = onView(withText(scope + "\n\n" + context.getString(warning)))
+                .inRoot(isDialog()).check(matches(isDisplayed()))
+
+            // Global controls work independently of the selected account.
+            ActivityScenario.launch<LoggingControlsActivity>(LoggingControlsActivity.newIntent(context, null)).use { scenario ->
                 scenario.onActivity { activity ->
-                    assertEquals(currentAccount, activity.selectedAccount)
-                    assertEquals(oldGeneration, activity.selectedCreationId)
-                    assertEquals(SettingsCategory.ADVANCED, activity.currentCategory)
+                    val control = activity.findViewById<MaterialSwitch>(R.id.logging_file)
+                    assertEquals(file, control.isChecked)
+                    control.performClick()
+                    assertEquals(file, control.isChecked)
                 }
-                scenario.recreate()
+                question(if (file) R.string.app_settings_log_to_external_storage_on
+                    else R.string.app_settings_log_to_external_storage_off)
+                pressBack()
+                assertEquals(file, prefs.logToFile)
+                fun checkPreview(id: Int, heading: String) {
+                    scenario.onActivity { activity ->
+                        val button = activity.findViewById<View>(id)
+                        assertTrue(button.performClick())
+                        assertFalse(button.isEnabled)
+                    }
+                    val deadline = SystemClock.elapsedRealtime() + 10000
+                    var ready = false
+                    while (!ready && SystemClock.elapsedRealtime() < deadline) {
+                        scenario.onActivity { ready = it.findViewById<View>(id).isEnabled }
+                        if (!ready) SystemClock.sleep(25)
+                    }
+                    assertTrue(ready)
+                    onView(withText(containsString(heading))).inRoot(isDialog()).check(matches(isDisplayed()))
+                    pressBack()
+                }
+                checkPreview(R.id.logging_scheduling, "--- BEGIN SCHEDULING DIAGNOSTICS ---")
+                checkPreview(R.id.logging_debug, "--- BEGIN DEBUG INFO ---")
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitClosed(scenario)
+            }
+
+            // Already issued Advanced intents still have their original target.
+            val legacy = AppSettingsActivity.newIntent(context, currentAccount, oldGeneration, SettingsCategory.ADVANCED)
+            ActivityScenario.launch<AppSettingsActivity>(legacy).use { scenario ->
                 scenario.onActivity { activity ->
                     assertEquals(currentAccount, activity.selectedAccount)
                     assertEquals(oldGeneration, activity.selectedCreationId)
@@ -376,20 +419,32 @@ class SettingsRuntimeTest {
                 }
             }
 
-            removeAccountAndWait(manager, account)
-            val replacementGeneration = "logger-new"
-            check(manager.addAccountExplicitly(account, null, Bundle().apply {
-                putString(AccountSettings.KEY_CREATION_ID, replacementGeneration)
-            }))
-            val replacement = manager.getAccountsByType(account.type).single { it == account }
-            assertEquals(replacementGeneration, manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
-
-            ActivityScenario.launch<AppSettingsActivity>(Intent(loggerIntent)).use { scenario ->
+            assertEquals(LoggingControlsActivity::class.java.name, loggerIntent.component?.className)
+            ActivityScenario.launch<LoggingControlsActivity>(Intent(loggerIntent)).use { scenario ->
+                scenario.recreate()
                 scenario.onActivity { activity ->
-                    assertEquals(null, activity.selectedAccount)
-                    assertEquals(null, activity.selectedCreationId)
-                    assertEquals(SettingsCategory.ADVANCED, activity.currentCategory)
+                    val control = activity.findViewById<MaterialSwitch>(R.id.logging_verbose)
+                    assertEquals(verbose, control.isChecked)
+                    control.performClick()
                 }
+                question(if (verbose) R.string.web_settings_disable_verbose_logging
+                    else R.string.app_settings_log_verbose_summary)
+
+                removeAccountAndWait(manager, account)
+                val replacementGeneration = "logger-new"
+                check(manager.addAccountExplicitly(account, null, Bundle().apply {
+                    putString(AccountSettings.KEY_CREATION_ID, replacementGeneration)
+                }))
+                val replacement = manager.getAccountsByType(account.type).single { it == account }
+                assertEquals(replacementGeneration, manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
+                check(ActiveAccountManager.setActiveAccount(context, replacement))
+                onView(withText(android.R.string.ok)).inRoot(isDialog()).perform(click())
+                awaitClosed(scenario)
+                assertEquals(verbose, prefs.verboseLogging)
+            }
+
+            ActivityScenario.launch<LoggingControlsActivity>(Intent(loggerIntent)).use { scenario ->
+                awaitClosed(scenario)
             }
         } finally {
             removeAccountAndWait(manager, account)
@@ -729,6 +784,27 @@ class SettingsRuntimeTest {
         }
     }
 
+    private fun awaitClosed(scenario: ActivityScenario<*>) {
+        val deadline = SystemClock.elapsedRealtime() + 5000
+        while (scenario.state != Lifecycle.State.DESTROYED && SystemClock.elapsedRealtime() < deadline)
+            SystemClock.sleep(25)
+        assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+    }
+
+    private fun reviewedDiagnostics(): String {
+        val warning = InstrumentationRegistry.getInstrumentation().targetContext
+            .getString(R.string.debug_info_more_data_shared) + "\n\n"
+        var report = ""
+        onView(withId(android.R.id.message)).inRoot(isDialog()).check { view, missing ->
+            if (missing != null) throw missing
+            val message = view as TextView
+            assertTrue(message.isTextSelectable)
+            assertTrue(message.text.startsWith(warning))
+            report = message.text.toString().removePrefix(warning)
+        }
+        return report
+    }
+
     @Test
     fun schedulingDiagnosticsFromAdvancedSettingsAreBoundedContentFreeAndReadOnly() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -759,6 +835,7 @@ class SettingsRuntimeTest {
             AccountSettings.setUserData(manager, account, URI("https://example.invalid/"), account.name)
             check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, creationId))
             instrumentation.addMonitor(monitor)
+            instrumentation.addMonitor(chooser)
             val store = io.silentsuite.sync.syncadapter.SyncStatusStore(context)
             check(store.recordRequested(
                 account,
@@ -785,19 +862,12 @@ class SettingsRuntimeTest {
                     }
                     if (opened) {
                         val debugInfo = monitor.waitForActivityWithTimeout(10_000) as DebugInfoActivity
-                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                        while (System.nanoTime() < deadline && !shown.contains("--- END SCHEDULING DIAGNOSTICS ---")) {
-                            Thread.sleep(100)
-                            instrumentation.runOnMainSync {
-                                runCatching { shown = debugInfo.tvReport.text.toString() }
-                            }
-                        }
+                        shown = reviewedDiagnostics()
+                        assertTrue(shown.startsWith("--- BEGIN SCHEDULING DIAGNOSTICS ---"))
                         assertTrue(shown.contains("--- END SCHEDULING DIAGNOSTICS ---"))
-                        instrumentation.addMonitor(chooser)
+                        assertNull(chooserIntent)
                         try {
-                            instrumentation.runOnMainSync {
-                                debugInfo.onShare(android.widget.PopupMenu(debugInfo, debugInfo.tvReport).menu.add("share"))
-                            }
+                            onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
                             if (android.os.Build.VERSION.SDK_INT >= 26) {
                                 val send = chooserIntent!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
                                 assertEquals(Intent.ACTION_SEND, send.action)
@@ -811,7 +881,6 @@ class SettingsRuntimeTest {
                                 shared = shown
                             }
                         } finally {
-                            instrumentation.removeMonitor(chooser)
                             instrumentation.runOnMainSync { debugInfo.finish() }
                         }
                     }
@@ -828,7 +897,49 @@ class SettingsRuntimeTest {
             assertTrue(shared.contains("recorded request: open age=1m_to_15m"))
             assertTrue(shared.contains("not associated with a main account"))
             assertEquals(before, schedulingEvidence(context, manager, account, store))
+
+            ActivityScenario.launch<DebugInfoActivity>(DebugInfoActivity.newIntent(context)).use {
+                val generic = reviewedDiagnostics()
+                assertTrue(generic.contains("SYSTEM INFORMATION"))
+                assertFalse(generic.contains("Account #"))
+                assertFalse(generic.contains("Address book account #"))
+            }
+            val failure = DebugInfoActivity.newIntent(context)
+                .putExtra(Constants.KEY_ACCOUNT, account)
+                .putExtra(DebugInfoActivity.KEY_THROWABLE, IllegalStateException(account.name))
+            ActivityScenario.launch<DebugInfoActivity>(Intent(failure)).use { scenario ->
+                val legacy = reviewedDiagnostics()
+                assertTrue(legacy.contains("java.lang.IllegalStateException"))
+                assertFalse(legacy.contains(account.name))
+                assertFalse(legacy.contains("Account #"))
+                assertFalse(legacy.contains("Address book account #"))
+                scenario.recreate()
+                assertEquals(legacy, reviewedDiagnostics())
+                pressBackUnconditionally()
+                awaitClosed(scenario)
+            }
+
+            val scoped = Intent(failure).putExtra(AppSettingsActivity.EXTRA_CREATION_ID, creationId)
+            ActivityScenario.launch<DebugInfoActivity>(DebugInfoActivity.newSettingsIntent(context)).use { scenario ->
+                assertTrue(reviewedDiagnostics().contains("Account #1"))
+                onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click())
+                awaitClosed(scenario)
+            }
+            ActivityScenario.launch<DebugInfoActivity>(Intent(scoped)).use { scenario ->
+                val exact = reviewedDiagnostics()
+                assertTrue(exact.contains("Account #1"))
+                assertFalse(exact.contains(account.name))
+                chooserIntent = null
+                check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "another-generation"))
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                awaitClosed(scenario)
+                assertNull(chooserIntent)
+            }
+            ActivityScenario.launch<DebugInfoActivity>(Intent(scoped)).use { scenario ->
+                awaitClosed(scenario)
+            }
         } finally {
+            instrumentation.removeMonitor(chooser)
             instrumentation.removeMonitor(monitor)
             removeAccountAndWait(manager, account)
             ActiveAccountManager.clearActiveAccount(context)

@@ -145,15 +145,14 @@ class DeviceSignOutRuntimeTest {
     }
 
     // Use the app's IO dispatcher: awaiting logout inline blocks the main-thread certificate service binding.
-    private fun signOut(row: ExactAccountIdentity, keys: Set<String>?, begins: Int = 1,
-                        reviewed: Boolean = false): CurrentAccountSignOutState {
+    private fun signOut(row: ExactAccountIdentity, keys: Set<String>?, begins: Int = 1, reviewed: Boolean = false,
+                        profile: String = "webapp-v2-runtime-${row.creationId}"): CurrentAccountSignOutState {
         val store = ViewModelStore()
         lateinit var model: CurrentAccountSignOutViewModel
         try {
             instrumentation.runOnMainSync {
                 val factory = ViewModelProvider.AndroidViewModelFactory(context.applicationContext as Application)
                 model = ViewModelProvider(store, factory)[CurrentAccountSignOutViewModel::class.java]
-                val profile = "webapp-v2-runtime-${row.creationId}"
                 if (reviewed) DeviceSignOut.putReview(DeviceSignOut.Review(row, profile, 0, null))
                 val seams = DeviceSignOut.Seams(context, row, profile, 1)
                 model.initialize(Account(row.name, row.type), row.creationId, seams)
@@ -412,6 +411,17 @@ class DeviceSignOutRuntimeTest {
         val completed = signOut(recovery, emptySet()) as CurrentAccountSignOutState.Complete
         assertTrue(completed.sessionsUnverified)
         assertFalse(present(recovery))
+
+        // Without a web profile there is no other session left to verify.
+        val nativeOnly = mainRow("native-only", session = "native-session")
+        instrumentation.runOnMainSync {
+            assertEquals(DeviceSignOut.Marker(nativeOnly, DeviceSignOut.NO_PROFILE, 0), DeviceSignOut.target(nativeOnly))
+            assertNull(DeviceSignOut.target(nativeOnly.copy(creationId = "another-generation")))
+        }
+        val native = signOut(nativeOnly, emptySet(), profile = DeviceSignOut.NO_PROFILE) as CurrentAccountSignOutState.Complete
+        assertFalse(native.sessionsUnverified)
+        assertFalse(present(nativeOnly))
+        assertNull(DeviceSignOut.readMarker(context))
     }
 
     @Test fun distinctWebTokenAndBillingSessionAreRevokedAfterRemoval() {

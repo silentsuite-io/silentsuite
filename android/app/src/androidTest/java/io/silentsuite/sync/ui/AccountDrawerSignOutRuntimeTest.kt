@@ -492,6 +492,7 @@ class AccountDrawerSignOutRuntimeTest {
                 // to validate its now-stale explicit route.
                 removeAccountAndWait(target.manager, target.account)
                 scenario.recreate()
+                val home = instrumentation.addMonitor(HomeActivity::class.java.name, null, false)
                 val monitor = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
                 var launched: android.app.Activity? = null
                 try {
@@ -503,6 +504,8 @@ class AccountDrawerSignOutRuntimeTest {
                     launched = instrumentation.waitForMonitorWithTimeout(monitor, 10_000)
                     val replacementActivity = requireNotNull(launched) { "replacement AccountActivity was not launched" }
                     instrumentation.waitForIdleSync()
+                    // This fixture has no web consent. The exact home entry must retain the local fallback.
+                    assertEquals(1, home.hits)
                     assertEquals(sibling.account,
                         replacementActivity.intent.getParcelableExtra<Account>(AccountActivity.EXTRA_ACCOUNT))
                     assertEquals(sibling.creationId,
@@ -513,6 +516,7 @@ class AccountDrawerSignOutRuntimeTest {
                 } finally {
                     launched?.finish()
                     instrumentation.removeMonitor(monitor)
+                    instrumentation.removeMonitor(home)
                 }
             }
         } finally {

@@ -163,7 +163,7 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 229, f"expected 229 Android resource XML files, found {len(files)}"
+    assert len(files) == 227, f"expected 227 Android resource XML files, found {len(files)}"
     assert {
         "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
         # The Notes reading view adds 4 XML files; all remain subject to the color rules below.
@@ -200,6 +200,7 @@ def xml_files() -> list[Path]:
         "layout/web_account_choice.xml", "drawable/web_account_check.xml", "color/web_account_choice.xml",
         # The web home recovery screen; it sets no colors of its own.
         "layout/activity_web_recovery.xml",
+        "layout/activity_logging_controls.xml",
         "xml/widget_compact_info.xml", "xml/widget_suite_info.xml",
         # German string resources; they hold no colors but stay in the scan.
         "values-de/strings.xml", "values-de/plurals.xml",
@@ -970,7 +971,6 @@ def test_context_aware_vector_roles_and_tint_consumers_are_exact():
         ),
         # The create and edit collection forms use a "Create"/"Save" text action instead.
         "ic_save_light": ("menu/activity_edit_collection.xml",),
-        "ic_share_light": ("menu/activity_debug_info.xml",),
         "ic_sync_light": (
             "menu/activity_account.xml",
             "menu/activity_accounts_drawer.xml",
@@ -1181,7 +1181,7 @@ APP_NS = "{http://schemas.android.com/apk/res-auto}"
 TOP_BAR = "@color/semantic_system_bar"
 ON_TOP_BAR = "@color/semantic_on_system_bar"
 LEGACY_WINDOW_BAR_ACTIVITIES = (
-    ".ui.AppSettingsActivity", ".ui.AccountSettingsActivity", ".ui.DebugInfoActivity",
+    ".ui.AppSettingsActivity", ".ui.AccountSettingsActivity",
     ".ui.WebViewActivity",
 )
 # Attributes that would make the light overflow popup (which inherits the toolbar context
@@ -1244,6 +1244,12 @@ def test_material3_window_action_bars_match_the_navy_top_bar_in_both_themes():
         for activity in manifest.find("application").findall("activity")
         if activity.attrib.get(f"{ANDROID_NS}theme") == "@style/AppTheme.Material3"
     ]
+    diagnostics = manifest.find(f"application/activity[@{ANDROID_NS}name='.ui.DebugInfoActivity']")
+    assert diagnostics is not None
+    assert diagnostics.attrib[f"{ANDROID_NS}theme"] == "@style/AppTheme.Material3.NoActionBar"
+    assert diagnostics.attrib[f"{ANDROID_NS}exported"] == "false"
+    for old in ("layout/activity_debug_info.xml", "menu/activity_debug_info.xml", "drawable/ic_share_light.xml"):
+        assert not (RES / old).exists()
     assert ".ui.PermissionsActivity" in material3 and ".ui.notes.NotesActivity" in material3, material3
 
     for qualifier in ("values", "values-night"):

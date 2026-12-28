@@ -59,14 +59,18 @@ object SchedulingDiagnostics {
     }
 
     @JvmStatic
-    fun report(context: Context): String {
+    fun report(context: Context): String = report(context, deviceOnly = false)
+
+    internal fun report(context: Context, deviceOnly: Boolean): String {
         val appContext = context.applicationContext
         val now = System.currentTimeMillis()
         val out = StringBuilder("--- BEGIN SCHEDULING DIAGNOSTICS ---\n")
         appendPlatform(out, appContext)
         appendNetwork(out, appContext)
-        appendAccounts(out, appContext, now)
-        appendAddressBooks(out, appContext)
+        if (!deviceOnly) {
+            appendAccounts(out, appContext, now)
+            appendAddressBooks(out, appContext)
+        }
         out.append("\nNOTES\n")
             .append("Platform pending/active flags are device scheduler state; they are not matched to any recorded request.\n")
             .append("Ages are buckets relative to the device clock when this report was created.\n")

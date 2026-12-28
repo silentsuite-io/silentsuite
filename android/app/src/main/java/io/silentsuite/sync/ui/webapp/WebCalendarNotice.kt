@@ -95,6 +95,10 @@ internal object WebCalendarNotice {
             }
             ID_REMOVAL -> {
                 if (row == null) return activity.finish()
+                // One sign-out question settles the web data and the account together. Unfinished setup keeps
+                // the data choice, after which its removal can be tried again.
+                if (WebCalendar.get().ownProfile(row)?.let(offer::matches) == true && DeviceSignOut.start(activity, row))
+                    return activity.finish()
                 WebCalendarPrompts.endUse(activity, row, offer, onDelete = {
                     android.widget.Toast.makeText(activity, R.string.web_calendar_try_removal_again,
                         android.widget.Toast.LENGTH_LONG).show()

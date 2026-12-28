@@ -14,6 +14,7 @@ import io.silentsuite.sync.ui.account.SystemAppActions.tasksOrgPackage
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.accounts.OnAccountsUpdateListener
 import android.app.Activity
 import android.content.*
 import android.content.ContentResolver.SYNC_OBSERVER_TYPE_ACTIVE
@@ -113,6 +114,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
     private var accountListExpanded = false
     private var pendingExportKind: AndroidExportKind? = null
     private var signOutOnly = false
+    private var hiddenAccountListener: OnAccountsUpdateListener? = null
     private var renderedSignOutErrorId = 0L
     private var signOutCompletionHandled = false
     private var unsyncedNotesReadInFlight = false
@@ -383,6 +385,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
     }
 
     override fun onDestroy() {
+        stopWatchingHiddenAccount()
         taskReminderDismissDialog?.dismiss()
         taskReminderDismissDialog = null
         super.onDestroy()
@@ -507,9 +510,30 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
     }
 
+    // A web page can sign out above this overview. Retire only that row from Back history.
+    // Clearing the whole task could discard a different account's unfinished editor.
+    override fun onStop() {
+        super.onStop()
+        if (isFinishing || signOutOnly || isChangingConfigurations || hiddenAccountListener != null) return
+        val listener = OnAccountsUpdateListener {
+            if (hiddenAccountListener != null && !isDestroyed && !isFinishing &&
+                !signOutModel.hasStarted() && !exactAccountStillCurrent()) finish()
+        }
+        hiddenAccountListener = listener
+        AccountManager.get(this).addOnAccountsUpdatedListener(listener, null, true, arrayOf(App.accountType))
+    }
+
+    private fun stopWatchingHiddenAccount() {
+        val listener = hiddenAccountListener ?: return
+        hiddenAccountListener = null
+        AccountManager.get(this).removeOnAccountsUpdatedListener(listener)
+    }
+
     override fun onResume() {
         super.onResume()
-        if (signOutOnly) return
+        stopWatchingHiddenAccount()
+        if (signOutOnly || isFinishing) return
+        if (!signOutModel.hasStarted() && !exactAccountStillCurrent()) return finish()
         // A runtime grant resumes the overview without necessarily firing a sync settings event.
         lifecycleScope.launch(Dispatchers.IO) {
             SystemSyncPolicy(applicationContext).resumePendingActivations(account, accountCreationId)

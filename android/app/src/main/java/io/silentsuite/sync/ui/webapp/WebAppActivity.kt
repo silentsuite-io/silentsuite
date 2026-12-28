@@ -91,6 +91,7 @@ class WebAppActivity : BaseActivity() {
     private var lastBottomInset: Int? = null
     private var boundRow: ExactAccountIdentity? = null
     private var boundProfile: String? = null
+    internal var reportDraft: Bundle? = null
     private var listeningForAccounts = false
     private var settingsChannel: WebSettingsChannel? = null
     private var permissionFlow: NotificationPermissionFlow? = null
@@ -208,6 +209,7 @@ class WebAppActivity : BaseActivity() {
         val history = savedInstanceState?.takeIf {
             it.getString(STATE_PROFILE) == profile.name && it.getString(EXTRA_CREATION_ID) == row.creationId
         }
+        reportDraft = history?.getBundle(STATE_REPORT_DRAFT)
         taskReminderHidden = history?.getBoolean(STATE_TASK_REMINDER_HIDDEN) == true
         showWebView(bundle, row, profile.name, history)
         if (webView == null || isFinishing) return
@@ -289,6 +291,8 @@ class WebAppActivity : BaseActivity() {
         outState.putBoolean(STATE_RUNTIME_STARTED, permissionFlow?.runtimePermissionFlowStarted == true)
         val view = webView ?: return
         outState.putBoolean(STATE_TASK_REMINDER_HIDDEN, taskReminderHidden)
+        // The draft belongs only to this restored activity and exact profile, never to browser storage.
+        if (WebSettingsChannel.reportFragment(view.url) != null) outState.putBundle(STATE_REPORT_DRAFT, reportDraft)
         view.saveState(outState)
         outState.putString(STATE_PROFILE, boundProfile)
         outState.putString(EXTRA_CREATION_ID, boundRow?.creationId)
@@ -796,6 +800,7 @@ class WebAppActivity : BaseActivity() {
         private const val EXTRA_ACCOUNT_TYPE = "accountType"
         private const val EXTRA_CREATION_ID = "creationId"
         private const val STATE_TASK_REMINDER_HIDDEN = "webapp.task_reminder_hidden"
+        private const val STATE_REPORT_DRAFT = "webapp.report_draft"
         private const val STATE_PROFILE = "webapp.profile"
         internal const val EXTRA_UPGRADE = "webapp.upgrade"
         private const val EXTRA_HOME = "webapp.home"

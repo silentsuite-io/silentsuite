@@ -1,6 +1,7 @@
 'use client'
 
 import { useSyncStore } from '@/app/stores/use-sync-store'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { useEffect, useRef, useState } from 'react'
@@ -12,11 +13,14 @@ import { Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
-import { reviewDeviceSignOut } from '@/app/lib/android-device-sign-out'
-import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { AndroidSignOutReview } from '@/app/components/android-sign-out-review'
+import { captureSignOutAccount, type SignOutAccount } from '@/app/lib/local-only-changes'
+import { getAccountEpoch, isCurrentAccountEpoch, readLogoutGeneration } from '@/app/lib/account-epoch'
 import { androidNotesSettingsHref } from '@/app/lib/android-bundle'
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow, TextButton } from './rows'
 import { AndroidImportGuide, CollectionImport } from './android-import-guide'
+import { AndroidReport, restoreReportDraft, type ReportDraft, type ReportScreen } from './android-report'
+import { AndroidLicenses } from './android-licenses'
 import { takeGuideOffer } from '@/app/lib/android-guide-offer'
 import type { AndroidSettingsTopic } from './settings-list'
 import {
@@ -86,11 +90,26 @@ export function AndroidSettingsControls({ topic, plan }: {
   }
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const tBirthdays = useTranslations('SettingsExperimental.BirthdaysContacts')
+  const userId = useAuthStore(s => s.user?.id)
+  const fingerprint = useEtebaseStore(s => s.accountFingerprint)
+  const generation = topic === 'help' || topic === 'sync' ? readLogoutGeneration() : undefined
+  // Self-hosted sessions share a placeholder user ID. Never restore on that ID alone.
+  const owner = userId && generation !== undefined && (userId !== 'self-hosted' || fingerprint)
+    ? JSON.stringify([userId, userId === 'self-hosted' ? fingerprint : null, generation]) : null
+  const [screen, setScreen] = useState<{
+    page: ReportScreen; client: AndroidSettingsClient; owner: string | null; epoch: number; draft?: ReportDraft
+    failure?: string; initialSummary?: string
+  } | null>(null)
+  const showReport = (page: ReportScreen, failure?: string, initialSummary?: string) => () => {
+    if (clientRef.current && snapshot && !changing.current)
+      setScreen({ page, failure, initialSummary, client: clientRef.current, owner, epoch: getAccountEpoch() })
+  }
   const [guide, setGuide] = useState<{ client: AndroidSettingsClient; autoStart: boolean } | null>(null)
   const clientRef = useRef<AndroidSettingsClient | null>(null)
   const changing = useRef(false)
   const readSequence = useRef(0)
   const pendingRefresh = useRef<(() => Promise<void>) | null>(null)
+  const [deviceReview, setDeviceReview] = useState<SignOutAccount | null>(null)
   const [showAdvancedSync, setShowAdvancedSync] = useState(false)
   const [loading, setLoading] = useState(true)
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
@@ -130,7 +149,10 @@ export function AndroidSettingsControls({ topic, plan }: {
       return
     }
     clientRef.current = client
+    setScreen(current => current?.client === client ? current : null)
+    let restored = false
     const refresh = async (): Promise<void> => {
+      setScreen(current => current && isCurrentAccountEpoch(current.epoch) ? current : null)
       if (changing.current) {
         pendingRefresh.current = refresh
         return
@@ -154,6 +176,14 @@ export function AndroidSettingsControls({ topic, plan }: {
       }
       try {
         const next = await readSettings(client)
+        if (currentRead() && !restored && owner && (topic === 'help' || (topic === 'sync' && next.account.repairs?.failureDraft))) {
+          const draft = await restoreReportDraft(client, owner).catch(() => null)
+          if (currentRead()) {
+            restored = true
+            if (draft && !!draft.failure === (topic === 'sync'))
+              setScreen(current => current ?? { page: draft.kind, failure: draft.failure, client, owner, epoch, draft })
+          }
+        }
         if (currentRead() && !changing.current) {
           setLoading(false)
           if (!next.account.repairs?.unreadable) publishAndroidIntegrations(next.account.integrations)
@@ -163,8 +193,9 @@ export function AndroidSettingsControls({ topic, plan }: {
           }
           setSnapshot(next)
         }
-      } catch {
+      } catch (failure) {
         if (currentRead() && !changing.current) {
+          if (failure instanceof AndroidSettingsError && failure.code === 'stale') setScreen(null)
           setSnapshot(null)
           setLoading(false)
         }
@@ -180,7 +211,7 @@ export function AndroidSettingsControls({ topic, plan }: {
       window.removeEventListener('focus', refresh)
       client.close()
     }
-  }, [appearance, extras, topic])
+  }, [appearance, extras, topic, owner])
 
   const run = async (command: AndroidSettingsCommand) => {
     const client = clientRef.current
@@ -314,9 +345,6 @@ export function AndroidSettingsControls({ topic, plan }: {
     if (topic === 'transfers' && account?.useWebHome) void runRef.current({ operation: 'readTransfers', args: { offset: 0 } })
   }, [topic, account])
 
-  const signOut = async () => {
-    if (await reviewDeviceSignOut() !== 'opened') setError(t('controlUnavailable'))
-  }
   // Android draws its own screens, so one choice sets both. The app's part works without Android.
   const chooseTheme = (mode: typeof themeModes[number]) => {
     setTheme(mode)
@@ -335,14 +363,22 @@ export function AndroidSettingsControls({ topic, plan }: {
           <Row label={t('addAccount')} onClick={open({ operation: 'addAccount', args: {} })} />
         </Group>
         <Group>
-          <Row danger label={t('signOut')} onClick={() => void signOut()} />
+          <Row danger label={t('signOut')} onClick={() => setDeviceReview(captureSignOutAccount())} />
         </Group>
+        {deviceReview && <AndroidSignOutReview account={deviceReview} onClose={() => setDeviceReview(null)} />}
       </>
     )
   }
 
   function syncRows() {
     const repairs = account?.useWebHome && account.activeConsent ? account.repairs : undefined
+    const reports = !!repairs?.failures?.length && <Group>
+      {repairs.failures.map(({ ticket, service, recent }) => {
+        const name = navigation(service)
+        return <Row key={ticket} label={t(recent ? 'reportRecentFailure' : 'reportFailure', { service: name })}
+          onClick={showReport('problem', ticket, t('reportSyncSummary', { service: name }))} />
+      })}
+    </Group>
     const calendar = account?.integrations.calendar
     const connectedCopies = <SwitchRow label={t('connectedCalendarSync')} note={t('connectedCalendarSyncNote')}
       checked={account?.connectedCalendarsEnabled}
@@ -350,10 +386,10 @@ export function AndroidSettingsControls({ topic, plan }: {
         (repairs?.unreadable || calendar?.mode === 'webOnly' || calendar?.availability !== 'ready'))}
       onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
     if (repairs?.unreadable) return (
-      <Group>
+      <>{reports}<Group>
         <NoticeRow action={<TextButton onClick={open({ operation: 'resetSyncModes', args: {} })}>{t('resetModes')}</TextButton>}>{t('unreadable')}</NoticeRow>
         {account?.connectedCalendarsEnabled && connectedCopies}
-      </Group>
+      </Group></>
     )
     const modeLabels = { both: t('appAndAndroid'), androidOnly: t('justAndroid'), webOnly: t('justApp') }
     const tasksOnAndroid = !!account && account.integrations.tasks.mode !== 'webOnly'
@@ -366,6 +402,7 @@ export function AndroidSettingsControls({ topic, plan }: {
     </>
     return (
       <>
+        {reports}
         {(repairs?.masterPaused || repairs?.batteryRestricted) && (
           <Group>
             {repairs.masterPaused && <NoticeRow action={<TextButton onClick={open({ operation: 'enableMasterSync', args: {} })}>{t('enableSync')}</TextButton>}>{t('syncPaused')}</NoticeRow>}
@@ -550,11 +587,11 @@ export function AndroidSettingsControls({ topic, plan }: {
     return (
       <>
         <Group>
-          <Row label={report('title')} onClick={open({ operation: 'reportProblem', args: {} })} />
-          <Row label={report('kindFeature')} onClick={open({ operation: 'requestFeature', args: {} })} />
+          <Row label={report('title')} onClick={showReport('problem')} />
+          <Row label={report('kindFeature')} onClick={showReport('feature')} />
         </Group>
         <Group>
-          <Row label={t('licenses')} onClick={open({ operation: 'openLicenses', args: {} })} />
+          <AndroidLicenses getClient={() => clientRef.current} />
           <Row label={t('version')} value={device?.appVersion} />
         </Group>
       </>
@@ -594,8 +631,8 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           <SwitchRow label={t('logToFile')} checked={device?.logToFile} onChange={enabled => void run({ operation: 'setLogToFile', args: { enabled } })} />
           <SwitchRow label={t('verboseLogging')} checked={device?.verboseLogging} onChange={enabled => void run({ operation: 'setVerboseLogging', args: { enabled } })} />
-          <Row label={t('debugInfo')} onClick={open({ operation: 'openDebugInfo', args: {} })} />
-          <Row label={t('schedulingDiagnostics')} onClick={open({ operation: 'openSchedulingDiagnostics', args: {} })} />
+          <Row label={t('debugInfo')} onClick={showReport('debug')} />
+          <Row label={t('schedulingDiagnostics')} onClick={showReport('scheduling')} />
         </Group>
         <Group>
           <Row label={t('recoverContacts')} disabled={account?.canRecoverDeletedContacts === false} onClick={open({ operation: 'recoverDeletedContacts', args: {} })} />
@@ -672,6 +709,10 @@ export function AndroidSettingsControls({ topic, plan }: {
 
   return (
     <div className="space-y-4">
+      {screen && screen.owner === owner && isCurrentAccountEpoch(screen.epoch) && <AndroidReport {...screen} close={() => {
+        setScreen(null)
+        if (screen.failure) window.dispatchEvent(new Event('systemsyncchange'))
+      }} />}
       {topic === 'transfers' && account?.useWebHome && guide && !destination && (
         <AndroidImportGuide key={String(guide.autoStart)} client={guide.client} autoStart={guide.autoStart} />
       )}

@@ -50,6 +50,42 @@ class WebSettingsChannelTest {
     }
 
     @Test
+    fun reportsOnlyUseNativePreviewsOnAndroidSettings() {
+        val id = "1cbdac1d-b7c7-4665-89d7-6aa745cbcdb0"
+        val read = WebSettingsProtocol.Operation.readReportPreview
+        val args = mapOf("scope" to "scheduling", "preview" to "", "offset" to 0L)
+        assertTrue(read.accepts(args))
+        assertFalse(read.accepts(args + ("scope" to "logs")))
+        assertFalse(read.accepts(args + ("offset" to 1L)))
+        val report = WebSettingsProtocol.Operation.useReport
+        val draft = mapOf("preview" to id, "action" to "send", "kind" to "problem", "summary" to "Example",
+            "description" to "Details", "email" to "", "include" to false)
+        assertTrue(report.accepts(draft))
+        assertTrue(report.accepts(draft + ("includeSync" to true)))
+        assertFalse(report.accepts(draft + ("includeSync" to true) + ("kind" to "feature")))
+        assertFalse(report.accepts(draft + ("includeSync" to "{}")))
+        assertFalse(report.accepts(draft + ("sync_context" to "{}")))
+        assertTrue(report.accepts(mapOf("preview" to id, "action" to "clear")))
+        assertFalse(report.accepts(draft + ("action" to "clear")))
+        assertFalse(read.accepts(args + ("failure" to id)))
+        val sync = args + ("scope" to "report") + ("failure" to id)
+        assertTrue(read.accepts(sync))
+        assertFalse(read.accepts(sync + ("owner" to "account")))
+        assertFalse(read.accepts(sync + ("failure" to "calendar")))
+        assertFalse(report.accepts(draft + ("diagnostics" to "{}")))
+        assertFalse(report.accepts(draft + ("endpoint" to "other")))
+        val debug = WebSettingsProtocol.Operation.useDebugInfo
+        assertTrue(debug.accepts(mapOf("preview" to id, "action" to "share")))
+        assertFalse(debug.accepts(mapOf("preview" to id, "action" to "send")))
+        for (operation in listOf(read, report, debug)) {
+            val request = WebSettingsProtocol.Request(id, operation, emptyMap())
+            assertTrue(request.allowedOn("/settings/android/", true))
+            assertFalse(request.allowedOn("/settings/", true))
+            assertFalse(request.allowedOn("/calendar/", false))
+        }
+    }
+
+    @Test
     fun contactsWriterChangesRefreshThePageHostingBirthdays() {
         assertTrue(WebSettingsChannel.refreshesBirthdays("/settings/android/"))
         assertFalse(WebSettingsChannel.refreshesBirthdays("/settings/experimental/"))

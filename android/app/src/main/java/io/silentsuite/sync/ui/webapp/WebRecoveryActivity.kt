@@ -12,10 +12,8 @@ import android.accounts.Account
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
-import android.content.DialogInterface
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.text.format.DateUtils
 import android.view.View
@@ -24,18 +22,16 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.withResumed
 import androidx.webkit.WebViewCompat
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSync
-import io.silentsuite.sync.ui.notes.SensitiveClip
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
+import io.silentsuite.sync.ui.DiagnosticsPreview
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.PermissionsActivity
@@ -64,10 +60,10 @@ class WebRecoveryActivity : BaseActivity() {
     private lateinit var row: ExactAccountIdentity
     private lateinit var reason: WebHome.RecoveryReason
     private lateinit var retry: MaterialButton
-    private var preview: AlertDialog? = null
     private val schedule by lazy { RecoverySchedule(this, row, ::canRetry) { refreshSync() } }
     private var syncLoad: Job? = null
     private var accountPicker: AlertDialog? = null
+    private val diagnostics = DiagnosticsPreview(this, ::canRetry)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -117,31 +113,13 @@ class WebRecoveryActivity : BaseActivity() {
             } else refreshSync()
         }
         findViewById<View>(R.id.web_recovery_report).setOnClickListener { button ->
-            if (!canRetry() || preview != null) return@setOnClickListener
-            button.isEnabled = false
-            // Do not open the report preview over the private account list.
-            findViewById<View>(R.id.web_recovery_switch).isEnabled = false
-            val extras = Bundle().apply {
+            diagnostics.show(button, Bundle().apply {
                 if (reason != WebHome.RecoveryReason.SIGN_IN)
                     putString(DebugInfoActivity.KEY_WEB_RECOVERY, reason.name)
-            }
-            lifecycleScope.launch {
-                val text = withContext(Dispatchers.IO) {
-                    runCatching { DebugInfoActivity.ReportBuilder(application).buildReport(extras) }.getOrNull()
-                }
-                lifecycle.withResumed {
-                    button.isEnabled = true
-                    findViewById<View>(R.id.web_recovery_switch).isEnabled = true
-                    if (canRetry()) {
-                        if (text == null) Toast.makeText(this@WebRecoveryActivity,
-                            R.string.web_recovery_report_failed, Toast.LENGTH_LONG).show()
-                        else showReport(text)
-                    }
-                }
-            }
+            })
         }
         findViewById<View>(R.id.web_recovery_switch).setOnClickListener {
-            if (accountPicker != null || !canRetry()) return@setOnClickListener
+            if (diagnostics.busy || accountPicker != null || !canRetry()) return@setOnClickListener
             accountPicker = NativeAccountPicker.show(this, row, ::canRetry, unavailable = {
                 Toast.makeText(this, R.string.settings_account_not_available, Toast.LENGTH_LONG).show()
             }) { selected ->
@@ -186,34 +164,6 @@ class WebRecoveryActivity : BaseActivity() {
         }
     }
 
-    private fun showReport(text: String) {
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.debug_info_title)
-            .setMessage(getString(R.string.debug_info_more_data_shared) + "\n\n" + text)
-            .setNeutralButton(R.string.startup_report_copy, null)
-            .setPositiveButton(R.string.startup_report_share, null)
-            .setNegativeButton(R.string.startup_report_close, null)
-            .show()
-        preview = dialog
-        dialog.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
-        dialog.setOnDismissListener { preview = null }
-        // Both actions use the exact redacted snapshot on screen, even after returning from the chooser.
-        dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener {
-            if (canRetry() && SensitiveClip.copy(this, getString(R.string.debug_info_title), text) &&
-                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
-                Toast.makeText(this, R.string.startup_report_copied, Toast.LENGTH_SHORT).show()
-        }
-        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-            if (!canRetry()) return@setOnClickListener
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-            try {
-                startActivity(Intent.createChooser(send, getString(R.string.startup_report_share)))
-            } catch (_: RuntimeException) {
-                Toast.makeText(this, R.string.startup_report_share_unavailable, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
     override fun onStop() {
         // Never restore a list of account names captured before another app or task took over.
         accountPicker?.dismiss()
@@ -221,7 +171,7 @@ class WebRecoveryActivity : BaseActivity() {
     }
 
     override fun onDestroy() {
-        preview?.dismiss()
+        diagnostics.dismiss()
         super.onDestroy()
     }
 

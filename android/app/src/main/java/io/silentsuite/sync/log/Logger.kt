@@ -9,7 +9,6 @@
 package io.silentsuite.sync.log
 
 import android.annotation.SuppressLint
-import android.accounts.AccountManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -20,13 +19,11 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.silentsuite.sync.App
-import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
-import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.ActiveAccountManager
+import io.silentsuite.sync.ui.LoggingControlsActivity
 import io.silentsuite.sync.ui.settings.AppPreferences
-import io.silentsuite.sync.ui.settings.SettingsCategory
 import io.silentsuite.sync.utils.NotificationUtils
 import org.apache.commons.lang3.time.DateFormatUtils
 import java.io.File
@@ -51,16 +48,8 @@ object Logger : SharedPreferences.OnSharedPreferenceChangeListener {
         reinitialize()
     }
 
-    /** The exact-generation Settings route attached to the file-logging notification. */
-    internal fun notificationSettingsIntent(context: Context): Intent {
-        val account = ActiveAccountManager.getActiveAccount(context)
-        val creationId = account?.let {
-            AccountManager.get(context).getUserData(it, AccountSettings.KEY_CREATION_ID)
-        }
-        return if (account != null && !creationId.isNullOrBlank())
-            AppSettingsActivity.newIntent(context, account, creationId, SettingsCategory.ADVANCED)
-        else AppSettingsActivity.newIntent(context, SettingsCategory.ADVANCED)
-    }
+    internal fun notificationSettingsIntent(context: Context): Intent =
+        LoggingControlsActivity.newIntent(context, ActiveAccountManager.getActiveIdentity(context))
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         if (key == AppPreferences.KEY_LOG_TO_FILE || key == AppPreferences.KEY_LOG_VERBOSE) {
@@ -101,6 +90,7 @@ object Logger : SharedPreferences.OnSharedPreferenceChangeListener {
                 fileHandler.formatter = PlainTextFormatter.DEFAULT
                 rootLogger.addHandler(fileHandler)
 
+                // Extras do not distinguish PendingIntents. Never retarget an older alert to a replacement row.
                 val prefIntent = notificationSettingsIntent(context)
                 prefIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
@@ -108,7 +98,7 @@ object Logger : SharedPreferences.OnSharedPreferenceChangeListener {
                         .setCategory(NotificationCompat.CATEGORY_STATUS)
                         .setPriority(NotificationCompat.PRIORITY_HIGH)
                         .setSubText(context.getString(R.string.logging_to_external_storage_warning))
-                        .setContentIntent(PendingIntent.getActivity(context, 0, prefIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                        .setContentIntent(PendingIntent.getActivity(context, 0, prefIntent, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                         .setStyle(NotificationCompat.BigTextStyle()
                                 .bigText(context.getString(R.string.logging_to_external_storage, logDir.path)))
                         .setOngoing(true)

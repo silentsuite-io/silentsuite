@@ -63,6 +63,7 @@ internal class WebSettingsChannel(
     @Volatile private var guideRevision = 0L
     private var onTransfers = false
     private var onStorage = false
+    private var reportPage: String? = null
 
     private fun invalidateGuide() {
         guideRevision++
@@ -116,6 +117,9 @@ internal class WebSettingsChannel(
         val storage = storageRoute(url)
         if (onStorage && !storage) actions.leaveStorageReview()
         onStorage = storage
+        val page = reportFragment(url)
+        if (reportPage != null && page != reportPage) actions.leaveReport()
+        reportPage = page
         val transfers = guideRoute(url)
         if (onTransfers && !transfers) invalidateGuide()
         onTransfers = transfers
@@ -277,7 +281,8 @@ internal class WebSettingsChannel(
             send(reply, id, error = if (settings) Error.INVALID else Error.UNAVAILABLE)
             return
         }
-        if (!request.allowedOn(route, settings)) {
+        if (!request.allowedOn(route, settings) ||
+            (request.operation.reporting && !reportRoute(view.url, request))) {
             send(reply, id, error = Error.UNAVAILABLE)
             return
         }
@@ -309,17 +314,22 @@ internal class WebSettingsChannel(
         val systemType = request.systemTypeOn(settings)
         val androidSettings = route == "/settings/android/"
         val accountPrompt = request.operation == Operation.openSignInAgain
-        val pinned = accountPrompt || systemType != null || request.operation.transfer || request.operation.syncRepair ||
+        val syncReport = reportFragment(view.url) == "system-sync" &&
+            (request.operation.reporting || request.operation == Operation.readAccountSettings)
+        val reportUrl = if (request.operation.reporting || syncReport) view.url else null
+        val pinned = accountPrompt || request.operation.reporting || systemType != null || request.operation.transfer || request.operation.syncRepair ||
             request.operation == Operation.beginNotesHandoff || request.operation == Operation.openIntegrationPermissions ||
             request.operation == Operation.readAccountSettings || request.operation == Operation.openAccountPicker
         val revision = routeRevision
         fun sameRoute() = admitted(document) &&
             (!storage || (storageRoute(view.url) && revision == routeRevision)) &&
+            (reportUrl == null || reportUrl == view.url) &&
             (!pinned || (route == path(view.url) && revision == routeRevision)) &&
             (!settings || path(view.url) in settingsPaths)
+        val requiresRepairs = request.operation.syncRepair || (syncReport && request.operation.reporting)
         fun sameMode() = (systemType == null || actions.systemOnly(row, systemType)) &&
-            (!request.operation.syncRepair || actions.repairsEnabled(row))
-        actions.run(row, request, androidSettings, { sameRoute() && sameMode() }) { result, error ->
+            (!requiresRepairs || actions.repairsEnabled(row))
+        actions.run(row, request, androidSettings, { sameRoute() && sameMode() }, syncReport) { result, error ->
             if (sameRoute()) {
                 if (sameMode()) {
                     // A shipped URL alone does not establish that the account restored.
@@ -387,6 +397,25 @@ internal class WebSettingsChannel(
             val uri = URI(url)
             uri.rawPath == "/settings/android/" && uri.rawQuery == null && uri.rawFragment == "android-home"
         }.getOrDefault(false)
+
+        internal fun reportFragment(url: String?): String? = runCatching {
+            val uri = URI(requireNotNull(url))
+            uri.rawFragment?.takeIf { uri.rawPath == "/settings/android/" && uri.rawQuery == null &&
+                (it == "help" || it == "system-sync") }
+        }.getOrNull()
+
+        private fun reportRoute(url: String?, request: WebSettingsProtocol.Request): Boolean {
+            val uri = url?.let { runCatching { URI(it) }.getOrNull() } ?: return false
+            if (uri.rawQuery != null) return false
+            val page = reportFragment(url)
+            return when {
+                request.operation == Operation.saveReportDraft || request.operation == Operation.readReportDraft -> page != null
+                "failure" in request.args || "includeSync" in request.args || request.args["action"] == "clear" ->
+                    page == "system-sync"
+                request.operation == Operation.useReport || request.args["scope"] == "report" -> page == "help"
+                else -> uri.rawFragment == "diagnostics" || uri.rawFragment == "advanced"
+            }
+        }
 
         internal fun guideRoute(url: String?): Boolean = url != null && runCatching {
             val uri = URI(url)

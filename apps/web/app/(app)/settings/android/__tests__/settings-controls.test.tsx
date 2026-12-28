@@ -15,6 +15,7 @@ import {
   type AndroidSettingsRequest,
   type AndroidSettingsResult,
 } from '@/app/lib/android-settings-channel'
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { publishAndroidNotesOwner, androidDomainVisible, runAndroidDomainWrite } from '@/app/lib/android-presentation'
@@ -370,6 +371,28 @@ describe('Android Settings', () => {
     expect(screen.queryByRole('textbox')).toBeNull()
   })
 
+  it('reviews unknown changes in Account before handing off to native confirmation', async () => {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readSignOutCount' ? { count: null } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('account')
+    const signOut = screen.getByRole('button', { name: 'Sign out' })
+    await waitFor(() => expect(signOut).toBeEnabled())
+    const previousState = window.history.state
+    fireEvent.click(signOut)
+    const review = await screen.findByRole('dialog', { name: 'Sign out on this device?' })
+    await waitFor(() => expect(review).toHaveTextContent('Any changes that are only on this device'))
+    expect(bridge.commands.some(command => command.operation === 'reviewDeviceSignOut')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to confirmation' }))
+    await waitFor(() => expect(bridge.commands.filter(command => command.operation === 'reviewDeviceSignOut')).toHaveLength(1))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(window.history.state).toEqual(previousState))
+  })
+
   it('keeps native controls disabled without a negotiated channel', () => {
     const view = renderSettings()
     expect(screen.getByText('Android controls are unavailable.')).toBeInTheDocument()
@@ -516,31 +539,217 @@ describe('Android Settings', () => {
     expect(launches[0].args).toEqual(args)
   })
 
-  it.each([
-    ['Report a problem', 'reportProblem'],
-    ['Feature request', 'requestFeature'],
-    ['Debug info', 'openDebugInfo'],
-    ['Credits and licenses', 'openLicenses'],
-  ])('opens %s without passing any report data', async (label, operation) => {
+  const preview = '1cbdac1d-b7c7-4665-89d7-6aa745cbcdb0'
+  it('reviews current and recovered failures without letting the page supply sync evidence', async () => {
+    const ticket = 'e688ca09-b45f-4c12-930f-184a3f237dcb'
+    const failures = [{ ticket, service: 'calendar', recent: false }, { ticket: preview, service: 'notes', recent: true }]
     const bridge = new FakeBridge(command => {
       const result = command.operation === 'readDeviceSettings' ? device
-        : command.operation === 'readAccountSettings' ? account : null
+        : command.operation === 'readAccountSettings' ? { ...healthy, repairs: { ...repairs, failures } }
+        : command.operation === 'readReportPreview' ? command.args.offset === 0
+          ? { preview, text: 'Diagnostics', more: true } : { preview, text: 'Reviewed history', history: true, more: false }
+        : command.operation === 'useReport' ? { status: 'copied' } : null
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    if (operation === 'openDebugInfo') renderSettings('diagnostics')
-    else {
-      renderSettings('help')
-      expect(await screen.findByText('0.5.26-beta')).toBeVisible()
-      expect(screen.getByRole('link', { name: 'Guide' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/apps/android')
-      expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/faq')
-      expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('rel', 'noreferrer')
-      expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/silentsuite-io/silentsuite')
+    renderSettings()
+    await screen.findByText('Report recent failure · Notes')
+    fireEvent.click(screen.getByRole('button', { name: 'Report this failure · Calendar' }))
+    await screen.findByText('Reviewed history')
+    expect(screen.getByLabelText('Summary')).toHaveValue('Calendar sync failed')
+    expect(screen.getByLabelText('Description (optional)')).not.toBeRequired()
+    expect(bridge.commands.at(-1)?.args).toEqual({ scope: 'report', preview, offset: 11, failure: ticket })
+    fireEvent.click(screen.getByRole('switch', { name: 'Include diagnostic info' }))
+    expect(screen.getByText('Reviewed history')).toBeVisible()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })) })
+    expect(bridge.commands.at(-1)?.args).toEqual({ preview, action: 'copy', kind: 'problem',
+      summary: 'Calendar sync failed', description: '', email: '', include: false, includeSync: true })
+    fireEvent.click(screen.getByRole('switch', { name: 'Include this sync failure and recent sync history' }))
+    expect(screen.queryByText('Reviewed history')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })) })
+    expect(bridge.commands.at(-1)?.args).toMatchObject({ includeSync: false })
+  })
+
+  function installReports() {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readReportPreview' ? command.args.offset === 0
+          ? { preview, text: 'Frozen ', more: true } : { preview, text: 'snapshot', more: false }
+        : command.operation === 'useReport' && command.args.action === 'send' ? { status: 'unconfirmed' }
+        : command.operation === 'useReport' || command.operation === 'useDebugInfo'
+          ? { status: command.args.action === 'copy' ? 'copied' : 'opened' } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    return bridge
+  }
+
+  it('keeps Help links and opens credits without a report', async () => {
+    const bridge = installReports()
+    renderSettings('help')
+    expect(await screen.findByText('0.5.26-beta')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Guide' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/apps/android')
+    expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/faq')
+    expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('rel', 'noreferrer')
+    expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/silentsuite-io/silentsuite')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Credits and licenses' })) })
+    expect(bridge.commands[2]).toMatchObject({ operation: 'readCredits', args: {} })
+  })
+
+  it('keeps edits after a failed focus refresh and dismisses on account mismatch', async () => {
+    let refresh: 'ok' | 'failed' | 'stale' = 'ok'
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'readAccountSettings' && refresh !== 'ok') {
+        bridge.reply({ version: 1, id: command.id, ok: false, error: refresh })
+        return
+      }
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readReportPreview' ? { preview, text: 'Frozen snapshot', more: false } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('help')
+    await screen.findByText('0.5.26-beta')
+    fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+    await screen.findByText('Frozen snapshot')
+    fireEvent.change(screen.getByLabelText('Summary'), { target: { value: 'Unfinished' } })
+    refresh = 'failed'
+    await act(async () => { fireEvent(window, new Event('focus')) })
+    expect(screen.getByLabelText('Summary')).toHaveValue('Unfinished')
+    refresh = 'ok'
+    await act(async () => { fireEvent(window, new Event('focus')) })
+    expect(screen.getByLabelText('Summary')).toHaveValue('Unfinished')
+    refresh = 'stale'
+    await act(async () => { fireEvent(window, new Event('focus')) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(bridge.commands.some(c => c.operation === 'useReport')).toBe(false)
+  })
+
+  it('mirrors edits to the activity and forgets the draft on explicit close', async () => {
+    const original = useAuthStore.getState().user
+    useAuthStore.setState({ user: { id: 'one', email: 'one@example.org', planId: null, emailVerified: true } })
+    const bridge = installReports()
+    const view = renderSettings('help')
+    try {
+      await screen.findByText('0.5.26-beta')
+      fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+      await screen.findByText('Frozen snapshot')
+      fireEvent.change(screen.getByLabelText('Summary'), { target: { value: 'Unfinished' } })
+      const saved = bridge.commands.at(-1)
+      if (saved?.operation !== 'saveReportDraft') throw new Error('No draft saved')
+      expect(JSON.parse(saved.args.text)).toMatchObject({ summary: 'Unfinished', kind: 'problem' })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Close' })) })
+      expect(bridge.commands.at(-1)).toMatchObject({ operation: 'saveReportDraft', args: { text: '' } })
+      expect(bridge.commands.some(c => c.operation === 'useReport')).toBe(false)
+    } finally {
+      view.unmount()
+      useAuthStore.setState({ user: original })
     }
-    await waitFor(() => expect(screen.getByRole('button', { name: label })).toBeEnabled())
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: label })) })
-    expect(bridge.commands[2].operation).toBe(operation)
-    expect(bridge.commands[2].args).toEqual({})
+  })
+
+  it('restores a locked feature draft without resubmitting or exposing it after an account switch', async () => {
+    const original = useAuthStore.getState().user
+    const user = { id: 'one', email: 'one@example.org', planId: null, emailVerified: true }
+    useAuthStore.setState({ user })
+    const text = JSON.stringify({ kind: 'feature', include: false, summary: 'Saved', description: 'Details', email: '' })
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readReportDraft' && JSON.parse(command.args.owner)[0] === user.id ? { text, more: false, locked: true }
+        : command.operation === 'readReportPreview' ? { preview, text: 'Frozen snapshot', more: false } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    const view = renderSettings('help')
+    try {
+      expect(await screen.findByLabelText('Summary')).toHaveValue('Saved')
+      expect(screen.getByLabelText('Description')).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+      expect(bridge.commands.some(c => c.operation === 'useReport' || c.operation === 'saveReportDraft')).toBe(false)
+      await act(async () => { useAuthStore.setState({ user: { ...user, id: 'two', email: 'two@example.org' } }) })
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      view.unmount()
+      useAuthStore.setState({ user: original })
+    }
+  })
+
+  it('names validation fields, keeps Send on preflight refusal and explains missing mail apps', async () => {
+    let refused = false
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'useReport' && refused) {
+        bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+        return
+      }
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readReportPreview' ? { preview, text: 'Frozen snapshot', more: false }
+        : command.operation === 'useReport' && command.args.action === 'email' ? { status: 'noMail' }
+        : { status: 'tooLong', field: 'SUMMARY' }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('help')
+    await screen.findByText('0.5.26-beta')
+    fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+    await screen.findByText('Frozen snapshot')
+    const send = screen.getByRole('button', { name: 'Send' })
+    fireEvent.click(send)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Summary — This is too long.')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Email instead' })) })
+    expect(screen.getByRole('alert')).toHaveTextContent('No email app is available. Use Copy instead.')
+    refused = true
+    await act(async () => { fireEvent.click(send) })
+    expect(send).toBeEnabled()
+  })
+
+  it('edits a full-length draft locally and never retries an unconfirmed send, even after Copy', async () => {
+    const bridge = installReports()
+    renderSettings('help')
+    await screen.findByText('0.5.26-beta')
+    fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+    expect(await screen.findByText('Frozen snapshot')).toBeVisible()
+    const description = '😀'.repeat(4000)
+    fireEvent.change(screen.getByLabelText('Summary'), { target: { value: 'Example' } })
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: description } })
+    fireEvent.click(screen.getByRole('switch', { name: 'Include diagnostic info' }))
+    expect(screen.queryByText('Frozen snapshot')).toBeNull()
+    expect(bridge.commands.slice(2).map(c => c.operation)).toEqual(['readReportPreview', 'readReportPreview'])
+    const send = screen.getByRole('button', { name: 'Send' })
+    await act(async () => { fireEvent.click(send); fireEvent.click(send) })
+    expect(bridge.commands.filter(c => c.operation === 'useReport')).toHaveLength(1)
+    expect(bridge.commands.at(-1)?.args).toEqual({ preview, action: 'send', kind: 'problem', summary: 'Example', description, email: '', include: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    await screen.findByText('Copied')
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+  })
+
+  it('defaults feature requests to no diagnostics and excludes reply email from email drafts', async () => {
+    const bridge = installReports()
+    renderSettings('help')
+    await screen.findByText('0.5.26-beta')
+    fireEvent.click(screen.getByRole('button', { name: 'Feature request' }))
+    expect(screen.getByRole('switch', { name: 'Include diagnostic info' })).not.toBeChecked()
+    fireEvent.change(screen.getByLabelText('Reply email (optional)'), { target: { value: 'reply@example.org' } })
+    const email = screen.getByRole('button', { name: 'Email instead' })
+    await waitFor(() => expect(email).toBeEnabled())
+    await act(async () => { fireEvent.click(email) })
+    expect(bridge.commands.at(-1)?.args).toMatchObject({ preview, action: 'email', kind: 'feature', email: '', include: false })
+  })
+
+  it.each([['Debug info', 'debug'], ['Sync diagnostics', 'scheduling']])('previews %s before sharing only its native snapshot', async (label, scope) => {
+    const bridge = installReports()
+    renderSettings('diagnostics')
+    const open = screen.getByRole('button', { name: label })
+    await waitFor(() => expect(open).toBeEnabled())
+    fireEvent.click(open)
+    expect(await screen.findByText('Frozen snapshot')).toBeVisible()
+    expect(bridge.commands.at(-1)?.args).toEqual({ scope, preview, offset: 7 })
+    expect(Boolean(screen.queryByRole('button', { name: 'Copy' }))).toBe(scope === 'debug')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Share' })) })
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'useDebugInfo', args: { preview, action: 'share' } })
   })
 
   it('reviews current and earlier web data and sends only the selected offer for native confirmation', async () => {
@@ -573,6 +782,77 @@ describe('Android Settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep for now' }))
     expect(screen.queryByText('Earlier sign-in 1')).toBeNull()
     expect(bridge.commands.filter(c => c.operation === 'confirmWebDataDeletion')).toHaveLength(1)
+  })
+
+  it('reads complete APK notices on demand as text and leaves links to the system browser', async () => {
+    const first = 'First 📄 <img src="https://example.org/a"> '
+    const website = 'https://example.org/project'
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readCredits' ? {
+          warranty: 'No warranty', components: [{ title: 'Example 1.0', copyright: 'Authors', website }],
+        }
+        : command.operation === 'readLicense' && command.args.offset === 0 ? { text: first, more: true }
+        : { text: 'Last line. http://fsf.org/', more: false }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('help')
+    const entry = screen.getByRole('button', { name: 'Credits and licenses' })
+    await waitFor(() => expect(entry).toBeEnabled())
+    expect(bridge.commands.some(c => c.operation === 'readCredits')).toBe(false)
+    fireEvent.click(entry)
+    const dialog = screen.getByRole('dialog', { name: 'Credits and licenses' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Example 1.0', expanded: false }))
+    await waitFor(() => expect(dialog).toHaveTextContent(first + 'Last line.'))
+    expect(dialog).toHaveTextContent('No warranty')
+    expect(dialog).toHaveTextContent('© Authors')
+    expect(dialog.querySelector('img')).toBeNull()
+    expect(screen.getByRole('link', { name: website })).toHaveAttribute('rel', 'noreferrer')
+    expect(screen.getByRole('link', { name: 'http://fsf.org/' })).toHaveAttribute('href', 'https://fsf.org/')
+    expect(bridge.commands.filter(c => c.operation === 'readLicense').map(c => c.args))
+      .toEqual([{ index: 0, offset: 0 }, { index: 0, offset: first.length }])
+    fireEvent(screen.getByRole('dialog'), new Event('cancel'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(entry).toHaveFocus()
+  })
+
+  it('ignores a previous notice after switching and retries an unreadable notice from the start', async () => {
+    let pending = ''
+    let failed = false
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'readLicense') {
+        if (command.args.index === 0) { pending = command.id; return }
+        if (!failed) {
+          failed = true
+          bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+          return
+        }
+      }
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readCredits' ? {
+          warranty: 'No warranty', components: ['One', 'Two'].map(title => ({
+            title, website: 'https://example.org/', copyright: 'Authors',
+          })),
+        } : { text: 'Second notice', more: false }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('help')
+    const entry = screen.getByRole('button', { name: 'Credits and licenses' })
+    await waitFor(() => expect(entry).toBeEnabled())
+    fireEvent.click(entry)
+    fireEvent.click(await screen.findByRole('button', { name: 'One' }))
+    await waitFor(() => expect(pending).not.toBe(''))
+    fireEvent.click(screen.getByRole('button', { name: 'Two' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Second notice')).toBeVisible()
+    await act(async () => bridge.reply({ version: 1, id: pending, ok: true, result: { text: 'Stale', more: true } }))
+    expect(screen.queryByText('Stale')).toBeNull()
+    expect(bridge.commands.filter(c => c.operation === 'readLicense').map(c => c.args))
+      .toEqual([{ index: 0, offset: 0 }, { index: 1, offset: 0 }, { index: 1, offset: 0 }])
   })
 
   it('offers provider setup in Import without enabling Android calendar access', async () => {

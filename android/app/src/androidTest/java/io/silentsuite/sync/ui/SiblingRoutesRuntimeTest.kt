@@ -1,6 +1,8 @@
 package io.silentsuite.sync.ui
 
 import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.webapp.WebLicenses
+import io.silentsuite.sync.ui.webapp.WebSettingsProtocol
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.Manifest
@@ -803,6 +805,33 @@ class SiblingRoutesRuntimeTest {
     @Test
     fun aboutHelpRemainsReadableAndSelectedAcrossRecreation() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val viewer = WebLicenses(context)
+        val credits = viewer.credits()
+        val id = java.util.UUID.randomUUID().toString()
+        assertTrue(WebSettingsProtocol.reply(id, credits) != null)
+        val components = LicenseCatalog.visibleComponents(context.assets)
+        val items = credits.getJSONArray("components")
+        assertEquals(components.size, items.length())
+        components.forEachIndexed { index, info ->
+            val item = items.getJSONObject(index)
+            assertEquals(listOfNotNull(info.title, info.version).joinToString(" "), item.getString("title"))
+            assertEquals(info.copyright, item.getString("copyright"))
+            assertEquals(info.website, item.getString("website"))
+            assertTrue(info.website.startsWith("https://"))
+            val text = StringBuilder()
+            do {
+                val page = viewer.page(index, text.length)
+                assertTrue(WebSettingsProtocol.reply(id, page) != null)
+                assertTrue(page.getString("text").isNotEmpty())
+                text.append(page.getString("text"))
+            } while (page.getBoolean("more"))
+            val notice = if (index == 0) LicenseCatalog.read(context.assets, "NOTICE.txt").toString() + "\n\n" else ""
+            val terms = LicenseCatalog.read(context.assets, info.licenseTextFile).toString()
+            assertTrue(terms.isNotBlank())
+            assertEquals(notice + terms, text.toString())
+        }
+        assertTrue(runCatching { viewer.page(components.size, 0) }.isFailure)
+        assertTrue(runCatching { viewer.page(0, Int.MAX_VALUE) }.isFailure)
         ActivityScenario.launch<AboutActivity>(android.content.Intent(context, AboutActivity::class.java)).use { scenario ->
             scenario.onActivity { activity -> activity.findViewById<androidx.viewpager.widget.ViewPager>(R.id.viewpager).currentItem = 1 }
             scenario.recreate()
