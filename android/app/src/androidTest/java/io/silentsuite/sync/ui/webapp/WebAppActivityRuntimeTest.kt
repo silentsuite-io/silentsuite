@@ -118,6 +118,7 @@ import io.silentsuite.sync.ui.settings.SettingsCategory
 import io.silentsuite.sync.ui.setup.AccountCreationRegistry
 import io.silentsuite.sync.ui.setup.ContextualPermissionPlan
 import io.silentsuite.sync.ui.setup.GuardedRecoveryRemoval
+import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.ui.setup.PostLoginSetupActivity
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.ui.setup.PostLoginSyncConfigurator
@@ -603,9 +604,26 @@ class WebAppActivityRuntimeTest {
         val row = identity(account)
         val homeLaunches = instrumentation.addMonitor(WebAppActivity::class.java.name, null, false)
         fun launches() = homeLaunches.hits
-        fun pauseAndResume(recovery: WebRecoveryActivity) = onMain {
-            instrumentation.callActivityOnPause(recovery)
-            instrumentation.callActivityOnResume(recovery)
+        fun pauseAndResume(recovery: WebRecoveryActivity) {
+            // Calling onResume directly skips the framework's post-resume dispatch. The report
+            // waits for AndroidX RESUMED, so put a real native screen on top and return from it.
+            val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+            onMain { recovery.startActivity(Intent(recovery, LoginActivity::class.java)) }
+            val child = await("the account choice over recovery") {
+                onMain {
+                    monitor.getActivitiesInStage(Stage.RESUMED).filterIsInstance<LoginActivity>()
+                        .singleOrNull()?.takeIf {
+                            it.taskId == recovery.taskId && recovery.lifecycle.currentState != Lifecycle.State.RESUMED
+                        }
+                }
+            }
+            onMain { child.finish() }
+            await("the same recovery activity fully resumed") {
+                onMain {
+                    recovery.takeIf { monitor.getLifecycleStageOf(it) == Stage.RESUMED &&
+                        it.lifecycle.currentState == Lifecycle.State.RESUMED }
+                }
+            }
         }
         fun tapRetry(recovery: WebRecoveryActivity) = onMain {
             assertTrue(recovery.findViewById<View>(R.id.web_recovery_retry).performClick())
