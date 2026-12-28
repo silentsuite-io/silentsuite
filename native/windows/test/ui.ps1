@@ -1691,7 +1691,7 @@ function Wait-Accent([string] $Theme, [string] $Hex) {
             $view = $viewer.Current.BoundingRectangle
             if ($box.IsEmpty -or $box.Height -lt 24 -or $box.Top -lt $view.Top -or $box.Bottom -gt $view.Bottom) {
                 $direction = if (-not $box.IsEmpty -and $box.Height -gt 0 -and $box.Top -lt $view.Top) { 'SmallDecrement' } else { 'SmallIncrement' }
-                $scroll.Scroll('NoAmount', $direction)
+                if ($scroll.Current.VerticallyScrollable) { $scroll.Scroll('NoAmount', $direction) }
                 return $false
             }
             if ($box.Width -lt 24) { return $false }

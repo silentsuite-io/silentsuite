@@ -12,6 +12,7 @@ public sealed partial class MainPage
 
     internal bool ChangingOfflineCopy { get; private set; }
     private ReminderTarget? deferredReminder;
+    private bool deferredSync;
     internal bool ClosingAfterCopy { get; private set; }
 
     internal void NotifyCopyClosing()
@@ -34,7 +35,7 @@ public sealed partial class MainPage
     internal void ChangeOfflineCopy(SettingsPage source, bool keep) => Try(async () =>
     {
         if (IsSaving || CopyRestriction is not null || session is not SessionState.SignedIn owner) return;
-        bool Current() => IsLoaded && source.IsLoaded && SectionArea.Content == source && ReferenceEquals(session, owner);
+        bool Current() => IsLoaded && source.IsLoaded && ReferenceEquals(SectionArea.Content, source) && ReferenceEquals(session, owner);
         if (!Current()) return;
 
         var restoreFocus = source.CopyHasFocus;
@@ -70,9 +71,14 @@ public sealed partial class MainPage
             Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = true;
             var reminder = deferredReminder;
             deferredReminder = null;
-            if (SectionArea.Content == source) source.CopyBusy(false);
+            if (ReferenceEquals(SectionArea.Content, source)) source.CopyBusy(false);
             if (Current() && reminder is not null && !IsLocked) Open(reminder);
             else if (Current() && restoreFocus) source.RestoreCopyFocus();
+            if (deferredSync)
+            {
+                deferredSync = false;
+                if (IsLoaded) LoadSync();
+            }
         }
     });
 

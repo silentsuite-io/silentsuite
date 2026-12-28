@@ -229,10 +229,12 @@ public sealed partial class MainPage : UserControl
             var count = queued switch
             {
                 0 => "",
-                1 => " 1 change is queued.",
-                _ => $" {queued} changes are queued.",
+                1 => " 1 change is pending.",
+                _ => $" {queued} changes are pending.",
             };
             UnavailableText.Text = IsLocked ? "Connect to the internet to see your data."
+                : CopyStatus?.Phase == SyncPhase.Failed ? $"Could not load your data. Try syncing again.{count}"
+                : CopyStatus?.Phase == SyncPhase.Syncing ? $"Loading your data…{count}"
                 : $"You’re offline. Reconnect to load your data.{count}";
         }
         UnavailableText.Visibility = VisibleIf(hide);
@@ -247,7 +249,13 @@ public sealed partial class MainPage : UserControl
         if (change == CoreChange.Sync) LoadSync();
     }
 
-    private void LoadSync() => Try(RefreshSync);
+    private void LoadSync()
+    {
+        // The switch waits for its own readback before restoring keyboard focus.
+        // Coalesce notifications until that read has completed.
+        if (ChangingOfflineCopy) deferredSync = true;
+        else Try(RefreshSync);
+    }
 
     private async Task RefreshSync()
     {
@@ -259,7 +267,7 @@ public sealed partial class MainPage : UserControl
         var syncing = status.Phase == SyncPhase.Syncing;
         // Keep the explanation visible during automatic retries. Turning on a
         // copy while offline also cannot populate it until the first sync.
-        if (!syncing) awaitingFirstSync = status.Phase == SyncPhase.Offline && status.LastSynced is null;
+        awaitingFirstSync = status.Phase != SyncPhase.Idle && status.LastSynced is null;
         if (status.CopyState != copyState)
         {
             copyState = status.CopyState;

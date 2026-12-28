@@ -278,7 +278,7 @@ $ready = { Wait-For 'offline restart with one edit' { (Get-Sync) -match '^Offlin
 Check 'an offline restart without a copy explains the missing lists and preserves the queue' {
     foreach ($section in 'Calendar', 'Tasks', 'Contacts', 'Notes') {
         Choose-Page $section
-        Wait-Name "You’re offline. Reconnect to load your data. 1 change is queued." | Out-Null
+        Wait-Name "You’re offline. Reconnect to load your data. 1 change is pending." | Out-Null
         Assert (-not (Find-Id 'NewButton')) "$section does not show a misleading empty view"
     }
     Save-Screenshot 'real-offline-no-copy'
