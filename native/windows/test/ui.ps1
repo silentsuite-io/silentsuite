@@ -1557,6 +1557,7 @@ Check 'keyboard navigation in Settings' {
     Assert (-not (Find-Id 'timeFormat-24h')) 'the profile is separate from preferences'
     if (Find-Name 'Back to Settings' $types::Button) { Invoke-Element (Wait-Name 'Back to Settings' $types::Button) }
     Wait-Name 'PREFERENCES' | Out-Null
+    Assert ((Wait-Id 'Sections').Current.Name -eq 'Settings') 'settings navigation has an accessible name'
     Assert (-not (Find-Id 'SettingsSubscription')) 'self-hosted settings omit subscription'
     (Wait-Id 'SettingsRegion').SetFocus()
     Send '{ENTER}'
@@ -1566,8 +1567,13 @@ Check 'keyboard navigation in Settings' {
     try {
         Choose-Page 'Deutsch'
         Wait-Name 'Sprache und Zeit' | Out-Null
+        Assert ((Wait-Id 'language-en').Current.HelpText -eq 'Sprache') 'language group description in German'
+        if (Find-Id 'Sections') {
+            Assert ((Wait-Id 'Sections').Current.Name -eq 'Einstellungen') 'translated settings navigation'
+        }
         Choose-Page 'Italiano'
         Wait-Name 'Lingua e ora' | Out-Null
+        Assert ((Wait-Id 'language-de').Current.HelpText -eq 'Lingua') 'language group description in Italian'
     } finally {
         Choose-Page 'English'
     }

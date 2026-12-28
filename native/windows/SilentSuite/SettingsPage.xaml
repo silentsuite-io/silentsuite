@@ -53,9 +53,56 @@
       <Setter Property="Foreground" Value="{ThemeResource muted}" />
       <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
+    <Style x:Key="SettingsSegment" TargetType="RadioButton">
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="38" />
+      <Setter Property="UseSystemFocusVisuals" Value="True" />
+      <Setter Property="FocusVisualMargin" Value="2" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Fill" Padding="6,6" Background="{ThemeResource surface}" CornerRadius="6"
+                BorderBrush="{ThemeResource border}" BorderThickness="1">
+              <VisualStateManager.VisualStateGroups>
+                <VisualStateGroup x:Name="CommonStates">
+                  <VisualState x:Name="Normal" />
+                  <VisualState x:Name="PointerOver" />
+                  <VisualState x:Name="Pressed" />
+                  <VisualState x:Name="Disabled">
+                    <VisualState.Setters>
+                      <Setter Target="Fill.Opacity" Value="0.6" />
+                    </VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+                <VisualStateGroup x:Name="CheckStates">
+                  <VisualState x:Name="Unchecked" />
+                  <VisualState x:Name="Checked">
+                    <VisualState.Setters>
+                      <Setter Target="Fill.Background" Value="{ThemeResource primary-strong}" />
+                      <Setter Target="Fill.BorderBrush" Value="{ThemeResource primary-strong}" />
+                      <Setter Target="Label.Foreground" Value="White" />
+                    </VisualState.Setters>
+                  </VisualState>
+                </VisualStateGroup>
+              </VisualStateManager.VisualStateGroups>
+              <ContentPresenter x:Name="Label" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Medium"
+                  Foreground="{ThemeResource foreground}" Content="{TemplateBinding Content}" />
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <!-- Flag artwork from the web language picker. Windows does not render flag emoji. -->
+    <Style x:Key="FlagOutline" TargetType="Border">
+      <Setter Property="CornerRadius" Value="2" />
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
     <DataTemplate x:Key="Flag-en">
-      <Viewbox Width="20" Height="14" AutomationProperties.AccessibilityView="Raw">
+      <Viewbox Width="20" Height="14" Stretch="UniformToFill" AutomationProperties.AccessibilityView="Raw">
+        <Viewbox.Clip>
+          <RectangleGeometry Rect="0,0,20,14" />
+        </Viewbox.Clip>
         <Canvas Width="60" Height="30" Background="#012169">
           <Path Stroke="White" StrokeThickness="6" Data="M0 0 L60 30 M60 0 L0 30" />
           <Path Fill="#C8102E" Data="M0 0 L30 15 H25.53 L0 2.24 Z M60 0 L30 15 V12.76 L55.53 0 Z M60 30 L30 15 H34.47 L60 27.76 Z M0 30 L30 15 V17.24 L4.47 30 Z" />
@@ -85,10 +132,12 @@
           <ColumnDefinition x:Name="NavWidth" Width="232" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <StackPanel x:Name="Sections" AutomationProperties.Name="Settings" Margin="0,0,32,0" Spacing="16" />
+        <local:SettingsNavigationPanel x:Name="Sections" Margin="0,0,32,0" Spacing="16"
+            AutomationProperties.LandmarkType="Navigation" AutomationProperties.AccessibilityView="Control" />
         <StackPanel x:Name="Detail" Grid.Column="1" Spacing="24">
+          <!-- In narrow detail views this is the only visible Settings heading. -->
           <Button x:Name="Back" Visibility="Collapsed" Click="OnBack" Style="{StaticResource QuietButton}"
-              MinHeight="44" AutomationProperties.Name="Back to Settings">
+              MinHeight="44" AutomationProperties.Name="Back to Settings" AutomationProperties.HeadingLevel="Level1">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <local:Icon Symbol="chevron-left" FontSize="16" Foreground="{ThemeResource muted}" />
               <TextBlock x:Name="BackLabel" Text="Settings" />

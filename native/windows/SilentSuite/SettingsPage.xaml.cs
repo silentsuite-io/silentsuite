@@ -2,11 +2,18 @@
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using SilentSuite.Core;
 using Windows.ApplicationModel.DataTransfer;
 
 namespace SilentSuite;
+
+// A plain StackPanel has no automation peer to expose the navigation landmark.
+public sealed partial class SettingsNavigationPanel : StackPanel
+{
+    protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
+}
 
 public sealed partial class SettingsPage : UserControl
 {
@@ -21,7 +28,7 @@ public sealed partial class SettingsPage : UserControl
 
     private readonly MainPage page;
     private readonly Dictionary<string, ComboBox> fields = [];
-    private readonly Dictionary<string, List<RadioButton>> segments = [];
+    private readonly Dictionary<string, (TextBlock Title, List<RadioButton> Buttons)> segments = [];
     private readonly Dictionary<TextBlock, string> translated = [];
     private bool filling;
     private bool signedIn;
@@ -116,13 +123,13 @@ public sealed partial class SettingsPage : UserControl
         translated.Add(title, label);
         panel.Children.Add(title);
         var row = new Grid { ColumnSpacing = 8 };
-        segments.Add(key, []);
+        segments.Add(key, (title, []));
         foreach (var (value, text) in choices)
         {
             var button = new RadioButton
             {
                 Content = text,
-                GroupName = key, Tag = value, Style = (Style)Application.Current.Resources["Segment"],
+                GroupName = key, Tag = value, Style = (Style)Resources["SettingsSegment"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             AutomationProperties.SetAutomationId(button, key + "-" + value);
@@ -133,19 +140,21 @@ public sealed partial class SettingsPage : UserControl
                 {
                     button.Language = value;
                     button.MinHeight = 44;
-                    line.Children.Add((UIElement)((DataTemplate)Resources["Flag-" + value]).LoadContent());
+                    var flag = new Grid { Width = 20, Height = 14, CornerRadius = new CornerRadius(2) };
+                    flag.Children.Add((UIElement)((DataTemplate)Resources["Flag-" + value]).LoadContent());
+                    flag.Children.Add(new Border { Style = (Style)Resources["FlagOutline"] });
+                    line.Children.Add(flag);
                 }
                 line.Children.Add(new TextBlock { Text = text });
                 if (key == "timeFormat")
                     line.Children.Add(new TextBlock { Text = value == "12h" ? "7:00 PM" : "19:00", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
                 button.Content = line;
             }
-            AutomationProperties.SetHelpText(button, label);
             AutomationProperties.SetName(button, text);
             Grid.SetColumn(button, row.ColumnDefinitions.Count);
             row.ColumnDefinitions.Add(new ColumnDefinition());
             row.Children.Add(button);
-            segments[key].Add(button);
+            segments[key].Buttons.Add(button);
             button.Checked += (_, _) =>
             {
                 if (filling) return;
@@ -283,7 +292,7 @@ public sealed partial class SettingsPage : UserControl
             ShowCancelled.IsChecked = settings?.TasksCancelledExpanded == true;
         }
         filling = true;
-        foreach (var (key, buttons) in segments)
+        foreach (var (key, group) in segments)
         {
             var value = key switch
             {
@@ -293,8 +302,9 @@ public sealed partial class SettingsPage : UserControl
                 _ => settings?.FirstDayOfWeek,
             };
             var local = key is "language" or "theme";
-            foreach (var button in buttons)
+            foreach (var button in group.Buttons)
             {
+                AutomationProperties.SetHelpText(button, group.Title.Text);
                 button.IsEnabled = local || enabled;
                 if ((local || !busy) && value is not null) button.IsChecked = Equals(button.Tag, value);
             }
@@ -505,6 +515,7 @@ public sealed partial class SettingsPage : UserControl
         Detail.Visibility = overview ? Visibility.Collapsed : Visibility.Visible;
         Back.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
         Heading.Text = BackLabel.Text = page.Translate("Settings");
+        AutomationProperties.SetName(Sections, Heading.Text);
         AutomationProperties.SetName(Back, page.AppLanguage == "en" ? "Back to Settings" : page.Translate("Settings"));
         foreach (var (block, text) in translated)
             block.Text = block.Style == (Style)Resources["GroupTitle"] ? page.Translate(text).ToUpperInvariant() : page.Translate(text);

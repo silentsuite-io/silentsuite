@@ -857,38 +857,27 @@
   </Style>
   <Style x:Key="Segment" TargetType="RadioButton">
     <Setter Property="MinWidth" Value="0" />
-    <Setter Property="MinHeight" Value="38" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Height" Value="40" />
     <Setter Property="UseSystemFocusVisuals" Value="True" />
     <Setter Property="FocusVisualMargin" Value="2" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="RadioButton">
-          <Border x:Name="Fill" Padding="6,6" Background="{ThemeResource surface}" CornerRadius="6"
-              BorderBrush="{ThemeResource border}" BorderThickness="1">
+          <Border x:Name="Fill" Padding="14,0" Background="{ThemeResource surface}">
             <VisualStateManager.VisualStateGroups>
-              <VisualStateGroup x:Name="CommonStates">
-                <VisualState x:Name="Normal" />
-                <VisualState x:Name="PointerOver" />
-                <VisualState x:Name="Pressed" />
-                <VisualState x:Name="Disabled">
-                  <VisualState.Setters>
-                    <Setter Target="Fill.Opacity" Value="0.6" />
-                  </VisualState.Setters>
-                </VisualState>
-              </VisualStateGroup>
               <VisualStateGroup x:Name="CheckStates">
                 <VisualState x:Name="Unchecked" />
                 <VisualState x:Name="Checked">
                   <VisualState.Setters>
                     <Setter Target="Fill.Background" Value="{ThemeResource primary-strong}" />
-                    <Setter Target="Fill.BorderBrush" Value="{ThemeResource primary-strong}" />
                     <Setter Target="Label.Foreground" Value="White" />
                   </VisualState.Setters>
                 </VisualState>
               </VisualStateGroup>
             </VisualStateManager.VisualStateGroups>
-            <ContentPresenter x:Name="Label" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Medium"
-                Foreground="{ThemeResource foreground}" Content="{TemplateBinding Content}" />
+            <TextBlock x:Name="Label" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Medium"
+                Foreground="{ThemeResource muted}" Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" />
           </Border>
         </ControlTemplate>
       </Setter.Value>

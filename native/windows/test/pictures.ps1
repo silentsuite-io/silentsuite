@@ -73,14 +73,23 @@ function Take([string] $Name, [switch] $KeepsPointer) {
     $graphics.Dispose(); $image.Dispose()
 }
 
+function Assert-ViewSwitcher {
+    # At 100% scale the two labels have 14 px of padding on each side inside one shared border.
+    $week = (Wait-Id 'WeekItem').Current.BoundingRectangle
+    $month = (Wait-Id 'MonthItem').Current.BoundingRectangle
+    $add = (Wait-Id 'NewButton').Current.BoundingRectangle
+    Assert ([Math]::Abs($add.Left - $month.Right - 9) -le 1) 'the view switcher and new event button stay together'
+    Assert ($week.Height -eq 40 -and $month.Height -eq 40 -and $week.Top -eq $month.Top) "40 px tall switcher ($week, $month)"
+    Assert ([Math]::Abs($week.Width - 66) -le 1 -and [Math]::Abs($month.Width - 71) -le 1 -and
+        $week.Right -eq $month.Left) "Week and Month keep their widths and meet without a gap ($week, $month)"
+}
+
 function Take-WeekAndPicker {
     foreach ($title in 'Lisbon', 'Office closed') {
         $bar = (Wait-Event $title).Current.BoundingRectangle
         Assert ($bar.Height -eq 20) "$title uses the Week all-day height"
     }
-    $month = (Wait-Id 'MonthItem').Current.BoundingRectangle
-    $add = (Wait-Id 'NewButton').Current.BoundingRectangle
-    Assert ([Math]::Abs($add.Left - $month.Right - 9) -le 1) 'the view switcher and new event button stay together'
+    Assert-ViewSwitcher
     Take 'calendar-week'
     Click-On 'December 21–27, 2026'
     Wait-Id 'PickerMonth12' | Out-Null
@@ -108,6 +117,7 @@ function Take-Month {
         Assert ($bar.Height -eq 22) "month bar height on $start"
         Assert ([Math]::Abs($last.Right - $first.Left - $bar.Width - $inset) -le 1) "month bar width on $start"
     }
+    Assert-ViewSwitcher
     Take 'calendar-month'
 }
 
