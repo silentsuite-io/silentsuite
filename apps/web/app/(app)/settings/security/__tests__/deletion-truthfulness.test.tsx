@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
@@ -15,7 +16,7 @@ import {
 } from '@/app/lib/account-epoch'
 import SecurityPage from '../page'
 import { ErasureStatus } from '@/app/components/erasure-status'
-import { readErasure, rememberErasure } from '@/app/lib/erasure-receipt'
+import { forgetErasure, readErasure, rememberErasure, storedErasure } from '@/app/lib/erasure-receipt'
 
 const mocks = vi.hoisted(() => {
   const logout = vi.fn()
@@ -953,37 +954,67 @@ describe('paired hosted erasure in Settings', () => {
       method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', body: JSON.stringify({ operationId }),
     }))
     expect(JSON.stringify(localStorage)).not.toContain(operationId)
-    for (const secret of [deletionProof, code, 'typed', HOSTED_USER.email]) {
+    for (const secret of [deletionProof, code, 'typed', HOSTED_USER.email, operationId, HOSTED_USER.id]) {
       expect(JSON.stringify(sessionStorage)).not.toContain(secret)
     }
   })
 
+  it('keeps only encrypted data in this tab and rejects corrupted and expired receipts', async () => {
+    const stored = await rememberErasure(operationId, HOSTED_USER.id, () => true)
+    expect(stored).toBeTruthy()
+    expect(stored).not.toContain(operationId)
+    expect(stored).not.toContain(HOSTED_USER.id)
+    const [iv, cipher] = JSON.parse(stored!)
+    cipher[0] ^= 1
+    sessionStorage.setItem('silentsuite-erasure-receipt', JSON.stringify([iv, cipher]))
+    expect(await readErasure()).toBeNull()
+    expect(storedErasure()).toBeNull()
+
+    await rememberErasure(operationId, HOSTED_USER.id, () => true)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86400001)
+    try {
+      expect(await readErasure()).toBeNull()
+      expect(storedErasure()).toBeNull()
+    } finally { now.mockRestore() }
+  })
+
+  it('cannot save or clear a receipt on behalf of a stale dialog', async () => {
+    const first = await rememberErasure(operationId, HOSTED_USER.id, () => true)
+    const next = await rememberErasure(operationId, 'replacement', () => true)
+    expect(next).toBeTruthy()
+    expect(await rememberErasure(operationId, HOSTED_USER.id, () => false)).toBeNull()
+    forgetErasure(first!)
+    expect(storedErasure()).toBe(next)
+    expect((await readErasure())?.userId).toBe('replacement')
+  })
+
   it('recovers after reload, keeps 404 uncertain and clears the handle only on verified completion', async () => {
-    rememberErasure(operationId, HOSTED_USER.id)
+    await rememberErasure(operationId, HOSTED_USER.id, () => true)
     authStore.setState({ user: null })
     fetchMock.mockResolvedValueOnce(reply(404, {})).mockResolvedValueOnce(reply(200, { stage: 'accepted' }))
       .mockResolvedValueOnce(reply(200, { stage: 'erased' }))
     const view = renderWithIntl(<ErasureStatus />)
     expect(await screen.findByText(/couldn’t confirm/)).toBeInTheDocument()
-    expect(readErasure()?.operationId).toBe(operationId)
+    expect((await readErasure())?.operationId).toBe(operationId)
     view.unmount()
     renderWithIntl(<ErasureStatus />)
     expect(await screen.findByText(/still pending/)).toBeInTheDocument()
     fireEvent.click(screen.getByText('Check deletion status'))
     expect(await screen.findByText('Your account has been deleted.')).toBeInTheDocument()
-    expect(readErasure()).toBeNull()
+    expect(await readErasure()).toBeNull()
     expect(document.body.textContent).not.toContain(operationId)
   })
 
   it('discards late status on a new account with the same email', async () => {
-    rememberErasure(operationId, HOSTED_USER.id)
+    await rememberErasure(operationId, HOSTED_USER.id, () => true)
     const pending = deferred<Response>()
     fetchMock.mockImplementation((path: string) => path === url + '/status' ? pending.promise : Promise.resolve(reply(503, {})))
     renderWithIntl(<SecurityPage />)
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(url + '/status', expect.anything()))
     act(() => authStore.setState({ user: { ...HOSTED_USER, id: 'new' } }))
     await act(async () => pending.resolve(reply(200, { stage: 'erased' })))
-    expect(readErasure()).toBeNull()
+    await waitFor(() => expect(storedErasure()).toBeNull())
+    expect(await readErasure()).toBeNull()
     expect(screen.queryByText('Your account has been deleted.')).toBeNull()
     expect(screen.getByRole('button', { name: 'Delete my account' })).toBeEnabled()
     expect(mocks.logout).not.toHaveBeenCalled()

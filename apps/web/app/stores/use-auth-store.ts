@@ -4696,7 +4696,7 @@ export function watchSignedOutElsewhere(): () => void {
 // A 2FA code step still waiting then (an unlock, for example) closes without sending its code.
 useAuthStore.subscribe((state, previous) => {
   if (previous.user && !state.user) cancelMfaSignIns()
-  if (state.user && state.user.id !== previous.user?.id) readErasure(state.user.id)
+  if (state.user && state.user.id !== previous.user?.id) void readErasure(state.user.id)
   if (state.user && state.deletionAccepted) useAuthStore.setState({ deletionAccepted: false })
 })
 

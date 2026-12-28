@@ -86,20 +86,26 @@ export async function confirmErasure(
     }
     if (typeof proof?.deletionProof !== 'string' || !/^[\w-]{43}$/.test(proof.deletionProof)) return 'unavailable'
     if (Date.now() >= expiresAt) return 'invalid'
-    const response = await withSessionLock(async () => {
+    const submission = await withSessionLock(async () => {
       if (!active() || !owner.current() || !owner.userId) return null
       if (Date.now() >= expiresAt) return null
-      rememberErasure(operationId, owner.userId)
+      const current = () => active() && owner.current() && Date.now() < expiresAt
+      const stored = await rememberErasure(operationId, owner.userId, current)
+      if (!current()) {
+        if (stored) forgetErasure(stored)
+        return null
+      }
       submitted = true
-      return billing({ operationId, code, deletionProof: proof.deletionProof })
+      return { response: await billing({ operationId, code, deletionProof: proof.deletionProof }), stored }
     })
-    if (!response) return 'changed'
+    if (!submission) return 'changed'
+    const { response, stored } = submission
     const body = await response.json().catch(() => null)
     if (!owner.current()) return 'changed'
     if (response.status === 202 && body?.stage === 'accepted' && body.operationId === operationId) return 'accepted'
     // The proof is single-use. A missing receipt cannot establish whether the request committed.
     if (response.status >= 400 && response.status < 500 && response.status !== 408) {
-      forgetErasure(operationId)
+      if (stored) forgetErasure(stored)
       return billingFailure(response.status, body?.error)
     }
   } catch {

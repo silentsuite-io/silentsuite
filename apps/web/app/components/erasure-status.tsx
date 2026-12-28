@@ -3,29 +3,31 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
-import { erasureStatus, forgetErasure, readErasure } from '@/app/lib/erasure-receipt'
+import { erasureStatus, forgetErasure, readErasure, storedErasure } from '@/app/lib/erasure-receipt'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
 export function ErasureStatus({ userId, children }: { userId?: string; children?: ReactNode }) {
   const t = useTranslations('Erasure')
   const accepted = useAuthStore(s => s.deletionAccepted)
-  const [status, setStatus] = useState<'pending' | 'erased' | 'unknown' | 'waiting' | null>(null)
+  const [status, setStatus] = useState<'pending' | 'erased' | 'unknown' | 'waiting' | null>(() => storedErasure() ? 'waiting' : null)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    const receipt = readErasure(userId)
-    if (!receipt) {
+    const stored = storedErasure()
+    if (!stored) {
       setStatus(null)
       return
     }
     let current = true
     setStatus('waiting')
-    void erasureStatus(receipt.operationId).then(result => {
-      if (!current || useAuthStore.getState().user?.id !== userId
-        || readErasure()?.operationId !== receipt.operationId) return
+    void readErasure(userId).then(async receipt => {
+      if (!current || useAuthStore.getState().user?.id !== userId) return
+      if (!receipt) return setStatus(null)
+      const result = await erasureStatus(receipt.operationId)
+      if (!current || useAuthStore.getState().user?.id !== userId || storedErasure() !== stored) return
       setStatus(result)
       if (result === 'erased') {
-        forgetErasure(receipt.operationId)
+        forgetErasure(stored)
         if (!userId) useAuthStore.setState({ deletionAccepted: false })
       }
     })
