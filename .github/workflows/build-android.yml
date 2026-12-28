@@ -1778,6 +1778,9 @@ jobs:
           fi
 
       - name: Run the client certificate runtime test
+        id: mtls
+        continue-on-error: true
+        timeout-minutes: 25
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 35
@@ -1786,6 +1789,29 @@ jobs:
           emulator-options: -no-window -no-audio -no-boot-anim -camera-back none -gpu swiftshader_indirect
           disable-animations: true
           script: bash android/scripts/run-mtls-runtime.sh "${{ runner.temp }}/mtls" android/app/build/outputs/mtls-runtime
+
+      # Only a dead emulator gets a second try. A failed test stays a failed job.
+      - name: End its dead emulator
+        if: steps.mtls.outcome == 'failure' && hashFiles('android/app/build/outputs/mtls-runtime/emulator-died') != ''
+        run: pkill -9 -f qemu-system || true
+
+      - name: Run it once more after a dead emulator
+        id: mtlsagain
+        if: steps.mtls.outcome == 'failure' && hashFiles('android/app/build/outputs/mtls-runtime/emulator-died') != ''
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -no-audio -no-boot-anim -camera-back none -gpu swiftshader_indirect -feature -Vulkan
+          disable-animations: true
+          script: bash android/scripts/run-mtls-runtime.sh "${{ runner.temp }}/mtls" android/app/build/outputs/mtls-runtime-again
+
+      - name: Require the client certificate runtime test
+        if: steps.mtls.outcome != 'success' && steps.mtlsagain.outcome != 'success'
+        run: exit 1
 
       # Reported, not required: see run-mtls-runtime.sh. Own servers stay off in release builds until this passes.
       - name: Drive the packaged web app on an own server (not required)
@@ -1841,6 +1867,7 @@ jobs:
           name: mtls-runtime-${{ github.sha }}
           path: |
             android/app/build/outputs/mtls-runtime/
+            android/app/build/outputs/mtls-runtime-again/
             android/app/build/outputs/mtls-web/
             android/app/build/outputs/mtls-web-again/
           if-no-files-found: warn
