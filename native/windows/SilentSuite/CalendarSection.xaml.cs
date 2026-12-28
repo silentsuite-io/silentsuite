@@ -198,12 +198,8 @@ public sealed partial class CalendarSection : Section
             : start.Month != end.Month ? $"{start:MMMM d} – {end:MMMM d, yyyy}"
             : $"{start:MMMM d}–{end:d, yyyy}";
         Badge.Visibility = VisibleIf(view == WeekItem);
-        // In Month, the heading itself opens the menu. Keep the same focus and keyboard target.
-        Grid.SetColumn(ViewButton, view == MonthItem ? 0 : 1);
-        ViewButton.Width = view == MonthItem ? double.NaN : 24;
-        ViewButton.Tag = view == MonthItem ? "" : "chevron-down";
-        Caption.ColumnSpacing = view == MonthItem ? 4 : 8;
         AgendaItem.Visibility = VisibleIf(view == AgendaItem);
+        ArrangeCaption();
         WeekNumber.Text = $"Week {(start.AddDays(3).DayOfYear - 1) / 7 + 1}";
         var zone = Dates.Zone;
         var local = TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found) ? found : TimeZoneInfo.Local;
@@ -213,13 +209,34 @@ public sealed partial class CalendarSection : Section
         ToolTipService.SetToolTip(Zone, Zone.Text);
     }
 
+    private double toolbarWidth;
+
     private void OnLayoutChanged(object sender, SizeChangedEventArgs e)
     {
-        var narrow = e.NewSize.Width < 790;
+        toolbarWidth = e.NewSize.Width;
+        ArrangeCaption();
+    }
+
+    private void ArrangeCaption()
+    {
+        var narrow = toolbarWidth < 790;
+        var compactWeek = narrow && view == WeekItem;
+        // The date itself opens the menu when there is no space for a separate arrow.
+        var overlay = view == MonthItem || compactWeek;
+        Grid.SetColumn(ViewButton, overlay ? 0 : 1);
+        ViewButton.Width = overlay ? double.NaN : 24;
+        ViewButton.Tag = overlay ? "" : "chevron-down";
+        Caption.ColumnSpacing = view == MonthItem ? 4 : 8;
         NewLabel.Visibility = VisibleIf(!narrow);
-        Grid.SetRow(Caption, narrow ? 1 : 0);
-        Grid.SetColumn(Caption, narrow ? 0 : 3);
-        Grid.SetColumnSpan(Caption, narrow ? 6 : 1);
+        var separate = toolbarWidth < 640 || (narrow && view == AgendaItem);
+        Grid.SetRow(Caption, separate ? 1 : 0);
+        Grid.SetColumn(Caption, separate ? 0 : 3);
+        Grid.SetColumnSpan(Caption, separate ? 6 : 1);
+        PeriodTitle.MaxWidth = compactWeek && !separate ? 142 : double.PositiveInfinity;
+        PeriodTitle.TextWrapping = compactWeek && !separate ? TextWrapping.Wrap : TextWrapping.NoWrap;
+        PeriodTitle.MaxLines = 2;
+        WeekNumber.MaxWidth = compactWeek && !separate ? 36 : double.PositiveInfinity;
+        WeekNumber.TextWrapping = TextWrapping.Wrap;
     }
 
     private void Step(int direction) => GoTo(

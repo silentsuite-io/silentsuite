@@ -250,7 +250,20 @@ public sealed partial class WeekView : UserControl
             {
                 var time = EventButtons.Text(start, 10.88);
                 Place(content, time, 0, 1);
-                content.SizeChanged += (_, e) => time.Visibility = e.NewSize.Width < 86 ? Visibility.Collapsed : Visibility.Visible;
+                // Preserve the start time on short events. The full title is still in the tooltip and accessible name.
+                content.SizeChanged += (_, e) =>
+                {
+                    if (e.NewSize.Width < 86)
+                    {
+                        time.Visibility = Visibility.Collapsed;
+                        title.Text = (item.Repeats ? "↻  " : "") + start;
+                    }
+                    else
+                    {
+                        title.Text = EventButtons.Caption(item);
+                        time.Visibility = Visibility.Visible;
+                    }
+                };
             }
         }
         else
