@@ -638,9 +638,18 @@ impl Shown<'_> {
 
     /// For the editor, in the event's own zone.
     pub(crate) fn draft(&self, calendar_id: &str, host: &TimeZone) -> EventDraft {
-        let zone = self.event.repeat_zone().map(known_zone);
-        let own = zone.as_ref().unwrap_or(host);
-        let span = self.span_from(own, || Some(zone_name(zone.as_ref()?, self.event.zone())));
+        // UTC is only a display fallback. Keep an unresolved name in the editor.
+        let written = self.event.repeat_zone();
+        let zone = written.and_then(resolve_time_zone);
+        let fallback = TimeZone::UTC;
+        let own = match written {
+            None => host,
+            Some(_) => zone.as_ref().unwrap_or(&fallback),
+        };
+        let span = self.span_from(own, || match &zone {
+            Some(zone) => Some(zone_name(zone, self.event.zone())),
+            None => written.map(str::to_owned),
+        });
         let text = |own: &Option<String>, series: &Option<String>| {
             own.as_ref()
                 .or(series.as_ref())

@@ -123,7 +123,8 @@ impl RealAccount {
         scope: EditScope,
         replaces: Option<&str>,
     ) -> Result<SaveResult> {
-        check(draft)?;
+        // The original revision determines whether a custom zone can be preserved.
+        crate::days::check_fields(draft)?;
         let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
         lock(&self.view).require_writable(Kind::Event, calendar)?;
         let replaces = self.replaced(replaces)?;
@@ -159,7 +160,7 @@ impl RealAccount {
         };
         let moved_to = match (Event::read(&opened.text), Event::read(&content)) {
             (Some(before), Some(after)) if scope == EditScope::AllOccurrences => {
-                let key = edit::moved_key(&before, &after, key, &TimeZone::system());
+                let key = edit::moved_key(&before, &after, key, &draft, &TimeZone::system());
                 Some(crate::view::occurrence_id(calendar, uid, key))
             }
             _ => None,
@@ -455,6 +456,11 @@ impl Open {
             return Ok(SaveResult::Saved);
         };
         let state = change.state;
+        // A refused split needs fresh consent even when retrying a later
+        // change that depends on it. Do not silently truncate the original.
+        if change.scope == EditScope::ThisAndFuture && !change.is_waiting() {
+            return Ok(SaveResult::Conflict);
+        }
         if matches!(state, WaitingState::Conflict | WaitingState::Unreadable) {
             return Ok(SaveResult::Conflict);
         }

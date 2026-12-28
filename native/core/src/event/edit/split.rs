@@ -232,7 +232,7 @@ impl Cut {
         {
             return Err(unsafe_split());
         }
-        match update_all(&event, self.later, &original, &next, stamp)? {
+        match update_all(&event, self.later, &original, &next, stamp, false)? {
             Edited::Content(content, None) => Ok(Edited::Content(self.earlier, Some(content))),
             Edited::Refused(reason) => Ok(Edited::Refused(reason)),
             _ => Err(unsafe_split()),
