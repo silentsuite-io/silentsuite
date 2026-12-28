@@ -832,7 +832,8 @@ impl Open {
         }
         // A restart between the collection listing and the first item page
         // must not advance the reminder clock past events still to arrive.
-        self.is_read = self.collections.values().any(|list| !list.items.is_empty());
+        self.is_read = (!view.collections.is_empty() && behind.is_empty())
+            || self.collections.values().any(|list| !list.items.is_empty());
         if !lost.is_empty() {
             // Only a full list has them again.
             self.stoken = None;

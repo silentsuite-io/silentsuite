@@ -565,3 +565,23 @@ fn a_broken_list_does_not_silence_reminders_in_the_other_lists() {
     assert_eq!(sync(&mut account), SyncPhase::Failed);
     assert_eq!(take(&mut account, at(9, 46)), ["Lunch"]);
 }
+
+#[test]
+fn restarting_with_only_collection_headers_preserves_the_reminder_mark() {
+    let device = device(&[lunch()]);
+    let mut account = device.start_offline();
+    assert_eq!(take(&mut account, at(9, 44)), nothing());
+    account.set_offline_copy(false).unwrap();
+    drop(account);
+
+    device.line.loses.set(Loses::Nothing);
+    let mut account = device.start();
+    account.step();
+    account.set_offline_copy(true).unwrap();
+    drop(account);
+    let mut account = device.start_offline();
+    assert_eq!(take(&mut account, at(9, 45)), nothing());
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(take(&mut account, at(9, 46)), ["Lunch"]);
+}
