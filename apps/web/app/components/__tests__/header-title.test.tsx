@@ -220,8 +220,8 @@ it('keeps the user menu open and usable after a click on the email address', asy
   expect(screen.queryByRole('menu')).toBeNull()
 })
 
-it('opens the current phone collection controls and keeps the separate account menu', () => {
-  nav.android = false
+it.each([true, false])('opens collections at the right of the phone header (Android %s)', (android) => {
+  nav.android = android
   const open = vi.fn()
   function Tasks() {
     useCollectionMenu('tasks', open)
@@ -231,6 +231,7 @@ it('opens the current phone collection controls and keeps the separate account m
   const page = render(<Tasks />)
   const button = screen.getByRole('button', { name: 'Manage task lists' })
   expect(button).toHaveClass('md:hidden')
+  expect(button.nextElementSibling).toBeNull()
   fireEvent.click(button)
   expect(open).toHaveBeenCalledOnce()
   expect(screen.getByRole('button', { name: 'User menu' })).toBeVisible()

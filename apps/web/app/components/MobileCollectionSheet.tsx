@@ -2,6 +2,9 @@
 
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { CalendarListPanel } from './CalendarListPanel'
@@ -19,7 +22,7 @@ interface MobileCollectionSheetProps {
 }
 
 /**
- * Mobile-only left drawer that exposes the existing collection management
+ * Mobile-only right drawer that exposes the existing collection management
  * panels (calendars / task lists / address books / notebooks) which are
  * otherwise only reachable via the desktop sidebar (`hidden md:flex`). The
  * panels are reused as-is so all CRUD logic stays in one place.
@@ -51,10 +54,10 @@ function focusableIn(sheet: HTMLElement) {
 export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionSheetProps) {
   const t = useTranslations('SharedCollections')
   const notesT = useTranslations('Notes')
-  // The notes sheet is named for what it lists, as the button that opens it is.
-  const title = type === 'notes' ? notesT('notebooks') : t('title')
+  const settings = useTranslations('SettingsNavigation')
+  const names = useTranslations('SystemSync.collections')
+  const title = type === 'notes' ? notesT('notebooks') : names(type)
   const closeLabel = type === 'notes' ? notesT('closeNotebooks') : t('close')
-  useAndroidOverlayBack(type !== 'notes' && open, onClose)
   const sheetRef = useRef<HTMLDivElement>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
@@ -130,14 +133,14 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
         aria-hidden="true"
       />
 
-      {/* Left drawer; dvh tracks the mobile browser chrome. The list below the header scrolls and
+      {/* Right drawer; dvh tracks the mobile browser chrome. The list below the header scrolls and
           carries the safe-area padding that keeps the last row above the home indicator. */}
       <div
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="fixed inset-y-0 left-0 w-[min(22rem,94vw)] z-[60] has-[[role=dialog]]:z-[70] flex max-h-[100vh] flex-col overflow-hidden border-r border-[rgb(var(--border))] bg-[rgb(var(--background))] shadow-2xl supports-[height:1dvh]:max-h-[100dvh]"
+        className="fixed inset-y-0 right-0 w-[min(22rem,94vw)] z-[60] has-[[role=dialog]]:z-[70] flex max-h-[100vh] flex-col overflow-hidden border-l border-[rgb(var(--border))] bg-[rgb(var(--background))] shadow-2xl supports-[height:1dvh]:max-h-[100dvh]"
       >
         {/* Header. Outside the scrolling body, so no row can be drawn over the title and Close or
             scrolled under them, whatever the engine does when it scrolls a focused row into view. */}
@@ -181,10 +184,37 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
             {type === 'tasks' && <TaskListPanel />}
             {type === 'contacts' && <ContactListPanel />}
             {type === 'notes' && <NotebookListPanel />}
+            {isAndroidBundle && type !== 'notes' ? (
+              <AndroidSharingButton label={settings('sharing')} onClose={onClose} />
+            ) : (
+              <Link href={sharingPath} className={sharingClass}>{settings('sharing')}</Link>
+            )}
           </div>
         </div>
       </div>
     </>,
     document.body,
+  )
+}
+
+const sharingPath = '/settings/sharing/'
+const sharingClass = 'flex min-h-[44px] w-full items-center border-t border-[rgb(var(--border))] px-4 text-sm'
+
+// Like the navigation drawer, let Android pop the overlay before pushing Settings.
+function AndroidSharingButton({ label, onClose }: { label: string; onClose: () => void }) {
+  const router = useRouter()
+  const pending = useRef(false)
+  useAndroidOverlayBack(true, () => {
+    onClose()
+    if (pending.current) router.push(sharingPath)
+  })
+  return (
+    <button type="button" className={sharingClass} onClick={() => {
+      if (pending.current) return
+      pending.current = true
+      window.history.back()
+    }}>
+      {label}
+    </button>
   )
 }

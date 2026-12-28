@@ -11,7 +11,7 @@ import { AndroidDrawer } from './android-drawer'
 import { AndroidSearch } from './android-search'
 import { PremiumButton } from './premium-offer'
 import { showErrorToast } from '@/app/stores/use-toast-store'
-import { LogOut, Menu, Settings, Lock, UserRound } from 'lucide-react'
+import { Ellipsis, LogOut, Menu, Settings, Lock, UserRound } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
@@ -134,19 +134,13 @@ export function Header() {
   // The sidebars can leave a tablet header narrower than a phone. Size the extra
   // labels against the header so the menu always fits in the remaining space.
   return (
-    <header className={`relative z-40 [container-type:inline-size] flex shrink-0 items-center justify-between gap-2 ${isAndroidBundle ? 'h-11 px-1' : 'h-12 px-4 border-b'} border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm`}>
+    <header className={`relative z-40 [container-type:inline-size] flex shrink-0 items-center justify-between gap-2 ${collection ? 'max-md:flex-wrap max-md:h-auto max-md:min-h-11 max-md:gap-0 max-md:px-1' : ''} ${isAndroidBundle ? 'h-11 px-1' : 'h-12 px-4 border-b'} border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm`}>
 
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 max-md:gap-1">
         {isAndroidBundle && <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-[rgb(var(--surface))]"
           aria-label={chrome('userMenu')} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
           <Menu size={19} />
         </button>}
-        {!isAndroidBundle && collection && (
-          <button type="button" className="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-lg md:hidden"
-            aria-label={collections(collectionLabels[collection])} aria-haspopup="dialog" onClick={() => openCollectionMenu(collection)}>
-            <Menu size={19} />
-          </button>
-        )}
         {!isAndroidBundle && !collection && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
           <span className="h-7 w-7 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: "url('/logo-shield.svg')" }} aria-hidden="true" />
         </div>}
@@ -163,7 +157,7 @@ export function Header() {
         </span>
       </div>
 
-      <div className="flex items-center gap-1">
+      <div className="ml-auto flex items-center gap-1 max-md:gap-0">
         <PremiumButton />
         {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
         <SyncIndicator />
@@ -232,6 +226,12 @@ export function Header() {
             </div>
           )}
         </div>}
+        {collection && (
+          <button type="button" className="grid h-[44px] w-[44px] shrink-0 place-items-center rounded-lg md:hidden"
+            aria-label={collections(collectionLabels[collection])} aria-haspopup="dialog" onClick={() => openCollectionMenu(collection)}>
+            <Ellipsis size={21} />
+          </button>
+        )}
       </div>
       {signOutCheck && (
         <SignOutDialog

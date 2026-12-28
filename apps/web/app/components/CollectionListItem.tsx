@@ -372,7 +372,7 @@ export function CollectionListItem({
             // menu and then pick its first item. Only the first keydown of a press may activate it.
             if (event.key === 'Enter' && event.repeat) event.preventDefault()
           }}
-          className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
+          className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[48px] max-md:min-w-[48px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={t('openActions', { name })}

@@ -134,7 +134,7 @@ export function NotebookListPanel() {
   return (
     <div ref={panelRef} className="px-3 py-2" data-notebook-panel>
       <div className="flex items-center justify-between mb-1">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--muted))]">
+        <span className="max-md:hidden text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--muted))]">
           {t('notebooks')}
         </span>
         <button
@@ -144,10 +144,11 @@ export function NotebookListPanel() {
             // The Enter that added a notebook gives focus back here and may still be held.
             if (event.key === 'Enter' && event.repeat) event.preventDefault()
           }}
-          className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
+          className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:gap-2 max-md:text-sm max-md:font-medium max-md:text-[rgb(var(--primary-text))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={t('addNotebook')}
         >
           <Plus className="h-3.5 w-3.5" />
+          <span className="md:hidden">{t('addNotebook')}</span>
         </button>
       </div>
 

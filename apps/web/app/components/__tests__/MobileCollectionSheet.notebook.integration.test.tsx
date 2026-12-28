@@ -147,7 +147,7 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     expect(other).toHaveFocus()
   })
 
-  it('wraps Tab past the last menu item when Delete is disabled, not into the hidden color input', () => {
+  it('wraps Tab from Sharing and skips the hidden color input when Delete is disabled', () => {
     // The only notebook cannot be deleted, so Change color is the last item a user can reach.
     useNotebookStore.setState({ lists: [{ id: 'nb-1', name: 'Personal', color: '#f59e0b', visible: true, accessLevel: 1 }] })
     renderWithIntl(<SheetHarness />)
@@ -157,8 +157,10 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     const close = screen.getByRole('button', { name: 'Close notebooks' })
 
     changeColor.focus()
-    // Its own precondition: focus starts on the last reachable item, inside the sheet.
-    expect(changeColor).toHaveFocus()
+    // The browser can tab from the last menu item to Sharing before the sheet wraps.
+    expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(true)
+    const sharing = screen.getByRole('link', { name: 'Sharing' })
+    act(() => sharing.focus())
     fireEvent.keyDown(document, { key: 'Tab' })
     expect(close).toHaveFocus()
     // Focus left the row, so its menu closed.

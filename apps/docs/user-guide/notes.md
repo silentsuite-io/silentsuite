@@ -26,7 +26,7 @@ Notes are grouped into notebooks. Each notebook is its own encrypted collection,
 - The selection lasts until you leave Notes or reload the page. It is not saved anywhere.
 - The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's color square, or **Hide notebook** and **Show notebook** in its actions menu, to hide or show it. The menu also has **Rename**, **Add to selection** or **Remove from selection**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. Choose **Set as default** on another notebook to change it.
 - A hidden notebook's notes are not listed or searched, and it is not offered for a new note or a move. It also leaves the selection. Selecting its name shows it again.
-- On a computer, the folder button next to **New note** opens the collapsed sidebar. On a phone, tap the menu at the top left. In the Android app, then tap **Manage notebooks**. Selecting a name or **All notebooks** closes the panel unless you are entering or creating a notebook name.
+- On a computer, the folder button next to **New note** opens the collapsed sidebar. On a phone, tap **⋯** at the top right. Selecting a name or **All notebooks** closes the panel unless you are entering or creating a notebook name.
 - Each notebook you can write to also has a **+** button on its row, which creates a note in that notebook (see [Create a Note](#create-a-note)). Read-only notebooks have none.
 - A notebook's name and color sync to your other devices. Which notebooks are hidden, and which one is the default, is kept in this browser only: until you log out if you chose "Keep me signed in on this device" or use a self-hosted server, and otherwise only in the current tab.
 - A note whose title and details this browser cannot decrypt is left out of the list, and the other notes still load, also when another device changes it later. The list does not say that a note was left out; an export does count it. A notebook that holds such a note cannot be deleted from the web app or the Android app; see [Delete a Notebook](#delete-a-notebook).
@@ -62,7 +62,7 @@ When all notebooks are listed or none of the selected ones can take a note, the 
 
 If notebooks are selected and a new note goes to another one, that notebook joins the selection, so the note is listed.
 
-To choose the notebook yourself, select the **+** on its row in the sidebar (**New note in** and the notebook's name). On a phone, open the notebook panel from the top left first. It closes when you create the note unless you are typing a notebook name or confirming a deletion.
+To choose the notebook yourself, select the **+** on its row in the sidebar (**New note in** and the notebook's name). On a phone, open the notebook panel with **⋯** at the top right first. It closes when you create the note unless you are typing a notebook name or confirming a deletion.
 
 - A hidden notebook is shown again.
 - The default notebook stays as it is. If notebooks are selected and this one is not among them, it joins the selection, so the new note is listed.
