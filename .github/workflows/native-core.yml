@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - native/core/**
+      - contracts/notes-markdown/v1-vectors.json
       - desktop/test/fixtures/**
       - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
@@ -36,6 +37,7 @@ on:
     branches: [main, feature/native-parity-export-core]
     paths:
       - native/core/**
+      - contracts/notes-markdown/v1-vectors.json
       - desktop/test/fixtures/**
       - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
@@ -106,6 +108,8 @@ jobs:
         run: cargo test --locked
       - name: Measure the start
         run: cargo test --locked --release --lib starts_fast -- --ignored --nocapture
+      - name: Measure a one-megabyte Notes preview
+        run: cargo test --locked --release --lib markdown::tests::one_megabyte_body -- --nocapture
       # The bindings are checked even if a test fails.
       - name: Build and generate the Swift bindings
         if: runner.os == 'macOS' && !cancelled()
