@@ -76,30 +76,6 @@ Your device encrypts each record before uploading it. Your other devices use you
 
 SilentSuite is in public beta and has not completed an independent security audit. Read the [security model](https://silentsuite.io/security) or [report a vulnerability privately](./SECURITY.md).
 
-## Project history
-
-Tom Hacohen built [EteSync for Android](https://blog.etesync.com/first-release-and-future-plans/) on DAVdroid, now DAVx⁵, to sync contacts and calendars with end-to-end encryption. The EteSync team later made its sync technology available to other developers as [Etebase](https://blog.etesync.com/introducing-etebase-an-end-to-end-encrypted-sdk-and-backend/).
-
-SilentSuite began in March 2026 as an independent fork of the [Etebase server](./server/ChangeLog.md), [EteSync Android app](./android/NOTICE) and [EteSync DAV bridge](./bridge/LICENSE).
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/history-dark.svg" />
-  <img src="./.github/assets/history-light.svg" width="480" alt="DAVdroid began in 2013. EteSync launched in 2017 and introduced Etebase in 2020. In 2026 SilentSuite forked in March, entered public beta in May, added encrypted sharing controls in June and made Notes available by default on the web in December." />
-</picture>
-
-<details>
-<summary>Timeline and sources</summary>
-
-- **September 2013** · The Android code traces back to a commit shared by [DAVdroid](https://github.com/bitfireAT/davx5-ose/commit/f92a3d77b5dcedd96a1f449b8104210e21f927ec) and [EteSync](https://github.com/etesync/android/commit/f92a3d77b5dcedd96a1f449b8104210e21f927ec).
-- **2017** · Hacohen [adapted DAVdroid](https://github.com/etesync/android/commit/8b5f87c2d4f44463c55451590b1ccff9b4ceb4e6) and announced the [first Android release](https://blog.etesync.com/first-release-and-future-plans/) in February. A [desktop beta](https://blog.etesync.com/development-status-may-2017/) followed in June and a [web app](https://blog.etesync.com/announcing-the-etesync-progressive-web-app/) in December.
-- **2020** · The team released [EteSync 2.0](https://blog.etesync.com/etesync-2-0-is-now-released/) in October and [introduced Etebase](https://blog.etesync.com/introducing-etebase-an-end-to-end-encrypted-sdk-and-backend/) in November.
-- **March 2026** · The [first SilentSuite commit](https://github.com/silentsuite-io/silentsuite/commit/56a69903610eacf85b87cc0b367f6d1e78de1b6d) includes the [fork of Etebase Server 0.14.2](./server/ChangeLog.md).
-- **May 2026** · SilentSuite released its [first public beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.1.0-beta) on May 3.
-- **June 2026** · [SilentSuite 0.3.0-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.3.0-beta) added controls for encrypted sharing.
-- **December 2026** · EteSync continued development with [DAV 0.37.0](https://github.com/etesync/etesync-dav/releases/tag/v0.37.0), [Android 2.8.1](https://github.com/etesync/android/commit/39f38901bed24a010dda76323e1c33f8a393f113) and [Etebase Server 0.15.4](https://github.com/etesync/server/commit/e460783766d13bdf892e82bef90c0ae6a0fb23e6). [SilentSuite 0.6.0-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.6.0-beta) made Notes available by default on the web and introduced a free hosted plan.
-
-</details>
-
 ## Contribute
 
 Start with the [contributing guide](./CONTRIBUTING.md) and [good first issues](https://github.com/silentsuite-io/silentsuite/contribute). Testing a calendar client, improving a [translation](./TRANSLATING.md) or correcting a setup guide helps other people get started.
@@ -130,3 +106,5 @@ SilentSuite is a multi-license repository:
 - A subtree may include a `LICENSE` statement of its own; see that file for the applicable terms for the subtree.
 
 [Third-party logo notices](./apps/docs/app-logo-notices.md)
+
+<img src="./.github/assets/history.svg" width="100%" alt="Project timeline from left to right. EteSync launched in 2017, EteSync 2.0 in October 2020 and Etebase in November 2020. SilentSuite began as an independent fork in March 2026." />
