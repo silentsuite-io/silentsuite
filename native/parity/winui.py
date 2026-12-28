@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Makes the colours, sizes and icons of the Windows app from tokens.json, which holds the web app's values.
 
-    python3 native/parity/winui.py           writes native/windows/SilentSuite/Look/Tokens.xaml
-    python3 native/parity/winui.py --check   fails if the committed file is not what it would write
+    python3 native/parity/winui.py           writes Tokens.xaml and PaletteData.cs in native/windows/SilentSuite/Look
+    python3 native/parity/winui.py --check   checks both generated files
 
 A colour is a name from tokens.json, `border`, or one at some percent, `primary/10`. A pair is for the
 light and the dark theme. The brushes have the same names, with `-` in place of `/`.
@@ -23,6 +23,8 @@ THEMES = {'Light': 'light', 'Default': 'dark'}
 MORE = '''primary/10 primary/20 primary-text/60 border/50 muted/20 muted/35 success-500 success-500/10 success-500/50
     success-800 amber-400 amber-500 amber-600/40 amber-500/20 red-500 red-500/10 red-600 rose-400 gray-400 accent-600'''.split()
 OWN = {
+    'open-row': 'border/open',
+    'border/50': 'border/grid',
     'selected-day-text': ('accent-800', 'primary-text'),
     'default-star': ('amber-800', 'amber-400'),
     'smoke': 'black/50',
@@ -108,14 +110,20 @@ WINUI = {
 }
 
 
-def colour(name, theme):
+def colour(name, theme, accent='emerald', contrast='normal'):
     name, _, percent = name.partition('/')
-    tokens = COLOURS['resolved']['emerald']['normal'][theme]
+    tokens = COLOURS['resolved'][accent][contrast][theme]
+    if percent == 'open':
+        percent = round(tokens['open-row-alpha'] * 100)
+    elif percent == 'grid':
+        percent = max(50, tokens['line-alpha-floor'] * 100)
+    elif name == 'muted' and percent in ('20', '35') and contrast == 'more':
+        percent = TOKENS['scrollbar']['increased_contrast_alpha'] * 100
     palette, _, shade = name.rpartition('-')
     fixed = COLOURS['fixed_palettes_used']
     found = (tokens.get(name)
              or {'white': '#ffffff', 'black': '#000000'}.get(name)
-             or (COLOURS['accent_scales']['emerald'] if palette == 'accent' else fixed.get(palette, {})).get(shade))
+             or (COLOURS['accent_scales'][accent] if palette == 'accent' else fixed.get(palette, {})).get(shade))
     if not isinstance(found, str):
         raise SystemExit(f'there is no colour {name} in tokens.json')
     alpha = f'{round(int(percent) * 2.55):02X}' if percent else 'FF'
@@ -184,13 +192,50 @@ def tokens():
     return '\n'.join([*lines, '</ResourceDictionary>', ''])
 
 
+def palettes():
+    """Group WinUI aliases by their full set of colours, not by their default shade."""
+    swatches = COLOURS['accent_swatches_in_settings']
+    groups = {}
+    for key, token in brushes().items():
+        values = tuple(colour(token[i] if isinstance(token, tuple) else token, theme, accent, contrast)
+                       for accent in swatches for contrast in ('normal', 'more')
+                       for i, theme in enumerate(THEMES.values()))
+        # Fixed colours (including status icons) already come from Tokens.xaml.
+        if values == values[:2] * (len(values) // 2):
+            continue
+        groups.setdefault(values, []).append(key.replace('/', '-'))
+    lines = [
+        '// SPDX-License-Identifier: AGPL-3.0-only',
+        '// Made by native/parity/winui.py from tokens.json. Do not edit.',
+        'namespace SilentSuite;',
+        '',
+        'internal static class PaletteData',
+        '{',
+        '    internal static readonly (string Name, string Swatch)[] Accents =',
+        '    [',
+        *[f'        ("{name}", "{swatch}"),' for name, swatch in swatches.items()],
+        '    ];',
+        '',
+        f'    internal static readonly string[] SystemColors = {json.dumps(ACCENT)};',
+        '',
+        '    // For each accent: normal light, normal dark, increased light, increased dark.',
+        '    internal static readonly (string[] Keys, uint[] Colors)[] Brushes =',
+        '    [',
+    ]
+    for values, keys in groups.items():
+        lines.append(f'        ({json.dumps(keys)},')
+        lines.append('         [' + ', '.join('0x' + value[1:] for value in values) + ']),')
+    return '\n'.join([*lines, '    ];', '}', ''])
+
+
 def main():
-    if '--check' not in sys.argv:
-        OUT.parent.mkdir(exist_ok=True)
-        OUT.write_text(tokens())
-    elif not OUT.exists() or OUT.read_text() != tokens():
-        print(f'not current: {OUT.name}')
-        return 1
+    for path, content in [(OUT, tokens()), (OUT.with_name('PaletteData.cs'), palettes())]:
+        if '--check' not in sys.argv:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(content)
+        elif not path.exists() or path.read_text() != content:
+            print(f'not current: {path.name}')
+            return 1
     return 0
 
 

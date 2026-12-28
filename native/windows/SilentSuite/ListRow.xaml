@@ -10,7 +10,7 @@
       PointerEntered="OnEntered"
       PointerExited="OnExited">
     <Border x:Name="Hover" Background="{ThemeResource background}" CornerRadius="{StaticResource radius-DEFAULT}" Visibility="Collapsed" />
-    <Border x:Name="Open" Background="{ThemeResource border-50}" CornerRadius="{StaticResource radius-DEFAULT}" Visibility="Collapsed" />
+    <Border x:Name="Open" Background="{ThemeResource open-row}" CornerRadius="{StaticResource radius-DEFAULT}" Visibility="Collapsed" />
     <Grid Padding="4,0" ColumnSpacing="8">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="20" />

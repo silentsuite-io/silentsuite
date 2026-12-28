@@ -5,8 +5,8 @@ using Microsoft.Win32;
 
 namespace SilentSuite;
 
-// What the user has chosen about the window, on this device only. If Windows does not store it, it counts
-// until the app ends.
+// Window choices stay on this device. Theme, language and sidebar changes can last for the
+// session alone. Accent and contrast report a failed write and keep the previous palette.
 internal sealed class WindowChoices
 {
     private const string ThemeName = "Theme", CollapsedName = "SidebarCollapsed";
@@ -22,10 +22,36 @@ internal sealed class WindowChoices
         using var entry = Registry.CurrentUser.OpenSubKey(key);
         language = entry?.GetValue("Language") as string ?? "en";
         _ = Enum.TryParse(entry?.GetValue(ThemeName) as string, out theme);
+        var accent = entry?.GetValue("Accent") as string;
+        AccentIndex = Math.Max(0, Array.FindIndex(PaletteData.Accents, option => option.Name == accent));
+        IncreaseContrast = entry?.GetValue("IncreaseContrast") is 1;
         if (entry?.GetValue(CollapsedName) is int stored) isCollapsed = stored != 0;
     }
 
     public event Action? ThemeChanged;
+    public event Action? PaletteChanged;
+
+    // Save by name so adding a preset never changes an existing choice.
+    public int AccentIndex { get; private set; }
+    public bool IncreaseContrast { get; private set; }
+
+    public bool SetAccent(int index)
+    {
+        if (AccentIndex == index) return true;
+        if (!Store("Accent", PaletteData.Accents[index].Name)) return false;
+        AccentIndex = index;
+        PaletteChanged?.Invoke();
+        return true;
+    }
+
+    public bool SetContrast(bool more)
+    {
+        if (IncreaseContrast == more) return true;
+        if (!Store("IncreaseContrast", more ? 1 : 0)) return false;
+        IncreaseContrast = more;
+        PaletteChanged?.Invoke();
+        return true;
+    }
 
     public string Language
     {
@@ -61,7 +87,7 @@ internal sealed class WindowChoices
             "Date, time zone and formats" => german ? "Datum, Zeitzone und Formate" : "Data, fuso orario e formati",
             "Day hours and reminders" => german ? "Tageszeiten und Erinnerungen" : "Orari e promemoria",
             "Appearance" => german ? "Darstellung" : "Aspetto",
-            "Theme and reminders" => german ? "Design und Erinnerungen" : "Tema e promemoria",
+            "Contrast, colour and sound" => german ? "Kontrast, Farbe und Ton" : "Contrasto, colore e suono",
             "Extras" => german ? "Extras" : "Extra",
             "Task list views" => german ? "Aufgabenlistenansichten" : "Viste degli elenchi attività",
             "Password & account fingerprint" => german ? "Passwort und Konto-Fingerabdruck" : "Password e impronta dell’account",
@@ -99,16 +125,17 @@ internal sealed class WindowChoices
         }
     }
 
-    private void Store(string name, object value)
+    private bool Store(string name, object value)
     {
         try
         {
             using var entry = Registry.CurrentUser.CreateSubKey(key);
             entry.SetValue(name, value);
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or SecurityException)
         {
-            // See above.
+            return false;
         }
     }
 }

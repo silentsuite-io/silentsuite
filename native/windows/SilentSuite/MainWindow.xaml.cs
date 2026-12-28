@@ -35,12 +35,18 @@ public sealed partial class MainWindow : Window
         this.reminders = reminders;
         this.choices = choices;
         this.stored = stored;
+        if (choices.AccentIndex != 0 || choices.IncreaseContrast) ApplyPalette();
         InitializeComponent();
         ShowTitle();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(Strip);
         Root.RequestedTheme = choices.Theme;
         choices.ThemeChanged += () => Root.RequestedTheme = choices.Theme;
+        choices.PaletteChanged += () =>
+        {
+            ApplyPalette();
+            ColorButtons();
+        };
         Root.ActualThemeChanged += (_, _) => ColorButtons();
         ColorButtons();
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "SilentSuite.ico"));
@@ -85,12 +91,35 @@ public sealed partial class MainWindow : Window
         bar.ButtonPressedBackgroundColor = ColorOf("border");
     }
 
-    private Color ColorOf(string name)
+    private static ResourceDictionary Tokens(string theme)
     {
-        var theme = Root.ActualTheme == ElementTheme.Dark ? "Default" : "Light";
         var tokens = Application.Current.Resources.MergedDictionaries.First(d => d.ThemeDictionaries.ContainsKey(theme)
-            && ((ResourceDictionary)d.ThemeDictionaries[theme]).ContainsKey(name));
-        return ((SolidColorBrush)((ResourceDictionary)tokens.ThemeDictionaries[theme])[name]).Color;
+            && ((ResourceDictionary)d.ThemeDictionaries[theme]).ContainsKey("primary-strong"));
+        return (ResourceDictionary)tokens.ThemeDictionaries[theme];
+    }
+
+    private Color ColorOf(string name) =>
+        ((SolidColorBrush)Tokens(Root.ActualTheme == ElementTheme.Dark ? "Default" : "Light")[name]).Color;
+
+    private void ApplyPalette()
+    {
+        var offset = choices.AccentIndex * 4 + (choices.IncreaseContrast ? 2 : 0);
+        Apply(Tokens("Light"), offset);
+        Apply(Tokens("Default"), offset + 1);
+
+        static void Apply(ResourceDictionary resources, int variant)
+        {
+            // Existing controls hold these brush objects. Replacing the dictionary would leave
+            // them in the old colours until the next theme change.
+            foreach (var (keys, colors) in PaletteData.Brushes)
+            {
+                var argb = colors[variant];
+                var color = Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+                foreach (var key in keys) ((SolidColorBrush)resources[key]).Color = color;
+            }
+            var accent = ((SolidColorBrush)resources["primary-strong"]).Color;
+            foreach (var key in PaletteData.SystemColors) resources[key] = accent;
+        }
     }
 
     internal bool StaysWithoutWindow => reminders.IsOn;

@@ -253,7 +253,7 @@ foreach ($theme in 'light', 'dark') {
     }
 
     $width = 768
-    Check "narrow calendar, $theme" {
+    Check "narrow calendar and tasks, $theme" {
         # The harness maximizes before resizing. Match a fresh narrow web window.
         if (Find-Name 'Collapse sidebar') { Click-On 'Collapse sidebar' }
         Wait-Name 'Expand sidebar' | Out-Null
@@ -264,6 +264,11 @@ foreach ($theme in 'light', 'dark') {
         Send '^1'
         Wait-Event 'Zahnarzt Müller' | Out-Null
         Take 'calendar-month'
+        Click-On 'Tasks' $types::RadioButton
+        Wait-Line 'Tax return' | Out-Null
+        Take 'tasks-list'
+        $add = (Wait-Id 'AddButton').Current.BoundingRectangle
+        Assert ($add.Width -gt 0 -and $add.Right -le $corner.Left + $width) 'quick add fits'
         Click-On 'Expand sidebar'
     }
     $width = 1280

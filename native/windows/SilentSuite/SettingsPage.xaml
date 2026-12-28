@@ -68,9 +68,23 @@
             <TextBlock x:Name="PreferenceTitle" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
             <StackPanel x:Name="RegionFields" Spacing="10" />
             <StackPanel x:Name="CalendarFields" Spacing="10" />
-            <StackPanel x:Name="AppearanceFields" Spacing="12">
+            <StackPanel x:Name="AppearanceFields" Spacing="8">
               <StackPanel x:Name="ThemeFields" Spacing="8" />
-              <TextBlock Text="These choices apply on this device." Style="{StaticResource Label}" TextWrapping="Wrap" />
+              <TextBlock Text="These choices apply on this device. Event and calendar colours stay the same."
+                  Style="{StaticResource Label}" TextWrapping="Wrap" />
+              <StackPanel BorderBrush="{ThemeResource border}" BorderThickness="0,1,0,1" Padding="0,8,0,10">
+                <ToggleSwitch x:Name="IncreaseContrast" Header="Increase contrast" Toggled="OnContrast"
+                    AutomationProperties.HelpText="Stronger text, borders and focus outlines." />
+                <TextBlock Text="Stronger text, borders and focus outlines." Style="{StaticResource Label}" TextWrapping="Wrap" />
+              </StackPanel>
+              <TextBlock Text="Accent colour" FontWeight="Medium" AutomationProperties.HeadingLevel="Level3" />
+              <Grid x:Name="AccentOptions" ColumnSpacing="8" BorderBrush="{ThemeResource border}"
+                  BorderThickness="0,0,0,1" Padding="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+              </Grid>
               <CheckBox x:Name="PlayReminderSound" Content="Play sound when reminders fire" Click="OnReminderSound" />
               <ComboBox x:Name="SnoozeDuration" Header="Snooze duration" AutomationProperties.Name="Snooze duration"
                   HorizontalAlignment="Stretch">

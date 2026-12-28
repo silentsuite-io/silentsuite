@@ -42,7 +42,7 @@ public sealed partial class SettingsPage : UserControl
         Group("Account", ("Account", "Profile"),
             ("Security", "Password & account fingerprint"), (hosted ? "Subscription" : "", "Plan & billing"));
         Group("Preferences", ("Language and time", "Date, time zone and formats"), ("Calendar", "Day hours and reminders"),
-            ("Appearance", "Theme and reminders"), ("Extras", "Task list views"));
+            ("Appearance", "Contrast, colour and sound"), ("Extras", "Task list views"));
         Group("Data", ("Sharing", "Invitations & members"), ("Import", "Calendars, tasks & contacts"),
             ("Export", "Download your data"));
         Group("Get the apps", ("Mobile app", "Android install options"), ("Desktop bridge", "Use desktop calendar clients"));
@@ -75,6 +75,8 @@ public sealed partial class SettingsPage : UserControl
         CalendarFields.Children.Add(Choice("defaultReminder", "Default reminder", EventForm.ReminderOptions));
 
         AddSegments(ThemeFields, "theme", "Theme", [("Light", "Light"), ("Dark", "Dark"), ("Default", "System")]);
+        IncreaseContrast.IsOn = page.WindowPreferences.IncreaseContrast;
+        AddAccents();
         PlayReminderSound.IsChecked = page.ReminderSound;
         ShowSnooze();
         SnoozeDuration.SelectionChanged += OnSnooze;
@@ -152,6 +154,47 @@ public sealed partial class SettingsPage : UserControl
         };
         fields.Add(key, box);
         return box;
+    }
+
+    private void AddAccents()
+    {
+        foreach (var (name, swatch) in PaletteData.Accents)
+        {
+            var index = AccentOptions.Children.Count;
+            var label = name == "emerald" ? "Emerald (original)" : char.ToUpperInvariant(name[0]) + name[1..];
+            var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            content.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 20, Height = 20, Fill = Collection.BrushFor(swatch),
+            });
+            content.Children.Add(new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            var button = new RadioButton
+            {
+                Content = content, GroupName = "Accent", MinHeight = 44, MinWidth = 0,
+                IsChecked = index == page.WindowPreferences.AccentIndex,
+            };
+            AutomationProperties.SetAutomationId(button, "Accent-" + name);
+            AutomationProperties.SetName(button, label);
+            if (index % 2 == 0) AccentOptions.RowDefinitions.Add(new RowDefinition());
+            Grid.SetRow(button, index / 2);
+            Grid.SetColumn(button, index % 2);
+            AccentOptions.Children.Add(button);
+            button.Checked += (_, _) =>
+            {
+                var choices = page.WindowPreferences;
+                if (choices.SetAccent(index)) return;
+                ((RadioButton)AccentOptions.Children[choices.AccentIndex]).IsChecked = true;
+                page.Tell("Windows could not save the accent colour.");
+            };
+        }
+    }
+
+    private void OnContrast(object sender, RoutedEventArgs e)
+    {
+        var choices = page.WindowPreferences;
+        if (choices.SetContrast(IncreaseContrast.IsOn)) return;
+        IncreaseContrast.IsOn = choices.IncreaseContrast;
+        page.Tell("Windows could not save the contrast setting.");
     }
 
     private void OnReminderSound(object sender, RoutedEventArgs e)

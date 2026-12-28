@@ -57,6 +57,7 @@
       <SolidColorBrush x:Key="rose-400" Color="#FFFB7185" />
       <SolidColorBrush x:Key="gray-400" Color="#FF9CA3AF" />
       <SolidColorBrush x:Key="accent-600" Color="#FF059669" />
+      <SolidColorBrush x:Key="open-row" Color="#7FC8D2DE" />
       <SolidColorBrush x:Key="selected-day-text" Color="#FF065F46" />
       <SolidColorBrush x:Key="default-star" Color="#FF92400E" />
       <SolidColorBrush x:Key="smoke" Color="#7F000000" />
@@ -323,6 +324,7 @@
       <SolidColorBrush x:Key="rose-400" Color="#FFFB7185" />
       <SolidColorBrush x:Key="gray-400" Color="#FF9CA3AF" />
       <SolidColorBrush x:Key="accent-600" Color="#FF059669" />
+      <SolidColorBrush x:Key="open-row" Color="#7F253549" />
       <SolidColorBrush x:Key="selected-day-text" Color="#FF34D399" />
       <SolidColorBrush x:Key="default-star" Color="#FFFBBF24" />
       <SolidColorBrush x:Key="smoke" Color="#7F000000" />

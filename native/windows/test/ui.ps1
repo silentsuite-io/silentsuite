@@ -1338,6 +1338,62 @@ Check 'keyboard navigation in Settings' {
     Close-Settings
 }
 
+# Sample the solid part of the selected theme segment, away from its text and outline.
+# Checking the radio selection alone would miss a stale brush on an existing control.
+function Wait-Accent([string] $Theme, [string] $Hex) {
+    $expected = [Drawing.ColorTranslator]::FromHtml($Hex)
+    $image = [Drawing.Bitmap]::new(1, 1)
+    $graphics = [Drawing.Graphics]::FromImage($image)
+    try {
+        Wait-For "$Hex on the $Theme button" {
+            $box = (Wait-Id "theme-$Theme").Current.BoundingRectangle
+            if ($box.IsEmpty -or $box.Width -lt 24) { return $false }
+            $graphics.CopyFromScreen([int]$box.Left + 10, [int]($box.Top + $box.Height / 2), 0, 0, $image.Size)
+            $pixel = $image.GetPixel(0, 0)
+            [Math]::Abs($pixel.R - $expected.R) -le 5 -and
+                [Math]::Abs($pixel.G - $expected.G) -le 5 -and
+                [Math]::Abs($pixel.B - $expected.B) -le 5
+        } | Out-Null
+    } finally {
+        $graphics.Dispose()
+        $image.Dispose()
+    }
+}
+
+Check 'accent updates live in both themes and contrast is optional' {
+    Open-Preferences 'Appearance'
+    Wait-Accent 'Default' '#047857'
+    Assert (-not (Test-On 'IncreaseContrast')) 'normal contrast by default'
+    foreach ($accent in 'emerald', 'cyan', 'blue', 'violet', 'pink', 'graphite') {
+        Wait-Id "Accent-$accent" | Out-Null
+    }
+    Choose-Page 'Blue'
+    Wait-Accent 'Default' '#3b66ba'
+    Switch-To 'IncreaseContrast' $true
+    Save-Screenshot 'settings-contrast-light'
+    Choose-Page 'Dark'
+    Wait-Accent 'Dark' '#3b66ba'
+    Choose-Page 'Violet'
+    Wait-Accent 'Dark' '#7458b4'
+    Save-Screenshot 'settings-contrast-dark'
+    Choose-Page 'System'
+}
+
+Check 'appearance preferences survive a restart and reset to the original colours' {
+    Open-Preferences 'Appearance'
+    try {
+        Assert (Test-On 'IncreaseContrast') 'increased contrast after restarting'
+        $violet = Get-Pattern (Wait-Id 'Accent-violet') ([Windows.Automation.SelectionItemPattern]::Pattern)
+        Assert $violet.Current.IsSelected 'violet after restarting'
+        Wait-Accent 'Default' '#7458b4'
+    } finally {
+        Choose-Page 'System'
+        Choose-Page 'Emerald (original)'
+        if (Test-On 'IncreaseContrast') { Switch-To 'IncreaseContrast' $false }
+    }
+    Wait-Accent 'Default' '#047857'
+}
+
 Check 'reminder sound and snooze are local and survive reopening Settings' {
     Open-Preferences 'Appearance'
     $sound = Test-On 'PlayReminderSound'
