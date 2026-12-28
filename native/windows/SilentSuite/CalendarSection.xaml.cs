@@ -408,7 +408,7 @@ public sealed partial class CalendarSection : Section
             CalendarId: calendar, Title: "", Location: "", Description: "",
             Span: new EventSpan.Timed(
                 start.ToCivilTime(), end.ToCivilTime(), Dates.Zone),
-            Repeat: new RepeatRule.Never(), Labels: null)));
+            Repeat: new RepeatRule.Never(), Labels: null, Reminders: ReminderDraft.Defaults(Dates.Settings?.DefaultReminder))));
     }
 
     // Keyboard shortcuts reach these also while the editor covers the calendar.

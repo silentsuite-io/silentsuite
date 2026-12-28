@@ -393,6 +393,77 @@ await Check("event label changes distinguish untouched, removed and kept labels"
     return Task.CompletedTask;
 });
 
+await Check("reminder edits preserve stored alarm indexes, read-only alarms and retry intent", () =>
+{
+    ReminderRow[] stored = [new(0, 15), new(1, null), new(2, 30)];
+    var draft = new SilentSuite.ReminderDraft(stored, false);
+    True(draft.Read(false) is null, "leave untouched alarms alone");
+    draft.Rows.RemoveAt(0);
+    draft.Rows[0].Set(5);
+    draft.Rows[1].Custom("45");
+    draft.Add();
+    var changed = draft.Read(false)!;
+    True(changed.SequenceEqual([new ReminderRow(1, null), new ReminderRow(2, 45), new ReminderRow(null, 15)]),
+        "only new rows lack an index");
+    var kept = new SilentSuite.ReminderDraft(changed, false);
+    True(kept.Read(true)!.SequenceEqual(changed), "reapply kept edits");
+    var cleared = new SilentSuite.ReminderDraft([], false);
+    True(cleared.Read(true) is [], "keep an explicit removal");
+    True(cleared.Read(false) is null, "leave a stored event without reminders unchanged");
+    var defaults = SilentSuite.ReminderDraft.Defaults("15");
+    True(defaults is [{ StoredRow: null, Minutes: 15 }], "fresh default");
+    True(SilentSuite.ReminderDraft.Defaults("none") is [], "no default");
+    var fresh = new SilentSuite.ReminderDraft(defaults, false);
+    fresh.Rows.RemoveAt(0);
+    True(fresh.Read(true) is [], "remove the initial default");
+    var full = new SilentSuite.ReminderDraft([.. Enumerable.Range(0, 17).Select(i => new ReminderRow(i, null))], false);
+    full.Add();
+    True(!full.CanAdd && full.Rows.Count == 17, "retain all imported alarms over the limit");
+    return Task.CompletedTask;
+});
+
+await Check("reminder conversion restores individual choices until they are edited", () =>
+{
+    var draft = new SilentSuite.ReminderDraft([new(0, 45), new(1, null), new(2, 1440)], false);
+    True(draft.Switch(true), "switch to all day");
+    True(draft.Matches([new(0, -540), new(1, null), new(2, 900)]), "local morning and untouched import");
+    draft.Rows[2].Set(2 * 1440 - 480);
+    True(draft.Switch(false), "switch back");
+    True(draft.Matches([new(0, 45), new(1, null), new(2, 2880)]), "restore only the unchanged rows");
+    foreach (var text in new[] { "", "-1", "1.5", "525601", "999999999999" })
+    {
+        draft.Rows[0].Custom(text);
+        True(!draft.Valid && !draft.Switch(true) && !draft.AllDay, "refuse invalid minutes");
+    }
+    foreach (var minutes in new[] { -1439, -540, 0, 1, 900, 1440, 3 * 1440 - 5, 525600 })
+    {
+        var (days, clock) = SilentSuite.ReminderDraft.DayAndTime(minutes);
+        True(days >= 0 && clock is >= 0 and < 1440, "valid local time");
+        Equal(minutes, days * 1440 - clock);
+    }
+    draft.Rows[0].Custom("525600");
+    True(draft.Valid && draft.Switch(true), "maximum offset");
+    draft.Add();
+    Equal<int?>(-540, draft.Rows[^1].Value.Minutes);
+    while (draft.CanAdd) draft.Add();
+    draft.Add();
+    Equal(16, draft.Rows.Count);
+    return Task.CompletedTask;
+});
+
+await Check("the Windows event draft sends explicit reminder rows once and can clear them", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var draft = Draft("Reminder sample") with { Reminders = [new(null, -540), new(null, 900)] };
+    True(await core.CreateEvent(draft, null) is SaveResult.Saved, "create with reminders");
+    var item = (await core.SearchEvents(draft.Title, today, "Europe/Berlin")).Single();
+    var opened = await core.EventDetails(item.Id);
+    True(opened.Draft.Reminders is [{ StoredRow: 0, Minutes: -540 }, { StoredRow: 1, Minutes: 900 }], "two alarms");
+    True(await core.UpdateEvent(item.Id, opened.Revision, opened.Draft with { Reminders = [] },
+        EditScope.AllOccurrences, null) is SaveResult.Saved, "clear alarms");
+    True((await core.EventDetails(item.Id)).Draft.Reminders is null or [], "no default when reopening");
+});
+
 await Check("incomplete managed lists refresh once when the queue drains or a sync completes", () =>
 {
     var time = DateTime.UtcNow;
@@ -617,7 +688,7 @@ async Task Check(string name, Func<Task> test)
 
 EventDraft Draft(string title) => new(
     CalendarId: "personal", Title: title, Location: "", Description: "",
-    Span: new EventSpan.AllDay(today, today), Repeat: new RepeatRule.Never(), Labels: null);
+    Span: new EventSpan.AllDay(today, today), Repeat: new RepeatRule.Never(), Labels: null, Reminders: null);
 
 async Task<string> SaveAndRead(CoreClient core, string title)
 {

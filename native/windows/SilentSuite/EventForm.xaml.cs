@@ -34,33 +34,10 @@ public sealed partial class EventForm : EditorForm
         ("none", "None"), ("5", "5 minutes before"), ("15", "15 minutes before"),
         ("30", "30 minutes before"), ("60", "1 hour before"), ("1440", "1 day before"),
     ];
-    private readonly string? initialReminder;
-    private string? reminder;
-
-    private int? ReminderMinutes => int.TryParse(reminder, CultureInfo.InvariantCulture, out var minutes)
-        ? IsAllDay ? SilentsuiteCoreMethods.SwitchReminder(minutes, true) : minutes
-        : null;
-
-    private void ShowReminder()
-    {
-        if (initialReminder is null) return;
-        // A 5, 15, 30 or 60 minute default maps to the same 09:00 choice.
-        // Preserve the original value when switching back to a timed event.
-        var sameDay = reminder is "5" or "15" or "30" or "60" ? reminder : "15";
-        (string Value, string Label)[] options = IsAllDay
-            ? [("none", "None"), (sameDay, "Same day at 09:00"), ("1440", "Previous day at 09:00")]
-            : ReminderOptions;
-        ReminderBox.Items.Clear();
-        foreach (var (value, label) in options)
-        {
-            var choice = new ComboBoxItem { Content = label, Tag = value };
-            ReminderBox.Items.Add(choice);
-            if (value == reminder) ReminderBox.SelectedItem = choice;
-        }
-    }
+    private readonly ReminderDraft reminders;
 
     // `draft` is not what is stored if it comes from a change that was not saved.
-    // Then `scheduleReplaced` says that its date or repeat is not what the user typed.
+    // A schedule reset can also mean the core kept the server’s conflicting alarm rows.
     internal EventForm(
         CoreClient core, Collection[] collections, EventDetails? opened, EventDraft draft, bool scheduleReplaced = false, bool keptDraft = false)
     {
@@ -98,23 +75,16 @@ public sealed partial class EventForm : EditorForm
             ZoneText.Text = zone;
             ZoneText.Visibility = Visibility.Visible;
         }
-        if (scheduleReplaced && CanWrite)
+        if (scheduleReplaced)
         {
             ReplacedText.Visibility = Visibility.Visible;
             AutomationProperties.GetDescribedBy(StartDate).Add(ReplacedText);
+            AutomationProperties.GetDescribedBy(TitleBox).Add(ReplacedText);
         }
         lastStart = start.Value.ToDateTime();
         FillRepeat(draft.Repeat);
-        if (IsNew && !keptDraft)
-        {
-            reminder = initialReminder = Dates.Settings?.DefaultReminder ?? "none";
-            ReminderBox.Visibility = Visibility.Visible;
-            ReminderBox.SelectionChanged += (_, _) =>
-            {
-                if (ReminderBox.SelectedItem is ComboBoxItem { Tag: string value }) reminder = value;
-            };
-            ShowReminder();
-        }
+        reminders = new ReminderDraft(draft.Reminders ?? original.Reminders, IsAllDay);
+        ShowReminders();
 
         if (!CanWrite) MakeReadOnly();
 
@@ -216,7 +186,15 @@ public sealed partial class EventForm : EditorForm
 
     private void OnAllDayChanged()
     {
-        ShowReminder();
+        if (reminders.AllDay == IsAllDay) return;
+        if (!reminders.Switch(IsAllDay))
+        {
+            AllDayBox.IsChecked = reminders.AllDay;
+            ReminderError.Text = MinuteError;
+            ReminderError.Visibility = Visibility.Visible;
+            return;
+        }
+        ShowReminders();
         var current = end.Value.ToDateTime();
         var next = Dates.ToggleAllDayEnd(start.Value.ToDateTime(), current, IsAllDay, ref restoreMidnight);
         if (next != current) end.Move(next - current);
@@ -306,30 +284,31 @@ public sealed partial class EventForm : EditorForm
             Description: description.Value,
             Span: ReadSpan(),
             Repeat: keepRule ? original.Repeat : ReadRepeat(),
-            Labels: LabelData.EventChange(original.Labels, shown.Labels, LabelChips.Value, keptDraft));
+            Labels: LabelData.EventChange(original.Labels, shown.Labels, LabelChips.Value, keptDraft),
+            Reminders: reminders.Read(keptDraft ? shown.Reminders is not null : IsNew));
     }
 
     internal override bool HasChanges(bool isKept)
     {
         var safe = isKept ? shown : original;
-        return reminder != initialReminder || !HasRepeatOf(safe)
+        return !reminders.Matches(safe.Reminders ?? original.Reminders) || !HasRepeatOf(safe)
             || !LabelChips.Value.SequenceEqual(safe.Labels ?? original.Labels ?? [])
-            || Read(EditScope.AllOccurrences) with { Repeat = safe.Repeat, Labels = safe.Labels } != safe;
+            || Read(EditScope.AllOccurrences) with { Repeat = safe.Repeat, Labels = safe.Labels, Reminders = safe.Reminders } != safe;
     }
 
-    internal override string? Mistake => EndsBeforeStart ? "The end is before the start." : null;
+    internal override string? Mistake => EndsBeforeStart ? "The end is before the start."
+        : !reminders.Valid ? MinuteError : null;
 
-    // Everything else the core refuses cannot be entered here.
-    internal override string InvalidText => "With this last day, the event never takes place.";
+    internal override string InvalidText => opened?.Repeats == true && !reminders.Matches(original.Reminders)
+        ? "Check the repeat dates and reminders. To edit reminders for all events, open an unchanged occurrence."
+        : "With this last day, the event never takes place.";
 
     internal override void Save(Button at, Action<Func<string?, Task<SaveResult>>> submit)
     {
         if (opened is null)
         {
             var draft = Read(EditScope.AllOccurrences);
-            submit(replaces => replaces is null && initialReminder is not null
-                ? core.CreateEventWithReminder(draft, null, ReminderMinutes)
-                : core.CreateEvent(draft, replaces));
+            submit(replaces => core.CreateEvent(draft, replaces));
         }
         else if (opened.Repeats)
         {

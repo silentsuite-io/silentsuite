@@ -251,6 +251,79 @@ Check 'a new event with the keyboard only, shown through the change listener' {
     Wait-Event 'Keyboard event' | Out-Null
 }
 
+Check 'keyboard reminder edits validate custom minutes and round trip through all day' {
+    Open-Agenda
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Concert'
+    Assert ((Get-Choice 'Reminder 1') -eq '15 minutes before') 'one default row'
+    (Wait-Id 'AddReminder').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'focus on the added reminder' { $auto::FocusedElement.Current.AutomationId -eq 'Reminder2' } | Out-Null
+    Select-Item 'Reminder2' 'Custom…'
+    Assert ((Get-Text 'ReminderMinutes2') -eq '10') 'custom starts at ten'
+    Set-Text 'ReminderMinutes2' '1.5'
+    Wait-Id 'ReminderError' | Out-Null
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Enter whole minutes from 0 to 525600.' | Out-Null
+    Assert ((Get-Text 'ReminderMinutes2') -eq '1.5') 'invalid minutes stay editable'
+    Set-Text 'ReminderMinutes2' '525601'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Assert (-not (Test-On 'AllDayBox') -and (Get-Text 'ReminderMinutes2') -eq '525601') 'invalid rows block conversion'
+    Set-Text 'ReminderMinutes2' '45'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Wait-Id 'ReminderTime2' | Out-Null
+    Assert ((Get-Choice 'Reminder 2') -eq 'On the day') 'custom maps to the morning'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Assert ((Get-Text 'ReminderMinutes2') -eq '45') 'switching back restores custom minutes'
+    (Wait-Id 'ReminderMinutes2').SetFocus()
+    Send '^s'
+    Wait-Closed
+    Open-Event 'Concert'
+    Assert ((Get-Text 'ReminderMinutes2') -eq '45' -and -not (Find-Id 'Reminder3')) 'two rows saved exactly once'
+    Invoke-Element (Wait-Id 'RemoveReminder1')
+    Assert ((Get-Text 'ReminderMinutes1') -eq '45') 'the remaining reminder moves up'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Select-Item 'Reminder1' '1 day before'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Wait-For 'edited day replaces the earlier custom value' {
+        -not (Find-Id 'ReminderTime1') -and (Get-Choice 'Reminder 1') -eq '1 day before'
+    } | Out-Null
+    Invoke-Element (Wait-Id 'RemoveReminder1')
+    Save-Editor
+    Open-Event 'Concert'
+    Wait-Name 'No reminders' | Out-Null
+    Assert (-not (Find-Id 'Reminder1')) 'opening a stored event never adds the default'
+    Send '{ESC}'
+    Wait-Closed
+}
+
+Check 'remove a default before creating and add a reminder to only one occurrence' {
+    Open-Agenda
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Quiet event'
+    Invoke-Element (Wait-Id 'RemoveReminder1')
+    Save-Editor
+    Open-Event 'Quiet event'
+    Wait-Name 'No reminders' | Out-Null
+    Send '{ESC}'
+    Wait-Closed
+    Open-Event 'Stand-up'
+    Wait-Name 'No reminders' | Out-Null
+    Invoke-Element (Wait-Id 'AddReminder')
+    Set-Text 'TitleBox' 'One reminder'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'This event' $types::MenuItem)
+    Wait-Closed
+    Open-Event 'One reminder'
+    Assert ((Get-Choice 'Reminder 1') -eq '15 minutes before') 'one occurrence has the reminder'
+    Send '{ESC}'
+    Wait-Closed
+    Open-Event 'Stand-up'
+    Wait-Name 'No reminders' | Out-Null
+    Send '{ESC}'
+    Wait-Closed
+}
+
 Check 'changing one and all of a repeating event' {
     Open-Agenda
     $before = @(Get-Events 'Stand-up').Count
@@ -432,8 +505,13 @@ Check 'deleting one event and one of a repeating event' {
 
 Check 'a save that fails keeps what was typed' {
     Open-Agenda
-    New-Event 'refused'
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'refused'
+    Select-Item 'Reminder1' 'Custom…'
+    Set-Text 'ReminderMinutes1' '45'
+    Invoke-Element (Wait-Id 'SaveButton')
     Wait-Name 'The change was not saved.' | Out-Null
+    Assert ((Get-Text 'ReminderMinutes1') -eq '45') 'a refused save keeps the reminder'
     Assert ((Get-Text 'TitleBox') -eq 'refused') 'the title after a refusal'
     Set-Text 'TitleBox' 'plan limit'
     Invoke-Element (Wait-Id 'SaveButton')
@@ -1300,7 +1378,7 @@ Check 'every kind of change that was kept' {
     # One of a series. Nobody else has changed its time.
     Open-Kept "$(Quoted 'Stand-up with Zoë') was changed elsewhere. Your changes are not saved."
     Wait-Name 'Your changes are not saved.' | Out-Null
-    $reset = 'Date and repeat were reset. Check them before you save.'
+    $reset = 'The schedule changed. Review the date, repeat and reminders before saving.'
     Assert (-not (Find-Name $reset)) 'the time as it was typed'
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'This event' $types::MenuItem)
@@ -1336,6 +1414,7 @@ Check 'every kind of change that was kept' {
 Check 'a read-only calendar cannot be changed' {
     Open-Agenda
     Open-Event 'Office closed'
+    Assert (-not (Find-Id 'AddReminder')) 'no reminder edits in a read-only calendar'
     Assert (-not (Find-Id 'SaveButton')) 'no save button'
     Assert (-not (Find-Id 'DeleteButton')) 'no delete button'
     $title = Get-Pattern (Wait-Id 'TitleBox') ([Windows.Automation.ValuePattern]::Pattern)
@@ -1968,12 +2047,15 @@ Check 'new events use the visible reminder preference and allow removal' {
     Send '{ESC}'
     Choose-Page 'Calendar'
     Invoke-Element (Wait-Id 'NewButton')
-    Assert ((Get-Choice 'Reminder') -eq '1 day before') 'the saved default'
+    Assert ((Get-Choice 'Reminder 1') -eq '1 day before') 'the saved default'
     Toggle-Element (Wait-Id 'AllDayBox')
-    Assert ((Get-Choice 'Reminder') -eq 'Previous day at 09:00') 'all-day reminder at nine'
-    Select-Item 'ReminderBox' 'None'
+    Wait-Id 'ReminderTime1' | Out-Null
+    Assert ((Get-Choice 'Reminder 1') -eq '1 day before' -and
+        (Wait-Id 'ReminderTime1').Current.HelpText -eq '09:00') 'all-day reminder at nine'
+    Invoke-Element (Wait-Id 'RemoveReminder1')
+    Wait-Name 'No reminders' | Out-Null
     Toggle-Element (Wait-Id 'AllDayBox')
-    Assert ((Get-Choice 'Reminder') -eq 'None') 'no alarm after switching back'
+    Assert (-not (Find-Id 'Reminder1')) 'no alarm after switching back'
     Send '{ESC}'
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Closed
@@ -2028,7 +2110,7 @@ Check 'the keyboard reaches everything, and everything has a name' {
     Test-View 'Agenda' 'NewButton', 'AgendaItem', 'Stand-up'
     Open-Event 'Lisbon'
     Test-View 'Event' 'CloseButton', 'DeleteButton', 'SaveButton', 'TitleBox', 'AllDayBox',
-        'StartDate', 'EndDate', 'RepeatBox', 'LocationBox', 'DescriptionBox'
+        'StartDate', 'EndDate', 'RepeatBox', 'AddReminder', 'LocationBox', 'DescriptionBox'
     Send '{ESC}'
     Wait-Closed
     Open-Event 'Stand-up'

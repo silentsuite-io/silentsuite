@@ -126,8 +126,13 @@ function Assert-Disk([string[]] $More) {
 }
 
 node $otherClient signup
-$uid = New-Text 'Müller 日本' ([DateTime]::Today) 'DESCRIPTION:Bring drawings', 'CATEGORIES:Work,Trip' |
-    node $otherClient add
+$alarmLines = @(
+    'DESCRIPTION:Bring drawings', 'CATEGORIES:Work,Trip',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT5M', 'DESCRIPTION:First', 'END:VALARM',
+    'BEGIN:VALARM', 'ACTION:AUDIO', 'TRIGGER:-PT30M', 'X-KEEP:original', 'END:VALARM',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT60M', 'DESCRIPTION:Last', 'END:VALARM'
+)
+$uid = New-Text 'Müller 日本' ([DateTime]::Today) $alarmLines | node $otherClient add
 
 Check 'a real account from sign-in to sign-out' {
     Assert (-not (Find-Id 'NewButton')) 'no calendar before the sign-in'
@@ -146,6 +151,19 @@ Check 'a real account from sign-in to sign-out' {
     } | Out-Null
     Save-Screenshot 'real-agenda-labels'
 
+    Open-Event 'Müller 日本'
+    Wait-Id 'ImportedReminder2' | Out-Null
+    Assert (-not (Find-Id 'RemoveReminder2') -and -not (Find-Id 'Reminder2')) 'an imported alarm cannot be edited or removed'
+    Invoke-Element (Wait-Id 'RemoveReminder1')
+    Wait-Id 'ImportedReminder1' | Out-Null
+    Select-Item 'Reminder2' 'Custom…'
+    Set-Text 'ReminderMinutes2' '45'
+    Save-Editor
+    $alarms = (Get-Stored 'X-KEEP:original').content
+    Assert ($alarms.Contains('ACTION:AUDIO') -and $alarms.Contains('X-KEEP:original') -and
+        $alarms.Contains('TRIGGER:-PT30M') -and $alarms.Contains('TRIGGER:-PT45M') -and
+        ([regex]::Matches($alarms, 'BEGIN:VALARM')).Count -eq 2) 'earlier removal kept the imported alarm and updated the last row'
+
     # Without a word from the user: the core looks every 30 seconds.
     New-Text 'Renamed' | node $otherClient edit $uid | Out-Null
     Wait-For 'the change from the other client' { Get-Events 'Renamed' } 50 | Out-Null
@@ -161,13 +179,22 @@ Check 'a real account from sign-in to sign-out' {
     Assert (@(Get-Stored 'SUMMARY:Made here').Count -eq 1) 'the new event on the server'
     Assert ((Get-Stored 'SUMMARY:Made here').content.Contains('TRIGGER:-PT15M')) 'stored default alarm'
     Open-Event 'Made here'
-    Assert (-not (Find-Id 'ReminderBox')) 'editing cannot add a second default alarm'
+    Assert ((Get-Choice 'Reminder 1') -eq '15 minutes before' -and -not (Find-Id 'Reminder2')) 'editing cannot add a second default alarm'
     Save-As 'Changed here'
     Wait-Closed
     Wait-Event 'Changed here' | Out-Null
     Assert (@(Get-Stored 'SUMMARY:Changed here').Count -eq 1) 'the change on the server'
     Assert (-not (Get-Stored 'SUMMARY:Made here')) 'the same event on the server'
     Assert ((Get-Stored 'SUMMARY:Changed here').content.Contains('TRIGGER:-PT15M')) 'existing alarm preserved'
+    Open-Event 'Changed here'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Wait-Id 'ReminderTime1' | Out-Null
+    Invoke-Element (Wait-Id 'AddReminder')
+    Select-Item 'Reminder2' '1 day before'
+    Save-Editor
+    $alarms = (Get-Stored 'SUMMARY:Changed here').content
+    Assert ($alarms.Contains('TRIGGER;X-SILENTSUITE-LOCAL=TRUE:PT9H') -and
+        $alarms.Contains('TRIGGER;X-SILENTSUITE-LOCAL=TRUE:-PT15H')) 'both local 09:00 alarms'
     Open-Event 'Changed here'
     Invoke-Element (Wait-Id 'DeleteButton')
     Invoke-Element (Wait-Name 'Delete event' $types::MenuItem)
@@ -357,6 +384,10 @@ Check 'a start without a connection shows the calendar and keeps changes' {
     Choose-Page 'Calendar'
     Open-Event 'Kept'
     Set-Text 'LocationBox' 'Room 5b'
+    Wait-Name 'No reminders' | Out-Null
+    Invoke-Element (Wait-Id 'AddReminder')
+    Select-Item 'Reminder1' 'Custom…'
+    Set-Text 'ReminderMinutes1' '45'
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Closed
     New-Event 'Made offline'
@@ -386,6 +417,7 @@ Check 'changes that wait outlast a restart and are sent once' {
     Assert (-not (Find-Id 'WaitingButton')) 'no note, because nothing is wrong'
     Open-Event 'Kept'
     Assert ((Get-Text 'LocationBox') -eq 'Room 5b') 'the change from before'
+    Assert ((Get-Text 'ReminderMinutes1') -eq '45' -and -not (Find-Id 'Reminder2')) 'one edited reminder after offline restart'
     Send '{ESC}'
     Wait-Closed
     Assert (-not (Get-Stored 'Room 5b') -and -not (Get-Stored 'SUMMARY:Made offline')) 'nothing on the server yet'
@@ -403,6 +435,8 @@ Check 'changes that wait outlast a restart and are sent once' {
     Choose-Page 'Calendar'
     Wait-Event 'Made offline' | Out-Null
     Wait-Stored 'LOCATION:Room 5b'
+    $sent = (Get-Stored 'SUMMARY:Kept').content
+    Assert ($sent.Contains('TRIGGER:-PT45M') -and ([regex]::Matches($sent, 'BEGIN:VALARM')).Count -eq 1) 'queued alarm arrived once'
     Wait-Stored 'SUMMARY:Made offline'
     Assert (-not (Get-Stored 'SUMMARY:Lost answer')) 'the deleted event is gone on the server'
     Assert (@(Get-Stored 'SUMMARY:Kept').Count -eq 1) 'one changed event'
@@ -980,6 +1014,7 @@ Check 'after restart the color remains and clearing the last label removes categ
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Closed
     Assert ((Get-Stored 'SUMMARY:Kept').content -match 'CATEGORIES:Money') 'unrelated edits preserve labels'
+    Assert ((Get-Stored 'SUMMARY:Kept').content.Contains('TRIGGER:-PT45M')) 'unrelated label and location edits preserve the alarm'
     Open-Event 'Kept'
     Invoke-Element (Wait-Name 'Remove label: Money' $types::Button)
     Invoke-Element (Wait-Id 'SaveButton')
@@ -1011,13 +1046,17 @@ Check 'a change that was not saved survives signing in again and makes no second
     Send '^1'
     # A day without other events, because the month shows only a few of each. The 10th or the 11th.
     $day = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 11 - [DateTime]::Today.Day % 2)
-    $uid = New-Text 'Overtaken' $day | node $otherClient add
+    $original = New-Text 'Overtaken' $day 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'DESCRIPTION:Meeting', 'END:VALARM'
+    $uid = $original | node $otherClient add
     Invoke-Element (Wait-Id 'SyncButton')
     Open-Event 'Overtaken'
+    Select-Item 'Reminder1' '5 minutes before'
     Set-Content $lose 'changes'
     Save-As 'Typed'
     Wait-Closed
-    New-Text 'Theirs again' $day | node $otherClient edit $uid | Out-Null
+    # Both clients have changed the same alarm. Keep the remote row for review.
+    $original.Replace('SUMMARY:Overtaken', 'SUMMARY:Theirs again').Replace('TRIGGER:-PT15M', 'TRIGGER:-PT30M') |
+        node $otherClient edit $uid | Out-Null
     Remove-Item $lose
     Invoke-Element (Wait-Id 'SyncButton')
     $note = "$([char]0x201C)Typed$([char]0x201D) was changed elsewhere. Your changes are not saved."
@@ -1050,10 +1089,14 @@ Check 'a change that was not saved survives signing in again and makes no second
     Invoke-Element (Wait-Id 'WaitingButton')
     Wait-Name 'Your changes are not saved.' | Out-Null
     Assert ((Get-Text 'TitleBox') -eq 'Typed') 'the typed title'
+    Wait-Name 'The schedule changed. Review the date, repeat and reminders before saving.' | Out-Null
+    Assert ((Get-Choice 'Reminder 1') -eq '30 minutes before') 'the conflicting server reminder is shown'
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Closed
     Wait-Event 'Typed' | Out-Null
     Wait-Stored 'SUMMARY:Typed'
+    $retried = (Get-Stored 'SUMMARY:Typed').content
+    Assert ($retried.Contains('TRIGGER:-PT30M') -and ([regex]::Matches($retried, 'BEGIN:VALARM')).Count -eq 1) 'retry preserved the reviewed reminder'
     Assert (-not (Get-Stored 'SUMMARY:Theirs again')) 'the same event'
 }
 

@@ -132,6 +132,56 @@ function Take-Month {
     Take 'calendar-month'
 }
 
+function Center-Reminders {
+    $viewer = Wait-Id 'EditorScroll'
+    $scroll = Get-Pattern $viewer ([Windows.Automation.ScrollPattern]::Pattern)
+    $view = $viewer.Current.BoundingRectangle
+    $first = (Wait-Id 'Reminder1').Current.BoundingRectangle
+    $last = (Wait-Id 'Reminder2').Current.BoundingRectangle
+    if ($scroll.Current.VerticallyScrollable) {
+        $range = $view.Height * (100 / $scroll.Current.VerticalViewSize - 1)
+        if ($range -gt 0) {
+            $delta = ($first.Top + $last.Bottom - $view.Top - $view.Bottom) / 2
+            $scroll.SetScrollPercent(-1, [Math]::Clamp($scroll.Current.VerticalScrollPercent + 100.0 * $delta / $range, 0.0, 100.0))
+        }
+    }
+    Wait-For 'both reminders in view' {
+        $a = (Find-Id 'Reminder1').Current.BoundingRectangle
+        $b = (Find-Id 'RemoveReminder2').Current.BoundingRectangle
+        $a.Width -gt 0 -and $a.Top -ge $view.Top -and $b.Bottom -le $view.Bottom -and $b.Right -le $view.Right
+    } | Out-Null
+}
+
+function Take-EventReminders {
+    Open-Event 'Zahnarzt Müller'
+    Wait-Name 'No reminders' | Out-Null
+    Take 'calendar-edit'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+    Invoke-Element (Wait-Id 'NewButton')
+    Wait-Id 'Reminder1' | Out-Null
+    Take 'calendar-new'
+    Set-Text 'TitleBox' 'Concert'
+    Invoke-Element (Wait-Id 'AddReminder')
+    Select-Item 'Reminder2' 'Custom…'
+    Set-Text 'ReminderMinutes2' '45'
+    (Wait-Id 'ReminderMinutes2').SetFocus()
+    Center-Reminders
+    Take 'calendar-reminders'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Wait-Id 'ReminderTime2' | Out-Null
+    Select-Item 'Reminder2' '1 day before'
+    Wait-For 'day before at nine' {
+        (Get-Choice 'Reminder 2') -eq '1 day before' -and (Find-Id 'ReminderTime2').Current.HelpText -eq '09:00'
+    } | Out-Null
+    Center-Reminders
+    Take 'calendar-reminders-all-day'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+    (Wait-Id 'NewButton').SetFocus()
+}
+
 function Close-Menu([string] $Item) {
     Send '{ESC}'
     Wait-For 'the menu to close' { -not (Find-Name $Item) } | Out-Null
@@ -256,6 +306,7 @@ foreach ($theme in 'light', 'dark') {
         Wait-Name 'Week 52' | Out-Null
         Send '^1'
         Take-Month
+        Take-EventReminders
         Send '^3'
         Wait-For 'one card for Lisbon' {
             $cards = @(Get-Events 'Lisbon')
@@ -472,6 +523,7 @@ foreach ($theme in 'light', 'dark') {
         Wait-Name 'Week 52' | Out-Null
         Send '^1'
         Take-Month
+        Take-EventReminders
         Click-On 'Tasks' $types::RadioButton
         Wait-Line 'Tax return' | Out-Null
         Take 'tasks-list'
