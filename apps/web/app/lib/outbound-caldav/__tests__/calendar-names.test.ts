@@ -12,7 +12,9 @@ it('preserves exact XML-safe names and counts Unicode scalars', () => {
 
 it('shares only six-digit RGB colors and never substitutes a default', () => {
   expect(normalizeCalendarColor('#0aB3f8')).toBe('#0AB3F8')
-  for (const value of [undefined, null, 123456, '#abc', '#AABBCCFF', 'abcdef', '#abcdeg', '#abcdef\n', ['#abcdef']]) {
+  expect(normalizeCalendarColor('#AAbbCCff')).toBe('#AABBCC')
+  expect(normalizeCalendarColor('#12345680')).toBe('#123456')
+  for (const value of [undefined, null, 123456, '#abc', '#1234567', '#123456fg', 'abcdef', '#abcdeg', '#abcdef\n', ['#abcdef']]) {
     expect(normalizeCalendarColor(value)).toBeNull()
   }
 })

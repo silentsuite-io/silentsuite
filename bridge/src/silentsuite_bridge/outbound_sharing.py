@@ -510,8 +510,9 @@ def _snapshot(session, check, state, sources, by_uid, by_href, change=None, *, c
         collection, items = _open_source(session, check, source)
         if colors:
             color = _read_meta(collection).get("color") if kind == "events" else None
-            valid = isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color)
-            calendar_colors.append(color.upper() if valid else None)
+            # Some CalDAV clients store #RRGGBBAA. The sharing API carries RGB only.
+            valid = isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", color)
+            calendar_colors.append(color[:7].upper() if valid else None)
         resource_uids = set()
         changed = change is not None and change[1]["sourceUid"] == uid
         # A create adds a native row that every later scan of this source must also read.

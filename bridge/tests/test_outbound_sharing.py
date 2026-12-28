@@ -144,7 +144,8 @@ def _consent_to_colors(owner):
 
 
 @pytest.mark.parametrize("color, expected", [
-    ("#aBc123", "#ABC123"), ("#abc123ff", None), ("#123", None), ("#123456\n", None), (None, None), (123, None),
+    ("#aBc123", "#ABC123"), ("#abc123ff", "#ABC123"), ("#aBc12380", "#ABC123"),
+    ("#abc123fg", None), ("#123", None), ("#123456\n", None), (None, None), (123, None),
 ])
 def test_publish_verified_calendar_colors_in_source_order(owner, color, expected):
     owner.capability["calendarColors"] = True
