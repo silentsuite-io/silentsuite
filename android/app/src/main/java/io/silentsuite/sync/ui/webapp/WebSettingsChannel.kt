@@ -184,7 +184,7 @@ internal class WebSettingsChannel(
     }
 
     fun pause() {
-        invalidateGuide()
+        if (guide?.picking != true) invalidateGuide()
         actions.invalidateReminders()
         resumed = false
         actions.invalidateNotesAttempt()
@@ -283,7 +283,7 @@ internal class WebSettingsChannel(
             scope.launch {
                 if (!current()) return@launch
                 try {
-                    val response = guide.run(request)
+                    val response = guide.run(request, ::current)
                     if (current()) send(reply, id, response)
                 } catch (cancelled: CancellationException) {
                     throw cancelled

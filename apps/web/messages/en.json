@@ -800,6 +800,10 @@
     }
   },
   "AndroidTransfers": {
+    "unavailable": "Check Android sync and permissions. Choose a collection you can edit.",
+    "file": "From a file ({format})",
+    "device": "From an account on this phone",
+    "back": "Back to transfers",
     "title": "Import and export",
     "warning": "Exports contain readable copies of the last Android sync.",
     "exportType": "{type} ({format})",

@@ -25,7 +25,7 @@ export const setupModes = ['androidOnly', 'webOnly'] as const
 export type SetupMode = typeof setupModes[number]
 type NoArgs = Record<string, never>
 
-type GuideDomain = { type: 'calendar' | 'contacts' }
+type GuideDomain = { type: Integration; uid?: string }
 type GuideReview = GuideDomain & { id: string }
 
 export interface AndroidSettingsArgs {
@@ -47,7 +47,7 @@ export interface AndroidSettingsArgs {
   hideTaskReminder: NoArgs
   openBatterySettings: NoArgs
   readTransfers: { offset: number }
-  importCollection: { type: Integration; uid: string }
+  importCollection: { type: Integration; uid: string; file: boolean; id: string; offset: number }
   exportData: { type: Integration; uid?: string } | { type: 'zip' }
   readPresentation: { restored?: true }
   readNavigation: NoArgs
@@ -137,7 +137,7 @@ const navigationEntry = z.object({ mode: z.enum(integrationModes), label: system
 const guideCount = z.number().int().nonnegative().safe()
 const guideLabel = z.string().max(80)
 const guideStatus = z.union([
-  z.object({ state: z.enum(['idle', 'interrupted']) }).strict(),
+  z.object({ state: z.enum(['idle', 'interrupted', 'cancelled']) }).strict(),
   z.object({ state: z.enum(['running', 'choice']), id: z.string().uuid(), done: guideCount, total: guideCount }).strict(),
   z.object({
     state: z.literal('finished'), id: z.string().uuid(), added: guideCount, updated: guideCount,
@@ -145,16 +145,19 @@ const guideStatus = z.union([
   }).strict(),
 ])
 
+const guidePage = z.union([
+  z.object({ reason: z.enum(['permission', 'appOnly', 'sync', 'offline', 'overflow', 'unavailable']) }).strict(),
+  z.object({
+    id: z.string().uuid(), free: z.boolean(), phoneOnly: guideCount, more: z.boolean(),
+    sources: z.array(z.object({ label: guideLabel, checked: z.boolean() }).strict()).max(6),
+    targets: z.array(guideLabel).max(6),
+  }).strict(),
+])
+
 export const androidSettingsReadResults = {
   readGuideStatus: guideStatus,
-  reviewGuide: z.union([
-    z.object({ reason: z.enum(['permission', 'appOnly', 'sync', 'offline', 'overflow', 'unavailable']) }).strict(),
-    z.object({
-      id: z.string().uuid(), free: z.boolean(), phoneOnly: guideCount, more: z.boolean(),
-      sources: z.array(z.object({ label: guideLabel, checked: z.boolean() }).strict()).max(6),
-      targets: z.array(guideLabel).max(6),
-    }).strict(),
-  ]),
+  reviewGuide: guidePage,
+  importCollection: guidePage,
   readNavigation: z.object({ calendar: navigationEntry, contacts: navigationEntry, tasks: navigationEntry }).strict(),
   readTransfers: z.object({
     ready: z.array(z.enum(integrationTypes)).max(3),

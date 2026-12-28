@@ -93,7 +93,7 @@ internal class GuideImport(
             if (result is DeviceImporter.Destination.Ready) bookId(result.collection) else null
         }
 
-    private fun sources(): List<Source> {
+    fun sources(): List<Source> {
         if (!calendar) return DeviceImporter.contactSources(resolver).map {
             Source(it, null, "${it.name} · ${it.type}", false)
         }

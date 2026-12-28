@@ -800,6 +800,10 @@
     }
   },
   "AndroidTransfers": {
+    "unavailable": "Controlla la sincronizzazione Android e le autorizzazioni. Scegli una raccolta che puoi modificare.",
+    "file": "Da un file ({format})",
+    "device": "Da un account su questo dispositivo",
+    "back": "Torna a importazione ed esportazione",
     "title": "Importazione ed esportazione",
     "warning": "I file esportati contengono i dati in chiaro dell’ultima sincronizzazione Android.",
     "exportType": "{type} ({format})",

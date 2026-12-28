@@ -800,6 +800,10 @@
     }
   },
   "AndroidTransfers": {
+    "unavailable": "Prüfe die Android-Synchronisierung und die Berechtigungen. Wähle eine Sammlung, die du bearbeiten kannst.",
+    "file": "Aus einer Datei ({format})",
+    "device": "Von einem Konto auf diesem Gerät",
+    "back": "Zurück zu Import und Export",
     "title": "Import und Export",
     "warning": "Exportierte Dateien enthalten die Daten der letzten Android-Synchronisierung im Klartext.",
     "exportType": "{type} ({format})",

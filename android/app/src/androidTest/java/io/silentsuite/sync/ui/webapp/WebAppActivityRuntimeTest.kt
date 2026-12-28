@@ -44,6 +44,7 @@ import android.widget.CheckedTextView
 import android.widget.TextView
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
@@ -1228,11 +1229,17 @@ class WebAppActivityRuntimeTest {
     }
 
     private class ExportRegistry : ActivityResultRegistry() {
+        var importMime: String? = null
         private var code: Int? = null
         var launches = 0
 
         override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
                                      options: ActivityOptionsCompat?) {
+            if (contract is ActivityResultContracts.GetContent) {
+                importMime = input as String
+                code = requestCode
+                return
+            }
             assertEquals(Intent.ACTION_CREATE_DOCUMENT, (input as Intent).action)
             code = requestCode
             launches++
@@ -1367,10 +1374,27 @@ class WebAppActivityRuntimeTest {
                 assertEquals("unavailable", read().getString("error"))
                 evaluate(scenario, "history.replaceState(null, '', '/settings/android/'); true")
                 assertEquals(3, read().getJSONObject("result").getJSONArray("ready").length())
+                fun review(type: String, uid: String) = settingsCommand(scenario, "importCollection",
+                    """{"type":"$type","uid":"$uid","file":true,"id":"","offset":0}""")
+                assertEquals("unavailable", review("contacts", book).getString("error"))
+                evaluate(scenario, "history.replaceState(null, '', '/settings/android/#transfers'); true")
                 for ((type, uid) in listOf("calendar" to birthdays, "tasks" to tasks)) {
-                    assertEquals("failed", settingsCommand(scenario, "importCollection",
-                        """{"type":"$type","uid":"$uid"}""").getString("error"))
+                    assertEquals("unavailable", review(type, uid).getJSONObject("result").getString("reason"))
                 }
+                val ticket = review("contacts", book).getJSONObject("result").getString("id")
+                fun start() = settingsCommand(scenario, "startGuide",
+                    """{"type":"contacts","uid":"$book","id":"$ticket","target":0,"sources":"file"}""")
+                assertEquals("running", start().getJSONObject("result").getString("state"))
+                assertEquals("text/x-vcard", registry.importMime)
+                scenario.moveToState(Lifecycle.State.STARTED)
+                scenario.onActivity { registry.answer(Activity.RESULT_CANCELED, transferUri(untouched)) }
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                awaitSettings(scenario)
+                assertEquals("cancelled", settingsCommand(scenario, "readGuideStatus",
+                    """{"type":"contacts","uid":"$book"}""").getJSONObject("result").getString("state"))
+                assertEquals("unavailable", start().getString("error"))
+                assertEquals("before", untouched.readText())
+                evaluate(scenario, "history.replaceState(null, '', '/settings/android/'); true")
                 checkExportPicker(scenario, registry, birthdays, birthday.uid, destination, untouched, row, profile, book)
             }
         } finally {
@@ -2649,7 +2673,7 @@ class WebAppActivityRuntimeTest {
                 WebSettingsProtocol.decode(settingsMessage(id, operation, args))?.second != null
             assertTrue(accepts("readTransfers", """{"offset":0}"""))
             assertFalse(accepts("readTransfers", """{"offset":-1}"""))
-            assertTrue(accepts("importCollection", """{"type":"contacts","uid":"book_1"}"""))
+            assertTrue(accepts("importCollection", """{"type":"contacts","uid":"book_1","offset":0,"id":"","file":true}"""))
             assertFalse(accepts("importCollection", """{"type":"calendar"}"""))
             assertFalse(accepts("importCollection", """{"type":"tasks","uid":"../file"}"""))
             assertFalse(accepts("exportData", """{"type":"notes","uid":"notebook"}"""))
