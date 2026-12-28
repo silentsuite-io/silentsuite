@@ -152,6 +152,30 @@ impl LocalCopy {
         }
     }
 
+    /// Reuse an older waiting queue, or open a new queue without enabling
+    /// caching halfway through a sync. Never overwrite an unexpected file.
+    pub(crate) fn remember_queue(&mut self) -> bool {
+        if self.remembered || self.has_failed || Wipes::is_marked(&self.file) {
+            return false;
+        }
+        self.remembered = true;
+        if self.store.is_none() {
+            let opened = Store::open(&self.file);
+            match opened {
+                Ok((mut store, contents)) if contents == Contents::default() => {
+                    self.has_failed = store.switch_copy(false, |_| unreachable!()).is_err();
+                    self.store = Some(store);
+                }
+                _ => {
+                    self.is_unread = true;
+                    self.has_failed = true;
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     pub(crate) fn switch(
         &mut self,
         keep: bool,

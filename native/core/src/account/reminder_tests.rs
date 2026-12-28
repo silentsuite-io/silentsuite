@@ -202,7 +202,7 @@ fn after_the_clock_was_set_back_while_the_app_was_closed_it_rings_on() {
 }
 
 #[test]
-fn without_a_place_to_store_it_a_reminder_rings_again() {
+fn a_failed_cache_write_does_not_repeat_a_delivered_reminder() {
     let device = device(&[lunch()]);
     device.line.loses.set(Loses::Nothing);
     let mut account = device.start();
@@ -216,7 +216,7 @@ fn without_a_place_to_store_it_a_reminder_rings_again() {
     assert_eq!(take(&mut account, at(9, 45)), ["Lunch"]);
     assert_eq!(take(&mut account, at(9, 46)), nothing());
     drop(account);
-    assert_eq!(take(&mut device.start_offline(), at(9, 47)), ["Lunch"]);
+    assert_eq!(take(&mut device.start_offline(), at(9, 47)), nothing());
 }
 
 #[test]
@@ -534,6 +534,10 @@ fn a_missed_reminder_waits_for_refill_and_rings_only_once_without_a_cache() {
     drop(account);
 
     let mut account = device.start_offline();
+    device.line.loses.set(Loses::Nothing);
+    account.step(); // List only. Lose the connection before the items.
+    device.line.loses.set(Loses::Everything);
+    assert_eq!(sync(&mut account), SyncPhase::Offline);
     assert_eq!(take(&mut account, at(9, 45)), nothing());
     device.line.loses.set(Loses::Nothing);
     assert_eq!(sync(&mut account), SyncPhase::Idle);

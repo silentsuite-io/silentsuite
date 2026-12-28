@@ -1052,3 +1052,30 @@ fn disabling_the_cache_keeps_the_queue_and_reminder_mark_even_after_draining() {
     drop(account);
     assert_eq!(titles(&device.start_offline()), ["Again", "Mine"]);
 }
+
+#[test]
+fn remembering_after_a_key_store_failure_persists_the_live_queue() {
+    let device = Device::new(false);
+    *lock(&device.secrets.secret) = None;
+    device.secrets.fails.store(true, Ordering::Relaxed);
+    let mut account = device.start();
+    assert_eq!(sign_in(&mut account, true), Ok(SignInStep::Done));
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    device.line.loses.set(Loses::Everything);
+    let first = waits(create(&mut account, &device.calendar, "Again"));
+    assert!(!entries(&account)[0].stored);
+    device.secrets.fails.store(false, Ordering::Relaxed);
+    account.open.as_ref().unwrap().kept.save();
+    account.remember_queue();
+    assert!(entries(&account)[0].stored);
+    drop(account);
+    let mut account = device.start_offline();
+    assert_eq!(entries(&account)[0].change_id, first);
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(create(&mut account, &device.calendar, "Lunch"), SAVED);
+    assert_eq!(on_server(&device), ["Again", "Lunch"]);
+    account.set_offline_copy(true).unwrap();
+    drop(account);
+    assert_eq!(titles(&device.start_offline()), ["Again", "Lunch"]);
+}

@@ -1088,7 +1088,8 @@ impl Worker {
                 },
                 Err(RecvTimeoutError::Disconnected) => return,
             }
-            if let Account::Real(account) = &self.account {
+            if let Account::Real(account) = &mut self.account {
+                account.remember_queue();
                 account.show_state();
             }
         }

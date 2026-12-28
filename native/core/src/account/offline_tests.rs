@@ -787,3 +787,28 @@ fn device_choices_are_sealed_survive_restart_and_go_at_sign_out() {
     account.sign_out(false).unwrap();
     assert!(!file.exists());
 }
+
+#[test]
+fn a_refill_keeps_earlier_items_when_a_later_page_advances_the_cursor() {
+    for unreadable in [true, false] {
+        let device = Device::new(false);
+        device.other.add(&device.calendar, &event("Earlier"));
+        let id = device.other.add(&device.calendar, &event("Old"));
+        let mut account = device.start();
+        account.set_offline_copy(false).unwrap();
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        let open = account.open.as_mut().unwrap();
+        let list = open.collections.get_mut(&device.calendar).unwrap();
+        if unreadable {
+            list.items.remove(&id);
+            list.unreadable.insert(id.clone());
+        } else {
+            list.unseen.insert(id.clone());
+        }
+        account.set_offline_copy(true).unwrap();
+        device.other.edit(&device.calendar, &id, &event("Later"));
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        drop(account);
+        assert_eq!(titles(&device.start_offline()), ["Earlier", "Later"]);
+    }
+}

@@ -279,7 +279,8 @@ impl Store {
         self.write(|copy| {
             copy.0.execute("DELETE FROM items", [])?;
             copy.0.execute("DELETE FROM collections", [])?;
-            copy.0.execute("DELETE FROM info WHERE name != ?1", [KEEP_COPY])?;
+            copy.0
+                .execute("DELETE FROM info WHERE name != ?1", [KEEP_COPY])?;
             Ok(())
         })?;
         self.db.execute_batch(EMPTY_THE_LOG)?;

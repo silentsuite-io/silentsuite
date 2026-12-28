@@ -92,12 +92,8 @@ impl RealAccount {
             for (id, synced) in collections {
                 let bytes = manager.cache_save_with_content(&synced.collection);
                 writer.put_collection(id, &bytes.map_err(not_encoded)?)?;
-                // A partial rescan can still contain stale items. Restart it
-                // from the beginning instead of restoring an incomplete list.
-                if !synced.unseen.is_empty() || !synced.unreadable.is_empty() {
-                    writer.set_read(id, None, false)?;
-                    continue;
-                }
+                // Keep every readable item already visited in this scan. A
+                // later page may advance the cursor without sending them again.
                 let items = manager
                     .item_manager(&synced.collection)
                     .map_err(not_encoded)?;
@@ -105,8 +101,16 @@ impl RealAccount {
                     writer,
                     &items,
                     synced,
-                    synced.items.keys().map(String::as_str),
+                    synced
+                        .items
+                        .keys()
+                        .filter(|key| !synced.unseen.contains(*key))
+                        .map(String::as_str),
                 )?;
+                if !synced.unreadable.is_empty() || !synced.unseen.is_empty() {
+                    writer.set_read(id, None, false)?;
+                    continue;
+                }
                 let done = behind.as_ref().is_some_and(|ids| !ids.contains(id));
                 writer.set_read(id, synced.stoken.as_deref(), done)?;
             }

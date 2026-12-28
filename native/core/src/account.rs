@@ -489,6 +489,18 @@ impl RealAccount {
         replaced
     }
 
+    /// A renewal can be the first time the key store accepts the session.
+    /// Persist earlier edits before the worker advertises the saved session.
+    pub(crate) fn remember_queue(&mut self) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if open.due.is_some() && open.kept.is_saved.get() && open.copy.remember_queue() {
+            open.store_queue("", &[]);
+            self.show_waiting();
+        }
+    }
+
     /// Of what can change in the middle of anything.
     pub(crate) fn show_state(&self) {
         let Some(open) = &self.open else {
@@ -710,6 +722,9 @@ impl RealAccount {
         }
         self.pause();
         if let Some(open) = &mut self.open {
+            // Listing alone is not enough. An interrupted first refill must
+            // not advance the reminder mark past events still on the server.
+            open.is_read |= open.is_listed;
             open.copy.set_last_synced(now());
             if open.has_new {
                 open.due = Some(Instant::now());
@@ -763,7 +778,6 @@ impl RealAccount {
     fn pause(&mut self) {
         if let Some(open) = &mut self.open {
             open.due = Some(Instant::now() + PAUSE);
-            open.is_read |= open.is_listed;
         }
     }
 

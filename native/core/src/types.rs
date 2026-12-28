@@ -253,7 +253,7 @@ pub enum RefusalReason {
     NotWritable,
     /// The hosted plan does not allow it.
     PlanLimit,
-    /// The change could be neither sent nor stored on this device.
+    /// The change was not sent because it could not be stored on this device.
     NotStored,
 }
 
