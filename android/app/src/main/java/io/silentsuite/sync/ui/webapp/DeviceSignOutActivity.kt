@@ -152,10 +152,17 @@ class DeviceSignOutActivity : BaseActivity() {
         if (syncFirst) {
             DeviceSignOut.requestSyncs(applicationContext, row)
             DeviceSignOut.requestSyncFirst(row, profile)
+        } else {
+            // A previous Sync now may still be waiting for this profile to resume after recovery.
+            DeviceSignOut.takeSyncFirst(row, profile)
         }
         DeviceSignOut.deleteMarker(applicationContext, row)
         DeviceSignOut.dropReview(row)
-        if (!WebCalendar.get().open(this, row, home = true)) {
+        // Cancel or Sync now must never retry a renderer that just failed.
+        val recovery = WebHome.RecoveryReason.values().firstOrNull { it.name == intent.getStringExtra(RECOVERY) }
+        if (recovery != null) {
+            startActivity(WebRecoveryActivity.newIntent(this, row, recovery))
+        } else if (!WebCalendar.get().open(this, row, home = true)) {
             val reason = WebHome.recoveryReason(this, row)
             startActivity(if (reason != null) WebRecoveryActivity.newIntent(this, row, reason)
                 else AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
@@ -174,10 +181,16 @@ class DeviceSignOutActivity : BaseActivity() {
         private const val CREATION = "creation"
         private const val PROFILE = "profile"
         private const val GENERATION = "generation"
+        private const val RECOVERY = "recovery"
 
-        internal fun newIntent(context: Context, marker: DeviceSignOut.Marker) =
+        internal fun newIntent(
+            context: Context,
+            marker: DeviceSignOut.Marker,
+            recovery: WebHome.RecoveryReason? = null,
+        ) =
             Intent(context, DeviceSignOutActivity::class.java)
                 .putExtra(TYPE, marker.row.type).putExtra(NAME, marker.row.name).putExtra(CREATION, marker.row.creationId)
+                .putExtra(RECOVERY, recovery?.name)
                 .putExtra(PROFILE, marker.profile).putExtra(GENERATION, marker.generation)
     }
 }

@@ -496,7 +496,11 @@ class WebAppActivity : BaseActivity() {
                 } else if (view.canGoBack()) {
                     view.goBack()
                 } else if (isHome && (pageFailed || atLogin) && matchesBoundRow(row)) {
-                    openNativeDashboard(row, leaveWeb = false)
+                    if (pageFailed) leaveHome(row, WebHome.RecoveryReason.START_FAILED)
+                    else {
+                        // Keep the live sign-in form underneath so Back preserves any unfinished input.
+                        startActivity(WebRecoveryActivity.newIntent(this@WebAppActivity, row, WebHome.RecoveryReason.SIGN_IN))
+                    }
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
