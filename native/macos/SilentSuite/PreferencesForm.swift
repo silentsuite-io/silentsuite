@@ -26,24 +26,17 @@ struct PreferencesForm: View {
                                 ForEach(["DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD"],
                                         id: \.self) { Text($0).tag($0) }
                             }
-                            .preferenceMenu("date-format")
+                            .modifier(PreferenceMenu(identifier: "date-format", title:
+                                value.dateFormat == "system" ? Text("System locale") : Text(verbatim: value.dateFormat)))
                         }
                         field("Default timezone") {
                             Button {
                                 search = ""
                                 showZones = true
                             } label: {
-                                HStack {
-                                    Text(zoneName(value.defaultTimezone)).line(.sm)
-                                    Spacer()
-                                    Icon(.chevronDown, 14)
-                                }
-                                .padding(.leading, 17)
-                                .padding(.trailing, 6)
-                                .frame(height: 37)
-                                .panel(Look.surface, radius: 6)
-                                .contentShape(.rect)
-                                .focusMark()
+                                PreferenceLabel(title: Text(zoneName(value.defaultTimezone)))
+                                    .contentShape(.rect)
+                                    .focusMark()
                             }
                             .buttonStyle(Bare())
                             .accessibilityLabel("Default timezone")
@@ -66,7 +59,8 @@ struct PreferencesForm: View {
                             Picker("Default reminder for new events", selection: setting("defaultReminder", value.defaultReminder)) {
                                 ReminderOptions.timed
                             }
-                            .preferenceMenu("default-reminder")
+                            .modifier(PreferenceMenu(identifier: "default-reminder",
+                                                     title: ReminderOptions.title(value.defaultReminder)))
                         }
                     }
                 }
@@ -141,7 +135,7 @@ struct PreferencesForm: View {
             Picker(String(localized: title), selection: setting(key, String(value))) {
                 ForEach(range, id: \.self) { hour in Text(String(format: "%02d:00", hour)).tag(String(hour)) }
             }
-            .preferenceMenu(key)
+            .modifier(PreferenceMenu(identifier: key, title: Text(String(format: "%02d:00", value))))
         }
     }
 
@@ -199,27 +193,67 @@ struct PreferencesForm: View {
     }
 }
 
-private extension View {
-    func preferenceMenu(_ identifier: String) -> some View {
-        labelsHidden()
+private struct PreferenceLabel: View {
+    let title: Text
+
+    var body: some View {
+        HStack {
+            title.line(.sm)
+            Spacer()
+            Icon(.chevronDown, 14)
+        }
+        .foregroundStyle(Look.foreground)
+        .padding(.leading, 17)
+        .padding(.trailing, 6)
+        .frame(height: 37)
+        .panel(Look.surface, radius: 6)
+    }
+}
+
+private struct PreferenceMenu: ViewModifier {
+    let identifier: String
+    let title: Text
+    @FocusState private var focused: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        // Keep the full-width native popup for clicks, keyboard navigation and VoiceOver.
+        // Only its closed appearance is shared with the timezone button.
+        content
+            .labelsHidden()
             .pickerStyle(.menu)
-            .buttonStyle(.borderless)
-            .inter(.sm)
-            .padding(.leading, 12)
-            .padding(.trailing, 4)
+            .controlSize(.large)
+            .focused($focused)
             .frame(maxWidth: .infinity, minHeight: 37)
-            .panel(Look.surface, radius: 6)
+            .clipShape(.rect(cornerRadius: 6))
+            .overlay {
+                PreferenceLabel(title: title)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .focusMark(focused: focused)
+            .opacity(enabled ? 1 : 0.5)
             .accessibilityIdentifier(identifier)
     }
 }
 
+@MainActor
 enum ReminderOptions {
-    @MainActor @ViewBuilder static var timed: some View {
-        Text("None").tag("none")
-        Text("5 minutes before").tag("5")
-        Text("15 minutes before").tag("15")
-        Text("30 minutes before").tag("30")
-        Text("1 hour before").tag("60")
-        Text("1 day before").tag("1440")
+    private static let options: [Choice<String>] = [
+        Choice(value: "none", title: "None"),
+        Choice(value: "5", title: "5 minutes before"),
+        Choice(value: "15", title: "15 minutes before"),
+        Choice(value: "30", title: "30 minutes before"),
+        Choice(value: "60", title: "1 hour before"),
+        Choice(value: "1440", title: "1 day before"),
+    ]
+
+    static func title(_ value: String) -> Text {
+        guard let option = options.first(where: { $0.value == value }) else { return Text(verbatim: value) }
+        return Text(option.title)
+    }
+
+    static var timed: some View {
+        ForEach(options) { option in Text(option.title).tag(option.value) }
     }
 }
