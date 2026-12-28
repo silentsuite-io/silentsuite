@@ -1,0 +1,99 @@
+{
+  "markdown": [
+    {
+      "name": "東京/Cafe\u0301.MD",
+      "input": "---\ntags: [trip]\n---\r\n#trip [[Plan]] ![[lake.png]]",
+      "restore": true,
+      "title": "東京/Cafe\u0301",
+      "key": "東京/Café",
+      "modified": 42
+    },
+    {
+      "name": "Work - A.md",
+      "input": "---\ntitle: \"A \\\"quoted\\\" \\\\ title\\n---\\t\\u2028\"\nmodified: 1970-01-01T00:00:12.345Z\n---\n\r\n# Keep me\r\n",
+      "restore": true,
+      "exported": { "title": "A \"quoted\" \\ title\n---\t\u2028", "mtime": 12345 },
+      "body": "\r\n# Keep me\r\n",
+      "title": "A \"quoted\" \\ title\n---\t\u2028",
+      "modified": 12345
+    },
+    {
+      "name": "Notebook/Short.md",
+      "input": "---\ntitle: \"A\"\nmodified: 1969-12-31T23:59:59.999Z\n---\nbody",
+      "restore": false,
+      "exported": { "title": "A", "mtime": -1 },
+      "body": "body",
+      "title": "Notebook/Short",
+      "modified": 42
+    },
+    {
+      "name": "Untitled (2).md",
+      "input": "---\nmodified: 1969-12-31T23:59:59.999Z\n---\n---\ntags: test\n---\n",
+      "restore": true,
+      "exported": { "title": null, "mtime": -1 },
+      "body": "---\ntags: test\n---\n",
+      "title": "Untitled",
+      "modified": -1
+    },
+    {
+      "name": "Empty.md",
+      "input": "---\n---\n",
+      "restore": true,
+      "exported": { "title": null, "mtime": null },
+      "body": "",
+      "title": "Untitled",
+      "modified": 42
+    },
+    {
+      "name": "Alias.md",
+      "input": "---\ntitle: \"Cafe\u0301\"\n---\n\ufeffbody",
+      "restore": true,
+      "exported": { "title": "Cafe\u0301", "mtime": null },
+      "body": "\ufeffbody",
+      "title": "Cafe\u0301",
+      "key": "Café",
+      "modified": 42
+    },
+    {
+      "name": "Plain.md",
+      "input": "---\ntitle: \"\\u0041\"\n---\nbody",
+      "restore": true,
+      "title": "Plain",
+      "modified": 42
+    },
+    {
+      "name": "BOM.md",
+      "input": "\ufeff---\ntitle: \"A\"\n---\nbody",
+      "restore": true,
+      "title": "BOM",
+      "modified": 42
+    }
+  ],
+  "contacts": [
+    {
+      "input": "\ufeffbegin:vcard \nVERSION:3.0\nUID:abc\n 123\nFN:Anne\\, Li\nX-KEEP:one\n two\nend:vcard\nBEGIN:VCARD\r\nFN:Second\r\nUID:abc123\r\nEND:VCARD\r\n",
+      "entries": [["abc123", "Anne, Li"], ["abc123", "Second"]],
+      "skipped": 0
+    },
+    {
+      "input": "END:VCARD\nBEGIN:VCARD\nFN:Broken\nBEGIN:VCARD\nVERSION:2.1\nFN;ENCODING=QUOTED-PRINTABLE;CHARSET=UTF-8:Ren=C3=\r\n=A9\nitem.UID;VALUE=text:one\nEND:VCARD\nBEGIN:VCARD\nFN;ENCODING=QUOTED-PRINTABLE:=ZZ\nEND:VCARD\nBEGIN:VCARD\nFN:Tail",
+      "entries": [["one", "René"]],
+      "skipped": 3
+    },
+    {
+      "input": "BEGIN:VCARD\nFN:No ID\nNOTE:one\n END:VCARD\nPHOTO;ENCODING=b:YWJj\nEND:VCARD\nBEGIN:VCARD\nUID:no\tgood\nEND:VCARD\n",
+      "entries": [["", "No ID"], ["", "Untitled"]],
+      "skipped": 0
+    },
+    {
+      "input": "BEGIN:VCARD\nFN:Bad\nNOTE;ENCODING=QUOTED-PRINTABLE:unfinished=\nEND:VCARD\nBEGIN:VCARD\nFN:Kept\nUID:old\nUID:current\nX-OPAQUE;ENCODING=BASE64:AA==\nEND:VCARD",
+      "entries": [["current", "Kept"]],
+      "skipped": 1
+    },
+    {
+      "input": "BEGIN:VCARD\nUID:skip\nitem1.TEL:123\nitem1.X-ABLabel;ENCODING=QUOTED-PRINTABLE:=XX\nEND:VCARD\nBEGIN:VCARD\nUID:ok\nFN:Other\nitem2.X-ABLabel;ENCODING=QUOTED-PRINTABLE:=XX\nEND:VCARD",
+      "entries": [["ok", "Other"]],
+      "skipped": 1
+    }
+  ]
+}
