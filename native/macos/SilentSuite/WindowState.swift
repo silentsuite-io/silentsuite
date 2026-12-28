@@ -312,8 +312,16 @@ final class WindowState {
             case .refused(let reason): .refused(reason)
             case .waiting, .unreadable: nil
             }
+            // Once refused or conflicted, a cut must never be resubmitted by Check Again.
+            // A still-waiting transaction may need its original reply.
+            let failedSplit: Bool
+            if case .forEvent(_, _, .thisAndFuture, _, _) = change.content {
+                failedSplit = problem != nil
+            } else {
+                failedSplit = false
+            }
             // Without an answer for one there is none for the others.
-            if change.state != .unreadable && unanswered == nil {
+            if !failedSplit && change.state != .unreadable && unanswered == nil {
                 do {
                     switch try await model.client.retryChange(changeId: change.changeId) {
                     case .saved: continue
@@ -370,6 +378,12 @@ final class WindowState {
         case .conflict: alert.informativeText = String(localized: "It was changed elsewhere.")
         case .refused(let reason): alert.informativeText = message(for: reason)
         case .other, nil: break
+        }
+        if case .forEvent(_, _, .thisAndFuture, let draft, _) = change.content {
+            let next = draft == nil
+                ? String(localized: "Open the series again to review which events to delete.")
+                : String(localized: "You can save the later events as a new series. Check for overlapping dates first.")
+            alert.informativeText += " " + next
         }
         let edit = canEdit ? alert.addButton(withTitle: String(localized: "Edit")) : nil
         // Esc is the shortcut of a button with this name only in English.

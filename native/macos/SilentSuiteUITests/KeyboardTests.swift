@@ -34,6 +34,26 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(problems, [])
     }
 
+    func testRecurringScopeKeyboardAndCancel() {
+        let app = launchDemo()
+        event("Stand-up", in: app).click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        replaceTitle("Still editing", in: app)
+        app.typeKey(.return, modifierFlags: [])
+        let cancel = app.buttons["cancel-series"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["This and all future events"].exists)
+        XCTAssertTrue(controls().contains { $0.hasFocus && $0.text.contains("cancel-series") })
+        for id in ["Only This Event", "All Events", "cancel-series"] {
+            app.typeKey(.tab, modifierFlags: [])
+            XCTAssertTrue(controls().contains { $0.hasFocus && $0.text.contains(id) }, id)
+        }
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "Still editing")
+        XCTAssertFalse(event("Still editing", in: app).exists)
+    }
+
     func testCancelClearWithKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         openImport(app)

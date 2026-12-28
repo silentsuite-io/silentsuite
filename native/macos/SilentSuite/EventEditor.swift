@@ -15,7 +15,9 @@ struct EventEditor: View {
     @State private var isScheduleReset = false
     /// Those a new event can be in. Taken once: when the session ends, none can be changed.
     @State private var calendars: [Calendar] = []
-    @State private var isAskingToSave = false
+    @State private var question: SeriesAction?
+    @State private var owner: AccountPreferences?
+    @State private var outsideGridRevision: String?
     @State private var isAskingToDelete = false
     @FocusState private var isTitleFocused: Bool
 
@@ -43,30 +45,35 @@ struct EventEditor: View {
     var body: some View {
         EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true,
                     hasTyped: form.map { !$0.canSave || $0.draft != filled } ?? false,
-                    isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload,
+                    isStored: details != nil, save: askOrSave, delete: askToDelete, reload: reload,
                     adopt: findSaved, eventSummary: summary) {
             if let form = Binding($form) {
                 EventFields(model: editor.model, form: form, calendars: calendars, fixedCalendar: fixedCalendar,
                             isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
             }
         }
+        .disabled(question != nil)
         .confirmationDialog("Delete this event?", isPresented: $isAskingToDelete) {
-            if details?.repeats == true {
-                Button("Only This Event", role: .destructive) { delete(.thisOccurrence) }
-                Button("All Events", role: .destructive) { delete(.allOccurrences) }
-            } else {
-                Button("Delete Event", role: .destructive) { delete(.allOccurrences) }
-            }
+            Button("Delete Event", role: .destructive) { delete(.allOccurrences) }
         }
-        .confirmationDialog("Change this event?", isPresented: $isAskingToSave) {
-            if canChangeOnlyThis {
-                Button("Only This Event") { save(.thisOccurrence) }
+        .sheet(item: $question) { action in
+            SeriesScope(action: action, allowSingle: action == .delete || canChangeOnlyThis,
+                        futureChanges: futureChanges, warning: action == .edit ? seriesWarning : nil) { scope in
+                guard question == action else { return }
+                question = nil
+                guard editor.canEdit, !editor.isClosed, editor.window.editor == target,
+                      !editor.window.isAskingToQuit, !editor.model.hasEnded, !editor.model.isLocked,
+                      owner === editor.model.preferences, !editor.model.preferences.signingOut else { return }
+                if scope == .thisAndFuture && futureChanges == nil {
+                    editor.problem = .other(String(localized: "The event changed. Check the series before trying again."))
+                    return
+                }
+                if action == .delete { delete(scope) } else { save(scope) }
             }
-            Button("All Events") { save(.allOccurrences) }
-        } message: {
-            Text(verbatim: seriesWarning)
+            .disabled(editor.window.isAskingToQuit)
         }
         .task {
+            owner = editor.model.preferences
             calendars = editor.model.calendars.filter(\.canWrite)
             switch target {
             case .new(let day, let minutes):
@@ -78,11 +85,11 @@ struct EventEditor: View {
                                defaultReminder: editor.model.preferences.value?.defaultReminder ?? "15"))
                 isTitleFocused = true
             case .existing(let id):
-                await editor.load { show(try await client.eventDetails(occurrenceId: id)) }
+                await editor.load { await show(try await client.eventDetails(occurrenceId: id)) }
             case .reschedule(let id, let revision, let start, let end, let display):
                 await editor.load {
                     let current = try await client.eventDetails(occurrenceId: id)
-                    show(current)
+                    await show(current)
                     // Keep the original draft for Cancel, quit protection and the series scope prompt.
                     guard current.canWrite, current.revision == revision,
                           case .timed(_, _, let zone) = current.draft.span else {
@@ -112,7 +119,11 @@ struct EventEditor: View {
         }
         // Removing the rule or changing between timed and all-day events drops overrides.
         if let form, form.repeats == .never {
-            warnings.append(String(localized: "Only the first event in the series remains. All later dates and all individual edits are deleted."))
+            if futureChanges != nil {
+                warnings.append(String(localized: "Choose “This and all future events” to end the series here. “All events” keeps only the first date and removes all individual edits."))
+            } else {
+                warnings.append(String(localized: "Only the first event in the series remains. All later dates and all individual edits are deleted."))
+            }
         } else if let form, let details, form.isAllDay != EventForm(details.draft).isAllDay {
             warnings.append(String(localized: "Choosing All Events removes changes you made to individual dates."))
         } else {
@@ -127,7 +138,39 @@ struct EventEditor: View {
         return editor.model.calendars.first { $0.id == details.draft.calendarId }?.name ?? ""
     }
 
-    private func show(_ details: EventDetails) {
+    private func visibleOccurrence(_ details: EventDetails) -> Occurrence? {
+        editor.model.occurrences.values.joined().first { $0.id == details.occurrenceId }
+    }
+
+    private var futureChanges: UInt32? {
+        let model = editor.model
+        guard let details, let count = details.futureChanges, details.repeats, details.canWrite,
+              editor.keptID == nil, editor.revision == details.revision, owner === model.preferences,
+              case .signedIn(_, _, _, .readWrite, _) = model.session, !model.isLocked,
+              !model.preferences.signingOut, model.calendars.contains(where: {
+                  $0.id == details.draft.calendarId && $0.canWrite
+              }) else { return nil }
+        switch target {
+        case .existing, .reschedule: break
+        default: return nil
+        }
+        if let occurrence = visibleOccurrence(details) {
+            return !occurrence.waiting && occurrence.revision == details.revision ? count : nil
+        }
+        return outsideGridRevision == details.revision ? count : nil
+    }
+
+    private func show(_ details: EventDetails) async {
+        // Only Occurrence carries the pending flag. A reminder can open a date outside the grid.
+        outsideGridRevision = nil
+        if details.futureChanges != nil, visibleOccurrence(details) == nil {
+            let start = EventForm(details.draft).start
+            let before = CivilDate(gmt: start.addingTimeInterval(-86400))
+            let days = try? await client.days(firstDay: before, dayCount: 3, displayZone: editor.window.display.zone)
+            if let item = days?.flatMap(\.occurrences).first(where: { $0.id == details.occurrenceId }), !item.waiting {
+                outsideGridRevision = item.revision
+            }
+        }
         use(details)
         fill(EventForm(details.draft))
         isScheduleReset = false
@@ -149,7 +192,7 @@ struct EventEditor: View {
         editor.reload { outdated in
             let now = try await client.eventDetails(occurrenceId: id)
             guard now.revision != outdated else { return false }
-            show(now)
+            await show(now)
             return true
         }
     }
@@ -158,6 +201,10 @@ struct EventEditor: View {
     private func reopen(_ change: WaitingChange, _ problem: SaveProblem) async throws {
         guard case .forEvent(let occurrenceID, let revision, let scope, var draft?, let isReset) = change.content
         else { return editor.close() }
+        // Only the detached copy supplied by the core may be recovered after a failed cut.
+        if scope == .thisAndFuture && (occurrenceID != nil || revision != nil || change.state == .waiting) {
+            return editor.close()
+        }
         editor.keptID = change.changeId
         isScheduleReset = isReset
         do {
@@ -211,8 +258,13 @@ struct EventEditor: View {
         }
     }
 
-    /// The core changes the repeat rule only for the whole series.
+    /// A single occurrence cannot change the repeat rule.
     private var canChangeOnlyThis: Bool { details?.draft.repeat == form?.draft.repeat }
+
+    private func askToDelete() {
+        if details?.repeats == true { question = .delete }
+        else { isAskingToDelete = true }
+    }
 
     private func askOrSave() {
         if let details, details.draft == form?.draft {
@@ -220,7 +272,7 @@ struct EventEditor: View {
         } else if form?.endsTooEarly(old: details?.draft.repeat) == true {
             editor.problem = .other(String(localized: "The last day is before the start."))
         } else if details?.repeats == true {
-            isAskingToSave = true
+            question = .edit
         } else {
             save(.allOccurrences)
         }
@@ -234,21 +286,24 @@ struct EventEditor: View {
         if let details, details.draft.labels == draft.labels { draft.labels = nil }
         // Compare with the server because the initial form can contain a kept edit.
         if let details, details.draft.reminders == draft.reminders { draft.reminders = nil }
-        editor.run { [draft] in
+        let revision = editor.revision
+        editor.run(splitting: scope == .thisAndFuture) { [details, draft] in
             if let details {
                 return try await client.updateEvent(
-                    occurrenceId: details.occurrenceId, revision: editor.revision ?? details.revision, draft: draft,
+                    occurrenceId: details.occurrenceId, revision: revision ?? details.revision, draft: draft,
                     scope: scope, replaces: editor.keptID)
             }
+            guard scope == .allOccurrences else { throw CoreError.NotFound }
             return try await client.createEvent(draft: draft, replaces: editor.keptID)
         }
     }
 
     private func delete(_ scope: EditScope) {
         guard let details else { return }
-        editor.run {
+        let revision = editor.revision ?? details.revision
+        editor.run(splitting: scope == .thisAndFuture) {
             try await client.deleteEvent(
-                occurrenceId: details.occurrenceId, revision: editor.revision ?? details.revision, scope: scope,
+                occurrenceId: details.occurrenceId, revision: revision, scope: scope,
                 replaces: editor.keptID)
         }
     }

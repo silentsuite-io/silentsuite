@@ -82,7 +82,7 @@ class AppTestCase: XCTestCase {
     }
 
     // A zone, weekdays or reminders can put the label controls below the fixed sheet footer.
-    private func revealEditorControl(_ control: XCUIElement, in app: XCUIApplication) {
+    func revealEditorControl(_ control: XCUIElement, in app: XCUIApplication) {
         let sheet = app.sheets.firstMatch
         let viewport = sheet.scrollViews.firstMatch.frame
         if !viewport.contains(control.frame) || !control.isHittable {

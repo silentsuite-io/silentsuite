@@ -84,7 +84,7 @@ final class EditorState {
         }
     }
 
-    func run(_ change: @escaping @MainActor () async throws -> SaveResult) {
+    func run(splitting: Bool = false, _ change: @escaping @MainActor () async throws -> SaveResult) {
         guard !isBusy else { return }
         isBusy = true
         problem = nil
@@ -103,6 +103,8 @@ final class EditorState {
             } catch CoreError.NotFound where keptID != nil && revision == nil {
                 // The kept change is gone, because the server has the new item after all.
                 problem = .conflict
+            } catch CoreError.Unsupported where splitting, CoreError.InvalidInput where splitting {
+                problem = .other(String(localized: "This series can’t be split safely. Review the schedule or choose another option."))
             } catch {
                 problem = .other(message(for: error))
             }

@@ -23,6 +23,7 @@ const settings = {
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
   SS_FIXTURE_WELCOME_USER: 'macos-welcome@example.test',
+  SS_FIXTURE_SPLIT_USER: 'macos-split@example.test',
   SS_FIXTURE_PATTERN_USER: 'macos-pattern@example.test',
   SS_FIXTURE_MANAGE_USER: 'macos-manage@example.test',
   SS_FIXTURE_CLEAR_USER: 'macos-clear@example.test',
@@ -83,6 +84,19 @@ try {
   const patterns = (command, input) => otherClient(command, input, settings.SS_FIXTURE_PATTERN_USER)
   patterns('signup')
   const today = new Date()
+  // Keep the five occurrences in the same week, including across month boundaries.
+  const split = (command, input) => otherClient(command, input, settings.SS_FIXTURE_SPLIT_USER)
+  split('signup')
+  const monday = new Date(today)
+  monday.setUTCDate(today.getUTCDate() - (today.getUTCDay() + 6) % 7)
+  const slot = offset => new Date(monday.getTime() + offset * 86400000).toISOString().slice(0, 10).replaceAll('-', '')
+  const daily = (title, hour) => event(title, hour, monday).replace('END:VEVENT', 'RRULE:FREQ=DAILY;COUNT=5\r\nEND:VEVENT')
+  split('add', daily('Earlier', 10))
+  split('add', daily('Workshop', 12).replace('END:VCALENDAR', [
+    'BEGIN:VEVENT', 'UID:Workshop', 'RECURRENCE-ID:' + slot(3) + 'T120000Z',
+    'DTSTART:' + slot(3) + 'T130000Z', 'DTEND:' + slot(3) + 'T133000Z', 'SUMMARY:Rescheduled',
+    'END:VEVENT', 'END:VCALENDAR',
+  ].join('\r\n')))
   const day = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][today.getUTCDay()]
   const limit = new Date(today.getTime() + 365 * 86400000).toISOString().slice(0, 10).replaceAll('-', '') + 'T164732Z'
   const monthly = 'FREQ=MONTHLY;BYMONTHDAY=' + today.getUTCDate()
@@ -152,6 +166,18 @@ try {
     const brought = JSON.parse(welcome('tasks show'))
     const expected = ['Family picnic', ...Array.from({ length: 60 }, (_, i) => 'Welcome task ' + (i + 1))]
     assert.deepEqual(brought.map(({ content }) => content.match(/^SUMMARY:(.*)$/m)?.[1]).sort(), expected.sort())
+    const halves = JSON.parse(split('show')).map(({ content }) => content.replaceAll('\r\n ', ''))
+    assert.equal(halves.length, 3)
+    const verifyHalf = (title, start, limit) => {
+      const file = halves.find(text => text.includes('SUMMARY:' + title + '\r\n'))
+      assert.deepEqual(file?.match(/^DTSTART:.*$/gm), ['DTSTART:' + start])
+      assert.deepEqual(file.match(/^RRULE:.*$/gm), ['RRULE:FREQ=DAILY;' + limit])
+      assert.doesNotMatch(file, /RECURRENCE-ID|Rescheduled/)
+      return file.match(/^UID:(.*)$/m)[1]
+    }
+    assert.equal(verifyHalf('Earlier', slot(0) + 'T100000Z', 'UNTIL=' + slot(1) + 'T095959Z'), 'Earlier')
+    assert.notEqual(verifyHalf('Later', slot(1) + 'T100000Z', 'COUNT=4'), 'Earlier')
+    assert.equal(verifyHalf('Workshop', slot(0) + 'T120000Z', 'UNTIL=' + slot(1) + 'T115959Z'), 'Workshop')
     const series = JSON.parse(patterns('show')).map(({ content }) => content.replaceAll('\r\n ', ''))
     assert.equal(series.length, 5)
     function checkRule(title, rule) {

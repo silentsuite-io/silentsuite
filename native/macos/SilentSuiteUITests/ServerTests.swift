@@ -66,6 +66,102 @@ final class ServerTests: AppTestCase {
         open.click()
     }
 
+    func testVerifySeriesSplit() throws {
+        _ = try setting("SPLIT_USER")
+        let app = launch()
+        try signIn(app, user: "SPLIT_USER")
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 30))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(app.staticTexts["week-number"].waitForExistence(timeout: 10))
+        let title = titleField(app)
+        let single = app.buttons["Only This Event"]
+        let future = app.buttons["This and all future events"]
+        let all = app.buttons["All Events"]
+        func open(_ name: String, slot: Int) {
+            let rows = buttons(name, in: app)
+            XCTAssertTrue(rows.element(boundBy: slot).waitForExistence(timeout: 30))
+            let ordered = rows.allElementsBoundByIndex.sorted { $0.frame.midX < $1.frame.midX }
+            guard ordered.indices.contains(slot) else { return XCTFail("Missing occurrence") }
+            ordered[slot].click()
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            XCTAssertEqual(title.value as? String, name)
+        }
+        func cancelEditor() {
+            app.buttons["Cancel"].firstMatch.click()
+            XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        }
+        func checkChoices() {
+            XCTAssertTrue(future.waitForExistence(timeout: 5))
+            XCTAssertTrue(future.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertLessThan(single.frame.maxY, future.frame.minY)
+            XCTAssertLessThan(future.frame.maxY, all.frame.minY)
+        }
+
+        open("Earlier", slot: 0)
+        app.buttons["Delete"].firstMatch.click()
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(single.exists)
+        XCTAssertFalse(future.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(all.waitForNonExistence(timeout: 5))
+        cancelEditor()
+
+        open("Earlier", slot: 1)
+        replaceTitle("Later", in: app)
+        app.buttons["Save"].click()
+        checkChoices()
+        screenshot(app, "calendar-series-question")
+        app.buttons["cancel-series"].click()
+        XCTAssertTrue(all.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(title.value as? String, "Later")
+        XCTAssertFalse(event("Later", in: app).exists)
+        app.buttons["Save"].click()
+        checkChoices()
+        // From Cancel, Tab past This event to the middle choice.
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(title.waitForNonExistence(timeout: 30))
+        XCTAssertTrue(buttons("Later", in: app).element(boundBy: 3).waitForExistence(timeout: 30))
+        XCTAssertEqual(buttons("Earlier", in: app).count, 1)
+        XCTAssertEqual(buttons("Later", in: app).count, 4)
+
+        // A schedule change must not hide Thursday's exception or fall back to All.
+        open("Workshop", slot: 1)
+        replaceTitle("Unsaved schedule", in: app)
+        revealEditorControl(app.popUpButtons["repeat"], in: app)
+        pick("Never", from: "repeat", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(future.waitForExistence(timeout: 5))
+        XCTAssertFalse(single.exists)
+        future.click()
+        waitForProblem(containing: "can’t be split safely", in: app)
+        XCTAssertEqual(title.value as? String, "Unsaved schedule")
+        XCTAssertEqual(app.popUpButtons["repeat"].value as? String, "Never")
+        cancelEditor()
+        XCTAssertTrue(event("Rescheduled", in: app).exists)
+
+        open("Workshop", slot: 1)
+        app.buttons["Delete"].firstMatch.click()
+        checkChoices()
+        future.click()
+        let warning = text("This also deletes 1 individually changed occurrence.", in: app)
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        screenshot(app, "calendar-series-delete-warning")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(warning.waitForNonExistence(timeout: 5))
+        checkChoices()
+        future.click()
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        choose("Delete future events", in: app)
+        XCTAssertTrue(event("Rescheduled", in: app).waitForNonExistence(timeout: 30))
+        XCTAssertEqual(buttons("Workshop", in: app).count, 1)
+        XCTAssertEqual(buttons("Earlier", in: app).count, 1)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     /// test/run.mjs checks the resulting calendar files, including the exact original UNTIL time.
     func testVerifyStoredPatterns() throws {
         _ = try setting("PATTERN_USER")
