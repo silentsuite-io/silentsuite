@@ -153,12 +153,19 @@ final class PictureTests: AppTestCase {
             XCTAssertEqual(first.value as? String, "15 minutes before")
             XCTAssertEqual(app.textFields["reminder-minutes-2"].value as? String, "45")
             take("calendar-reminders", width: width)
-            clickEditorControl(app.descendants(matching: .any)["eventAllDay"].firstMatch, in: app)
-            pick("1 day before", from: "event-reminder-2", in: app)
-            centerReminders()
-            XCTAssertEqual(first.value as? String, "On the day")
-            XCTAssertEqual(second.value as? String, "1 day before")
-            take("calendar-reminders-all-day", width: width)
+            let allDay = app.descendants(matching: .any)["eventAllDay"].firstMatch
+            clickEditorControl(allDay, in: app)
+            // A timed reminder also offers "1 day before". Verify the switch before using it.
+            let onDay = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "On the day"), object: first)
+            let converted = XCTWaiter.wait(for: [onDay], timeout: 5) == .completed
+            XCTAssertTrue(converted, "Switching to all day should convert the first reminder")
+            if converted {
+                pick("1 day before", from: "event-reminder-2", in: app)
+                centerReminders()
+                XCTAssertEqual(first.value as? String, "On the day")
+                XCTAssertEqual(second.value as? String, "1 day before")
+                take("calendar-reminders-all-day", width: width)
+            }
             app.buttons["Cancel"].firstMatch.click()
             XCTAssertTrue(title.waitForNonExistence(timeout: 5))
             event("Zahnarzt Müller", in: app).click()
