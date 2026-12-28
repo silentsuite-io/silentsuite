@@ -21,11 +21,15 @@ final class Reminders {
     /// Called when `areShown` may have changed.
     @ObservationIgnored var changed: () -> Void = {}
     private(set) var startsAtLogin = SMAppService.mainApp.status == .enabled
+    var snoozeMinutes: Int {
+        didSet { settings.set(snoozeMinutes, forKey: "snoozeMinutes") }
+    }
+
     var showsTitles: Bool {
         didSet {
             settings.set(showsTitles, forKey: Self.titlesKey)
             // The titles that are shown already.
-            if !showsTitles { UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
+            if !showsTitles { clearNotifications() }
         }
     }
 
@@ -41,6 +45,8 @@ final class Reminders {
     init(_ client: CoreClient, _ settings: UserDefaults) {
         self.client = client
         self.settings = settings
+        let minutes = settings.integer(forKey: "snoozeMinutes")
+        snoozeMinutes = [10, 60].contains(minutes) ? minutes : 5
         onFor = settings.string(forKey: Self.accountKey)
         showsTitles = settings.object(forKey: Self.titlesKey) as? Bool ?? true
     }
@@ -74,7 +80,7 @@ final class Reminders {
     func turnOff() {
         onFor = nil
         settings.removeObject(forKey: Self.accountKey)
-        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        clearNotifications()
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
         if [.enabled, .requiresApproval].contains(SMAppService.mainApp.status) { setStartsAtLogin(false) }
@@ -95,9 +101,10 @@ final class Reminders {
     func showDue() async {
         isBlocked = await !Self.mayShow()
         guard areShown else { return }
+        let started = generation
         let due = (try? await client.takeDueReminders(displayZone: display.zone)) ?? []
         // They may have been turned off meanwhile.
-        guard isOn else { return }
+        guard isOn, generation == started else { return }
         if dropsNext {
             dropsNext = false
         } else {
@@ -116,14 +123,41 @@ final class Reminders {
         }
     }
 
+    // Keep postponements in the running app. Never store titles in a scheduled notification.
+    @ObservationIgnored private var postponed: [String: Task<Void, Never>] = [:]
+    private var generation = UUID().uuidString
+
+    private func clearNotifications() {
+        generation = UUID().uuidString
+        for work in postponed.values { work.cancel() }
+        postponed.removeAll()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+    }
+
+    func snooze(_ request: UNNotificationRequest) {
+        guard isOn, request.content.userInfo["generation"] as? String == generation else { return }
+        let id = request.identifier
+        postponed[id]?.cancel()
+        let seconds = snoozeMinutes * 60
+        postponed[id] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.postponed[id] = nil
+            guard self.areShown else { return }
+            UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+        }
+    }
+
     private func show(_ reminder: Reminder) {
         let content = UNMutableNotificationContent()
         (content.title, content.body) = words(for: reminder)
         content.sound = .default
+        content.categoryIdentifier = "reminder"
         switch reminder.target {
         case .forEvent(let id): content.userInfo = ["event": id]
         case .forTask(let id): content.userInfo = ["task": id]
         }
+        content.userInfo["generation"] = generation
         UNUserNotificationCenter.current().add(
             UNNotificationRequest(identifier: reminder.id, content: content, trigger: nil))
     }

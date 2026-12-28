@@ -24,7 +24,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         Self.current = self
         // Later, the click on a notification that started the app would be lost.
-        UNUserNotificationCenter.current().delegate = self
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let snooze = UNNotificationAction(identifier: "snooze", title: String(localized: "Snooze"), options: [])
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: "reminder", actions: [snooze], intentIdentifiers: [], options: [])
+        ])
     }
 
     /// If the window was hidden at the end, macOS starts the app without one.
@@ -178,7 +183,14 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
         withCompletionHandler done: @escaping () -> Void
     ) {
-        let clicked = response.notification.request.content.userInfo
+        let request = response.notification.request
+        if response.actionIdentifier == "snooze" {
+            Task { @MainActor in model?.reminders.snooze(request) }
+            done()
+            return
+        }
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { done(); return }
+        let clicked = request.content.userInfo
         let (event, task) = (clicked["event"] as? String, clicked["task"] as? String)
         Task { @MainActor in
             if let event { open(.existing(occurrenceID: event), in: .calendar) }
