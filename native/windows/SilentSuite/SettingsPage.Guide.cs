@@ -39,7 +39,7 @@ public sealed partial class SettingsPage
     {
         if (!CanChangeStep || guide != GuideStep.Source) return;
         guideSource = (Button)sender;
-        ShowGuide(sender == GuideAndroid ? GuideStep.Android : GuideStep.Calendar);
+        ShowGuide(guideSource == GuideAndroid ? GuideStep.Android : GuideStep.Calendar);
     }
 
     private void OnGuideEmpty(object sender, RoutedEventArgs e)
