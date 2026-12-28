@@ -104,6 +104,11 @@ final class ServerTests: AppTestCase {
         close("Cancel")
 
         open("Floating clock", expected: "Floating")
+        chooseEventZone("Europe/Berlin", in: app)
+        let restore = app.buttons["event-zone-restore"]
+        revealEditorControl(restore, in: app)
+        restore.click()
+        XCTAssertEqual(zone.value as? String, "Floating")
         replaceTitle("Local clock", in: app)
         close("Save")
         open("Local clock", expected: "Floating")

@@ -421,7 +421,7 @@ func message(for error: any Error) -> String {
     case .ReadOnly: String(localized: "This is read-only.")
     case .AccessUnconfirmed: String(localized: "This account is not confirmed yet.")
     case .Unsupported("an occurrence with another time zone than its series cannot move the series"):
-        String(localized: "Open an unchanged occurrence to change the time zone for the series.")
+        String(localized: "Open an unchanged occurrence to change the time or time zone for the series.")
     case .InvalidInput("edit the reminders on an unchanged occurrence"):
         String(localized: "To change reminders for all events, open a date you haven’t edited separately.")
     case .Unsupported: String(localized: "This is not possible yet.")

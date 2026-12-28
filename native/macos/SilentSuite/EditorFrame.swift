@@ -106,7 +106,11 @@ final class EditorState {
                 problem = .conflict
             } catch CoreError.InvalidInput("unknown time zone"), CoreError.Unsupported("unknown time zone") {
                 // The picker list omits valid fixed offsets. Only the core can reject a zone.
-                problem = .other(String(localized: "Unknown time zone. You can only edit text for the whole event or series. Keep the original schedule and reminders."))
+                if revision == nil {
+                    problem = .other(String(localized: "Unknown time zone. Choose a listed time zone for this new event."))
+                } else {
+                    problem = .other(String(localized: "Unknown time zone. You can only edit text for the whole event or series. Keep the original schedule and reminders."))
+                }
             } catch CoreError.Unsupported where splitting, CoreError.InvalidInput where splitting {
                 problem = .other(String(localized: "This series can’t be split safely. Review the schedule or choose another option."))
             } catch {

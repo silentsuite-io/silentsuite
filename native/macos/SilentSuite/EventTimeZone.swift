@@ -4,6 +4,7 @@ import SwiftUI
 struct EventTimeZone: View {
     @Environment(EditorState.self) private var editor
     @Binding var zone: String?
+    let original: EventSpan?
     @State private var zones: [String]?
     @State private var choosing = false
     @FocusState private var focused: Bool
@@ -52,6 +53,18 @@ struct EventTimeZone: View {
                         focused = true
                     }
                 }
+            }
+            // The search list has no entry for floating clocks or custom names.
+            if case .timed(_, _, let saved)? = original, saved != zone,
+               let zones, !zones.contains(saved ?? "") {
+                Button("Restore original time zone") {
+                    guard writable else { return }
+                    zone = saved
+                    focused = true
+                }
+                .accessibilityIdentifier("event-zone-restore")
+                .disabled(!writable)
+                .padding(.leading, 28)
             }
             if zone != display {
                 Text("Event time: \(name). Calendar display: \(display).")

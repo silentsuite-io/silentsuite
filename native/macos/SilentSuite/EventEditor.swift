@@ -48,7 +48,7 @@ struct EventEditor: View {
                     isStored: details != nil, save: askOrSave, delete: askToDelete, reload: reload,
                     adopt: findSaved, eventSummary: summary) {
             if let form = Binding($form) {
-                EventFields(model: editor.model, form: form, calendars: calendars, fixedCalendar: fixedCalendar,
+                EventFields(model: editor.model, form: form, original: filled?.span, calendars: calendars, fixedCalendar: fixedCalendar,
                             isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
             }
         }
@@ -312,6 +312,7 @@ struct EventEditor: View {
 private struct EventFields: View {
     let model: AppModel
     @Binding var form: EventForm
+    let original: EventSpan?
     let calendars: [Calendar]
     /// Set if the event stays in the calendar it is in.
     let fixedCalendar: String?
@@ -424,7 +425,7 @@ private struct EventFields: View {
                 .eventRow()
             RepeatFields(form: $form).eventRow()
             if !form.isAllDay {
-                EventTimeZone(zone: $form.zone).eventRow()
+                EventTimeZone(zone: $form.zone, original: original).eventRow()
             }
         }
         .eventCard()
