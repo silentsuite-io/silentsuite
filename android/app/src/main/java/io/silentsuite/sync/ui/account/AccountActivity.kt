@@ -19,7 +19,6 @@ import android.content.ContentResolver.SYNC_OBSERVER_TYPE_SETTINGS
 import android.net.Uri
 import android.os.Bundle
 import android.provider.CalendarContract
-import android.text.TextUtils
 import android.text.format.DateUtils
 import android.view.*
 import android.widget.*
@@ -48,7 +47,6 @@ import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.dataexport.AndroidDataExporter
 import io.silentsuite.sync.dataexport.AndroidExportKind
 import io.silentsuite.sync.log.Logger
-import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesSyncCoordinator
@@ -61,7 +59,6 @@ import io.silentsuite.sync.ui.webapp.DeviceSignOutActivity
 import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
 import io.silentsuite.sync.ui.webapp.WebHome
 import io.silentsuite.sync.ui.webapp.WebRecoveryActivity
-import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SyncSchedule
@@ -998,7 +995,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             listCardDAV!!.isEnabled = !info.carddav!!.refreshing
             listCardDAV!!.setAlpha(if (info.carddav!!.refreshing) 0.5f else 1f)
 
-            val adapter = CollectionListAdapter(this, account)
+            val adapter = CollectionListAdapter(this)
             adapter.addAll(info.carddav!!.infos!!)
             listCardDAV!!.adapter = adapter
             listCardDAV!!.onItemClickListener = onItemClickListener
@@ -1012,7 +1009,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             listCalDAV!!.isEnabled = !info.caldav!!.refreshing
             listCalDAV!!.setAlpha(if (info.caldav!!.refreshing) 0.5f else 1f)
 
-            val adapter = CollectionListAdapter(this, account)
+            val adapter = CollectionListAdapter(this)
             adapter.addAll(info.caldav!!.infos!!)
             listCalDAV!!.adapter = adapter
             listCalDAV!!.onItemClickListener = onItemClickListener
@@ -1026,7 +1023,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             listTaskDAV!!.isEnabled = !info.taskdav!!.refreshing
             listTaskDAV!!.setAlpha(if (info.taskdav!!.refreshing) 0.5f else 1f)
 
-            val adapter = CollectionListAdapter(this, account)
+            val adapter = CollectionListAdapter(this)
             adapter.addAll(info.taskdav!!.infos!!)
             listTaskDAV!!.adapter = adapter
             listTaskDAV!!.onItemClickListener = onItemClickListener
@@ -1052,7 +1049,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         listNotes!!.isEnabled = !notes.refreshing
         listNotes!!.setAlpha(if (notes.refreshing) 0.5f else 1f)
 
-        val adapter = CollectionListAdapter(this, account)
+        val adapter = CollectionListAdapter(this)
         adapter.addAll(notes.infos ?: emptyList())
         listNotes!!.adapter = adapter
         listNotes!!.onItemClickListener = onItemClickListener
@@ -1402,56 +1399,6 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
 
     private fun permissionsReady(vararg permissions: String) = permissions.all {
         ContextCompat.checkSelfPermission(this, it) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    }
-
-    /* LIST ADAPTERS */
-
-    class CollectionListAdapter(context: Context, private val account: Account) : ArrayAdapter<CollectionListItemInfo>(context, R.layout.account_collection_item) {
-
-        override fun getView(position: Int, _v: View?, parent: ViewGroup): View {
-            var v = _v
-            if (v == null)
-                v = LayoutInflater.from(context).inflate(R.layout.account_collection_item, parent, false)
-
-            val info = getItem(position)!!
-
-            var tv = v!!.findViewById<View>(R.id.title) as TextView
-            tv.text = if (TextUtils.isEmpty(info.displayName)) info.uid else info.displayName
-
-            tv = v.findViewById<View>(R.id.description) as TextView
-            if (TextUtils.isEmpty(info.description))
-                tv.visibility = View.GONE
-            else {
-                tv.visibility = View.VISIBLE
-                tv.text = info.description
-            }
-
-            val vColor = v.findViewById<View>(R.id.color)
-            if (info.enumType == CollectionInfo.Type.ADDRESS_BOOK) {
-                vColor.visibility = View.GONE
-            } else {
-                vColor.setBackgroundColor(info.color ?: LocalCalendar.defaultColor)
-            }
-
-            val readOnly = v.findViewById<View>(R.id.read_only)
-            readOnly.visibility = if (info.isReadOnly) View.VISIBLE else View.GONE
-
-            val shared = v.findViewById<View>(R.id.shared)
-            val isOwner = info.isAdmin
-            shared.visibility = if (isOwner) View.GONE else View.VISIBLE
-
-            val spoken = mutableListOf(if (TextUtils.isEmpty(info.displayName)) info.uid else info.displayName)
-            if (info.description.isNotBlank()) spoken += info.description
-            if (info.isReadOnly) spoken += context.getString(R.string.account_collection_read_only_indicator)
-            if (!isOwner) spoken += context.getString(R.string.account_collection_shared_indicator)
-            v.contentDescription = spoken.joinToString(". ")
-            ViewCompat.setImportantForAccessibility(v, ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_YES)
-            listOf(R.id.title, R.id.description, R.id.shared, R.id.read_only, R.id.color).forEach { child ->
-                ViewCompat.setImportantForAccessibility(v.findViewById(child), ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_NO)
-            }
-
-            return v
-        }
     }
 
     /* USER ACTIONS */

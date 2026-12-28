@@ -61,7 +61,6 @@
     <string name="navigation_drawer_theme">Design</string>
     <string name="signup_returned_from_web">Du bist zurück in SilentSuite. Melde dich an, um die Einrichtung abzuschließen.</string>
     <string name="signup_open_failed">Die Registrierungsseite konnte nicht geöffnet werden. Bitte versuche es erneut.</string>
-    <string name="account_list_empty">Willkommen bei SilentSuite!</string>
     <string name="accounts_global_sync_disabled">Die systemweite automatische Synchronisierung ist deaktiviert</string>
     <string name="accounts_global_sync_enable">Aktivieren</string>
     <string name="app_settings">Einstellungen</string>

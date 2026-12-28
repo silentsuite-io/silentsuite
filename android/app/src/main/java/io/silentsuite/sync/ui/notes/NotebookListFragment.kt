@@ -23,7 +23,7 @@ import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.NotePushPolicy
-import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.CollectionListAdapter
 import io.silentsuite.sync.ui.CollectionListItemInfo
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.etebase.CollectionActivity
@@ -40,7 +40,7 @@ class NotebookListFragment : Fragment(), NotesSyncCoordinator.Listener {
     private var swipe: SwipeRefreshLayout? = null
     private var list: ListView? = null
     // One adapter per view, updated in place, so a reload after each sync keeps the scroll position.
-    private var notebookAdapter: AccountActivity.CollectionListAdapter? = null
+    private var notebookAdapter: CollectionListAdapter? = null
     // Scroll position to put back once rows arrive after returning to this screen.
     private var listState: Parcelable? = null
     // What the network line is decided on, from the last load that passed the account check.
@@ -94,7 +94,7 @@ class NotebookListFragment : Fragment(), NotesSyncCoordinator.Listener {
         val host = requireActivity() as NotesActivity
         host.title = getString(R.string.notes_title)
         loaded = false
-        val rowsAdapter = AccountActivity.CollectionListAdapter(requireContext(), account).also { notebookAdapter = it }
+        val rowsAdapter = CollectionListAdapter(requireContext()).also { notebookAdapter = it }
         list = view.findViewById<ListView>(R.id.notebooks_list).apply {
             adapter = rowsAdapter
             setOnItemClickListener { _, _, position, _ ->

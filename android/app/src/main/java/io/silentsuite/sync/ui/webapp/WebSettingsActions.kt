@@ -49,6 +49,7 @@ import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.AboutActivity
 import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
+import io.silentsuite.sync.ui.NativeSyncSettings
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
@@ -567,7 +568,7 @@ internal class WebSettingsActions(
                     } else admission.use {
                         done(when (request.operation) {
                             WebSettingsProtocol.Operation.setNotesEnabled ->
-                                AppSettingsActivity.setNativeNotesEnabled(activity, account, row.creationId, request.enabled)
+                                NativeSyncSettings.setNativeNotesEnabled(activity, account, row.creationId, request.enabled)
                             WebSettingsProtocol.Operation.setNotesAutomaticNetwork ->
                                 AccountSettings.writeNotesAutomaticNetwork(manager, account, request.notesNetwork())
                             else -> AccountSettings.writeNotesSyncNowNetwork(manager, account, request.notesNetwork())
@@ -578,7 +579,7 @@ internal class WebSettingsActions(
                     activity.lifecycleScope.launch {
                         if (!allowed()) return@launch
                         val (state, block) = runInterruptible(Dispatchers.IO) {
-                            val state = AppSettingsActivity.readNativeBirthdays(activity, account, row.creationId) {
+                            val state = NativeSyncSettings.readNativeBirthdays(activity, account, row.creationId) {
                                 runBlocking(Dispatchers.Main.immediate) { allowed() }
                             }
                             state to SystemSyncPolicy(activity).contactsWriterBlock(account, row.creationId)
@@ -600,11 +601,11 @@ internal class WebSettingsActions(
                         if (!allowed()) return@launch
                         val error = runInterruptible(Dispatchers.IO) {
                             val stillWanted = { runBlocking(Dispatchers.Main.immediate) { allowed() } }
-                            val outcome = AppSettingsActivity.setNativeBirthdaysEnabled(
+                            val outcome = NativeSyncSettings.setNativeBirthdaysEnabled(
                                 activity, account, row.creationId, request.enabled, stillWanted)
                             if (outcome is ContactsWrite.Refused && outcome.block != ContactsWriterBlock.STALE)
                                 return@runInterruptible outcome.block.birthdaysError()
-                            val state = AppSettingsActivity.readNativeBirthdays(activity, account, row.creationId, stillWanted)
+                            val state = NativeSyncSettings.readNativeBirthdays(activity, account, row.creationId, stillWanted)
                             val confirmed = (outcome as? ContactsWrite.Admitted)?.result?.status == BirthdayReconciler.RunStatus.DONE ||
                                 state == if (request.enabled) BirthdayMaintenance.State.ON else BirthdayMaintenance.State.OFF
                             if (confirmed) null else WebSettingsProtocol.Error.FAILED
