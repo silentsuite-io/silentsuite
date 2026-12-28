@@ -398,6 +398,25 @@ impl FakeAccount {
         self.changed = crate::ACCOUNT_CHANGES;
     }
 
+    pub(crate) fn label_suggestions(&self, query: &str, chosen: &[String]) -> Result<Vec<String>> {
+        use crate::kind::Kind;
+        self.require_account()?;
+        if self.is_locked() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let mut index = crate::labels::index::Index::default();
+        for item in self.items.values() {
+            let (kind, labels) = match &item.content {
+                Content::Event(e) => (Kind::Event, e.draft.labels.as_deref().unwrap_or_default()),
+                Content::Task(t) => (Kind::Task, t.draft.labels.as_slice()),
+                Content::Contact(c) => (Kind::Contact, c.draft.labels.as_slice()),
+                Content::Note(..) => continue,
+            };
+            index.record(kind, labels, 0);
+        }
+        Ok(index.suggest(query, chosen))
+    }
+
     pub(crate) fn calendars(&self) -> Result<Vec<Calendar>> {
         self.require_account()?;
         if self.is_locked() {

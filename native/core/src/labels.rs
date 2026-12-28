@@ -1,4 +1,5 @@
 //! Same key, palette and text contrast as use-label-color-store.ts.
+pub(crate) mod index;
 use crate::LabelStyle;
 
 const PALETTE: [&str; 8] = [

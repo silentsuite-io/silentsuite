@@ -54,6 +54,15 @@ pub(crate) enum Parsed {
 }
 
 impl Parsed {
+    pub(crate) fn labels(&self) -> &[String] {
+        match self {
+            Self::Event(event) => &event.labels,
+            Self::Task(task) => &task.draft.labels,
+            Self::Contact(contact) => &contact.draft.labels,
+            Self::Note(_) => &[],
+        }
+    }
+
     /// `None` for content that is not of this kind.
     pub(crate) fn read(kind: Kind, content: &str) -> Option<Self> {
         Some(match kind {

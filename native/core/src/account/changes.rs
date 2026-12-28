@@ -52,6 +52,19 @@ struct Opened {
     after: Option<u32>,
 }
 
+fn accepted_labels(change: &Change, saved: &[Item]) -> Option<Vec<String>> {
+    if change.kind == Kind::Note || (change.kind == Kind::Event && change.draft.is_none()) {
+        return None;
+    }
+    let item = change.items.last()?;
+    if !saved.iter().any(|i| i.uid() == item.uid) {
+        return None;
+    }
+    let parsed = crate::kind::Parsed::read(change.kind, item.text.as_deref()?)?;
+    let labels = parsed.labels();
+    (!labels.is_empty()).then(|| labels.to_vec())
+}
+
 impl RealAccount {
     #[cfg(test)]
     pub(crate) fn create_event(
@@ -638,6 +651,13 @@ impl Open {
                     text,
                 };
                 versions.push((item.uid().to_owned(), version));
+            }
+        }
+        // A save and delivery after restart both end here. Never count an
+        // unconfirmed outcome or the series left after deleting a day.
+        if self.next_check.is_none() {
+            if let Some(labels) = accepted_labels(change, saved) {
+                self.label_uses.push((change.kind, labels, super::now()));
             }
         }
         self.queue.accept(id, &versions);

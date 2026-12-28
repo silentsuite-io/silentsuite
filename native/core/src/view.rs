@@ -33,6 +33,7 @@ const COLORS: [&str; 8] = [
 ];
 
 pub(crate) struct View {
+    pub(crate) label_index: crate::labels::index::Index,
     pub(crate) session: SessionState,
     pub(crate) sync: SyncStatus,
     /// The changes the server does not have, oldest first. See [`View::set_waiting`].
@@ -151,6 +152,7 @@ fn civil_midnight(day: CivilDate) -> Result<i64> {
 impl Default for View {
     fn default() -> Self {
         Self {
+            label_index: Default::default(),
             session: SessionState::SignedOut,
             sync: SyncStatus {
                 phase: SyncPhase::Idle,
@@ -176,6 +178,21 @@ impl View {
             session,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn label_suggestions(&self, query: &str, chosen: &[String]) -> Result<Vec<String>> {
+        self.require_shown()?;
+        // Seed from accepted items, never the optimistic queue overlay.
+        // Do not upload labels just because this account can read them.
+        let mut visible = crate::labels::index::Index::default();
+        for list in self.collections.values() {
+            for item in list.items.values() {
+                visible.record(list.kind, item.parsed.labels(), 0);
+            }
+        }
+        let mut index = self.label_index.clone();
+        index.seed(visible);
+        Ok(index.suggest(query, chosen))
     }
 
     /// What is on this device can still be read after the session has ended.
@@ -639,7 +656,9 @@ impl View {
         let can_write = !now.has_hidden_dates() && self.can_change(shown_calendar, stored);
         let base = change.base().and_then(Event::read);
         if !is_whole {
-            let Some(shown) = now.occurrence(key, host) else {
+            // A read-only original, like a missing one, can only be saved
+            // as a copy. Its row numbers belong to the detached document.
+            let Some(shown) = now.occurrence(key, host).filter(|_| can_write) else {
                 return as_typed(change.opened.clone());
             };
             let mut schedule_replaced = false;
@@ -659,7 +678,7 @@ impl View {
             }
             return WaitingContent::ForEvent {
                 occurrence_id: change.opened.clone(),
-                revision: revision.filter(|_| can_write),
+                revision,
                 scope: change.scope,
                 draft,
                 schedule_replaced,
