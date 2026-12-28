@@ -41,7 +41,7 @@ private fun LocalResource<*>.target() = ImportTarget(javaClass, checkNotNull(whe
 /** Inspect the whole batch before writing even its new rows. Re-read matches after the user decides. */
 internal suspend fun <S, D : LocalResource<*>> importBatch(
     rows: List<S>,
-    result: ResultFragment.ImportResult,
+    result: ImportResult,
     uidOf: (S) -> String,
     lookup: (String) -> List<D>,
     choose: suspend () -> DuplicateChoice,

@@ -197,7 +197,7 @@ internal class GuideImport(
 
     suspend fun copy(review: Review, target: Target, chosen: List<Source>, choose: suspend () -> DuplicateChoice,
                      progress: (Int, Int) -> Unit, firstWrite: () -> Unit,
-                     file: Uri?, routeCurrent: () -> Boolean): ResultFragment.ImportResult {
+                     file: Uri?, routeCurrent: () -> Boolean): ImportResult {
         require(target in review.targets && review.file == (file != null))
         if (file != null) {
             require(file.scheme == ContentResolver.SCHEME_CONTENT && chosen.isEmpty())
@@ -209,7 +209,7 @@ internal class GuideImport(
         val revision = cache.collectionWrites()
         if (file != null) check(revision == review.revision)
         val provider = provider()
-        val written = ResultFragment.ImportResult()
+        val written = ImportResult()
         val job = coroutineContext
         var confirmed = false
         var admitted = false
@@ -273,7 +273,7 @@ internal class GuideImport(
         } finally {
             provider?.release()
             if (written.changed && CollectionLifecycleIdentity.existing(account, generation, target.uid, type).validate(context))
-                ResultFragment.syncAfterImport(context, account, written)
+                ImportResult.syncAfterImport(context, account, written)
         }
     }
 }

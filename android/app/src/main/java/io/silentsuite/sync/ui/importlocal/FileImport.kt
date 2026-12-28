@@ -20,7 +20,6 @@ import io.silentsuite.sync.Constants.ETEBASE_TYPE_TASKS
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
-import io.silentsuite.sync.ui.importlocal.ResultFragment.ImportResult
 import java.io.FileNotFoundException
 import java.io.InputStreamReader
 import java.io.InputStream
