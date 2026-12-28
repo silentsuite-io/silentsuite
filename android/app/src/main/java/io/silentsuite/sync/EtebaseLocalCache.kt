@@ -6,6 +6,7 @@ import com.etebase.client.Collection
 import com.etebase.client.exceptions.EtebaseException
 import com.etebase.client.exceptions.UrlParseException
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.syncadapter.SyncNotification
 import io.silentsuite.sync.utils.EventEmailInvitation
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -348,6 +349,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         }
 
         fun clearUserCache(context: Context, username: String) {
+            SyncNotification.cancelAccount(context, username)
             val localCache = getInstance(context, username)
             try {
                 localCache.clearUserCache()
