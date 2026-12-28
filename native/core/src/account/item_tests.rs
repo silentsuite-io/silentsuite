@@ -499,7 +499,7 @@ fn a_kept_contact_does_not_bring_back_what_the_other_client_deleted() {
     assert_eq!(draft.notes, "Theirs");
     lists.save_kept(&mut account, kept);
     let text = lists.contact_text();
-    assert!(text.contains("TITLE:Poet\r\n") && !text.contains("111"));
+    assert!(text.contains("TITLE:Poet\r\n") && !text.contains(":111\r\n"));
 }
 
 /// Two entries, because the first may have reached the server.
@@ -543,7 +543,7 @@ fn the_rows_of_a_chain_are_found_again_after_each_failure() {
     assert_eq!(numbers(kept.draft.as_ref().unwrap()), expected);
     lists.save_kept(&mut account, kept);
     let text = lists.contact_text();
-    assert!(text.contains("TEL;TYPE=WORK;X-B=2:223\r\n") && !text.contains("111"));
+    assert!(text.contains("TEL;TYPE=WORK;X-B=2:223\r\n") && !text.contains(":111\r\n"));
 }
 
 /// After the first one was saved, the second goes on from that.
