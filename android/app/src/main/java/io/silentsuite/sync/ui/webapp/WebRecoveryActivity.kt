@@ -9,6 +9,7 @@
 package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
+import android.accounts.AccountManager
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
@@ -24,6 +25,9 @@ import androidx.annotation.VisibleForTesting
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import com.google.android.material.button.MaterialButton
+import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.Constants
+import io.silentsuite.sync.HostedPlan
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.syncadapter.SyncStatusStore
@@ -103,6 +107,13 @@ class WebRecoveryActivity : BaseActivity() {
             }
         }
         findViewById<View>(R.id.web_recovery_update).setOnClickListener { openWebViewStore() }
+        findViewById<View>(R.id.web_recovery_browser).setOnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Constants.webAppUri).addCategory(Intent.CATEGORY_BROWSABLE))
+            } catch (_: ActivityNotFoundException) {
+                Toast.makeText(this, R.string.dashboard_open_app_unavailable, Toast.LENGTH_SHORT).show()
+            }
+        }
         findViewById<View>(R.id.web_recovery_sync).setOnClickListener {
             if (!canRetry()) return@setOnClickListener
             val account = Account(row.name, row.type)
@@ -351,11 +362,19 @@ class WebRecoveryActivity : BaseActivity() {
             else -> R.string.retry
         })
         val webView = reason == WebHome.RecoveryReason.WEBVIEW_MISSING || reason == WebHome.RecoveryReason.WEBVIEW_OUTDATED
+        // Android stopped the page, or never started it. The WebView itself passed the device check.
+        val stopped = reason == WebHome.RecoveryReason.START_FAILED || reason == WebHome.RecoveryReason.RENDERER_CRASHED
         findViewById<TextView>(R.id.web_recovery_detail).apply {
-            visibility = if (webView) View.VISIBLE else View.GONE
+            visibility = if (webView || stopped) View.VISIBLE else View.GONE
             if (webView) setText(R.string.web_calendar_unsupported_webview)
+            else if (stopped) setText(R.string.web_recovery_restart)
         }
-        findViewById<View>(R.id.web_recovery_update).visibility = if (webView) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.web_recovery_update).visibility = if (webView || stopped) View.VISIBLE else View.GONE
+        // This phone may never show the app's pages. Its browser can, for an account on our own server.
+        findViewById<View>(R.id.web_recovery_browser).visibility =
+            if ((webView || reason == WebHome.RecoveryReason.WEB_SIGN_IN_UNSUPPORTED) &&
+                HostedPlan.hosted(AccountManager.get(this).getUserData(Account(row.name, row.type), AccountSettings.KEY_URI)))
+                View.VISIBLE else View.GONE
     }
 
     private fun openWebViewStore() {

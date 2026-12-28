@@ -673,7 +673,9 @@ class WebAppActivityRuntimeTest {
                 assertTrue(ActiveAccountManager.setActiveAccount(context, row))
                 WebHome.settingsChannelSupportedForTesting = false
                 launchHomeEntry()
-                finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_OUTDATED))
+                val outdated = awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_OUTDATED)
+                onMain { assertTrue(outdated.findViewById<View>(R.id.web_recovery_browser).isShown) }
+                finishRecovery(outdated)
 
                 WebCalendar.webViewProviderOverride = false
                 WebHome.webViewMissingForTesting = true
@@ -723,6 +725,22 @@ class WebAppActivityRuntimeTest {
                 finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.RENDERER_CRASHED))
                 assertEquals(true, WebHome.choice(context, row))
                 assertEquals(profile, WebCalendar.get().ownProfile(row))
+            }
+            // No page within the limit: recovery comes back instead of an empty screen.
+            WebAppActivity.startTimeoutForTesting = 0L
+            try {
+                launchWebHome(account).use {
+                    val stopped = awaitRecovery(row, WebHome.RecoveryReason.START_FAILED)
+                    onMain {
+                        val detail = stopped.findViewById<TextView>(R.id.web_recovery_detail)
+                        assertTrue(detail.isShown)
+                        assertEquals(context.getString(R.string.web_recovery_restart), detail.text.toString())
+                        assertFalse(stopped.findViewById<View>(R.id.web_recovery_browser).isShown)
+                    }
+                    finishRecovery(stopped)
+                }
+            } finally {
+                WebAppActivity.startTimeoutForTesting = null
             }
         }
     }

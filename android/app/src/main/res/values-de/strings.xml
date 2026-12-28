@@ -690,6 +690,8 @@
     <string name="web_calendar_unsupported_webview">Dieser Bildschirm benötigt eine neuere Version von Android System WebView.</string>
     <string name="web_recovery_failed">SilentSuite konnte nicht geöffnet werden.</string>
     <string name="web_recovery_update_webview">WebView aktualisieren</string>
+    <string name="web_recovery_restart">Starte dein Telefon neu oder aktualisiere Android System WebView.</string>
+    <string name="web_recovery_browser">app.silentsuite.io im Browser öffnen</string>
     <string name="web_recovery_retained">Änderungen in der Web-App bleiben auf diesem Gerät. Android kann nicht prüfen, wie viele noch synchronisiert werden müssen.</string>
     <string name="web_recovery_sync">Android-Daten synchronisieren</string>
     <string name="web_recovery_sync_requested">Synchronisierung für aktive Android-Dienste angefordert. Öffne die Web-App, um ihre Änderungen zu synchronisieren.</string>

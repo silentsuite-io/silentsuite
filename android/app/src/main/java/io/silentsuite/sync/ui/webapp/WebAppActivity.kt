@@ -262,6 +262,7 @@ class WebAppActivity : BaseActivity() {
             }
         }
         if (upgrading) webView?.postDelayed(upgradeTimeout, 10_000L)
+        if (!pageShown) webView?.postDelayed(startTimeout, startTimeoutForTesting ?: START_TIMEOUT_MS)
         serverTransport?.resume()
         settingsChannel?.resume()
         homeStatus?.refresh()
@@ -293,6 +294,7 @@ class WebAppActivity : BaseActivity() {
         statusPrompt?.dismiss()
         statusPrompt = null
         webView?.removeCallbacks(upgradeTimeout)
+        webView?.removeCallbacks(startTimeout)
         settingsChannel?.pause()
         serverTransport?.pause()
         saveCookies()
@@ -487,11 +489,13 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
+                pageShown = true
                 WebSystemBars.observeTheme(view)
                 channel?.pageCommitted(url)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                pageShown = true
                 WebSystemBars.observeTheme(view)
                 channel?.pageFinished(url)
             }
@@ -705,6 +709,15 @@ class WebAppActivity : BaseActivity() {
         closeProfile()
     }
 
+    // When Android cannot start the page's process, the view reports nothing and stays empty.
+    private var pageShown = false
+    private val startTimeout = Runnable {
+        val row = boundRow
+        if (pageShown || row == null || upgrading) return@Runnable
+        if (isSetup) endSetup(SetupOutcome.FAILED)
+        else if (isHome && matchesBoundRow(row)) leaveHome(row, WebHome.RecoveryReason.START_FAILED)
+    }
+
     private val upgradeTimeout = Runnable { boundRow?.let { onUpgradeSession(it, false) } }
 
     private fun onUpgradeSession(row: ExactAccountIdentity, restored: Boolean) {
@@ -881,6 +894,7 @@ class WebAppActivity : BaseActivity() {
         private const val EXTRA_SETUP = "webapp.setup"
         private const val STATE_NOTIFICATION_PENDING = "webapp.notification_pending"
         private const val STATE_RUNTIME_STARTED = "webapp.runtime_started"
+        private const val START_TIMEOUT_MS = 15_000L
         private val COOKIE_SAVE_DELAYS_MS = longArrayOf(3_000L, 16_000L)
 
         internal fun newIntent(context: Context, account: Account, creationId: String?): Intent =
@@ -913,6 +927,15 @@ class WebAppActivity : BaseActivity() {
         @VisibleForTesting
         @Volatile
         internal var assetsOverride: AssetManager? = null
+            set(value) {
+                check(BuildConfig.DEBUG)
+                field = value
+            }
+
+        /** Replaces the wait for a first page, so a test can end it before any page shows. */
+        @VisibleForTesting
+        @Volatile
+        internal var startTimeoutForTesting: Long? = null
             set(value) {
                 check(BuildConfig.DEBUG)
                 field = value
