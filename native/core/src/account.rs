@@ -1630,6 +1630,7 @@ mod tests {
             list(1),
             json(200, &pages[0].to_string()),
             json(200, &pages[1].to_string()),
+            list(1),
             list(2),
             json(200, &partial.to_string()),
             json(503, "{}"),
@@ -1671,11 +1672,21 @@ mod tests {
         let calendar = lock(&view).calendars().unwrap().remove(0);
         assert_eq!(calendar.name, "Studio");
         assert!(!calendar.can_write);
+        let mut unchanged = account.calendar_connections().unwrap().unwrap();
+        let open = account.open.as_mut().unwrap();
+        assert!(open.downloads.is_empty());
+        unchanged.sources[0].last_success = None;
+        assert!(open.schedule(&unchanged, &mut lock(&view)));
+        assert!(open.downloads.is_empty());
+        assert!(!open.schedule(&unchanged, &mut lock(&view)));
+        unchanged.sources[0].last_success = Some(jiff::Timestamp::now().to_string());
+        assert!(open.schedule(&unchanged, &mut lock(&view)));
         // An automatic refresh fails on page two. The deletion is still private.
         account.pause();
         account.open.as_mut().unwrap().next_connections = Some(Instant::now());
         account.step();
         account.step();
+        assert_eq!(lock(&view).calendars().unwrap()[0].name, "Studio");
         account.step();
         assert_eq!(events().len(), 2);
         let old = lock(&view).calendars().unwrap().remove(0);

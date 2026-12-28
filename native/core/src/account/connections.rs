@@ -12,6 +12,7 @@ use pages::Pages;
 pub(crate) struct Connected {
     pub(crate) list: CollectionView,
     revision: u64,
+    loaded: bool,
     stale: bool,
     until: Option<i64>,
     stale_at: i64,
@@ -53,7 +54,8 @@ impl Download {
 }
 
 impl Open {
-    fn schedule(&mut self, list: &CalendarConnections, view: &mut View) {
+    pub(super) fn schedule(&mut self, list: &CalendarConnections, view: &mut View) -> bool {
+        let mut changed = false;
         self.downloads.clear();
         let mut prior = std::mem::take(&mut view.connected);
         for source in &list.sources {
@@ -69,7 +71,9 @@ impl Open {
                     .parse::<jiff::Timestamp>()
                     .map_or(0, |t| t.as_millisecond())
             });
-            let mut calendar = prior.remove(&id).unwrap_or_else(|| Connected {
+            let previous = prior.remove(&id);
+            let before = previous.as_ref().map(Connected::name);
+            let mut calendar = previous.unwrap_or_else(|| Connected {
                 list: CollectionView {
                     kind: Kind::Event,
                     color: "#047857".to_owned(),
@@ -78,6 +82,7 @@ impl Open {
                 until,
                 stale_at: 0,
                 revision: 0,
+                loaded: false,
                 stale: true,
             });
             calendar.until = until;
@@ -87,6 +92,7 @@ impl Open {
                 .and_then(|s| s.parse::<jiff::Timestamp>().ok())
                 .map_or(0, |time| time.as_millisecond() + 600_000);
             if !calendar.valid() {
+                changed |= before.is_some();
                 continue;
             }
             calendar.list.name = source
@@ -94,10 +100,10 @@ impl Open {
                 .clone()
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "Connected calendar".to_owned());
-            if source.revision < calendar.revision {
-                calendar.stale = true;
-            } else if source.revision > calendar.revision || calendar.stale {
-                calendar.stale = true;
+            let stale = source.stale || source.state != "active" || now() >= calendar.stale_at;
+            if source.revision > calendar.revision || !calendar.loaded {
+                // Keep showing the complete snapshot until the last page arrives.
+                calendar.stale |= stale;
                 self.downloads.push(Download {
                     id: id.clone(),
                     source: source.clone(),
@@ -105,10 +111,12 @@ impl Open {
                     restarted: false,
                 });
             } else {
-                calendar.stale = source.stale || source.state != "active" || now() >= calendar.stale_at;
+                calendar.stale = stale || source.revision < calendar.revision;
             }
+            changed |= before != Some(calendar.name());
             view.connected.insert(id, calendar);
         }
+        changed || !prior.is_empty()
     }
 }
 
@@ -184,20 +192,28 @@ impl RealAccount {
         };
         if !calendar.valid() || open.is_locked() {
             view.connected.remove(&job.id);
-        } else if let Ok(answer) = answer {
+        } else {
+            // A failed refresh keeps the last snapshot but marks it out of date.
+            let Ok(answer) = answer else {
+                calendar.stale = true;
+                drop(view);
+                self.tell(CHANGES);
+                return;
+            };
             match answer.status {
                 200 => {
-                    let result = job.pages.accept(&answer.body, job.source.revision);
-                    if result.is_some() {
-                        if job.pages.cursor.is_some() {
-                            open.downloads.push(job);
-                            return;
-                        }
-                        if job.pages.apply(calendar).is_some() {
-                            calendar.stale |= job.source.stale
-                                || job.source.state != "active"
-                                || now() >= calendar.stale_at;
-                        }
+                    let accepted = job.pages.accept(&answer.body, job.source.revision);
+                    if accepted.is_some() && job.pages.cursor.is_some() {
+                        open.downloads.push(job);
+                        return;
+                    }
+                    if accepted.is_some() && job.pages.apply(calendar).is_some() {
+                        calendar.loaded = true;
+                        calendar.stale |= job.source.stale
+                            || job.source.state != "active"
+                            || now() >= calendar.stale_at;
+                    } else {
+                        calendar.stale = true;
                     }
                 }
                 409 if !job.restarted => {
@@ -209,7 +225,7 @@ impl RealAccount {
                 401 | 403 | 404 => {
                     view.connected.remove(&job.id);
                 }
-                _ => {}
+                _ => calendar.stale = true,
             }
         }
         drop(view);
@@ -262,8 +278,10 @@ impl RealAccount {
             Ok(list) => {
                 let seconds = if list.sources.is_empty() { 900 } else { 60 };
                 open.next_connections = Some(Instant::now() + Duration::from_secs(seconds));
-                open.schedule(&list, &mut lock(&self.view));
-                self.tell(CHANGES);
+                let changed = open.schedule(&list, &mut lock(&self.view));
+                if changed {
+                    self.tell(CHANGES);
+                }
                 Ok(Some(list))
             }
             Err(error) => {
@@ -302,7 +320,7 @@ fn listed(reply: std::result::Result<Answer, NoAnswer>) -> Result<CalendarConnec
                 .and_then(|v| u32::try_from(v["retryAfter"].as_u64()?).ok());
             let seconds = retry.or(answer.retry_after);
             Err(CoreError::TooManyAttempts {
-                retry_after_seconds: seconds.filter(|n| (1..=3600).contains(n)),
+                retry_after_seconds: seconds.filter(|n| *n > 0),
             })
         }
         _ => Err(internal("calendar connection request failed")),
@@ -373,11 +391,11 @@ mod tests {
         use crate::admission::tests::json;
         let unavailable = listed(json(404, r#"{"code":"not_found"}"#));
         assert!(matches!(unavailable, Err(CoreError::Unsupported { .. })));
-        let limited = listed(json(429, r#"{"code":"rate_limited","retryAfter":45}"#));
+        let limited = listed(json(429, r#"{"code":"rate_limited","retryAfter":7200}"#));
         assert_eq!(
             limited.err(),
             Some(CoreError::TooManyAttempts {
-                retry_after_seconds: Some(45),
+                retry_after_seconds: Some(7200),
             })
         );
         let offline = listed(Err(NoAnswer::NotSent));
