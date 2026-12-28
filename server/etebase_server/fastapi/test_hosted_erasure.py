@@ -30,7 +30,7 @@ EMAIL = "internal-qa-erase@example.com"
 def client(settings, tmp_path, monkeypatch):
     monkeypatch.setenv("ETEBASE_HOSTED_PLAN_URL", "http://unused.invalid/internal/hosted-access")
     monkeypatch.setenv("ETEBASE_HOSTED_ERASURE", "1")
-    return make_app_client(settings, tmp_path, monkeypatch)
+    return make_app_client(settings, tmp_path, monkeypatch, raise_server_exceptions=True)
 
 
 @pytest.fixture
@@ -219,7 +219,12 @@ def test_abort_serializes_with_reservation(client, owner, signing_key, monkeypat
 @pytest.mark.postgres_only
 def test_upload_drain_and_bounded_history(client, owner, signing_key, user_factory):
     from etebase_server.fastapi.erasure import BATCH
+    from etebase_server.hosted_caldav import models as cal
 
+    source = cal.Source.objects.create(
+        owner=owner, request_id=uuid4(), selection_digest="s", key_version=1, nonce=b"n" * 24, ciphertext=b"sealed",
+    )
+    job = cal.Job.objects.create(source=source, lease_id=uuid4(), lease_until=timezone.now() + timedelta(minutes=5))
     collection = _collection_with_member(owner)
     survivor = user_factory("internal-qa-unrelated@example.com", "internal-qa-unrelated@example.com")
     with m.stoken_write_transaction():
@@ -233,6 +238,10 @@ def test_upload_drain_and_bounded_history(client, owner, signing_key, user_facto
         machine(client, "accept", binding)
         machine(client, "advance", binding, 503)
         assert hosted_uploads.storage.exists(names["one"])
+    # Once the upload releases its lock, an active calendar job still blocks removal.
+    assert machine(client, "advance", binding)["state"] == "erasing"
+    assert collection.members.filter(user=owner).exists()
+    cal.Job.objects.filter(pk=job.pk).update(lease_until=timezone.now())
     history = m.CollectionItemRevision.objects.filter(item=collection.main_item)
     for _ in range(25):
         machine(client, "advance", binding)

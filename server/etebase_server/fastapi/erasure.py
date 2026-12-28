@@ -84,7 +84,9 @@ def drain(pk):
     with transaction.atomic():
         check(User.objects.select_for_update().filter(pk=pk, is_active=False).exists())
         jobs = cal.Job.objects.filter(Q(source__owner_id=pk) | Q(discovery__owner_id=pk))
-        if jobs.select_for_update(of=("self",)).filter(lease_until__gt=timezone.now()).exists():
+        # exists() replaces the selected Job columns with a constant. PostgreSQL
+        # needs the Job target for FOR UPDATE OF across the two nullable joins.
+        if jobs.select_for_update(of=("self",)).filter(lease_until__gt=timezone.now()).first() is not None:
             return True
         if cal.AccessLease.objects.filter(pk=pk, claim_until__gt=timezone.now()).exists():
             return True
