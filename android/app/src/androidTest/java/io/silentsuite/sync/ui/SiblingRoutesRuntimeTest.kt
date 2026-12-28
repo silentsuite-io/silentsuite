@@ -41,6 +41,7 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.etebase.*
 import io.silentsuite.sync.ui.importlocal.ImportActivity
 import io.silentsuite.sync.ui.importlocal.ImportFragment
+import io.silentsuite.sync.ui.importlocal.ImportResult
 import io.silentsuite.sync.ui.importlocal.ResultFragment
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.utils.AndroidCompat
@@ -534,7 +535,7 @@ class SiblingRoutesRuntimeTest {
             assertEquals("import-uid", identity.collectionUid)
             assertEquals(Constants.ETEBASE_TYPE_CALENDAR, identity.collectionType)
             completions++
-            ResultFragment.ImportResult().apply { total = 3; added = 2; updated = 1 }
+            ImportResult().apply { total = 3; added = 2; updated = 1 }
         }
         try {
             ActivityScenario.launchActivityForResult<ImportActivity>(

@@ -323,12 +323,8 @@ class SettingsRuntimeTest {
         assertEquals(setOf("account", "creationId"), certificateIntent.extras?.keySet())
         val notificationIntent = SyncNotification.settingsIntent(context, Bundle().apply {
             putParcelable(Constants.KEY_ACCOUNT, currentAccount)
-            putString(AppSettingsActivity.EXTRA_CREATION_ID, oldGeneration)
+            putString(HomeActivity.EXTRA_CREATION_ID, oldGeneration)
         })
-        val legacyIntent = AccountSettingsActivity.redirectIntent(
-            context,
-            AccountSettingsActivity.newIntent(context, currentAccount, SettingsCategory.SYNC)
-        )
 
         try {
             val server = URI("https://certificate.example.invalid:8443/")
@@ -383,12 +379,10 @@ class SettingsRuntimeTest {
                 }
             }
 
-            // Both open Sync in the app and keep the generation they captured for the check at the tap.
-            for (route in listOf(notificationIntent, legacyIntent)) {
-                assertEquals(HomeActivity::class.java.name, route.component?.className)
-                assertEquals(AppRoutes.Page.SYNC.path, AppRoutes.destination(route))
-                assertEquals(oldGeneration, route.getStringExtra(AppSettingsActivity.EXTRA_CREATION_ID))
-            }
+            // It opens Sync in the app and keeps the generation it captured for the check at the tap.
+            assertEquals(HomeActivity::class.java.name, notificationIntent.component?.className)
+            assertEquals(AppRoutes.Page.SYNC.path, AppRoutes.destination(notificationIntent))
+            assertEquals(oldGeneration, notificationIntent.getStringExtra(HomeActivity.EXTRA_CREATION_ID))
             listOf(directIntent).forEach { staleIntent ->
                 ActivityScenario.launch<AppSettingsActivity>(Intent(staleIntent)).use { scenario ->
                     scenario.onActivity { activity ->

@@ -71,7 +71,7 @@ class WebRecoveryActivity : BaseActivity() {
     private var accountPicker: AlertDialog? = null
     private val diagnostics = DiagnosticsPreview(this, ::canRetry)
     private val signInAgain = SignInAgain()
-    private val overPage get() = reason == WebHome.RecoveryReason.SIGN_IN || reason == WebHome.RecoveryReason.SYNC
+    private val overPage get() = reason == WebHome.RecoveryReason.SIGN_IN
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,7 +82,7 @@ class WebRecoveryActivity : BaseActivity() {
         retry = findViewById(R.id.web_recovery_retry)
         retry.setOnClickListener {
             if (!canRetry()) return@setOnClickListener
-            // Sign-in options and sync repair sit over the live form. Reopening its writer in a shared task
+            // Sign-in options sit over the live form. Reopening its writer in a shared task
             // would discard unfinished input. After process death there may be no form to resume.
             if (overPage && WebCalendar.get().hasLiveHome(row, taskId)) {
                 finish()
@@ -347,7 +347,6 @@ class WebRecoveryActivity : BaseActivity() {
         retry.setText(when {
             signingIn -> R.string.account_choice_sign_in
             choosing -> R.string.web_home_enter
-            reason == WebHome.RecoveryReason.SYNC -> R.string.startup_report_close
             else -> R.string.retry
         })
         val webView = reason == WebHome.RecoveryReason.WEBVIEW_MISSING || reason == WebHome.RecoveryReason.WEBVIEW_OUTDATED

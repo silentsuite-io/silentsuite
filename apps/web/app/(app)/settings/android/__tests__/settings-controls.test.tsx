@@ -48,7 +48,7 @@ const account: AndroidAccountSettings = {
   widgetsEnabled: false, calendarWidgetsAvailable: true, newSync: 'off',
   integrations: { calendar: integration, contacts: integration, tasks: integration },
   syncInterval: -1, syncWifiOnly: false, hasLegacyWifiNetwork: false,
-  canRecoverDeletedContacts: false, hasUnsyncedNotes: false, canRemoveAccount: true,
+  hasUnsyncedNotes: false, canRemoveAccount: true,
 }
 
 class FakeBridge extends EventTarget {

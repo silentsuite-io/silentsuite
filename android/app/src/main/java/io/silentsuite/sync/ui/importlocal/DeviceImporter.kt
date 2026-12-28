@@ -50,10 +50,10 @@ internal object DeviceImporter {
         destination: LocalCalendar,
         stillCurrent: () -> Boolean,
         choose: suspend () -> DuplicateChoice,
-        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
+        result: ImportResult = ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
         beforeWrite: () -> Boolean = { true },
-    ): ResultFragment.ImportResult = copyCalendars(
+    ): ImportResult = copyCalendars(
         installation, listOf(source), destination, stillCurrent, choose, result, progress, guided = false, beforeWrite = beforeWrite)
 
     // Inspect all selected calendars together before the first write.
@@ -63,11 +63,11 @@ internal object DeviceImporter {
         destination: LocalCalendar,
         stillCurrent: () -> Boolean,
         choose: suspend () -> DuplicateChoice,
-        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
+        result: ImportResult = ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
         guided: Boolean = true,
         beforeWrite: () -> Boolean = { true },
-    ): ResultFragment.ImportResult {
+    ): ImportResult {
         val series = sources.sortedBy { it.id }.flatMap { source ->
             source.queryEvents(DeviceImport.SOURCE_EVENT_SELECTION, null).map { source to it }
         }
@@ -136,10 +136,10 @@ internal object DeviceImporter {
         destination: LocalAddressBook,
         stillCurrent: () -> Boolean,
         choose: suspend () -> DuplicateChoice,
-        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
+        result: ImportResult = ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
         beforeWrite: () -> Boolean = { true },
-    ): ResultFragment.ImportResult {
+    ): ImportResult {
         val groupTitles = importableGroupTitles(source)
         val contacts = source.findAllContacts()
         result.total = contacts.size.toLong()

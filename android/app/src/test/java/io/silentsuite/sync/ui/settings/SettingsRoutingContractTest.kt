@@ -43,7 +43,6 @@ class SettingsRoutingContractTest {
     @Test
     fun everyAccountSensitiveEntryPointCarriesCategoryAndExactAccount() {
         val activity = File(sourceRoot, "ui/AppSettingsActivity.kt").readText()
-        val legacy = File(sourceRoot, "ui/AccountSettingsActivity.kt").readText()
         val sync = File(sourceRoot, "syncadapter/SyncNotification.kt").readText()
         val logger = File(sourceRoot, "log/Logger.kt").readText()
         val drawer = File(sourceRoot, "ui/account/AccountActivity.kt").readText()
@@ -53,12 +52,10 @@ class SettingsRoutingContractTest {
         assertTrue(activity.contains("EXTRA_CREATION_ID"))
         assertTrue(activity.contains("ExactAccountRouting.validate(candidate, creationId"))
         assertFalse(activity.contains("requestedAccount?.takeIf"))
-        assertTrue(legacy.contains("SettingsCategory.SYNC"))
-        assertTrue(legacy.contains("source.getStringExtra(AppSettingsActivity.EXTRA_CREATION_ID)"))
         assertTrue(sync.contains("SettingsCategory.SYNC"))
         assertTrue(sync.contains("extras.getParcelable<Account>(Constants.KEY_ACCOUNT)"))
         assertTrue(sync.contains("fun setAccount(account: Account, capturedCreationId: String?)"))
-        assertTrue(sync.contains("AppSettingsActivity.EXTRA_CREATION_ID"))
+        assertTrue(sync.contains("extras.getString(HomeActivity.EXTRA_CREATION_ID), AppRoutes.page(category))"))
         assertFalse(logger.contains("AppSettingsActivity"))
         assertTrue(logger.contains("LoggingControlsActivity.newIntent(context, ActiveAccountManager.getActiveIdentity(context))"))
         assertTrue(logger.contains("PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE"))

@@ -137,13 +137,13 @@ class LocalContactImportFragment : Fragment() {
         lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
-                    val written = ResultFragment.ImportResult()
+                    val written = ImportResult()
                     try {
                         doImportContacts(localAddressBook, progress, written, identity, applicationContext, profile)
                     } finally {
                         // Closing the activity can cancel the next row after earlier rows were saved.
                         if (written.changed && identity.validate(applicationContext))
-                            ResultFragment.syncAfterImport(applicationContext, identity.account, written)
+                            ImportResult.syncAfterImport(applicationContext, identity.account, written)
                     }
                 }
             } catch (_: ImportCancelled) {
@@ -161,11 +161,11 @@ class LocalContactImportFragment : Fragment() {
     private suspend fun doImportContacts(
         localAddressBook: LocalAddressBook,
         progress: DeviceImportProgress,
-        written: ResultFragment.ImportResult,
+        written: ImportResult,
         identity: CollectionLifecycleIdentity,
         applicationContext: Context,
         profile: String?,
-    ): ResultFragment.ImportResult {
+    ): ImportResult {
         try {
             val current = WebTransfers.importGuard(applicationContext, identity, profile)
             if (!current()) return staleImportResult()
@@ -174,7 +174,7 @@ class LocalContactImportFragment : Fragment() {
             try {
                 val addressBook = when (val destination = DeviceImporter.destinationAddressBook(applicationContext, account, provider, uid)) {
                     is DeviceImporter.Destination.Ready -> destination.collection
-                    else -> return ResultFragment.ImportResult().apply {
+                    else -> return ImportResult().apply {
                         e = Exception("Destination is missing or read-only")
                         refused = true
                         failureMessage = DeviceImportAccess.destinationProblem(destination)?.let { applicationContext.getString(it) }
@@ -206,21 +206,21 @@ class LocalContactImportFragment : Fragment() {
         } catch (e: DeviceImporter.StaleRoute) {
             return staleImportResult()
         } catch (e: SecurityException) {
-            return ResultFragment.ImportResult().apply {
+            return ImportResult().apply {
                 this.e = e
                 failureMessage = applicationContext.getString(R.string.import_device_access_removed)
             }
         } catch (e: Exception) {
             Logger.log.warning("Device contacts import failed: ${e.javaClass.name}")
-            return ResultFragment.ImportResult().apply { this.e = e }
+            return ImportResult().apply { this.e = e }
         }
     }
 
-    private fun staleImportResult() = ResultFragment.ImportResult().apply {
+    private fun staleImportResult() = ImportResult().apply {
         e = Exception("The account route is no longer valid.")
     }
 
-    fun onImportResult(importResult: ResultFragment.ImportResult) {
+    fun onImportResult(importResult: ImportResult) {
         val fragment = ResultFragment.newInstance(importResult)
         parentFragmentManager.commit(true) {
             add(fragment, "importResult")

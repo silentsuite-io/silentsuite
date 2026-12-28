@@ -62,7 +62,6 @@ import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import io.silentsuite.sync.ui.UnsyncedNotesActivity
 import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.SchedulingDiagnostics
-import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
 import io.silentsuite.sync.ui.setup.LoginActivity
@@ -447,15 +446,6 @@ internal class WebSettingsActions(
                     openingNativeScreen = SystemAppActions.launchSystemApp(intent) { activity.startActivity(it) }
                     done(openingNativeScreen)
                 }
-                WebSettingsProtocol.Operation.createCollection -> {
-                    val type = when (request.string("type")) {
-                        "calendar" -> Constants.ETEBASE_TYPE_CALENDAR
-                        "contacts" -> Constants.ETEBASE_TYPE_ADDRESS_BOOK
-                        "tasks" -> Constants.ETEBASE_TYPE_TASKS
-                        else -> return unavailable()
-                    }
-                    done(open(CollectionActivity.newCreateCollectionIntent(activity, account, row.creationId, type)))
-                }
                 WebSettingsProtocol.Operation.readDeviceSettings -> complete(deviceSnapshot(prefs), null)
                 WebSettingsProtocol.Operation.readAccountSettings -> {
                     activity.lifecycleScope.launch {
@@ -570,15 +560,6 @@ internal class WebSettingsActions(
                         open(Intent(Intent.ACTION_VIEW, Uri.parse(BillingManager.BILLING_MANAGE_URL))
                             .addCategory(Intent.CATEGORY_BROWSABLE))
                     }
-                WebSettingsProtocol.Operation.setUseWebHome -> {
-                    if (WebHome.choice(activity, row) == request.enabled) done()
-                    else confirm(R.string.web_home_preference, activity.getString(R.string.web_settings_account_scope, row.name) +
-                        "\n\n" + activity.getString(if (request.enabled) R.string.web_home_preference_summary else R.string.web_home_keep_android)) {
-                        val saved = WebHome.setChoice(activity, row, request.enabled)
-                        if (saved && !request.enabled && allowed()) activity.leaveForChoice(row)
-                        saved
-                    }
-                }
                 WebSettingsProtocol.Operation.beginNotesHandoff -> {
                     val target = request.string("owner")
                     val from = notesEditor(row)
@@ -1148,7 +1129,6 @@ internal class WebSettingsActions(
             .apply { if (!CalendarWake.selfHosted(activity, account)) put("backgroundRefresh", BackgroundRefresh.enabled(activity)) }
             .put("newSync", NewSync.state(manager, account).name.lowercase())
             .put("hasLegacyWifiNetwork", settings.syncWifiOnlySSID != null)
-            .put("canRecoverDeletedContacts", bound && !settings.etebaseSession.isNullOrBlank())
             // An unreadable count must keep recovery available.
             .put("hasUnsyncedNotes", pendingNotes != 0)
             .put("canRemoveAccount", active && records.any { it.owner == row && it.live })

@@ -1387,11 +1387,10 @@ class WebAppActivityRuntimeTest {
         val sibling = addHostedAccount("home-settings-sibling")
         val profile = checkNotNull(WebCalendar.get().ownProfile(row))
         withHomeFixture {
-            fun snapshot(scenario: ActivityScenario<WebAppActivity>, useHome: Boolean, canRecover: Boolean) {
+            fun snapshot(scenario: ActivityScenario<WebAppActivity>, useHome: Boolean) {
                 val result = settingsCommand(scenario, "readAccountSettings").getJSONObject("result")
                 assertEquals(useHome, result.getBoolean("useWebHome"))
                 assertFalse(result.getBoolean("connectedCalendarsEnabled"))
-                assertEquals(canRecover, result.getBoolean("canRecoverDeletedContacts"))
                 for (field in listOf("activeConsent", "matchesBoundAccount", "canRemoveAccount")) {
                     assertTrue(field, result.getBoolean(field))
                 }
@@ -1400,13 +1399,12 @@ class WebAppActivityRuntimeTest {
                 awaitPage(scenario, START_TITLE)
                 store(scenario, "retained-after-home-disabled")
                 loadSettings(scenario)
-                fun request(enabled: Boolean) = postSettings(scenario, "setUseWebHome", """{"enabled":$enabled}""")
                 fun pressDialog(button: Int) = onView(withText(button)).inRoot(isDialog()).perform(click())
 
                 val presentation = settingsCommand(scenario, "readPresentation").getJSONObject("result")
                 assertFalse(presentation.has("offlineBinding"))
                 assertFalse(presentation.has("connectedCalendarsEnabled"))
-                snapshot(scenario, useHome = false, canRecover = false)
+                snapshot(scenario, useHome = false)
                 assertEquals("unavailable", settingsCommand(scenario, "enableMasterSync").getString("error"))
                 assertEquals("unavailable", settingsCommand(scenario, "readTransfers", """{"offset":0}""").getString("error"))
                 val back = postSettings(scenario, "openAccountPicker")
@@ -1448,31 +1446,20 @@ class WebAppActivityRuntimeTest {
                 } finally {
                     check(AccountSettings.writeVerified(manager, sibling, AccountSettings.KEY_CREATION_ID, original.creationId))
                 }
-                val cancelOn = request(true)
-                pressDialog(android.R.string.cancel)
-                assertEquals("cancelled", awaitSettingsReply(scenario, cancelOn).getString("error"))
                 assertNull(WebHome.choice(context, row))
-
-                AccountSettings(context, account).etebaseSession = "fixture-capability"
-                val confirmOn = request(true)
-                pressDialog(android.R.string.ok)
-                assertTrue(awaitSettingsReply(scenario, confirmOn).getBoolean("ok"))
+                assertTrue(onMain { WebHome.setChoice(context, row, true) })
                 assertEquals(true, WebHome.choice(context, row))
-                snapshot(scenario, useHome = true, canRecover = true)
+                snapshot(scenario, useHome = true)
 
                 // The fixture has no completed native sync. A handcrafted ZIP request must not open a picker.
                 val transfers = settingsCommand(scenario, "readTransfers", """{"offset":0}""").getJSONObject("result")
                 assertEquals(0, transfers.getJSONArray("ready").length())
                 assertEquals(0, transfers.getJSONArray("collections").length())
                 assertEquals("failed", settingsCommand(scenario, "exportData", """{"type":"zip"}""").getString("error"))
-                val cancelOff = request(false)
-                pressDialog(android.R.string.cancel)
-                assertEquals("cancelled", awaitSettingsReply(scenario, cancelOff).getString("error"))
-                assertEquals(true, WebHome.choice(context, row))
-                snapshot(scenario, useHome = true, canRecover = true)
 
-                request(false)
-                pressDialog(android.R.string.ok)
+                // Older versions could turn this home off. The page then leaves for the way in and keeps its data.
+                assertTrue(onMain { WebHome.setChoice(context, row, false) })
+                scenario.onActivity { it.leaveForChoice(row) }
                 finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.CHOICE))
                 assertEquals(false, WebHome.choice(context, row))
                 assertNull(WebHome.choice(context, identity(sibling)))
@@ -1485,7 +1472,7 @@ class WebAppActivityRuntimeTest {
                 awaitPage(reopened, START_TITLE)
                 assertStored(reopened, "retained-after-home-disabled")
                 loadSettings(reopened)
-                snapshot(reopened, useHome = false, canRecover = true)
+                snapshot(reopened, useHome = false)
                 val target = identity(sibling)
                 assertTrue(onMain { WebHome.setChoice(context, target, true) })
                 val overview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
@@ -3499,10 +3486,6 @@ class WebAppActivityRuntimeTest {
             val options = awaitRecovery(sibling, WebHome.RecoveryReason.SIGN_IN)
             onMain { assertTrue(options.findViewById<View>(R.id.web_recovery_retry).performClick()) }
             assertTrue("Sign in must preserve the sibling form in a shared task", resumed(sibling) === second)
-            onMain { second.startActivity(WebRecoveryActivity.newIntent(second, sibling, WebHome.RecoveryReason.SYNC)) }
-            val repair = awaitRecovery(sibling, WebHome.RecoveryReason.SYNC)
-            onMain { assertTrue(repair.findViewById<View>(R.id.web_recovery_retry).performClick()) }
-            assertTrue("Closing Sync repair must keep the live form", resumed(sibling) === second)
         } finally {
             onMain { opened.filterNot { it.isDestroyed }.forEach { it.finish() } }
             instrumentation.waitForIdleSync()

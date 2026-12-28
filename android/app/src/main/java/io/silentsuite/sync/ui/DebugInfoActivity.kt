@@ -100,9 +100,9 @@ class DebugInfoActivity : BaseActivity() {
                     // cause and platform information without sampling a possible replacement.
                     val globalSettings = extras != null &&
                         (extras.getBoolean(KEY_SETTINGS_REPORT) || extras.getBoolean(KEY_SCHEDULING_ONLY)) &&
-                        !extras.containsKey(KEY_ACCOUNT) && !extras.containsKey(AppSettingsActivity.EXTRA_CREATION_ID) &&
+                        !extras.containsKey(KEY_ACCOUNT) && !extras.containsKey(HomeActivity.EXTRA_CREATION_ID) &&
                         !extras.containsKey(KEY_THROWABLE)
-                    val deviceOnly = !globalSettings && extras?.getString(AppSettingsActivity.EXTRA_CREATION_ID) == null
+                    val deviceOnly = !globalSettings && extras?.getString(HomeActivity.EXTRA_CREATION_ID) == null
                     ReportBuilder(app).buildReport(extras, deviceOnly)
                 }.getOrNull()
             }.also { snapshot = it }
@@ -289,7 +289,7 @@ class DebugInfoActivity : BaseActivity() {
     companion object {
         @Suppress("DEPRECATION")
         private fun verified(context: Context, extras: Bundle?): Boolean {
-            val generation = extras?.get(AppSettingsActivity.EXTRA_CREATION_ID) ?: return true
+            val generation = extras?.get(HomeActivity.EXTRA_CREATION_ID) ?: return true
             return generation is String && runCatching {
                 ExactAccountRouting.validate(extras.getParcelable<Account>(KEY_ACCOUNT), generation,
                     App.accountType, AccountManager.get(context)) != null

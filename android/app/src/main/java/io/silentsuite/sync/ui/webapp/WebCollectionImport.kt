@@ -47,7 +47,7 @@ internal class WebCollectionImport(
     init { check(current()) }
 
     suspend fun copy(index: Int, uri: Uri?, batch: WebGuideImport.Batch,
-                     routeCurrent: () -> Boolean, firstWrite: () -> Unit): ResultFragment.ImportResult {
+                     routeCurrent: () -> Boolean, firstWrite: () -> Unit): ImportResult {
         val job = coroutineContext
         val guard = WebTransfers.importGuard(app, identity, profile)
         var admitted = false
@@ -64,7 +64,7 @@ internal class WebCollectionImport(
             }
             return true
         }
-        val result = ResultFragment.ImportResult()
+        val result = ImportResult()
         try {
             check(valid())
             if (file) {
@@ -114,7 +114,7 @@ internal class WebCollectionImport(
             return result
         } finally {
             // Already-written rows stay dirty, even if a later row fails or the activity goes away.
-            if (result.changed && identity.validate(app)) ResultFragment.syncAfterImport(app, account, result)
+            if (result.changed && identity.validate(app)) ImportResult.syncAfterImport(app, account, result)
         }
     }
 }

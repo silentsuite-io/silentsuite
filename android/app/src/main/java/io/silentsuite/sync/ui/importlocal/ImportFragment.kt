@@ -18,7 +18,6 @@ import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.ui.Refreshable
 import io.silentsuite.sync.ui.webapp.WebTransfers
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
-import io.silentsuite.sync.ui.importlocal.ResultFragment.ImportResult
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
@@ -195,7 +194,7 @@ class ImportFragment : DialogFragment() {
 
     fun loadFinished(data: ImportResult) {
         activeProcessWork = false
-        ResultFragment.syncAfterImport(requireContext().applicationContext, account, data)
+        ImportResult.syncAfterImport(requireContext().applicationContext, account, data)
         onImportResult(data)
 
         Logger.log.info("Finished import")

@@ -23,10 +23,10 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.ui.AppRoutes
-import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.WebViewActivity
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.setup.SharedSessionRows
@@ -85,7 +85,7 @@ class SyncNotification(internal val context: Context, internal val notificationT
     /** Uses the generation captured when the sync began; never rereads a mutable account row. */
     fun setAccount(account: Account, capturedCreationId: String?) {
         detailsIntent.putExtra(Constants.KEY_ACCOUNT, account)
-        detailsIntent.putExtra(AppSettingsActivity.EXTRA_CREATION_ID, capturedCreationId)
+        detailsIntent.putExtra(HomeActivity.EXTRA_CREATION_ID, capturedCreationId)
         accountName = mainName(context, account)
     }
 
@@ -218,7 +218,7 @@ class SyncNotification(internal val context: Context, internal val notificationT
         /** The full sign-out for the exact row. Malformed extras use the settings route, which refuses them. */
         private fun openDeviceSignOut(context: Context, extras: Bundle): Boolean {
             val account = extras.getParcelable<Account>(Constants.KEY_ACCOUNT) ?: return false
-            val creationId = extras.getString(AppSettingsActivity.EXTRA_CREATION_ID)?.takeIf { it.isNotBlank() } ?: return false
+            val creationId = extras.getString(HomeActivity.EXTRA_CREATION_ID)?.takeIf { it.isNotBlank() } ?: return false
             val row = ExactAccountIdentity(account.type, account.name, creationId)
             val profile = WebCalendar.get().enabledProfile(row)?.name ?: run {
                 // Without a live web copy the entry decides: kept data first, then the same sign-out question.
@@ -233,7 +233,7 @@ class SyncNotification(internal val context: Context, internal val notificationT
             category: SettingsCategory = SettingsCategory.SYNC): Intent =
             // Notification routes are explicit even when malformed, and must fail closed.
             AppRoutes.exact(context, extras.getParcelable<Account>(Constants.KEY_ACCOUNT),
-                extras.getString(AppSettingsActivity.EXTRA_CREATION_ID), AppRoutes.page(category))
+                extras.getString(HomeActivity.EXTRA_CREATION_ID), AppRoutes.page(category))
 
         private fun clientCertificateTag(account: Account) = "client-certificate:${account.type}:${account.name}"
 

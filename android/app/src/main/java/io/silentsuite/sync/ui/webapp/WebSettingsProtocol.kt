@@ -42,8 +42,8 @@ internal object WebSettingsProtocol {
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation(Shape.PRESENTATION), takeDestination, readNavigation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         openSignInAgain,
-        readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE), createCollection(Shape.TYPE),
-        refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
+        readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
+        refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription,
         reviewWebAppData(Shape.PAGE), confirmWebDataDeletion(Shape.PROFILE), syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
         setConnectedCalendarsEnabled(Shape.ENABLED), setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
@@ -218,7 +218,7 @@ internal object WebSettingsProtocol {
     data class Request(val id: String, val operation: Operation, val args: Map<String, Any>) {
         // Reminder publication also carries a type, but runs on any protected page.
         fun systemTypeOn(settings: Boolean): String? = when (operation) {
-            Operation.readSystemSync, Operation.syncSystemType, Operation.createCollection -> string("type")
+            Operation.readSystemSync, Operation.syncSystemType -> string("type")
             Operation.openSystemApp, Operation.openIntegrationPermissions -> if (settings) null else string("type")
             else -> null
         }
@@ -227,7 +227,7 @@ internal object WebSettingsProtocol {
             Operation.readPresentation, Operation.takeDestination, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
             Operation.readSignOutCount, Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
-            Operation.readSystemSync, Operation.syncSystemType, Operation.createCollection -> path == "/${args["type"]}/"
+            Operation.readSystemSync, Operation.syncSystemType -> path == "/${args["type"]}/"
             // A type kept in both places has no page of its own on the phone side, so Sync settings opens its app.
             Operation.openSystemApp -> path == "/${args["type"]}/" || (settings && path == "/settings/android/")
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
