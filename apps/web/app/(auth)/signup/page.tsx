@@ -232,6 +232,8 @@ function emailLinkContinuation(context: EmailProofContext, token: string) {
     consume,
     proof => fetchAnonymousAnnualOffer({
       fetcher: fetch, billingApiUrl: BILLING_API_URL, email: context.email, requestId: context.requestId,
+      // Only legacy buyer benefits need proof for the quote. Activation always sends
+      // the proof, including for affiliate invitations with no buyer benefit.
       emailOwnershipToken: proof.referralDays !== undefined ? proof.emailOwnershipToken : undefined,
     }),
   )
@@ -1935,7 +1937,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       if (cancelled) return
       prepareSignupDraft(context.email, context.wantsProductUpdates, context.rememberDevice)
       setReferralOfferRead(ownership.referralDays !== undefined)
-      setReferralDeclined(context.hasReferral === true && (offer ?? ownership).referralDays !== 30)
+      setReferralDeclined(context.hasReferral === true && (offer ?? ownership).referralDays === 0)
       setEmailOwnershipToken(ownership.emailOwnershipToken)
       setEmailOwnershipExpiresAt(ownership.expiresAt)
       setAnnualOffer(offer)
@@ -2272,7 +2274,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     if (emailContinuationRef.current?.context.requestId !== annualOfferRequestId) return false
     // A quote that arrives expired (slow response or clock skew) would show and charge stale terms.
     if (canChoose && (!offer.premiumUpfront || !(Date.parse(offer.offer.expiresAt) > Date.now()))) throw new Error('Premium is unavailable right now. Try again or continue for free.')
-    setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays !== 30)
+    setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays === 0)
     setAnnualOffer(offer)
     return true
   }
@@ -2338,7 +2340,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         emailOwnershipToken: referralOfferRead ? emailOwnershipToken ?? undefined : undefined,
       })
       if (canChoose && !renewedOffer.premiumUpfront) throw new Error('Upfront Premium is unavailable.')
-      setReferralDeclined(emailContinuationRef.current?.context.hasReferral === true && renewedOffer.referralDays !== 30)
+      setReferralDeclined(emailContinuationRef.current?.context.hasReferral === true && renewedOffer.referralDays === 0)
       setAnnualOffer(renewedOffer)
       setAnnualOfferRequestId(renewedOffer.requestId)
       setProvisionError('The annual terms changed. Review the updated offer and choose again.')

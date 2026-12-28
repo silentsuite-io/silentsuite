@@ -1,3 +1,4 @@
+import { useAffiliateAvailability } from '../affiliate/availability'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@silentsuite/ui'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
@@ -7,6 +8,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 
 /** Off by default: shown only after the Settings › Experimental switch, and Billing is not asked until then. */
 export function ReferralSettings(props: { account: string; epoch: number }) {
+  const { open, checking } = useAffiliateAvailability()
   const [enabled, setEnabled] = useState(false)
   useEffect(() => {
     // Turning the switch off in another tab hides an open card too.
@@ -15,7 +17,7 @@ export function ReferralSettings(props: { account: string; epoch: number }) {
     window.addEventListener('storage', read)
     return () => window.removeEventListener('storage', read)
   }, [])
-  return enabled ? <ReferralCard {...props} /> : null
+  return enabled && !open && !checking ? <ReferralCard {...props} /> : null
 }
 
 function ReferralCard({ account, epoch }: { account: string; epoch: number }) {

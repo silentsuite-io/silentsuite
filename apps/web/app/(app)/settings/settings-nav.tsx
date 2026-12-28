@@ -1,5 +1,6 @@
 'use client'
 
+import { useAffiliateAvailability } from './affiliate/availability'
 import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { ChevronRight } from 'lucide-react'
@@ -26,6 +27,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   const appearance = useTranslations('SettingsExperimental.Appearance')
   const language = useTranslations('SettingsAccount.Preferences.Language')
   const android = useTranslations('AndroidSettings')
+  const affiliate = useAffiliateAvailability()
   const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
   const settingsGroups: SettingsGroup[] = [
     {
@@ -36,6 +38,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
         { label: language('title'), href: '/settings/language', hint: t('languageHint'), desktopOnly: true },
         { label: t('security'), href: '/settings/security', hint: isIOSStore ? 'Account fingerprint' : t('securityHint') },
         { label: 'Subscription', href: '/settings/subscription', hint: 'Plan & billing', hostedOnly: true },
+        ...(affiliate.enabled ? [{ label: 'Affiliate', href: '/settings/affiliate', hint: 'Link & rewards', hostedOnly: true }] : []),
       ],
     },
     {
