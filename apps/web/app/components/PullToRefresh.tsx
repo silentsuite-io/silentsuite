@@ -85,7 +85,7 @@ export function PullToRefresh({ children }: { children: React.ReactNode }) {
   const showIndicator = pullDistance > 10 || isRefreshing
 
   return (
-    <div ref={containerRef} className="relative h-full overflow-y-auto">
+    <div ref={containerRef} className="android-scroll-tail relative h-full overflow-y-auto">
       {/* Screen reader announcement for pull-to-refresh state */}
       <div aria-live="polite" aria-atomic="true" className="sr-only">
         {ariaStatus}

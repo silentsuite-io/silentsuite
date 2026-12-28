@@ -103,8 +103,8 @@ export function ChoiceRow<T extends string | number>({ label, title, value, opti
       {epoch !== null && (
         <dialog ref={dialog} aria-label={title ?? label} onCancel={close}
           onClick={event => { if (event.target === event.currentTarget) close() }}
-          className="m-auto max-h-[92dvh] w-[min(26rem,94vw)] rounded-3xl bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-slate-950/65">
-          <div className="flex max-h-[92dvh] flex-col gap-2 p-4">
+          className="m-auto bottom-[var(--android-bottom,0px)] max-h-[92dvh] w-[min(26rem,94vw)] rounded-3xl bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-slate-950/65">
+          <div className="flex max-h-[calc(92dvh-var(--android-bottom,0px))] flex-col gap-2 p-4">
             <div className="flex items-center justify-between gap-2 pl-2">
               <h2 className="font-semibold">{title ?? label}</h2>
               <button type="button" aria-label={t('closeMenu')} onClick={close}

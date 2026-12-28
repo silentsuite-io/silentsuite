@@ -94,7 +94,11 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
   useEffect(() => {
     const node = dialog.current!
     node.showModal()
-    return () => node.close()
+    document.documentElement.dataset.androidSearch = '1'
+    return () => {
+      delete document.documentElement.dataset.androidSearch
+      node.close()
+    }
   }, [])
   return createPortal(
     <dialog ref={dialog} onCancel={dismiss} aria-label={t('searchItems')}
@@ -111,7 +115,7 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
             className="min-h-12 rounded-xl px-3 text-sm font-medium transition-colors motion-reduce:transition-none aria-pressed:bg-[rgb(var(--surface))] aria-pressed:text-[rgb(var(--primary-text))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
             onClick={() => { setAll(value === 'all'); setLimit(30) }}>{t(value === 'all' ? 'searchAll' : value)}</button>)}
         </div>}
-        {scope === 'all' && <p className="p-2 text-sm text-[rgb(var(--muted))]">{t('searchScope')}</p>}
+        {scope === 'all' && query.trim() && !rows.length && <p className="p-2 text-sm text-[rgb(var(--muted))]">{t('searchScope')}</p>}
       </>}
       {query.trim() && !rows.length && <p role="status" className="p-3 text-sm text-[rgb(var(--muted))]">{t('searchEmpty')}</p>}
       {rows.slice(0, limit).map(row => <button type="button" key={row.page + row.id}

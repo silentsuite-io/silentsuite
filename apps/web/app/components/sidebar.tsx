@@ -60,7 +60,7 @@ export function Sidebar() {
   return (
     <nav
       aria-label={t('mainNavigation')}
-      className="hidden md:flex flex-col border-r border-[rgb(var(--border))] bg-[rgb(var(--surface))] transition-[width] duration-200 ease-in-out z-40 overflow-visible"
+      className="hidden md:flex flex-col pb-[var(--android-bottom,0px)] border-r border-[rgb(var(--border))] bg-[rgb(var(--surface))] transition-[width] duration-200 ease-in-out z-40 overflow-visible"
       style={{ width: isExpanded ? 240 : 56 }}
     >
       {/* Logo */}

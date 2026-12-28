@@ -157,7 +157,7 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
         {/* Context-aware collection panel (reused from the desktop sidebar). This is the part that scrolls;
             the safe-area padding keeps the last row above the home indicator. */}
         <div
-          className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+          className="min-h-0 flex-1 overflow-y-auto pb-[var(--android-bottom,env(safe-area-inset-bottom))]"
           onFocus={(event) => {
             // Tab and Shift+Tab can stop on a control that is only partly inside this scroller: Firefox
             // and WebKit leave a row already partly in view where it is. Bring a keyboard-focused control

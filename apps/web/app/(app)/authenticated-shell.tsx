@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect } from 'react'
 import { FreePlanSync } from '@/app/components/free-plan'
 import { useTranslations } from 'next-intl'
 import { Sidebar } from '@/app/components/sidebar'
@@ -29,6 +30,14 @@ import { isSelfHosted } from '@/app/lib/self-hosted'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
 
 export default function AuthenticatedShell({ children }: { children: React.ReactNode }) {
+  // Older hosts keep their native padding. Only this shell handles overlapping system bars.
+  useEffect(() => {
+    if (!isAndroidBundle) return
+    const root = document.documentElement
+    root.dataset.androidInsets = '1'
+    return () => { delete root.dataset.androidInsets }
+  }, [])
+
   const Delivery = isAndroidBundle ? AndroidReminderProvider : NotificationProvider
   const t = useTranslations('Navigation')
   const readOnly = useAuthStore((s) => s.isReadOnly())
@@ -63,7 +72,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
               {!isSelfHosted && degraded && <DegradedModeBanner />}
               {!isSelfHosted && readOnly && <ReadOnlyBanner />}
               <PendingSyncBanner />
-              <main id="main-content" data-android-shell={isAndroidBundle || undefined} className={`relative z-0 flex-1 overflow-auto page-transition ${isAndroidBundle ? 'p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:p-4' : 'p-3 pb-20 md:p-4 md:pb-4 [[data-note-fit=on]_&]:pb-2'}`}>
+              <main id="main-content" data-android-shell={isAndroidBundle || undefined} className={`relative z-0 flex-1 overflow-auto page-transition ${isAndroidBundle ? 'p-2 pb-[max(0.5rem,var(--android-bottom,env(safe-area-inset-bottom)))] md:p-4' : 'p-3 pb-20 md:p-4 md:pb-4 [[data-note-fit=on]_&]:pb-2'}`}>
                 {children}
               </main>
             </div>

@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AndroidDrawer } from '../android-drawer'
 import { systemTone, worseTone } from '../android-sync-status'
@@ -125,6 +125,39 @@ describe('BottomNav', () => {
       .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/android/#notes', '/settings/'])
     expect(within(mobileNav).getByRole('link', { name: 'Contacts' })).toHaveAttribute('aria-current', 'page')
     expect(mobileNav.closest('dialog')).toBeVisible()
+  })
+
+  it('dismisses the drawer on a left swipe but allows vertical scrolling', () => {
+    nav.android = true
+    const close = vi.fn()
+    renderWithIntl(<AndroidDrawer close={close} signOut={vi.fn()} />)
+    const dialog = screen.getByRole('dialog')
+    function swipe(x: number, y: number) {
+      fireEvent.touchStart(dialog, { touches: [{ clientX: 200, clientY: 300 }] })
+      fireEvent.touchEnd(dialog, { changedTouches: [{ clientX: x, clientY: y }] })
+    }
+    swipe(130, 120)
+    swipe(285, 300)
+    expect(close).not.toHaveBeenCalled()
+    swipe(70, 315)
+    expect(close).toHaveBeenCalledOnce()
+  })
+
+  it.each([false, true])('only signs out after a live drawer exits (unmounted: %s)', async (unmounted) => {
+    nav.android = true
+    const calls: string[] = []
+    const view = renderWithIntl(<AndroidDrawer close={() => calls.push('close')} signOut={() => calls.push('sign out')} />)
+    const dialog = screen.getByRole('dialog')
+    let finish!: () => void
+    const finished = new Promise<void>(resolve => { finish = resolve })
+    Object.defineProperty(dialog, 'getAnimations', { value: () => [{ transitionProperty: 'transform', finished }] })
+    const button = screen.getByRole('button', { name: 'Sign out' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(calls).toEqual([])
+    if (unmounted) view.unmount()
+    await act(async () => { finish(); await finished })
+    expect(calls).toEqual(unmounted ? [] : ['close', 'sign out'])
   })
 
   it('keeps system tabs without mounting their web data or redirecting', () => {
