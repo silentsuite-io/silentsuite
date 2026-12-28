@@ -145,33 +145,44 @@ function Take-Month {
 function Center-Editor([string] $Top, [string] $Bottom, [string] $CheckBottom) {
     $viewer = Wait-Id 'EditorScroll'
     $scroll = Get-Pattern $viewer ([Windows.Automation.ScrollPattern]::Pattern)
-    $view = $viewer.Current.BoundingRectangle
-    $first = (Wait-Id $Top).Current.BoundingRectangle
-    $last = (Wait-Id $Bottom).Current.BoundingRectangle
-    if ($scroll.Current.VerticallyScrollable) {
-        $range = $view.Height * (100 / $scroll.Current.VerticalViewSize - 1)
-        if ($range -gt 0) {
-            $delta = ($first.Top + $last.Bottom - $view.Top - $view.Bottom) / 2
-            $scroll.SetScrollPercent(-1, [Math]::Clamp($scroll.Current.VerticalScrollPercent + 100.0 * $delta / $range, 0.0, 100.0))
-        }
-    }
+    # WinUI can finish a focus-driven scroll after SetScrollPercent. Measure
+    # the current row positions again before accepting the picture.
     Wait-For "$Top and $CheckBottom in view" {
+        $view = $viewer.Current.BoundingRectangle
+        $first = (Find-Id $Top).Current.BoundingRectangle
+        $last = (Find-Id $Bottom).Current.BoundingRectangle
+        if ($first.Width -le 0 -or $last.Width -le 0) { return $false }
+        $size = $scroll.Current.VerticalViewSize
+        if ($scroll.Current.VerticallyScrollable -and $size -gt 0 -and $size -lt 100) {
+            $range = $view.Height * (100 / $size - 1)
+            $delta = ($first.Top + $last.Bottom - $view.Top - $view.Bottom) / 2
+            $current = $scroll.Current.VerticalScrollPercent
+            $goal = [Math]::Clamp($current + 100.0 * $delta / $range, 0.0, 100.0)
+            if ([Math]::Abs($current - $goal) -gt 1) {
+                $scroll.SetScrollPercent(-1, $goal)
+                Start-Sleep -Milliseconds 300
+                return $false
+            }
+        }
+        Start-Sleep -Milliseconds 200
         $a = (Find-Id $Top).Current.BoundingRectangle
         $b = (Find-Id $CheckBottom).Current.BoundingRectangle
-        $a.Width -gt 0 -and $a.Top -ge $view.Top -and $b.Bottom -le $view.Bottom -and $b.Right -le $view.Right
+        $first.Equals($a) -and $a.Width -gt 0 -and $a.Top -ge $view.Top -and
+            $b.Width -gt 0 -and $b.Bottom -le $view.Bottom -and $b.Right -le $view.Right
     } | Out-Null
 }
 
 function Select-SecondReminder([string] $Option) {
     # Adding a row and changing all-day both rebuild the controls. Opening a popup
     # during the ensuing scroll can close it before the list item is selected.
-    $picker = Wait-For 'second reminder laid out' {
+    Wait-For 'second reminder laid out' {
         $field = Find-Id 'Reminder2'
         if ($field -and $field.Current.IsEnabled -and $field.Current.BoundingRectangle.Height -gt 0) { $field }
-    }
-    $picker.SetFocus()
+    } | Out-Null
     Center-Editor 'Reminder1' 'Reminder2' 'RemoveReminder2'
     Wait-For 'focused reminder picker settled in view' {
+        $picker = Find-Id 'Reminder2'
+        if (-not $picker.Current.HasKeyboardFocus) { $picker.SetFocus() }
         $before = $picker.Current.BoundingRectangle
         Start-Sleep -Milliseconds 200
         $picker.Current.HasKeyboardFocus -and -not $picker.Current.IsOffscreen -and
