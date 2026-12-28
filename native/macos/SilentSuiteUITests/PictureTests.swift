@@ -138,7 +138,7 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(text("Server responded", in: app).waitForExistence(timeout: 5))
         take("admin-page")
         app.buttons["Settings"].firstMatch.click()
-        XCTAssertTrue(text("Profile", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
         take("app-settings")
         take("settings-account")
         for (page, name) in [("Security", "security"), ("Sharing", "sharing"), ("Import", "import"),

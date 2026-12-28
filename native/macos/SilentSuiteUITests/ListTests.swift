@@ -27,6 +27,7 @@ final class ListTests: AppTestCase {
         app.buttons["Change color"].click()
         let blue = app.buttons["Blue"]
         XCTAssertTrue(blue.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Apply"].exists)
         screenshot(app, "calendar-color")
         blue.click()
         XCTAssertTrue(blue.waitForNonExistence(timeout: 5))

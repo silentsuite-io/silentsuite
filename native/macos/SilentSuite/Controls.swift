@@ -274,23 +274,6 @@ struct Select<Value: Hashable>: View {
     }
 }
 
-struct Badge: View {
-    let icon: Lucide
-    let text: LocalizedStringResource
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Icon(icon, 12)
-            Text(text).line(.px10, .medium)
-        }
-        .foregroundStyle(Look.successText)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Look.Shade.success500.opacity(0.1), in: .capsule)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// Under the bar, in amber. It pushes the page down.
 struct Banner<Content: View>: View {
     let icon: Lucide

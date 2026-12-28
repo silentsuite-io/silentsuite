@@ -13,6 +13,7 @@ struct SignInView: View {
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
+    @State private var showsPassword = false
     @State private var keepsSession = true
     @State private var needsCode = false
     @State private var method = TwoFactorMethod.authenticatorCode
@@ -94,9 +95,25 @@ struct SignInView: View {
         TextField("Email or username", text: $username)
             .focused($focus, equals: .username)
             .accessibilityIdentifier("username")
-        SecureField("Password", text: $password)
-            .focused($focus, equals: .password)
-            .accessibilityIdentifier("password")
+        LabeledContent("Password") {
+            HStack(spacing: 4) {
+                Group {
+                    if showsPassword {
+                        TextField("Password", text: $password).autocorrectionDisabled()
+                    } else {
+                        SecureField("Password", text: $password)
+                    }
+                }
+                .labelsHidden()
+                .focused($focus, equals: .password)
+                .accessibilityIdentifier("password")
+                IconButton(icon: showsPassword ? .eyeOff : .eye,
+                           name: showsPassword ? "Hide password" : "Show password", box: 24) {
+                    showsPassword.toggle()
+                    focus = .password
+                }
+            }
+        }
         Toggle("Keep me signed in", isOn: $keepsSession)
             .toggleStyle(WebCheckbox())
     }
@@ -126,6 +143,7 @@ struct SignInView: View {
             problem = String(localized: "Use the same account and server to continue editing. Sign out first to switch accounts.")
             return
         }
+        showsPassword = false
         isBusy = true
         problem = nil
         defer { isBusy = false }

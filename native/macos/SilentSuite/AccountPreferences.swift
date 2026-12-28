@@ -15,7 +15,7 @@ final class AccountPreferences {
     private(set) var needsRefresh = false
 
     func canSend(_ model: AppModel) -> Bool {
-        !model.isHosted || CommandLine.arguments.contains("--demo")
+        !model.isHosted
     }
 
     private func run(_ model: AppModel, _ operation: @escaping @MainActor () async throws -> Void) {

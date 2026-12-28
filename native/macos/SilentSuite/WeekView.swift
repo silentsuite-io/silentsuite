@@ -322,7 +322,7 @@ private struct BlockLabel: View {
             } else {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(event.gridTitle).font(Inter.font(11.52, .semibold))
-                    detail(.clock, start + " – " + end)
+                    detail(.clock, start + "–" + end)
                     if height >= 92 && !event.occurrence.location.isEmpty {
                         detail(.mapPin, event.occurrence.location)
                     }
@@ -337,7 +337,7 @@ private struct BlockLabel: View {
     private func detail(_ icon: Lucide, _ text: String) -> some View {
         HStack(spacing: 4) {
             Icon(icon, 15).foregroundStyle(Look.primaryText)
-            Text(text).font(Inter.font(11.52, .medium))
+            Text(text).font(Inter.font(11.52, .medium)).minimumScaleFactor(0.85)
         }
     }
 }

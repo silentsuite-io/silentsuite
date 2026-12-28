@@ -13,9 +13,12 @@ struct PageBar: View {
                 .line(.sm, .semibold)
                 .foregroundStyle(Look.foreground)
                 .accessibilityAddTraits(.isHeader)
+            Icon(.lock, 16, label: "End-to-end encrypted")
+                .foregroundStyle(Look.Shade.success500)
+                .padding(.leading, 4)
+                .help("End-to-end encrypted")
             Spacer(minLength: 8)
             SyncState(model: model, hasWords: width >= 768)
-            if width >= 640 { Badge(icon: .lock, text: "E2E Encrypted") }
             MenuButton(name: "Theme options", width: 144) {
                 Theme.allCases.map { theme in
                     WebMenu.Item(icon: theme.icon, title: theme.title, isChecked: theme == state.theme) {

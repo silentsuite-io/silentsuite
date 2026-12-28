@@ -153,6 +153,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // SwiftUI sets its own delegate when it has put the window together.
         DispatchQueue.main.async {
             guard !(window.delegate is CloseGuard) else { return }
+            // Window restoration takes precedence over defaultSize between UI tests.
+            if CommandLine.arguments.contains("--demo") {
+                let width: CGFloat = CommandLine.arguments.contains("--narrow-window") ? 800 : 1280
+                window.setContentSize(NSSize(width: width, height: 828))
+            }
             let guardian = CloseGuard(instead: window.delegate) { [weak self] in self?.close() }
             self.guardian = guardian
             window.delegate = guardian

@@ -265,6 +265,8 @@ private struct ListRow: View {
 
     @State private var controls: ListControls?
     @State private var choosingColor = false
+    @State private var customColor = ""
+    @State private var colorRevision: String?
 
     private var editing: ListEditing { state.listEditing }
     private var canEdit: Bool {
@@ -351,24 +353,49 @@ private struct ListRow: View {
             if !Task.isCancelled { controls = current }
         }
         .popover(isPresented: $choosingColor) {
-            HStack(spacing: 6) {
-                let palette = state.area.palette
-                ForEach(palette.indices, id: \.self) { index in
-                    let color = palette[index]
-                    Button {
-                        choosingColor = false
-                        guard canEdit, let controls, color.hex != list.color.lowercased() else { return }
-                        editing.send(model) {
-                            try await model.client.changeList(id: list.id, revision: controls.revision, name: nil, color: color.hex)
+            VStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    let palette = WindowArea.calendar.palette
+                    ForEach(palette.indices, id: \.self) { index in
+                        let color = palette[index]
+                        let selected = color.hex == list.color.lowercased()
+                        Button { chooseColor(color.hex) } label: {
+                            Circle().fill(Color(hex: color.hex)).frame(width: 20, height: 20)
+                                .frame(width: 28, height: 28)
+                                .overlay {
+                                    if selected { Circle().strokeBorder(Look.primary, lineWidth: 2) }
+                                }
+                                .contentShape(.rect)
                         }
-                    } label: {
-                        Circle().fill(Color(hex: color.hex)).frame(width: 20, height: 20)
+                        .buttonStyle(Bare())
+                        .accessibilityLabel(Text(color.name))
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                    .buttonStyle(Bare())
-                    .accessibilityLabel(Text(color.name))
+                }
+                HStack {
+                    ColorPicker("Custom color", selection: customSelection, supportsOpacity: false)
+                    Button("Apply") { chooseColor(customColor) }
+                        .disabled(customColor == list.color.lowercased())
                 }
             }
             .padding(10)
+        }
+    }
+
+    // The system picker sends intermediate colours while dragging. Commit only on Apply.
+    private var customSelection: Binding<Color> {
+        Binding(get: { Color(hex: customColor) }, set: { color in
+            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+            customColor = String(format: "#%02x%02x%02x", Int((rgb.redComponent * 255).rounded()),
+                                 Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
+        })
+    }
+
+    private func chooseColor(_ hex: String) {
+        choosingColor = false
+        guard canEdit, let colorRevision, controls?.revision == colorRevision, hex != list.color.lowercased() else { return }
+        editing.send(model) {
+            try await model.client.changeList(id: list.id, revision: colorRevision, name: nil, color: hex)
         }
     }
 
@@ -393,7 +420,11 @@ private struct ListRow: View {
                         isOn: list.canWrite && controls != nil && controls?.deleteBlock != .generated && model.listChoices.ready) {
                     model.listChoices.setDefault(list.id, in: state.area, model: model)
                 },
-            .init(icon: .palette, title: "Change color", isOn: canEdit) { choosingColor = true },
+            .init(icon: .palette, title: "Change color", isOn: canEdit) {
+                customColor = list.color.lowercased()
+                colorRevision = controls?.revision
+                choosingColor = true
+            },
             .init(icon: .trash2, title: words.delete, kind: .danger, isOn: canEdit && controls?.deleteBlock == nil) {
                 guard canEdit, let controls else { return }
                 Task { await editing.remove(model, list: list, controls: controls, words: words) }

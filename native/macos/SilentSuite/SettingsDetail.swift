@@ -128,6 +128,7 @@ struct SettingsDetail: View {
                       @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(state.language.text(title)).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(String(localized: state.language.text(title)))
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)

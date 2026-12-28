@@ -138,8 +138,10 @@ struct ListNameField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        if let field = Binding($editing.field) {
-            TextField(String(localized: field.wrappedValue.area.listPlaceholder), text: field.name)
+        if let field = editing.field {
+            // AppKit can read the binding while removing the cancelled field.
+            let name = Binding(get: { editing.field?.name ?? field.name }, set: { editing.field?.name = $0 })
+            TextField(String(localized: field.area.listPlaceholder), text: name)
                 .textFieldStyle(.plain)
                 .inter(.xs)
                 .padding(4)
@@ -148,7 +150,7 @@ struct ListNameField: View {
                 .focused($focused)
                 .onAppear {
                     focused = true
-                    if field.wrappedValue.list != nil {
+                    if field.list != nil {
                         DispatchQueue.main.async {
                             guard focused else { return }
                             NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)

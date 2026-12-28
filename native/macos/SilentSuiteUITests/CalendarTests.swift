@@ -99,10 +99,13 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(meeting.label.contains("3:00"))
         app.menuBars.menuBarItems["View"].click()
         app.menuBars.menuItems["Agenda"].click()
+        XCTAssertTrue(app.buttons["Agenda"].waitForExistence(timeout: 5))
         XCTAssertTrue(meeting.waitForExistence(timeout: 5))
-        XCTAssertTrue(meeting.label.contains("Room 2"), meeting.label)
-        XCTAssertTrue(meeting.label.contains("Europe/Berlin"), meeting.label)
-        XCTAssertTrue(meeting.label.contains("Repeats"), meeting.label)
+        // macOS may expose the spoken description of a static row as its value.
+        let description = [meeting.label, meeting.value as? String ?? ""].joined(separator: " ")
+        XCTAssertTrue(description.contains("Room 2"), description)
+        XCTAssertTrue(description.contains("Europe/Berlin"), description)
+        XCTAssertTrue(description.contains("Repeats"), description)
     }
 
     func testCalendarSearch() {
@@ -633,6 +636,10 @@ final class CalendarTests: AppTestCase {
         type("http://example.com", into: app.textFields["server"])
         type("two-factor", into: username)
         type("wrong", into: app.secureTextFields["password"])
+        app.buttons["Show password"].click()
+        XCTAssertEqual(app.textFields["password"].value as? String, "wrong")
+        app.buttons["Hide password"].click()
+        XCTAssertTrue(app.secureTextFields["password"].waitForExistence(timeout: 5))
         app.buttons["Sign In"].click()
         waitForProblem(containing: "https://", in: app)
         type("https://example.com", into: app.textFields["server"])
