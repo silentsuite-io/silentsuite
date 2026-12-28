@@ -27,8 +27,8 @@ struct EventEditor: View {
     private var client: CoreClient { editor.model.client }
 
     var body: some View {
-        EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.validReminders == true,
-                    hasTyped: form.map { !$0.validReminders || $0.draft != filled } ?? false,
+        EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true,
+                    hasTyped: form.map { !$0.canSave || $0.draft != filled } ?? false,
                     isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload,
                     adopt: findSaved) {
             if let form = Binding($form) {
@@ -50,14 +50,7 @@ struct EventEditor: View {
             }
             Button("All Events") { save(.allOccurrences) }
         } message: {
-            // Removing the rule or changing between timed and all-day events drops overrides.
-            if let form, form.repeats == .never {
-                Text("Only the first event in the series remains. All later dates and all individual edits are deleted.")
-            } else if let form, let details, form.isAllDay != EventForm(details.draft).isAllDay {
-                Text("Choosing All Events removes changes you made to individual dates.")
-            } else {
-                Text("Events changed on their own stay as they are.")
-            }
+            Text(verbatim: seriesWarning)
         }
         .task {
             calendars = editor.model.calendars.filter(\.canWrite)
@@ -98,6 +91,22 @@ struct EventEditor: View {
         }
     }
 
+    private var seriesWarning: String {
+        var warnings: [String] = []
+        if case .pattern = details?.draft.repeat, let form, !form.keepsPattern, form.repeats != .custom {
+            warnings.append(String(localized: "The original day pattern will be removed."))
+        }
+        // Removing the rule or changing between timed and all-day events drops overrides.
+        if let form, form.repeats == .never {
+            warnings.append(String(localized: "Only the first event in the series remains. All later dates and all individual edits are deleted."))
+        } else if let form, let details, form.isAllDay != EventForm(details.draft).isAllDay {
+            warnings.append(String(localized: "Choosing All Events removes changes you made to individual dates."))
+        } else {
+            warnings.append(String(localized: "Events changed on their own stay as they are."))
+        }
+        return warnings.joined(separator: " ")
+    }
+
     /// The core cannot move an event to another calendar yet.
     private var fixedCalendar: String? {
         guard let details else { return nil }
@@ -136,6 +145,7 @@ struct EventEditor: View {
         guard case .forEvent(let occurrenceID, let revision, let scope, var draft?, let isReset) = change.content
         else { return editor.close() }
         editor.keptID = change.changeId
+        isScheduleReset = isReset
         do {
             guard let occurrenceID else { throw CoreError.NotFound }
             let now = try await client.eventDetails(occurrenceId: occurrenceID)
@@ -149,13 +159,18 @@ struct EventEditor: View {
             if let revision { editor.revision = revision }
         } catch CoreError.NotFound {
             // It becomes a new event. The draft of one occurrence has the rule of its series.
-            if scope == .thisOccurrence { draft.repeat = .never }
+            if scope == .thisOccurrence {
+                draft.repeat = .never
+            } else if case .pattern = draft.repeat {
+                // A new event has no underlying rule from which to recover the original days.
+                draft.repeat = .never
+                isScheduleReset = true
+            }
             if !calendars.contains(where: { $0.id == draft.calendarId }), let calendar = calendars.first {
                 draft.calendarId = calendar.id
             }
         }
         fill(EventForm(draft))
-        isScheduleReset = isReset
         editor.problem = problem
         isTitleFocused = true
     }
@@ -198,7 +213,7 @@ struct EventEditor: View {
     }
 
     private func save(_ scope: EditScope) {
-        guard let form, form.validReminders else { return }
+        guard let form, form.canSave else { return }
         var draft = form.draft
         // nil preserves the stored categories, including occurrence overrides.
         // An explicit empty array removes the last label.
@@ -282,7 +297,7 @@ private struct EventFields: View {
                     LabeledContent("Time zone", value: form.zone ?? String(localized: "Floating"))
                 }
             }
-            Section { repeatFields }
+            Section { RepeatFields(form: $form) }
             EventReminders(rows: $form.reminders, allDay: form.isAllDay, display: model.display)
             Section { LabelsFields(model: model, form: $form.labels) }
             Section {
@@ -298,53 +313,5 @@ private struct EventFields: View {
 
     private var components: DatePickerComponents {
         form.isAllDay ? .date : [.date, .hourAndMinute]
-    }
-
-    @ViewBuilder private var repeatFields: some View {
-        Picker("Repeat", selection: $form.repeats) {
-            Text("Never").tag(EventForm.Repeat.never)
-            Text("Daily").tag(EventForm.Repeat.every(.daily))
-            Text("Weekly").tag(EventForm.Repeat.every(.weekly))
-            Text("Monthly").tag(EventForm.Repeat.every(.monthly))
-            Text("Yearly").tag(EventForm.Repeat.every(.yearly))
-            if form.repeats == .custom {
-                Text("Custom").tag(EventForm.Repeat.custom)
-            }
-        }
-        .accessibilityIdentifier("repeat")
-        if case .every(let frequency) = form.repeats {
-            Stepper(value: $form.interval, in: 1...999) {
-                switch frequency {
-                case .daily: Text("Every ^[\(Int(form.interval)) day](inflect: true)")
-                case .weekly: Text("Every ^[\(Int(form.interval)) week](inflect: true)")
-                case .monthly: Text("Every ^[\(Int(form.interval)) month](inflect: true)")
-                case .yearly: Text("Every ^[\(Int(form.interval)) year](inflect: true)")
-                }
-            }
-            if frequency == .weekly {
-                HStack {
-                    ForEach(Weekday.inRegionOrder, id: \.self) { weekday in
-                        Toggle(SystemCalendar.current.shortStandaloneWeekdaySymbols[weekday.number - 1],
-                               isOn: Binding(get: { form.isOn(weekday) }, set: { form.set(weekday, on: $0) }))
-                            .toggleStyle(.button)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            }
-            Picker("Ends", selection: $form.ending) {
-                Text("Never").tag(EventForm.Ending.never)
-                Text("After").tag(EventForm.Ending.afterCount)
-                Text("On date").tag(EventForm.Ending.onDate)
-            }
-            .accessibilityIdentifier("ending")
-            switch form.ending {
-            case .never: EmptyView()
-            case .afterCount:
-                Stepper("^[\(Int(form.count)) time](inflect: true)", value: $form.count, in: 1...999)
-            case .onDate:
-                DatePicker("Last day", selection: $form.lastDay, displayedComponents: .date)
-                    .accessibilityIdentifier("last-day")
-            }
-        }
     }
 }

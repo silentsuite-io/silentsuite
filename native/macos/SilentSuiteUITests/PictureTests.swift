@@ -120,6 +120,24 @@ final class PictureTests: AppTestCase {
             take("calendar-edit", width: width)
             app.buttons["Cancel"].firstMatch.click()
             XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+
+            // The later December occurrence is the one on the 22nd.
+            let meetings = buttons("Planning", in: app).allElementsBoundByIndex
+            guard let planning = meetings.max(by: { $0.frame.midY < $1.frame.midY }) else {
+                return XCTFail("Missing Planning")
+            }
+            planning.click()
+            XCTAssertTrue(title.waitForExistence(timeout: 5))
+            expandRepeat(in: app)
+            XCTAssertEqual(app.textFields["repeat-interval"].value as? String, "2")
+            app.radioButtons["After"].click()
+            let count = app.textFields["repeat-count"]
+            XCTAssertTrue(count.isEnabled)
+            XCTAssertEqual(count.value as? String, "10")
+            XCTAssertTrue(count.isHittable)
+            take("calendar-repeat", width: width)
+            app.buttons["Cancel"].firstMatch.click()
+            XCTAssertTrue(title.waitForNonExistence(timeout: 5))
         }
         func takePicker(width: Int) {
             app.buttons["page-title"].click()

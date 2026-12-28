@@ -194,6 +194,17 @@ class AppTestCase: XCTestCase {
         app.popUpButtons[picker].menuItems[choice].click()
     }
 
+    func expandRepeat(in app: XCUIApplication) {
+        let custom = app.buttons["repeat-custom"]
+        XCTAssertTrue(custom.waitForExistence(timeout: 5))
+        custom.click()
+        let count = app.textFields["repeat-count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        let sheet = app.sheets.firstMatch
+        sheet.scroll(byDeltaX: 0, deltaY: sheet.frame.midY - count.frame.midY)
+        XCTAssertTrue(app.radioButtons["After"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
     func addCustomReminder(in app: XCUIApplication) {
         app.buttons["add-reminder"].click()
         let second = app.popUpButtons["event-reminder-2"]

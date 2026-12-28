@@ -22,6 +22,7 @@ const settings = {
   SS_FIXTURE_DIRECT: SYNC_A,
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
+  SS_FIXTURE_PATTERN_USER: 'macos-pattern@example.test',
   SS_FIXTURE_MANAGE_USER: 'macos-manage@example.test',
   SS_FIXTURE_CLEAR_USER: 'macos-clear@example.test',
   SS_FIXTURE_IMPORT_USER: 'macos-import@example.test',
@@ -37,8 +38,8 @@ function otherClient(words, input = '', user = settings.SS_FIXTURE_USER) {
   })
 }
 
-function event(title, hour) {
-  const day = new Date().toISOString().slice(0, 10).replaceAll('-', '')
+function event(title, hour, date = new Date()) {
+  const day = date.toISOString().slice(0, 10).replaceAll('-', '')
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', `UID:${title}`, `SUMMARY:${title}`,
     `DTSTART:${day}T${hour}0000Z`, `DTEND:${day}T${hour}3000Z`, 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n')
 }
@@ -74,6 +75,21 @@ try {
     otherClient('add', event('Review', 10), user)
     otherClient('tasks make', '', user)
   }
+  // Rules from the other client. A non-midnight cutoff catches accidental day-end rewrites.
+  const patterns = (command, input) => otherClient(command, input, settings.SS_FIXTURE_PATTERN_USER)
+  patterns('signup')
+  const today = new Date()
+  const day = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][today.getUTCDay()]
+  const limit = new Date(today.getTime() + 365 * 86400000).toISOString().slice(0, 10).replaceAll('-', '') + 'T164732Z'
+  const monthly = 'FREQ=MONTHLY;BYMONTHDAY=' + today.getUTCDate()
+  const weekly = 'FREQ=WEEKLY;WKST=SU;BYDAY=' + day
+  const original = monthly + ';INTERVAL=2;UNTIL=' + limit
+  const addPattern = (title, hour, rule) => patterns('add',
+    event(title, hour, today).replace('END:VEVENT', 'RRULE:' + rule + '\r\nEND:VEVENT'))
+  addPattern('Rename', 10, original)
+  addPattern('Spacing', 11, original)
+  addPattern('Ending', 12, weekly + ';INTERVAL=2;COUNT=1200')
+  addPattern('Instance', 13, original)
   // Keep the destructive tests separate from the import and editing round trips.
   const management = (command, input) => otherClient(command, input, settings.SS_FIXTURE_MANAGE_USER)
   const kept = event('Keep', 10)
@@ -129,6 +145,20 @@ try {
     assert.equal(JSON.parse(otherClient('tasks show', '', settings.SS_FIXTURE_IMPORT_USER)).length, 20)
     assert.deepEqual(JSON.parse(management('tasks show')), [], 'the task list must survive empty')
     assert.deepEqual(JSON.parse(management('show')).map(item => item.content), [kept])
+    const series = JSON.parse(patterns('show')).map(({ content }) => content.replaceAll('\r\n ', ''))
+    assert.equal(series.length, 5)
+    function checkRule(title, rule) {
+      const match = series.find(text => text.includes('SUMMARY:' + title + '\r\n'))
+      assert.deepEqual(match?.match(/^RRULE:.*$/gm), ['RRULE:' + rule], title)
+      return match
+    }
+    checkRule('Renamed series', original)
+    checkRule('Spacing', monthly + ';UNTIL=' + limit + ';INTERVAL=3')
+    checkRule('Ending', weekly + ';INTERVAL=2;COUNT=4')
+    // Editing one date excludes it from the original series and creates a standalone event.
+    assert.match(checkRule('Instance', original), /^EXDATE[;:]/m)
+    assert.doesNotMatch(series.find(text => text.includes('SUMMARY:One date\r\n')), /^RRULE:/m)
+
     const events = JSON.parse(otherClient('show'))
     const titles = events.map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
     assert.deepEqual(titles, ['Changed', 'Picnic', 'Third'], 'the changes of the app are not on the server')

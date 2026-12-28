@@ -376,6 +376,45 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(add.isEnabled)
     }
 
+    func testRepeatOptionsSurviveCollapseAndSave() {
+        let app = launchDemo()
+        let interval = app.textFields["repeat-interval"]
+        let count = app.textFields["repeat-count"]
+        let save = app.buttons["Save"]
+        let planning = event("Planning", in: app)
+        planning.click()
+        expandRepeat(in: app)
+        XCTAssertEqual(interval.value as? String, "2")
+        XCTAssertFalse(count.isEnabled)
+        XCTAssertFalse(app.datePickers["last-day"].isEnabled)
+        type("1000", into: interval)
+        XCTAssertFalse(save.isEnabled)
+        type("3", into: interval)
+        app.radioButtons["After"].click()
+        type("0", into: count)
+        XCTAssertFalse(save.isEnabled)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertFalse(app.windows.buttons["All Events"].firstMatch.exists)
+        XCTAssertEqual(count.value as? String, "0")
+        type("7", into: count)
+        app.buttons["repeat-custom"].click()
+        XCTAssertTrue(count.waitForNonExistence(timeout: 5))
+        expandRepeat(in: app)
+        XCTAssertEqual(count.value as? String, "7")
+        XCTAssertEqual(interval.value as? String, "3")
+        XCTAssertTrue(count.isEnabled)
+        save.click()
+        XCTAssertTrue(app.windows.buttons["All Events"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Only This Event"].exists)
+        choose("All Events", in: app)
+        XCTAssertTrue(planning.waitForExistence(timeout: 5))
+        planning.click()
+        expandRepeat(in: app)
+        XCTAssertTrue(count.isEnabled)
+        XCTAssertEqual(count.value as? String, "7")
+        XCTAssertEqual(interval.value as? String, "3")
+    }
+
     func testSeriesWarningsBeforeSaving() {
         let app = launchDemo()
         event("Stand-up", in: app).click()
@@ -756,7 +795,8 @@ final class CalendarTests: AppTestCase {
         // This one a new event does have.
         XCTAssertTrue(app.popUpButtons["calendar"].exists, app.debugDescription)
         pick("Daily", from: "repeat", in: app)
-        pick("On date", from: "ending", in: app)
+        expandRepeat(in: app)
+        app.radioButtons["On"].click()
         let lastDay = app.datePickers["last-day"]
         XCTAssertTrue(lastDay.waitForExistence(timeout: 5), app.debugDescription)
         lastDay.click()
@@ -765,12 +805,12 @@ final class CalendarTests: AppTestCase {
             app.typeKey(.downArrow, modifierFlags: [])
             app.typeKey(.rightArrow, modifierFlags: [])
         }
-        // Closes the calendar of the field, which covers the button.
-        titleField(app).click()
+        // Close the calendar without scrolling away from the end choices.
+        app.textFields["repeat-interval"].click()
         app.buttons["Save"].click()
         waitForProblem(containing: "last day is before the start", in: app)
         XCTAssertEqual(titleField(app).value as? String, "Short")
-        pick("Never", from: "ending", in: app)
+        app.radioButtons["Never"].click()
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(event("Short", in: app).waitForExistence(timeout: 5), app.debugDescription)

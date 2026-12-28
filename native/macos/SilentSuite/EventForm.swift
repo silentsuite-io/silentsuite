@@ -29,11 +29,29 @@ struct EventForm {
     var zone: String?
 
     var repeats = Repeat.never
-    var interval: Int32 = 1
+    // Only the stored frequency can reuse the original calendar days. Switching back
+    // before Save restores them, even if a different frequency has weekday selections.
+    private var patternFrequency: RepeatFrequency?
+    var keepsPattern: Bool {
+        guard case .every(let frequency) = repeats else { return false }
+        return frequency == patternFrequency
+    }
+
+    var interval = "1"
     var weekdays: [Weekday] = []
     var ending = Ending.never
-    var count: Int32 = 10
+    var count = "10"
     var lastDay: Date
+
+    var canSave: Bool { validReminders && validRepeat }
+
+    var validRepeat: Bool {
+        guard case .every = repeats else { return true }
+        return (1...999).contains(intervalValue) && (ending != .afterCount || countValue > 0)
+    }
+
+    private var intervalValue: Int32 { Int32(interval) ?? 0 }
+    private var countValue: Int32 { Int32(count) ?? 0 }
 
     init(newOn day: Date, minutes: Range<Int>?, calendarID: String, display: CalendarDisplay, defaultReminder: String) {
         let calendar = display.clock
@@ -79,22 +97,31 @@ struct EventForm {
         let allDay = isAllDay
         reminders = (draft.reminders ?? []).map { EventReminder($0, allDay: allDay) }
         lastDay = start
+        let limit: RepeatEnd
         switch draft.repeat {
-        case .never: break
-        case .custom: repeats = .custom
+        case .never: return
+        case .custom:
+            repeats = .custom
+            return
+        case .pattern(let frequency, let interval, let ends):
+            patternFrequency = frequency
+            repeats = .every(frequency)
+            self.interval = String(interval)
+            limit = ends
         case .every(let frequency, let interval, let weekdays, let ends):
             repeats = .every(frequency)
-            self.interval = interval
+            self.interval = String(interval)
             self.weekdays = weekdays
-            switch ends {
-            case .forever: break
-            case .afterCount(let count):
-                ending = .afterCount
-                self.count = count
-            case .onDate(let day):
-                ending = .onDate
-                lastDay = day.gmtDate()
-            }
+            limit = ends
+        }
+        switch limit {
+        case .forever: break
+        case .afterCount(let count):
+            ending = .afterCount
+            self.count = String(count)
+        case .onDate(let day):
+            ending = .onDate
+            lastDay = day.gmtDate()
         }
     }
 
@@ -116,15 +143,19 @@ struct EventForm {
         case .never: .never
         case .custom: .custom
         case .every(let frequency):
-            .every(frequency: frequency, interval: interval,
-                   weekdays: frequency == .weekly ? weekdays : [], ends: ends)
+            if keepsPattern {
+                .pattern(frequency: frequency, interval: intervalValue, ends: ends)
+            } else {
+                .every(frequency: frequency, interval: intervalValue,
+                       weekdays: frequency == .weekly ? weekdays : [], ends: ends)
+            }
         }
     }
 
     private var ends: RepeatEnd {
         switch ending {
         case .never: .forever
-        case .afterCount: .afterCount(count: count)
+        case .afterCount: .afterCount(count: countValue)
         case .onDate: .onDate(lastDay: CivilDate(gmt: lastDay))
         }
     }
@@ -156,8 +187,12 @@ struct EventForm {
     /// that the user left alone is fine: it moves with the series, and an event that was moved on
     /// its own can be after it.
     func endsTooEarly(old: RepeatRule?) -> Bool {
-        guard case .every(_, _, _, let ends) = rule, case .onDate = ends else { return false }
-        if case .every(_, _, _, let oldEnds) = old, oldEnds == ends { return false }
+        guard case .every = repeats, ending == .onDate else { return false }
+        switch old {
+        case .every(_, _, _, let oldEnds), .pattern(_, _, let oldEnds):
+            if ends == oldEnds { return false }
+        default: break
+        }
         return SystemCalendar.gmt.startOfDay(for: lastDay) < SystemCalendar.gmt.startOfDay(for: start)
     }
 

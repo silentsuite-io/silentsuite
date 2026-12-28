@@ -58,6 +58,73 @@ final class ServerTests: AppTestCase {
         open.click()
     }
 
+    /// test/run.mjs checks the resulting calendar files, including the exact original UNTIL time.
+    func testVerifyStoredPatterns() throws {
+        _ = try setting("PATTERN_USER")
+        let app = launch()
+        try signIn(app, user: "PATTERN_USER")
+        let pattern = app.staticTexts["repeat-pattern"]
+        let single = app.windows.buttons["Only This Event"].firstMatch
+        let all = app.windows.buttons["All Events"].firstMatch
+        let warning = "The original day pattern will be removed. "
+        func open(_ name: String) {
+            let item = event(name, in: app)
+            XCTAssertTrue(item.waitForExistence(timeout: 30))
+            item.click()
+            XCTAssertTrue(pattern.waitForExistence(timeout: 5))
+            XCTAssertEqual(titleField(app).value as? String, name)
+        }
+        func ask(singleAllowed: Bool) {
+            app.buttons["Save"].click()
+            XCTAssertTrue(all.waitForExistence(timeout: 5))
+            XCTAssertEqual(single.exists, singleAllowed)
+        }
+
+        open("Rename")
+        replaceTitle("Renamed series", in: app)
+        ask(singleAllowed: true)
+        choose("All Events", in: app)
+        open("Instance")
+        replaceTitle("One date", in: app)
+        ask(singleAllowed: true)
+        choose("Only This Event", in: app)
+
+        open("Spacing")
+        XCTAssertEqual(app.popUpButtons["repeat"].value as? String, "Monthly")
+        expandRepeat(in: app)
+        XCTAssertTrue(app.datePickers["last-day"].isEnabled)
+        let interval = app.textFields["repeat-interval"]
+        XCTAssertEqual(interval.value as? String, "2")
+        type("3", into: interval)
+        ask(singleAllowed: false)
+        XCTAssertTrue(text("Events changed on their own stay as they are.", in: app).exists)
+        choose("All Events", in: app)
+
+        open("Ending")
+        XCTAssertEqual(app.popUpButtons["repeat"].value as? String, "Weekly")
+        XCTAssertFalse(app.descendants(matching: .any)["repeat-weekday-1"].firstMatch.exists)
+        pick("Monthly", from: "repeat", in: app)
+        ask(singleAllowed: false)
+        XCTAssertTrue(text(warning + "Events changed on their own stay as they are.", in: app).exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(all.waitForNonExistence(timeout: 5))
+        pick("Never", from: "repeat", in: app)
+        ask(singleAllowed: false)
+        XCTAssertTrue(text(warning + "Only the first event in the series remains. All later dates and all individual edits are deleted.", in: app).exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(all.waitForNonExistence(timeout: 5))
+        pick("Weekly", from: "repeat", in: app)
+        XCTAssertTrue(pattern.waitForExistence(timeout: 5))
+        expandRepeat(in: app)
+        let count = app.textFields["repeat-count"]
+        XCTAssertEqual(count.value as? String, "1200")
+        type("4", into: count)
+        ask(singleAllowed: false)
+        choose("All Events", in: app)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testVerifyTaskFileImport() throws {
         _ = try setting("SERVER")
         let app = launch()
