@@ -114,7 +114,7 @@ public sealed partial class SettingsPage : UserControl
                 if (filling) return;
                 if (key == "language")
                 {
-                    page.Language = value;
+                    page.AppLanguage = value;
                     Show();
                 }
                 else page.ChangeSetting(key, value);
@@ -158,7 +158,7 @@ public sealed partial class SettingsPage : UserControl
         {
             var value = key switch
             {
-                "language" => page.Language,
+                "language" => page.AppLanguage,
                 "timeFormat" => settings?.TimeFormat,
                 _ => settings?.FirstDayOfWeek,
             };
@@ -339,7 +339,7 @@ public sealed partial class SettingsPage : UserControl
         Detail.Visibility = overview ? Visibility.Collapsed : Visibility.Visible;
         Back.Visibility = narrow ? Visibility.Visible : Visibility.Collapsed;
         Heading.Text = BackLabel.Text = page.Translate("Settings");
-        AutomationProperties.SetName(Back, page.Language == "en" ? "Back to Settings" : page.Translate("Settings"));
+        AutomationProperties.SetName(Back, page.AppLanguage == "en" ? "Back to Settings" : page.Translate("Settings"));
         foreach (var (block, text) in translated)
             block.Text = block.Style == (Style)Resources["GroupTitle"] ? page.Translate(text).ToUpperInvariant() : page.Translate(text);
         foreach (var (title, button) in links)

@@ -189,6 +189,7 @@ foreach ($theme in 'light', 'dark') {
         Click-On 'Calendar' $types::RadioButton
         Click-On 'Add calendar'
         Wait-Id 'ListName' | Out-Null
+        Set-Text 'ListName' 'Sport'
         Take 'calendar-add'
         Send '{ESC}'
 
@@ -208,6 +209,16 @@ foreach ($theme in 'light', 'dark') {
             Take "shell-collapsed-$($page.ToLower())"
         }
         Click-On 'Expand sidebar'
+        Log-Out
+        Wait-Id 'PasswordField' | Out-Null
+        Take 'signin-form'
+        (Wait-Id 'PasswordField').SetFocus()
+        Send 'Sample only'
+        Toggle-Element (Wait-Id 'RevealPassword')
+        Wait-Name 'Hide password' | Out-Null
+        Take 'signin-reveal'
+        Toggle-Element (Wait-Id 'RevealPassword')
+        Wait-Name 'Show password' | Out-Null
     }
 
     Check "calendar pointer interaction, $theme" {
@@ -231,6 +242,9 @@ foreach ($theme in 'light', 'dark') {
 
     $width = 768
     Check "narrow calendar, $theme" {
+        # The harness maximizes before resizing. Match a fresh narrow web window.
+        if (Find-Name 'Collapse sidebar') { Click-On 'Collapse sidebar' }
+        Wait-Name 'Expand sidebar' | Out-Null
         Wait-Name 'Week 52' | Out-Null
         Take 'calendar-week'
         $button = (Wait-Id 'NewButton').Current.BoundingRectangle
@@ -238,6 +252,7 @@ foreach ($theme in 'light', 'dark') {
         Send '^1'
         Wait-Event 'Zahnarzt Müller' | Out-Null
         Take 'calendar-month'
+        Click-On 'Expand sidebar'
     }
     $width = 1280
 }

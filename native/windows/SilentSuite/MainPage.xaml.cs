@@ -105,7 +105,7 @@ public sealed partial class MainPage : UserControl
     internal string Title => choices.Translate(place.Title);
     internal string Translate(string text) => choices.Translate(text);
 
-    internal string Language
+    internal string AppLanguage
     {
         get => choices.Language;
         set
