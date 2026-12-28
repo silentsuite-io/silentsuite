@@ -502,6 +502,17 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(toggle.isEnabled)
         XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
         XCTAssertFalse(reconnect.exists)
+
+        // This restart has the queue but no synced data. Opting in cannot make a copy ready.
+        setOfflineCopy(true, in: app)
+        let incomplete = app.staticTexts["offline-copy-incomplete"]
+        XCTAssertTrue(incomplete.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(incomplete.value as? String ?? incomplete.label,
+                       "You’re offline. Reconnect to finish syncing the offline copy.")
+        XCTAssertFalse(app.staticTexts["offline-copy-synced"].exists)
+        XCTAssertFalse(app.staticTexts["offline-copy-offline"].exists)
+        setOfflineCopy(false, in: app)
+        XCTAssertFalse(incomplete.exists)
         app.typeKey("1", modifierFlags: [.command, .option])
         XCTAssertTrue(reconnect.waitForExistence(timeout: 5))
         openImport(app)
@@ -518,6 +529,7 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(event("Picnic", in: app).waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 60), app.debugDescription)
         XCTAssertFalse(reconnect.exists)
+        enableOfflineCopy(app)
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10), app.debugDescription)
     }
@@ -599,7 +611,7 @@ final class ServerTests: AppTestCase {
         create("Third", in: app)
         pick("30 minutes before", from: "event-reminder", in: app)
         addCustomReminder(in: app)
-        type("money", into: app.textFields["label"])
+        typeEditorLabel("money", in: app)
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30), app.debugDescription)
         XCTAssertTrue(event("Third", in: app).waitForExistence(timeout: 30), app.debugDescription)
@@ -610,9 +622,10 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(text("This imported reminder will be kept. Edit it in the original app.", in: app).exists)
         XCTAssertFalse(app.buttons["remove-reminder-1"].exists)
         XCTAssertFalse(app.popUpButtons["event-reminder"].exists)
+        replaceTitle("Changed", in: app)
         setLabelColor("#fef08a", for: "Money", in: app)
         checkLabelColor("#fef08a", text: "#0f172a", for: "Money", in: app)
-        replaceTitle("Changed", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "Changed")
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30), app.debugDescription)
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)

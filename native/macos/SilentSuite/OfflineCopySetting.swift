@@ -55,22 +55,22 @@ struct OfflineCopySetting: View {
                 .paragraph(.sm).accessibilityIdentifier("offline-copy-temporary")
         } else if let sync = model.sync, sync.copyState == .kept {
             switch sync.phase {
-            case .offline:
-                Text(sync.lastSynced == nil
-                     ? "You’re offline. Reconnect to finish syncing the offline copy."
-                     : "Offline. Showing the last saved data.")
-                    .paragraph(.sm).accessibilityIdentifier("offline-copy-offline")
             case .failed:
                 Text("Sync failed. The offline copy may be incomplete.").paragraph(.sm)
             case .syncing:
                 Text("Syncing your offline copy…").paragraph(.sm)
-            case .idle:
-                if let time = sync.lastSynced {
+            case .idle, .offline:
+                if sync.lastSynced == nil {
+                    Text(sync.phase == .offline
+                         ? "You’re offline. Reconnect to finish syncing the offline copy."
+                         : "Sync to finish saving your offline copy.")
+                        .paragraph(.sm).accessibilityIdentifier("offline-copy-incomplete")
+                } else if sync.phase == .offline {
+                    Text("Offline. Showing the last saved data.")
+                        .paragraph(.sm).accessibilityIdentifier("offline-copy-offline")
+                } else if let time = sync.lastSynced {
                     Text("Last synced \(time.formatted(date: .abbreviated, time: .shortened)).")
                         .paragraph(.sm).accessibilityIdentifier("offline-copy-synced")
-                } else {
-                    Text("Sync to finish saving your offline copy.")
-                        .paragraph(.sm).accessibilityIdentifier("offline-copy-incomplete")
                 }
             }
         }

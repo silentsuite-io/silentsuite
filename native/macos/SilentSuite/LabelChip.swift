@@ -30,6 +30,7 @@ struct LabelChip: View {
                     }
                     .buttonStyle(Bare())
                     .accessibilityLabel("Change color for \(label)")
+                    .accessibilityIdentifier("Change color for \(label)")
                     .accessibilityValue(Text(verbatim: "\(style.background), text \(style.foreground)"))
                     .help("Change color for \(label)")
                     // Present the owner and initial color together, even on the first click.
@@ -62,6 +63,7 @@ struct LabelChip: View {
 private struct LabelColorPicker: View {
     let current: String
     @State private var proposed: String
+    @FocusState private var hexFocused: Bool
     let finish: (String?) -> Void
 
     init(current: String, finish: @escaping (String?) -> Void) {
@@ -77,6 +79,7 @@ private struct LabelColorPicker: View {
                 ColorPicker("Custom color", selection: $proposed.rgb(fallback: current), supportsOpacity: false)
                 TextField("Hex color", text: $proposed)
                     .frame(width: 88)
+                    .focused($hexFocused)
                     .accessibilityIdentifier("label-color-hex")
             }
             HStack {
@@ -93,6 +96,7 @@ private struct LabelColorPicker: View {
         .padding(14)
         .frame(width: 280)
         .foregroundStyle(Look.foreground)
+        .onAppear { hexFocused = true }
         .onExitCommand { finish(nil) }
     }
 }

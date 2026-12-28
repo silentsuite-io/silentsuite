@@ -81,9 +81,28 @@ class AppTestCase: XCTestCase {
         field.typeText(text)
     }
 
+    // A zone, weekdays or reminders can put the label controls below the fixed sheet footer.
+    private func revealEditorControl(_ control: XCUIElement, in app: XCUIApplication) {
+        let sheet = app.sheets.firstMatch
+        let viewport = sheet.scrollViews.firstMatch.frame
+        if !viewport.contains(control.frame) || !control.isHittable {
+            sheet.scroll(byDeltaX: 0, deltaY: viewport.midY - control.frame.midY)
+        }
+        XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    func typeEditorLabel(_ label: String, in app: XCUIApplication) {
+        let field = app.textFields["label"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        revealEditorControl(field, in: app)
+        type(label, into: field)
+        XCTAssertEqual(field.value as? String, label)
+    }
+
     func setLabelColor(_ hex: String, for label: String, in app: XCUIApplication, cancel: Bool = false) {
         let button = app.buttons["Change color for " + label]
         XCTAssertTrue(button.waitForExistence(timeout: 10))
+        if app.sheets.firstMatch.exists { revealEditorControl(button, in: app) }
         button.click()
         let field = app.textFields["label-color-hex"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))

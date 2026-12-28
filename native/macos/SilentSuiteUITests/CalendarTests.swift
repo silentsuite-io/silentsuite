@@ -148,7 +148,7 @@ final class CalendarTests: AppTestCase {
         replaceTitle("Moved meeting", in: app)
         app.buttons["add-reminder"].click()
         pick("30 minutes before", from: "event-reminder", in: app)
-        type("Follow up", into: app.textFields["label"])
+        typeEditorLabel("Follow up", in: app)
         app.buttons["Save"].click()
         choose("Only This Event", in: app)
         let moved = event("Moved meeting", in: app)
@@ -554,7 +554,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(text("No reminders", in: app).exists)
         app.buttons["add-reminder"].click()
         pick("30 minutes before", from: "event-reminder", in: app)
-        type("Follow up", into: app.textFields["label"])
+        typeEditorLabel("Follow up", in: app)
         app.buttons["Save"].click()
         if let scope {
             let button = app.windows.buttons[scope].firstMatch

@@ -217,14 +217,14 @@ final class SettingsPageTests: AppTestCase {
     func testOfflineCopyWaitsForSyncAndBelongsToOneAccount() {
         let app = launchDemo()
         openExperimental(app)
-        setOfflineCopy(true, in: app)
         let synced = app.staticTexts["offline-copy-synced"]
-        let prompt = "Sync to finish saving your offline copy."
-        let incomplete = app.descendants(matching: .any).matching(identifier: "offline-copy-incomplete")
-            .matching(NSPredicate(format: "label == %@ OR value == %@ OR title == %@",
-                                  prompt, prompt, prompt)).firstMatch
-        XCTAssertTrue(incomplete.waitForExistence(timeout: 5), app.debugDescription)
+        let incomplete = app.staticTexts["offline-copy-incomplete"]
         XCTAssertFalse(synced.exists)
+        // The demo starts with synced data. ServerTests covers enabling before the first sync.
+        setOfflineCopy(true, in: app)
+        XCTAssertTrue(synced.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue((synced.value as? String ?? synced.label).hasPrefix("Last synced "))
+        XCTAssertFalse(incomplete.exists)
         app.typeKey("r", modifierFlags: .command)
         XCTAssertTrue(synced.waitForExistence(timeout: 10))
         app.buttons["settings-account"].click()
@@ -232,10 +232,13 @@ final class SettingsPageTests: AppTestCase {
         setOfflineCopy(false, in: app)
         XCTAssertFalse(synced.exists)
         setOfflineCopy(true, in: app)
+        XCTAssertTrue(synced.waitForExistence(timeout: 5))
         app.typeKey("1", modifierFlags: [.command, .option])
         changeAccount(to: "temporary", remember: false, in: app)
         openExperimental(app)
         XCTAssertTrue(app.staticTexts["offline-copy-temporary"].waitForExistence(timeout: 5))
+        XCTAssertFalse(synced.exists)
+        XCTAssertFalse(incomplete.exists)
         let toggle = app.checkBoxes["offline-copy"]
         XCTAssertFalse(toggle.isEnabled)
         XCTAssertEqual(toggle.value.map { "\($0)" }, "0")

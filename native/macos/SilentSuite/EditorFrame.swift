@@ -272,6 +272,7 @@ struct EditableLabels: View {
         }
         .scrollIndicators(.hidden)
         .frame(height: 24)
+        .focusSection()
     }
 }
 

@@ -209,15 +209,18 @@ final class KeyboardTests: AppTestCase {
         type("Unfinished edit", into: titleField(app))
         XCTAssertTrue(app.buttons["Save"].isEnabled)
         XCTAssertTrue(app.buttons["Change color for Money"].waitForExistence(timeout: 5))
+        var path: [String] = []
         for _ in 0..<40 {
             app.typeKey(.tab, modifierFlags: [])
-            if app.debugDescription.split(separator: "\n").contains(where: {
-                $0.contains("Change color for Money") && $0.contains("Keyboard Focused")
-            }) {
+            // Use a fresh accessibility tree after each Tab, as in the other keyboard walks.
+            let focused = controls().filter(\.hasFocus)
+            path += focused.map(\.text)
+            if focused.contains(where: { $0.text.contains("Change color for Money") }) {
                 app.typeKey(.space, modifierFlags: [])
                 let hex = app.textFields["label-color-hex"]
                 XCTAssertTrue(hex.waitForExistence(timeout: 5))
-                type("#bad", into: hex)
+                hex.typeKey("a", modifierFlags: .command)
+                hex.typeText("#bad")
                 XCTAssertFalse(app.buttons["label-color-apply"].isEnabled)
                 app.typeKey(.return, modifierFlags: [])
                 XCTAssertEqual(hex.value as? String, "#bad")
@@ -230,7 +233,7 @@ final class KeyboardTests: AppTestCase {
                 return
             }
         }
-        XCTFail("Could not reach the label color picker with Tab")
+        XCTFail("Could not reach the label color picker with Tab. Focus visited \(path)")
     }
 
     func testEditors() throws {
