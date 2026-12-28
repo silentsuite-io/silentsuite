@@ -225,6 +225,9 @@ foreach ($theme in 'light', 'dark') {
         Take 'settings-extras'
         Show-SettingsSection 'Export'
         Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
+        $picker = (Wait-Id 'ExportEventList').Current.BoundingRectangle
+        $download = (Wait-Id 'ExportEvent').Current.BoundingRectangle
+        Assert ([Math]::Abs($picker.Left - $download.Left) -lt 2 -and $picker.Width -le 321) 'calendar export picker is left aligned'
         Take 'settings-export'
         foreach ($route in ('Security', 'security'), ('Sharing', 'sharing'), ('Import', 'import'),
                 ('Mobileapp', 'mobile'), ('Desktopbridge', 'desktop'), ('Experimental', 'experimental'),

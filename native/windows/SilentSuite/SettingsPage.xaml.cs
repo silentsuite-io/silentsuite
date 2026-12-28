@@ -313,7 +313,7 @@ public sealed partial class SettingsPage : UserControl
         AccountDetails.Children.Clear();
         ExportRows.Children.Clear();
         ExportAll.IsEnabled = false;
-        ExportStatus.Text = "";
+        ExportMessage = "";
     }
 
     internal void ShowDetails()
@@ -322,10 +322,10 @@ public sealed partial class SettingsPage : UserControl
         if (!IsLoaded || overview) return;
         if (selected == "Export")
         {
-            ExportStatus.Text = "Connect and sync before exporting.";
+            ExportMessage = "Connect and sync before exporting.";
             if (signedIn && !page.IsLocked)
             {
-                ExportStatus.Text = "Loading lists…";
+                ExportMessage = "Loading lists…";
                 page.Try(() => ShowExport(detailRequest));
             }
             return;
