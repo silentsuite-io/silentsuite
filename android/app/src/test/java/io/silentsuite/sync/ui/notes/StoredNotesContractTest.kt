@@ -50,6 +50,12 @@ class StoredNotesContractTest {
             .contains("NativeNotesCustody.acquire("))
     }
 
+    @Test fun `text whose account is gone opens only through the notebook copy its store kept`() {
+        // Another account that shares the notebook has a cached copy with the same keys.
+        assertTrue(body(stored, "    private fun notebook(").contains("{ if (opened.owner == null) null else synchronized(keys.cache)"))
+        assertEquals(1, Regex("cache\\.collectionGet\\(").findAll(body(stored, "    private fun notebook(")).count())
+    }
+
     @Test fun `the screen clears no store, reads and changes off the main thread, and never logs text`() {
         for (source in listOf(stored, screen)) {
             for (banned in listOf("clearAll", "discardStore", "discardOrphan", "discardNotebook", "unregister", "requestSync")) {
