@@ -117,6 +117,8 @@ LOGO_VECTORS = frozenset({
 })
 TRANSPARENT_ALLOWLIST = frozenset({
     ("drawable/bg_setup_step_upcoming.xml", "solid", "{http://schemas.android.com/apk/res/android}color"),
+    # The unchecked account keeps the same width as the selected check.
+    ("drawable/web_account_check.xml", "item", "{http://schemas.android.com/apk/res/android}drawable"),
     ("drawable/nav_account_row_background.xml", "item", "{http://schemas.android.com/apk/res/android}drawable"),
     ("values/styles.xml", "item", "text"),
     ("layout/account_list.xml", "ListView", "{http://schemas.android.com/apk/res/android}divider"),
@@ -164,7 +166,7 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 229, f"expected 229 Android resource XML files, found {len(files)}"
+    assert len(files) == 232, f"expected 232 Android resource XML files, found {len(files)}"
     assert {
         "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
         # The Notes reading view adds 4 XML files; all remain subject to the color rules below.
@@ -198,6 +200,7 @@ def xml_files() -> list[Path]:
         "layout/widget_agenda_event.xml", "layout/widget_agenda_message.xml",
         "layout/widget_agenda_preview.xml", "xml/widget_agenda_info.xml",
         "layout/widget_suite.xml", "layout/widget_suite_row.xml", "values/widget_options.xml",
+        "layout/web_account_choice.xml", "drawable/web_account_check.xml", "color/web_account_choice.xml",
         # The web home recovery screen; it sets no colors of its own.
         "layout/activity_web_recovery.xml",
         "xml/widget_compact_info.xml", "xml/widget_suite_info.xml",
