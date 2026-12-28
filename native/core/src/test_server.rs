@@ -74,6 +74,7 @@ pub(crate) struct TestServer {
     /// Path and query of each request.
     pub(crate) asked: RefCell<Vec<String>>,
     pub(crate) billing: RefCell<Reply>,
+    pub(crate) premium: Cell<bool>,
     pub(crate) selection: RefCell<Reply>,
     /// The session does not work any more.
     pub(crate) has_ended: Cell<bool>,
@@ -101,6 +102,7 @@ impl TestServer {
             state: RefCell::default(),
             asked: RefCell::default(),
             billing: RefCell::new(summary(false)),
+            premium: Cell::new(false),
             selection: RefCell::new(missing()),
             has_ended: Cell::new(false),
             page: Cell::new(usize::MAX),
@@ -371,7 +373,11 @@ impl Http for TestServer {
             ["billing", "status-proof"] => proof(),
             ["hosted-plan"] => Ok(crate::transport::Answer {
                 status: 200,
-                body: br#"{"plan":"free","storagePercent":0}"#.to_vec(),
+                body: if self.premium.get() {
+                    br#"{"plan":"premium"}"#.to_vec()
+                } else {
+                    br#"{"plan":"free","storagePercent":0}"#.to_vec()
+                },
                 retry_after: None,
             }),
             ["hosted-plan", "selection"] => self.selection.borrow().clone(),
