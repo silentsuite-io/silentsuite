@@ -529,7 +529,9 @@ impl Event {
             None if !self.more_dates.is_empty() => RepeatRule::Custom,
             None => RepeatRule::Never,
             Some(_) if !self.more_dates.is_empty() => RepeatRule::Custom,
-            Some(rule) => read_rule(rule, self, host).unwrap_or(RepeatRule::Custom),
+            Some(rule) => read_rule(rule, self, host)
+                .or_else(|| read_pattern(rule, self, host))
+                .unwrap_or(RepeatRule::Custom),
         }
     }
 }
@@ -716,6 +718,81 @@ fn units(mut text: &str, units: &[(char, i64)]) -> Option<i64> {
     text.is_empty().then_some(total)
 }
 
+/// Keep the day selectors of a stored rule. Unsupported clauses, additional
+/// dates and ambiguous limits must stay opaque, including on an offline retry.
+fn read_pattern(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule> {
+    if !event.fewer_dates.is_empty()
+        || event.has_guests
+        || event.overrides.iter().any(|e| e.has_guests)
+    {
+        return None;
+    }
+    let mut simple = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut ordinal = 0;
+    let weekday = |d: &str| matches!(d, "MO" | "TU" | "WE" | "TH" | "FR" | "SA" | "SU");
+    let valid = |v: &str, max: i32| {
+        v.parse::<i32>()
+            .is_ok_and(|n| n != 0 && (-max..=max).contains(&n))
+    };
+    for part in rule.split(';') {
+        let (key, value) = part.split_once('=')?;
+        let key = key.to_ascii_uppercase();
+        if !seen.insert(key.clone()) || value.is_empty() {
+            return None;
+        }
+        let value = value.to_ascii_uppercase();
+        match key.as_str() {
+            "FREQ" | "INTERVAL" | "COUNT" | "UNTIL" => simple.push(part),
+            "WKST" if weekday(&value) => {}
+            "BYMONTHDAY" if value.split(',').all(|day| valid(day, 31)) => {}
+            "BYMONTH"
+                if value
+                    .split(',')
+                    .all(|m| m.parse::<u8>().is_ok_and(|n| (1..=12).contains(&n))) => {}
+            "BYSETPOS" if value.split(',').all(|pos| valid(pos, 366)) => {}
+            "BYDAY" => {
+                for day in value.split(',') {
+                    if weekday(day) {
+                        continue;
+                    }
+                    let (nth, day) = day.split_at_checked(day.len().checked_sub(2)?)?;
+                    if !valid(nth, 53) || !weekday(day) {
+                        return None;
+                    }
+                    ordinal = ordinal.max(nth.parse::<i32>().ok()?.abs());
+                }
+            }
+            _ => return None,
+        }
+    }
+    if (seen.contains("COUNT") && seen.contains("UNTIL"))
+        || (seen.contains("BYSETPOS") && !seen.contains("BYDAY") && !seen.contains("BYMONTHDAY"))
+    {
+        return None;
+    }
+    let RepeatRule::Every {
+        frequency,
+        interval,
+        ends,
+        ..
+    } = read_rule(&simple.join(";"), event, host)?
+    else {
+        return None;
+    };
+    match frequency {
+        RepeatFrequency::Weekly if ordinal == 0 && !seen.contains("BYMONTHDAY") => {}
+        RepeatFrequency::Monthly if ordinal <= 5 => {}
+        RepeatFrequency::Yearly => {}
+        _ => return None,
+    }
+    (interval <= 999).then_some(RepeatRule::Pattern {
+        frequency,
+        interval,
+        ends,
+    })
+}
+
 /// The rule as the editor can show it. `None` if it says more than that.
 fn read_rule(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule> {
     let mut frequency = None;
@@ -781,7 +858,7 @@ fn read_rule(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule> {
     if !weekdays.is_empty() && frequency != RepeatFrequency::Weekly {
         return None;
     }
-    // Where the week starts matters only when weeks are left out.
+    // The week start matters only when weeks are skipped. Keep it when rewriting.
     if !starts_on_monday && frequency == RepeatFrequency::Weekly && interval > 1 {
         return None;
     }
@@ -997,9 +1074,11 @@ mod tests {
     #[test]
     fn a_rule_the_editor_cannot_show_is_custom() {
         for rule in [
-            "FREQ=MONTHLY;BYDAY=2TU",
-            "FREQ=MONTHLY;BYMONTHDAY=-1",
-            "FREQ=WEEKLY;INTERVAL=2;WKST=SU",
+            "FREQ=MONTHLY;BYDAY=0TU",
+            "FREQ=MONTHLY;BYMONTHDAY=-32",
+            "FREQ=MONTHLY;BYDAY=2TU;COUNT=3;UNTIL=20270101",
+            "FREQ=MONTHLY;BYDAY=2TU;X-EXTRA=1",
+            "FREQ=WEEKLY;INTERVAL=2;WKST=XX",
             "FREQ=HOURLY",
             "FREQ=DAILY;COUNT=x",
         ] {

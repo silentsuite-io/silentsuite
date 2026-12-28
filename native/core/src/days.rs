@@ -214,7 +214,9 @@ pub(crate) fn check(draft: &EventDraft) -> Result<()> {
             }
         }
     }
-    if let RepeatRule::Every { interval, ends, .. } = &draft.repeat {
+    if let RepeatRule::Every { interval, ends, .. } | RepeatRule::Pattern { interval, ends, .. } =
+        &draft.repeat
+    {
         if !(1..=999).contains(interval) {
             return Err(invalid("the repeat interval must be 1 to 999"));
         }
