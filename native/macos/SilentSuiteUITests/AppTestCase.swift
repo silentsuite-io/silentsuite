@@ -187,7 +187,15 @@ class AppTestCase: XCTestCase {
         let topic = app.buttons["settings-import"]
         XCTAssertTrue(topic.waitForExistence(timeout: 5))
         topic.click()
-        XCTAssertTrue(text("Import Data", in: app).waitForExistence(timeout: 5))
+        assertImportHeading(app)
+    }
+
+    func assertImportHeading(_ app: XCUIApplication) {
+        // A SwiftUI heading can have a different accessibility role from static text.
+        let heading = app.descendants(matching: .any).matching(identifier: "settings-heading-import")
+            .matching(NSPredicate(format: "label == 'Import Data' OR value == 'Import Data' OR title == 'Import Data'"))
+            .firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
     }
 
     func openExperimental(_ app: XCUIApplication) {

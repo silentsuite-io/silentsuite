@@ -219,7 +219,10 @@ struct SettingsDetail: View {
 
     private func heading(_ title: LocalizedStringResource, _ description: LocalizedStringResource) -> some View {
         VStack(alignment: .leading, spacing: topic == .export ? 24 : topic == .experimental ? 4 : 8) {
-            Text(state.language.text(title)).line(topic == .experimental ? .base : .lg, .semibold).accessibilityAddTraits(.isHeader)
+            Text(state.language.text(title)).line(topic == .experimental ? .base : .lg, .semibold)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityLabel(Text(state.language.text(title)))
+                .accessibilityIdentifier("settings-heading-" + topic.rawValue)
             Text(description).paragraph(.sm).foregroundStyle(Look.muted)
         }
     }

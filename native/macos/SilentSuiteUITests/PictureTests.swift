@@ -240,6 +240,7 @@ final class PictureTests: AppTestCase {
                      "export", "mobile", "desktop", "experimental", "report"] {
             app.buttons["settings-" + name].click()
             if name == "import" {
+                assertImportHeading(app)
                 XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
                 XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
                 XCTAssertTrue(window.frame.contains(app.buttons["import-files-calendar"].frame))
@@ -354,6 +355,7 @@ final class PictureTests: AppTestCase {
             case "calendar": XCTAssertTrue(app.popUpButtons["default-reminder"].waitForExistence(timeout: 5))
             case "region": XCTAssertTrue(app.buttons["default-zone"].waitForExistence(timeout: 5))
             case "import":
+                assertImportHeading(app)
                 XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
                 XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
                 XCTAssertTrue(window.frame.contains(app.buttons["import-files-calendar"].frame))
