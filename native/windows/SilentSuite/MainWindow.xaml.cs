@@ -22,7 +22,7 @@ public sealed partial class MainWindow : Window
     private readonly WindowProcedure procedure; // Windows calls it as long as the window is there.
     private readonly nint nextProcedure;
     private MainPage? main;
-    private (string Name, string Server) account; // The one `main` shows.
+    private (string Name, string Server, bool Hosted) account; // The one `main` shows.
     private SessionState? session;
     private bool isBlockTold; // The user knows that Windows does not show the notifications.
     private bool mayClose;
@@ -189,8 +189,8 @@ public sealed partial class MainWindow : Window
         }
         var now = session switch
         {
-            SessionState.SignedIn s => (s.Username, s.ServerUrl),
-            SessionState.Ended s => (s.Username, s.ServerUrl),
+            SessionState.SignedIn s => (s.Username, s.ServerUrl, s.Hosted),
+            SessionState.Ended s => (s.Username, s.ServerUrl, s.Hosted),
             _ => default,
         };
         // After a session ended, someone else may sign in.

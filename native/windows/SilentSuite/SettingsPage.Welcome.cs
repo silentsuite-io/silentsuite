@@ -26,6 +26,16 @@ public sealed partial class SettingsPage
         if (CanResumeWelcome) page.ChooseWelcome(true, this);
     }
 
+    private void ShowImportReason(string? reason)
+    {
+        if (hostedSession && ResumeWelcome.Visibility == Visibility.Visible)
+        {
+            var restriction = page.ImportRestriction(welcome: true);
+            reason = restriction is null ? null : page.Translate(restriction);
+        }
+        NoticeText(ImportRestrictionText, reason);
+    }
+
     private async void CheckResume(bool syncFinished)
     {
         if (Welcome || !IsLoaded || selected != "Import" || overview || page.ImportOwner is not { } owner) return;
@@ -38,12 +48,13 @@ public sealed partial class SettingsPage
             if (!IsLoaded || request != detailRequest || !ReferenceEquals(page.ImportOwner, owner)) return;
             ResumeWelcome.Content = page.Translate("Bring your data");
             ResumeWelcome.Visibility = ids.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            if (owner.Hosted && ids.Length > 0) ImportRestrictionText.Visibility = Visibility.Collapsed;
         }
         catch (CoreException)
         {
-            if (request == detailRequest) ResumeWelcome.Visibility = Visibility.Collapsed;
+            if (!IsLoaded || request != detailRequest || !ReferenceEquals(page.ImportOwner, owner)) return;
+            ResumeWelcome.Visibility = Visibility.Collapsed;
         }
+        if (owner.Hosted) ShowImportReason(page.ImportRestriction());
     }
 
     private void SetUpWelcome()

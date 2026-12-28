@@ -71,7 +71,7 @@ public sealed partial class SettingsPage
             ? "Resolve unsaved changes or sync pending edits before clearing or deleting." : manageWarning);
         if (decision is not null) ContinueImport.IsEnabled = reason is null && importStop?.IsCancellationRequested == false;
         CheckResume(syncFinished);
-        NoticeText(ImportRestrictionText, hostedSession && ResumeWelcome.Visibility == Visibility.Visible ? null : reason);
+        ShowImportReason(reason);
         MarkdownImport.IsEnabled = markdownEnabled.HasValue && reason is null && !page.IsSaving;
         NoticeText(MarkdownStatus, reason ?? (markdownEnabled.HasValue ? null : "Markdown import setting unavailable."));
         if (page.CopyStatus?.Phase is SyncPhase.Offline or SyncPhase.Failed || page.IsLocked) StopImport();
@@ -534,7 +534,7 @@ public sealed partial class SettingsPage
                     ReportImport(result);
                 }
             }
-            else if (started && (!Welcome || ReferenceEquals(page.ImportOwner, owner))) page.ShowImportSummary(result);
+            else if (started) page.ShowImportSummary(result);
         }
     }
 }
