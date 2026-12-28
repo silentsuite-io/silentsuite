@@ -85,6 +85,9 @@ pub(crate) struct RealAccount {
 }
 
 struct Open {
+    // Best effort, scoped to this session. A history failure must never
+    // change the result of an already accepted item save.
+    label_uses: Vec<(Kind, Vec<String>, i64)>,
     import: Option<crate::import::Plan>,
     account: etebase::Account,
     /// The server and the public key of the account's identity.
@@ -411,6 +414,7 @@ impl RealAccount {
         let file = files::account_file(&folder, &server.url, identity.pubkey());
         let hosted = server.hosted;
         Ok(Open {
+            label_uses: Vec::new(),
             import: None,
             account,
             owner,
@@ -619,7 +623,7 @@ impl RealAccount {
     /// When [`Self::step`] is to be called next.
     pub(crate) fn due(&self) -> Option<Instant> {
         let open = self.open.as_ref()?;
-        if open.due.is_some() && !open.downloads.is_empty() {
+        if open.due.is_some() && (!open.downloads.is_empty() || !open.label_uses.is_empty()) {
             return Some(Instant::now());
         }
         let check = open.next_check.as_ref().map(NextCheck::left);
@@ -644,6 +648,10 @@ impl RealAccount {
         };
         // Ordinary sync and queued writes get priority over provider reads.
         if open.due.is_some_and(|due| due > Instant::now()) {
+            if !open.label_uses.is_empty() {
+                self.send_label_uses();
+                return;
+            }
             if !open.downloads.is_empty() {
                 self.connected_page();
                 return;

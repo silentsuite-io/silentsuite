@@ -196,8 +196,15 @@ fn labels_survive_folded_legacy_edits_and_an_offline_restart() {
     drop(account);
     let mut account = device.start_offline();
     assert_eq!(shown(&account, "Supper").labels, ["Family"]);
+    let suggest = |a: &RealAccount| lock(&a.view).label_suggestions("fam", &[]).unwrap();
+    assert!(suggest(&account).is_empty());
+    assert!(account.opened().unwrap().label_uses.is_empty());
     device.line.loses.set(Loses::Nothing);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(suggest(&account), ["Family"]);
+    let accepted = &account.opened().unwrap().label_uses;
+    assert_eq!(accepted.len(), 1);
+    assert_eq!(accepted[0].1, ["Family"]);
     let saved = device.other.contents(&device.calendar);
     assert_eq!(saved.len(), 1);
     let saved = saved.values().next().unwrap();

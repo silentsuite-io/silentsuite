@@ -89,7 +89,7 @@ fn known_zone(name: &str) -> TimeZone {
 pub(crate) struct Event {
     title: Option<String>,
     location: Option<String>,
-    labels: Vec<String>,
+    pub(crate) labels: Vec<String>,
     has_guests: bool,
     chose_utc: bool,
     description: Option<String>,

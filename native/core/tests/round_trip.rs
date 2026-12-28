@@ -467,7 +467,7 @@ fn tasks_and_contacts_go_both_ways() {
         emails: Vec::new(),
         addresses: Vec::new(),
         born: None,
-        labels: Vec::new(),
+        labels: vec!["Brass ensemble".into()],
         favorite: false,
     };
     let jpeg = include_bytes!("../src/fake/photo.jpg").to_vec();
@@ -587,6 +587,11 @@ fn tasks_and_contacts_go_both_ways() {
     assert!(settings.loaded && !settings.unsent);
     assert_eq!(settings.first_day_of_week, "sunday");
     assert_eq!(settings.day_start_hour, 6);
+    // The contact is gone and this device has no local history. Only the
+    // account's encrypted suggestion index can still supply its label.
+    block_on(second.refresh_label_suggestions()).unwrap();
+    let matches = second.label_suggestions("BRASS".into(), vec![]);
+    assert_eq!(block_on(matches).unwrap(), ["Brass ensemble"]);
     block_on(second.sign_out(false)).unwrap();
 }
 
