@@ -8,9 +8,12 @@ struct LabelChip: View {
     // Inline tasks can open this picker without an editor sheet.
     @Environment(EditorState.self) private var editor: EditorState?
     @Environment(\.isEnabled) private var enabled
-    @State private var choosing = false
-    @State private var owner: ListChoices?
-    @State private var proposed = ""
+    private struct Selection: Identifiable {
+        let id = UUID()
+        let owner: ListChoices
+        let current: String
+    }
+    @State private var selection: Selection?
 
     var body: some View {
         let choices = model.listChoices
@@ -21,9 +24,7 @@ struct LabelChip: View {
             if enabled, let remove {
                 if !style.key.isEmpty && choices.canColorLabels(model) {
                     Button {
-                        owner = choices
-                        proposed = style.background
-                        choosing = true
+                        selection = Selection(owner: choices, current: style.background)
                     } label: {
                         Icon(.palette, 12).frame(width: 20, height: 20).contentShape(.rect).focusMark()
                     }
@@ -31,10 +32,16 @@ struct LabelChip: View {
                     .accessibilityLabel("Change color for \(label)")
                     .accessibilityValue(Text(verbatim: "\(style.background), text \(style.foreground)"))
                     .help("Change color for \(label)")
-                    .popover(isPresented: $choosing) {
-                        if owner === choices {
-                            picker(choices, current: style.background)
+                    // Present the owner and initial color together, even on the first click.
+                    .popover(item: $selection) { item in
+                        LabelColorPicker(current: item.current) { color in
+                            selection = nil
+                            guard let color, item.owner === model.listChoices,
+                                  item.owner.canColorLabels(model) else { return }
+                            item.owner.setLabelColor(color, for: label, model: model)
                         }
+                        .onAppear { editor?.choosingLabelColor = true }
+                        .onDisappear { editor?.choosingLabelColor = false }
                     }
                 }
                 Button(action: remove) {
@@ -48,10 +55,22 @@ struct LabelChip: View {
         .foregroundStyle(Color(hex: style.foreground))
         .padding(.horizontal, 8).padding(.vertical, 2)
         .background(Color(hex: style.background), in: .capsule)
-        .onChange(of: ObjectIdentifier(choices)) { choosing = false; owner = nil }
+        .onChange(of: ObjectIdentifier(choices)) { selection = nil }
+    }
+}
+
+private struct LabelColorPicker: View {
+    let current: String
+    @State private var proposed: String
+    let finish: (String?) -> Void
+
+    init(current: String, finish: @escaping (String?) -> Void) {
+        self.current = current
+        _proposed = State(initialValue: current)
+        self.finish = finish
     }
 
-    private func picker(_ choices: ListChoices, current: String) -> some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Label color").line(.sm, .semibold)
             HStack {
@@ -62,24 +81,18 @@ struct LabelChip: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { choosing = false }
+                Button("Cancel") { finish(nil) }
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("label-color-cancel")
-                Button("Apply") {
-                    choosing = false
-                    guard owner === choices, choices.canColorLabels(model) else { return }
-                    choices.setLabelColor(proposed, for: label, model: model)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!ListChoices.validColor(proposed) || proposed.lowercased() == current)
-                .accessibilityIdentifier("label-color-apply")
+                Button("Apply") { finish(proposed) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!ListChoices.validColor(proposed) || proposed.lowercased() == current)
+                    .accessibilityIdentifier("label-color-apply")
             }
         }
         .padding(14)
         .frame(width: 280)
         .foregroundStyle(Look.foreground)
-        .onAppear { editor?.choosingLabelColor = true }
-        .onDisappear { editor?.choosingLabelColor = false }
-        .onExitCommand { choosing = false }
+        .onExitCommand { finish(nil) }
     }
 }
