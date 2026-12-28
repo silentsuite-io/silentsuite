@@ -59,7 +59,7 @@ class UnsyncedNotesContractTest {
     @Test fun `the Unsynced Notes screens reach the stores only on the IO dispatcher`() {
         val fragment = code(File(ui, "UnsyncedNotesFragment.kt"))
         val calls = storeCall.findAll(fragment).toList()
-        assertEquals("the read the hub row and the sign-in item share, the screen's read, its discard and its read " +
+        assertEquals("the read of the sign-in item, the screen's read, its discard and its read " +
             "of one store again",
             listOf("UnsyncedNotesStores.read", "UnsyncedNotesStores.read", "UnsyncedNotesStores.discard",
                 "UnsyncedNotesStores.reread"),
@@ -72,7 +72,7 @@ class UnsyncedNotesContractTest {
         }
         assertFalse("no account read in the screen", fragment.contains("AccountManager"))
 
-        val others = listOf("UnsyncedNotesDiscardPolicy.kt", "AppSettingsActivity.kt", "UnsyncedNotesEntry.kt",
+        val others = listOf("UnsyncedNotesDiscardPolicy.kt", "UnsyncedNotesEntry.kt",
             "UnsyncedNotesActivity.kt", "setup/LoginActivity.kt", "setup/PostLoginSetupActivity.kt")
         for (name in others) {
             assertEquals(name, emptyList<String>(), storeCall.findAll(code(File(ui, name))).map { it.value }.toList())
@@ -109,7 +109,7 @@ class UnsyncedNotesContractTest {
         val activity = code(File(ui, "UnsyncedNotesActivity.kt"))
         assertTrue(activity.contains("fun newIntent(context: Context) = Intent(context, UnsyncedNotesActivity::class.java)"))
         assertTrue(activity.contains("replace(android.R.id.content, UnsyncedNotesFragment()).commitNow()"))
-        for (word in listOf("putExtra", "addToBackStack", "WebView", "AppSettingsActivity", "AccountManager")) {
+        for (word in listOf("putExtra", "addToBackStack", "WebView", "AccountManager")) {
             assertFalse(word, activity.contains(word))
         }
         val manifest = File("src/main/AndroidManifest.xml").readText()
@@ -135,10 +135,6 @@ class UnsyncedNotesContractTest {
         for (word in listOf("UnsyncedNotesStores", "UnsyncedNotesListing", "NotesRemovalSection", "forDirectory(")) {
             assertFalse(word, actions.contains(word))
         }
-        val settings = code(File(ui, "AppSettingsActivity.kt"))
-        assertTrue(settings.contains("startActivity(UnsyncedNotesActivity.newIntent(activity))"))
-        assertTrue(settings.contains("if (intent.getBooleanExtra(EXTRA_UNSYNCED_NOTES, false)) {\n" +
-            "            startActivity(UnsyncedNotesActivity.newIntent(this))\n            finish()"))
     }
 
     @Test fun `the setup screen offers the item outside render and below onCreate`() {
@@ -157,7 +153,7 @@ class UnsyncedNotesContractTest {
         assertEquals("no extra of its own", 2, Regex("putExtra\\(").findAll(setup).count())
     }
 
-    @Test fun `the item hides only while the hub row's rule finds nothing, and shows until a read answers`() {
+    @Test fun `the item hides only while the list's rule finds nothing, and shows until a read answers`() {
         val entry = code(File(ui, "UnsyncedNotesEntry.kt"))
         assertTrue("shown until a read answers", entry.contains("private var shown = true"))
         assertTrue("read again on every resume", entry.contains(
@@ -168,14 +164,10 @@ class UnsyncedNotesContractTest {
         assertEquals("one place sets it after a read", listOf("shown = anything"),
             Regex("""(?m)^\s+(shown = .*)$""").findAll(entry).map { it.groupValues[1] }.toList())
 
-        // The same rule as the Settings hub row, from the same read.
         val fragment = code(File(ui, "UnsyncedNotesFragment.kt"))
         val anything = body(fragment, "internal suspend fun anythingToShow(app: Context): Boolean {", "        ")
         assertTrue(anything, anything.contains("val (listing, removal) = readHub(app)") && anything.contains(
             "return summary != null || UnsyncedNotesDiscardPolicy.hubRemoval(summary, removal) != null"))
-        val hub = body(fragment, "internal fun refreshHubRow(fragment: Fragment, row: Preference) {", "        ")
-        assertTrue(hub, hub.contains("val (listing, removal) = readHub(app)") &&
-            hub.contains("row.isVisible = summary != null || removalOnly != null"))
 
         for (name in listOf("setup/LoginActivity.kt", "setup/PostLoginSetupActivity.kt")) {
             assertTrue(name, setupSource(name.removePrefix("setup/"))

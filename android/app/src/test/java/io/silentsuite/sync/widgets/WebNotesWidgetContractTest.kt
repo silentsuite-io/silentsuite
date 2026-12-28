@@ -29,11 +29,10 @@ class WebNotesWidgetContractTest {
         assertTrue(needs.contains("account !in WidgetSettings.optedIn(context)"))
     }
 
-    @Test fun `a note and a new note open in the web editor whenever the web app opens this account`() {
+    @Test fun `a note and a new note open in the web editor`() {
         val action = read("widgets/SuiteActionActivity.kt")
-        val web = action.indexOf("(row.note != null || row.create == \"note\") && inWebNotes(account) ->")
-        val native = action.indexOf("NotesActivity.newIntent(")
-        assertTrue(web >= 0 && web < native)
-        assertTrue(action.substring(web, native).contains("AppRoutes.note("))
+        val web = action.substringAfter("row.note != null || row.create == \"note\" ->", "").substringBefore("\n            row")
+        assertTrue(web, web.contains("AppRoutes.note("))
+        assertEquals("no other way to open a note", 2, action.split("AppRoutes.note(").size)
     }
 }

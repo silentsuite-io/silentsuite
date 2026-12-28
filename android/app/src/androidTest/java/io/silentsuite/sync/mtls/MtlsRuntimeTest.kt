@@ -314,9 +314,7 @@ class MtlsRuntimeTest {
 
             // Interrupted before the web home was enabled: opening setup repairs exactly this row.
             WebAppActivity.assetsOverride = instrumentation.context.assets
-            assertTrue("the old overview stays while this is off", WebHome.needsOldOverview(context, row))
             WebHomeGateOverride.customServers = true
-            assertFalse("no old overview once it is on", WebHome.needsOldOverview(context, row))
             var profile: WebCalendarProfile? = null
             instrumentation.runOnMainSync {
                 WebCalendar.get().repairShared(row)

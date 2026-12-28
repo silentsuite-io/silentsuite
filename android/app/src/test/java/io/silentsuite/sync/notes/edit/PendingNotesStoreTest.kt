@@ -6979,20 +6979,17 @@ class PendingNotesStoreTest {
         assertEquals(listOf("UnifiedPush.unregister(context, instance)"), File(main, wake).readLines().map { it.trim() }
             .filter { !it.startsWith("/*") && Regex("\\bunregister\\b").containsMatchIn(it) })
         assertEquals(listOf(settings), callersOf("unregisterIfFinishedOnce"))
-        // The Settings way out, and a notebook's leave or delete before it words a failure of its server call.
-        val notebook = "io/silentsuite/sync/ui/etebase/NotebookLeaveOrDelete.kt"
-        // The Notes screens ask too, to show the cached notes, not close, while a stopped discard keeps the store closed.
-        val heldScreen = "io/silentsuite/sync/ui/notes/HeldTextFragment.kt"
+        // The Settings way out, and the readers of stored notes, which show the cached notes while a stopped discard keeps
+        // the store closed.
         val loader = "io/silentsuite/sync/ui/notes/NotesLoader.kt"
         val stored = "io/silentsuite/sync/ui/notes/StoredNotes.kt"
-        assertEquals("only these ask whether a discard stopped", listOf(settings, notebook, heldScreen, loader, stored),
+        assertEquals("only these ask whether a discard stopped", listOf(settings, loader, stored),
             callersOf("clearStopped"))
         // The removal guard also reads from memory which stores stopped.
         val guard = "io/silentsuite/sync/ui/PendingNotesRemovalGuard.kt"
-        assertEquals(listOf(guard, settings, notebook), callersOf("stoppedIn"))
+        assertEquals(listOf(guard, settings), callersOf("stoppedIn"))
         assertEquals("clearAll is for test teardown only", emptyList<String>(), callersOf("clearAll"))
-        assertEquals("a notebook's leave or delete only",
-            listOf("io/silentsuite/sync/ui/etebase/NotebookLeaveOrDelete.kt"), callersOf("discardNotebook"))
+        assertEquals("no screen leaves or deletes a notebook here", emptyList<String>(), callersOf("discardNotebook"))
     }
 
     @Test fun `outside the store's package only the account's Unsynced text sends held text again or discards one note`() {
@@ -7005,7 +7002,7 @@ class PendingNotesStoreTest {
         // names are common in main, so such a call is left to review.
         val main = File("src/main/java")
         val call = Regex("\\.\\s*(?:release|discard)\\s*\\(\\s*[^)\\s]|::\\s*(?:release|discard)\\b")
-        val others = listOf("NotebookLeaveOrDelete.discard(", "LoginFlowOwnerRegistry.release(", "UnsyncedNotesStores.discard(",
+        val others = listOf("LoginFlowOwnerRegistry.release(", "UnsyncedNotesStores.discard(",
             "hold::release", "StoredNotes.release(", "StoredNotes.discard(", "model.discard(row)")
         val found = main.walk().filter { it.isFile && it.extension in setOf("kt", "java") }
             .map { file ->
@@ -7020,21 +7017,18 @@ class PendingNotesStoreTest {
                     path to line
                 }.filter { (_, line) -> others.none { line.contains(it) } }
             }.toList()
-        val held = "io/silentsuite/sync/ui/notes/HeldTextFragment.kt"
         val stored = "io/silentsuite/sync/ui/notes/StoredNotes.kt"
-        assertEquals(mapOf(held to 2, stored to 3), found.groupingBy { it.first }.eachCount())
-        assertEquals("one Try again each", setOf(held, stored),
-            found.filter { it.second.contains("store.release(uid)") }.map { it.first }.toSet())
-        assertEquals("one discard, checked against the version and the text shown", 1,
-            found.count { it.second.contains("it.discard(uid, shown, digest)") })
-        // The recovery screen's discard, and the one that ends a move, are checked the same way.
+        assertEquals(mapOf(stored to 3), found.groupingBy { it.first }.eachCount())
+        assertEquals("one Try again", listOf(stored),
+            found.filter { it.second.contains("store.release(uid)") }.map { it.first })
+        // The recovery screen's discard, and the one that ends a move, are checked against the version and the text shown.
         assertEquals(1, found.count { it.second.contains("it.store.discard(uid, shown, digest, unserved = it.unserved)") })
         assertEquals(1, found.count { it.second.contains("opened.store.discard(uid, row.version, row.digest, unserved = opened.unserved)") })
     }
 
-    @Test fun `outside the store's package only the note editor saves text and opens or closes an editor handle`() {
-        // Every entry starts with a save, and a save can change held text between the Unsynced text screen's read and a
-        // Discard, which the version and digest check then answers as changed. Each caller comes with a review of its own.
+    @Test fun `outside the store's package nothing saves text or opens or closes an editor handle`() {
+        // The web app edits notes. The store only sends or shows the text an earlier version's Android editor left, so a new
+        // save would be a second writer beside the web editor.
         val main = File("src/main/java")
         fun callersOf(name: String): List<String> {
             val word = Regex("\\b$name\\b")
@@ -7048,7 +7042,6 @@ class PendingNotesStoreTest {
                 .map { it.relativeTo(main).invariantSeparatorsPath }
                 .filterNot { it.startsWith("io/silentsuite/sync/notes/edit/") }.sorted().toList()
         }
-        val editor = listOf("io/silentsuite/sync/ui/notes/NoteEditorViewModel.kt")
-        for (name in listOf("saveLocal", "editorOpened", "editorClosed")) assertEquals(name, editor, callersOf(name))
+        for (name in listOf("saveLocal", "editorOpened", "editorClosed")) assertEquals(name, emptyList<String>(), callersOf(name))
     }
 }

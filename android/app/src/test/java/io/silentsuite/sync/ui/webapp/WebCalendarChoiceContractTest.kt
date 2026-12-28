@@ -130,10 +130,10 @@ class WebCalendarChoiceContractTest {
         assertTrue(choice.contains("ContextThemeWrapper(activity, theme)"))
         assertTrue(choice.contains("applyStyle(R.style.AppTheme_Material3, true)"))
 
-        for (host in listOf("AppSettingsActivity.kt", "account/AccountActivity.kt", "setup/PostLoginSetupActivity.kt", "webapp/WebCalendarNotice.kt")) {
+        for (host in listOf("setup/PostLoginSetupActivity.kt", "webapp/WebCalendarNotice.kt")) {
             assertTrue("$host must use the shared end-use choice", ui.resolve(host).readText().contains("WebCalendarPrompts.endUse("))
         }
-        for (host in listOf("HomeActivity.kt", "AppSettingsActivity.kt", "webapp/WebCalendarNotice.kt")) {
+        for (host in listOf("HomeActivity.kt", "webapp/WebCalendarNotice.kt")) {
             assertTrue("$host must use the shared kept-data choice", ui.resolve(host).readText().contains("WebCalendarPrompts.kept("))
         }
     }

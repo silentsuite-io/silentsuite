@@ -25,7 +25,6 @@ import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Mode
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Result
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
-import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.ChangeEncryptionPasswordActivity
@@ -137,9 +136,9 @@ class SystemSyncUpgradeRuntimeTest {
                 assertTrue(WebHome.setChoice(context, hostedRow, enabled = true))
             }
             assertLaunchDestination(WebAppActivity::class.java)
-            // Only a build that switches the web home off still has the old overview.
+            // A build that switches the web home off keeps the choice and explains itself.
             WebHomeGateOverride.forceOff = true
-            assertLaunchDestination(AccountActivity::class.java)
+            assertLaunchDestination(WebRecoveryActivity::class.java)
             assertEquals(true, WebHome.choice(context, hostedRow))
         }
     }
