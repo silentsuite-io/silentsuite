@@ -334,6 +334,13 @@ export const signedIn = [
       await button(main(page), 'Note actions').click()
       await page.getByRole('menuitem', { name: /^Link contacts/ }).click()
     } },
+  { name: 'notes-move', path: '/notes', what: 'Choose another notebook before moving Planning',
+    open: async page => {
+      await openNote(page, 'Planning')
+      const picker = main(page).getByRole('combobox', { name: 'Notebook', exact: true })
+      await picker.selectOption({ label: 'Personal Notes' })
+      await button(main(page), 'Move').waitFor()
+    } },
   { name: 'notes-delete', path: '/notes', what: 'Delete a note?',
     open: async page => {
       await openNote(page, 'Planning')
