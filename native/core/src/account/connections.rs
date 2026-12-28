@@ -3,9 +3,178 @@
 use super::*;
 use crate::transport::{Answer, Method, NoAnswer, CALENDAR_LIMIT};
 
+const CHANGES: &[CoreChange] = &[CoreChange::Calendars, CoreChange::Events];
+
+mod pages;
+
+use pages::Pages;
+
+pub(crate) struct Connected {
+    pub(crate) list: CollectionView,
+    revision: u64,
+    stale: bool,
+    until: Option<i64>,
+}
+
+impl Connected {
+    pub(crate) fn valid(&self) -> bool {
+        self.until.is_none_or(|end| now() < end)
+    }
+
+    pub(crate) fn name(&self) -> String {
+        if self.stale {
+            format!("{} (out of date)", self.list.name)
+        } else {
+            self.list.name.clone()
+        }
+    }
+}
+
+pub(super) struct Download {
+    id: String,
+    source: CalendarConnection,
+    pages: Pages,
+    restarted: bool,
+}
+
+impl Download {
+    fn request(&self, session: &Session) -> std::result::Result<Answer, NoAnswer> {
+        let path = format!("hosted-caldav/sources/{}/changes", self.source.source_id);
+        let mut data = serde_json::json!({
+            "epoch": self.source.epoch,
+            "sinceRevision": self.pages.since,
+        });
+        if let Some(cursor) = &self.pages.cursor {
+            data["cursor"] = cursor.as_str().into();
+        }
+        session.ask_json(Method::Post, &path, data.to_string().as_bytes())
+    }
+}
+
+impl Open {
+    fn schedule(&mut self, list: &CalendarConnections, view: &mut View) {
+        self.downloads.clear();
+        let mut prior = std::mem::take(&mut view.connected);
+        for source in &list.sources {
+            if !list.enabled
+                || !matches!(source.state.as_str(), "active" | "uncertain")
+                || !source.rights.iter().any(|r| r == "read")
+            {
+                continue;
+            }
+            let id = format!("caldav:hosted:{}:{}", source.source_id, source.epoch);
+            let until = source.valid_until.as_ref().map(|value| {
+                value
+                    .parse::<jiff::Timestamp>()
+                    .map_or(0, |t| t.as_millisecond())
+            });
+            let mut calendar = prior.remove(&id).unwrap_or_else(|| Connected {
+                list: CollectionView {
+                    kind: Kind::Event,
+                    color: "#047857".to_owned(),
+                    ..CollectionView::default()
+                },
+                until,
+                revision: 0,
+                stale: true,
+            });
+            calendar.until = until;
+            if !calendar.valid() {
+                continue;
+            }
+            calendar.list.name = source
+                .label
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Connected calendar".to_owned());
+            if source.revision < calendar.revision {
+                calendar.stale = true;
+            } else if source.revision > calendar.revision || calendar.stale {
+                calendar.stale = true;
+                self.downloads.push(Download {
+                    id: id.clone(),
+                    source: source.clone(),
+                    pages: Pages::new(calendar.revision),
+                    restarted: false,
+                });
+            } else {
+                calendar.stale = source.stale || source.state != "active";
+            }
+            view.connected.insert(id, calendar);
+        }
+    }
+}
+
+impl RealAccount {
+    // All requests run on the account worker. A new list or sign-in replaces
+    // pending downloads before any more pages can be requested.
+    pub(super) fn connected_page(&mut self) {
+        let Some(open) = self.open.as_mut() else {
+            return;
+        };
+        if open.due.is_none() || open.is_locked() || open.access == AccountAccess::Unconfirmed {
+            open.downloads.clear();
+            lock(&self.view).connected.clear();
+            self.tell(CHANGES);
+            return;
+        }
+        let Some(mut job) = open.downloads.pop() else {
+            return;
+        };
+        let allowed = lock(&self.view)
+            .connected
+            .get(&job.id)
+            .is_some_and(Connected::valid);
+        if !allowed {
+            lock(&self.view).connected.remove(&job.id);
+            self.tell(CHANGES);
+            return;
+        }
+        let answer = job.request(&open.session);
+        if open.session.has_ended() {
+            self.stop(&Failure::SessionEnded);
+            return;
+        }
+        let mut view = lock(&self.view);
+        let Some(calendar) = view.connected.get_mut(&job.id) else {
+            return;
+        };
+        if !calendar.valid() || open.is_locked() {
+            view.connected.remove(&job.id);
+        } else if let Ok(answer) = answer {
+            match answer.status {
+                200 => {
+                    let result = job.pages.accept(&answer.body, job.source.revision);
+                    if result.is_some() {
+                        if job.pages.cursor.is_some() {
+                            open.downloads.push(job);
+                            return;
+                        }
+                        if job.pages.apply(calendar).is_some() {
+                            calendar.stale |= job.source.stale || job.source.state != "active";
+                        }
+                    }
+                }
+                409 if !job.restarted => {
+                    job.restarted = true;
+                    job.pages = Pages::new(0);
+                    open.downloads.push(job);
+                    return;
+                }
+                401 | 403 | 404 => {
+                    view.connected.remove(&job.id);
+                }
+                _ => {}
+            }
+        }
+        drop(view);
+        self.tell(CHANGES);
+    }
+}
+
 impl RealAccount {
     pub(crate) fn calendar_connections(&mut self) -> Result<Option<CalendarConnections>> {
-        let open = self.opened()?;
+        let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
         if open.due.is_none() {
             return Err(CoreError::SessionEnded);
         }
@@ -22,8 +191,19 @@ impl RealAccount {
         if open.session.has_ended() {
             return Err(self.report(&Failure::SessionEnded));
         }
+        let denied = matches!(&reply, Ok(a) if matches!(a.status, 401 | 403 | 404));
+        if denied {
+            open.downloads.clear();
+            lock(&self.view).connected.clear();
+            let _ = self.changes.send(CoreChange::Calendars);
+            let _ = self.changes.send(CoreChange::Events);
+        }
         match listed(reply) {
-            Ok(list) => Ok(Some(list)),
+            Ok(list) => {
+                open.schedule(&list, &mut lock(&self.view));
+                self.tell(CHANGES);
+                Ok(Some(list))
+            }
             // Own servers offer this optional feature only after a successful probe.
             Err(_) if !server.hosted => Ok(None),
             Err(error) => Err(error),
@@ -53,7 +233,7 @@ fn listed(reply: std::result::Result<Answer, NoAnswer>) -> Result<CalendarConnec
     }
 }
 
-fn identifier(id: &str) -> bool {
+pub(crate) fn identifier(id: &str) -> bool {
     id.len() == 36
         && id.bytes().enumerate().all(|(index, byte)| match index {
             8 | 13 | 18 | 23 => byte == b'-',

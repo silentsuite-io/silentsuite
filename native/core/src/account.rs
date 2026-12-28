@@ -40,7 +40,7 @@ use crate::wipe::Wipes;
 use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
 mod changes;
-mod connections;
+pub(crate) mod connections;
 mod details;
 mod device;
 mod export;
@@ -109,6 +109,7 @@ struct Open {
     /// Calendars, task lists and address books.
     collections: BTreeMap<String, Synced>,
     round: Option<Round>,
+    downloads: Vec<connections::Download>,
     /// Changes the server has not confirmed or not taken.
     queue: Queue,
     /// By the item and the revision a waiting change had made of it: the revision the server gave it.
@@ -427,6 +428,7 @@ impl RealAccount {
             stoken: None,
             collections: BTreeMap::new(),
             round: None,
+            downloads: Vec::new(),
             queue: Queue::default(),
             accepted: BTreeMap::new(),
             is_connected: false,
@@ -612,6 +614,9 @@ impl RealAccount {
     /// When [`Self::step`] is to be called next.
     pub(crate) fn due(&self) -> Option<Instant> {
         let open = self.open.as_ref()?;
+        if open.due.is_some() && !open.downloads.is_empty() {
+            return Some(Instant::now());
+        }
         let check = open.next_check.as_ref().map(NextCheck::left);
         let check = check.map(|left| Instant::now() + left);
         open.due
@@ -628,6 +633,11 @@ impl RealAccount {
         let Some(open) = self.open.as_mut() else {
             return;
         };
+        // Ordinary sync and queued writes get priority over provider reads.
+        if !open.downloads.is_empty() && open.due.is_some_and(|due| due > Instant::now()) {
+            self.connected_page();
+            return;
+        }
         let Some(mut round) = open.round.take() else {
             let listed = contained(|| open.list_collections(&self.view));
             match listed.unwrap_or(Err(Failure::Other)) {
@@ -755,6 +765,7 @@ impl RealAccount {
             Failure::SessionEnded => {
                 if let Some(open) = &mut self.open {
                     open.due = None;
+                    open.downloads.clear();
                     open.copy.erase();
                 }
                 let mut view = lock(&self.view);
@@ -765,6 +776,7 @@ impl RealAccount {
                     ..
                 } = view.session.clone()
                 {
+                    view.connected.clear();
                     view.session = SessionState::Ended {
                         username,
                         server_url,
@@ -952,6 +964,9 @@ impl Open {
         // When the session has ended, it stays as it was.
         if self.due.is_some() {
             view.is_locked = self.is_locked();
+            if view.is_locked {
+                view.connected.clear();
+            }
         }
         if let SessionState::SignedIn {
             access, remembered, ..
@@ -1577,6 +1592,66 @@ mod tests {
         drop(requests);
         assert!(account.calendar_connections().unwrap().is_none());
         assert_eq!(http.paths().len(), 3);
+    }
+
+    #[test]
+    fn connected_pages_publish_together_and_stay_out_of_encrypted_lists() {
+        let pages = include_str!("../../../packages/core/fixtures/connected-calendar-pages.json");
+        let pages: Vec<serde_json::Value> = serde_json::from_str(pages).unwrap();
+        let list = |revision| {
+            let listing = serde_json::json!({"enabled": true, "sources": [{
+                "sourceId": "00000000-0000-4000-8000-000000000003",
+                "state": "active", "epoch": 1, "revision": revision, "label": "Studio",
+                "stale": false, "pending": 0, "atCapacity": false,
+                "rights": ["read", "update"], "capabilities": ["read", "update"]
+            }]});
+            json(200, &listing.to_string())
+        };
+        let http = Script::new([
+            challenge(&SALT),
+            login(),
+            list(1),
+            json(200, &pages[0].to_string()),
+            json(200, &pages[1].to_string()),
+            list(2),
+            json(200, &pages[2].to_string()),
+            list(3),
+            json(403, "{}"),
+        ]);
+        let store = Arc::default();
+        let mut account = account(&http, &store);
+        sign_in(&mut account, false);
+        let view = account.view.clone();
+        let day = CivilDate {
+            year: 2026,
+            month: 12,
+            day: 15,
+        };
+        let events = || lock(&view).days(day, 1, "UTC").unwrap().remove(0).occurrences;
+        account.calendar_connections().unwrap().unwrap();
+        account.connected_page();
+        assert!(events().is_empty());
+        account.connected_page();
+        let shown = events();
+        assert_eq!(shown.len(), 2);
+        assert!(shown.iter().all(|event| !event.can_move));
+        let id = &shown[0].id;
+        let details = lock(&view).event_details(id, &TimeZone::UTC).unwrap();
+        assert!(!details.can_write);
+        assert!(lock(&view).collections.is_empty());
+        let calendar = lock(&view).calendars().unwrap().remove(0);
+        assert_eq!(calendar.name, "Studio");
+        assert!(!calendar.can_write);
+        account.calendar_connections().unwrap().unwrap();
+        assert_eq!(events().len(), 2);
+        account.connected_page();
+        let remaining = events();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].title, "Café");
+        account.calendar_connections().unwrap().unwrap();
+        account.connected_page();
+        assert!(events().is_empty());
+        assert!(lock(&view).calendars().unwrap().is_empty());
     }
 
     #[test]

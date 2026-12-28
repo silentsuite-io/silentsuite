@@ -9,6 +9,8 @@ on:
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
       - packages/core/fixtures/reminders.json
+      - packages/core/fixtures/connected-calendar-pages.json
+      - apps/web/app/stores/__tests__/hosted-events.test.tsx
       - packages/core/src/models/reminders.ts
       - packages/core/src/utils/recurrence.ts
       - packages/core/src/utils/windows-zones.ts
@@ -26,6 +28,8 @@ on:
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
       - packages/core/fixtures/reminders.json
+      - packages/core/fixtures/connected-calendar-pages.json
+      - apps/web/app/stores/__tests__/hosted-events.test.tsx
       - packages/core/src/models/reminders.ts
       - packages/core/src/utils/recurrence.ts
       - packages/core/src/utils/windows-zones.ts
@@ -152,6 +156,11 @@ jobs:
       - name: Check the Markdown examples in the web library
         if: runner.os == 'Linux'
         run: pnpm --filter @silentsuite/core exec vitest run src/models/note.test.ts
+      - name: Check connected calendar pages with the web client
+        if: runner.os == 'Linux'
+        run: |
+          pnpm --filter @silentsuite/web... install --frozen-lockfile
+          pnpm --filter @silentsuite/web exec vitest run app/stores/__tests__/hosted-events.test.tsx
       # The same local server and certificates as in desktop.yml.
       - name: Prepare the server
         run: |

@@ -48,9 +48,13 @@ pub(crate) struct Request<'a> {
 
 impl Request<'_> {
     fn calendar_header(&self) -> Option<(&'static str, &'static str)> {
-        (self.json
-            && self.method == Method::Post
-            && self.url.path() == "/api/v1/hosted-caldav/sources")
+        let path = self.url.path();
+        let base = "/api/v1/hosted-caldav/sources";
+        let part = path.strip_prefix(base)?.strip_prefix('/').unwrap_or("");
+        let changes = part
+            .strip_suffix("/changes")
+            .is_some_and(crate::account::connections::identifier);
+        (self.json && self.method == Method::Post && (path == base || changes))
             .then_some(("X-SilentSuite-Native", "1"))
     }
 }
@@ -534,7 +538,7 @@ pub(crate) mod script {
 
     impl Http for Script {
         fn send(&self, request: &Request) -> Reply {
-            if request.url.path() == "/api/v1/hosted-caldav/sources" {
+            if request.url.path().starts_with("/api/v1/hosted-caldav/sources") {
                 let native = ("X-SilentSuite-Native", "1");
                 assert_eq!(request.calendar_header(), Some(native));
             } else {
