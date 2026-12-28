@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+using Microsoft.UI.Xaml;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -10,12 +11,91 @@ public sealed partial class MainPage
     internal WindowChoices WindowPreferences => choices;
     internal bool HasDayBounds { get; private set; }
 
+    private bool checkWelcome;
+    private SettingsPage? WelcomePage => EditorArea.Content as SettingsPage;
+    private SettingsPage? ImportPage => WelcomePage ?? SectionArea.Content as SettingsPage;
+
+    private int welcomeRequest;
+
+    private bool WelcomeReady => IsLoaded && !IsEditing && !IsSaving && !SavingLabel && !writingList &&
+        !Messages.IsAsking && deferredReminder is null && ImportRestriction(welcome: true) is null;
+
+    private bool CanOfferWelcome => WelcomeReady && waiting.Length == 0 && CopyStatus?.WaitingChanges == 0 &&
+        Dates.Settings?.Unsent != true;
+
+    private async void CheckWelcome()
+    {
+        if (!checkWelcome || !IsLoaded || place != Place.Calendar) return;
+        var request = ++welcomeRequest;
+        if (!CanOfferWelcome || ImportOwner is not { } owner)
+        {
+            WelcomeEntry.Visibility = Visibility.Collapsed;
+            return;
+        }
+        try
+        {
+            var eligible = await core.FirstImport();
+            if (request != welcomeRequest || !checkWelcome || !ReferenceEquals(session, owner)) return;
+            if (!eligible || !CanOfferWelcome)
+            {
+                WelcomeEntry.Visibility = Visibility.Collapsed;
+                return;
+            }
+            BringData.Content = Translate("Bring your data");
+            SkipWelcome.Content = Translate("Not now");
+            WelcomeEntry.Visibility = Visibility.Visible;
+        }
+        catch (CoreException)
+        {
+            if (request == welcomeRequest) WelcomeEntry.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void HideWelcomeEntry()
+    {
+        checkWelcome = false;
+        welcomeRequest++;
+        WelcomeEntry.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnBringData(object sender, RoutedEventArgs e) => ChooseWelcome(sender == BringData);
+
+    internal async void ChooseWelcome(bool open, SettingsPage? source = null)
+    {
+        if (!WelcomeReady || ImportOwner is not { } owner ||
+            (source is null ? !checkWelcome || !CanOfferWelcome : !ReferenceEquals(SectionArea.Content, source))) return;
+        HideWelcomeEntry();
+        var request = welcomeRequest;
+        try
+        {
+            if (await core.SessionState() != owner || !ReferenceEquals(session, owner) ||
+                request != welcomeRequest || !WelcomeReady || (source is not null && !source.CanResumeWelcome)) return;
+            if (open)
+            {
+                EditorArea.Content = new SettingsPage(core, this, owner, OpenReminders, welcome: true);
+                ShowPane(false);
+            }
+            else Side.FocusOn(place);
+            await core.SetDeviceValue("import.welcome", "seen");
+        }
+        catch (CoreException) { } // If the marker cannot be saved the entry may be offered again.
+    }
+
+    internal void CloseWelcome()
+    {
+        if (WelcomePage is not { } welcome) return;
+        welcome.StopImport();
+        CloseEditor();
+        if (SectionArea.Content is SettingsPage settings) settings.ReturnFromWelcome();
+        else Side.FocusOn(place);
+    }
+
     internal bool Importing { get; private set; }
     internal bool HoldingSettings => ChangingOfflineCopy || Importing;
 
-    internal string? ImportRestriction(bool approved = false) => session switch
+    internal string? ImportRestriction(bool approved = false, bool welcome = false) => session switch
     {
-        SessionState.SignedIn { Hosted: true } => "Use the web app to import files for this account.",
+        SessionState.SignedIn { Hosted: true } when !welcome => "Use the web app to import files for this account.",
         SessionState.SignedIn { Access: AccountAccess.ReadOnly } => "This account is read-only.",
         SessionState.SignedIn { Access: AccountAccess.Unconfirmed } => "Sync to confirm write access before importing.",
         _ when IsLocked => "Connect and sync before importing files.",
@@ -31,7 +111,8 @@ public sealed partial class MainPage
 
     internal bool BeginImport(SettingsPage source)
     {
-        if (IsSaving || ImportRestriction() is not null || !ReferenceEquals(SectionArea.Content, source)) return false;
+        if (IsSaving || ImportRestriction(welcome: source.Welcome) is not null ||
+            !ReferenceEquals(ImportPage, source)) return false;
         ImportSummary.IsOpen = false;
         Importing = true;
         Top.IsEnabled = Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = false;
@@ -43,7 +124,7 @@ public sealed partial class MainPage
     {
         Importing = false;
         Top.IsEnabled = Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = true;
-        if (ReferenceEquals(SectionArea.Content, source)) source.SettingsBusy(false);
+        if (ReferenceEquals(ImportPage, source)) source.SettingsBusy(false);
         var target = deferredReminder;
         deferredReminder = null;
         if (target is not null && IsLoaded && !IsLocked && ReferenceEquals(session, owner))
@@ -51,7 +132,7 @@ public sealed partial class MainPage
             Open(target);
             return false;
         }
-        return ReferenceEquals(SectionArea.Content, source);
+        return ReferenceEquals(ImportPage, source);
     }
 
     // MainPage belongs to one account and server. Keep only the outcome and counts
@@ -64,7 +145,7 @@ public sealed partial class MainPage
 
     internal void StopImport()
     {
-        if (Importing && SectionArea.Content is SettingsPage settings) settings.StopImport();
+        if (Importing && ImportPage is { } settings) settings.StopImport();
     }
 
     internal bool ChangingOfflineCopy { get; private set; }

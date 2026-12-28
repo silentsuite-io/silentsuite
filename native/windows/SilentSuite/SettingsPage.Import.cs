@@ -26,6 +26,7 @@ public sealed partial class SettingsPage
     {
         StopImport();
         if (guide != GuideStep.None) ShowGuide(GuideStep.None, reset: true);
+        ResumeWelcome.Visibility = Visibility.Collapsed;
         markdownEnabled = null;
         loadingRows = rowsIncomplete = syncFinishedSinceRead = false;
         destinationsReady = false;
@@ -51,7 +52,17 @@ public sealed partial class SettingsPage
     {
         if (selected is not ("Experimental" or "Import")) return;
         MarkdownImport.Visibility = markdownEnabled.HasValue ? Visibility.Visible : Visibility.Collapsed;
-        var reason = page.ImportRestriction(importApproved);
+        var reason = page.ImportRestriction(importApproved, Welcome);
+        if (Welcome)
+        {
+            var ready = !loadingRows && reason is null && !page.IsSaving;
+            WelcomeFiles.IsEnabled = ready;
+            ImportOptions.IsEnabled = destinationsReady && ready;
+            if (decision is not null) ContinueImport.IsEnabled = reason is null && importStop?.IsCancellationRequested == false;
+            NoticeText(WelcomeNotice, reason is null ? null : page.Translate(reason));
+            if (page.CopyStatus?.Phase is SyncPhase.Offline or SyncPhase.Failed || page.IsLocked) StopImport();
+            return;
+        }
         GuideAccess(reason);
         syncFinishedSinceRead |= syncFinished;
         ImportOptions.IsEnabled = destinationsReady && !loadingRows && reason is null && !page.IsSaving;
@@ -59,7 +70,8 @@ public sealed partial class SettingsPage
         NoticeText(ManageNotice, page.CopyStatus?.WaitingChanges > 0
             ? "Resolve unsaved changes or sync pending edits before clearing or deleting." : manageWarning);
         if (decision is not null) ContinueImport.IsEnabled = reason is null && importStop?.IsCancellationRequested == false;
-        NoticeText(ImportRestrictionText, reason);
+        CheckResume(syncFinished);
+        NoticeText(ImportRestrictionText, hostedSession && ResumeWelcome.Visibility == Visibility.Visible ? null : reason);
         MarkdownImport.IsEnabled = markdownEnabled.HasValue && reason is null && !page.IsSaving;
         NoticeText(MarkdownStatus, reason ?? (markdownEnabled.HasValue ? null : "Markdown import setting unavailable."));
         if (page.CopyStatus?.Phase is SyncPhase.Offline or SyncPhase.Failed || page.IsLocked) StopImport();
@@ -205,12 +217,20 @@ public sealed partial class SettingsPage
         }
     }
 
-    private async Task<bool> CurrentAccount(SessionState.SignedIn owner, int request)
+    private async Task<bool> CurrentAccount(SessionState.SignedIn owner, int request, string? destination = null)
     {
+        if (Welcome)
+        {
+            if (destination is null || page.ImportRestriction(importApproved, true) is not null) return false;
+            // A routine sync may start after approval. ImportStep checks access again at write time.
+            if (page.CopyStatus?.Phase == SyncPhase.Idle && !(await core.ImportDestinations()).Contains(destination))
+                return false;
+        }
         var state = await core.SessionState();
         return IsLoaded && request == detailRequest && ReferenceEquals(page.ImportOwner, owner)
-            && page.ImportRestriction(importApproved) is null
-            && state is SessionState.SignedIn { Remembered: true, Hosted: false, Access: AccountAccess.ReadWrite } user
+            && page.ImportRestriction(importApproved, Welcome) is null
+            && state is SessionState.SignedIn { Remembered: true, Access: AccountAccess.ReadWrite } user
+            && (!user.Hosted || Welcome) && user.Hosted == owner.Hosted
             && user.Username == owner.Username && user.ServerUrl == owner.ServerUrl;
     }
 
@@ -223,6 +243,12 @@ public sealed partial class SettingsPage
             ListKind.Contact => ("Contacts", "Address book", "vCard (.vcf), up to 50 MiB per file"),
             _ => ("Notes", "Notebook", "Markdown (.md), up to 512 KiB per file"),
         };
+        if (Welcome)
+        {
+            title = page.Translate(kind == ListKind.Event ? "Calendar" : title);
+            label = page.Translate(label);
+            formats = page.Translate(formats);
+        }
         var row = new StackPanel
         {
             Tag = kind.ToString(), Spacing = 8, Style = (Style)Resources["Card"],
@@ -254,11 +280,11 @@ public sealed partial class SettingsPage
         grid.Children.Add(destination);
         var choose = new Button
         {
-            Content = "Choose files", Style = (Style)Application.Current.Resources["OutlineButton"],
+            Content = Welcome ? page.Translate("Choose files") : "Choose files", Style = (Style)Application.Current.Resources["OutlineButton"],
             VerticalAlignment = VerticalAlignment.Bottom, MinHeight = 44,
         };
         AutomationProperties.SetAutomationId(choose, $"Import{kind}");
-        AutomationProperties.SetName(choose, $"Choose files for {title}");
+        AutomationProperties.SetName(choose, Welcome ? $"{page.Translate("Choose files")} · {title}" : $"Choose files for {title}");
         Grid.SetColumn(choose, 1);
         grid.Children.Add(choose);
         row.Children.Add(grid);
@@ -287,24 +313,37 @@ public sealed partial class SettingsPage
 
     private void ReportImport(string message)
     {
-        ImportStatus.Text = message;
+        ImportStatus.Text = Welcome ? page.Translate(message) : message;
         ImportActivity.Visibility = Visibility.Visible;
         ImportStatus.StartBringIntoView();
     }
 
     private void OnImportKey(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
-        if (e.Key != Windows.System.VirtualKey.Escape || importStop is null) return;
+        if (e.Key != Windows.System.VirtualKey.Escape) return;
+        if (Welcome)
+        {
+            e.Handled = true;
+            LeaveWelcome();
+            return;
+        }
+        if (importStop is null) return;
         e.Handled = true;
         StopImport();
     }
 
     private void ImportActionChanged(object sender, RoutedEventArgs e)
     {
-        if (IsLoaded) ContinueImport.Content = ImportUpdate.IsChecked == true ? "Update and import" : "Continue";
+        if (!IsLoaded) return;
+        var next = ImportUpdate.IsChecked == true ? "Update and import" : "Continue";
+        ContinueImport.Content = Welcome ? page.Translate(next) : next;
     }
 
-    private void OnCancelImport(object sender, RoutedEventArgs e) => StopImport();
+    private void OnCancelImport(object sender, RoutedEventArgs e)
+    {
+        if (Welcome) LeaveWelcome();
+        else StopImport();
+    }
 
     internal void StopImport()
     {
@@ -313,7 +352,7 @@ public sealed partial class SettingsPage
         StopClear.IsEnabled = false;
         decision?.TrySetResult(null);
         CancelImport.IsEnabled = ContinueImport.IsEnabled = false;
-        CancelImport.Content = "Stopping…";
+        CancelImport.Content = Welcome ? page.Translate("Stopping…") : "Stopping…";
     }
 
     private void OnContinueImport(object sender, RoutedEventArgs e)
@@ -327,11 +366,16 @@ public sealed partial class SettingsPage
     {
         var items = preview.Titles.Length == 1 ? "1 item" : $"{preview.Titles.Length} items";
         var matches = preview.Matches == 1 ? "1 match" : $"{preview.Matches} matches";
-        ReportImport($"Import to {destination} · {items} · {matches} · {preview.Ambiguous} ambiguous · {preview.Skipped} skipped");
+        ReportImport((Welcome ? page.AppLanguage : "en") switch
+        {
+            "de" => $"Import nach {destination} · {preview.Titles.Length} Einträge · {preview.Matches} Treffer · {preview.Ambiguous} unklar · {preview.Skipped} übersprungen",
+            "it" => $"Importa in {destination} · {preview.Titles.Length} elementi · {preview.Matches} corrispondenze · {preview.Ambiguous} ambigue · {preview.Skipped} ignorati",
+            _ => $"Import to {destination} · {items} · {matches} · {preview.Ambiguous} ambiguous · {preview.Skipped} skipped",
+        });
         ImportTitles.ItemsSource = preview.Titles;
         ImportSkip.IsChecked = true;
         ImportReview.Visibility = ContinueImport.Visibility = Visibility.Visible;
-        ContinueImport.IsEnabled = page.ImportRestriction() is null;
+        ContinueImport.IsEnabled = page.ImportRestriction(welcome: Welcome) is null;
         decision = new TaskCompletionSource<DuplicateChoice?>(TaskCreationOptions.RunContinuationsAsynchronously);
         ImportSkip.Focus(FocusState.Keyboard);
         try { return await decision.Task; }
@@ -343,9 +387,17 @@ public sealed partial class SettingsPage
         }
     }
 
+    private string Totals(long saved, long skipped, long pending, long refused) => (Welcome ? page.AppLanguage : "en") switch
+    {
+        "de" => $"{saved} gespeichert · {skipped} übersprungen · {pending} ausstehend · {refused} abgelehnt",
+        "it" => $"{saved} salvati · {skipped} ignorati · {pending} in attesa · {refused} rifiutati",
+        _ => $"{saved} saved · {skipped} skipped · {pending} pending · {refused} refused",
+    };
+
     private async void Import(ListKind kind, string listId, string destination, bool restore, Button choose)
     {
         var request = detailRequest;
+        if (Welcome && (kind == ListKind.Note || restore)) return;
         if (loadingRows || !destinationsReady || selected != "Import" || !IsLoaded || overview || !choose.IsLoaded ||
             (guide != GuideStep.None && (GuidedKind != kind || ImportOptions.Visibility != Visibility.Visible)) ||
             page.ImportOwner is not { } owner || !page.BeginImport(this)) return;
@@ -366,7 +418,7 @@ public sealed partial class SettingsPage
             if (selection.Count > 10_000) throw new InvalidDataException();
             stop.Token.ThrowIfCancellationRequested();
             ImportOptions.Visibility = Visibility.Collapsed;
-            CancelImport.Content = "Cancel";
+            CancelImport.Content = Welcome ? page.Translate("Not now") : "Cancel";
             CancelImport.Visibility = Visibility.Visible;
             CancelImport.IsEnabled = true;
             ReportImport("Reading files…");
@@ -374,7 +426,7 @@ public sealed partial class SettingsPage
             var paths = selection.Select(file => file.Path).ToArray();
             var files = await Task.Run(() => ImportReader.Read(kind, paths, stop.Token), stop.Token);
             stop.Token.ThrowIfCancellationRequested();
-            if (!await CurrentAccount(owner, request))
+            if (!await CurrentAccount(owner, request, listId))
             {
                 message = "Sync and choose files again to review this import.";
                 return;
@@ -385,7 +437,7 @@ public sealed partial class SettingsPage
             previewId = preview.Id;
             stop.Token.ThrowIfCancellationRequested();
             if (!Current()) return;
-            totals = $"0 saved · {preview.Skipped} skipped · 0 pending · 0 refused";
+            totals = Totals(0, preview.Skipped, 0, 0);
             if (preview.Titles.Length == 0)
             {
                 message = "Nothing to import.";
@@ -394,21 +446,21 @@ public sealed partial class SettingsPage
             var choice = await Review(preview, destination);
             if (choice is null || stop.IsCancellationRequested) return;
             importApproved = true;
-            if (!await CurrentAccount(owner, request))
+            if (!await CurrentAccount(owner, request, listId))
             {
                 message = "Sync and choose files again to review this import.";
                 return;
             }
-            CancelImport.Content = "Stop after this batch";
+            CancelImport.Content = Welcome ? page.Translate("Stop") : "Stop after this batch";
             CancelImport.Focus(FocusState.Keyboard);
             while (Current() && !stop.IsCancellationRequested)
             {
-                ReportImport($"Importing… {totals}");
+                ReportImport($"{(Welcome ? page.Translate("Importing…") : "Importing…")} {totals}");
                 started = true;
                 // Only the first batch carries consent for this exact preview.
                 var progress = await core.ImportStep(preview.Id, choice);
                 choice = null;
-                totals = $"{progress.Saved} saved · {progress.Skipped} skipped · {progress.Pending} pending · {progress.Refused} refused";
+                totals = Totals(progress.Saved, progress.Skipped, progress.Pending, progress.Refused);
                 if (progress.Done)
                 {
                     previewId = null;
@@ -458,7 +510,7 @@ public sealed partial class SettingsPage
                 try { await core.CancelImport(previewId); }
                 catch (Exception) { message = "Could not confirm cancellation. Sync and check the destination."; }
             }
-            if (started && Current())
+            if (!Welcome && started && Current())
             {
                 NoticeText(ManageStatus, null);
                 await LoadRows(request, refreshFiles: false);
@@ -466,10 +518,12 @@ public sealed partial class SettingsPage
             importStop = null;
             importApproved = false;
             ImportOptions.Visibility = Visibility.Visible;
+            if (Welcome) message = page.Translate(message);
             var result = $"{message} {totals}".TrimEnd();
             if (page.EndImport(this, owner) && Current())
             {
-                if (completed && !stop.IsCancellationRequested && GuidedKind == kind)
+                if (Welcome && leaveWelcome && !started) page.CloseWelcome();
+                else if (completed && !stop.IsCancellationRequested && GuidedKind == kind)
                 {
                     ImportStatus.Text = result;
                     ShowGuide(guide, saved: true);
@@ -480,7 +534,7 @@ public sealed partial class SettingsPage
                     ReportImport(result);
                 }
             }
-            else if (started) page.ShowImportSummary(result);
+            else if (started && (!Welcome || ReferenceEquals(page.ImportOwner, owner))) page.ShowImportSummary(result);
         }
     }
 }

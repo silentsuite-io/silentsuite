@@ -292,6 +292,27 @@ function Send-Name([string] $Name) {
     Send '^asynthetic{ENTER}'
 }
 
+function Open-EmptyAccount {
+    Log-Out
+    Invoke-Element (Wait-Id 'AdvancedSettings')
+    Set-Text 'ServerField' 'https://sync.example.org'
+    Assert (Test-On 'RememberBox') 'remembered own server'
+    Send-Name 'welcome'
+    Wait-Id 'BringData' | Out-Null
+    Assert (-not (Find-Id 'WelcomeFiles')) 'no automatic import screen'
+    Assert ($auto::FocusedElement.Current.AutomationId -notin 'BringData', 'SkipWelcome') 'offer does not take focus'
+}
+
+function Open-WelcomeFiles {
+    (Wait-Id 'WelcomeFiles').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'three file choices ready' {
+        (Find-Id 'ImportEvent').Current.IsEnabled -and (Find-Id 'ImportContact').Current.IsEnabled -and
+            (Find-Id 'ImportTask').Current.IsEnabled
+    } | Out-Null
+    Assert (-not (Find-Id 'ImportNote') -and -not (Find-Id 'ClearEvent0')) 'no notes or management in welcome'
+}
+
 function Switch-Account([string] $Name) {
     Log-Out
     Send-Name $Name

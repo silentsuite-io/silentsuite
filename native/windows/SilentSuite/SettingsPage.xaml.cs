@@ -43,12 +43,19 @@ public sealed partial class SettingsPage : UserControl
     private readonly CoreClient core;
     private int detailRequest;
 
-    internal SettingsPage(CoreClient core, MainPage page, SessionState session, Action reminders)
+    internal SettingsPage(CoreClient core, MainPage page, SessionState session, Action reminders, bool welcome = false)
     {
+        Welcome = welcome;
         this.core = core;
         this.page = page;
         this.reminders = reminders;
         InitializeComponent();
+        if (Welcome)
+        {
+            status = new TextBlock();
+            SetUpWelcome();
+            return;
+        }
         var (user, server, hosted) = session switch
         {
             SessionState.SignedIn s => (s.Username, s.ServerUrl, s.Hosted),
@@ -289,6 +296,12 @@ public sealed partial class SettingsPage : UserControl
 
     internal void SettingsBusy(bool saving)
     {
+        if (Welcome)
+        {
+            WelcomeLater.Visibility = saving ? Visibility.Collapsed : Visibility.Visible;
+            ShowImportAccess();
+            return;
+        }
         foreach (var link in links.Values) link.IsEnabled = !saving;
         Back.IsEnabled = !saving;
         RefreshConnections.IsEnabled = ManageConnections.IsEnabled = !saving;
@@ -549,6 +562,7 @@ public sealed partial class SettingsPage : UserControl
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
     {
+        if (Welcome) return;
         var compact = XamlRoot is { } root && root.Size.Width < 1024;
         if (narrow == compact) return;
         narrow = compact;

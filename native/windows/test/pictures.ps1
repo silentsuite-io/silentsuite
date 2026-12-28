@@ -296,6 +296,21 @@ function Take-ManagedLists {
     Assert ($button.Width -gt 0 -and $button.Right -le $corner.Left + $width) 'file picker fits'
 }
 
+function Take-FirstImport {
+    Open-EmptyAccount
+    if ($width -eq 768 -and (Find-Name 'Collapse sidebar')) { Click-On 'Collapse sidebar' }
+    Take 'first-import-entry'
+    (Wait-Id 'BringData').SetFocus()
+    Send '{ENTER}'
+    Wait-Id 'WelcomeFiles' | Out-Null
+    Take 'first-import'
+    Open-WelcomeFiles
+    Take 'first-import-files'
+    Invoke-Element (Wait-Id 'WelcomeLater')
+    Wait-Id 'AccountButton' | Out-Null
+    if ($width -eq 768 -and (Find-Name 'Expand sidebar')) { Click-On 'Expand sidebar' }
+}
+
 function Take-SignIn {
     Log-Out
     Wait-Id 'PasswordField' | Out-Null
@@ -531,6 +546,7 @@ foreach ($theme in 'light', 'dark') {
         }
         Click-On 'Expand sidebar'
         Take-SignIn
+        Take-FirstImport
     }
 
     Check "calendar pointer interaction, $theme" {
@@ -622,6 +638,7 @@ foreach ($theme in 'light', 'dark') {
         Take-ManagedLists
         Click-On 'Expand sidebar'
         Take-SignIn
+        Take-FirstImport
     }
     $width = 1280
 }

@@ -1929,6 +1929,25 @@ Check 'offline copy is opt-in and does not lose queued edits' {
     Wait-OfflineCopy $false
 }
 
+Check 'empty account offers import without taking over and Settings can reopen it' {
+    Assert (-not (Find-Id 'BringData')) 'no offer on a populated calendar'
+    Open-EmptyAccount
+    (Wait-Id 'SkipWelcome').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'dismissed entry' { -not (Find-Id 'BringData') } | Out-Null
+    Open-Preferences 'Import'
+    Invoke-Element (Wait-Id 'ResumeWelcome')
+    Open-WelcomeFiles
+    Send '{ESC}'
+    Wait-For 'back to import settings' { (Find-Id 'ResumeWelcome') -and -not (Find-Id 'WelcomeLater') } | Out-Null
+    Choose-Page 'Calendar'
+    Wait-Id 'NewButton' | Out-Null
+    Assert (-not (Find-Id 'BringData')) 'calendar stays clear after Not now'
+    Switch-Account 'another'
+    Wait-Event 'Stand-up' | Out-Null
+    Assert (-not (Find-Id 'BringData') -and -not (Find-Id 'WelcomeFiles')) 'no first account offer in the next account'
+}
+
 Check 'connected calendars use the current account and support keyboard refresh' {
     Choose-Page 'Settings'
     (Wait-Id 'SettingsImport').SetFocus()

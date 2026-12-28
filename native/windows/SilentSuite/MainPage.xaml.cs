@@ -30,7 +30,7 @@ public sealed partial class MainPage : UserControl
     private readonly DispatcherTimer accessWait = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool isAccessLate;
 
-    internal MainPage(CoreClient core, Reminders reminders, WindowChoices choices, Action signInAgain)
+    internal MainPage(CoreClient core, Reminders reminders, WindowChoices choices, Action signInAgain, bool firstLogin)
     {
         this.core = core;
         this.reminders = reminders;
@@ -57,7 +57,12 @@ public sealed partial class MainPage : UserControl
         Side.Translate(choices.Translate);
         Skip.Content = choices.Translate("Skip to content");
         ShowSidebar(calendar);
-        Loaded += (_, _) => ReadSettings();
+        checkWelcome = firstLogin;
+        Loaded += (_, _) =>
+        {
+            ReadSettings();
+            CheckWelcome();
+        };
         Top.SyncRequested += () => Try(core.SyncNow);
         Top.ThemeChosen += theme => choices.Theme = theme;
         Top.SettingsRequested += () => Side.Choose(Place.Settings);
@@ -135,7 +140,7 @@ public sealed partial class MainPage : UserControl
     private TaskSection Tasks => (TaskSection)sections[Place.Tasks];
     internal SessionState TaskSession => session;
     private ItemEditor? Editor => EditorArea.Content as ItemEditor ?? Notes.InlineEditor ?? Tasks.InlineEditor;
-    internal bool IsEditing => Editor is not null;
+    internal bool IsEditing => Editor is not null || WelcomePage is not null;
     internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
@@ -163,6 +168,9 @@ public sealed partial class MainPage : UserControl
     internal void SetSession(SessionState newSession, bool isNowStored)
     {
         var wasSignedIn = session is SessionState.SignedIn;
+        welcomeRequest++;
+        WelcomeEntry.Visibility = Visibility.Collapsed;
+        if (!ReferenceEquals(session, newSession)) CloseWelcome();
         Editor?.Labels?.DismissSuggestions();
         (session, isStored) = (newSession, isNowStored);
         LoadLabelColors();
@@ -294,6 +302,8 @@ public sealed partial class MainPage : UserControl
                 current.ShowImportAccess(ManagedList.SyncFinished(previous, status));
             }
         }
+        if (IsLocked || copyState == OfflineCopy.Failed) CloseWelcome();
+        else WelcomePage?.ShowImportAccess();
         var changes = await core.WaitingChanges();
         if (request != syncRequest) return;
         waiting = changes;
@@ -309,10 +319,13 @@ public sealed partial class MainPage : UserControl
         Waiting.Show(copyState == OfflineCopy.Locked ? []
             : [.. waiting.Where(change => !isOffline || change.State is not WaitingState.Waiting)]);
         Editor?.OnWaiting(waiting);
+        CheckWelcome();
     }
 
     internal void Edit(EditorForm form, string? replaces = null)
     {
+        HideWelcomeEntry();
+        if (WelcomePage is not null) return;
         Problem.IsOpen = false;
         form.LabelInput?.Connect(this);
         var editor = new ItemEditor(core, form, replaces);
@@ -444,7 +457,9 @@ public sealed partial class MainPage : UserControl
     // Unless an editor is open: what was typed there comes first.
     internal void Open(ReminderTarget target) => Try(async () =>
     {
-        if (IsEditing) return;
+        HideWelcomeEntry();
+        if (WelcomePage is not null && !Importing) CloseWelcome();
+        if (Editor is not null) return;
         if (HoldingSettings)
         {
             // Resume the most recent reminder click only in this same session.
@@ -550,7 +565,8 @@ public sealed partial class MainPage : UserControl
 
     private async void Navigate(Place chosen)
     {
-        if (HoldingSettings)
+        HideWelcomeEntry();
+        if (HoldingSettings || WelcomePage is not null)
         {
             if (chosen != place) Side.Choose(place);
             return;

@@ -880,6 +880,21 @@ function Finish-Import([int] $Saved, [int] $Skipped) {
 }
 
 $script:privateView = $true
+Check 'a populated account can start from Settings and leave a file review without writing' {
+    $source = Join-Path $env:SS_FIXTURE_WORK 'welcome.vcf'
+    [IO.File]::WriteAllText($source, (New-ContactText 'Welcome' 'Example'))
+    Open-Preferences 'Import'
+    Invoke-Element (Wait-Id 'ResumeWelcome')
+    Open-WelcomeFiles
+    Choose-ImportFile 'Contact' $source
+    Wait-Id 'ContinueImport' | Out-Null
+    Assert (Get-Pattern (Wait-Id 'ImportSkip') ([Windows.Automation.SelectionItemPattern]::Pattern)).Current.IsSelected 'default Skip'
+    Assert ((Wait-Id 'CancelImport').Current.Name -eq 'Not now') 'leave before writing'
+    Invoke-Element (Wait-Id 'CancelImport')
+    Wait-For 'return to settings' { (Find-Id 'ResumeWelcome').Current.IsEnabled -and -not (Find-Id 'WelcomeLater') } | Out-Null
+    Assert (-not (Get-Stored 'FN:Welcome Example' 'contacts')) 'no write on Not now'
+}
+
 Check 'review each local import and verify cancellation, copies and replacement from another client' {
     $source = Join-Path $env:SS_FIXTURE_WORK 'selection.vcf'
     $card = New-ContactText 'Imported' 'Sample'

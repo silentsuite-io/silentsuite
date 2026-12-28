@@ -15,6 +15,7 @@ internal static class Messages
 
     public const string UseWeb = "Use the web app for this.";
 
+    internal static bool IsAsking => isAsking;
     private static bool isAsking; // A window can show one dialog at a time.
 
     // The `detail` some errors carry is for bug reports and is not shown.

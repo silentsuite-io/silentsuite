@@ -199,7 +199,7 @@ public sealed partial class MainWindow : Window
             if (main is not null && reminders.IsOn) await reminders.Turn(false);
             isBlockTold = false;
             Dates.Settings = null;
-            main = new MainPage(core, reminders, choices, SignInAgain);
+            main = new MainPage(core, reminders, choices, SignInAgain, firstLogin: main is null && Body.Content is SignInView);
             main.Renamed += ShowTitle;
             main.Locked += ShowIfHidden;
             if (main.IsLocked) ShowIfHidden();
