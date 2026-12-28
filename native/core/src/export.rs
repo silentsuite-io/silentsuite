@@ -55,7 +55,9 @@ impl Export {
     }
 
     pub(crate) fn add(&mut self, text: &str) {
-        let text = text.trim_start_matches('\u{feff}').trim_matches(['\r', '\n']);
+        let text = text
+            .trim_start_matches('\u{feff}')
+            .trim_matches(['\r', '\n']);
         let saved = match self.kind {
             ListKind::Event => self.calendar.add(text, "VEVENT"),
             ListKind::Task => self.calendar.add(text, "VTODO"),
