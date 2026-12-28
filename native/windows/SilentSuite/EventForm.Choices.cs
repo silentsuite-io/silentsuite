@@ -76,6 +76,11 @@ public sealed partial class EventForm
 
     private void FillCalendars(string id)
     {
+        if (!IsNew && CanWrite)
+        {
+            Loaded += (_, _) => RefreshMoves();
+            CollectionField.OnChoice(ShowMoveHint);
+        }
         var choices = collections.Where(c => c.CanWrite).ToArray();
         // Three 156-pixel pills plus spacing fit the editor at its narrowest width.
         if (choices.Length is 0 or > 3 || !CanWrite || (!IsNew && !choices.Any(c => c.Id == id)))
@@ -106,7 +111,7 @@ public sealed partial class EventForm
             var pill = new RadioButton
             {
                 Style = (Style)Resources["CalendarPill"], Content = label, GroupName = "EventCalendar",
-                IsEnabled = IsNew, // Existing events cannot move between calendars.
+                Tag = calendar.Id, IsEnabled = IsNew,
             };
             AutomationProperties.SetName(pill, calendar.Name);
             AutomationProperties.SetHelpText(pill, IsNew ? CalendarHeading.Text : "Calendar cannot be changed for an existing event.");
@@ -117,9 +122,14 @@ public sealed partial class EventForm
                 if (e.Key is not (VirtualKey.Left or VirtualKey.Right)) return;
                 e.Handled = true;
                 var step = e.Key == VirtualKey.Left ? -1 : 1;
-                var next = (RadioButton)CalendarOptions.Children[(index + step + choices.Length) % choices.Length];
-                next.IsChecked = true;
-                next.Focus(FocusState.Keyboard);
+                for (var n = 1; n < choices.Length; n++)
+                {
+                    var next = (RadioButton)CalendarOptions.Children[(index + n * step + choices.Length) % choices.Length];
+                    if (!next.IsEnabled) continue;
+                    next.IsChecked = true;
+                    next.Focus(FocusState.Keyboard);
+                    break;
+                }
             };
             ToolTipService.SetToolTip(pill, calendar.Name);
             pill.Checked += (_, _) =>
@@ -127,6 +137,7 @@ public sealed partial class EventForm
                 selectedCalendar = calendar.Id;
                 pill.Background = pill.BorderBrush = calendar.Brush;
                 pill.Foreground = CalendarInk(calendar.Brush);
+                ShowMoveHint();
             };
             pill.Unchecked += (_, _) =>
             {

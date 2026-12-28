@@ -110,6 +110,60 @@ Check 'calendar pills select the destination and a zone change alone needs confi
     Wait-Closed
 }
 
+Check 'the named picker offers a fourth calendar for a stored event' {
+    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Set-Text 'ListName' 'Move list'
+    Invoke-Element (Wait-Name 'Create' $types::Button)
+    Wait-Name 'Open Move list actions' $types::Button | Out-Null
+    Open-Agenda
+    Open-Event 'Zahnarzt Müller'
+    Wait-For 'enabled calendar picker' { (Find-Id 'CollectionBox').Current.IsEnabled } | Out-Null
+    Assert ((Get-Choice 'Calendar') -eq 'Personal') 'picker starts at the original'
+    Select-Item 'CollectionBox' 'Move list'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Move event' $types::Button)
+    Wait-Closed
+    Wait-For 'event now in fourth calendar' { Get-Events 'Zahnarzt Müller' | Where-Object { $_.Current.Name -match ', Move list$' } } | Out-Null
+}
+
+Check 'keyboard calendar move reviews a series, preserves edits on cancel and moves every date' {
+    Open-Agenda
+    $before = @(Get-Events 'Stand-up').Count
+    Open-Event 'Stand-up'
+    Set-Text 'TitleBox' 'Moved meeting'
+    Select-MoveCalendar 'Personal'
+    Send '^s'
+    Wait-Name "Move all events in this series from $(Quoted 'Work') to $(Quoted 'Personal') with your edits?" | Out-Null
+    Assert (-not (Find-Name 'This event' $types::Button) -and -not (Find-Name 'This and all future events' $types::Button)) 'never cut a series across calendars'
+    Save-Screenshot 'calendar-move-series'
+    Send '{ESC}'
+    Wait-For 'cancel keeps move focus' { (Find-Id 'SaveButton').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Moved meeting') 'cancel keeps the title'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Move all events' $types::Button)
+    Wait-Closed
+    Wait-For 'all moved dates' { @(Get-Events 'Moved meeting').Count -eq $before } | Out-Null
+    Assert (-not (Get-Events 'Stand-up')) 'no original dates remain'
+    Assert (-not (Get-Events 'Moved meeting' | Where-Object { $_.Current.Name -notmatch ', Personal$' })) 'all dates in Personal'
+}
+
+Check 'a refused move keeps the editor and an unconfirmed copy warns after close' {
+    Open-Agenda
+    Open-Event 'Zahnarzt Müller'
+    Select-MoveCalendar 'Work'
+    Set-Text 'TitleBox' 'refused'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Move event' $types::Button)
+    Wait-Name 'The move was refused. Sync and review both calendars before trying again. Your edits are still here.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'refused') 'refusal keeps the draft'
+    Assert ((Wait-Id 'MoveHint').Current.Name.Contains('Personal')) 'the original calendar stays visible'
+    Set-Text 'TitleBox' 'unconfirmed'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Move event' $types::Button)
+    Wait-Closed
+    Wait-Name 'The original stays. The copy may still arrive. Check both calendars after sync. Do not repeat the move.' | Out-Null
+}
+
 Check 'calendar choices stay with the signed-in account' {
     Wait-Event 'Stand-up' | Out-Null
     Hide-List 'Familie'
@@ -418,9 +472,6 @@ Check 'changing the series warns before losing individual edits' {
 Check 'a new repeat rule is for all events only' {
     Open-Agenda
     Open-Event 'Stand-up'
-    Assert (-not (Wait-Id 'CalendarOption1').Current.IsEnabled -and
-        -not (Wait-Id 'CalendarOption2').Current.IsEnabled) 'no other calendar for an existing event'
-    Assert ((Wait-Id 'CalendarOption2').Current.HelpText -eq 'Calendar cannot be changed for an existing event.') 'disabled calendar explains why'
     Select-Item 'RepeatBox' 'Monthly'
     Invoke-Element (Wait-Id 'SaveButton')
     Assert (-not (Wait-Name 'This event' $types::Button).Current.IsEnabled) '"This event" is off'
@@ -1545,6 +1596,9 @@ Check 'every kind of change that was kept' {
     # One of a series. Nobody else has changed its time.
     Open-Kept "$(Quoted 'Stand-up with Zoë') was changed elsewhere. Your changes are not saved."
     Wait-Name 'Your changes are not saved.' | Out-Null
+    Assert (-not (Wait-Id 'CalendarOption1').Current.IsEnabled -and
+        -not (Wait-Id 'CalendarOption2').Current.IsEnabled) 'no other calendar for an existing event'
+    Assert ((Wait-Id 'CalendarOption2').Current.HelpText -eq 'Calendar cannot be changed for an existing event.') 'disabled calendar explains why'
     $reset = 'The schedule changed. Review the date, repeat and reminders before saving.'
     Assert (-not (Find-Name $reset)) 'the time as it was typed'
     Invoke-Element (Wait-Id 'SaveButton')

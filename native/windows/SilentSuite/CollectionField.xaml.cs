@@ -8,6 +8,18 @@ public sealed partial class CollectionField : UserControl
 {
     public CollectionField() => InitializeComponent();
 
+    internal void SetDestinations(Collection[] choices, string selected, bool enabled)
+    {
+        CollectionBox.ItemsSource = choices;
+        CollectionBox.SelectedItem = choices.FirstOrDefault(c => c.Id == selected);
+        CollectionBox.IsEnabled = enabled;
+    }
+
+    internal void OnChoice(Action changed) => CollectionBox.SelectionChanged += (_, _) =>
+    {
+        if (Id is not null) changed();
+    };
+
     internal string? Id => (CollectionBox.SelectedItem as Collection)?.Id;
 
     internal void Fill(string header, Collection[] collections, string id, bool isNew, bool allowFallback = true)
@@ -16,6 +28,6 @@ public sealed partial class CollectionField : UserControl
         CollectionBox.Header = header;
         CollectionBox.ItemsSource = choices;
         CollectionBox.SelectedItem = choices.FirstOrDefault(c => c.Id == id) ?? (allowFallback ? choices.FirstOrDefault() : null);
-        CollectionBox.IsEnabled = isNew; // The core cannot move anything yet.
+        CollectionBox.IsEnabled = isNew;
     }
 }

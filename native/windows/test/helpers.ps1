@@ -286,6 +286,19 @@ function Add-EventLabel([string] $Label) {
     Wait-Name "Remove label: $Label" $types::Button | Out-Null
 }
 
+function Select-MoveCalendar([string] $Name) {
+    $choice = Wait-For "eligible calendar $Name" {
+        $pill = Find-Name $Name $types::RadioButton
+        if ($pill.Current.IsEnabled) { $pill }
+    }
+    $choice.SetFocus()
+    Send ' '
+    Wait-For 'move selected' {
+        (Find-Id 'SaveButton').Current.Name -eq 'Move' -and (Find-Id 'SaveButton').Current.IsEnabled
+    } | Out-Null
+    Assert (-not (Wait-Id 'DeleteButton').Current.IsEnabled) 'cannot delete while reviewing a move'
+}
+
 function Open-Event([string] $Title) {
     Invoke-Element (Wait-Event $Title)
     Wait-Id 'TitleBox' | Out-Null

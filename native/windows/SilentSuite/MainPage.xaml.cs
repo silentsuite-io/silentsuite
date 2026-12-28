@@ -205,6 +205,8 @@ public sealed partial class MainPage : UserControl
             SessionState.Ended s => (s.Username, "Your session ended. Sign in to sync and make changes."),
             _ => ("", (string?)null),
         };
+        // Each MainPage belongs to just one account. Hide its move notice while signed out or locked.
+        MoveFeedback.Visibility = VisibleIf(session is SessionState.SignedIn && !IsLocked);
         Top.SetAccount(name);
         Side.SetAccount(session is SessionState.SignedIn { Hosted: true } or SessionState.Ended { Hosted: true });
         AccountNote.Message = note;
@@ -322,12 +324,25 @@ public sealed partial class MainPage : UserControl
         CheckWelcome();
     }
 
-    internal bool CanSplit(EventDetails item) =>
+    internal bool CanChangeOccurrence(EventDetails item) =>
         !IsLocked && session is SessionState.SignedIn { Access: AccountAccess.ReadWrite }
         && Current is CalendarSection calendar && !calendar.IsPending(item)
         && !waiting.Any(change => change.State is WaitingState.Waiting
             && change.Content is WaitingContent.ForEvent pending
             && (pending.Revision == item.Revision || pending.OccurrenceId == item.OccurrenceId));
+
+    internal bool CanMoveEvent(SessionState owner, EventDetails item) =>
+        ReferenceEquals(owner, session) && CanManageLists && owner is SessionState.SignedIn { Remembered: true }
+        && isStored && !writingList && !HoldingSettings && CanChangeOccurrence(item)
+        && Current is CalendarSection calendar && !unconfirmedLists.ContainsKey(calendar)
+        && CopyStatus is { LastSynced: not null, Phase: SyncPhase.Idle, WaitingChanges: 0,
+            CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) };
+
+    internal void ShowMoveWarning(string message)
+    {
+        MoveWarning.Message = message;
+        MoveWarning.IsOpen = true;
+    }
 
     internal void Edit(EditorForm form, string? replaces = null)
     {
@@ -335,7 +350,7 @@ public sealed partial class MainPage : UserControl
         if (WelcomePage is not null) return;
         Problem.IsOpen = false;
         form.LabelInput?.Connect(this);
-        if (form is EventForm events && replaces is null) events.Owner = this;
+        if (form is EventForm events && replaces is null) events.Connect(this);
         var editor = new ItemEditor(core, form, replaces);
         // An answer may come after the user has left this editor and opened another one.
         editor.Closed += () => Unless(Editor != editor, CloseEditor);

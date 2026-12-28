@@ -1267,6 +1267,51 @@ Check 'delete only a newly created empty calendar from Import' {
     Assert (@(Get-Stored 'SUMMARY:Kept').Count -eq 1) 'original event intact'
 }
 
+Check 'move an event to a second owned calendar on the isolated server' {
+    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Set-Text 'ListName' 'Move destination'
+    Invoke-Element (Wait-Name 'Create' $types::Button)
+    Wait-For 'destination created' { Find-Name 'Open Move destination actions' $types::Button } 70 | Out-Null
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^3'
+    $day = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 20)
+    New-Text 'Move source' $day 'LOCATION:Original room' | node $otherClient add | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Event 'Move source' | Out-Null
+    Wait-Synced
+    Open-Event 'Move source'
+    Select-MoveCalendar 'Move destination'
+    Set-Text 'TitleBox' 'Moved on Windows'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'move cancelled' { (Find-Id 'SaveButton').Current.HasKeyboardFocus } | Out-Null
+    Assert (@(Get-Stored 'SUMMARY:Move source').Count -eq 1) 'cancel retains original'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Move event' $types::Button)
+    Wait-Closed
+    Wait-Synced
+    Wait-Event 'Moved on Windows' | Out-Null
+    Assert (-not (Get-Stored 'SUMMARY:Move source') -and -not (Get-Stored 'SUMMARY:Moved on Windows')) 'source calendar has neither copy'
+}
+
+Check 'a moved event survives restart and can return to the original calendar' {
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^3'
+    Assert ((Wait-Event 'Moved on Windows').Current.Name -match ', Move destination$') 'read back from destination'
+    Open-Event 'Moved on Windows'
+    Assert ((Get-Text 'LocationBox') -eq 'Original room') 'other fields survived'
+    Select-MoveCalendar 'Fixture calendar'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Move event' $types::Button)
+    Wait-Closed
+    Wait-Synced
+    Wait-Stored 'SUMMARY:Moved on Windows'
+    Wait-For 'one event back on the original calendar' {
+        $events = @(Get-Events 'Moved on Windows')
+        $events.Count -eq 1 -and $events[0].Current.Name -match ', Fixture calendar$'
+    } | Out-Null
+}
+
 Check 'the calendar stores the label name and keeps its color on this device' {
     Open-Event 'Kept'
     Add-EventLabel 'Money'

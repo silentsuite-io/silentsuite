@@ -52,6 +52,10 @@
                 </InfoBar.ActionButton>
               </InfoBar>
               <InfoBar x:Name="NotificationWarning" Severity="Warning" Margin="0,0,0,8" Visibility="{x:Bind NotificationWarning.IsOpen, Mode=OneWay}" />
+              <StackPanel x:Name="MoveFeedback">
+                <InfoBar x:Name="MoveWarning" Severity="Warning" Margin="0,0,0,8"
+                    Visibility="{x:Bind MoveWarning.IsOpen, Mode=OneWay}" />
+              </StackPanel>
               <local:WaitingNotes x:Name="Waiting" Margin="0,0,0,8" Visibility="Collapsed" />
               <Grid x:Name="WelcomeEntry" Visibility="Collapsed" ColumnSpacing="12" Margin="0,0,0,12"
                   Padding="12,4" Background="{ThemeResource surface}" CornerRadius="10">

@@ -53,6 +53,8 @@ public sealed partial class ItemEditor : UserControl
             Heading.FontSize = 16;
             WhenText.Visibility = Visibility.Visible;
             calendar.ShowSchedule(summary => WhenText.Text = summary);
+            calendar.DestinationChanged += () => ShowMoveAction(calendar);
+            calendar.MoveRequested += draft => Move(calendar, draft);
         }
         SaveButton.Visibility = VisibleIf(form.CanWrite);
         DeleteButton.Visibility = VisibleIf(form.CanWrite && !form.IsNew);
@@ -102,6 +104,58 @@ public sealed partial class ItemEditor : UserControl
     }
 
     private void OnDelete(object sender, RoutedEventArgs e) => form.Delete(DeleteButton, Submit);
+
+    private void ShowMoveAction(EventForm calendar)
+    {
+        SaveButton.Content = calendar.Moving ? "Move" : "Done";
+        SaveButton.IsEnabled = !isBusy && (!calendar.Moving || calendar.CanSubmitMove);
+        DeleteButton.IsEnabled = !isBusy && !calendar.Moving;
+    }
+
+    private async void Move(EventForm calendar, EventDraft draft)
+    {
+        if (isBusy || replaces is not null || !calendar.Moving) return;
+        SetBusy(true);
+        const string review = "Sync and review both calendars before trying again. Your edits are still here.";
+        try
+        {
+            switch (await calendar.Move(draft))
+            {
+                case MoveResult.Saved or MoveResult.CopyPending or MoveResult.RemovalPending or MoveResult.CheckBoth:
+                    Closed?.Invoke();
+                    return;
+                case MoveResult.Conflict:
+                    TellConflict("The event or destination changed. " + review);
+                    break;
+                case MoveResult.Refused refused:
+                    Tell(InfoBarSeverity.Error, refused.Reason == RefusalReason.RepeatDaysFixed
+                        ? "The move was refused. Review the repeat days. " + review
+                        : "The move was refused. " + review);
+                    break;
+                default:
+                    Tell(InfoBarSeverity.Warning, "The move is unavailable. " + review);
+                    break;
+            }
+        }
+        catch (CoreException.SessionEnded)
+        {
+            sessionEnded = true;
+            Tell(InfoBarSeverity.Warning, "Your session ended. Sign in to review the move.", "Sign in",
+                () => SignInRequested?.Invoke());
+        }
+        catch (CoreException error)
+        {
+            Tell(InfoBarSeverity.Error, error switch
+            {
+                CoreException.InvalidInput { detail: "unknown time zone" } =>
+                    "This time zone is not recognized. Keep the schedule and reminders unchanged.",
+                CoreException.Unsupported or CoreException.ReadOnly or CoreException.AccessUnconfirmed =>
+                    "This event cannot be moved now. Select the original calendar to keep editing. " + review,
+                _ => "The move could not be confirmed. Check both calendars after sync before making further changes.",
+            });
+        }
+        SetBusy(false);
+    }
 
     private async void Submit(Func<string?, Task<SaveResult>> call)
     {
@@ -166,6 +220,7 @@ public sealed partial class ItemEditor : UserControl
     // Nothing is left to do for an entry that is gone. Text typed since then stays.
     internal void OnWaiting(IEnumerable<WaitingChange> waiting)
     {
+        if (form is EventForm calendar) calendar.RefreshMoves();
         if (form is NoteForm note)
         {
             if (!isBusy && !note.NeedsCopy && note.QueuedId is { } id
@@ -287,6 +342,7 @@ public sealed partial class ItemEditor : UserControl
     {
         isBusy = busy;
         Fields.IsEnabled = SaveButton.IsEnabled = DeleteButton.IsEnabled = CloseButton.IsEnabled = !busy;
+        if (form is EventForm calendar) ShowMoveAction(calendar);
         if (Result.ActionButton is { } button) button.IsEnabled = !busy;
     }
 

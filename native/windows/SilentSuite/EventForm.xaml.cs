@@ -58,7 +58,7 @@ public sealed partial class EventForm : EditorForm
         location = new TextField(LocationBox, draft.Location);
         description = new TextField(DescriptionBox, draft.Description);
 
-        FillCalendars(draft.CalendarId);
+        FillCalendars(original.CalendarId);
 
         if (draft.Span is EventSpan.Timed timed)
         {
@@ -373,11 +373,11 @@ public sealed partial class EventForm : EditorForm
         : "With this last day, the event never takes place.";
 
     // Kept changes are never a starting point for a new cut.
-    internal MainPage? Owner { private get; set; }
+    private MainPage? Owner { get; set; }
     internal bool Splitting { get; private set; }
 
     private bool CanSplit => !keptDraft && opened is { CanWrite: true, FutureChanges: not null }
-        && Owner?.CanSplit(opened) == true;
+        && Owner?.CanChangeOccurrence(opened) == true;
 
     internal override void Save(Button at, Action<Func<string?, Task<SaveResult>>> submit)
     {
@@ -386,9 +386,9 @@ public sealed partial class EventForm : EditorForm
             var draft = Read(EditScope.AllOccurrences);
             submit(replaces => core.CreateEvent(draft, replaces));
         }
-        else if (opened.Repeats)
+        else if (opened.Repeats && !Moving)
         {
-            var canBeThis = !RepeatChanged && CalendarId == original.CalendarId;
+            var canBeThis = !RepeatChanged;
             AskScope(at, deleting: false, canBeThis, Update);
         }
         else
@@ -428,6 +428,11 @@ public sealed partial class EventForm : EditorForm
                 }
             }
             if (!IsLoaded || !CanWrite || session != Owner?.TaskSession || (future && !CanSplit)) return;
+            if (draft.CalendarId != original.CalendarId)
+            {
+                if (scope == EditScope.AllOccurrences) ConfirmMove(at, draft);
+                return;
+            }
             Splitting = future;
             submit(replaces => core.UpdateEvent(current.OccurrenceId, current.Revision, draft, scope, replaces));
         }
@@ -435,6 +440,7 @@ public sealed partial class EventForm : EditorForm
 
     internal override void Delete(Button at, Action<Func<string?, Task<SaveResult>>> submit)
     {
+        if (Moving) return;
         if (opened!.Repeats) AskScope(at, deleting: true, canBeThis: true, Delete);
         else ConfirmDelete(at, () => Delete(EditScope.AllOccurrences));
 
