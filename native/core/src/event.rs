@@ -728,7 +728,7 @@ fn read_pattern(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule
     }
     let mut simple = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    let mut ordinal = false;
+    let mut ordinal = 0;
     let weekday = |d: &str| matches!(d, "MO" | "TU" | "WE" | "TH" | "FR" | "SA" | "SU");
     let valid = |v: &str, max: i32| {
         v.parse::<i32>().is_ok_and(|n| n != 0 && (-max..=max).contains(&n))
@@ -752,10 +752,10 @@ fn read_pattern(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule
                         continue;
                     }
                     let (nth, day) = day.split_at_checked(day.len().checked_sub(2)?)?;
-                    if !valid(nth, 5) || !weekday(day) {
+                    if !valid(nth, 53) || !weekday(day) {
                         return None;
                     }
-                    ordinal = true;
+                    ordinal = ordinal.max(nth.parse::<i32>().ok()?.abs());
                 }
             }
             _ => return None,
@@ -770,8 +770,9 @@ fn read_pattern(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule
         return None;
     };
     match frequency {
-        RepeatFrequency::Weekly if !ordinal && !seen.contains("BYMONTHDAY") => {}
-        RepeatFrequency::Monthly | RepeatFrequency::Yearly => {}
+        RepeatFrequency::Weekly if ordinal == 0 && !seen.contains("BYMONTHDAY") => {}
+        RepeatFrequency::Monthly if ordinal <= 5 => {}
+        RepeatFrequency::Yearly => {}
         _ => return None,
     }
     (interval <= 999).then_some(RepeatRule::Pattern { frequency, interval, ends })
@@ -842,8 +843,8 @@ fn read_rule(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule> {
     if !weekdays.is_empty() && frequency != RepeatFrequency::Weekly {
         return None;
     }
-    // A later interval change can make the original week start significant.
-    if !starts_on_monday && frequency == RepeatFrequency::Weekly {
+    // The week start matters only when weeks are skipped. Keep it when rewriting.
+    if !starts_on_monday && frequency == RepeatFrequency::Weekly && interval > 1 {
         return None;
     }
     Some(RepeatRule::Every {

@@ -240,9 +240,9 @@ fn pattern_line(
     before: &RepeatRule,
     after: &RepeatRule,
     form: &Form,
-    changed_form: bool,
+    written: Option<&RepeatRule>,
 ) -> Result<String> {
-    let (RepeatRule::Pattern { frequency: old, ends: old_end, .. },
+    let (RepeatRule::Pattern { frequency: old, .. },
         RepeatRule::Pattern { frequency, interval, ends }) = (before, after) else {
         return Err(invalid("a pattern requires the original rule"));
     };
@@ -250,7 +250,8 @@ fn pattern_line(
         return Err(invalid("choose a new frequency to replace a pattern"));
     }
     let raw = event.rule.as_deref().ok_or_else(damaged)?;
-    let keep_limit = old_end == ends && !changed_form;
+    // A new clock time can put the last occurrence on the other side of UNTIL.
+    let keep_limit = matches!(written, Some(RepeatRule::Pattern { ends: current, .. }) if current == ends);
     let mut parts = Vec::new();
     for part in raw.split(';') {
         let (key, _) = part.split_once('=').ok_or_else(damaged)?;
@@ -690,10 +691,11 @@ fn update_all(
             main.remove("RDATE");
         }
         let line = if matches!(repeat, RepeatRule::Pattern { .. }) {
-            Some(pattern_line(event, &before.repeat, &repeat, &form, form != old_form)?)
+            let written = written.as_ref().filter(|_| form == old_form);
+            Some(pattern_line(event, &before.repeat, &repeat, &form, written)?)
         } else {
             let mut line = rule_line(&repeat, &form)?;
-            if let (RepeatRule::Pattern { .. }, Some(line), Some(raw)) =
+            if let (RepeatRule::Pattern { .. } | RepeatRule::Every { .. }, Some(line), Some(raw)) =
                 (&before.repeat, &mut line, &event.rule)
             {
                 // A new frequency replaces day selectors, not the week start.
@@ -831,7 +833,7 @@ mod tests {
         for days in [
             "MONTHLY;BYDAY=1MO",
             "MONTHLY;BYMONTHDAY=1",
-            "WEEKLY;WKST=SU;BYDAY=MO",
+            "WEEKLY;WKST=SU;BYDAY=MO;BYMONTH=6",
             "MONTHLY;BYDAY=MO,TU;BYSETPOS=1",
             "YEARLY;BYMONTH=6;BYMONTHDAY=1",
         ] {
@@ -855,6 +857,38 @@ mod tests {
             let legacy = change_all(&ended, 1, |draft| draft.repeat = RepeatRule::Custom);
             assert!(legacy.contains(&format!("RRULE:FREQ={days};INTERVAL=3;COUNT=4")));
         }
+    }
+
+    #[test]
+    fn changing_the_clock_keeps_the_final_pattern_occurrence() {
+        for (limit, days) in [
+            ("20260615T075959Z", vec![1]),
+            ("20260615T080000Z", vec![1, 15]),
+        ] {
+            let item = weekly(&format!("FREQ=WEEKLY;WKST=SU;BYDAY=MO;INTERVAL=2;UNTIL={limit}"));
+            for hour in [6, 11, 22] {
+                let edited = change_all(&item, 1, |draft| draft.span = timed(1, hour));
+                assert_eq!(times_of(&edited), days.iter().map(|&day| (day, hour)).collect::<Vec<_>>());
+            }
+        }
+    }
+
+    #[test]
+    fn every_week_can_move_and_preserves_a_sunday_week_start() {
+        let series = weekly("FREQ=WEEKLY;WKST=SU;BYDAY=MO;COUNT=3");
+        for day in [2, 8] {
+            let edited = change_all(&series, 1, |draft| draft.span = timed(day, 10));
+            assert_eq!(times_of(&edited), [(day, 10), (day + 7, 10), (day + 14, 10)]);
+            assert!(edited.contains("WKST=SU"));
+            assert!(matches!(shown(&edited)[0].2.repeat, RepeatRule::Every { .. }));
+        }
+        let edited = change_all(&series, 1, |draft| {
+            if let RepeatRule::Every { interval, .. } = &mut draft.repeat {
+                *interval = 2;
+            }
+        });
+        assert!(edited.contains("WKST=SU"));
+        assert_eq!(times_of(&edited), [(1, 10), (15, 10), (29, 10)]);
     }
 
     #[test]
