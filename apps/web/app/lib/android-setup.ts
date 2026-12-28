@@ -1,6 +1,7 @@
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
+import { adoptAndroidServerSession, currentAndroidServer, isAndroidOwnServer } from '@/app/lib/android-server-transport'
 
 /**
  * The Android web sign-in. The app installs this bridge only in its sign-in screen, so its
@@ -101,8 +102,9 @@ async function endSession(savedSession: string): Promise<void> {
  * For the web home of an account made by the web sign-in: the account's own session, once,
  * when this view has none. Null everywhere else, including accounts with a separate web session.
  */
-export async function adoptAndroidSession(): Promise<{ savedSession: string; accountFingerprint: string } | null> {
+export async function adoptAndroidSession(): Promise<{ savedSession: string; accountFingerprint: string; serverUrl?: string } | null> {
   if (!isAndroidBundle || androidSetupBridge()) return null
+  if (isAndroidOwnServer()) return adoptOwnServerSession()
   const client = connectAndroidSettings()
   if (!client) return null
   try {
@@ -114,5 +116,22 @@ export async function adoptAndroidSession(): Promise<{ savedSession: string; acc
     return null
   } finally {
     client.close()
+  }
+}
+
+/** The same for an account on the user's own server, whose keys come over the channel that also carries its calls. */
+async function adoptOwnServerSession(): Promise<{ savedSession: string; accountFingerprint: string; serverUrl: string } | null> {
+  try {
+    const { secureGet } = await import('@/app/lib/secure-storage')
+    // A session that is there but could not be confirmed is never replaced.
+    if (await secureGet('etebase_session', { storedOnly: true })) return null
+    const savedSession = await adoptAndroidServerSession()
+    const server = currentAndroidServer()
+    if (!savedSession || !server) return null
+    const { restoreSession, getAccountFingerprint } = await import('@silentsuite/core')
+    const accountFingerprint = getAccountFingerprint(await restoreSession(server.server, savedSession))
+    return accountFingerprint ? { savedSession, accountFingerprint, serverUrl: server.server } : null
+  } catch {
+    return null
   }
 }

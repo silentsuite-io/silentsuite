@@ -20,6 +20,7 @@
  * never reach logs or error text.
  */
 import { captureSessionBoundary, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { androidSdkTransport, isAndroidOwnServer } from '@/app/lib/android-server-transport'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { replaceSessionIfEqual, secureGet } from '@/app/lib/secure-storage'
 import { getDeviceOwner, getSessionScope, readTabSession, type SessionScope } from '@/app/lib/session-scope'
@@ -50,6 +51,11 @@ let renewalOff = false
  */
 export function disableSessionRenewal(): void {
   renewalOff = true
+}
+
+/** Android alone renews the session of an account on the user's own server, and never tells the page. */
+function neverRenews(): boolean {
+  return renewalOff || isAndroidOwnServer()
 }
 
 /** Per account: whether the sign-in it belongs to is still current in this tab. */
@@ -164,7 +170,7 @@ export async function renewSyncSession(account: Account, failedToken: string): P
 
 /** renewSyncSession for a session stored in `scope`, returning the new token with its saved session. */
 async function renewStoredSession(account: Account, failedToken: string, scope: SessionScope): Promise<{ token: string; saved: string } | null> {
-  if (renewalOff || !failedToken || typeof account?.serverUrl !== 'string') return null
+  if (neverRenews() || !failedToken || typeof account?.serverUrl !== 'string') return null
   const core = await loadCore()
   const server = serverBase(account.serverUrl)
   const fingerprint = fingerprintOf(core, account)
@@ -234,7 +240,7 @@ export async function renewSavedSession(savedSession: string, failedToken: strin
  */
 export async function adoptStoredSession(account: Account, stored: Account): Promise<boolean> {
   if (account.authToken === stored.authToken) return true
-  if (renewalOff) return false
+  if (neverRenews()) return false
   const core = await loadCore()
   const failed = account.authToken
   const fingerprint = fingerprintOf(core, account)
@@ -276,7 +282,10 @@ export function installSessionRenewal(live: LiveAccount): void {
   liveAccount = live
   // Every SDK request needs this same import first, and this registration is queued on it at store
   // creation, before any caller's; the SDK also reads the renewer only once an answer is a 401.
-  void loadCore().then((core) => core.setSessionRenewer(renewSyncSession)).catch(() => {
+  void loadCore().then((core) => {
+    if (isAndroidOwnServer()) core.setRequestTransport(androidSdkTransport)
+    else core.setSessionRenewer(renewSyncSession)
+  }).catch(() => {
     // A core without renewal (or a partial stand-in for it) keeps today's manual sign-in.
   })
 }

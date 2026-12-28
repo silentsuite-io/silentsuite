@@ -289,6 +289,16 @@ export function setSessionRenewer(
 }
 
 /**
+ * Send every SDK request through `transport` instead of the browser's XMLHttpRequest, for a page
+ * that may not reach the server itself; null restores the default. It rejects when no answer came.
+ */
+export function setRequestTransport(
+  transport: Parameters<typeof Etebase.Account.setRequestTransport>[0],
+): void {
+  Etebase.Account.setRequestTransport(transport);
+}
+
+/**
  * Log out and invalidate the session.
  */
 export async function logout(account: Etebase.Account): Promise<void> {

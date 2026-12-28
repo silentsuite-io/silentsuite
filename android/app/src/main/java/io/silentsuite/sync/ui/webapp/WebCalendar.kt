@@ -55,6 +55,8 @@ internal class WebCalendar private constructor(private val context: Context) {
 
         override fun writeConsent(row: ExactAccountIdentity, value: String?) =
             AccountSettings.writeVerified(manager, row.account(), AccountSettings.KEY_WEB_CALENDAR_ENABLED, value)
+
+        override fun server(row: ExactAccountIdentity) = customServer(row, null)?.base?.toString()
     }
     private val profiles = WebCalendarProfiles(ledger::read, ledger::save, accounts, ::closeViews)
     private val listener = OnAccountsUpdateListener { reconcileRows() }
@@ -80,7 +82,7 @@ internal class WebCalendar private constructor(private val context: Context) {
                     manager.getUserData(row.account(), AccountSettings.KEY_URI),
                     Constants.etebaseServiceUrl,
                     bundle.syncServerOrigin,
-                ) -> Availability.HOSTED_ACCOUNT_REQUIRED
+                ) && customServer(row, bundle) == null -> Availability.HOSTED_ACCOUNT_REQUIRED
                 else -> Availability.AVAILABLE
             }
         }
@@ -159,10 +161,14 @@ internal class WebCalendar private constructor(private val context: Context) {
         if (profile.state != WebCalendarProfileState.KEPT || !profile.sameAccount(row)) return false
         if (bundle == null) return profile.owner == row
         return webCalendarOperation(false) {
-            WebAppAccountBinding.isHostedAccount(manager.getUserData(row.account(), AccountSettings.KEY_URI),
-                Constants.etebaseServiceUrl, bundle.syncServerOrigin)
+            profile.server == accounts.server(row) &&
+                (WebAppAccountBinding.isHostedAccount(manager.getUserData(row.account(), AccountSettings.KEY_URI),
+                    Constants.etebaseServiceUrl, bundle.syncServerOrigin) || customServer(row, bundle) != null)
         }
     }
+
+    private fun customServer(row: ExactAccountIdentity, bundle: WebAppBundle?): CustomSyncServer? =
+        CustomServerHome.server(manager.getUserData(row.account(), AccountSettings.KEY_URI), bundle)
 
     fun canReviewKept(row: ExactAccountIdentity, offer: WebCalendarOffer): Boolean {
         if (!current(row)) return false

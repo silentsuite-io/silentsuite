@@ -20,6 +20,7 @@ export {
   refreshSession,
   sessionRefreshToken,
   setSessionRenewer,
+  setRequestTransport,
 } from './etebase/client.js';
 export type { LoginEmailChangeSignature, MfaFactor, LogInOptions, RenewedSession } from './etebase/client.js';
 export { cloudBackupTargetDigest } from './etebase/cloud-backup-proof.js';

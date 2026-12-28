@@ -21,6 +21,7 @@ import { safeReturnTo } from '@/app/lib/login-return'
 import { androidBoundAccount, isAndroidBundle, isLoginAllowedForAndroidAccount } from '@/app/lib/android-bundle'
 import { isMfaLoginCancelled } from '@/app/lib/mfa'
 import { adoptAndroidSession, androidSetupBridge, handOffSession, leaveSetup } from '@/app/lib/android-setup'
+import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
 
 type LoginFormData = { email: string; password: string }
 
@@ -141,6 +142,22 @@ function OwnServerForm() {
 const ADOPT_TRIES = 5
 const ADOPT_RETRY_MS = 1_000
 
+/** The user's own server in the Android app: Android holds the sign-in, so there is none to enter here. */
+function OwnServerLogin({ failed }: { failed: boolean }) {
+  const t = useTranslations('SharedAccess')
+  return (
+    <div className="p-6 text-center text-sm text-[rgb(var(--muted))]">
+      <p role="status">{t(failed ? 'accountUnconfirmed' : 'checkingAccount')}</p>
+      {failed && (
+        // A fresh page: Android hands the keys over at most once per load.
+        <Button type="button" variant="outline" className="mt-3 min-h-11" onClick={() => window.location.reload()}>
+          {t('retry')}
+        </Button>
+      )}
+    </div>
+  )
+}
+
 export default function LoginPage() {
   const t = useTranslations('Login')
 const loginSchema = z.object({
@@ -187,11 +204,14 @@ const loginSchema = z.object({
   // The Android sign-in screen: the new Android account always keeps its session, so the
   // remember choice would have no effect there. It is replaced by a plain statement.
   const [androidSetup, setAndroidSetup] = useState(false)
+  const [boundOwnServer, setBoundOwnServer] = useState(false)
+  const [adoptFailed, setAdoptFailed] = useState(false)
   useEffect(() => {
     const bound = androidBoundAccount()
     setAndroidAccount(bound)
     if (bound) setValue('email', bound)
     setAndroidSetup(androidSetupBridge() !== null)
+    setBoundOwnServer(isAndroidOwnServer())
   }, [setValue])
 
   // An account made by the Android web sign-in already holds the session: its empty web home
@@ -216,8 +236,9 @@ const loginSchema = z.object({
         running = false
         const state = useAuthStore.getState()
         if (cancelled || state.isAuthenticated || state.isLoading) return
-        if (adopted) return login(bound, '', undefined, true, adopted)
+        if (adopted) return login(bound, '', adopted.serverUrl, true, adopted)
         if (++tries < ADOPT_TRIES) timer = setTimeout(attempt, ADOPT_RETRY_MS)
+        else setAdoptFailed(true)
       })
     }
     attempt()
@@ -271,6 +292,7 @@ const loginSchema = z.object({
   }
 
   const onSubmit = async (data: LoginFormData) => {
+    if (isAndroidOwnServer()) return
     // The Android sign-in screen: sign in once here and hand the session to the new account.
     const setup = androidSetupBridge()
     if (setup) {
@@ -324,6 +346,8 @@ const loginSchema = z.object({
 
   if (isDesktopBundle && desktopAuthIssue === 'offline') return <DesktopLoginNotice />
   if (androidSetup && ownServer) return <OwnServerForm />
+
+  if (boundOwnServer) return <OwnServerLogin failed={adoptFailed || !!error} />
 
   return (
     <div className="max-w-md mx-auto space-y-6">

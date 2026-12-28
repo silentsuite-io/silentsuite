@@ -81,7 +81,8 @@ import java.io.SequenceInputStream
  * document and an exact account row. The view signs in separately, and native
  * sync, reminders and widgets do not depend on it.
  * Its stored data lives in a web storage profile of its own, one per Android
- * account (see [WebAppAccountBinding]). Hosted accounts only.
+ * account (see [WebAppAccountBinding]). Hosted accounts, and with [CustomServerHome]
+ * an account on the user's own server, whose calls all go through [CustomServerTransport].
  *
  * The debug alias accepts the same account name, type and creation ID as [newIntent].
  */
@@ -93,6 +94,7 @@ class WebAppActivity : BaseActivity() {
     internal var reportDraft: Bundle? = null
     private var listeningForAccounts = false
     private var settingsChannel: WebSettingsChannel? = null
+    private var serverTransport: CustomServerTransport? = null
     private var permissionFlow: NotificationPermissionFlow? = null
     private var homeStatus: WebHomeStatus? = null
     private val isInternalEntry get() = intent.component?.className == WebAppActivity::class.java.name
@@ -219,6 +221,8 @@ class WebAppActivity : BaseActivity() {
         }
         val profile = calendar.enabledProfile(row, bundle) ?: return if (isHome)
             leaveForChoice(row) else refuse(null)
+        // An account on the user's own server has only the web home, which the user chose for it.
+        if (profile.server != null && !isHome) return refuse(null)
         if (isInternalEntry && !calendar.claimView(profile.name, this)) return refuse(null)
         boundRow = row
         boundProfile = profile.name
@@ -228,7 +232,7 @@ class WebAppActivity : BaseActivity() {
         }
         reportDraft = history?.getBundle(STATE_REPORT_DRAFT)
         taskReminderHidden = history?.getBoolean(STATE_TASK_REMINDER_HIDDEN) == true
-        showWebView(bundle, row, profile.name, history)
+        showWebView(bundle, row, profile.name, history, ownServer = profile.server != null)
         if (webView == null || isFinishing) return
         AccountManager.get(this).addOnAccountsUpdatedListener(accountsListener, null, false, arrayOf(App.accountType))
         listeningForAccounts = true
@@ -257,6 +261,7 @@ class WebAppActivity : BaseActivity() {
             }
         }
         if (upgrading) webView?.postDelayed(upgradeTimeout, 10_000L)
+        serverTransport?.resume()
         settingsChannel?.resume()
         homeStatus?.refresh()
     }
@@ -288,6 +293,7 @@ class WebAppActivity : BaseActivity() {
         statusPrompt = null
         webView?.removeCallbacks(upgradeTimeout)
         settingsChannel?.pause()
+        serverTransport?.pause()
         saveCookies()
         super.onPause()
     }
@@ -324,10 +330,13 @@ class WebAppActivity : BaseActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun showWebView(bundle: WebAppBundle, row: ExactAccountIdentity, profile: String, savedInstanceState: Bundle?) {
+    private fun showWebView(
+        bundle: WebAppBundle, row: ExactAccountIdentity, profile: String, savedInstanceState: Bundle?, ownServer: Boolean,
+    ) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
             return unsupportedWebView(row)
-        val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, EngineHost.visiblePaths(bundle))
+        val policy = WebAppRequestPolicy(bundle.origin, if (ownServer) emptySet() else bundle.connectOrigins,
+            EngineHost.visiblePaths(bundle))
         val view = try {
             if (BuildConfig.DEBUG && webViewCreationFailsForTesting) throw AndroidRuntimeException("test")
             WebView(this)
@@ -357,6 +366,7 @@ class WebAppActivity : BaseActivity() {
             // The person signs in with the web app's own form; the view offers to save nothing.
             saveFormData = false
         }
+        var transport: CustomServerTransport? = null
         val channel = try {
             WebSystemBars.listen(view, bundle, onInsets = { enabled ->
                 if (webView === view) {
@@ -377,7 +387,20 @@ class WebAppActivity : BaseActivity() {
                     upgradeSession = if (upgrading) { restored ->
                         view.post { onUpgradeSession(row, restored) }
                     } else null,
-                ).also { it.register(lifecycleScope) }
+                    documentVerified = { transport?.documentVerified() },
+                ).also {
+                    it.register(lifecycleScope)
+                    // The object's presence alone tells the page that it may not use the network itself.
+                    if (ownServer) transport = CustomServerTransport(view, bundle, row, lifecycleScope,
+                        documentLoad = it::verifiedLoad,
+                        // Asked for every frame, so without reading the bundle again.
+                        currentRow = {
+                            isHome && webView === view && !isFinishing && !isDestroyed &&
+                                WebCalendar.get().transferProfileCurrent(row, profile)
+                        },
+                        onStartPage = it::onStartPage,
+                    ).also(CustomServerTransport::register)
+                }
             } else null
         } catch (_: RuntimeException) {
             view.destroy()
@@ -391,7 +414,12 @@ class WebAppActivity : BaseActivity() {
             view.destroy()
             return unsupportedWebView(row)
         }
+        if (ownServer && transport == null) {
+            view.destroy()
+            return unsupportedWebView(row)
+        }
         settingsChannel = channel
+        serverTransport = transport
         val languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
 
         var pageFailed = false
@@ -402,7 +430,7 @@ class WebAppActivity : BaseActivity() {
                 if (BuildConfig.DEBUG)
                     requestObserverForTesting?.invoke(request.url, decision == WebAppRequestPolicy.Request.Network)
                 return when (decision) {
-                    is WebAppRequestPolicy.Request.Bundled -> bundled(bundle, decision.path, 200, "OK") { stream ->
+                    is WebAppRequestPolicy.Request.Bundled -> bundled(bundle, decision.path, 200, "OK", ownServer) { stream ->
                         if (!request.isForMainFrame || request.isRedirect ||
                             bundle.file(decision.path)?.contentType != "text/html") return@bundled stream
                         val document = if (channel != null && load != null)
@@ -410,7 +438,7 @@ class WebAppActivity : BaseActivity() {
                         else stream
                         SequenceInputStream(ByteArrayInputStream(languageMarker), document)
                     }
-                    WebAppRequestPolicy.Request.NotFound -> bundled(bundle, bundle.notFoundPath, 404, "Not Found") { stream ->
+                    WebAppRequestPolicy.Request.NotFound -> bundled(bundle, bundle.notFoundPath, 404, "Not Found", ownServer) { stream ->
                         if (request.isForMainFrame)
                             SequenceInputStream(ByteArrayInputStream(languageMarker), stream)
                         else stream
@@ -450,6 +478,7 @@ class WebAppActivity : BaseActivity() {
                 lastBottomInset = null
                 pageFailed = false
                 channel?.navigationStarted()
+                transport?.navigationStarted()
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
@@ -581,9 +610,9 @@ class WebAppActivity : BaseActivity() {
         }.getOrDefault(false)
 
     private fun bundled(
-        bundle: WebAppBundle, path: String, status: Int, reason: String,
+        bundle: WebAppBundle, path: String, status: Int, reason: String, localOnly: Boolean,
         decorate: (InputStream) -> InputStream = { it },
-    ): WebResourceResponse = WebBundleResponses.bundled(bundle, path, status, reason, decorate)
+    ): WebResourceResponse = WebBundleResponses.bundled(bundle, path, status, reason, localOnly, decorate)
 
     private fun blocked() = WebBundleResponses.blocked()
 
@@ -602,6 +631,8 @@ class WebAppActivity : BaseActivity() {
         boundProfile?.let { WebCalendar.get().detachView(it, this) }
         val view = webView ?: return
         webView = null
+        serverTransport?.close()
+        serverTransport = null
         settingsChannel?.close()
         settingsChannel = null
         (view.parent as? ViewGroup)?.removeView(view)

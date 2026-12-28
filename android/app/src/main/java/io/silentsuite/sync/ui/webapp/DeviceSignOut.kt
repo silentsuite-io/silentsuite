@@ -412,6 +412,8 @@ internal object DeviceSignOut {
         // ledger refuses and only a ledger without another live profile of the row proves nothing new is bound.
         override fun writeMarker(main: ExactAccountIdentity) = main == row && stillBound() &&
             DeviceSignOut.writeMarker(context, marker)
+        private fun ownServer() = DeviceSignOut.onMain { WebCalendar.get().records() }.orEmpty()
+            .any { it.name == profile && it.generation == generation && it.server != null }
         private fun stillBound() = runCatching {
             DeviceSignOut.onMain { WebCalendar.get().records() }!!.filter { it.owner == row && it.live }
                 .all { it.name == profile && it.generation == generation }
@@ -420,6 +422,9 @@ internal object DeviceSignOut {
             writeMarker(context, marker.copy(notesClearing = true))
         override fun nativeKeys(main: ExactAccountIdentity) = DeviceSignOut.nativeKeys(context, main)
         override fun endSessions(main: ExactAccountIdentity): Boolean {
+            // An account on the user's own server has one session, which the coordinator ends with the
+            // account's own HTTPS client. Its page holds no token, and the hosted service is never asked.
+            if (ownServer()) return true
             cookies = DeviceSignOut.onMain { DeviceSignOut.billingCookies(profile) }
             val review = DeviceSignOut.onMain { DeviceSignOut.review(main)?.takeIf { it.profile == profile } }
             // Recovery and process death can leave us unable to verify a separate web session.

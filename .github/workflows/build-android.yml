@@ -221,6 +221,11 @@ jobs:
               $app/main/java/io/silentsuite/sync/ui/AppSettingsActivity.kt \
               $app/main/java/io/silentsuite/sync/ui/ClientCertificateActivity.kt \
               $app/main/res/layout/activity_client_certificate.xml \
+              $app/main/java/io/silentsuite/sync/ui/setup/SessionDestinationGuard.kt \
+              $app/main/java/io/silentsuite/sync/ui/webapp/CustomSyncServer.kt \
+              $app/main/java/io/silentsuite/sync/ui/webapp/CustomServerHome.kt \
+              $app/main/java/io/silentsuite/sync/ui/webapp/CustomServerProtocol.kt \
+              $app/main/java/io/silentsuite/sync/ui/webapp/CustomServerTransport.kt \
               $app/main/java/io/silentsuite/sync/ui/setup/BaseConfigurationFinder.kt \
               $app/main/java/io/silentsuite/sync/ui/setup/LoginFailureMessagePolicy.kt \
               $app/main/res/xml/settings_advanced.xml $app/main/res/xml/network_security_config.xml || status=$?

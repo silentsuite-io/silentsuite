@@ -10,6 +10,7 @@
  */
 import { create } from 'zustand'
 import { securityKeysEnabled, type createSecurityKey, type requestSecurityKey } from './webauthn'
+import { serverFetch } from '@/app/lib/android-server-transport'
 import { serverBase } from '@/app/lib/sync-session-identity'
 import { getAccountEpoch, isCurrentAccountEpoch, LOGOUT_GENERATION_KEY, readLogoutGeneration } from '@/app/lib/account-epoch'
 
@@ -159,7 +160,7 @@ async function call(
   let res: Response
   const send = (token: string | null) => {
     if (init.current && !init.current()) throw new MfaLoginCancelled()
-    return fetch(mfaUrl(session.serverUrl, route), {
+    return serverFetch(mfaUrl(session.serverUrl, route), {
       signal: init.signal, cache: 'no-store', redirect: 'error',
       method: init.method,
       headers: {

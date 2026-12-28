@@ -16,6 +16,7 @@ import android.util.Base64
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -23,16 +24,19 @@ import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import com.etebase.client.Client
 import com.etebase.client.FetchOptions
 import com.etebase.client.User
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.ClientCertificateAlerts
 import io.silentsuite.sync.Constants
+import io.silentsuite.sync.ui.webapp.CustomSyncServer
 import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
+import io.silentsuite.sync.SessionBlob
 import io.silentsuite.sync.syncadapter.SyncNotification
 import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.ClientCertificateSelection
@@ -42,8 +46,15 @@ import io.silentsuite.sync.ui.setup.LoginCredentials
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy.Message
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import io.silentsuite.sync.ui.webapp.CustomServerHome
+import io.silentsuite.sync.ui.webapp.WebAppActivity
+import io.silentsuite.sync.ui.webapp.WebHome
+import io.silentsuite.sync.ui.webapp.WebHomeGateOverride
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONObject
+import org.json.JSONTokener
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -60,6 +71,8 @@ import java.security.cert.CertificateFactory
 import java.security.spec.PKCS8EncodedKeySpec
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Client certificates against a real proxy: the self-hosting guide's Caddy client
@@ -149,6 +162,18 @@ class MtlsRuntimeTest {
         assertNull(config.error)
         assertNotNull(config.etebaseSession)
 
+        // Prove the signed-in SDK can use the restricted Android client through the same
+        // private CA and KeyChain selection. No WebView or second sign-in is involved.
+        val selected = requireNotNull(CustomSyncServer.fromAccount(url, emptySet()))
+        HttpClient.Builder(context, interactiveCertificates = false, networkLogging = false).build().use { http ->
+            val tls = EtebaseClientCertificates.httpClient(context, http.okHttpClient, url)
+            val client = selected.restrict(tls)
+            assertEquals(listOf(okhttp3.Protocol.HTTP_1_1), client.protocols)
+            val restored = com.etebase.client.Account.restore(Client.create(client, selected.base.toString()),
+                requireNotNull(config.etebaseSession), null)
+            restored.collectionManager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
+        }
+
         val manager = AccountManager.get(context)
         val account = Account(config.userName, App.accountType)
         val creationId = "mtls-" + UUID.randomUUID()
@@ -219,9 +244,82 @@ class MtlsRuntimeTest {
                 instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList()) }
             }
             UiDevice.getInstance(instrumentation).pressHome()
+
+            webHomeUsesTheCertificate(ExactAccountIdentity(account.type, account.name, creationId), url, username,
+                requireNotNull(settings.etebaseSession)) { EtebaseClientCertificates.setAlias(context, origin, it) }
         } finally {
             EtebaseClientCertificates.setAlias(context, origin, null)
             manager.removeAccountExplicitly(account)
+        }
+    }
+
+    /**
+     * The bundled web home of this account: the page's calls reach the server over Android's client
+     * certificate and private CA, while the page itself neither reaches it nor sees the access token.
+     * The page is the small fixture bundle, so the script speaks the channel itself.
+     */
+    private fun webHomeUsesTheCertificate(row: ExactAccountIdentity, url: String, username: String, session: String,
+                                          choose: (String?) -> Unit) {
+        val token = requireNotNull(SessionBlob.token(session))
+        fun setHome(enabled: Boolean): Boolean {
+            var done = false
+            instrumentation.runOnMainSync { done = WebHome.setChoice(context, row, enabled) }
+            return done
+        }
+        choose("Allowed device")
+        WebAppActivity.assetsOverride = instrumentation.context.assets
+        try {
+            assertFalse("off by default", setHome(true))
+            WebHomeGateOverride.customServers = true
+            assertTrue(setHome(true))
+            ActivityScenario.launch<WebAppActivity>(
+                WebAppActivity.homeIntent(context, Account(row.name, row.type), row.creationId)).use { scenario ->
+                fun evaluate(script: String): Any? {
+                    var answer: String? = null
+                    val answered = CountDownLatch(1)
+                    scenario.onActivity { activity ->
+                        requireNotNull(activity.webViewForTesting) { "no web view" }
+                            .evaluateJavascript(script) { answer = it; answered.countDown() }
+                    }
+                    assertTrue("the page answers", answered.await(15, TimeUnit.SECONDS))
+                    return JSONTokener(answer ?: "null").nextValue()
+                }
+                fun await(what: String, script: String): JSONObject {
+                    val deadline = SystemClock.uptimeMillis() + 60_000
+                    while (true) {
+                        val state = evaluate(script)
+                        if (state is JSONObject && state.has("done")) return state
+                        if (SystemClock.uptimeMillis() > deadline) throw AssertionError("$what: $state")
+                        SystemClock.sleep(200)
+                    }
+                }
+                await("page", "document.readyState === 'complete' && window.silentSuiteAndroidServer ? { done: true } : document.readyState")
+                evaluate(OWN_SERVER_PAGE)
+                val first = await("first run", "window.own")
+                assertEquals("$first", "$url $username", first.optString("bound"))
+                val seed = first.optString("seed")
+                assertEquals("$first", CustomServerHome.PAGE_TOKEN, SessionBlob.token(seed))
+                assertEquals(username, SessionBlob.identity(seed)?.username)
+                assertEquals("handed over once", "refused", first.optString("again"))
+                assertTrue("$first", first.optString("whoami").let { it.startsWith("200 ") && username in it })
+                assertEquals("Android alone signs out", "refused", first.optString("logout"))
+                assertEquals("blocked", first.optString("direct"))
+                assertFalse("no token in the page", token in first.toString())
+
+                fun again(): String {
+                    evaluate("window.own = {}; window.ownCall('authentication/whoami/').then((a) => { window.own = { done: true, answer: a } }); 0")
+                    return await("another call", "window.own").optString("answer")
+                }
+                // Android's choice of certificate applies to the page's next call.
+                choose(null)
+                assertEquals("network", again())
+                choose("Allowed device")
+                assertTrue(again().startsWith("200 "))
+            }
+        } finally {
+            setHome(false)
+            WebHomeGateOverride.customServers = false
+            WebAppActivity.assetsOverride = null
         }
     }
 
@@ -283,5 +381,52 @@ class MtlsRuntimeTest {
             if (SystemClock.uptimeMillis() > deadline) throw AssertionError("Client certificate summary did not refresh")
             SystemClock.sleep(100)
         }
+    }
+
+    private companion object {
+        /** A minimal page side of the own-server channel; its results land in `window.own`. */
+        val OWN_SERVER_PAGE = """
+            (() => {
+              const bridge = window.silentSuiteAndroidServer, asked = {}, own = window.own = {};
+              let count = 0;
+              const send = (frame) => bridge.postMessage(JSON.stringify({ v: 1, ...frame }));
+              bridge.addEventListener('message', ({ data }) => {
+                const frame = JSON.parse(data), call = asked[frame.id];
+                if (!call) return;
+                if (frame.op === 'head') { call.status = frame.status; return; }
+                if (frame.op !== 'data') return call.done(frame);
+                call.body += atob(frame.data);
+                if (frame.last) call.done(call); else send({ id: frame.id, op: 'ack', seq: frame.seq });
+              });
+              const ask = (frame) => new Promise((done) => {
+                const id = 'probe-' + ++count;
+                asked[id] = { done, body: '' };
+                send({ id, ...frame });
+              });
+              const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+              const open = (method, path) => ask({ op: 'open', method, path, query: '', accept: 'application/json', type: '', size: 0 });
+              window.ownCall = async (path) => { const a = await open('GET', path); return a.code || a.status + ' ' + a.body; };
+              (async () => {
+                let bound, seed;
+                for (let i = 0; i < 20 && !(bound && bound.op === 'bound'); i++) {
+                  bound = await Promise.race([ask({ op: 'bind' }), pause(1000)]);
+                  if (bound && bound.op !== 'bound') await pause(500);
+                }
+                own.bound = bound && bound.server + ' ' + bound.username;
+                for (let i = 0; i < 20 && !(seed && seed.body); i++) {
+                  seed = await ask({ op: 'adopt' });
+                  if (!seed.body) await pause(500);
+                }
+                own.seed = seed.body;
+                own.again = (await ask({ op: 'adopt' })).code;
+                own.whoami = await window.ownCall('authentication/whoami/');
+                own.logout = (await open('POST', 'authentication/logout/')).code;
+                own.direct = await fetch(bound.server + 'api/v1/authentication/is_etebase/', { mode: 'no-cors' })
+                  .then(() => 'reached', () => 'blocked');
+                own.done = true;
+              })().catch((error) => { own.done = true; own.error = String(error); });
+              return 0;
+            })()
+        """.trimIndent()
     }
 }

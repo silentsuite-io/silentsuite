@@ -7,4 +7,8 @@ internal object WebHomeGateOverride {
     @VisibleForTesting
     @Volatile
     var forceOff = false
+
+    @VisibleForTesting
+    @Volatile
+    var customServers = false
 }

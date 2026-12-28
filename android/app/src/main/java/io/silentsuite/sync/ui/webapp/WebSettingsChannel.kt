@@ -41,6 +41,8 @@ internal class WebSettingsChannel(
     private val guide: WebGuideImport?,
     private val offerReady: () -> Boolean,
     private val upgradeSession: ((Boolean) -> Unit)? = null,
+    /** Runs when a document of this view was verified, whether or not the screen is in front. */
+    private val documentVerified: () -> Unit = {},
 ) {
     private val protectedPaths = if (setup) setOf(SETUP_PATH) else appPaths
 
@@ -178,6 +180,7 @@ internal class WebSettingsChannel(
                 proof.load == loads.get() && isShippedPage(view.url, documentPaths) && currentRow() &&
                 served.compareAndSet(proof, null)) {
                 committed = proof
+                documentVerified()
                 refresh()
             }
         }
@@ -355,6 +358,11 @@ internal class WebSettingsChannel(
             }
         }
     }
+
+    /** The verified document on screen, also after a change of route inside it. Null from the next load on. */
+    fun verifiedLoad(): Long? = committed?.load?.takeIf { !closed && loads.get() == it && path(view.url) != null }
+
+    fun onStartPage(): Boolean = path(view.url) == bundle.startPath
 
     fun canEnableMasterSync() = currentRow() && actions.canEnableMasterSync(row)
 

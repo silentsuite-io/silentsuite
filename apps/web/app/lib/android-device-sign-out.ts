@@ -1,5 +1,6 @@
 'use client'
 
+import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { captureSignOutAccount, isSignOutAccountCurrent, readLocalOnlyChanges, type SignOutAccount } from '@/app/lib/local-only-changes'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -44,7 +45,8 @@ export async function deviceSignOutCount(account: SignOutAccount): Promise<numbe
 export async function reviewDeviceSignOut(account = captureSignOutAccount(), active = () => true): Promise<'opened' | 'failed' | 'unavailable'> {
   const client = connectAndroidSettings()
   // Without the native bridge (not the Android home) the page keeps its own sign-out.
-  if (!client) return 'unavailable'
+  // On the user's own server only Android can end the session, so nothing is removed here either.
+  if (!client) return isAndroidOwnServer() ? 'failed' : 'unavailable'
   try {
     const webCount = await pageCount(account)
     if (!active() || !isSignOutAccountCurrent(account)) return 'failed'
@@ -60,6 +62,8 @@ export async function reviewDeviceSignOut(account = captureSignOutAccount(), act
 
 function ownSyncToken(): string | undefined {
   try {
+    // There the page's copy of the session carries no usable token.
+    if (isAndroidOwnServer()) return undefined
     const token = (useEtebaseStore.getState().account as { authToken?: unknown } | null)?.authToken
     // The bridge frame is bounded; a token that does not fit is not sent and simply expires on the server.
     return typeof token === 'string' && token.length > 0 && new TextEncoder().encode(token).length <= 512 ? token : undefined

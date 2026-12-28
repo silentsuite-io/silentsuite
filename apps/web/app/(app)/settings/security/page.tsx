@@ -17,6 +17,7 @@ import { normalizeServerUrl } from '@/app/lib/server-url'
 import { withSessionLock } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
 import { DeleteAccountSection } from '@/app/(app)/settings/security/delete-account-section'
 import { TwoFactorSection, useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
 import { MfaCodeField, mfaFactor, useMfaErrorText, useReauthFailureText } from '@/app/components/mfa-code-field'
@@ -492,7 +493,8 @@ function WebSecurityPage() {
       <TwoFactorSection {...mfa} />
       <RestoreDiagnosticsSection />
       {/* A status that is not confirmed counts as unknown: the server asks for a code if needed. */}
-      <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />
+      {/* On the user's own server Android holds the session, which a change made here would replace. */}
+      {!isAndroidOwnServer() && <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />}
       {!isAndroidBundle && accountMode !== 'unresolved' && (
         // Remount on a mode or account change so an open dialog never carries over.
         <DeleteAccountSection key={`${accountMode}:${user?.id ?? 'none'}`} mode={accountMode} mfaEnabled={mfa.check === 'known' && mfa.status?.enabled} />

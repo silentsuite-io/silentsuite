@@ -32,6 +32,21 @@ internal object SessionBlob {
         MsgpackRange.string(opened.plain, range)
     }.getOrNull()
 
+    /** Who a saved session belongs to, with the public key, on which server, and whether it carries a renewal grant. */
+    class Identity(val username: String, val pubkey: ByteArray, val server: String, val renewable: Boolean)
+
+    /** The identity the authenticated save itself states, or null when it can't be read. */
+    fun identity(session: String): Identity? = runCatching {
+        val plain = open(session).plain
+        val user = plain.sliceArray(requireNotNull(MsgpackRange.mapValue(plain, "user")))
+        Identity(
+            MsgpackRange.string(user, requireNotNull(MsgpackRange.mapValue(user, "username"))),
+            MsgpackRange.binary(user, requireNotNull(MsgpackRange.mapValue(user, "pubkey"))),
+            MsgpackRange.string(plain, requireNotNull(MsgpackRange.mapValue(plain, "serverUrl"))),
+            MsgpackRange.mapValue(plain, "refreshToken") != null,
+        )
+    }.getOrNull()
+
     /** [session] with its access token [expected] replaced by [token], or null if it doesn't hold [expected]. */
     fun withToken(session: String, expected: String, token: String): String? = runCatching {
         val opened = open(session)

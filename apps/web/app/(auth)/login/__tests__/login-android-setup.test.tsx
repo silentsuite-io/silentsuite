@@ -2,6 +2,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { adoptAndroidSession, handOffSession, leaveSetup } from '@/app/lib/android-setup'
+import { installOwnServer, ownServerNative } from '@/app/lib/__tests__/own-server-native'
 
 const bridge = vi.hoisted(() => ({ present: false }))
 const authState = {
@@ -170,6 +171,39 @@ describe('Android web home adoption', () => {
       expect(adoptAndroidSession).toHaveBeenCalledTimes(5)
       expect(authState.login).not.toHaveBeenCalled()
     } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('Android web home on the user\'s own server', () => {
+  it('takes the account over with its server and never asks for a password', async () => {
+    installOwnServer(ownServerNative({}))
+    try {
+      bound.account = 'First.User'
+      const adopted = { savedSession: 'copy', accountFingerprint: 'fp', serverUrl: 'https://sync.example.invalid/work/' }
+      vi.mocked(adoptAndroidSession).mockResolvedValue(adopted)
+      renderWithIntl(<LoginPage />)
+      await waitFor(() => expect(authState.login).toHaveBeenCalledWith('First.User', '', adopted.serverUrl, true, adopted))
+      expect(screen.getByRole('status')).toHaveTextContent('Checking your account')
+      expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument()
+    } finally {
+      installOwnServer(null)
+    }
+  })
+
+  it('offers only to try again when Android does not hand the account over', async () => {
+    vi.useFakeTimers()
+    installOwnServer(ownServerNative({}))
+    try {
+      bound.account = 'First.User'
+      renderWithIntl(<LoginPage />)
+      for (let i = 0; i < 6; i++) await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+      expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument()
+      expect(authState.login).not.toHaveBeenCalled()
+    } finally {
+      installOwnServer(null)
       vi.useRealTimers()
     }
   })

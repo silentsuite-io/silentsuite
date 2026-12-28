@@ -44,12 +44,13 @@ internal class WebCalendarLedgerFile(base: File) {
                 generation = entry.getLong("generation"),
                 state = WebCalendarProfileState.valueOf(entry.getString("state")),
                 keptCount = entry.getLong("keptCount"),
+                server = if (entry.has("server")) entry.getString("server") else null,
             )
         }
         val last = root.getLong("lastGeneration")
         require(last >= 0 && profiles.all {
             it.generation in 1..last && it.keptCount >= 0 && PROFILE_NAME.matches(it.name) &&
-                (it.owner != null || !it.allowsCalendar)
+                (it.owner != null || !it.allowsCalendar) && it.server?.startsWith("https://") != false
         })
         require(profiles.distinctBy { it.name }.size == profiles.size)
         require(profiles.distinctBy { it.generation }.size == profiles.size)
@@ -66,6 +67,7 @@ internal class WebCalendarLedgerFile(base: File) {
                 put("generation", profile.generation)
                 put("state", profile.state.name)
                 put("keptCount", profile.keptCount)
+                profile.server?.let { put("server", it) }
                 profile.owner?.let { owner ->
                     put("owner", JSONObject()
                         .put("type", owner.type).put("name", owner.name).put("creationId", owner.creationId))
