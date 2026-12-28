@@ -237,9 +237,10 @@ internal class WebSettingsActions(
                 unavailable()
                 return
             }
-            var accepted = false
-            fun cancel() {
-                if (request.operation == Operation.useReport) return // Dismiss also covers interruption by pause.
+            var settled = false
+            fun decline() {
+                if (settled) return
+                settled = true
                 complete(null, WebSettingsProtocol.Error.CANCELLED)
             }
             dialog = MaterialAlertDialogBuilder(activity)
@@ -248,21 +249,18 @@ internal class WebSettingsActions(
                 .setMessage(message)
                 .setPositiveButton(positiveLabel) { _, _ ->
                     if (allowed()) {
-                        accepted = true
+                        settled = true
                         apply()
                     }
                 }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> cancel() }
-                .setOnCancelListener { cancel() }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> decline() }
+                .setOnCancelListener { decline() }
                 .show().also { shown ->
                     shown.setOnDismissListener {
                         if (dialog === shown) dialog = null
-                        // On pause Android dismisses the confirmation without invoking Cancel.
-                        if (request.operation == Operation.useReport && !accepted) {
-                            activity.lifecycleScope.launch {
-                                activity.lifecycle.withResumed { complete(null, WebSettingsProtocol.Error.CANCELLED) }
-                            }
-                        }
+                        // Leaving the app closes the question without Cancel. The page waits for an answer
+                        // with its controls off, and it can only receive one after the return.
+                        if (!settled) activity.lifecycleScope.launch { activity.lifecycle.withResumed { decline() } }
                     }
                 }
         }
@@ -544,14 +542,26 @@ internal class WebSettingsActions(
                 }
                 WebSettingsProtocol.Operation.openAccountPicker -> {
                     if (dialog != null) return unavailable()
-                    dialog = NativeAccountPicker.show(activity, row, allowed, ::unavailable,
-                        cancel = { complete(null, WebSettingsProtocol.Error.CANCELLED) }) { selected ->
+                    var answered = false
+                    fun cancelPicker() {
+                        if (answered) return
+                        answered = true
+                        complete(null, WebSettingsProtocol.Error.CANCELLED)
+                    }
+                    dialog = NativeAccountPicker.show(activity, row, allowed, {
+                        answered = true
+                        unavailable()
+                    }, cancel = ::cancelPicker) { selected ->
+                        answered = true
                         val opened = WebHome.openSelected(activity, selected) ||
                             open(HomeActivity.newIntent(activity, selected))
                         done(opened)
                         if (opened) activity.closeProfile()
                     }?.also { shown ->
-                        shown.setOnDismissListener { if (dialog === shown) dialog = null }
+                        shown.setOnDismissListener {
+                            if (dialog === shown) dialog = null
+                            if (!answered) activity.lifecycleScope.launch { activity.lifecycle.withResumed { cancelPicker() } }
+                        }
                     }
                 }
                 Operation.openSignInAgain -> {

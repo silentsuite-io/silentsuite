@@ -1468,6 +1468,14 @@ class WebAppActivityRuntimeTest {
                 val cancelOff = request(false)
                 pressDialog(android.R.string.cancel)
                 assertEquals("cancelled", awaitSettingsReply(scenario, cancelOff).getString("error"))
+                // Leaving the app closes the question. The page still gets its answer and is usable again.
+                for ((operation, args) in listOf("setUseWebHome" to """{"enabled":false}""", "openAccountPicker" to "{}")) {
+                    val left = postSettings(scenario, operation, args)
+                    onView(withText(android.R.string.cancel)).inRoot(isDialog()).check(matches(isDisplayed()))
+                    scenario.moveToState(Lifecycle.State.STARTED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    assertEquals(operation, "cancelled", awaitSettingsReply(scenario, left).getString("error"))
+                }
                 assertEquals(true, WebHome.choice(context, row))
                 snapshot(scenario, useHome = true, canRecover = true)
 
