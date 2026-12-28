@@ -331,7 +331,7 @@ final class PictureTests: AppTestCase {
         for (name, page) in pages.dropLast() {
             app.buttons[page].click()
             if name == "notes" {
-                XCTAssertTrue(text("Lisbon in December", in: app).waitForExistence(timeout: 5))
+                XCTAssertTrue(noteRow("Lisbon in December", in: app).waitForExistence(timeout: 5))
             }
             if name == "tasks" {
                 XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
@@ -366,7 +366,7 @@ final class PictureTests: AppTestCase {
                 take("tasks-quick-add-due")
             }
             if name == "notes" {
-                text("Lisbon in December", in: app).click()
+                noteRow("Lisbon in December", in: app).click()
                 XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
                 take("notes-preview")
                 app.buttons["Edit"].firstMatch.click()
@@ -378,7 +378,7 @@ final class PictureTests: AppTestCase {
                 XCTAssertTrue(app.textViews["note-body"].waitForExistence(timeout: 5))
                 app.buttons["Done"].firstMatch.click()
                 XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
-                text("Planning", in: app).click()
+                noteRow("Planning", in: app).click()
                 XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
                 app.buttons["Edit"].firstMatch.click()
                 XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
@@ -387,13 +387,13 @@ final class PictureTests: AppTestCase {
                 app.buttons["Done"].firstMatch.click()
                 XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
                 app.buttons["Work"].firstMatch.click()
-                XCTAssertTrue(text("Lisbon in December", in: app).waitForNonExistence(timeout: 5))
+                XCTAssertTrue(noteRow("Lisbon in December", in: app).waitForNonExistence(timeout: 5))
                 take("notes-notebook")
                 app.buttons["All notebooks"].click()
-                XCTAssertTrue(text("Lisbon in December", in: app).waitForExistence(timeout: 5))
+                XCTAssertTrue(noteRow("Lisbon in December", in: app).waitForExistence(timeout: 5))
                 let field = app.textFields["search"]
                 type("plan", into: field)
-                XCTAssertTrue(text("Empty page", in: app).waitForNonExistence(timeout: 5))
+                XCTAssertTrue(noteRow("Empty page", in: app).waitForNonExistence(timeout: 5))
                 take("notes-search")
                 type("xyz", into: field)
                 XCTAssertTrue(text("No matching notes", in: app).waitForExistence(timeout: 5))

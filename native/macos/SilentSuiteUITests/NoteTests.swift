@@ -5,7 +5,7 @@ final class NoteTests: AppTestCase {
     func testNewNoteInNotebookByKeyboard() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        XCTAssertTrue(text("Planning", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         let picker = app.buttons["new-note-in"]
         let search = app.textFields["new-note-search"]
         picker.click()
@@ -25,13 +25,13 @@ final class NoteTests: AppTestCase {
         app.buttons["Done"].firstMatch.click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
         app.buttons["Work"].firstMatch.click()
-        XCTAssertTrue(text("Office plan", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Office plan", in: app).waitForExistence(timeout: 5))
     }
 
     func testActionsAndPreviewKeepUnsentDraft() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        let row = text("Lisbon in December", in: app)
+        let row = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.click()
         let edit = app.buttons["Edit"].firstMatch
@@ -45,6 +45,10 @@ final class NoteTests: AppTestCase {
         let actions = app.buttons["Note actions"]
         actions.click()
         let show = app.buttons["Show preview"]
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+        XCTAssertTrue(show.waitForNonExistence(timeout: 5))
+        actions.click()
         XCTAssertTrue(show.waitForExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(show.waitForNonExistence(timeout: 5))
@@ -73,14 +77,14 @@ final class NoteTests: AppTestCase {
         app.typeKey("s", modifierFlags: .command)
         XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 6))
         app.buttons["Done"].firstMatch.click()
-        XCTAssertTrue(text("Trip agenda", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Trip agenda", in: app).waitForExistence(timeout: 5))
     }
 
     func testVisibleNotebooksAndSearch() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        let trip = text("Lisbon in December", in: app)
-        let work = text("Planning", in: app)
+        let trip = noteRow("Lisbon in December", in: app)
+        let work = noteRow("Planning", in: app)
         XCTAssertTrue(trip.waitForExistence(timeout: 5), app.debugDescription)
         app.buttons["Work"].firstMatch.click()
         XCTAssertTrue(trip.waitForNonExistence(timeout: 5))
@@ -108,11 +112,14 @@ final class NoteTests: AppTestCase {
     func testKeyboardPreview() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        XCTAssertTrue(text("Planning", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         app.typeKey("f", modifierFlags: .command)
         app.typeKey(.tab, modifierFlags: [])
         app.typeKey(.home, modifierFlags: [])
+        XCTAssertTrue(noteRow("Lisbon in December", in: app).isSelected)
         app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(noteRow("Planning", in: app).isSelected)
+        XCTAssertFalse(noteRow("Lisbon in December", in: app).isSelected)
         app.typeKey(.return, modifierFlags: [])
         let note = app.staticTexts["note-text"]
         XCTAssertTrue(note.waitForExistence(timeout: 5), app.debugDescription)
@@ -123,7 +130,7 @@ final class NoteTests: AppTestCase {
     func testExistingNoteSurvivesResizeAndFailedQuit() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        let trip = text("Lisbon in December", in: app)
+        let trip = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(trip.waitForExistence(timeout: 5))
         trip.click()
         let edit = app.buttons["Edit"].firstMatch
@@ -164,7 +171,7 @@ final class NoteTests: AppTestCase {
         replaceTitle("Recovered trip", in: app)
         app.buttons["Done"].firstMatch.click()
         XCTAssertTrue(title.waitForNonExistence(timeout: 5))
-        let saved = text("Recovered trip", in: app)
+        let saved = noteRow("Recovered trip", in: app)
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         saved.click()
         let preview = app.staticTexts["note-text"]
@@ -176,7 +183,7 @@ final class NoteTests: AppTestCase {
     func testExistingNoteRecoveryStaysWithItsAccount() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        let row = text("Planning", in: app)
+        let row = noteRow("Planning", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.click()
         let edit = app.buttons["Edit"].firstMatch
@@ -208,13 +215,13 @@ final class NoteTests: AppTestCase {
         replaceTitle("Recovered plan", in: app)
         app.buttons["Done"].firstMatch.click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
-        XCTAssertTrue(text("Recovered plan", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Recovered plan", in: app).waitForExistence(timeout: 5))
     }
 
     func testTypingDuringCreateUpdatesTheSameNote() {
         let app = launchDemo(arguments: ["--slow-note-response"])
         app.buttons["Notes"].click()
-        XCTAssertTrue(text("Planning", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         create("First version", in: app)
         XCTAssertTrue(app.sheets.firstMatch.exists)
         XCTAssertTrue(text("Saving…", in: app).waitForExistence(timeout: 5))
@@ -224,9 +231,9 @@ final class NoteTests: AppTestCase {
         XCTAssertEqual(titleField(app).value as? String, "Newest version")
         screenshot(app, "notes-saved")
         app.buttons["Done"].firstMatch.click()
-        let row = text("Newest version", in: app)
+        let row = noteRow("Newest version", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        XCTAssertFalse(text("First version", in: app).exists)
+        XCTAssertFalse(noteRow("First version", in: app).exists)
         row.click()
         XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
         app.buttons["Edit"].firstMatch.click()
@@ -243,7 +250,7 @@ final class NoteTests: AppTestCase {
     func testConflictRequiresExplicitCopyAndDoneFlushesEdits() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        let original = text("Planning", in: app)
+        let original = noteRow("Planning", in: app)
         XCTAssertTrue(original.waitForExistence(timeout: 5))
         original.click()
         XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
@@ -260,7 +267,7 @@ final class NoteTests: AppTestCase {
         type("Last edit", into: app.textViews["note-body"])
         app.buttons["Done"].firstMatch.click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
-        let row = text("conflict (conflicted copy)", in: app)
+        let row = noteRow("conflict (conflicted copy)", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.click()
         XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
@@ -270,7 +277,7 @@ final class NoteTests: AppTestCase {
     func testQueuedConflictOnlyMakesOneCopy() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        let trip = text("Lisbon in December", in: app)
+        let trip = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(trip.waitForExistence(timeout: 5))
         trip.click()
         XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
@@ -297,12 +304,12 @@ final class NoteTests: AppTestCase {
     func testPreviewDoesNotResolveImagesOrRawHTML() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        XCTAssertTrue(text("Planning", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         create("Preview safety", in: app)
         type("![Map](https://example.org/map.png)\n<b>HTML</b>\n[Unsafe](file:///tmp/x)",
              into: app.textViews["note-body"])
         app.buttons["Done"].firstMatch.click()
-        let row = text("Preview safety", in: app)
+        let row = noteRow("Preview safety", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.click()
         let note = app.staticTexts["note-text"]
@@ -317,7 +324,7 @@ final class NoteTests: AppTestCase {
     func testErrorAndExpiredSessionKeepDraft() {
         let app = launchDemo()
         app.buttons["Notes"].click()
-        XCTAssertTrue(text("Planning", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         create("refused", in: app)
         type("Keep this draft", into: app.textViews["note-body"])
         XCTAssertTrue(problem(app).waitForExistence(timeout: 6))
@@ -328,6 +335,6 @@ final class NoteTests: AppTestCase {
         replaceTitle("Recovered note", in: app)
         XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 6))
         app.buttons["Done"].firstMatch.click()
-        XCTAssertTrue(text("Recovered note", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(noteRow("Recovered note", in: app).waitForExistence(timeout: 5))
     }
 }

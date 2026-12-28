@@ -90,6 +90,7 @@ private struct NoteBrowser: View {
     @State private var failed = false
     @State private var retry = 0
     @FocusState private var listFocused: Bool
+    @AccessibilityFocusState private var spokenRow: String?
 
     private struct Query: Equatable {
         let search: String
@@ -193,19 +194,25 @@ private struct NoteBrowser: View {
                     LazyVStack(spacing: 6) {
                         ForEach(shown, id: \.id) { note in
                             let book = books.count > 1 ? books.first { $0.id == note.notebookId } : nil
-                            NoteRow(note: note, book: book, display: state.display,
-                                    selected: (state.activeNote?.id ?? opened) == note.id)
-                                .contentShape(.rect)
-                                .focusMark(focused: listFocused && selection == note.id, gap: -2)
-                                .onTapGesture {
-                                    listFocused = true
-                                    selection = note.id
-                                    opened = note.id
-                                }
-                                .accessibilityAction(named: Text("Open note")) {
-                                    selection = note.id
-                                    opened = note.id
-                                }
+                            let current = (state.activeNote?.id ?? opened) == note.id
+                            let highlighted = listFocused && selection == note.id
+                            Button {
+                                listFocused = true
+                                selection = note.id
+                                opened = note.id
+                            } label: {
+                                NoteRow(note: note, book: book, display: state.display, selected: current)
+                                    .contentShape(.rect)
+                                    .focusMark(focused: highlighted, gap: -2)
+                            }
+                            .buttonStyle(Bare())
+                            // One tab stop for the list. VoiceOver follows the keyboard row.
+                            .focusable(false)
+                            .accessibilityLabel(Text(verbatim: note.title))
+                            .accessibilityValue(Text(verbatim: [book?.name, note.excerpt].compactMap { $0 }.joined(separator: ", ")))
+                            .accessibilityIdentifier("note-row")
+                            .accessibilityAddTraits((listFocused ? highlighted : current) ? .isSelected : [])
+                            .accessibilityFocused($spokenRow, equals: note.id)
                         }
                     }
                 }
@@ -213,7 +220,10 @@ private struct NoteBrowser: View {
                 .focusable()
                 .focused($listFocused)
                 .onChange(of: listFocused) {
-                    if listFocused && selection == nil { selection = shown.first?.id }
+                    if listFocused {
+                        if selection == nil { selection = shown.first?.id }
+                        spokenRow = selection
+                    }
                 }
                 .onKeyPress(keys: [.home, .end, .upArrow, .downArrow, .return, .space],
                             phases: [.down, .repeat]) { key in
@@ -229,7 +239,10 @@ private struct NoteBrowser: View {
                         if key.phase == .down { opened = selection }
                         return .handled
                     }
-                    if let selection { proxy.scrollTo(selection) }
+                    if let selection {
+                        proxy.scrollTo(selection)
+                        spokenRow = selection
+                    }
                     return .handled
                 }
             }
@@ -428,6 +441,7 @@ private struct NewNotePicker: View {
     @FocusState private var searching: Bool
     @State private var search = ""
     @State private var highlighted: String?
+    @AccessibilityFocusState private var spokenBook: String?
 
     var body: some View {
         let results = books.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
@@ -445,6 +459,7 @@ private struct NewNotePicker: View {
                     guard !results.isEmpty else { return .ignored }
                     let index = results.firstIndex { $0.id == highlighted } ?? 0
                     highlighted = results[min(results.count - 1, max(0, index + (key.key == .downArrow ? 1 : -1)))].id
+                    spokenBook = highlighted
                     return .handled
                 }
             if results.isEmpty { Text("No matching notebooks").line(.sm).foregroundStyle(Look.muted) }
@@ -467,6 +482,7 @@ private struct NewNotePicker: View {
                             .buttonStyle(Bare())
                             .accessibilityLabel(Text(verbatim: book.name))
                             .accessibilityAddTraits(current == book.id ? .isSelected : [])
+                            .accessibilityFocused($spokenBook, equals: book.id)
                         }
                     }
                 }

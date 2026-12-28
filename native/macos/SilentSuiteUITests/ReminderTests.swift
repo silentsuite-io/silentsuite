@@ -116,7 +116,7 @@ final class ReminderTests: AppTestCase {
         let app = launchDemo()
         turnRemindersOn(app)
         app.buttons["Notes"].click()
-        let row = text("Planning", in: app)
+        let row = noteRow("Planning", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.click()
         let edit = app.buttons["Edit"].firstMatch

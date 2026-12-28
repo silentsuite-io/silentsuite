@@ -27,7 +27,8 @@ enum NotePreviewText {
                 var literal = AttributedString(line)
                 literal.font = Font.system(size: 13, design: .monospaced)
                 result.append(literal)
-            } else if line.hasPrefix("|"), line.hasSuffix("|"), !line.contains("["), !line.contains("<") {
+            } else if line.hasPrefix("|"), line.hasSuffix("|"), !line.contains("["), !line.contains("<"),
+                      !line.contains(where: { "*_~`".contains($0) }) {
                 // Keep pre-aligned pipe tables readable while leaving links to the inline parser.
                 let cells = line.dropFirst().dropLast().split(separator: "|", omittingEmptySubsequences: false)
                 let separator = cells.allSatisfy {
@@ -82,7 +83,7 @@ enum NotePreviewText {
         if heading { text.removeFirst(hashes + 1) }
         if quote { text = "│  " + text.dropFirst(2) }
         for (marker, bullet) in [("- [x] ", "    ☑ "), ("- [X] ", "    ☑ "), ("- [ ] ", "    ☐  "),
-                                 ("  - ", "    •  "), ("- ", "    •  "), ("* ", "    •  ")] {
+                                 ("  - ", "        •  "), ("- ", "    •  "), ("* ", "    •  ")] {
             if text.hasPrefix(marker) {
                 text = bullet + text.dropFirst(marker.count)
                 break

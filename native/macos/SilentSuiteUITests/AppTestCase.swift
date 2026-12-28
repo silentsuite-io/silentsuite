@@ -251,6 +251,10 @@ class AppTestCase: XCTestCase {
         if let title { XCTAssertTrue(event(title, in: app).waitForExistence(timeout: 5), app.debugDescription) }
     }
 
+    func noteRow(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "identifier == 'note-row' AND label == %@", title)).firstMatch
+    }
+
     func text(_ text: String, in app: XCUIApplication) -> XCUIElement {
         app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", text, text)).firstMatch
     }

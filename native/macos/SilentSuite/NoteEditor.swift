@@ -6,7 +6,6 @@ struct NoteEditor: View {
     let inline: Bool
     @State private var note: NoteSession
     @State private var preview = false
-    @State private var layers = Layers()
     @State private var signingIn = false
     @State private var discard = false
     @State private var deleting = false
@@ -58,7 +57,6 @@ struct NoteEditor: View {
         .frame(width: inline ? nil : 580, height: inline ? nil : 440)
         .frame(maxWidth: inline ? .infinity : nil, maxHeight: inline ? .infinity : nil, alignment: .topLeading)
         .background(Look.background)
-        .layered(layers)
         .interactiveDismissDisabled(!inline)
         .onAppear {
             state.activeNote = note
@@ -70,7 +68,6 @@ struct NoteEditor: View {
                 state.activeNote = nil
             }
         }
-        .onChange(of: note.model.isLocked) { if note.model.isLocked { layers = Layers() } }
         .onChange(of: note.draft) { note.edited() }
         .task(id: note.changed ? note.draft : nil) {
             guard note.changed, !note.conflict else { return }
@@ -132,6 +129,9 @@ struct NoteEditor: View {
         }
         .frame(height: 40)
         if note.queued { status.paragraph(.xs).foregroundStyle(Look.muted) }
+        if inline && canDiscard {
+            Button("Discard…") { discard = true }.disabled(note.busy || covered)
+        }
         Group {
             TextField("Note title", text: $session.draft.title)
                 .textFieldStyle(.plain)
@@ -169,6 +169,10 @@ struct NoteEditor: View {
         else if note.changed { Text("Unsaved changes") }
         else if note.queued { Text("Saved on this device. Waiting for a connection.") }
         else if note.id != nil { Text("Saved") }
+    }
+
+    private var canDiscard: Bool {
+        note.changed && (note.problem != nil || note.conflict || !note.canWrite)
     }
 
     private var canSave: Bool {
@@ -217,7 +221,7 @@ struct NoteEditor: View {
                     .disabled(!note.canWrite || note.busy)
             }
             if !inline { Spacer() }
-            if note.changed && (note.problem != nil || note.conflict || !note.canWrite) {
+            if !inline && canDiscard {
                 Button("Discard…") { discard = true }.disabled(note.busy)
             }
             if !inline || note.changed || !note.canWrite || note.conflict {

@@ -94,6 +94,9 @@ struct MenuButton<Label: View>: View {
                 return .handled
             }
             .place($frame)
+            .onDisappear {
+                if layers.isOpen(owner) { layers.closeMenu() }
+            }
     }
 
     private func open() {
