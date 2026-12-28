@@ -291,6 +291,13 @@ function Open-Preferences([string] $Section = 'Region') {
     Show-SettingsSection $Section
 }
 
+function Wait-OfflineCopy([bool] $Keep) {
+    # ToggleState changes immediately, before the core confirms or rolls back the edit.
+    Wait-For "offline copy confirmed ($Keep)" {
+        (Find-Id 'KeepOfflineCopy').Current.IsEnabled -and (Test-On 'KeepOfflineCopy') -eq $Keep
+    } | Out-Null
+}
+
 function Open-Settings {
     Open-Preferences 'Appearance'
     Invoke-Element (Wait-Id 'RemindersButton')

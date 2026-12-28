@@ -327,6 +327,7 @@ foreach ($theme in 'light', 'dark') {
                 ('Mobileapp', 'mobile'), ('Desktopbridge', 'desktop'), ('Experimental', 'experimental'),
                 ('Reportaproblem', 'report')) {
             Show-SettingsSection $route[0]
+            if ($route[0] -eq 'Experimental') { Wait-OfflineCopy $false }
             Take "settings-$($route[1])"
         }
         Click-On 'Calendar' $types::RadioButton
@@ -412,11 +413,19 @@ foreach ($theme in 'light', 'dark') {
         Send '{ENTER}'
         Wait-Id 'ProfileTitle' | Out-Null
         Wait-For 'focus on settings back link' { $auto::FocusedElement.Current.Name -eq 'Back to Settings' } | Out-Null
+        $back = (Wait-Name 'Back to Settings' $types::Button).Current.BoundingRectangle
+        $contentTop = $corner.Top + $edge + $strip
+        Assert ($back.Height -ge 44 -and [Math]::Abs($back.Top + $back.Height / 2 - $contentTop - 86) -le 2 -and
+            [Math]::Abs($back.Left - $corner.Left - 72) -le 2) "narrow Settings back button keeps its position and hit target ($back)"
         Take 'settings-account'
         Send '{ENTER}'
         Wait-For 'focus returns to account' { $auto::FocusedElement.Current.AutomationId -eq 'SettingsAccount' } | Out-Null
         Show-SettingsSection 'CalendarPreferences'
         Assert-CalendarFields
+        # The card starts at x=72 and ends at 752, with a 17 px inset and 4 px focus margins.
+        $field = (Wait-Id 'defaultReminder').Current.BoundingRectangle
+        Assert ([Math]::Abs($field.Left - $corner.Left - 85) -le 2 -and
+            [Math]::Abs($field.Right - $corner.Left - 739) -le 2) "narrow Settings uses the full card width ($field)"
         Take 'settings-calendar'
         Show-SettingsSection 'Region'
         Wait-For 'region preferences ready' { (Find-Id 'timeFormat-12h').Current.IsEnabled } | Out-Null
@@ -424,6 +433,9 @@ foreach ($theme in 'light', 'dark') {
         Show-SettingsSection 'Appearance'
         Wait-Id 'SnoozeDuration' | Out-Null
         Take 'settings-appearance'
+        Show-SettingsSection 'Experimental'
+        Wait-OfflineCopy $false
+        Take 'settings-experimental'
         Click-On 'Expand sidebar'
         Take-SignIn
     }

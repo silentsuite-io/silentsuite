@@ -601,6 +601,10 @@ Check 'data that is locked until there is a connection' {
     Assert (-not (Find-Id 'WaitingButton')) 'nothing to do for a change that waits'
     Assert (-not (Find-Id 'NewButton')) 'no empty calendar'
     Save-Screenshot 'locked'
+    Open-Preferences 'Experimental'
+    Wait-Name 'Connect to the internet to change the offline copy.' | Out-Null
+    Assert (-not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'locked account cannot change the copy'
+    Choose-Page 'Calendar'
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Event 'Stand-up' | Out-Null
     Wait-Name "$(Quoted 'Dinner with the neighbours') is not confirmed by the server." | Out-Null
@@ -612,14 +616,33 @@ Check 'data that is locked until there is a connection' {
     Close-Losing 'The open event is not saved.'
 }
 
-Check 'a change that could not be stored asks before the window closes' {
+Check 'a remembered account refuses an edit when storage fails' {
     Switch-Account 'full-disk'
     Wait-Name 'Windows could not store your data. New changes are not kept on this device.' | Out-Null
     Wait-Name 'Changes on this device could not be read.' | Out-Null
+    Open-Preferences 'Experimental'
+    Wait-Name 'Windows could not store your data. Check device storage and sign in again.' | Out-Null
+    Assert (-not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'broken storage disables the switch'
+    Choose-Page 'Calendar'
+    New-Event 'unconfirmed'
+    Wait-Name 'The change was not saved. It could be neither sent nor kept on this device.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed') 'the refused edit stays open'
+    Save-Screenshot 'full-disk'
+    Close-Losing 'The open event is not saved.'
+}
+
+Check 'a temporary account warns before closing with an unconfirmed change' {
+    Log-Out
+    Switch-To 'RememberBox' $false
+    Send-Name 'temporary'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Experimental'
+    Wait-Name 'Choose “Keep me signed in on this device” when signing in to use an offline copy.' | Out-Null
+    Assert (-not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'a temporary account cannot keep a copy'
+    Choose-Page 'Calendar'
     New-Event 'unconfirmed'
     Wait-Closed
     Wait-Name 'Check again' $types::Button | Out-Null
-    Save-Screenshot 'full-disk'
     Close-Losing '1 change is not confirmed by the server.'
 }
 
@@ -1541,6 +1564,37 @@ Check 'export from Settings shows counts and cancelling the save picker writes n
     Wait-For 'export available again' {
         $script:window.Current.IsEnabled -and (Find-Id 'ExportEvent').Current.IsEnabled
     } | Out-Null
+}
+
+Check 'offline copy is opt-in and does not lose queued edits' {
+    Open-Preferences 'Experimental'
+    Wait-OfflineCopy $false
+    Assert ((Wait-Id 'KeepOfflineCopy').Current.Name -eq 'Keep an offline copy on this device') 'named offline copy switch'
+    (Wait-Id 'KeepOfflineCopy').SetFocus()
+    Send ' '
+    Wait-OfflineCopy $true
+    Wait-For 'last sync shown' { (Find-Id 'CopyMessage').Current.Name -like 'Offline copy enabled. Last synced *' } | Out-Null
+    Choose-Page 'Calendar'
+    Open-Agenda
+    New-Event 'unconfirmed'
+    Wait-Closed
+    Wait-Marked 'unconfirmed'
+    Open-Preferences 'Experimental'
+    Wait-OfflineCopy $true
+    Switch-To 'KeepOfflineCopy' $false
+    Wait-OfflineCopy $false
+    Choose-Page 'Calendar'
+    Wait-Marked 'unconfirmed'
+    Assert ((Get-Sync) -match '1 queued') 'the waiting edit survived removal of the offline copy'
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Wait-Unmarked 'unconfirmed'
+    Open-Preferences 'Experimental'
+    Switch-To 'KeepOfflineCopy' $true
+    Wait-OfflineCopy $true
+    Switch-Account 'another'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Experimental'
+    Wait-OfflineCopy $false
 }
 
 Check 'keyboard navigation in Settings' {

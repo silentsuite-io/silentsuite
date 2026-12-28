@@ -260,11 +260,22 @@ Check 'signing in to stay signed in' {
     Send-Password $env:SS_FIXTURE_PASSWORD
     Send-RecoveryCode $script:codes[1]
     Wait-Event 'Kept' | Out-Null
+    Wait-Synced
+    # The following offline restarts need synced records, not just a remembered session.
+    Open-Preferences 'Experimental'
+    Wait-OfflineCopy $false
+    Switch-To 'KeepOfflineCopy' $true
+    Wait-OfflineCopy $true
+    Wait-For 'last sync shown for the saved copy' { (Find-Id 'CopyMessage').Current.Name -like 'Offline copy enabled. Last synced *' } | Out-Null
 }
 
 $ready = { Wait-Event 'Kept' | Out-Null; Wait-Synced }
 Check 'the next start is signed in and can save' {
     Assert-Disk 'copy', 'session'
+    Open-Preferences 'Experimental'
+    Wait-OfflineCopy $true
+    Choose-Page 'Calendar'
+    Wait-Event 'Kept' | Out-Null
     # The session is too old, so the core renews it, and only the new one opens the app again.
     node $otherClient expire
     Open-Event 'Kept'
@@ -304,6 +315,10 @@ $ready = {
 Check 'a start without a connection shows the calendar and keeps changes' {
     Wait-For 'the sync to say so' { (Get-Sync) -match '^Offline( ·|$)' } | Out-Null
     Save-Screenshot 'real-offline'
+    Open-Preferences 'Experimental'
+    Wait-OfflineCopy $true
+    Wait-For 'last saved data while offline' { (Find-Id 'CopyMessage').Current.Name -like 'Offline. Showing the last saved data.*' } | Out-Null
+    Choose-Page 'Calendar'
     Open-Event 'Kept'
     Set-Text 'LocationBox' 'Room 5b'
     Invoke-Element (Wait-Id 'SaveButton')
@@ -317,6 +332,13 @@ Check 'a start without a connection shows the calendar and keeps changes' {
     Wait-Closed
     Wait-For 'the event to go' { -not (Get-Events 'Lost answer') } | Out-Null
     Wait-For 'the count' { (Get-Sync) -match '^Offline \(3 queued\)' } | Out-Null
+    Open-Preferences 'Experimental'
+    Switch-To 'KeepOfflineCopy' $false
+    Wait-OfflineCopy $false
+    Wait-For 'three edits still queued with the copy off' { (Get-Sync) -match '^Offline \(3 queued\)' } | Out-Null
+    # Opt back in before the next offline start. It checks all three edits and their delivery.
+    Switch-To 'KeepOfflineCopy' $true
+    Wait-OfflineCopy $true
     Assert-Disk 'copy', 'session'
     # All three are stored, so the window closes without a question.
 }
@@ -733,6 +755,9 @@ Check 'a session that cannot be read, and one that cannot be stored' {
     Wait-Name 'Windows could not store your session. Sign in again at the next start.' | Out-Null
     Assert ((Wait-Id 'NewButton').Current.IsEnabled) 'changes are possible'
     Save-Screenshot 'session-not-stored'
+    Open-Preferences 'Experimental'
+    Wait-Name 'Windows could not store your data. Check device storage and sign in again.' | Out-Null
+    Assert (-not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'failed session storage cannot enable an offline copy'
     Remove-Item "$folder/session.new"
 }
 

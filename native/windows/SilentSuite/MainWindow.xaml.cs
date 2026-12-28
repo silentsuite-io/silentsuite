@@ -273,7 +273,7 @@ public sealed partial class MainWindow : Window
     {
         if (isClosed) return;
         // Let the writer finish or remove its temporary file before disposing the core.
-        while (main?.WritingExport == true) await Task.Delay(100);
+        while (main?.WritingExport == true || main?.ChangingOfflineCopy == true) await Task.Delay(100);
         if (isClosed) return;
         if (main is { } page && !await page.FlushNote())
         {

@@ -274,8 +274,43 @@ public sealed partial class SettingsPage : UserControl
         ShowValues();
     }
 
+    private void OnOfflineCopy(object sender, RoutedEventArgs e)
+    {
+        if (page.ChangingOfflineCopy || !KeepOfflineCopy.IsEnabled || !IsLoaded ||
+            KeepOfflineCopy.IsOn == (page.CopyStatus?.CopyState == OfflineCopy.Kept)) return;
+        page.ChangeOfflineCopy(this, KeepOfflineCopy.IsOn);
+    }
+
+    internal void ShowOfflineCopy()
+    {
+        if (selected != "Experimental") return;
+        var status = page.CopyStatus;
+        var restriction = page.CopyRestriction;
+        if (!page.ChangingOfflineCopy) KeepOfflineCopy.IsOn = status?.CopyState == OfflineCopy.Kept;
+        KeepOfflineCopy.IsEnabled = restriction is null && !page.IsSaving;
+        var message = page.ChangingOfflineCopy
+            ? (KeepOfflineCopy.IsOn ? "Saving your offline copy…" : "Removing offline copy…")
+            : restriction ?? CopyProgress(status);
+        CopyMessage.Text = message;
+        CopyMessage.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        AutomationProperties.SetHelpText(KeepOfflineCopy, (CopyGuidance.Text + " " + message).TrimEnd());
+    }
+
+    private static string CopyProgress(SyncStatus? status)
+    {
+        if (status is not { CopyState: OfflineCopy.Kept }) return "";
+        if (status.Phase == SyncPhase.Syncing) return "Syncing your offline copy…";
+        if (status.Phase == SyncPhase.Failed) return "Sync failed. Check your connection and device storage, then sync again.";
+        if (status.LastSynced is not { } last)
+            return status.Phase == SyncPhase.Offline ? "You’re offline. Reconnect to finish syncing your offline copy."
+                : "Sync to finish saving your offline copy.";
+        var note = status.Phase == SyncPhase.Offline ? "Offline. Showing the last saved data." : "Offline copy enabled.";
+        return $"{note} Last synced {last.ToLocalTime():g}.";
+    }
+
     internal void ShowValues()
     {
+        ShowOfflineCopy();
         var settings = Dates.Settings;
         var enabled = !busy && signedIn && !page.IsLocked && settings is not null;
         var showSync = !page.IsLocked && page.CanManageLists && (selected != "Calendar" || settings?.Unsent == true);
@@ -481,7 +516,7 @@ public sealed partial class SettingsPage : UserControl
         var compact = XamlRoot is { } root && root.Size.Width < 1024;
         if (narrow == compact) return;
         narrow = compact;
-        overview = narrow;
+        overview = narrow && !page.ChangingOfflineCopy;
         Show();
     }
 
@@ -499,6 +534,7 @@ public sealed partial class SettingsPage : UserControl
     private void Show()
     {
         NavWidth.Width = narrow ? overview ? new GridLength(1, GridUnitType.Star) : new GridLength(0) : new GridLength(232);
+        SettingsContent.Margin = narrow ? new Thickness(0, 4, 0, 24) : new Thickness(0, 28, 10, 24);
         Heading.Visibility = narrow && !overview ? Visibility.Collapsed : Visibility.Visible;
         Sections.Spacing = narrow ? 24 : 16;
         foreach (var rows in groups)
@@ -553,7 +589,9 @@ public sealed partial class SettingsPage : UserControl
         AppearanceTitle.Text = page.Translate("Appearance");
         ProfileTitle.Text = page.Translate("Profile");
         ExportArea.Visibility = selected == "Export" ? Visibility.Visible : Visibility.Collapsed;
-        Other.Visibility = preference || selected is "Account" or "Export" ? Visibility.Collapsed : Visibility.Visible;
+        ExperimentalFields.Visibility = selected == "Experimental" ? Visibility.Visible : Visibility.Collapsed;
+        ExperimentalTitle.Text = page.Translate("Experimental");
+        Other.Visibility = preference || selected is "Account" or "Export" or "Experimental" ? Visibility.Collapsed : Visibility.Visible;
         if (Other.Visibility == Visibility.Visible)
         {
             SectionTitle.Text = page.Translate(selected);

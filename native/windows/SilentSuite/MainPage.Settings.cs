@@ -10,6 +10,57 @@ public sealed partial class MainPage
     internal WindowChoices WindowPreferences => choices;
     internal bool HasDayBounds { get; private set; }
 
+    internal bool ChangingOfflineCopy { get; private set; }
+
+    internal string? CopyRestriction => session switch
+    {
+        not SessionState.SignedIn => "Sign in again to change the offline copy.",
+        _ when IsLocked => "Connect to the internet to change the offline copy.",
+        _ when !isStored || copyState == OfflineCopy.Failed => "Windows could not store your data. Check device storage and sign in again.",
+        SessionState.SignedIn { Remembered: false } => "Choose “Keep me signed in on this device” when signing in to use an offline copy.",
+        _ when CopyStatus is null => "Sync to check the offline copy.",
+        _ => null,
+    };
+
+    internal void ChangeOfflineCopy(SettingsPage source, bool keep) => Try(async () =>
+    {
+        if (IsSaving || CopyRestriction is not null || session is not SessionState.SignedIn owner) return;
+        bool Current() => IsLoaded && source.IsLoaded && SectionArea.Content == source && ReferenceEquals(session, owner);
+        if (!Current()) return;
+
+        ChangingOfflineCopy = true;
+        IsEnabled = false;
+        try
+        {
+            source.ShowOfflineCopy();
+            // The core applies this operation to its current account. Keep navigation
+            // closed from the identity check until the new storage state is known.
+            var state = await core.SessionState();
+            if (!Current() || CopyRestriction is not null ||
+                state is not SessionState.SignedIn { Remembered: true } user ||
+                user.Username != owner.Username || user.ServerUrl != owner.ServerUrl) return;
+            try
+            {
+                await core.SetOfflineCopy(keep);
+            }
+            catch (CoreException)
+            {
+                if (Current()) Tell(keep ? "Could not save an offline copy. Check device storage and try again."
+                    : "Could not confirm removal. Close and reopen SilentSuite.");
+            }
+            // Even a failed write may have changed the storage state.
+            if (!Current()) return;
+            CopyStatus = null;
+            await RefreshSync();
+        }
+        finally
+        {
+            ChangingOfflineCopy = false;
+            IsEnabled = true;
+            if (SectionArea.Content == source) source.ShowOfflineCopy();
+        }
+    });
+
     internal void OpenAdministration()
     {
         if (!IsLocked && session is SessionState.SignedIn { Hosted: false }) Side.Choose(Place.Admin);
