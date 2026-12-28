@@ -264,6 +264,21 @@ fn move_weekday(weekday: Weekday, days: i64) -> Weekday {
 
 /// Whether an event can be saved like this.
 pub(crate) fn check(draft: &EventDraft) -> Result<()> {
+    check_fields(draft)?;
+    check_zone(&draft.span)
+}
+
+pub(crate) fn check_zone(span: &EventSpan) -> Result<()> {
+    if let EventSpan::Timed {
+        zone: Some(zone), ..
+    } = span
+    {
+        resolve_time_zone(zone).ok_or_else(|| invalid("unknown time zone"))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn check_fields(draft: &EventDraft) -> Result<()> {
     match &draft.span {
         EventSpan::AllDay {
             first_day,
@@ -273,11 +288,8 @@ pub(crate) fn check(draft: &EventDraft) -> Result<()> {
                 return Err(invalid("the event ends before it starts"));
             }
         }
-        EventSpan::Timed { start, end, zone } => {
+        EventSpan::Timed { start, end, .. } => {
             let (start, end) = (date_time(*start)?, date_time(*end)?);
-            if let Some(zone) = zone {
-                resolve_time_zone(zone).ok_or_else(|| invalid("unknown time zone"))?;
-            }
             if end < start {
                 return Err(invalid("the event ends before it starts"));
             }
