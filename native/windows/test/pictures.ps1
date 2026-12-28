@@ -99,11 +99,14 @@ function Take-Notes {
     Select-NoteDestination 'Personal Notes'
     Wait-For 'move and all other note commands fit' {
         $body = (Find-Id 'BodyBox').Current.BoundingRectangle
+        $right = $body.Left
         foreach ($id in 'CollectionBox', 'MoveNoteButton', 'PreviewButton', 'DeleteButton', 'SaveButton', 'CloseButton') {
             $command = Find-Id $id
             if (-not $command -or $command.Current.IsOffscreen -or -not $command.Current.IsEnabled) { return $false }
             $rect = $command.Current.BoundingRectangle
-            if ($rect.Width -lt 36 -or $rect.Left -lt $body.Left - 1 -or $rect.Right -gt $body.Right + 1) { return $false }
+            if ($rect.Width -lt 36 -or $rect.Left -lt $right - 1 -or $rect.Right -gt $body.Right + 1) { return $false }
+            if ($id -eq 'CollectionBox' -and $rect.Width -lt 174 * $scale) { return $false }
+            $right = $rect.Right
         }
         return $true
     } | Out-Null
@@ -119,12 +122,23 @@ function Take-Notes {
     Wait-For 'note body below a single toolbar and title' {
         $body = (Find-Id 'BodyBox').Current.BoundingRectangle
         $tools = (Find-Id 'PreviewButton').Current.BoundingRectangle
-        [Math]::Abs($body.Top - $tools.Top - 101 * $scale) -le 3 -and $body.Height -ge 500 * $scale
+        $title = (Find-Id 'TitleBox').Current.BoundingRectangle
+        [Math]::Abs($body.Top - $tools.Top - 101 * $scale) -le 3 -and $body.Height -ge 500 * $scale -and
+            [Math]::Abs($title.Left - $body.Left) -le 2 -and [Math]::Abs($title.Right - $body.Right) -le 2
     } | Out-Null
     Take 'notes-editor'
     Toggle-Element (Wait-Id 'PreviewButton')
     Wait-Id 'FormattedText' | Out-Null
     Wait-Id 'Cell1_1' | Out-Null
+    Assert (Test-On 'PreviewButton') 'Preview stays selected'
+    Assert ((Get-Choice 'Notebook') -eq 'Personal Notes') 'preview notebook'
+    # The dot, padding and arrow use about 68 px beside the notebook name.
+    $book = (Wait-Id 'CollectionBox').Current.BoundingRectangle
+    Assert ($book.Width -ge 174 * $scale) "Personal Notes fits beside the arrow ($book)"
+    foreach ($name in 'Checked', 'Not checked') {
+        $box = (Wait-Name $name $types::CheckBox).Current.BoundingRectangle
+        Assert ([Math]::Abs($box.Width - 14 * $scale) -le 1 -and [Math]::Abs($box.Height - 14 * $scale) -le 1) "square Markdown task ($box)"
+    }
     Take 'notes-preview'
     Send '{ESC}'
     Wait-Closed

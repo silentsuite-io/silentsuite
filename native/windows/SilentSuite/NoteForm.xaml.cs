@@ -57,6 +57,19 @@ public sealed partial class NoteForm : EditorForm
         }
     }
 
+    // A split editor can be much narrower than the window. Keep the notebook
+    // readable even when Move appears beside the other commands.
+    private void OnToolbarSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        bool wrap = args.NewSize.Width < 620;
+        int row = wrap ? 1 : 0;
+        if (Grid.GetRow(Commands) == row) return;
+        Grid.SetRow(Commands, row);
+        Grid.SetColumn(Commands, wrap ? 0 : 2);
+        Grid.SetColumnSpan(Commands, wrap ? 3 : 1);
+        Commands.Margin = new Thickness(0, wrap ? 4 : 0, 0, 0);
+    }
+
     internal MainPage? PreviewPage { get; set; }
 
     internal void ResetPreview()

@@ -142,8 +142,9 @@ public sealed partial class NoteMarkdown : UserControl
                 var check = new CheckBox
                 {
                     IsChecked = done, IsEnabled = false, IsTabStop = false,
-                    MinWidth = 0, MinHeight = 0, Width = 24, Height = 24,
-                    VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(20, 0, 0, 0),
+                    Template = (ControlTemplate)Resources[done ? "CompletedTask" : "EmptyTask"],
+                    MinWidth = 0, MinHeight = 0, Width = 14, Height = 14,
+                    VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(20, 5, 10, 5),
                 };
                 AutomationProperties.SetName(check, done ? "Checked" : "Not checked");
                 row.Children.Add(check);

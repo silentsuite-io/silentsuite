@@ -1504,7 +1504,11 @@ Check 'native Markdown tables, read-only tasks and safe editor preview' {
     Assert ((Wait-Id 'Cell1_1').Current.Name -eq 'Castle') 'table body'
     Assert ((Wait-Id 'Cell2_1').Current.Name -eq 'Palace') 'second row'
     foreach ($name in 'Checked', 'Not checked') {
-        Assert (-not (Wait-Name $name $types::CheckBox).Current.IsEnabled) 'tasks are read-only'
+        $taskBox = Wait-Name $name $types::CheckBox
+        Assert (-not $taskBox.Current.IsEnabled -and -not $taskBox.Current.IsKeyboardFocusable) 'tasks are read-only'
+        $state = (Get-Pattern $taskBox ([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState
+        $expected = if ($name -eq 'Checked') { 'On' } else { 'Off' }
+        Assert ($state -eq $expected) "task state exposed to screen readers ($name)"
     }
     Invoke-Element (Wait-Name 'Close note preview' $types::Button)
     Invoke-Element (Wait-Id 'NewButton')
@@ -1512,8 +1516,10 @@ Check 'native Markdown tables, read-only tasks and safe editor preview' {
     $nl = [Environment]::NewLine
     Set-Text 'BodyBox' ('<div>**literal**</div>' + $nl + $nl + '[blocked](file:///invalid) [safe](https://example.invalid/path) ![tiny](https://images.invalid/private)')
     $source = Get-Text 'BodyBox'
-    Toggle-Element (Wait-Id 'PreviewButton')
+    (Wait-Id 'PreviewButton').SetFocus()
+    Send ' '
     $preview = (Wait-Id 'FormattedText').Current.Name
+    Assert (Test-On 'PreviewButton') 'Space activates Preview'
     Assert ($preview.Contains('<div>**literal**</div>') -and $preview.Contains('blocked safe Image not shown: tiny')) 'HTML and image alt'
     Assert (-not $preview.Contains('images.invalid')) 'no image address'
     Assert (-not (Find-Name 'blocked' $types::Hyperlink)) 'local link is inert'

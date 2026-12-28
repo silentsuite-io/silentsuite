@@ -3,15 +3,77 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
+  <local:EditorForm.Resources>
+    <ControlTemplate x:Key="PreviewTemplate" TargetType="ToggleButton">
+      <Grid x:Name="Face" Background="Transparent">
+        <VisualStateManager.VisualStateGroups>
+          <VisualStateGroup x:Name="CommonStates">
+            <VisualState x:Name="Normal" />
+            <VisualState x:Name="PointerOver">
+              <VisualState.Setters>
+                <Setter Target="Outline.Background" Value="{ThemeResource surface}" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="Pressed">
+              <VisualState.Setters>
+                <Setter Target="Outline.Background" Value="{ThemeResource surface}" />
+                <Setter Target="Face.Opacity" Value="0.75" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="Disabled">
+              <VisualState.Setters>
+                <Setter Target="Face.Opacity" Value="0.5" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="Checked">
+              <VisualState.Setters>
+                <Setter Target="Outline.Visibility" Value="Collapsed" />
+                <Setter Target="Selected.Visibility" Value="Visible" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="CheckedPointerOver">
+              <VisualState.Setters>
+                <Setter Target="Outline.Visibility" Value="Collapsed" />
+                <Setter Target="Selected.Visibility" Value="Visible" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="CheckedPressed">
+              <VisualState.Setters>
+                <Setter Target="Outline.Visibility" Value="Collapsed" />
+                <Setter Target="Selected.Visibility" Value="Visible" />
+                <Setter Target="Face.Opacity" Value="0.75" />
+              </VisualState.Setters>
+            </VisualState>
+            <VisualState x:Name="CheckedDisabled">
+              <VisualState.Setters>
+                <Setter Target="Outline.Visibility" Value="Collapsed" />
+                <Setter Target="Selected.Visibility" Value="Visible" />
+                <Setter Target="Face.Opacity" Value="0.5" />
+              </VisualState.Setters>
+            </VisualState>
+          </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+        <Border x:Name="Outline" CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource border}" />
+        <Border x:Name="Selected" CornerRadius="8" Background="{ThemeResource primary-10}" Visibility="Collapsed">
+          <Border CornerRadius="8" BorderThickness="1" BorderBrush="{ThemeResource primary}" Opacity="0.4" />
+        </Border>
+        <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Grid>
+    </ControlTemplate>
+  </local:EditorForm.Resources>
   <Grid>
     <Grid.RowDefinitions>
-      <RowDefinition Height="40" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="45" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
-    <Grid ColumnSpacing="6">
+    <Grid ColumnSpacing="6" SizeChanged="OnToolbarSizeChanged">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="40" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" MaxWidth="146" />
+        <ColumnDefinition Width="180" />
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
@@ -19,21 +81,25 @@
       <TextBlock x:Name="StatusText" Grid.Column="1" Foreground="{ThemeResource muted}"
           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis"
           Style="{StaticResource text-xs}" ToolTipService.ToolTip="{Binding Text, ElementName=StatusText}" />
-      <StackPanel x:Name="Commands" Grid.Column="2" Orientation="Horizontal" Spacing="4">
+      <StackPanel x:Name="Commands" Grid.Column="2" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="4">
         <Button x:Name="MoveNoteButton" Content="Move" Height="40" Visibility="Collapsed"
             Style="{StaticResource OutlineButton}" Click="OnMove" ToolTipService.ToolTip="Move note" />
         <ToggleButton x:Name="PreviewButton" AutomationProperties.Name="Preview" Height="40"
-            CornerRadius="8" Checked="OnPreview" Unchecked="OnPreview">
+            MinWidth="100" CornerRadius="8" UseSystemFocusVisuals="True" FocusVisualMargin="-4"
+            Template="{StaticResource PreviewTemplate}"
+            Checked="OnPreview" Unchecked="OnPreview">
           <StackPanel Orientation="Horizontal" Spacing="6">
-            <local:Icon Symbol="eye" FontSize="14" />
-            <TextBlock Text="Preview" />
+            <local:Icon Symbol="eye" FontSize="16" Foreground="{ThemeResource foreground}" />
+            <TextBlock Text="Preview" Foreground="{ThemeResource foreground}" />
           </StackPanel>
         </ToggleButton>
       </StackPanel>
     </Grid>
-    <TextBox x:Name="TitleBox" Grid.Row="1" Margin="0,8,0,0" FontWeight="SemiBold" FontSize="18"
-        AutomationProperties.Name="Note title" PlaceholderText="Note title" Padding="0,4"
-        Background="Transparent" BorderBrush="{ThemeResource border}" BorderThickness="0,0,0,1" CornerRadius="0" />
+    <Border Grid.Row="1" Margin="0,8,0,0" BorderBrush="{ThemeResource border}" BorderThickness="0,0,0,1">
+      <TextBox x:Name="TitleBox" FontWeight="SemiBold" FontSize="18" MinHeight="0"
+          AutomationProperties.Name="Note title" PlaceholderText="Note title" Padding="0,4"
+          Background="Transparent" BorderThickness="0" CornerRadius="0" />
+    </Border>
     <TextBox x:Name="BodyBox" Grid.Row="2" Margin="0,16,0,0" AutomationProperties.Name="Markdown"
         VerticalAlignment="Stretch" VerticalContentAlignment="Top" Background="{ThemeResource surface}"
         BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="6" FontSize="15"
