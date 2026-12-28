@@ -353,6 +353,7 @@ class MtlsRuntimeTest {
                 val done = model.state.value
                 assertTrue("$done", done is CurrentAccountSignOutState.Complete)
                 assertFalse((done as CurrentAccountSignOutState.Complete).sessionsUnverified)
+                assertFalse("the session ended at once, not in a later retry", done.serverSignOutRetries)
             } finally {
                 instrumentation.runOnMainSync { store.clear() }
             }
