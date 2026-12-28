@@ -11,6 +11,8 @@ vi.mock('@/app/lib/offline-queue', async original => ({ ...await original<object
 const core = vi.hoisted(() => ({
   listItems: vi.fn(), listItemRevisions: vi.fn(), getCollection: vi.fn(), createItem: vi.fn(), updateItemIfUnchanged: vi.fn(),
 }))
+const phone = vi.hoisted(() => ({ waiting: vi.fn(async () => false) }))
+vi.mock('@/app/lib/android-unsent-changes', () => ({ phoneEditsWaiting: phone.waiting }))
 vi.mock('@silentsuite/core', async original => ({ ...await original<object>(), ...core }))
 
 const card = (name: string, uid = 'c1') => `BEGIN:VCARD\r\nVERSION:4.0\r\nUID:${uid}\r\nFN:${name}\r\nEND:VCARD\r\n`
@@ -83,6 +85,9 @@ it('refuses without access, with an edit waiting, in a Birthdays calendar and af
   expect(await restoreEntryVersion('contacts', 'book', entry(), version)).toBe('readOnly')
   queue.getAll.mockResolvedValueOnce([{ collectionType: 'contacts', itemUid: 'a' }])
   expect(await restoreEntryVersion('contacts', 'book', entry(), version)).toBe('unsaved')
+  phone.waiting.mockResolvedValueOnce(true)
+  expect(await restoreEntryVersion('contacts', 'book', entry(), version)).toBe('unsaved')
+  expect(phone.waiting).toHaveBeenLastCalledWith('contacts', 'book', 'a')
   core.getCollection.mockResolvedValueOnce({ ...book, getContent: async () => JSON.stringify({ type: 'silentsuite.birthdays', v: 1, state: 'active' }) })
   expect(await restoreEntryVersion('calendar', 'book', entry(), version)).toBe('readOnly')
   core.getCollection.mockImplementationOnce(async () => {

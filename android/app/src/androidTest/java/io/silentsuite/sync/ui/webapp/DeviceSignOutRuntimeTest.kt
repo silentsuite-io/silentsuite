@@ -193,6 +193,8 @@ class DeviceSignOutRuntimeTest {
         val clean = dirtyContact(book, dirty = 0)
         assertEquals(setOf("con:$contact", "con:$interrupted"), DeviceSignOut.nativeKeys(context, row))
         assertFalse("con:$clean" in DeviceSignOut.nativeKeys(context, row)!!)
+        fun waiting() = UnsentPhoneCopies.count(context, row, SystemSyncPolicy.Type.CONTACTS, "https://example.invalid/address-book", null)
+        assertEquals(2, waiting())
         // A switch to web-only after the edit keeps the copy: once the pause has settled it is still counted.
         val account = Account(row.name, row.type)
         val policy = SystemSyncPolicy(context)
@@ -207,6 +209,7 @@ class DeviceSignOutRuntimeTest {
         }
         assertEquals(SystemSyncPolicy.Mode.WEB_ONLY, settled?.mode)
         assertEquals("the pause did not settle", false, settled?.waiting)
+        assertEquals("a paused copy is never sent, so it refuses no delete", 0, waiting())
         assertTrue("con:$contact" in DeviceSignOut.nativeKeys(context, row)!!)
         // Nothing was confirmed, so nothing goes.
         assertTrue(present(row))
@@ -253,6 +256,11 @@ class DeviceSignOutRuntimeTest {
         assertTrue("cal:$interrupted" in DeviceSignOut.nativeKeys(context, row)!!)
         assertFalse("cal:$clean" in DeviceSignOut.nativeKeys(context, row)!!)
         val before = DeviceSignOut.nativeKeys(context, row)!!
+        fun waiting(uid: String, item: String? = null) =
+            UnsentPhoneCopies.count(context, row, SystemSyncPolicy.Type.CALENDAR, uid, item)
+        assertEquals(before.size, waiting("c"))
+        assertEquals(0, waiting("another"))
+        assertEquals(0, waiting("c", "another-entry"))
         val hosted = File(EtebaseLocalCache.hostedDraftsDirectory(context, row.name), "binding/source")
         val linked = EtebaseLocalCache.linkedDirectory(context, row.name, "https://example.invalid/", row.creationId)
         try {
@@ -285,6 +293,12 @@ class DeviceSignOutRuntimeTest {
         assertEquals(-1L, decoded.args["webCount"])
         assertNull(WebSettingsProtocol.decode("""{"version":1,"id":"00000000-0000-4000-8000-000000000002",""" +
             """"operation":"reviewDeviceSignOut","args":{"webCount":"3"}}""")!!.second)
+        fun count(args: String) = WebSettingsProtocol.decode("""{"version":1,"id":"00000000-0000-4000-8000-000000000003",""" +
+            """"operation":"readSignOutCount","args":$args}""")!!.second
+        assertEquals("a", count("""{"type":"tasks","uid":"list","item":"a"}""")!!.string("item"))
+        assertEquals(emptyMap<String, Any>(), count("{}")!!.args)
+        for (args in listOf("""{"type":"notes","uid":"list"}""", """{"type":"tasks"}""", """{"type":"tasks","uid":"a/b"}"""))
+            assertNull(count(args))
         val row = mainRow("count")
         instrumentation.runOnMainSync { DeviceSignOut.putReview(DeviceSignOut.Review(row, "p", null, null)) }
         assertNull(DeviceSignOut.review(row)!!.webCount)

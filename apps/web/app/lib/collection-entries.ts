@@ -2,6 +2,7 @@
 
 import type { ItemMeta } from '@silentsuite/core'
 import { assertCurrentAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
+import { phoneEditsWaiting } from '@/app/lib/android-unsent-changes'
 import { androidDomainVisible, captureAndroidNotesAccess, assertAndroidNotesAccess, runAndroidCollectionWrite } from '@/app/lib/android-presentation'
 import { canWriteCollection } from '@/app/lib/collection-access'
 import { collectionPaused } from '@/app/lib/hosted-plan'
@@ -163,6 +164,9 @@ export function restoreEntryVersion(
     if (!guard) return 'failed'
     const queued = await getQueuedMutations(guard)
     if (queued.some(edit => edit.collectionType === type && edit.itemUid === entry.uid)) return 'unsaved'
+    // The phone's next sync would put its edit back on top.
+    if (!entry.deleted && await phoneEditsWaiting(type, collectionUid, entry.uid)) return 'unsaved'
+    check()
     const core = await import('@silentsuite/core')
     // Access can have changed since the page opened, so both it and the marker come fresh from the server.
     const collection = await core.getCollection(account, collectionUid)

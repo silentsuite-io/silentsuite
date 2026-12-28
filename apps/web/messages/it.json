@@ -882,7 +882,7 @@
     "restore": "Ripristina",
     "restoreTitle": "Ripristinare questa versione?",
     "restoreMessage": "Verrà sincronizzata con gli altri tuoi dispositivi.",
-    "unsaved": "Non è stato eliminato nulla. Le modifiche fatte in questa app sono ancora in attesa di caricamento.",
+    "unsaved": "Non è stato eliminato nulla. Le modifiche sono ancora in attesa di caricamento.",
     "results": {
       "restored": "Ripristinato.",
       "changed": "Non ripristinato. La voce è cambiata o esiste già. Aprila di nuovo.",

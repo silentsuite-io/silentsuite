@@ -68,6 +68,7 @@ import { offerPremium, type PremiumFeature } from '@/app/stores/use-premium-stor
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
+import { phoneEditsWaiting } from '@/app/lib/android-unsent-changes'
 import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, publishAndroidOfflineBinding, publishAndroidPresentation, runAndroidCollectionWrite, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import type { PageConsumerHost } from '@/app/lib/sync-page-consumer'
 import { logger } from '@/app/lib/logger'
@@ -5072,6 +5073,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
       assertAndroidNotesAccess(notesAccess)
+      // A paused collection never sends its edits, so they would refuse its delete for good.
+      if (!collectionPaused(collection.uid) && await phoneEditsWaiting(type, collection.uid)) {
+        assertCurrentAccountEpoch(accountEpoch)
+        if (options?.onRefused) options.onRefused('unsaved')
+        else showErrorToast('Nothing was deleted. Changes are still waiting to upload.')
+        return false
+      }
+      assertCurrentAccountEpoch(accountEpoch)
       if (keptByAndroid) {
         const refused = await deleteCollectionKeptByAndroid(type, collection.uid, get)
         assertCurrentAccountEpoch(accountEpoch)

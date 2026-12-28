@@ -119,7 +119,7 @@ export interface AndroidSettingsArgs {
   setVerboseLogging: { enabled: boolean }
   reviewRemoveAccount: NoArgs
   adoptSession: NoArgs
-  readSignOutCount: NoArgs
+  readSignOutCount: NoArgs | { type: Integration; uid: string; item?: string }
   reviewDeviceSignOut: { webCount: number; webToken?: string }
   awaitDeviceSync: NoArgs
 }
