@@ -823,6 +823,7 @@ class WebAppActivityRuntimeTest {
             fun snapshot(scenario: ActivityScenario<WebAppActivity>, useHome: Boolean, canRecover: Boolean) {
                 val result = settingsCommand(scenario, "readAccountSettings").getJSONObject("result")
                 assertEquals(useHome, result.getBoolean("useWebHome"))
+                assertFalse(result.getBoolean("connectedCalendarsEnabled"))
                 assertEquals(canRecover, result.getBoolean("canRecoverDeletedContacts"))
                 for (field in listOf("activeConsent", "matchesBoundAccount", "canRemoveAccount")) {
                     assertTrue(field, result.getBoolean(field))
@@ -835,7 +836,9 @@ class WebAppActivityRuntimeTest {
                 fun request(enabled: Boolean) = postSettings(scenario, "setUseWebHome", """{"enabled":$enabled}""")
                 fun pressDialog(button: Int) = onView(withText(button)).inRoot(isDialog()).perform(click())
 
-                assertFalse(settingsCommand(scenario, "readPresentation").getJSONObject("result").has("offlineBinding"))
+                val presentation = settingsCommand(scenario, "readPresentation").getJSONObject("result")
+                assertFalse(presentation.has("offlineBinding"))
+                assertFalse(presentation.has("connectedCalendarsEnabled"))
                 snapshot(scenario, useHome = false, canRecover = false)
                 assertEquals("unavailable", settingsCommand(scenario, "enableMasterSync").getString("error"))
                 assertEquals("unavailable", settingsCommand(scenario, "readTransfers", """{"offset":0}""").getString("error"))

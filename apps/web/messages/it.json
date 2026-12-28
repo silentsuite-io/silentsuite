@@ -871,6 +871,8 @@
     "manual": "Manualmente",
     "minutes": "{count, plural, one {# minuto} other {# minuti}}",
     "hours": "{count, plural, one {# ora} other {# ore}}",
+    "connectedCalendarSync": "Sincronizza i calendari collegati con Android",
+    "connectedCalendarSyncNote": "Richiede l’accesso al calendario di Android. Se disattivi questa opzione, le copie su Android e le modifiche non inviate verranno rimosse. Il collegamento al provider rimarrà attivo.",
     "syncWifiOnly": "Solo Wi-Fi",
     "removeSavedWifi": "Rimuovi la rete Wi-Fi salvata",
     "preferTasksOrg": "Preferisci Tasks.org",
@@ -1197,6 +1199,7 @@
     }
   },
   "CalendarViewsCalendarList": {
+    "connect": "Collega un calendario esterno",
     "title": "Calendari",
     "add": "Aggiungi calendario",
     "defaultLabel": "Calendario predefinito",

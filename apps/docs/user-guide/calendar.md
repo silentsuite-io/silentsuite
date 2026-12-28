@@ -4,7 +4,7 @@ Your calendar events are end-to-end encrypted by default. If you use [External s
 
 ## Overview
 
-In the web app your calendar is at [app.silentsuite.io/calendar](https://app.silentsuite.io/calendar). Title, location, description, guests and alarms are all encrypted on your device before sync.
+In the web app your calendar is at [app.silentsuite.io/calendar](https://app.silentsuite.io/calendar). For calendars you create in SilentSuite, your device encrypts titles, locations, descriptions, guests and alarms before sync.
 
 The view switcher in the calendar header offers **Week** and **Month** views. On narrow screens the calendar shows a vertical agenda of upcoming events instead. The sidebar includes a mini calendar for quick navigation and a calendar list where you can toggle visibility of individual calendars.
 
@@ -42,6 +42,8 @@ When you move **This event** or **This and all future events** of a recurring ev
 3. The deletion syncs across all your devices.
 
 ## Import
+
+For ongoing sync with a CalDAV provider, use [Connected calendars](./connected-calendars.md) from the calendar list or **Settings → Import**. The server can read your provider login and the events in calendars you connect. Importing a file makes a one-time copy.
 
 You can import events from `.ics` files in **Settings → Import**. This is useful for migrating from another calendar service or importing shared event files. Your browser parses the file and encrypts the imported items for sync. The importer reads reminders (`VALARM`).
 

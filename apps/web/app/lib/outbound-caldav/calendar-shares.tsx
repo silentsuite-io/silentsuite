@@ -31,9 +31,10 @@ async function choices(session: Session, scope: Scope, hosted: boolean) {
     const read = openHostedScope(session, 'read')
     scope.signal.addEventListener('abort', read.close)
     try {
-      const result = await listSources(read)
+      // Connected calendars are optional. resolve() still rejects a missing selected source.
+      const result = await listSources(read).catch(() => undefined)
       read.assertCurrent()
-      if (result.enabled) for (const s of result.sources) {
+      if (result?.enabled) for (const s of result.sources) {
         if (s.state !== 'active' || s.label === null || s.stale || !s.rights.includes('read') || !s.lastSuccess ||
             Date.parse(s.lastSuccess) + 600_000 <= Date.now() || (s.validUntil && Date.parse(s.validUntil) <= Date.now())) continue
         const write = s.rights.includes('create') && s.rights.includes('update') && s.rights.includes('delete')

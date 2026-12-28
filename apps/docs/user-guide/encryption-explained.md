@@ -2,7 +2,11 @@
 
 SilentSuite uses end-to-end encryption (E2EE) by default. With [External sharing](./external-sharing.md), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
+If you [connect a calendar](./connected-calendars.md) from another provider, the server can read the provider login and the calendar’s events, even with read-only access.
+
 ## The Basics
+
+For your encrypted SilentSuite collections, the following rules apply.
 
 - All encryption and decryption happens **on your device**.
 - Your password is used to derive encryption keys using **Argon2** (a memory-hard key derivation function designed to resist brute-force attacks).
@@ -30,7 +34,7 @@ The server knows:
 - When data was last synced
 - Which items are deleted, and when it received each deletion
 
-Without External sharing, the server **cannot** see:
+Without connected calendars or External sharing, the server **cannot** see:
 
 - The contents of any event, contact, task, or note
 - The names of your calendars, address books, task lists, or notebooks

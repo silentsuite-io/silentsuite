@@ -1,5 +1,6 @@
 'use client'
 
+import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { ImportGuideEntry } from '@/app/components/import-guide-entry'
 import { useState, useCallback } from 'react'
 import { PageToast } from '@/app/components/Toast'
@@ -211,6 +212,8 @@ function ImportForm() {
 
   return (
     <div className="space-y-8">
+      <ConnectedCalendarsSetting />
+
       <div>
         <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Import Data</h2>
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">

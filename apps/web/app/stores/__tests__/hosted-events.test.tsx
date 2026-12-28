@@ -3,10 +3,12 @@ import { webcrypto } from 'node:crypto'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import { CalendarListPanel } from '@/app/components/CalendarListPanel'
+import ImportPage from '@/app/(app)/settings/import/page'
 import CalendarWorkspace from '@/app/(app)/calendar/calendar-workspace'
 import { ensureEncryptedEnvelope } from '@/app/lib/data-cache'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
-import { HostedError, listSources, notifyHostedChanges, openHostedScope, setHostedEnabled, type HostedSession, type HostedSource } from '@/app/lib/hosted-caldav/client'
+import { HostedError, listSources, notifyHostedChanges, openHostedScope, type HostedSession, type HostedSource } from '@/app/lib/hosted-caldav/client'
 import { HostedEvents } from '@/app/providers/hosted-events'
 import { hostedEvents, resetHostedEvents, startHostedEvents, useHostedEvents } from '../hosted-events'
 import { useAuthStore } from '../use-auth-store'
@@ -65,10 +67,80 @@ afterEach(() => {
 })
 
 async function open() {
-  setHostedEnabled(session, true)
   renderWithIntl(<HostedEvents />)
   await waitFor(() => expect(view().events[0]?.title).toBe('Workshop'))
 }
+
+it('links the calendar list to Import and waits for consent before provider discovery', async () => {
+  send.mockResolvedValueOnce(respond({ enabled: true, sources: [] }))
+  const panel = renderWithIntl(<CalendarListPanel />)
+  expect(screen.getByRole('link', { name: 'Connect an external calendar' }))
+    .toHaveAttribute('href', '/settings/import#caldav-connections')
+  expect(send).not.toHaveBeenCalled()
+  panel.unmount()
+  renderWithIntl(<ImportPage />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect CalDAV' }))
+  expect(screen.getByLabelText('CalDAV address')).toBeVisible()
+  expect(screen.queryByRole('switch', { name: 'Connected calendars' })).toBeNull()
+  expect(send).toHaveBeenCalledOnce()
+  expect(send.mock.calls[0]![0]).toMatch(/hosted-caldav\/sources$/)
+})
+
+it('ignores a legacy switch on an own server without a connected calendar endpoint', async () => {
+  useAuthStore.setState({ user: { id: 'self-hosted' } } as never)
+  localStorage.setItem('silentsuite-connected-caldav-v1:fixture', 'on')
+  send.mockRejectedValue(new TypeError('Failed to fetch'))
+  renderWithIntl(<HostedEvents />)
+  await waitFor(() => expect(send).toHaveBeenCalledOnce())
+  await act(async () => { await new Promise(resolve => setTimeout(resolve)) })
+  expect(view().unavailable).toBe(false)
+  expect(localStorage.getItem('silentsuite-connected-caldav-v1:fixture')).toBe('on')
+  const now = vi.spyOn(Date, 'now')
+  try {
+    now.mockReturnValue(Date.now() + 16 * 60_000)
+    hostedEvents()!.poll()
+    expect(send).toHaveBeenCalledOnce()
+    fireEvent.focus(window)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  } finally { now.mockRestore() }
+})
+
+it('warns and retries when a known own-server connection fails to load after a restart', async () => {
+  useAuthStore.setState({ user: { id: 'self-hosted' } } as never)
+  const key = 'silentsuite-connected-caldav-seen-v1:fixture'
+  localStorage.setItem(key, 'connected')
+  send.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  renderWithIntl(<HostedEvents />)
+  await waitFor(() => expect(view().unavailable).toBe(true))
+  expect(localStorage.getItem(key)).toBe('connected')
+  act(() => hostedEvents()!.poll())
+  await waitFor(() => expect(view().events[0]?.title).toBe('Workshop'))
+  expect(view().unavailable).toBe(false)
+})
+
+it('leaves empty accounts idle until a later return, then picks up calendars connected elsewhere', async () => {
+  send.mockResolvedValueOnce(respond({ enabled: true, sources: [] }))
+  renderWithIntl(<HostedEvents />)
+  await waitFor(() => expect(view().supported).toBe(true))
+  const now = vi.spyOn(Date, 'now')
+  try {
+    fireEvent.focus(window)
+    expect(send).toHaveBeenCalledOnce()
+    now.mockReturnValue(Date.now() + 16 * 60_000)
+    hostedEvents()!.poll()
+    expect(send).toHaveBeenCalledOnce()
+    fireEvent.focus(window)
+    await waitFor(() => expect(view().calendars[0]?.name).toBe('Work'))
+  } finally { now.mockRestore() }
+})
+
+it('refreshes an empty account immediately on a connection change', async () => {
+  send.mockResolvedValueOnce(respond({ enabled: true, sources: [] }))
+  renderWithIntl(<HostedEvents />)
+  await waitFor(() => expect(view().supported).toBe(true))
+  act(() => notifyHostedChanges())
+  await waitFor(() => expect(view().events[0]?.title).toBe('Workshop'))
+})
 
 it('keeps pages atomic, restarts on a moved cursor and drops revoked content', async () => {
   await open()
@@ -91,7 +163,7 @@ it('keeps pages atomic, restarts on a moved cursor and drops revoked content', a
   expect(view().events).toEqual([])
 })
 
-it('keeps stale snapshots view-only, expires them and ignores a late page on opt-out', async () => {
+it('keeps stale snapshots view-only, expires them and ignores a late page on sign-out', async () => {
   source.lastSuccess = new Date(Date.now() - 600001).toISOString()
   await open()
   expect(view().events[0]?.linked.update).toBe(false)
@@ -103,7 +175,7 @@ it('keeps stale snapshots view-only, expires them and ignores a late page on opt
   changes = () => new Promise(resolve => { finish = resolve })
   const pending = hostedEvents()!.refresh()
   await waitFor(() => expect(finish).toBeDefined())
-  act(() => setHostedEnabled(session, false))
+  act(() => resetHostedEvents(true))
   finish(respond(page))
   await pending
   expect(view().events).toEqual([])
@@ -111,8 +183,6 @@ it('keeps stale snapshots view-only, expires them and ignores a late page on opt
 
 it('edits from workspace search, keeps provider data separate and recovers a lost receipt without another write', async () => {
   renderWithIntl(<><HostedEvents /><CalendarWorkspace /></>)
-  expect(send).not.toHaveBeenCalled()
-  act(() => setHostedEnabled(session, true))
   await waitFor(() => expect(view().events).toHaveLength(1))
   fireEvent.change(screen.getAllByRole('textbox', { name: 'Search events' })[0]!, { target: { value: 'Workshop' } })
   fireEvent.click(screen.getAllByRole('button', { name: /Workshop/ })[0]!)
@@ -415,7 +485,6 @@ it('keeps the calendar usable when a draft was sealed with a key that is gone', 
 
 it('accepts an uncertain read-only source and preserves a 1 MiB fallback on the second page', async () => {
   const { snapshot } = await import('@/app/lib/hosted-events/events')
-  setHostedEnabled(session, true)
   source.state = 'uncertain'
   source.stale = true
   source.rights = ['read']
@@ -443,7 +512,6 @@ it('accepts an uncertain read-only source and preserves a 1 MiB fallback on the 
 
 it('rejects ambiguous, noncanonical, malformed UTF-8 and oversized calendar content', async () => {
   const { snapshot } = await import('@/app/lib/hosted-events/events')
-  setHostedEnabled(session, true)
   const scope = openHostedScope(session, 'read')
   const padded = Buffer.from(ics + ' '.repeat((4 - ics.length % 3) % 3)).toString('base64')
   const invalid = Buffer.concat([Buffer.from(ics.replace('Workshop', '')), Buffer.from([255])])

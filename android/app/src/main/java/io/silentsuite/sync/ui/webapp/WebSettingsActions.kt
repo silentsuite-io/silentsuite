@@ -317,7 +317,6 @@ internal class WebSettingsActions(
                             JSONObject().apply {
                                 state.types.keys.forEach { put(it.name.lowercase(), state.visible(it)) }
                                 put("notesEditor", notesEditor(row))
-                                put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
                                 if (binding != null) put("offlineBinding", binding)
                             }
                         }.getOrNull() ?: return unavailable()

@@ -25,7 +25,7 @@ operating system credential store. Bridge already uses that store for external c
 New behavior is opt-in and off by default:
 
 - `settings.json`: `"sessionKeyProtection": true`, shown as **Sign-in key** in the dashboard's
-  Experimental card (like `outboundSharingEnabled`), or
+  Experimental card, or
 - `SILENTSUITE_SESSION_KEY_FILE=<path>` for headless installs (see below). Setting the variable
   is an explicit opt-in on its own.
 

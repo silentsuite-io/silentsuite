@@ -8,7 +8,7 @@ Anche in sola lettura sono visibili tutti i dettagli delle raccolte scelte. L'ac
 
 Se esci, gli accessi restano attivi. Prima di eliminare l’account, revoca le condivisioni. L’eliminazione dell’account non le revoca. La revoca rimuove credenziali e copie dal server. I destinatari possono conservare le copie già scaricate.
 
-<b>Calendari collegati</b><br />Se il server lo consente, puoi attivare questa funzione sperimentale nell'app web. Il server usa l'indirizzo CalDAV, il nome utente e una password per l'app per trovare i calendari. L'elenco scade dopo cinque minuti.
+<b>Calendari collegati</b><br />Se il server lo consente, puoi collegare un calendario di un altro fornitore dall'elenco dei calendari o da Impostazioni → Importa nell'app web. Sul servizio ospitato da SilentSuite serve Premium. Il server usa l'indirizzo CalDAV, il nome utente e una password per l'app per trovare i calendari. L'elenco scade dopo cinque minuti.
 
 Il server conserva le credenziali, una copia dei calendari selezionati e la cronologia delle modifiche. Può leggere questi dati, scaricare gli aggiornamenti e inviare le modifiche autorizzate anche dopo il logout. Dopo 48 ore la pulizia periodica può rimuovere il testo completo delle modifiche concluse. La condivisione richiede un passaggio separato. Se sincronizzi una copia su Android, le app con accesso al calendario possono leggerla.
 

@@ -2,6 +2,10 @@
 
 import { useState, useCallback } from 'react'
 import { NewCollectionForm } from './NewCollectionForm'
+import Link from 'next/link'
+import { useHostedEnabled, useHostedSession } from '@/app/lib/hosted-caldav/client'
+import { connectedCalendarsHref } from '@/app/lib/hosted-caldav/link'
+import { useHostedEvents } from '@/app/stores/hosted-events'
 import { Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
@@ -15,6 +19,9 @@ import { canDeleteCollection } from '@/app/lib/collection-access'
 export function CalendarListPanel() {
   const t = useTranslations('CalendarViewsCalendarList')
   const { defaultCalendarId, toggleVisibility, setDefaultCalendar, getNextColor } = useCalendarListStore()
+  const session = useHostedSession()
+  const enabled = useHostedEnabled(session)
+  const supported = useHostedEvents((s) => s.supported)
   const calendars = useShownCalendars()
   const createCollection = useEtebaseStore((s) => s.createCollection)
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
@@ -87,6 +94,12 @@ export function CalendarListPanel() {
             onDelete={() => handleDelete(cal.id, cal.name)}
           />
         ))}
+
+        {enabled && (session?.userId !== 'self-hosted' || supported) && (
+          <Link href={connectedCalendarsHref()} className="flex min-h-11 items-center px-2 text-sm underline">
+            {t('connect')}
+          </Link>
+        )}
 
         {isAdding && (
           <NewCollectionForm

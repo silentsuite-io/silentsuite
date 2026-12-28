@@ -2,14 +2,14 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { z } from 'zod'
-import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useHydratedNativeAccount } from '../calendar-session'
 import { verifiedNativeOrigin } from '../native-origin'
 import { useOwnServerLacks } from '../own-server-feature'
 import {
   HostedError, listSources, notifyHostedChanges, openHostedScope,
-  setHostedEnabled, useHostedEnabled, useHostedSession, type HostedScope, type HostedSession, type HostedSource,
+  hadConnections, useHostedEnabled, useHostedSession, type HostedScope, type HostedSession, type HostedSource,
 } from './client'
 import { identifier, rights } from './fields'
 
@@ -46,37 +46,25 @@ async function askSources(session: HostedSession) {
 function AccountSetting() {
   const session = useHostedSession()
   const enabled = useHostedEnabled(session)
-  const lacks = useOwnServerLacks(session, askSources)
-  const [failed, setFailed] = useState(false)
-  const [open, setOpen] = useState(false)
+  const lacks = useOwnServerLacks(enabled ? session : null, askSources)
+  const shown = !!session && enabled && !lacks
   useEffect(() => {
+    if (!shown) return
     const followLink = () => {
-      if (window.location.hash === '#caldav-connections') setOpen(true)
+      if (window.location.hash === '#caldav-connections' || window.location.hash === '#connected-calendars') {
+        document.getElementById('caldav-connections')?.scrollIntoView?.()
+      }
     }
     followLink()
     window.addEventListener('hashchange', followLink)
     return () => window.removeEventListener('hashchange', followLink)
-  }, [])
-  // A switch that is already on stays, so it can be turned off.
-  if (!session || (lacks && !enabled)) return null
-  return <div id="caldav-connections" className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
-    {!isAndroidBundle && <>
-    <div className="flex items-center justify-between gap-4">
-      <label htmlFor="connected-calendars" className="font-medium">Connected calendars</label>
-      <input id="connected-calendars" type="checkbox" role="switch" checked={enabled} aria-describedby="connected-help"
-        className="h-5 w-5 shrink-0 accent-emerald-600" onChange={() => {
-          try { setHostedEnabled(session, !enabled); setFailed(false) }
-          catch { setFailed(true) }
-        }} />
-    </div>
-    <p id="connected-help" className={muted}>Show CalDAV calendars on this device. Turning this off clears local copies. Server sync continues until you pause or disconnect.</p>
-    {failed && <p role="alert">Could not save this setting.</p>}
-    </>}
-    <button type="button" className={button} aria-expanded={open} onClick={() => setOpen(!open)}>
-      {open ? 'Close connections' : 'Manage CalDAV connections'}
-    </button>
-    {open && <Connections key={JSON.stringify([session.epoch, session.userId, session.fingerprint, enabled])} session={session} enabled={enabled} />}
-  </div>
+  }, [shown])
+  if (!shown) return null
+  return <section id="caldav-connections" className="space-y-3">
+    <h2 className="text-base font-semibold">Connected calendars</h2>
+    <p className={muted}>Connect a calendar from another provider to keep it in sync.{!isDesktopBundle && ' Importing a file copies events once.'}</p>
+    <Connections key={JSON.stringify([session.epoch, session.userId, session.fingerprint])} session={session} />
+  </section>
 }
 
 const stateNames: Record<string, string> = {
@@ -109,7 +97,7 @@ function IncompleteCalendar({ issue }: { issue: NonNullable<HostedSource['overfl
   </div>
 }
 
-function Connections({ session, enabled }: { session: HostedSession; enabled: boolean }) {
+function Connections({ session }: { session: HostedSession }) {
   const canWrite = useAuthStore((s) => s.canWrite())
   const [status, setStatus] = useState<Awaited<ReturnType<typeof listSources>>>()
   const [setup, setSetup] = useState<HostedSource | 'new'>()
@@ -146,6 +134,8 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
       const result = await listSources(scope)
       scope.assertCurrent()
       setStatus(result)
+      // Pick up connections made on another device while the calendar list was idle.
+      if (!action && result.sources.length && !hadConnections(session)) notifyHostedChanges()
     } catch (caught) {
       if (active.current === scope) {
         setStatus(undefined)
@@ -164,7 +154,7 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
   }, [load])
 
   const cancel = useCallback(() => setSetup(undefined), [])
-  if (enabled && setup && canWrite && status?.enabled) return <Connect session={session}
+  if (setup && canWrite && status?.enabled) return <Connect session={session}
     target={setup === 'new' ? undefined : setup} remaining={8 - status.sources.length}
     done={() => { notifyHostedChanges(); void load() }} cancel={cancel} />
 
@@ -201,9 +191,9 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
             <button type="button" className={primary} onClick={() => void load('disconnect', source)}>Confirm disconnect</button>
           </div>
         </div> : <div className="flex flex-wrap gap-2">
-          {status.enabled && (source.state === 'active' || source.state === 'initializing' || source.state === 'uncertain' || (paused && enabled)) &&
+          {status.enabled && (source.state === 'active' || source.state === 'initializing' || source.state === 'uncertain' || paused) &&
             <button type="button" className={button} disabled={busy} onClick={() => void load(paused ? 'resume' : 'pause', source)}>{paused ? 'Resume' : 'Pause'}</button>}
-          {status.enabled && enabled && source.state !== 'disconnecting' && source.label && <button type="button" className={button} disabled={busy}
+          {status.enabled && source.state !== 'disconnecting' && source.label && <button type="button" className={button} disabled={busy}
             onClick={() => setSetup(source)}>Reauthorize</button>}
           {source.state === 'disconnecting' ? <p role="status">Disconnecting. Refresh to check progress.</p> : (
             <button type="button" className={button} disabled={busy} onClick={() => setConfirm(source)}>Disconnect</button>
@@ -213,7 +203,7 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
     })}
     {status?.enabled && !status.sources.length && <p>No connected calendars.</p>}
     <div className="flex flex-wrap gap-2">
-      {enabled && status?.enabled && canWrite && status.sources.length < 8 &&
+      {status?.enabled && canWrite && status.sources.length < 8 &&
         <button type="button" className={primary} disabled={busy} onClick={() => setSetup('new')}>Connect CalDAV</button>}
       <button type="button" className={button} disabled={busy} onClick={() => void load()}>Refresh</button>
     </div>

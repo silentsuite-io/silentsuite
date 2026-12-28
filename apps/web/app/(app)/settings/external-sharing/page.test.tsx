@@ -1489,8 +1489,24 @@ it('polls waiting shares every five seconds until pickup and clears the review a
 })
 
 
-it.each(['accepted', 'named', 'widened', 'failed approval'])('requires the exact connected calendar scope before activation (%s)', async (result) => {
-  localStorage.setItem('silentsuite-connected-caldav-v1:fingerprint-a', 'on')
+it.each([404, 0, 503])('offers native calendars when connected calendars are unavailable (%i)', async status => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async url => {
+    const path = new URL(String(url)).pathname
+    if (path === '/api/v1/hosted-caldav/sources') {
+      if (!status) throw new TypeError('Failed to fetch')
+      return new Response(null, { status })
+    }
+    if (path.endsWith('/capability')) return Response.json({ enabled: true, grantsV2: true, kinds: ['events'] })
+    if (path.endsWith('/sources')) return Response.json({ sourceUids: ['owned'] })
+    return Response.json({ grants: [] })
+  }))
+  useEtebaseStore.setState({ account: { ...fixture.account, authToken: 'x'.repeat(40) } } as never)
+  renderSettings()
+  fireEvent.click(await screen.findByRole('button', { name: 'Share connected or always-on calendars' }))
+  expect(await screen.findByRole('checkbox', { name: 'Personal calendar · SilentSuite' })).not.toBeChecked()
+})
+
+it.each(['accepted', 'named', 'widened', 'failed approval', 'provider offline'])('requires the exact connected calendar scope before activation (%s)', async (result) => {
   const id = 'b243d2b8-2bf3-4f30-9ec8-294203523838'
   const uid = '19e6cb58-8112-46bb-8d72-724ca1ea3331'
   const selection = {
@@ -1502,9 +1518,11 @@ it.each(['accepted', 'named', 'widened', 'failed approval'])('requires the exact
     tokens: [{ origin: 'hosted', uid, token: '3:1' }, { origin: 'native', uid: 'owned', token: 'base' }],
     proposedSources: null, pending: 0,
   }
+  let offline = false
   const steps: string[] = []
   const send = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
     const path = new URL(String(url)).pathname
+    if (offline && path === '/api/v1/hosted-caldav/sources') throw new TypeError('Failed to fetch')
     if (path === '/api/v1/hosted-caldav/sources') return Response.json({ enabled: true, sources: [{
       sourceId: uid, epoch: 3, revision: 1, label: 'Work', stale: false, state: 'active', validUntil: null,
       lastSuccess: new Date().toISOString(), nextPoll: null, pending: 0, atCapacity: false, rights: ['read'], capabilities: ['read'],
@@ -1552,6 +1570,7 @@ it.each(['accepted', 'named', 'widened', 'failed approval'])('requires the exact
     act(() => useOutboundStatusStore.setState({ current }))
     fireEvent.click(consent)
   } else expect(screen.queryByText(/The server and recipient/)).toBeNull()
+  offline = result === 'provider offline'
   fireEvent.click(screen.getByRole('button', { name: 'Create calendar share' }))
   if (result === 'accepted' || result === 'named') {
     await screen.findByLabelText('Password')
@@ -1572,7 +1591,7 @@ it.each(['accepted', 'named', 'widened', 'failed approval'])('requires the exact
     expect(requests.every(([url]) => !new URL(String(url)).search)).toBe(true)
   } else {
     await screen.findByText(/Could not verify this share/)
-    expect(steps).toEqual(result === 'widened' ? ['create'] : ['create', 'approval'])
+    expect(steps).toEqual(offline ? [] : result === 'widened' ? ['create'] : ['create', 'approval'])
     expect(screen.queryByLabelText('Password')).toBeNull()
   }
 })

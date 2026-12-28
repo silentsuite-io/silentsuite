@@ -6,6 +6,7 @@ import { useEffect } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { ChevronLeft } from 'lucide-react'
+import { connectedCalendarsHref } from '@/app/lib/hosted-caldav/link'
 import { SettingsNav } from './settings-nav'
 import { AndroidSettingsBar, AndroidSettingsList } from './android/settings-list'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -16,9 +17,16 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
   const router = useRouter()
   useEffect(() => {
-    if (pathname !== '/settings/account') return
+    const extras = pathname === '/settings/extras' || pathname === '/settings/extras/'
+    if (!extras && pathname !== '/settings/account') return
     const followLink = () => {
       const hash = window.location.hash
+      if (extras) {
+        if (!isDesktopBundle && (hash === '#caldav-connections' || hash === '#connected-calendars')) {
+          router.replace(connectedCalendarsHref())
+        }
+        return
+      }
       if (hash === '#enable-contacts-map' || hash === '#birthdays-calendar') router.replace('/settings/extras' + hash)
     }
     followLink()

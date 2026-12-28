@@ -1,5 +1,6 @@
 'use client'
 
+import { connectedCalendarsHref } from '@/app/lib/hosted-caldav/link'
 import { SearchAllSetting } from '@/app/components/android-search'
 import { SecurityKeysExperiment } from '../security/security-keys-section'
 import { IOSFileSetting } from './ios-file-setting'
@@ -34,7 +35,7 @@ function ExperimentalSettings() {
     const followLink = () => {
       const hash = window.location.hash
       if (hash === '#caldav-connections' || hash === '#connected-calendars') {
-        router.replace(isAndroidBundle ? '/settings/android/#caldav-connections' : '/settings/extras#caldav-connections')
+        router.replace(connectedCalendarsHref())
       }
       if (hash === '#enable-planning') router.replace(isAndroidBundle ? '/settings/android/#extras' : '/settings/extras#enable-planning')
       if (isAndroidBundle) return

@@ -72,6 +72,7 @@ Your device encrypts each record before uploading it. Your other devices use you
 
 - **Hosted accounts.** The service can see account and billing records, IP addresses, storage usage and sync timing.
 - **Local apps.** The Bridge decrypts records on your computer. Android apps with permission can read the local copies you sync.
+- **[Connected calendars](https://docs.silentsuite.io/user-guide/connected-calendars).** To sync a calendar from another provider, the server needs to read your CalDAV login and the events in that calendar. Sharing it with someone else is a separate step.
 - **[External sharing](https://docs.silentsuite.io/user-guide/external-sharing).** This optional feature creates a readable server copy of each collection you connect to an outside app. Availability sharing exposes busy times. Scheduling also exposes bookings.
 
 SilentSuite is in public beta and has not completed an independent security audit. Read the [security model](https://silentsuite.io/security) or [report a vulnerability privately](./SECURITY.md).

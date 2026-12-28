@@ -871,6 +871,8 @@
     "manual": "Manuell",
     "minutes": "{count, plural, one {# Minute} other {# Minuten}}",
     "hours": "{count, plural, one {# Stunde} other {# Stunden}}",
+    "connectedCalendarSync": "Verbundene Kalender mit Android synchronisieren",
+    "connectedCalendarSyncNote": "Erfordert Zugriff auf den Android-Kalender. Beim Ausschalten werden Android-Kopien und noch nicht gesendete Änderungen entfernt. Dein Anbieter bleibt verbunden.",
     "syncWifiOnly": "Nur WLAN",
     "removeSavedWifi": "Gespeichertes WLAN entfernen",
     "preferTasksOrg": "Tasks.org bevorzugen",
@@ -1197,6 +1199,7 @@
     }
   },
   "CalendarViewsCalendarList": {
+    "connect": "Externen Kalender verbinden",
     "title": "Kalender",
     "add": "Kalender hinzufügen",
     "defaultLabel": "Standardkalender",
