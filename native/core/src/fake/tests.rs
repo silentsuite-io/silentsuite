@@ -25,6 +25,20 @@ fn june(day: i32) -> CivilDate {
 struct App(Arc<CoreClient>);
 
 #[test]
+fn self_hosted_demo_can_go_offline() {
+    let client = CoreClient::fake(june(17)).unwrap();
+    assert_eq!(block_on(client.check_server()), Ok(true));
+    block_on(client.sign_out(false)).unwrap();
+    let server = ServerChoice::SelfHosted {
+        url: "https://sync.example.com/Team/".to_owned(),
+    };
+    let password = std::process::id().to_string();
+    let step = client.sign_in(server, "offline".to_owned(), password, false);
+    assert_eq!(block_on(step), Ok(SignInStep::Done));
+    assert_eq!(block_on(client.check_server()), Ok(false));
+}
+
+#[test]
 fn create_with_an_optional_reminder_and_edit_in_demo() {
     let app = App::new("ada", true);
     let save = |title, minutes| {
