@@ -6,12 +6,10 @@ import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
-import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.provider.CalendarContract
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.test.core.app.ActivityScenario
@@ -32,6 +30,7 @@ import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.SessionBlob
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.ui.webapp.CustomServerHome
@@ -119,11 +118,12 @@ class OwnServerWebAppTest {
         val account = requireNotNull(account(name))
         val row = row(account)
         assertEquals(SERVER, manager.getUserData(account, AccountSettings.KEY_URI))
-        // Android's own setup is another test's subject. Its adapters stay off, so every change here is the page's.
-        for (authority in listOf(App.addressBooksAuthority, CalendarContract.AUTHORITY)) {
-            ContentResolver.setIsSyncable(account, authority, 0)
-            ContentResolver.setSyncAutomatically(account, authority, false)
-        }
+        // Android's own setup page is another test's subject. This is what it saves for "In SilentSuite":
+        // the page shows every type and the phone's adapters stay off, so every change here is the page's.
+        val policy = SystemSyncPolicy(context)
+        assertEquals(SystemSyncPolicy.Result.APPLIED, policy.saveSetupModes(account, row.creationId,
+            SystemSyncPolicy.Type.entries.associateWith { SystemSyncPolicy.Mode.WEB_ONLY }))
+        assertEquals(true, policy.configureSetup(account))
         check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_LIMITED_INTEGRATIONS, "true"))
         check(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
 
@@ -293,8 +293,11 @@ class OwnServerWebAppTest {
         var failure: Throwable? = null
         while (true) {
             if (runCatching(reached).onFailure { failure = it }.getOrDefault(false)) return
-            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("$what: not reached. In front: " +
-                "${resumed()?.javaClass?.simpleName} ${evaluate("location.pathname + ' ' + document.body.innerText.slice(0, 1500)")}", failure)
+            if (SystemClock.uptimeMillis() > deadline) {
+                runCatching { screenshot("own-server-not-reached") }
+                throw AssertionError("$what: not reached. In front: ${resumed()?.javaClass?.simpleName} " +
+                    evaluate("location.pathname + ' ' + document.body.innerText.slice(0, 1500)"), failure)
+            }
             SystemClock.sleep(300)
         }
     }
