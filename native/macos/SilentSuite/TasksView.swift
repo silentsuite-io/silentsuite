@@ -168,7 +168,6 @@ struct TasksView: View {
             }
         }
         .listStyle(.plain)
-        .listRowSpacing(0)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         .padding(.horizontal, Look.Layout.contentPadding)
