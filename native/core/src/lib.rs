@@ -568,6 +568,18 @@ impl CoreClient {
         self.edit_list(ListEdit::Delete(id, revision)).await
     }
 
+    /// Confirm the count and revision from list_controls before the first call.
+    /// Stop after any error or missing next_revision. Never retry an unknown result.
+    pub async fn clear_list(&self, id: String, revision: String) -> Result<ClearBatch> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.clear_list(&id, &revision),
+            Account::Fake(_) => Err(CoreError::Unsupported {
+                detail: "clearing a list needs a sync server".to_owned(),
+            }),
+        })
+        .await
+    }
+
     pub async fn notebooks(&self) -> Result<Vec<ItemList>> {
         self.read(
             |fake| fake.notebooks(),
