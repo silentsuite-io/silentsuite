@@ -12,14 +12,14 @@ import android.content.Intent
 import android.os.Bundle
 
 /**
- * Legacy launcher activity — redirects to AccountActivity which is now the main screen.
+ * Legacy launcher activity — redirects to HomeActivity which is now the main screen.
  * Kept as a safety net for existing deep links and shortcuts.
  */
 class AccountsActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val intent = Intent(this, AccountActivity::class.java)
+        val intent = Intent(this, HomeActivity::class.java)
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
         finish()

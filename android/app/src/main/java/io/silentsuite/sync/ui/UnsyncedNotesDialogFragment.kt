@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui
 
+import io.silentsuite.sync.ui.account.AccountActivity
 import android.app.Dialog
 import android.content.DialogInterface
 import android.os.Bundle

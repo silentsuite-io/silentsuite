@@ -21,7 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import com.google.android.material.button.MaterialButton
 import io.silentsuite.sync.R
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity

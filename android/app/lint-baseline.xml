@@ -14,7 +14,7 @@
         severity="Error"
         message="Call requires API level 22 (current min is 21): `android.accounts.AccountManager#removeAccountExplicitly`">
         <location
-            file="src/main/java/io/silentsuite/sync/ui/AccountActivity.kt"
+            file="src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt"
             line="545"
             column="40"/>
     </issue>

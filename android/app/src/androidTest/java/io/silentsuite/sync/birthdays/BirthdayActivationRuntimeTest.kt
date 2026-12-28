@@ -47,7 +47,7 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.syncMainIdentity
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.CollectionListItemInfo
 import io.silentsuite.sync.ui.AppSettingsActivity

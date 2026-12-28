@@ -133,7 +133,7 @@ class SiblingMaterialAccessibilityContractTest {
 
     @Test
     fun dashboardExportAndFingerprintSurviveRecreationWithExactGeneration() {
-        val account = source("java/io/silentsuite/sync/ui/AccountActivity.kt")
+        val account = source("java/io/silentsuite/sync/ui/account/AccountActivity.kt")
         val fingerprint = source("java/io/silentsuite/sync/ui/FingerprintDialogFragment.kt")
 
         assertTrue(account.contains("KEY_PENDING_EXPORT_KIND"))

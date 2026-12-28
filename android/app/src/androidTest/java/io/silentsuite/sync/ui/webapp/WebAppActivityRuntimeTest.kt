@@ -93,7 +93,7 @@ import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.SyncStatusStore
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.AccountInfo
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.CollectionListItemInfo
@@ -246,12 +246,17 @@ class WebAppActivityRuntimeTest {
             } finally {
                 instrumentation.removeMonitor(overview)
             }
-            launchHomeEntry()
-            val home = await("the launcher to open the opted-in web home") {
-                onMain {
-                    ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                        .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
-                }
+            val launcherOverview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
+            val home = try {
+                launchHomeEntry()
+                await("the launcher to open the opted-in web home") {
+                    onMain {
+                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                            .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
+                    }
+                }.also { assertEquals(0, launcherOverview.hits) }
+            } finally {
+                instrumentation.removeMonitor(launcherOverview)
             }
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
@@ -1484,12 +1489,11 @@ class WebAppActivityRuntimeTest {
         onMain {
             try {
                 if (launchedFromPackage) {
-                    // Package launch resolves the saved row in AccountActivity, with no intent extras.
+                    // The launcher passes the exact saved generation to the fallback overview.
                     val selected = checkNotNull(dashboard.findViewById<View>(AccountActivity.accountRowViewId(expected)))
                     assertTrue(selected.isSelected)
-                } else {
-                    assertEquals(expected.creationId, dashboard.intent.getStringExtra(AccountActivity.EXTRA_CREATION_ID))
                 }
+                assertEquals(expected.creationId, dashboard.intent.getStringExtra(AccountActivity.EXTRA_CREATION_ID))
             } finally {
                 dashboard.finish()
             }

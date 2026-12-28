@@ -46,7 +46,7 @@ class SettingsRoutingContractTest {
         val legacy = File(sourceRoot, "ui/AccountSettingsActivity.kt").readText()
         val sync = File(sourceRoot, "syncadapter/SyncNotification.kt").readText()
         val logger = File(sourceRoot, "log/Logger.kt").readText()
-        val drawer = File(sourceRoot, "ui/AccountActivity.kt").readText()
+        val drawer = File(sourceRoot, "ui/account/AccountActivity.kt").readText()
 
         assertTrue(activity.contains("EXTRA_CATEGORY"))
         assertTrue(activity.contains("intent.hasExtra(EXTRA_ACCOUNT)"))
@@ -65,7 +65,7 @@ class SettingsRoutingContractTest {
 
     @Test
     fun accountDashboardRowReturnsToTheDashboardThatOpenedSettings() {
-        val drawer = File(sourceRoot, "ui/AccountActivity.kt").readText()
+        val drawer = File(sourceRoot, "ui/account/AccountActivity.kt").readText()
         listOf("AppSettingsActivity.newIntent(this, account, accountCreationId).fromDashboard()",
             "AppSettingsActivity.newIntent(this, account, accountCreationId, SettingsCategory.ACCOUNT).fromDashboard()",
             "AppSettingsActivity.newIntent(this, account, accountCreationId, SettingsCategory.SYNC).fromDashboard()")
@@ -89,7 +89,7 @@ class SettingsRoutingContractTest {
         assertTrue("the Subscription row opens the web subscription page", settings.contains(openBilling))
         assertTrue("the Subscription row is hidden for self-hosted servers", settings.contains("ProblemReport.isCustomServer("))
         // App settings has no billing controls, so the billing warning must not send people there.
-        val card = File(sourceRoot, "ui/AccountActivity.kt").readText()
+        val card = File(sourceRoot, "ui/account/AccountActivity.kt").readText()
             .substringAfter("private fun updateSubscriptionUi(").substringBefore("companion object")
         assertTrue(card.contains("launchDashboardExternalApp($openBilling)"))
         assertFalse(card.contains("AppSettingsActivity"))
