@@ -61,7 +61,8 @@ struct CalendarWindow: View {
                 }
                 .disabled(waiting)
                 .allowsHitTesting(!waiting)
-                .accessibilityHidden(waiting)
+                // Once loaded, leave each decorative image's own hidden flag intact.
+                .accessibilityHidden(true, isEnabled: waiting)
                 .overlay {
                     if waiting && model.sync?.phase == .syncing {
                         ProgressView("Loading your data…")

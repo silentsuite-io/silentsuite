@@ -211,7 +211,11 @@ final class SettingsPageTests: AppTestCase {
         openExperimental(app)
         setOfflineCopy(true, in: app)
         let synced = app.staticTexts["offline-copy-synced"]
-        XCTAssertTrue(app.staticTexts["offline-copy-incomplete"].waitForExistence(timeout: 5))
+        let prompt = "Sync to finish saving your offline copy."
+        let incomplete = app.descendants(matching: .any).matching(identifier: "offline-copy-incomplete")
+            .matching(NSPredicate(format: "label == %@ OR value == %@ OR title == %@",
+                                  prompt, prompt, prompt)).firstMatch
+        XCTAssertTrue(incomplete.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(synced.exists)
         app.typeKey("r", modifierFlags: .command)
         XCTAssertTrue(synced.waitForExistence(timeout: 10))
