@@ -1294,3 +1294,83 @@ fn a_hosted_account_may_do_what_billing_says() {
     block_on(client.sign_out(false)).unwrap();
     assert_eq!(store.content(), None);
 }
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn file_import_asks_again_and_consumes_each_choice_once() {
+    const USER: &str = "import@example.test";
+    other_client(USER, &["signup"], "");
+    for list in ["tasks", "contacts", "notes"] {
+        other_client(USER, &[list, "make"], "");
+    }
+    let client = open(&data_folder(USER), &Arc::default());
+    let password = setting("SS_FIXTURE_PASSWORD");
+    assert_eq!(
+        sign_in_with(&client, USER, password, true),
+        Ok(SignInStep::Done)
+    );
+    wait_until("all four lists", || {
+        phase(&client) == SyncPhase::Idle && !block_on(client.notebooks()).unwrap().is_empty()
+    });
+    let enabled = client.set_device_value("import.markdown".into(), Some("true".into()));
+    block_on(enabled).unwrap();
+    let calendar = block_on(client.calendars()).unwrap().remove(0).id;
+    let tasks = block_on(client.task_lists()).unwrap().remove(0).id;
+    let contacts = block_on(client.address_books()).unwrap().remove(0).id;
+    let notes = block_on(client.notebooks()).unwrap().remove(0).id;
+    let task = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Milk\r\n\
+                END:VTODO\r\nEND:VCALENDAR\r\n";
+    let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:c1\r\nFN:Milk\r\nEND:VCARD\r\n";
+    let event = event("Milk", "RRULE:FREQ=DAILY;COUNT=3\r\n");
+    for (kind, id, name, input, list) in [
+        (ListKind::Event, calendar, "a.ics", event.as_str(), ""),
+        (ListKind::Task, tasks, "b.ics", task, "tasks"),
+        (ListKind::Contact, contacts, "c.vcf", card, "contacts"),
+        (ListKind::Note, notes, "d.md", "Milk", "notes"),
+    ] {
+        let preview = |word| {
+            let file = ImportFile {
+                name: name.into(),
+                bytes: input.replace("Milk", word).into_bytes(),
+                modified_ms: None,
+            };
+            block_on(client.preview_import(kind, id.clone(), vec![file], false)).unwrap()
+        };
+        let save = |preview: ImportPreview, choice| {
+            let result = block_on(client.import_step(preview.id.clone(), Some(choice))).unwrap();
+            assert!(result.done);
+            assert_eq!((result.pending, result.refused), (0, 0));
+            assert!(block_on(client.import_step(preview.id, Some(choice))).is_err());
+            (result.saved, result.skipped)
+        };
+        let new = preview("Milk");
+        assert_eq!(new.matches, 0);
+        assert_eq!(save(new, DuplicateChoice::Skip), (1, 0));
+        let cancelled = preview("Cancelled");
+        assert_eq!(cancelled.matches, 1);
+        block_on(client.cancel_import(cancelled.id.clone())).unwrap();
+        let retry = client.import_step(cancelled.id, Some(DuplicateChoice::Update));
+        assert!(block_on(retry).is_err());
+        assert_eq!(save(preview("Skipped"), DuplicateChoice::Skip), (0, 1));
+        assert_eq!(save(preview("Tea"), DuplicateChoice::Update), (1, 0));
+        assert_eq!(save(preview("Copy"), DuplicateChoice::AddCopies), (1, 0));
+        let args = if list.is_empty() {
+            vec!["show"]
+        } else {
+            vec![list, "show"]
+        };
+        let stored: Vec<Value> = serde_json::from_str(&other_client(USER, &args, "")).unwrap();
+        assert_eq!(stored.len(), 2);
+        for expected in ["Tea", "Copy"] {
+            assert!(stored.iter().any(|item| item["content"]
+                .as_str()
+                .unwrap()
+                .contains(expected)));
+        }
+        if kind == ListKind::Note {
+            let ambiguous = preview("Ambiguous");
+            assert_eq!(ambiguous.ambiguous, 1);
+            assert_eq!(save(ambiguous, DuplicateChoice::Update), (0, 1));
+        }
+    }
+}

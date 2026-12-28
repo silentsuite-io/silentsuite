@@ -166,7 +166,7 @@ pub(super) fn contacts(bytes: &[u8]) -> (Vec<Entry>, u32) {
 
 // Older address books can mix UTF-8 and Windows-1252. Decide per logical
 // line so one Outlook field cannot corrupt the rest of the address book.
-fn contact_text(bytes: &[u8]) -> Cow<'_, str> {
+pub(super) fn contact_text(bytes: &[u8]) -> Cow<'_, str> {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return Cow::Borrowed(text);
     }

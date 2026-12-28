@@ -1,0 +1,155 @@
+//! An import preview belongs to the open session. Nothing is written here.
+use super::*;
+use crate::import::{key, Index, Plan, Selection, Target};
+
+fn incomplete() -> CoreError {
+    CoreError::ServerUnreachable {
+        detail: "sync the destination before importing".to_owned(),
+    }
+}
+
+impl RealAccount {
+    pub(crate) fn cancel_import(&mut self, id: &str) -> Result<()> {
+        let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
+        if open.import.as_ref().is_some_and(|plan| plan.id == id) {
+            open.import = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn preview_import(
+        &mut self,
+        kind: ListKind,
+        list: String,
+        files: Vec<ImportFile>,
+        restore: bool,
+    ) -> Result<ImportPreview> {
+        self.open.as_mut().ok_or(CoreError::NotSignedIn)?.import = None;
+        let selection = Selection::read(kind, files, restore)?;
+        let index = self.import_index(kind, &list)?;
+        let mut plan = Plan {
+            revision: self.list_controls(&list)?.revision,
+            choice: None,
+            progress: ImportProgress {
+                skipped: selection.skipped,
+                ..ImportProgress::default()
+            },
+            id: with_stamp(|stamp| stamp.uid.to_owned()),
+            kind,
+            list,
+            selection,
+            index,
+        };
+        let preview = plan.preview();
+        // Pop the entries in the order shown, without shifting the remaining ones.
+        plan.selection.entries.reverse();
+        self.open.as_mut().ok_or(CoreError::NotSignedIn)?.import = Some(plan);
+        Ok(preview)
+    }
+
+    pub(super) fn import_index(&mut self, kind: ListKind, id: &str) -> Result<Index> {
+        let open = self.opened()?;
+        let domain = match kind {
+            ListKind::Note => Kind::Note,
+            ListKind::Event => Kind::Event,
+            ListKind::Contact => Kind::Contact,
+            ListKind::Task => Kind::Task,
+        };
+        {
+            let view = lock(&self.view);
+            view.require_writable(domain, id)?;
+            if view.is_locked {
+                return Err(CoreError::AccessUnconfirmed);
+            }
+            if view.sync.phase != SyncPhase::Idle
+                || view.behind.as_ref().is_none_or(|behind| behind.contains(id))
+                || !open.is_connected
+                || !open.is_read
+            {
+                return Err(incomplete());
+            }
+        }
+        if open.kept.signed_in.borrow().server.hosted || !open.kept.is_saved.get() {
+            return Err(CoreError::Unsupported {
+                detail: "import requires a remembered own-server account".to_owned(),
+            });
+        }
+        if kind == ListKind::Note
+            && self.device_value("import.markdown")?.as_deref() != Some("true")
+        {
+            return Err(invalid("enable markdown import first"));
+        }
+        if open.queue.has_unreadable()
+            || open.copy.is_unread()
+            || open.queue.shown().any(|change| change.calendar == id)
+        {
+            return Err(CoreError::WaitingChanges {
+                count: open.queue.count().max(1) as i32,
+            });
+        }
+        let synced = open.collections.get(id).ok_or(CoreError::NotFound)?;
+        let damaged = {
+            let view = lock(&self.view);
+            let row = view.collections.get(id).ok_or(CoreError::NotFound)?;
+            row.items.len() != synced.items.len() || row.items.values().any(|item| item.is_damaged)
+        };
+        if damaged || !synced.unreadable.is_empty() || !synced.unseen.is_empty() {
+            return Err(incomplete());
+        }
+        // A stale local match table could turn an update into a second creation.
+        // Confirm both collection rights and the latest item cursor before consent.
+        match open.check_destination(synced) {
+            Ok(true) => {}
+            Ok(false) => return Err(incomplete()),
+            Err(error) => return Err(self.report(&error)),
+        }
+        let mut index = Index::new();
+        for (uid, item) in &synced.items {
+            let value = if kind == ListKind::Note {
+                let meta = item.meta_raw().map_err(|_| incomplete())?;
+                crate::note::Metadata::read(&meta).ok_or_else(incomplete)?.title
+            } else {
+                String::from_utf8(content_of(item).ok_or_else(incomplete)?)
+                    .map_err(|_| incomplete())?
+            };
+            let Some(name) = key(kind, &value) else {
+                return Err(incomplete());
+            };
+            index
+                .entry(name)
+                .and_modify(|target| *target = None)
+                .or_insert_with(|| {
+                    Some(Target {
+                        uid: uid.clone(),
+                        revision: item.etag().to_owned(),
+                    })
+                });
+        }
+        Ok(index)
+    }
+}
+
+impl Open {
+    fn check_destination(&self, synced: &Synced) -> Attempt<bool> {
+        let root = &synced.collection;
+        let manager = self.account.collection_manager().map_err(|e| self.failure(&e))?;
+        let fresh = manager.fetch(root.uid(), None).map_err(|e| self.failure(&e))?;
+        if fresh.uid() != root.uid()
+            || fresh.etag() != root.etag()
+            || fresh.is_deleted()
+            || fresh.access_level() == CollectionAccessLevel::ReadOnly
+            || !matches!(fresh.verify(), Ok(true))
+        {
+            return Ok(false);
+        }
+        let items = manager.item_manager(root).map_err(|e| self.failure(&e))?;
+        let options = FetchOptions::new().stoken(synced.stoken.as_deref()).limit(ITEMS_IN_A_PAGE);
+        let page = items.list(Some(&options)).map_err(|e| self.failure(&e))?;
+        // An acknowledged local save may be newer than the last sync cursor.
+        Ok(page.done() && page.data().iter().all(|item| {
+            synced.items.get(item.uid()).is_some_and(|old| {
+                !item.is_deleted() && old.etag() == item.etag() && matches!(item.verify(), Ok(true))
+            })
+        }))
+    }
+}

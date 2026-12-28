@@ -10,6 +10,8 @@ on:
       - packages/core/fixtures/recurrence-vectors.json
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
+      - packages/core/fixtures/desktop-import-*.json
+      - apps/web/app/components/import/__tests__/desktop-import-*.test.ts
       - apps/web/app/stores/__tests__/hosted-events.test.tsx
       - packages/core/src/models/reminders.ts
       - packages/core/src/utils/recurrence.ts
@@ -29,6 +31,8 @@ on:
       - packages/core/fixtures/recurrence-vectors.json
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
+      - packages/core/fixtures/desktop-import-*.json
+      - apps/web/app/components/import/__tests__/desktop-import-*.test.ts
       - apps/web/app/stores/__tests__/hosted-events.test.tsx
       - packages/core/src/models/reminders.ts
       - packages/core/src/utils/recurrence.ts
@@ -156,11 +160,12 @@ jobs:
       - name: Check the Markdown examples in the web library
         if: runner.os == 'Linux'
         run: pnpm --filter @silentsuite/core exec vitest run src/models/note.test.ts
-      - name: Check connected calendar pages with the web client
+      - name: Check connected calendar pages and import files with the web client
         if: runner.os == 'Linux'
         run: |
           pnpm --filter @silentsuite/web... install --frozen-lockfile
           pnpm --filter @silentsuite/web exec vitest run app/stores/__tests__/hosted-events.test.tsx
+          pnpm --filter @silentsuite/web exec vitest run app/components/import/__tests__/desktop-import-calendar.test.ts app/components/import/__tests__/desktop-import-text.test.ts
       # The same local server and certificates as in desktop.yml.
       - name: Prepare the server
         run: |

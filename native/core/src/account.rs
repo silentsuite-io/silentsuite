@@ -44,6 +44,7 @@ pub(crate) mod connections;
 mod details;
 mod device;
 mod export;
+mod importing;
 mod list_edit;
 mod reminders;
 mod settings;
@@ -84,6 +85,7 @@ pub(crate) struct RealAccount {
 }
 
 struct Open {
+    import: Option<crate::import::Plan>,
     account: etebase::Account,
     /// The server and the public key of the account's identity.
     owner: (String, Vec<u8>),
@@ -409,6 +411,7 @@ impl RealAccount {
         let file = files::account_file(&folder, &server.url, identity.pubkey());
         let hosted = server.hosted;
         Ok(Open {
+            import: None,
             account,
             owner,
             session,
