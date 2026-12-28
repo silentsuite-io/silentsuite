@@ -1314,15 +1314,15 @@ Check 'export from Settings shows counts and cancelling the save picker writes n
     }
     Select-Item 'ExportEventList' 'Personal'
     Invoke-Element (Wait-Id 'ExportEvent')
-    # The system picker can keep focus on its window instead of the filename field.
+    # The native picker reuses 1001 for its address bar and can expose Cancel
+    # without the WinUI button role. Wait for the complete foreground dialog.
     Wait-For 'the native save dialog for the Personal calendar' {
-        $filename = Find-Id '1001'
-        -not $script:window.Current.IsEnabled -and $filename -and
-            $filename.Current.Name -match '^silentsuite-calendar-personal(\.ics)?$'
+        if ($script:window.Current.IsEnabled -or [Native]::Foreground() -ne $script:process.Id) { return $false }
+        $items = @(Search ([Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object { "$($_.Current.AutomationId)|$($_.Current.Name)" })
+        ($items -match '^1001\|silentsuite-calendar-personal(\.ics)?$') -and ($items -contains '2|Cancel')
     } | Out-Null
-    $cancel = Wait-Name 'Cancel' $types::Button
-    Assert ($cancel.Current.AutomationId -eq '2') 'the native picker Cancel button'
-    Invoke-Element $cancel
+    Send '{ESC}'
     Wait-Name 'Export cancelled.' | Out-Null
     Wait-For 'export available again' {
         $script:window.Current.IsEnabled -and (Find-Id 'ExportEvent').Current.IsEnabled
