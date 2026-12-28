@@ -9,7 +9,7 @@ struct SettingsDetail: View {
     let loading: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: topic == .appearance ? 16 : 24) {
+        VStack(alignment: .leading, spacing: topic == .appearance || topic == .experimental ? 16 : 24) {
             switch topic {
             case .account:
                 card("Profile") {
@@ -97,6 +97,9 @@ struct SettingsDetail: View {
                 desktop
             case .experimental:
                 heading("Experimental", "Try optional features that are still being developed.")
+                if let account = model.account {
+                    OfflineCopySetting(model: model, account: account)
+                }
                 Button { state.settingsTopic = .extras } label: {
                     Text(state.language.text("Calendar views"))
                 }
@@ -185,8 +188,8 @@ struct SettingsDetail: View {
     }
 
     private func heading(_ title: LocalizedStringResource, _ description: LocalizedStringResource) -> some View {
-        VStack(alignment: .leading, spacing: topic == .export ? 24 : 8) {
-            Text(state.language.text(title)).line(.lg, .semibold).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: topic == .export ? 24 : topic == .experimental ? 4 : 8) {
+            Text(state.language.text(title)).line(topic == .experimental ? .base : .lg, .semibold).accessibilityAddTraits(.isHeader)
             Text(description).paragraph(.sm).foregroundStyle(Look.muted)
         }
     }

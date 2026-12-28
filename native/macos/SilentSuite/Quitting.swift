@@ -87,12 +87,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         // Nothing comes over what is open. If the click started the app, nobody is signed in yet.
         guard let model, let state, model.username != nil, !model.isLocked, windows.count == 1,
-              state.editor == nil, !state.isSigningInAgain else { return }
+              state.editor == nil, !state.isSigningInAgain, model.offlineCopyTarget == nil else { return }
         state.area = area
         state.editor = target
     }
 
     func quit() {
+        guard model?.offlineCopyTarget == nil else { return }
         guard let model, let state, hasChanges else { return quitNow() }
         if let note = state.activeNote, note.changed || note.busy {
             guard !state.isAskingToQuit else { return }
@@ -114,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if model?.offlineCopyTarget != nil { return .terminateCancel }
         if mayQuit || !hasChanges { return .terminateNow }
         quit()
         return .terminateCancel

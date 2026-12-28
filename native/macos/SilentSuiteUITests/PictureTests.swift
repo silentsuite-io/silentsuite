@@ -329,7 +329,7 @@ final class PictureTests: AppTestCase {
         screenshot(app, "tasks-list-\(theme)-768")
         app.buttons["Settings"].firstMatch.click()
         let back = app.buttons["settings-back"]
-        for name in ["account", "calendar", "region", "appearance"] {
+        for name in ["account", "calendar", "region", "appearance", "experimental"] {
             let topic = app.buttons["settings-" + name]
             XCTAssertTrue(topic.waitForExistence(timeout: 5))
             topic.click()
@@ -338,9 +338,11 @@ final class PictureTests: AppTestCase {
             case "account": XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
             case "calendar": XCTAssertTrue(app.popUpButtons["default-reminder"].waitForExistence(timeout: 5))
             case "region": XCTAssertTrue(app.buttons["default-zone"].waitForExistence(timeout: 5))
+            case "experimental": XCTAssertTrue(app.checkBoxes["offline-copy"].waitForExistence(timeout: 5))
             default: XCTAssertTrue(app.buttons["accent-emerald"].waitForExistence(timeout: 5))
             }
             take("settings-" + name, width: 768)
+            XCTAssertEqual(back.frame.midY - (window.frame.maxY - 800), 86, accuracy: 3)
             back.click()
         }
         takeSignIn(width: 768)

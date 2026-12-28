@@ -35,11 +35,20 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(text(name, in: app).waitForNonExistence(timeout: 30), app.debugDescription)
     }
 
+    private func enableOfflineCopy(_ app: XCUIApplication) {
+        openExperimental(app)
+        setOfflineCopy(true, in: app)
+        XCTAssertTrue(app.staticTexts["offline-copy-synced"].waitForExistence(timeout: 60), app.debugDescription)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 10))
+    }
+
     func testTasksAndContacts() throws {
         _ = try setting("SERVER")
         let app = launch()
         try signIn(app)
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        enableOfflineCopy(app)
 
         show("2", until: "Water the plants", in: app)
         XCTAssertTrue(app.checkBoxes["Fixture tasks"].exists, app.debugDescription)
@@ -120,16 +129,30 @@ final class ServerTests: AppTestCase {
         let app = launch()
         try signIn(app)
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        enableOfflineCopy(app)
 
         // Nothing listens there, so no request gets through.
         app.terminate()
         app.launchEnvironment["HTTPS_PROXY"] = "http://127.0.0.1:9"
         app.launch()
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        openExperimental(app)
+        XCTAssertTrue(app.staticTexts["offline-copy-offline"].waitForExistence(timeout: 30))
+        XCTAssertEqual(app.checkBoxes["offline-copy"].value.map { "\($0)" }, "1")
+        XCTAssertFalse(app.staticTexts["offline-copy-synced"].exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 10))
         create("Picnic", in: app)
         app.descendants(matching: .any)["eventAllDay"].firstMatch.click()
         XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "On the day at 9:00 AM")
         saveWithoutAnswer(in: app)
+        // A storage switch must preserve the queued event, including its reminder.
+        openExperimental(app)
+        setOfflineCopy(false, in: app)
+        setOfflineCopy(true, in: app)
+        XCTAssertTrue(app.staticTexts["offline-copy-offline"].waitForExistence(timeout: 10))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(event("Picnic", in: app).waitForExistence(timeout: 10))
         app.terminate()
         app.launch()
         XCTAssertTrue(event("Picnic", in: app).waitForExistence(timeout: 30), app.debugDescription)
@@ -177,6 +200,10 @@ final class ServerTests: AppTestCase {
         try signIn(app)
         closeAlert("Your session could not be stored", in: app)
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        openExperimental(app)
+        XCTAssertTrue(app.staticTexts["offline-copy-temporary"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.checkBoxes["offline-copy"].isEnabled)
+        app.typeKey("1", modifierFlags: [.command, .option])
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10), app.debugDescription)
     }

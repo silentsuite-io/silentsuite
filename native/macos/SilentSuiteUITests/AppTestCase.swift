@@ -182,6 +182,23 @@ class AppTestCase: XCTestCase {
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30), app.debugDescription)
     }
 
+    func openExperimental(_ app: XCUIApplication) {
+        app.typeKey(",", modifierFlags: .command)
+        let experimental = app.buttons["settings-experimental"]
+        XCTAssertTrue(experimental.waitForExistence(timeout: 10), app.debugDescription)
+        experimental.click()
+    }
+
+    func setOfflineCopy(_ keep: Bool, in app: XCUIApplication) {
+        let toggle = app.checkBoxes["offline-copy"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(toggle.isEnabled)
+        XCTAssertEqual(toggle.value.map { "\($0)" }, keep ? "0" : "1")
+        toggle.click()
+        let changed = NSPredicate(format: "enabled == true AND value == %d", keep ? 1 : 0)
+        wait(for: [expectation(for: changed, evaluatedWith: toggle)], timeout: 30)
+    }
+
     func signOut(_ app: XCUIApplication) {
         app.menuBars.menuBarItems["Account"].click()
         app.menuBars.menuItems["Sign Out"].click()

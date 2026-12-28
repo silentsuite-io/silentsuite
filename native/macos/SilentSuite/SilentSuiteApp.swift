@@ -66,6 +66,8 @@ private struct RootView: View {
             case .signedIn, .ended:
                 if model.listChoices.ready || model.listChoices.failed || model.hasEnded || model.isLocked || state.editor != nil {
                     CalendarWindow(model: model, state: state)
+                        .disabled(model.offlineCopyTarget != nil)
+                        .allowsHitTesting(model.offlineCopyTarget == nil)
                 } else {
                     StartView()
                 }
@@ -143,7 +145,7 @@ private struct MenuCommands: Commands {
     var body: some Commands {
         let _ = delegate.openWindow = { openWindow(id: "main") }
         // While the editor is open these stay off: Command-Left moves the cursor in its fields.
-        let isOff = model.username == nil || state.editor != nil || state.isSigningInAgain
+        let isOff = model.username == nil || state.editor != nil || state.isSigningInAgain || model.offlineCopyTarget != nil
 
         CommandGroup(replacing: .appInfo) {
             Button("About \(AppInfo.name)") { AppInfo.showAbout() }

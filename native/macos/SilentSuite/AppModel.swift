@@ -4,8 +4,8 @@ import Observation
 
 /// What the core says about the account and the days on screen.
 ///
-/// Nothing here is read again after a save, a sign-in or a sign-out by the code that asked for it.
-/// The core's `ChangeListener` is the only trigger, so a change made by a sync shows the same way.
+/// The core's `ChangeListener` brings changes from this app and from sync. A storage switch
+/// also checks the final state directly, because a refused change may send no notification.
 @MainActor @Observable
 final class AppModel {
     /// Nothing until the core has answered for the first time.
@@ -13,6 +13,8 @@ final class AppModel {
     private(set) var calendars: [Calendar] = []
     private(set) var occurrences: [CivilDate: [Occurrence]] = [:]
     private(set) var sync: SyncStatus?
+    private(set) var offlineCopyTarget: Bool?
+    private(set) var offlineCopyProblem: LocalizedStringResource?
     /// Changes the server has not confirmed, or has not taken.
     private(set) var waiting: [WaitingChange] = []
     private(set) var failed = false
@@ -177,6 +179,7 @@ final class AppModel {
             let previous = account
             self.session = session
             if account != previous {
+                offlineCopyProblem = nil
                 listChoices = ListChoices()
                 preferences = AccountPreferences()
             }
@@ -210,6 +213,41 @@ final class AppModel {
     private func readSync() async {
         sync = try? await client.syncStatus()
         waiting = (try? await client.waitingChanges()) ?? []
+    }
+
+    var canChangeOfflineCopy: Bool {
+        guard case .signedIn(_, _, _, _, true) = session, !preferences.signingOut,
+              let copy = sync?.copyState else { return false }
+        return copy == .kept || copy == .notKept
+    }
+
+    func setOfflineCopy(keep: Bool, for owner: Account) {
+        guard offlineCopyTarget == nil, canChangeOfflineCopy, account == owner,
+              let session, keep != (sync?.copyState == .kept) else { return }
+        // Preferences are replaced on sign-out, even if the same login comes back.
+        let scope = preferences
+        offlineCopyTarget = keep
+        offlineCopyProblem = nil
+        Task {
+            defer { offlineCopyTarget = nil }
+            var accepted = false
+            do {
+                guard try await client.sessionState() == session, self.session == session,
+                      preferences === scope, account == owner, canChangeOfflineCopy else { return }
+                try await client.setOfflineCopy(keep: keep)
+                accepted = true
+            } catch {
+                // Storage can fail after committing. Read the actual state before reporting it.
+            }
+            let current = try? await client.syncStatus()
+            guard preferences === scope, account == owner, self.session == session, !isLocked else { return }
+            sync = current
+            if !accepted || current?.copyState != (keep ? OfflineCopy.kept : .notKept) {
+                offlineCopyProblem = keep
+                    ? "Could not confirm the offline copy. Check storage on this Mac and reopen SilentSuite."
+                    : "Could not confirm removal. Reopen SilentSuite to check the offline copy."
+            }
+        }
     }
 
     func readNotebooks() async throws {

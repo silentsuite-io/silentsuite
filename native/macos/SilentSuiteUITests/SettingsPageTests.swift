@@ -206,6 +206,38 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertEqual(snooze.value as? String, "5 minutes")
     }
 
+    func testOfflineCopyWaitsForSyncAndBelongsToOneAccount() {
+        let app = launchDemo()
+        openExperimental(app)
+        setOfflineCopy(true, in: app)
+        let synced = app.staticTexts["offline-copy-synced"]
+        XCTAssertTrue(app.staticTexts["offline-copy-incomplete"].waitForExistence(timeout: 5))
+        XCTAssertFalse(synced.exists)
+        app.typeKey("r", modifierFlags: .command)
+        XCTAssertTrue(synced.waitForExistence(timeout: 10))
+        app.buttons["settings-account"].click()
+        app.buttons["settings-experimental"].click()
+        setOfflineCopy(false, in: app)
+        XCTAssertFalse(synced.exists)
+        setOfflineCopy(true, in: app)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "temporary", remember: false, in: app)
+        openExperimental(app)
+        XCTAssertTrue(app.staticTexts["offline-copy-temporary"].waitForExistence(timeout: 5))
+        let toggle = app.checkBoxes["offline-copy"]
+        XCTAssertFalse(toggle.isEnabled)
+        XCTAssertEqual(toggle.value.map { "\($0)" }, "0")
+    }
+
+    func testOfflineCopyUnavailableWithFailedStorage() {
+        let app = launchDemo()
+        changeAccount(to: "full-disk", in: app)
+        openExperimental(app)
+        XCTAssertTrue(app.staticTexts["offline-copy-unavailable"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.checkBoxes["offline-copy"].exists)
+        XCTAssertFalse(app.staticTexts["offline-copy-synced"].exists)
+    }
+
     func testExtrasOpensAgenda() {
         let app = launchDemo()
         app.typeKey(",", modifierFlags: .command)

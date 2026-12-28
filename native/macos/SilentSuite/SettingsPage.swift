@@ -92,7 +92,7 @@ struct SettingsPage: View {
                     }
                     .frame(maxWidth: wide || state.settingsTopic != nil ? 896 : 672, alignment: .leading)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 40)
+                    .padding(.vertical, wide ? 40 : 16)
                     .frame(maxWidth: .infinity)
                     .id("settings-top")
                 }

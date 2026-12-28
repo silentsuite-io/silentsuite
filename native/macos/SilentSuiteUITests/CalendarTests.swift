@@ -523,6 +523,11 @@ final class CalendarTests: AppTestCase {
         let tryAgain = app.buttons["Try Again"]
         XCTAssertTrue(tryAgain.waitForExistence(timeout: 5), app.debugDescription)
         screenshot(app, "locked")
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertFalse(app.buttons["settings-experimental"].exists)
+        XCTAssertFalse(app.checkBoxes["offline-copy"].exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(tryAgain.waitForExistence(timeout: 5))
         tryAgain.click()
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(tryAgain.exists)
