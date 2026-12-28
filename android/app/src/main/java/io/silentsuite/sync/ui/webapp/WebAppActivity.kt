@@ -82,6 +82,7 @@ import java.io.SequenceInputStream
  */
 class WebAppActivity : BaseActivity() {
     private var webView: WebView? = null
+    private var lastBottomInset: Int? = null
     private var boundRow: ExactAccountIdentity? = null
     private var boundProfile: String? = null
     private var listeningForAccounts = false
@@ -327,7 +328,14 @@ class WebAppActivity : BaseActivity() {
             saveFormData = false
         }
         val channel = try {
-            WebSystemBars.listen(view, bundle) { dark ->
+            WebSystemBars.listen(view, bundle, onInsets = { enabled ->
+                if (webView === view) {
+                    if (!enabled) lastBottomInset = null
+                    webHandlesBottomBar = enabled
+                }
+            }, onSearch = { open ->
+                if (webView === view) webSearchOpen = open
+            }) { dark ->
                 if (webView === view) applyPageTheme(dark)
             }
             if (isInternalEntry && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
@@ -407,6 +415,9 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                webSearchOpen = false
+                webHandlesBottomBar = false
+                lastBottomInset = null
                 pageFailed = false
                 channel?.navigationStarted()
             }
@@ -509,6 +520,13 @@ class WebAppActivity : BaseActivity() {
             if (isSetup) view.loadUrl(bundle.originUrl + WebSettingsChannel.SETUP_PATH)
             else view.loadUrl(bundle.originUrl + bundle.startPath + "#android-account=" + Uri.encode(row.name))
         }
+    }
+
+    override fun onWebBottomInset(pixels: Int) {
+        val view = webView ?: return
+        if (lastBottomInset == pixels) return
+        lastBottomInset = pixels
+        WebSystemBars.setBottomInset(view, pixels)
     }
 
     private fun applyPageTheme(dark: Boolean) {
