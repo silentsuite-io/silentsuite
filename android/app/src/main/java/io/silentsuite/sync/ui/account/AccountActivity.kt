@@ -9,6 +9,7 @@
 package io.silentsuite.sync.ui.account
 
 import io.silentsuite.sync.HostedPlan
+import io.silentsuite.sync.ui.Haptics
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
@@ -495,6 +496,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             row.setOnClickListener {
                 if (!isCurrent) {
                     if (!ActiveAccountManager.setActiveAccount(this, identity)) return@setOnClickListener
+                    Haptics.selection(row)
                     // Recreate activity with new account
                     val intent = newHomeIntent(this, acc, identity.creationId)
                     intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { browserDataNavItems, settingsNavItem } from './navigation-items'
+import { haptic } from '@/app/lib/haptics'
 
 const browserItems = [...browserDataNavItems, settingsNavItem]
 
@@ -52,6 +53,7 @@ export function BottomNav() {
                 : 'text-[rgb(var(--muted))] active:text-[rgb(var(--foreground))]'
             }`}
             aria-current={isActive ? 'page' : undefined}
+            onClick={() => { if (!isActive) haptic('selection') }}
           >
             <div
               className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${

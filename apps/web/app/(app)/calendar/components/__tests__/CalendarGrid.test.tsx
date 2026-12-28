@@ -763,7 +763,7 @@ describe('CalendarGrid timed-event integration', () => {
       })
       act(() => vi.advanceTimersByTime(500))
       expect(document.body.classList.contains('is-drag-moving')).toBe(true)
-      expect(navigator.vibrate).toHaveBeenCalledWith(50)
+      expect(navigator.vibrate).toHaveBeenCalledWith(30)
 
       fireEvent.touchMove(target, {
         touches: [{ clientX: 25, clientY: 1590, target }],
