@@ -542,10 +542,13 @@ fn a_sign_in_replaces_the_session_of_an_interrupted_sign_out() {
     assert!(is_signed_out(&account));
     device.secrets.fails.store(false, Ordering::Relaxed);
     assert_eq!(sign_in(&mut account, true), Ok(SignInStep::Done));
-    assert_eq!(copy_state(&account), OfflineCopy::Kept);
+    // The session is remembered again, but the old opt-in was wiped.
+    assert_eq!(copy_state(&account), OfflineCopy::NotKept);
     assert!(!Wipes::is_marked(&file));
     drop(account);
-    assert!(!is_signed_out(&device.start()));
+    let account = device.start();
+    assert!(!is_signed_out(&account));
+    assert_eq!(copy_state(&account), OfflineCopy::NotKept);
 }
 
 #[test]
