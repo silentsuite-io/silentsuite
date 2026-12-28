@@ -12,7 +12,8 @@ struct NoteEditor: View {
     @State private var leaving = false
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
-    private enum Field { case title, body }
+    @State private var refocusNotebook = false
+    private enum Field { case title, body, notebook, move }
 
     init(model: AppModel, state: WindowState, target: EditorTarget, inline: Bool = false) {
         self.inline = inline
@@ -20,7 +21,7 @@ struct NoteEditor: View {
         _note = State(initialValue: NoteSession(model: model, state: state, target: target))
     }
 
-    private var covered: Bool { signingIn || discard || deleting || state.isAskingToQuit || leaving }
+    private var covered: Bool { signingIn || discard || deleting || state.isAskingToQuit || leaving || note.moving }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -28,6 +29,7 @@ struct NoteEditor: View {
                 Spacer()
                 Text("Connect to the internet to see your data.")
                 Button("Try Again") { Task { try? await note.model.client.syncNow() } }
+                    .disabled(note.moving)
                 Spacer()
             } else {
                 fields
@@ -36,7 +38,7 @@ struct NoteEditor: View {
                 HStack {
                     Text("Your session has ended.")
                     Spacer()
-                    Button("Sign In") { signingIn = true }
+                    Button("Sign In") { signingIn = true }.disabled(note.moving)
                 }
             }
             if note.conflict {
@@ -45,6 +47,11 @@ struct NoteEditor: View {
                     .accessibilityIdentifier("note-conflict")
                 Button("Save as a copy") { Task { await note.flush(copy: true) } }
                     .disabled(!note.canWrite || note.busy || covered)
+            }
+            if let error = note.moveError, !note.model.isLocked {
+                Text(error).foregroundStyle(Look.dangerText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("note-move-error")
             }
             if let problem = note.problem {
                 Text(problem).foregroundStyle(Look.dangerText)
@@ -66,6 +73,19 @@ struct NoteEditor: View {
             if state.activeNote === note {
                 note.invalidate()
                 state.activeNote = nil
+            }
+        }
+        .task(id: note.moveRequest) {
+            guard inline else { return }
+            await note.loadMoveBooks()
+            if !Task.isCancelled, refocusNotebook && note.offersMove {
+                refocusNotebook = false
+                focus = .notebook
+            }
+        }
+        .onChange(of: focus) {
+            if focus == .title || focus == .body {
+                refocusNotebook = false
             }
         }
         .onChange(of: note.draft) { note.edited() }
@@ -106,7 +126,9 @@ struct NoteEditor: View {
     @ViewBuilder private var fields: some View {
         @Bindable var session = note
         HStack(spacing: 4) {
-            if note.id == nil && !note.conflict && note.books.count > 1 {
+            if inline && note.offersMove {
+                movePicker
+            } else if note.id == nil && !note.conflict && note.books.count > 1 {
                 Picker("Notebook", selection: $session.draft.notebookId) {
                     ForEach(note.books, id: \.id) { Text($0.name).tag($0.id) }
                 }
@@ -114,7 +136,8 @@ struct NoteEditor: View {
                 .accessibilityIdentifier("note-notebook")
                 .disabled(note.busy || !note.canWrite)
                 .frame(maxWidth: 250)
-            } else if let book = note.books.first(where: { $0.id == note.draft.notebookId }) {
+            } else if let book = note.model.notebooks.first(where: { $0.id == note.draft.notebookId })
+                        ?? note.books.first(where: { $0.id == note.draft.notebookId }) {
                 NoteBookLabel(book: book)
             }
             Spacer(minLength: 4)
@@ -129,6 +152,23 @@ struct NoteEditor: View {
         }
         .frame(height: 40)
         if note.queued { status.paragraph(.xs).foregroundStyle(Look.muted) }
+        if inline && note.offersMove, let destination = note.moveTarget {
+            HStack {
+                Text("Move to “\(destination.name)”?").paragraph(.sm)
+                Spacer()
+                Button("Cancel move") {
+                    note.chooseNotebook(nil)
+                    focus = .notebook
+                }
+                .keyboardShortcut(.cancelAction)
+                Button("Move", action: move)
+                    .buttonStyle(WebButton(kind: .main))
+                    .focused($focus, equals: .move)
+                    .accessibilityIdentifier("move-note")
+                    .onKeyPress(.return) { move(); return .handled }
+            }
+            .disabled(covered)
+        }
         if inline && canDiscard {
             Button("Discard…") { discard = true }.disabled(note.busy || covered)
         }
@@ -160,11 +200,40 @@ struct NoteEditor: View {
                 }
                 .padding(.top, inline ? 4 : 0)
         }
-        .disabled(note.deleting || leaving)
+        .disabled(note.deleting || leaving || note.moving)
+    }
+
+    private var movePicker: some View {
+        let source = note.draft.notebookId
+        let book = note.moveBooks.first { $0.id == source }
+        let selection = Binding(get: { note.moveTarget?.id ?? source }, set: { note.chooseNotebook($0) })
+        return HStack(spacing: 6) {
+            if let book { Circle().fill(Color(hex: book.color)).frame(width: 10, height: 10) }
+            Picker("Notebook", selection: selection) {
+                ForEach(note.moveBooks, id: \.id) { Text(verbatim: $0.name).tag($0.id) }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .focused($focus, equals: .notebook)
+            .accessibilityIdentifier("move-notebook")
+            .accessibilityHint("Choose a notebook, then press Move to confirm.")
+            .frame(maxWidth: 141, minHeight: 40)
+            .disabled(covered)
+        }
+    }
+
+    private func move() {
+        guard !covered, note.moveTarget != nil else { return }
+        Task {
+            guard !covered, state.activeNote === note else { return }
+            refocusNotebook = true
+            if await note.move(in: state), state.activeNote === note { closeEditor() }
+        }
     }
 
     @ViewBuilder private var status: some View {
-        if note.busy { Text("Saving…") }
+        if note.moving { Text("Moving…") }
+        else if note.busy { Text("Saving…") }
         else if note.conflict || note.problem != nil { Text("Not saved") }
         else if note.changed { Text("Unsaved changes") }
         else if note.queued { Text("Saved on this device. Waiting for a connection.") }
@@ -239,7 +308,7 @@ struct NoteEditor: View {
                 }
             }
             .buttonStyle(WebButton(kind: inline ? .outline : .main))
-            .keyboardShortcut(.cancelAction)
+            .keyboardShortcut(note.moveTarget == nil || !note.offersMove ? .cancelAction : nil)
             .disabled(note.deleting)
         }
         .disabled(covered)

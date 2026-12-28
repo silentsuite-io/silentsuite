@@ -2,6 +2,86 @@
 import XCTest
 
 final class NoteTests: AppTestCase {
+    func testMoveRequiresConfirmationAndUsesTheFreshRevision() {
+        let app = launchDemo(arguments: ["--slow-note-response"])
+        app.buttons["Notes"].click()
+        let row = noteRow("Lisbon in December", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        let picker = app.popUpButtons["move-notebook"]
+        let move = app.buttons["move-note"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertEqual(picker.value as? String, "Personal Notes")
+        pick("Work", from: "move-notebook", in: app)
+        XCTAssertTrue(move.waitForExistence(timeout: 5))
+        app.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(move.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(move.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(picker.value as? String, "Personal Notes")
+        pick("Work", from: "move-notebook", in: app)
+        pick("Personal Notes", from: "move-notebook", in: app)
+        XCTAssertFalse(move.exists)
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        app.buttons["Personal Notes"].firstMatch.click()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        let body = app.textViews["note-body"]
+        type("## Team itinerary", into: body)
+        pick("Work", from: "move-notebook", in: app)
+        XCTAssertTrue(move.waitForExistence(timeout: 5))
+        move.click()
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(text("Moving…", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(body.isEnabled)
+        XCTAssertFalse(done.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(titleField(app).exists)
+        XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertEqual(picker.value as? String, "Work")
+        XCTAssertEqual(body.value as? String, "## Team itinerary")
+        replaceTitle("Team itinerary", in: app)
+        done.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 10))
+        XCTAssertTrue(noteRow("Team itinerary", in: app).waitForExistence(timeout: 5))
+        app.buttons["Personal Notes"].firstMatch.click()
+        XCTAssertTrue(noteRow("Team itinerary", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertFalse(row.exists)
+    }
+
+    func testFailedSaveBeforeMoveKeepsOriginalAndText() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let row = noteRow("Planning", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        let picker = app.popUpButtons["move-notebook"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        replaceTitle("refused", in: app)
+        pick("Personal Notes", from: "move-notebook", in: app)
+        app.buttons["move-note"].click()
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["note-move-error"].waitForExistence(timeout: 5))
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertEqual(picker.value as? String, "Work")
+        XCTAssertEqual(titleField(app).value as? String, "refused")
+        XCTAssertFalse(app.buttons["move-note"].exists)
+        replaceTitle("unconfirmed", in: app)
+        XCTAssertTrue(text("Saved on this device. Waiting for a connection.", in: app).waitForExistence(timeout: 6))
+        XCTAssertFalse(picker.exists)
+    }
+
     func testNewNoteInNotebookByKeyboard() {
         let app = launchDemo()
         app.buttons["Notes"].click()
@@ -19,6 +99,7 @@ final class NoteTests: AppTestCase {
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
         XCTAssertEqual(app.popUpButtons["note-notebook"].value as? String, "Work")
+        XCTAssertFalse(app.popUpButtons["move-notebook"].exists)
         replaceTitle("Office plan", in: app)
         app.typeKey("s", modifierFlags: .command)
         XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 6))
@@ -292,6 +373,7 @@ final class NoteTests: AppTestCase {
         edit.click()
         let copy = app.buttons["Save as a copy"]
         XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.popUpButtons["move-notebook"].exists)
         XCTAssertFalse(app.buttons["Save"].isEnabled)
         copy.click()
         XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 5))

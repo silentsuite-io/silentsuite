@@ -177,6 +177,91 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
 
+    func testVerifyNotebookMove() throws {
+        _ = try setting("NOTE_MOVE_USER")
+        let work = URL(fileURLWithPath: try setting("WORK"), isDirectory: true)
+        let app = launch()
+        try signIn(app, user: "NOTE_MOVE_USER")
+        let notes = app.buttons["Notes"].firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 30))
+        notes.click()
+        let picker = app.popUpButtons["move-notebook"]
+        let body = app.textViews["note-body"]
+        let confirm = app.buttons["move-note"]
+        let done = app.buttons["Done"].firstMatch
+        func open(_ title: String, in notebook: String) {
+            let row = noteRow(title, in: app)
+            XCTAssertTrue(row.waitForExistence(timeout: 60), app.debugDescription)
+            row.click()
+            let edit = app.buttons["Edit"].firstMatch
+            XCTAssertTrue(edit.waitForExistence(timeout: 10))
+            edit.click()
+            XCTAssertTrue(picker.waitForExistence(timeout: 30), app.debugDescription)
+            XCTAssertEqual(picker.value as? String, notebook)
+        }
+        func move(to destination: String) {
+            XCTAssertTrue(picker.waitForExistence(timeout: 30))
+            pick(destination, from: "move-notebook", in: app)
+            XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+            confirm.click()
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 60))
+            XCTAssertTrue(picker.waitForExistence(timeout: 30))
+            XCTAssertEqual(picker.value as? String, destination)
+            XCTAssertFalse(app.staticTexts["note-move-error"].exists)
+            XCTAssertEqual(body.value as? String, "Keep this itinerary")
+            done.click()
+            XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 10))
+            XCTAssertFalse(app.staticTexts["note-move-notice"].exists)
+        }
+
+        XCTAssertTrue(noteRow("fixture", in: app).waitForExistence(timeout: 60))
+        app.buttons["Add notebook"].click()
+        let field = app.textFields["list-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("Trips")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.checkBoxes["Trips"].waitForExistence(timeout: 30))
+        open("fixture", in: "Fixture notes")
+        XCTAssertEqual(body.value as? String, "Before external edit")
+
+        // Wait for the list to see the other client's edit. The open editor must
+        // still hold its original text and revision, even if the title is unchanged.
+        try Data().write(to: work.appendingPathComponent("note-open"))
+        let updated = app.buttons.matching(NSPredicate(
+            format: "identifier == 'note-row' AND value CONTAINS 'Changed by another client'")).firstMatch
+        XCTAssertTrue(updated.waitForExistence(timeout: 90), app.debugDescription)
+        XCTAssertTrue(picker.waitForExistence(timeout: 30))
+        pick("Trips", from: "move-notebook", in: app)
+        confirm.click()
+        XCTAssertTrue(app.staticTexts["note-move-error"].waitForExistence(timeout: 30))
+        XCTAssertTrue(picker.waitForExistence(timeout: 30))
+        XCTAssertEqual(picker.value as? String, "Fixture notes")
+        XCTAssertEqual(body.value as? String, "Before external edit")
+        done.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 10))
+        open("fixture", in: "Fixture notes")
+        XCTAssertEqual(body.value as? String, "Changed by another client")
+        type("Keep this itinerary", into: body)
+        move(to: "Trips")
+
+        try Data().write(to: work.appendingPathComponent("note-moved"))
+        let count = work.appendingPathComponent("note-source-count")
+        let ready = NSPredicate { _, _ in FileManager.default.fileExists(atPath: count.path) }
+        wait(for: [expectation(for: ready, evaluatedWith: app)], timeout: 30)
+        XCTAssertEqual(try String(contentsOf: count, encoding: .utf8), "0")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(notes.waitForExistence(timeout: 30))
+        notes.click()
+        open("fixture", in: "Trips")
+        XCTAssertEqual(body.value as? String, "Keep this itinerary")
+        replaceTitle("Packing list", in: app)
+        move(to: "Fixture notes")
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testVerifySeriesSplit() throws {
         _ = try setting("SPLIT_USER")
         let app = launch()

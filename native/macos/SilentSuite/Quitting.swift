@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func close() {
-        guard model?.importID == nil else { return }
+        guard model?.importID == nil, state?.activeNote?.moving != true else { return }
         guard model?.reminders.areShown == true else { return quit() }
         if windows.count == 1 { window?.orderOut(nil) }
     }
@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func quit() {
-        guard model?.offlineCopyTarget == nil, model?.importID == nil else { return }
+        guard model?.offlineCopyTarget == nil, model?.importID == nil, state?.activeNote?.moving != true else { return }
         guard let model, let state, hasChanges else { return quitNow() }
         if let note = state.activeNote, note.changed || note.busy {
             guard !state.isAskingToQuit else { return }

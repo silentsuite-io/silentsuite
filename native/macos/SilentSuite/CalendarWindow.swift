@@ -386,6 +386,13 @@ private struct AccessBar: View {
                     Button("Dismiss") { model.preferences.moveNotice = nil }
                 }
             }
+            if case .signedIn = model.session, !model.isLocked, let notice = model.preferences.noteMoveNotice {
+                Banner(icon: .triangleAlert, multiline: true) {
+                    Text(verbatim: notice).accessibilityIdentifier("note-move-notice")
+                    Spacer()
+                    Button("Dismiss") { model.preferences.noteMoveNotice = nil }
+                }
+            }
             if !model.waiting.isEmpty && !model.isLocked {
                 bar(.cloudOff) {
                     let titles = model.waiting.map(\.title).filter { !$0.isEmpty }

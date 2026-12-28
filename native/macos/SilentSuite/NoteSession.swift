@@ -8,6 +8,15 @@ final class NoteSession {
     let model: AppModel
     let account: AppModel.Account?
     let books: [ItemList]
+    private let owner: AccountPreferences
+    private let session: SessionState?
+    private let stored: Bool
+    private(set) var moving = false
+    private(set) var moveError: String?
+    // Selecting a notebook never changes the draft used by autosave.
+    private(set) var moveTarget: ItemList?
+    private(set) var moveBooks: [ItemList] = []
+    private var checked: MoveRequest?
     var draft: NoteDraft
     private var saved: NoteDraft
     private(set) var id: String?
@@ -24,6 +33,9 @@ final class NoteSession {
     init(model: AppModel, state: WindowState, target: EditorTarget) {
         self.model = model
         account = model.account
+        owner = model.preferences
+        session = model.session
+        if case .note = target { stored = true } else { stored = false }
         let lists = state.writableNotebooks(model)
         books = lists
         let initial: NoteDraft
@@ -57,7 +69,7 @@ final class NoteSession {
         saved = initial
     }
 
-    var busy: Bool { pending != nil || deleting }
+    var busy: Bool { pending != nil || deleting || moving }
     var changed: Bool {
         if id == nil && !conflict && draft.title.isEmpty && draft.text.isEmpty { return false }
         return draft != saved
@@ -72,21 +84,28 @@ final class NoteSession {
 
     func edited() {
         if !blocked { problem = nil }
+        if !moving { moveError = nil }
     }
 
     /// Wait for the earlier write before taking another snapshot. Cancelling a
     /// debounce timer must never cancel an already submitted create.
     func flush(copy: Bool = false) async {
+        guard !moving else { return }
+        await write(copy: copy)
+    }
+
+    private func write(copy: Bool, forMove: Bool = false) async {
         if let pending {
             if copy { return }
             await pending.value
             if problem != nil { return }
         }
-        guard !Task.isCancelled, !busy, canWrite, conflict == copy, changed || copy else { return }
+        guard !Task.isCancelled, moving == forMove, pending == nil, !deleting, canWrite,
+              conflict == copy, changed || copy else { return }
         let snapshot = draft
         let task = Task {
             defer { pending = nil }
-            guard canWrite else { return }
+            guard canWrite, !forMove || eligible else { return }
             problem = nil
             var sent = snapshot
             if sent.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { sent.title = "Untitled" }
@@ -154,6 +173,162 @@ final class NoteSession {
             }
         } catch {
             problem = message(for: error)
+        }
+    }
+}
+
+extension NoteSession {
+    struct MoveRequest: Equatable {
+        let books: [ItemList]
+        let generation: Int
+        let source: String
+    }
+
+    // Same remembered, idle own-server requirement as imports. A notebook
+    // filter narrows the browser, but does not hide other move destinations.
+    private var eligible: Bool {
+        stored && canWrite && !conflict && !queued && !deleting && keptID == nil &&
+            owner === model.preferences && model.session == session && model.canImportFiles &&
+            model.importID == nil && model.sync?.waitingChanges == 0 && model.waiting.isEmpty
+    }
+
+    var moveRequest: MoveRequest? {
+        guard eligible, !moving else { return nil }
+        let visible = model.notebooks.filter {
+            $0.canWrite && model.listChoices.hidden[.notes]?.contains($0.id) != true
+        }
+        guard visible.count > 1, visible.contains(where: { $0.id == saved.notebookId }) else { return nil }
+        return MoveRequest(books: visible, generation: model.notesGeneration, source: saved.notebookId)
+    }
+
+    var offersMove: Bool {
+        guard let request = moveRequest else { return false }
+        return checked == request && moveBooks.count > 1
+    }
+
+    func chooseNotebook(_ id: String?) {
+        guard !moving else { return }
+        moveTarget = offersMove ? moveBooks.first { $0.id == id && $0.id != saved.notebookId } : nil
+        moveError = nil
+    }
+
+    func loadMoveBooks() async {
+        guard !moving else { return }
+        guard let request = moveRequest else {
+            checked = nil
+            moveBooks = []
+            moveTarget = nil
+            return
+        }
+        var allowed: [ItemList] = []
+        for book in request.books {
+            guard !Task.isCancelled, moveRequest == request else { return }
+            if let info = try? await model.client.listControls(id: book.id), info.canEdit, info.deleteBlock == nil {
+                allowed.append(book)
+            }
+        }
+        guard !Task.isCancelled, moveRequest == request else { return }
+        moveBooks = allowed.contains(where: { $0.id == request.source }) ? allowed : []
+        if let moveTarget, !moveBooks.contains(moveTarget) { self.moveTarget = nil }
+        checked = request
+    }
+
+    private func current(_ window: WindowState, source: ItemList, destination: ItemList) -> Bool {
+        guard eligible, window.activeNote === self, window.noteInPane != nil, !window.isAskingToQuit,
+              !window.isSigningInAgain, moveTarget == destination, source.id != destination.id,
+              saved.notebookId == source.id, draft.notebookId == source.id else { return false }
+        return [source, destination].allSatisfy {
+            model.notebooks.contains($0) && model.listChoices.hidden[.notes]?.contains($0.id) != true
+        }
+    }
+
+    /// Keep the editor on the original until the core confirms a move. A true
+    /// return closes it when neither another save nor another move is safe.
+    func move(in window: WindowState) async -> Bool {
+        guard offersMove, !moving, let id, let session, let destination = moveTarget,
+              let source = moveBooks.first(where: { $0.id == saved.notebookId }),
+              current(window, source: source, destination: destination) else { return false }
+        moving = true
+        moveError = nil
+        defer {
+            moveTarget = nil
+            moving = false
+        }
+        let client = model.client
+        let unavailable = String(localized: "Couldn’t move the note. Sync and review both notebooks.")
+        let stale = String(localized: "This note changed elsewhere. Review the latest version before moving it.")
+        do {
+            // A running autosave owns its revision until its reply. Do not retry
+            // a failed save, and never write text to the proposed destination.
+            if let pending { await pending.value }
+            guard problem == nil, try await client.sessionState() == session,
+                  current(window, source: source, destination: destination) else {
+                moveError = unavailable
+                return false
+            }
+            if changed { await write(copy: false, forMove: true) }
+            guard !changed, problem == nil, self.id == id, let revision,
+                  current(window, source: source, destination: destination) else {
+                moveError = unavailable
+                return false
+            }
+
+            let books = try await client.notebooks()
+            for book in [source, destination] {
+                let info = try await client.listControls(id: book.id)
+                guard books.contains(book), info.canEdit, info.deleteBlock == nil else {
+                    moveError = unavailable
+                    return false
+                }
+            }
+            let opened = try await client.noteDetails(noteId: id)
+            guard opened.canWrite, opened.noteId == id, opened.revision == revision,
+                  opened.draft == saved else {
+                moveError = stale
+                return false
+            }
+            let sync = try await client.syncStatus()
+            guard sync.phase == .idle, sync.waitingChanges == 0,
+                  sync.copyState == .kept || sync.copyState == .notKept,
+                  try await client.sessionState() == session, self.revision == revision,
+                  !changed, current(window, source: source, destination: destination) else {
+                moveError = unavailable
+                return false
+            }
+            let result = try await client.moveNote(noteId: id, revision: revision, notebookId: destination.id)
+            switch result {
+            case .conflict:
+                moveError = stale
+                return false
+            case .refused(let reason):
+                moveError = String(localized: "\(message(for: reason)) Sync and review both notebooks.")
+                return false
+            case .copyPending:
+                owner.noteMoveNotice = String(localized: "The original note stays. A copy may still arrive. Check both notebooks after sync. Don’t repeat the move.")
+            case .removalPending:
+                owner.noteMoveNotice = String(localized: "The note was copied. Removing the original is pending. Check both notebooks after sync. Don’t repeat the move.")
+            case .checkBoth:
+                owner.noteMoveNotice = String(localized: "The note was copied. Removal of the original is uncertain. Check both notebooks after sync. Don’t repeat the move.")
+            case .saved(let newID):
+                guard let moved = try? await client.noteDetails(noteId: newID),
+                      moved.noteId == newID, moved.draft.notebookId == destination.id, moved.canWrite,
+                      owner === model.preferences, model.session == session, !model.isLocked,
+                      window.activeNote === self, !blocked else {
+                    owner.noteMoveNotice = String(localized: "The note moved. Sync and reopen it in the new notebook.")
+                    return true
+                }
+                self.id = moved.noteId
+                self.revision = moved.revision
+                saved = moved.draft
+                draft = moved.draft
+                if window.notebook == source.id { window.notebook = destination.id }
+                window.editor = .note(moved)
+                return false
+            }
+            return true
+        } catch {
+            moveError = unavailable
+            return false
         }
     }
 }

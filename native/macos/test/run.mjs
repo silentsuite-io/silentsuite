@@ -23,6 +23,7 @@ const settings = {
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
   SS_FIXTURE_WELCOME_USER: 'macos-welcome@example.test',
+  SS_FIXTURE_NOTE_MOVE_USER: 'macos-note-move@example.test',
   SS_FIXTURE_MOVE_USER: 'macos-move@example.test',
   SS_FIXTURE_ZONE_USER: 'macos-zone@example.test',
   SS_FIXTURE_SPLIT_USER: 'macos-split@example.test',
@@ -86,6 +87,10 @@ try {
   const patterns = (command, input) => otherClient(command, input, settings.SS_FIXTURE_PATTERN_USER)
   patterns('signup')
   const today = new Date()
+  const noteClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_NOTE_MOVE_USER)
+  noteClient('signup')
+  noteClient('notes make')
+  const noteID = noteClient('notes add', 'Before external edit').trim()
   const moveClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_MOVE_USER)
   moveClient('signup')
   moveClient('add', event('Lunch', 12, today).replace('END:VEVENT', 'LOCATION:Studio\r\nEND:VEVENT'))
@@ -152,6 +157,17 @@ try {
     otherClient('add', event('Second', 12))
     console.log('The app has read the calendar; the other client added an event')
   }, 500)
+  const editNote = setInterval(() => {
+    if (!existsSync(path.join(work, 'note-open'))) return
+    clearInterval(editNote)
+    noteClient('notes edit ' + noteID, 'Changed by another client')
+  }, 200)
+  const checkNote = setInterval(() => {
+    if (!existsSync(path.join(work, 'note-moved'))) return
+    clearInterval(checkNote)
+    const source = JSON.parse(noteClient('notes show'))
+    writeFileSync(path.join(work, 'note-source-count'), String(source.length))
+  }, 200)
   const change = setInterval(() => {
     if (!existsSync(path.join(work, 'review-open'))) return
     clearInterval(change)
@@ -168,6 +184,8 @@ try {
   })
   const [status] = await once(tests, 'exit')
   endings.forEach(clearInterval)
+  clearInterval(editNote)
+  clearInterval(checkNote)
   clearInterval(change)
   clearInterval(watch)
   process.exitCode = status ?? 1
@@ -179,6 +197,11 @@ try {
     const brought = JSON.parse(welcome('tasks show'))
     const expected = ['Family picnic', ...Array.from({ length: 60 }, (_, i) => 'Welcome task ' + (i + 1))]
     assert.deepEqual(brought.map(({ content }) => content.match(/^SUMMARY:(.*)$/m)?.[1]).sort(), expected.sort())
+    const returned = JSON.parse(noteClient('notes show'))
+    assert.equal(returned.length, 1)
+    assert.equal(returned[0].content, 'Keep this itinerary')
+    assert.equal(returned[0].meta.name, 'Packing list')
+    assert.equal(returned[0].meta.other.kept, true)
     assert.deepEqual(JSON.parse(moveClient('show')), [], 'moving must remove the source after saving the copy')
     const zoned = JSON.parse(zoneClient('show')).map(({ content }) => content.replaceAll('\r\n ', ''))
     assert.equal(zoned.length, 4)
