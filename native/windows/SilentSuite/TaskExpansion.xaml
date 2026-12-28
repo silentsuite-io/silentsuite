@@ -30,24 +30,6 @@
     <TextBox x:Name="RowDescription" AutomationProperties.Name="Description" PlaceholderText="Add description"
         Background="{ThemeResource background}" BorderBrush="{ThemeResource border}" CornerRadius="6"
         AcceptsReturn="True" TextWrapping="Wrap" Height="78" ScrollViewer.VerticalScrollBarVisibility="Auto" />
-    <Grid ColumnSpacing="8">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto" />
-        <ColumnDefinition Width="*" />
-      </Grid.ColumnDefinitions>
-      <local:Icon Symbol="tag" FontSize="14" Foreground="{ThemeResource muted}" />
-      <Grid Grid.Column="1" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="6" Padding="8,2" ColumnSpacing="6">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="*" />
-          <ColumnDefinition Width="Auto" />
-        </Grid.ColumnDefinitions>
-        <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
-            VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" IsTabStop="False">
-          <StackPanel x:Name="Chips" Orientation="Horizontal" Spacing="6" />
-        </ScrollViewer>
-        <TextBox x:Name="NewLabel" Grid.Column="1" Width="116" AutomationProperties.Name="Add label"
-            PlaceholderText="Add label" FontSize="12" KeyDown="OnLabelKey" Background="Transparent" BorderThickness="0" />
-      </Grid>
-    </Grid>
+    <local:LabelEditor x:Name="LabelChips" />
   </StackPanel>
 </local:EditorForm>

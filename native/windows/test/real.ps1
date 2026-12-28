@@ -907,6 +907,31 @@ Check 'delete only a newly created empty calendar from Import' {
     Assert (@(Get-Stored 'SUMMARY:Kept').Count -eq 1) 'original event intact'
 }
 
+Check 'the calendar stores the label name and keeps its color on this device' {
+    Open-Event 'Kept'
+    Add-EventLabel 'Money'
+    Set-LabelColor 'Money' '#fef08a' | Out-Null
+    Assert-LightLabel 'Money'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    $eventText = (Get-Stored 'SUMMARY:Kept').content
+    Assert ($eventText -match 'CATEGORIES:Money' -and $eventText -notmatch 'fef08a') 'only the name reached the server'
+}
+
+Check 'after restart the color remains and clearing the last label removes categories' {
+    Open-Event 'Kept'
+    Assert-LightLabel 'Money'
+    Set-Text 'LocationBox' 'Room with labels'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Assert ((Get-Stored 'SUMMARY:Kept').content -match 'CATEGORIES:Money') 'unrelated edits preserve labels'
+    Open-Event 'Kept'
+    Invoke-Element (Wait-Name 'Remove label: Money' $types::Button)
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Assert ((Get-Stored 'SUMMARY:Kept').content -notmatch 'CATEGORIES:') 'explicitly cleared categories'
+}
+
 $script:privateView = $false
 
 Check 'closing the window while a change is being saved' {

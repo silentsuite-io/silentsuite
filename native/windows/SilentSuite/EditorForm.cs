@@ -9,6 +9,7 @@ namespace SilentSuite;
 // them that is the same for all three.
 public abstract partial class EditorForm : UserControl
 {
+    internal virtual LabelEditor? LabelInput => null;
     internal abstract string Kind { get; }
     internal abstract bool IsNew { get; }
     internal abstract bool CanWrite { get; }

@@ -88,13 +88,18 @@ public sealed partial class CalendarSection : Section
         {
             // It is gone, so this becomes a new event.
         }
-        if (kept.Draft is not null && details is not null && MustMove(details.Draft.CalendarId, details.CanWrite)) details = null;
         var draft = kept.Draft ?? details!.Draft;
+        if (kept.Draft is not null && details is not null && MustMove(details.Draft.CalendarId, details.CanWrite))
+        {
+            // A new event has no existing categories for the core to preserve.
+            draft = draft with { Labels = draft.Labels ?? details.Draft.Labels };
+            details = null;
+        }
         // The draft of a single occurrence has the rule of its series, which must not start again.
         if (details is null && kept.Scope == EditScope.ThisOccurrence) draft = draft with { Repeat = new RepeatRule.Never() };
         // The occurrence and the draft fit this version. Without one the next save is a conflict.
         if (details is not null) details = details with { Revision = kept.Revision ?? "" };
-        return new EventForm(Core, Collections, details, draft, kept.ScheduleReplaced, keptDraft: true);
+        return new EventForm(Core, Collections, details, draft, kept.ScheduleReplaced, keptDraft: kept.Draft is not null);
     }
 
     private protected override async Task LoadItems()
@@ -345,7 +350,7 @@ public sealed partial class CalendarSection : Section
         else
         {
             var start = first.DayNumber - from.DayNumber;
-            Agenda.Show(shownDay, days[start..(start + DateTime.DaysInMonth(first.Year, first.Month))], buttons);
+            Agenda.Show(shownDay, days[start..(start + DateTime.DaysInMonth(first.Year, first.Month))], buttons, Page);
         }
         Shown?.Invoke();
     }
@@ -403,7 +408,7 @@ public sealed partial class CalendarSection : Section
             CalendarId: calendar, Title: "", Location: "", Description: "",
             Span: new EventSpan.Timed(
                 start.ToCivilTime(), end.ToCivilTime(), Dates.Zone),
-            Repeat: new RepeatRule.Never())));
+            Repeat: new RepeatRule.Never(), Labels: null)));
     }
 
     // Keyboard shortcuts reach these also while the editor covers the calendar.

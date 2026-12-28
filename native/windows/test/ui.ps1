@@ -765,6 +765,43 @@ Check 'a clean expansion allows another task to be completed or deleted' {
     Wait-NoLine 'Water the plants'
 }
 
+Check 'label colors follow the account and label across tasks and events' {
+    Open-Section 'Tasks'
+    Expand-TaskRow 'Tax return'
+    $old = Set-LabelColor 'Money' '#112233' -Cancel
+    Assert ((Set-LabelColor 'Money' '#fef08a') -eq $old) 'cancel kept the original color'
+    Assert-LightLabel 'Money'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-TaskFolded
+    Choose-Page 'Calendar'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Agenda
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Label sample'
+    Add-EventLabel 'money'
+    Assert-LightLabel 'money'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Wait-For 'agenda shows the saved label' {
+        Get-Events 'Label sample' | Where-Object { $_.Current.HelpText -cmatch 'money' }
+    } | Out-Null
+    Open-Event 'Label sample'
+    Assert-LightLabel 'money'
+    Invoke-Element (Wait-Name 'Remove label: money' $types::Button)
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Open-Event 'Label sample'
+    Wait-Id 'LabelsBox' | Out-Null
+    Assert (-not (Find-Name 'Remove label: money')) 'the last label was removed'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+    Switch-Account 'another'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Section 'Tasks'
+    Expand-TaskRow 'Tax return'
+    Assert ((Set-LabelColor 'Money' '#112233' -Cancel) -eq $old) 'the next account has its own colors'
+}
+
 Check 'edit an expanded task and keep the other fields' {
     Open-Section 'Tasks'
     Set-Text 'SearchBox' 'Tax return'

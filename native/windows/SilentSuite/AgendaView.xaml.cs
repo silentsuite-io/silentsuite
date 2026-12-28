@@ -12,7 +12,7 @@ public sealed partial class AgendaView : UserControl
 
     public AgendaView() => InitializeComponent();
 
-    internal void Show(DateOnly from, DayEvents[] days, EventButtons buttons)
+    internal void Show(DateOnly from, DayEvents[] days, EventButtons buttons, MainPage page)
     {
         List.Children.Clear();
         var seen = new HashSet<string>();
@@ -24,7 +24,7 @@ public sealed partial class AgendaView : UserControl
             {
                 // A multi-day occurrence is in each day of the grid, but has one agenda card.
                 if (!seen.Add(item.Id)) continue;
-                var card = new AgendaCard(item, buttons.CalendarOf(item), zone);
+                var card = new AgendaCard(item, buttons.CalendarOf(item), zone, page);
                 var button = buttons.Create(item, day.Date, card);
                 button.Style = (Style)Resources["Card"];
                 AutomationProperties.SetHelpText(button, card.Details);

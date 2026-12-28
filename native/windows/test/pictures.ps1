@@ -73,6 +73,17 @@ function Take([string] $Name, [switch] $KeepsPointer) {
     $graphics.Dispose(); $image.Dispose()
 }
 
+function Take-LabelColor {
+    Take 'tasks-open'
+    $old = Set-LabelColor 'Money' '#fef08a'
+    try {
+        Assert-LightLabel 'Money'
+        Take 'tasks-label-color'
+    } finally {
+        Set-LabelColor 'Money' $old | Out-Null
+    }
+}
+
 function Assert-ViewSwitcher {
     # At 100% scale the two labels have 14 px of padding on each side inside one shared border.
     $week = (Wait-Id 'WeekItem').Current.BoundingRectangle
@@ -277,7 +288,7 @@ foreach ($theme in 'light', 'dark') {
                 Take 'tasks-hover' -KeepsPointer
                 [Native]::Click($task.X + 80, $task.Y + 16)
                 Wait-Id 'RowDescription' | Out-Null
-                Take 'tasks-open'
+                Take-LabelColor
                 Invoke-Element (Wait-Id 'RowPriority')
                 Wait-Name 'High' $types::MenuItem | Out-Null
                 Take 'tasks-priority'
@@ -446,6 +457,12 @@ foreach ($theme in 'light', 'dark') {
         Click-On 'Tasks' $types::RadioButton
         Wait-Line 'Tax return' | Out-Null
         Take 'tasks-list'
+        $task = (Wait-Line 'Tax return').Current.BoundingRectangle
+        [Native]::Click($task.X + 80, $task.Y + 16)
+        Wait-Id 'RowDescription' | Out-Null
+        Take-LabelColor
+        Invoke-Element (Wait-Id 'CloseButton')
+        Wait-For 'task folded' { -not (Find-Id 'RowDescription') } | Out-Null
         $add = (Wait-Id 'AddButton').Current.BoundingRectangle
         Assert ($add.Width -gt 0 -and $add.Right -le $corner.Left + $width) 'quick add fits'
         Click-On 'Settings' $types::RadioButton

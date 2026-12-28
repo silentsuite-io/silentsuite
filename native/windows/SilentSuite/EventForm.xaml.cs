@@ -26,6 +26,8 @@ public sealed partial class EventForm : EditorForm
     private readonly Dictionary<Weekday, ToggleButton> weekdays = [];
     private DateTimeOffset? untilShown;
     private DateTime lastStart;
+    internal override LabelEditor LabelInput => LabelChips;
+    private readonly bool keptDraft;
     private bool restoreMidnight;
     internal static readonly (string Value, string Label)[] ReminderOptions =
     [
@@ -36,7 +38,7 @@ public sealed partial class EventForm : EditorForm
     private string? reminder;
 
     private int? ReminderMinutes => int.TryParse(reminder, CultureInfo.InvariantCulture, out var minutes)
-        ? IsAllDay ? minutes / 1440 * 1440 - 540 : minutes
+        ? IsAllDay ? SilentsuiteCoreMethods.SwitchReminder(minutes, true) : minutes
         : null;
 
     private void ShowReminder()
@@ -67,8 +69,10 @@ public sealed partial class EventForm : EditorForm
         this.opened = opened;
         original = opened?.Draft ?? draft;
         shown = draft;
+        this.keptDraft = keptDraft;
         InitializeComponent();
 
+        LabelChips.Fill(draft.Labels ?? original.Labels ?? [], CanWrite);
         title = new TextField(TitleBox, draft.Title);
         location = new TextField(LocationBox, draft.Location);
         description = new TextField(DescriptionBox, draft.Description);
@@ -301,13 +305,16 @@ public sealed partial class EventForm : EditorForm
             Location: location.Value,
             Description: description.Value,
             Span: ReadSpan(),
-            Repeat: keepRule ? original.Repeat : ReadRepeat());
+            Repeat: keepRule ? original.Repeat : ReadRepeat(),
+            Labels: LabelData.EventChange(original.Labels, shown.Labels, LabelChips.Value, keptDraft));
     }
 
     internal override bool HasChanges(bool isKept)
     {
         var safe = isKept ? shown : original;
-        return reminder != initialReminder || !HasRepeatOf(safe) || Read(EditScope.AllOccurrences) with { Repeat = safe.Repeat } != safe;
+        return reminder != initialReminder || !HasRepeatOf(safe)
+            || !LabelChips.Value.SequenceEqual(safe.Labels ?? original.Labels ?? [])
+            || Read(EditScope.AllOccurrences) with { Repeat = safe.Repeat, Labels = safe.Labels } != safe;
     }
 
     internal override string? Mistake => EndsBeforeStart ? "The end is before the start." : null;
@@ -320,9 +327,8 @@ public sealed partial class EventForm : EditorForm
         if (opened is null)
         {
             var draft = Read(EditScope.AllOccurrences);
-            var minutes = ReminderMinutes;
             submit(replaces => replaces is null && initialReminder is not null
-                ? core.CreateEventWithReminder(draft, null, minutes)
+                ? core.CreateEventWithReminder(draft, null, ReminderMinutes)
                 : core.CreateEvent(draft, replaces));
         }
         else if (opened.Repeats)

@@ -28,7 +28,7 @@
     <TextBox x:Name="LinkBox" Width="560" Header="URL" InputScope="Url" />
     <ComboBox x:Name="PriorityBox" Width="280" Header="Priority" />
     <local:CollectionField x:Name="CollectionField" />
-    <TextBox x:Name="LabelsBox" Width="560" Header="Labels" PlaceholderText="Separated by commas" />
+    <local:LabelEditor x:Name="LabelChips" Width="560" />
     <TextBox
         x:Name="NotesBox"
         Width="560"

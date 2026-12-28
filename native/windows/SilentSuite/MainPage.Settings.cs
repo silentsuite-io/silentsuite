@@ -11,7 +11,7 @@ public sealed partial class MainPage
     internal bool HasDayBounds { get; private set; }
 
     internal bool Importing { get; private set; }
-    internal bool HoldingSettings => ChangingOfflineCopy || Importing;
+    internal bool HoldingSettings => ChangingOfflineCopy || Importing || savingLabel;
 
     internal string? ImportRestriction(bool approved = false) => session switch
     {

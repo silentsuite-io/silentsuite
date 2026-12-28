@@ -2,9 +2,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using SilentSuite.Core;
-using Windows.System;
 
 namespace SilentSuite;
 
@@ -17,7 +15,7 @@ public sealed partial class TaskExpansion : EditorForm
     private readonly SessionState.SignedIn? owner;
     private readonly TaskDetails opened;
     private readonly TextField description;
-    private readonly List<string> labels;
+    internal override LabelEditor LabelInput => LabelChips;
     private readonly bool fixedDate;
     private readonly DateTimeOffset? initialDate;
     private bool clearing;
@@ -37,9 +35,7 @@ public sealed partial class TaskExpansion : EditorForm
         CanWrite = owner?.Access == AccountAccess.ReadWrite && line.CanWrite && !line.Waiting && opened.CanWrite;
         description = new TextField(RowDescription, draft.Notes);
         RowDescription.IsReadOnly = !CanWrite;
-        labels = [.. draft.Labels];
-        NewLabel.Visibility = VisibleIf(CanWrite);
-        ShowLabels();
+        LabelChips.Fill(draft.Labels, CanWrite, "NewLabel");
 
         priority = draft.Priority;
         RowPriority.IsEnabled = CanWrite;
@@ -105,61 +101,16 @@ public sealed partial class TaskExpansion : EditorForm
         RowPriority.Foreground = current.PriorityInk;
     }
 
-    private void OnLabelKey(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key != VirtualKey.Enter) return;
-        e.Handled = true;
-        if (NewLabel.Text.Trim() is { Length: > 0 } text && !labels.Contains(text)) labels.Add(text);
-        NewLabel.Text = "";
-        ShowLabels();
-        if (Chips.Children.LastOrDefault() is Border last) last.StartBringIntoView();
-    }
-
-    private void ShowLabels()
-    {
-        Chips.Children.Clear();
-        foreach (var text in labels)
-        {
-            var chip = new TaskChip(text);
-            var contents = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-            contents.Children.Add(new Icon { Symbol = "tag", FontSize = 12, Foreground = chip.Ink });
-            contents.Children.Add(new TextBlock { Text = text, FontSize = 12, Foreground = chip.Ink });
-            var pill = new Border
-            {
-                Background = chip.Fill, CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(8, 3, 8, 3), Child = contents, VerticalAlignment = VerticalAlignment.Center,
-            };
-            if (CanWrite)
-            {
-                var remove = new Button
-                {
-                    Style = (Style)Application.Current.Resources["TinyButton"],
-                    Tag = "x", Width = 16, Height = 16, FontSize = 12, Foreground = chip.Ink,
-                };
-                AutomationProperties.SetName(remove, $"Remove label: {text}");
-                remove.Click += (_, _) =>
-                {
-                    labels.Remove(text);
-                    ShowLabels();
-                    NewLabel.Focus(FocusState.Programmatic);
-                };
-                contents.Children.Add(remove);
-            }
-            Chips.Children.Add(pill);
-        }
-    }
-
     private TaskDraft Read()
     {
         var draft = opened.Draft;
-        var pending = NewLabel.Text.Trim();
         return draft with
         {
             Due = fixedDate || RowDue.Date == initialDate ? draft.Due
                 : RowDue.Date is { } date ? new TaskDate.Day(MomentField.FromPicker(date).ToCivil()) : null,
             Priority = priority,
             Notes = description.Value,
-            Labels = pending.Length == 0 || labels.Contains(pending) ? [.. labels] : [.. labels, pending],
+            Labels = LabelChips.Value,
         };
     }
 

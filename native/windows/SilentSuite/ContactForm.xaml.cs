@@ -29,7 +29,7 @@ public sealed partial class ContactForm : EditorForm
     private readonly ContactDraft shown; // What the fields started with.
     private readonly PhotoEdit photoShown;
     private readonly Dictionary<TextBox, TextField> fields = [];
-    private readonly LabelsField labels;
+    internal override LabelEditor LabelInput => LabelChips;
     private readonly List<(UIElement Line, Func<ContactRow> Read)> phones = [];
     private readonly List<(UIElement Line, Func<ContactRow> Read)> emails = [];
     private readonly List<(UIElement Line, Func<AddressRow> Read)> addresses = [];
@@ -60,8 +60,7 @@ public sealed partial class ContactForm : EditorForm
             fields[box] = new TextField(box, text);
             box.IsReadOnly = !CanWrite;
         }
-        labels = new LabelsField(LabelsBox, draft.Labels);
-        LabelsBox.IsReadOnly = !CanWrite;
+        LabelChips.Fill(draft.Labels, CanWrite);
         FavoriteBox.IsChecked = draft.Favorite;
         FavoriteBox.IsEnabled = CanWrite;
         CollectionField.Fill("Address book", books, draft.BookId, isNew: opened is null);
@@ -313,7 +312,7 @@ public sealed partial class ContactForm : EditorForm
             Addresses: [.. addresses.Select(row => row.Read()).Where(row => row.StoredRow is not null
                 || !IsBlank(row.Street + row.City + row.Region + row.PostalCode + row.Country))],
             Born: Born,
-            Labels: labels.Value,
+            Labels: LabelChips.Value,
             Favorite: FavoriteBox.IsChecked == true);
     }
 

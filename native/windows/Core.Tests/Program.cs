@@ -364,6 +364,35 @@ await Check("the session file keeps a session that only Windows can read", () =>
     return Task.CompletedTask;
 });
 
+await Check("label colors are keyed by the shared style and damaged preferences cannot be replaced", () =>
+{
+    var colors = SilentSuite.LabelData.Read("""{"money":"#FEF08A"}""");
+    var key = SilentsuiteCoreMethods.LabelStyle(" Money ", null).Key;
+    var style = SilentsuiteCoreMethods.LabelStyle("MONEY", colors[key]);
+    Equal("#fef08a", style.Background);
+    Equal("#0f172a", style.Foreground);
+    foreach (var invalid in new[] { "null", "[]", "{", """{"money":null}""", """{"money":"#gggggg"}""",
+        """{"money":"#ffffff","money":"#000000"}""" })
+        Throws<System.Text.Json.JsonException>(() => SilentSuite.LabelData.Read(invalid));
+    return Task.CompletedTask;
+});
+
+await Check("event label changes distinguish untouched, removed and kept labels", () =>
+{
+    string[] stored = ["With, comma", "Money", "MONEY"];
+    var value = SilentSuite.LabelData.Append([.. stored], "money, Spring, spring");
+    True(value.SequenceEqual([.. stored, "Spring"]), "keep order, casing and imported commas");
+    True(SilentSuite.LabelData.EventChange(stored, stored, [.. stored], false) is null, "no label edit");
+    True(SilentSuite.LabelData.EventChange(stored, null, stored, true) is null, "keep a remote edit");
+    True(SilentSuite.LabelData.EventChange(stored, stored, [], false) is [], "remove all");
+    True(SilentSuite.LabelData.EventChange(stored, [], [], true) is [], "keep removal");
+    True(SilentSuite.LabelData.EventChange(stored, value, value, true)!.SequenceEqual(value), "keep additions");
+    Equal(-540, SilentsuiteCoreMethods.SwitchReminder(15, true));
+    Equal(900, SilentsuiteCoreMethods.SwitchReminder(1440, true));
+    Throws<CoreException.InvalidInput>(() => SilentsuiteCoreMethods.SwitchReminder(-1, true));
+    return Task.CompletedTask;
+});
+
 await Check("incomplete managed lists refresh once when the queue drains or a sync completes", () =>
 {
     var time = DateTime.UtcNow;
@@ -588,7 +617,7 @@ async Task Check(string name, Func<Task> test)
 
 EventDraft Draft(string title) => new(
     CalendarId: "personal", Title: title, Location: "", Description: "",
-    Span: new EventSpan.AllDay(today, today), Repeat: new RepeatRule.Never());
+    Span: new EventSpan.AllDay(today, today), Repeat: new RepeatRule.Never(), Labels: null);
 
 async Task<string> SaveAndRead(CoreClient core, string title)
 {

@@ -63,7 +63,7 @@
         AcceptsReturn="True"
         Header="Notes"
         TextWrapping="Wrap" />
-    <TextBox x:Name="LabelsBox" Width="560" Header="Labels" PlaceholderText="Separated by commas" />
+    <local:LabelEditor x:Name="LabelChips" Width="560" />
     <CheckBox x:Name="FavoriteBox" Content="Favorite" />
   </StackPanel>
 </local:EditorForm>

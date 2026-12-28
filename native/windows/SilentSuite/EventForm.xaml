@@ -59,5 +59,6 @@
         AcceptsReturn="True"
         Header="Notes"
         TextWrapping="Wrap" />
+    <local:LabelEditor x:Name="LabelChips" Width="560" />
   </StackPanel>
 </local:EditorForm>

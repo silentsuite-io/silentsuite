@@ -191,6 +191,34 @@ function Get-Number([string] $Box) {
     (Get-Pattern (Wait-Id $Box) ([Windows.Automation.RangeValuePattern]::Pattern)).Current.Value
 }
 
+function Set-LabelColor([string] $Label, [string] $Hex, [switch] $Cancel) {
+    $button = Wait-Name "Change label color: $Label" $types::Button
+    Invoke-Element $button
+    $old = Get-Text 'LabelColorHex'
+    Set-Text 'LabelColorHex' $Hex
+    $action = if ($Cancel) { 'Cancel' } else { 'Apply' }
+    Invoke-Element (Wait-Name $action $types::Button)
+    $expected = if ($Cancel) { $old } else { $Hex }
+    Wait-For "the $Label chip with $expected and focus back on its palette" {
+        -not (Find-Id 'LabelColorHex') -and $button.Current.HasKeyboardFocus -and
+            $button.Current.HelpText.StartsWith("Background $expected,")
+    } | Out-Null
+    return $old
+}
+
+function Assert-LightLabel([string] $Label) {
+    Wait-For "dark text on the light $Label label" {
+        (Find-Name "Change label color: $Label" $types::Button).Current.HelpText -eq 'Background #fef08a, text #0f172a'
+    } | Out-Null
+}
+
+function Add-EventLabel([string] $Label) {
+    Set-Text 'LabelsBox' $Label
+    (Wait-Id 'LabelsBox').SetFocus()
+    Send '{ENTER}'
+    Wait-Name "Remove label: $Label" $types::Button | Out-Null
+}
+
 function Open-Event([string] $Title) {
     Invoke-Element (Wait-Event $Title)
     Wait-Id 'TitleBox' | Out-Null

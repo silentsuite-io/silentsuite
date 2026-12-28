@@ -15,7 +15,7 @@ public sealed partial class TaskForm : EditorForm
     private readonly TextField place;
     private readonly TextField link;
     private readonly TextField notes;
-    private readonly LabelsField labels;
+    internal override LabelEditor LabelInput => LabelChips;
 
     // `draft` is not what is stored if it comes from a change that was not saved.
     internal TaskForm(CoreClient core, Collection[] lists, TaskDetails? opened, TaskDraft draft)
@@ -31,7 +31,7 @@ public sealed partial class TaskForm : EditorForm
         place = new TextField(PlaceBox, draft.Place);
         link = new TextField(LinkBox, draft.Link);
         notes = new TextField(NotesBox, draft.Notes);
-        labels = new LabelsField(LabelsBox, draft.Labels);
+        LabelChips.Fill(draft.Labels, CanWrite);
         CollectionField.Fill("List", lists, draft.ListId, isNew: opened is null);
         StatusBox.ItemsSource = new[] { "Needs action", "In progress", "Completed", "Cancelled" };
         StatusBox.SelectedIndex = (int)draft.Progress;
@@ -47,7 +47,7 @@ public sealed partial class TaskForm : EditorForm
         }
         else
         {
-            foreach (var box in new[] { TitleBox, PlaceBox, LinkBox, NotesBox, LabelsBox }) box.IsReadOnly = true;
+            foreach (var box in new[] { TitleBox, PlaceBox, LinkBox, NotesBox }) box.IsReadOnly = true;
             foreach (var control in new Control[] { StartField, DueField, StatusBox, PercentBox, PriorityBox })
             {
                 control.IsEnabled = false;
@@ -84,7 +84,7 @@ public sealed partial class TaskForm : EditorForm
         Priority: PriorityBox.SelectedIndex > 0 ? (TaskPriority)(PriorityBox.SelectedIndex - 1) : null,
         Progress: Progress,
         Percent: NumberField.Read(PercentBox),
-        Labels: labels.Value);
+        Labels: LabelChips.Value);
 
     internal override bool HasChanges(bool isKept)
     {

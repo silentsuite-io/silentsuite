@@ -15,6 +15,7 @@
     <Compile Include="..\SilentSuite\ExportWriter.cs" />
     <Compile Include="..\SilentSuite\ImportReader.cs" />
     <Compile Include="..\SilentSuite\ManagedList.cs" />
+    <Compile Include="..\SilentSuite\LabelData.cs" />
     <Compile Include="..\SilentSuite\DayLayout.cs" />
     <Compile Include="..\SilentSuite\Numbers.cs" />
     <Compile Include="..\SilentSuite\SessionFile.cs" />

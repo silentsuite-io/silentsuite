@@ -89,7 +89,7 @@ public sealed partial class TaskSection : Section
             foreach (var group in now)
             {
                 if (at == headings.Count || headings[at].Group != group.Key) headings.Insert(at, new TaskHeading(group.Key));
-                Lines.Update(headings[at++], [.. group.Select(task => TaskLine.For(task, shown[task.ListId], ActualTheme == ElementTheme.Dark))]);
+                Lines.Update(headings[at++], [.. group.Select(task => TaskLine.For(task, shown[task.ListId], ActualTheme == ElementTheme.Dark, Page))]);
             }
         });
         EmptyText.Text = string.IsNullOrWhiteSpace(search) ? "No tasks" : "No tasks match your search";
@@ -445,7 +445,7 @@ internal sealed partial class TaskHeading(TaskGroup group) : ObservableCollectio
 
 internal sealed partial record TaskLine(
     string Id, string Revision, string Title, string Labels, string Due, string Priority, string List,
-    TaskGroup Group, bool Dark, bool IsDone, bool Repeats, bool CanWrite, bool Waiting) : ILine
+    TaskGroup Group, bool Dark, bool IsDone, bool Repeats, bool CanWrite, bool Waiting, MainPage Page) : ILine
 {
     public bool Expanded { get; init; }
     public bool HasLabels => !Expanded && Labels.Length > 0;
@@ -459,7 +459,7 @@ internal sealed partial record TaskLine(
     public Windows.UI.Text.TextDecorations Decoration => IsDone
         ? Windows.UI.Text.TextDecorations.Strikethrough : Windows.UI.Text.TextDecorations.None;
 
-    public TaskChip[] Chips => [.. Labels.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(label => new TaskChip(label))];
+    public TaskChip[] Chips => [.. Labels.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(Page.LabelChip)];
 
     public SolidColorBrush DueInk => Collection.BrushFor(Group switch
     {
@@ -500,7 +500,7 @@ internal sealed partial record TaskLine(
         return task.Due is TaskDate.Timed time ? $"{label} {Dates.Time(time.At)}" : label;
     }
 
-    public static TaskLine For(TaskEntry task, Collection list, bool dark) => new(
+    public static TaskLine For(TaskEntry task, Collection list, bool dark, MainPage page) => new(
         task.Id,
         task.Revision,
         string.IsNullOrWhiteSpace(task.Title) ? "Untitled task" : task.Title,
@@ -513,7 +513,7 @@ internal sealed partial record TaskLine(
         task.Progress == TaskProgress.Completed,
         task.Repeats,
         task.CanWrite && list.CanWrite,
-        task.Waiting);
+        task.Waiting, page);
 
     public override string ToString() => string.Join(", ", new[]
     {
@@ -521,21 +521,9 @@ internal sealed partial record TaskLine(
     }.Where(text => text.Length > 0));
 }
 
-internal sealed partial class TaskChip(string text)
+internal sealed partial class TaskChip(string text, SolidColorBrush fill, SolidColorBrush ink)
 {
-    // Use the web default for labels without a stored color.
-    private static readonly string[] palette =
-        ["#10B981", "#3B82F6", "#F59E0B", "#EF4444", "#8B5CF6", "#EC4899", "#06B6D4", "#F97316"];
-
     public string Text { get; } = text;
-    public SolidColorBrush Fill { get; } = ColorFor(text);
-    public SolidColorBrush Ink => Collection.BrushFor(
-        0.299 * Fill.Color.R + 0.587 * Fill.Color.G + 0.114 * Fill.Color.B > 0.62 * 255 ? "#0F172A" : "#FFFFFF");
-
-    private static SolidColorBrush ColorFor(string label)
-    {
-        var hash = 0;
-        foreach (var ch in label.Trim().ToLowerInvariant()) hash = unchecked(hash * 31 + ch);
-        return Collection.BrushFor(palette[Math.Abs(hash % palette.Length)]);
-    }
+    public SolidColorBrush Fill { get; } = fill;
+    public SolidColorBrush Ink { get; } = ink;
 }

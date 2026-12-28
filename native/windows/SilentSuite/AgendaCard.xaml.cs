@@ -2,9 +2,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
-using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
-using Windows.UI;
 
 namespace SilentSuite;
 
@@ -13,7 +11,7 @@ public sealed partial class AgendaCard : UserControl
     internal DateOnly LastDay { get; }
     internal string Details { get; }
 
-    internal AgendaCard(Occurrence item, Collection calendar, string displayZone)
+    internal AgendaCard(Occurrence item, Collection calendar, string displayZone, MainPage page)
     {
         InitializeComponent();
         Dot.Fill = SmallDot.Fill = calendar.Brush;
@@ -43,7 +41,7 @@ public sealed partial class AgendaCard : UserControl
         Notes.Text = item.NotesStart;
         Notes.Visibility = VisibleIf(item.NotesStart.Length != 0);
         Chips.Visibility = VisibleIf(item.Labels.Length != 0);
-        if (item.Labels.Length != 0) ShowLabels(item.Labels);
+        if (item.Labels.Length != 0) ShowLabels(item.Labels, page);
 
         // Keep the button name stable and expose the extra details without additional Tab stops.
         Details = string.Join(", ", new[]
@@ -69,19 +67,13 @@ public sealed partial class AgendaCard : UserControl
         return $"{Dates.Time(TimeZoneInfo.ConvertTime(start, from, to))} – {Dates.Time(TimeZoneInfo.ConvertTime(end, from, to))} {zone}";
     }
 
-    private void ShowLabels(string[] labels)
+    private void ShowLabels(string[] labels, MainPage page)
     {
-        // The default palette and UTF-16 hash used in the web label color store.
-        ReadOnlySpan<int> colors = [0x10b981, 0x3b82f6, 0xf59e0b, 0xef4444, 0x8b5cf6, 0xec4899, 0x06b6d4, 0xf97316];
         var row = new Paragraph();
         foreach (var label in labels)
         {
-            var hash = 0;
-            foreach (var ch in label.Trim().ToLowerInvariant()) hash = unchecked(31 * hash + ch);
-            var rgb = colors[(int)(Math.Abs((long)hash) % colors.Length)];
-            var color = Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
-            var light = 0.299 * color.R + 0.587 * color.G + 0.114 * color.B > 0.62 * 255;
-            var ink = new SolidColorBrush(light ? Color.FromArgb(255, 15, 23, 42) : Microsoft.UI.Colors.White);
+            var style = page.LabelChip(label);
+            var ink = style.Ink;
             var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             content.Children.Add(new Icon { Symbol = "tag", FontSize = 12, Foreground = ink });
             var text = EventButtons.Text(label, 12);
@@ -90,7 +82,7 @@ public sealed partial class AgendaCard : UserControl
             content.Children.Add(text);
             var chip = new Border
             {
-                Background = new SolidColorBrush(color),
+                Background = style.Fill,
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(8, 2, 8, 2),
                 Child = content,

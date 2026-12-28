@@ -164,6 +164,7 @@ public sealed partial class MainPage : UserControl
     {
         var wasSignedIn = session is SessionState.SignedIn;
         (session, isStored) = (newSession, isNowStored);
+        LoadLabelColors();
         CopyStatus = null;
         LoadSync();
         if (place == Place.Admin && wasSignedIn != (session is SessionState.SignedIn)) Show(place);
@@ -272,6 +273,7 @@ public sealed partial class MainPage : UserControl
         if (status.CopyState != copyState)
         {
             copyState = status.CopyState;
+            LoadLabelColors();
             if (SectionArea.Content is SettingsPage settings) settings.ShowDetails();
             ShowAccount();
             if (IsLocked) Locked?.Invoke();
@@ -306,6 +308,7 @@ public sealed partial class MainPage : UserControl
     internal void Edit(EditorForm form, string? replaces = null)
     {
         Problem.IsOpen = false;
+        form.LabelInput?.Connect(this);
         var editor = new ItemEditor(core, form, replaces);
         // An answer may come after the user has left this editor and opened another one.
         editor.Closed += () => Unless(Editor != editor, CloseEditor);
@@ -358,7 +361,7 @@ public sealed partial class MainPage : UserControl
     {
         if (Importing) { Tell("Finish or cancel the import before logging out."); return; }
         if (WritingExport) { Tell("Wait for the export to finish before logging out."); return; }
-        if (savingSettings || ChangingOfflineCopy) { Tell("Wait for settings to finish saving before logging out."); return; }
+        if (savingSettings || savingLabel || ChangingOfflineCopy) { Tell("Wait for settings to finish saving before logging out."); return; }
         if (!Tasks.LeaveRow() || !await LeaveNote()) return;
         var warning = Dates.Settings switch
         {
