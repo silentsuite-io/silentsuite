@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { checkCalendarColors, normalizeCalendarColor } from '../calendar-colors'
 import { calendarName } from '../calendar-names'
 import { createOwnerControl, type PairingShare } from '../control'
 
@@ -7,6 +8,23 @@ it('preserves exact XML-safe names and counts Unicode scalars', () => {
   for (const name of [undefined, null, '', '  ', '📅'.repeat(129), 'a\n', 'a\t', 'a\0', 'a\ud800', '\udfff', 'a\ufffe', '\uffff']) {
     expect(calendarName(name)).toBeNull()
   }
+})
+
+it('shares only six-digit RGB colors and never substitutes a default', () => {
+  expect(normalizeCalendarColor('#0aB3f8')).toBe('#0AB3F8')
+  expect(normalizeCalendarColor('#AAbbCCff')).toBe('#AABBCC')
+  expect(normalizeCalendarColor('#12345680')).toBe('#123456')
+  for (const value of [undefined, null, 123456, '#abc', '#1234567', '#123456fg', 'abcdef', '#abcdeg', '#abcdef\n', ['#abcdef']]) {
+    expect(normalizeCalendarColor(value)).toBeNull()
+  }
+})
+
+it('requires a color slot per source and at least one eligible calendar even for all-null consent', () => {
+  expect(() => checkCalendarColors([null, null], [false, true])).not.toThrow()
+  expect(() => checkCalendarColors([], [true])).toThrow()
+  expect(() => checkCalendarColors([null], [false])).toThrow()
+  expect(() => checkCalendarColors(['#112233', null], [false, true])).toThrow()
+  expect(() => checkCalendarColors(['#abcdef'], [true])).toThrow()
 })
 
 it('checks compact UTF-8 bytes for each create request including the pairing envelope', async () => {
@@ -23,7 +41,7 @@ it('checks compact UTF-8 bytes for each create request including the pairing env
   const share: PairingShare = {
     mode: 'full', accessLevel: 'read_write', label: '界'.repeat(100), zone: 'A/' + 'b'.repeat(98),
     sources: Array.from({ length: 8 }, (_, i) => ({ kind: 'events', uid: String(i).repeat(128) })),
-    calendarNames: Array(8).fill('📅'.repeat(128)),
+    calendarNames: Array(8).fill('📅'.repeat(128)), calendarColors: Array(8).fill('#123ABC'),
   }
   const create = [
     () => owner.create(share),
@@ -41,6 +59,7 @@ it('checks compact UTF-8 bytes for each create request including the pairing env
       expect(new TextEncoder().encode(body).length).toBeLessThanOrEqual(8192)
       const parsed = JSON.parse(body)
       expect((parsed.share ?? parsed).calendarNames).toEqual(share.calendarNames)
+      expect((parsed.share ?? parsed).calendarColors).toEqual(share.calendarColors)
     }
   }
   send.mockClear()

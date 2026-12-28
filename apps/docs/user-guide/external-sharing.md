@@ -7,6 +7,8 @@ SilentSuite keeps a readable copy of each shared collection on its servers so th
 
 For **Full access** and **Read only**, calendar names are shared only if you see a notice listing them before you confirm. The server and recipient can read the names you approve. Renaming a calendar later won’t change its name on that share. If there’s no notice, the usual labels apply. Existing shares keep their labels. Neither availability option sends calendar names to the recipient.
 
+For a new **Full access** or **Read only** share, look for the calendar color notice before confirming. If you see it, the server and recipient can read the colors of the SilentSuite calendars you select, including later changes. This also applies to paired agents. The recipient’s app decides whether to display the colors. Existing shares, calendars from other providers and both availability options keep their previous behavior.
+
 [Revoking a share](#stop-sharing) deletes the readable copy and the login, so the recipient loses access from then on. Copies the recipient already downloaded stay with them.
 :::
 

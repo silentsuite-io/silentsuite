@@ -179,8 +179,9 @@ def grant_features(request: Request, kinds: Literal["1"] | None = None, availabi
 @router.get("/capability", dependencies=READ)
 def capability(request: Request, features=Depends(grant_features)):
     result = {"enabled": True}
-    if request.query_params.getlist("calendarNames") == ["1"]:
-        result["calendarNames"] = True
+    for key in ("calendarNames", "calendarColors"):
+        if request.query_params.getlist(key) == ["1"]:
+            result[key] = True
     if features["kinds"]:
         if features["availability"]:
             result["availabilityOnly"] = True

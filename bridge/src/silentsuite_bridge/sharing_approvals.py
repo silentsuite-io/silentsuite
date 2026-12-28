@@ -47,6 +47,8 @@ class Approval:
     sources: frozenset
     # The first approved source. For a scheduling share it is the calendar that receives bookings.
     first: str | None = None
+    # Only an explicit metadata opt-in binds colors to the complete, ordered scope.
+    color_sources: tuple[tuple[str, str], ...] | None = None
 
 
 def _pages(fetch, check, max_pages):
@@ -69,12 +71,13 @@ def _pages(fetch, check, max_pages):
     raise ApprovalsUnavailableError()
 
 
-def parse(raw):
+def parse(raw, *, share_calendar_colors=None):
     """Return ``(grant_id, Approval)`` for one record, or None when it is not a valid version 1 record."""
     if len(raw) > MAX_RECORD_BYTES:
         return None
     try:
-        data = json.loads(raw.decode("utf-8"))
+        content = raw.decode("utf-8")
+        data = json.loads(content)
     except (UnicodeError, ValueError, RecursionError):
         return None
     # The same strict shape the web app accepts.
@@ -86,15 +89,17 @@ def parse(raw):
         or not isinstance(rows, list) or not 1 <= len(rows) <= 8
     ):
         return None
-    sources = set()
+    sources = []
     for row in rows:
         if (
             not isinstance(row, dict) or row.keys() != _SOURCE_KEYS
             or not _opaque(row["uid"]) or not _one_of(row["kind"], KINDS)
         ):
             return None
-        sources.add((row["uid"], row["kind"]))
-    return grant_id, Approval(mode, level, frozenset(sources), rows[0]["uid"])
+        sources.append((row["uid"], row["kind"]))
+    # Older clients may copy metadata when replacing an approval. Consent belongs to the original content.
+    color_sources = tuple(sources) if share_calendar_colors == content else None
+    return grant_id, Approval(mode, level, frozenset(sources), rows[0]["uid"], color_sources)
 
 
 def load(account, check=lambda: None):
@@ -119,12 +124,27 @@ def load(account, check=lambda: None):
                 check()
                 items.download_content(item)
                 check()
-            record = parse(bytes(item.content))
             meta = item.meta
             # A record with missing or malformed metadata is skipped, not allowed to block the others.
-            if record is not None and isinstance(meta, dict) and meta.get("name") == record[0]:
+            if not isinstance(meta, dict):
+                continue
+            record = parse(bytes(item.content), share_calendar_colors=meta.get("shareCalendarColors"))
+            if record is not None and meta.get("name") == record[0]:
                 approvals.setdefault(record[0], []).append(record[1])
     return approvals
+
+
+def allows_colors(approvals, grant):
+    """After ordinary approval, require unanimous consent without narrowing or reordering."""
+    records = approvals.get(grant["id"])
+    if not records or grant["mode"] != "full":
+        return False
+    sources = tuple((row["uid"], row["kind"]) for row in grant["sources"])
+    return any(kind == "events" for _, kind in sources) and all(
+        record.mode == "full" and record.access_level == grant.get("accessLevel")
+        and record.color_sources == sources
+        for record in records
+    )
 
 
 def allows(approvals, grant):

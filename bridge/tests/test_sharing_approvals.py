@@ -81,6 +81,27 @@ def test_only_owned_approval_collections_and_valid_items_count():
     other_type[1].list.assert_not_called()
 
 
+@pytest.mark.parametrize("marker", [
+    _record().decode(), _record(accessLevel="read_write").decode(), _record().decode() + " ", True, None,
+])
+def test_color_consent_requires_verified_metadata_and_exact_scope(marker):
+    item = _item(_record())
+    item.meta["shareCalendarColors"] = marker
+    account, _ = _account(_collection("owned", [item]))
+    approvals = sharing_approvals.load(account)
+    rows = json.loads(item.content)["sources"]
+    grant = _grant(sources=rows)
+    assert sharing_approvals.allows_colors(approvals, grant) is (marker == item.content.decode())
+    assert not sharing_approvals.allows_colors(approvals, _grant())
+    assert not sharing_approvals.allows_colors(approvals, _grant(sources=rows[::-1]))
+    assert not sharing_approvals.allows_colors(approvals, {**grant, "accessLevel": "read_write"})
+    assert not sharing_approvals.allows_colors(approvals, {**grant, "mode": "scheduler"})
+    assert sharing_approvals.parse(_record(shareCalendarColors=True)) is None
+
+    account, _ = _account(_collection("owned", [item, _item(_record())]))
+    assert not sharing_approvals.allows_colors(sharing_approvals.load(account), grant)
+
+
 def test_incomplete_listing_is_unavailable():
     account, manager = _account()
     manager.list.return_value = SimpleNamespace(data=[], done=False, stoken=None)

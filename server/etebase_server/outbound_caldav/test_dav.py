@@ -663,9 +663,13 @@ def test_bookings_wire_recognizes_embedded_scheduler_timezone():
 @pytest.mark.parametrize("access", ["read_only", "read_write"])
 def test_scheduler_never_uses_stored_calendar_names(wire, access):
     client, store = wire
-    store.snapshots[SCHEDULER_ID].update(accessLevel=access, calendarNames=["Forbidden scheduler name"])
+    colors = ["#123456"] * (1 if access == "read_only" else 2)
+    store.snapshots[SCHEDULER_ID].update(accessLevel=access, calendarNames=["Forbidden scheduler name"],
+                                         calendarColors=colors)
     home = f"{HOME}{SCHEDULER_ID}/"
-    result = rows(propfind(client, home, "<d:displayname/>", depth="1"))
+    props = '<d:displayname/><i:calendar-color xmlns:i="http://apple.com/ns/ical/"/>'
+    result = rows(propfind(client, home, props, depth="1"))
+    assert all("{http://apple.com/ns/ical/}calendar-color" not in property_values(row) for row in result.values())
     expected = {home: "SilentSuite CalDAV", BUSY: "Busy"}
     if access == "read_write":
         expected[BOOKINGS] = "Bookings"

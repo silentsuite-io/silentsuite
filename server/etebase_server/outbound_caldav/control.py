@@ -56,6 +56,7 @@ from .service import (
     supersede_work,
     supports_grant,
     uncopied,
+    update_calendar_colors,
 )
 
 User = get_typed_user_model()
@@ -142,6 +143,7 @@ def create_locked(owner_id, request, *, kinds, availability=False, password=None
         source_kind=source_kind,
         extra_sources=[{"uid": value, "kind": kind} for value, kind in selected[1:]] if not extras else [],
         calendar_names=request.calendarNames,
+        calendar_colors=request.calendarColors,
         access_level=request.accessLevel,
         mode=request.mode,
         label=request.label,
@@ -493,6 +495,7 @@ def publish(owner_id, grant_id, request, *, kinds=False, availability=False):
         if pending(grant, token, now).exists() or blocked_by_journal(grant):
             raise ShareError(409, "work_pending")
         if grant.mode == "full":
+            update_calendar_colors(grant, request.calendarColors, [kind == "events" for _, kind in source_specs(grant)])
             for index, (_, source) in enumerate(sources):
                 replace_full(source, grant, index, entries[index], skipped[index], now)
         else:
@@ -507,7 +510,7 @@ def publish(owner_id, grant_id, request, *, kinds=False, availability=False):
         grant.publish_failure = ""
         grant.save(update_fields=[
             "coverage_start", "coverage_end", "busy", "generation", "published_token", "published_stokens",
-            "published_at", "valid_until", "conflicted", "publish_failure",
+            "published_at", "valid_until", "conflicted", "publish_failure", "calendar_colors",
         ])
         return {"grant": grant_json(grant, tokens, now, kinds=kinds)}
 

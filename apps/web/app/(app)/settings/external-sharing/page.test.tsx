@@ -32,7 +32,7 @@ vi.mock('@/app/lib/outbound-caldav/approval', () => ({
   ExistingApprovalError: class extends Error {},
   saveApprovalV2: approval.saveV2, deleteApprovalV2: approval.deleteV2, verifyApprovalV2: approval.verifyV2,
   loadApprovals: approval.load, grantApprovalState: approval.state,
-  writeGrantApproval: approval.write, deleteGrantApproval: approval.remove, isGrantApproved: approval.approved,
+  writeGrantApproval: approval.write, deleteGrantApproval: approval.remove, publicationApproval: approval.approved,
 }))
 
 vi.mock('@/app/stores/use-auth-store', async () => {
@@ -113,7 +113,7 @@ beforeEach(() => {
   fixture.source.mockImplementation(async (uid: string) => ({
     uid, accessLevel: 1, isDeleted: false, verify: () => true,
     getCollectionType: () => COLLECTION_TYPES[uid.split('-')[0]!] ?? 'etebase.vevent',
-    getMeta: () => ({ name: uid === 'owned' ? 'Personal calendar' : uid }),
+    getMeta: () => ({ name: uid === 'owned' ? 'Personal calendar' : uid, color: uid === 'owned' ? undefined : '#1aB2c3' }),
     item: { getContent: () => new TextEncoder().encode(uid === 'birthdays'
       ? '{"type":"silentsuite.birthdays","v":1,"state":"active"}' : '') },
   }))
@@ -138,7 +138,7 @@ it('keeps only explicit listing and revocation available after a downgrade', asy
     fireEvent.click(screen.getByRole('button', { name: 'Revoke access', exact: true }))
     await screen.findByText('No shares.')
     expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
-      ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
+      ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1&calendarColors=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
     ])
     expect(approval.write).not.toHaveBeenCalled()
   } finally {
@@ -163,8 +163,8 @@ it('only asks for server support in a read-only session, then lists and revokes 
   fireEvent.click(screen.getByRole('button', { name: 'Revoke access', exact: true }))
   await screen.findByText('No shares.')
   expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
-    ['/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1', 'GET'],
-    ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
+    ['/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1&calendarColors=1', 'GET'],
+    ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1&calendarColors=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
   ])
   expect(approval.remove).toHaveBeenCalledWith('share-1', expect.objectContaining({ account: fixture.account }))
 })
@@ -233,7 +233,7 @@ it('fences account switches while capability is in flight', async () => {
   await act(async () => finish(Response.json({ enabled: true, kinds: ['events'], availabilityOnly: true })))
   expect(screen.queryByRole('option', { name: 'Availability only' })).toBeNull()
   // The new account starts over with a request of its own.
-  expect(send.mock.calls.slice(0, 2).map(([url]) => String(url).split('/outbound-caldav')[1])).toEqual(Array(2).fill('/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1'))
+  expect(send.mock.calls.slice(0, 2).map(([url]) => String(url).split('/outbound-caldav')[1])).toEqual(Array(2).fill('/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1&calendarColors=1'))
   expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(false)
 })
 
@@ -309,7 +309,7 @@ it('puts access first and builds a scheduling share from the ticked calendars', 
   // The new share is approved for exactly the calendars the server confirmed.
   expect(approval.write).toHaveBeenCalledWith(expect.objectContaining({
     id: 'share-1', mode: 'scheduler', sources: [{ uid: 'cal-b', token: 'token-b', kind: 'events' }, { uid: 'cal-a', token: 'token-a', kind: 'events' }],
-  }), expect.objectContaining({ account: fixture.account }))
+  }), expect.objectContaining({ account: fixture.account }), 'create', false)
 })
 
 it('ticks nothing when more than 8 calendars are eligible and allows at most 8', async () => {
@@ -483,12 +483,12 @@ const mixedGrant = {
   ],
 }
 
-function mixedFetch(listed: object[] = [], calendarNames?: boolean) {
+function mixedFetch(listed: object[] = [], calendarNames?: boolean, calendarColors?: boolean) {
   const send = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
     if (init?.method === 'POST') return Response.json({
       grant: mixedGrant, username: 'test-user', password: 'synthetic-share-secret', davUrl: 'https://dav.fixture.invalid/outbound-caldav/',
     })
-    if (new URL(String(url)).pathname.endsWith('/capability')) return Response.json({ enabled: true, calendarNames, kinds: ['events', 'tasks', 'contacts', 'notes'] })
+    if (new URL(String(url)).pathname.endsWith('/capability')) return Response.json({ enabled: true, calendarNames, calendarColors, kinds: ['events', 'tasks', 'contacts', 'notes'] })
     if (new URL(String(url)).pathname.endsWith('/sources')) return Response.json({ sourceUids: Object.values(MIXED).flat() })
     return Response.json({ grants: listed })
   })
@@ -558,16 +558,17 @@ it('stacks one warning per ticked kind and shows the timezone only for calendars
   expect(screen.getAllByRole('note')).toHaveLength(2)
 })
 
-it.each([undefined, true])('creates a read-only share across kinds after consent (calendarNames %s)', async (calendarNames) => {
+it.each([[false, false], [true, false], [false, true], [true, true]])('creates a read-only share across kinds after consent (names %s, colors %s)', async (calendarNames, calendarColors) => {
   useMixedCollections()
-  const send = mixedFetch([], calendarNames)
+  const send = mixedFetch([], calendarNames, calendarColors)
   await openForm()
   await screen.findByRole('checkbox', { name: 'note-a' })
   fireEvent.change(screen.getByLabelText('Access', { exact: true }), { target: { value: 'read_only' } })
   expect(screen.getByText("The recipient can see everything in these collections but can't add, change or delete anything.")).toBeInTheDocument()
   // Ticked out of display order; the share keeps calendars, task lists, address books and notebooks in that order.
   for (const name of ['note-a', 'book-a', 'task-a', 'cal-a']) fireEvent.click(screen.getByRole('checkbox', { name }))
-  const notice = screen.queryByText(/The server and recipient can read/)
+  expect(!!screen.queryByText(/SilentSuite calendar colors and any later color changes/)).toBe(calendarColors)
+  const notice = screen.queryByText(/The server and recipient can read these calendar names/)
   if (calendarNames) expect(notice?.parentElement?.querySelector('ul')?.textContent).toBe('cal-a')
   else expect(notice).toBeNull()
   const notes = screen.getAllByRole('note').map((note) => note.textContent ?? '')
@@ -590,12 +591,13 @@ it.each([undefined, true])('creates a read-only share across kinds after consent
   expect(String(write[0]).split('/outbound-caldav')[1]).toBe('/grants?kinds=1&availability=1')
   expect(JSON.parse(write[1]!.body as string)).toEqual({
     ...(calendarNames ? { calendarNames: ['cal-a', null, null, null] } : {}),
+    ...(calendarColors ? { calendarColors: ['#1AB2C3', null, null, null] } : {}),
     mode: 'full', label: 'Claude agent', zone: 'UTC', accessLevel: 'read_only',
     sources: [{ uid: 'cal-a', kind: 'events' }, { uid: 'task-a', kind: 'tasks' }, { uid: 'book-a', kind: 'contacts' }, { uid: 'note-a', kind: 'notes' }],
   })
   expect(approval.write).toHaveBeenCalledTimes(1)
   expect(approval.write).toHaveBeenCalledWith(expect.objectContaining({ id: 'share-1', accessLevel: 'read_only', sources: mixedGrant.sources }),
-    expect.objectContaining({ account: fixture.account }))
+    expect.objectContaining({ account: fixture.account }), 'create', calendarColors)
   expect(screen.getByText('Copy these credentials now. The password is shown once. You can give them to an app or an AI agent.')).toBeInTheDocument()
   const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value
   expect(value('Username')).toBe('test-user')
@@ -921,7 +923,7 @@ it('creates a single full-access calendar share in the original request shape on
   expect(JSON.parse(write.body as string)).toEqual({ sourceUid: 'cal-a', mode: 'full', zone: 'UTC', label: 'Calendar app' })
   expect(approval.write).toHaveBeenCalledWith(expect.objectContaining({
     id: 'share-1', mode: 'full', accessLevel: 'read_write', sources: [{ uid: 'cal-a', token: 'token-a', kind: 'events' }],
-  }), expect.objectContaining({ account: fixture.account }))
+  }), expect.objectContaining({ account: fixture.account }), 'create', false)
   expect((screen.getByLabelText('CalDAV address for calendars and task lists') as HTMLInputElement).value).toBe('https://dav.fixture.invalid/caldav/')
 })
 
@@ -1216,15 +1218,16 @@ async function selectForAgent() {
   fireEvent.click(approve)
 }
 
-it('sends reviewed calendar names only to prepare during agent approval', async () => {
+it('sends reviewed calendar names and colors only to prepare during agent approval', async () => {
   const { routes, send, paths } = useAgentFetch()
-  routes['/capability'] = () => Response.json({ enabled: true, calendarNames: true, kinds: ['events', 'notes'], agentPairing: true })
+  routes['/capability'] = () => Response.json({ enabled: true, calendarNames: true, calendarColors: true, kinds: ['events', 'notes'], agentPairing: true })
   await selectForAgent()
   await waitFor(() => expect(paths).toContain('/pairings/finish'))
-  const writes = send.mock.calls.filter(([, init]) => String(init?.body).includes('calendarNames'))
+  const writes = send.mock.calls.filter(([, init]) => /calendarNames|calendarColors/.test(String(init?.body)))
   expect(writes).toHaveLength(1)
   expect(String(writes[0]![0])).toMatch(/pairings\/prepare\?kinds=1$/)
-  expect(JSON.parse(String(writes[0]![1]?.body)).share.calendarNames).toEqual(['cal-a'])
+  expect(JSON.parse(String(writes[0]![1]?.body)).share).toMatchObject({ calendarNames: ['cal-a'], calendarColors: ['#1AB2C3'] })
+  expect(approval.write.mock.calls[0]!.slice(2)).toEqual(['create', true])
   expect(approval.write.mock.calls[0]![0]).toEqual({
     id: pairingId, mode: 'full', accessLevel: 'read_only', sources: [{ uid: 'cal-a', kind: 'events', token: null }],
   })
@@ -1527,7 +1530,7 @@ it.each(['accepted', 'named', 'widened', 'failed approval', 'provider offline'])
       sourceId: uid, epoch: 3, revision: 1, label: 'Work', stale: false, state: 'active', validUntil: null,
       lastSuccess: new Date().toISOString(), nextPoll: null, pending: 0, atCapacity: false, rights: ['read'], capabilities: ['read'],
     }] })
-    if (path.endsWith('/capability')) return Response.json({ enabled: true, grantsV2: true, calendarNames: true, kinds: ['events'] })
+    if (path.endsWith('/capability')) return Response.json({ enabled: true, grantsV2: true, calendarNames: true, calendarColors: true, kinds: ['events'] })
     if (path.endsWith('/sources')) return Response.json({ sourceUids: ['owned'] })
     if (path.endsWith('/grants-v2') && init?.method === 'POST') {
       steps.push('create')
@@ -1555,18 +1558,20 @@ it.each(['accepted', 'named', 'widened', 'failed approval', 'provider offline'])
   expect(remote).not.toBeChecked()
   if (result === 'named') fireEvent.change(screen.getByLabelText('Access'), { target: { value: 'read_only' } })
   fireEvent.click(remote)
+  expect(screen.queryByText(/SilentSuite calendar colors/)).toBeNull()
   fireEvent.click(screen.getByRole('checkbox', { name: 'Personal calendar · SilentSuite' }))
   expect(screen.queryByLabelText('Bookings go to')).toBeNull()
   fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: selection.label } })
   const consent = screen.getByRole('checkbox', { name: /I confirm/ })
   fireEvent.click(consent)
-  const older = { ...current, status: { ...current.status, calendarNames: undefined } }
+  const older = { ...current, status: { ...current.status, calendarColors: undefined } }
   if (result === 'named') {
     expect(screen.getByText('Work')).toBeVisible()
+    expect(screen.getByText(/SilentSuite calendar colors/)).toBeVisible()
     act(() => useOutboundStatusStore.setState({ current: older }))
     expect(consent).not.toBeChecked()
-    expect(screen.queryByText(/The server and recipient/)).toBeNull()
+    expect(screen.queryByText(/SilentSuite calendar colors/)).toBeNull()
     act(() => useOutboundStatusStore.setState({ current }))
     fireEvent.click(consent)
   } else expect(screen.queryByText(/The server and recipient/)).toBeNull()
@@ -1585,9 +1590,10 @@ it.each(['accepted', 'named', 'widened', 'failed approval', 'provider offline'])
     const requests = send.mock.calls.filter(([url]) => String(url).includes('/grants-v2'))
     const create = requests.find(([url, init]) => String(url).endsWith('/grants-v2') && init?.method === 'POST')!
     expect(JSON.parse(String(create[1]?.body))).toEqual(result === 'named'
-      ? { ...selection, calendarNames: ['Work', 'Personal calendar'] } : selection)
-    expect(approval.saveV2.mock.calls[0]![1]).not.toContain('calendarNames')
-    expect(requests.find(([url]) => String(url).endsWith('/activate'))![1]?.body).not.toContain('calendarNames')
+      ? { ...selection, calendarNames: ['Work', 'Personal calendar'], calendarColors: [null, null] } : selection)
+    expect(approval.saveV2.mock.calls[0]![4]).toBe(result === 'named')
+    expect(approval.saveV2.mock.calls[0]![1]).not.toMatch(/calendarNames|calendarColors/)
+    expect(requests.find(([url]) => String(url).endsWith('/activate'))![1]?.body).not.toMatch(/calendarNames|calendarColors/)
     expect(requests.every(([url]) => !new URL(String(url)).search)).toBe(true)
   } else {
     await screen.findByText(/Could not verify this share/)
@@ -1638,7 +1644,7 @@ it('allows explicit calendar revocation on Free without starting approval or pub
     fireEvent.click(screen.getByRole('button', { name: 'Revoke access' }))
     await waitFor(() => expect(approval.deleteV2).toHaveBeenCalledWith(id, expect.anything()))
     expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
-      ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1', 'GET'],
+      ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1&calendarNames=1&calendarColors=1', 'GET'],
       ['/grants-v2', 'GET'], [`/grants-v2/${id}`, 'DELETE'],
     ])
   } finally {

@@ -20,7 +20,7 @@ from . import config, dav_store, dav_v2_ical as calendar, service
 from .dav_ical import booking_interval
 from .kinds import KINDS, collection_name
 from .models import DavMapping, DavReceipt, Journal, Reservation
-from .schema import utc_instant, utc_string
+from .schema import utc_instant, utc_string, valid_color_slots
 from .service import ShareError, digest
 
 
@@ -119,8 +119,10 @@ def snapshot(grant_id):
                     groups[index] = (hosted_rows(grant, index, scope.sources[index])
                                      if origin == "hosted" else _stored(grant, index))
                 result["fresh"] = service.fresh(grant, service.grant_tokens(grant)[1], timezone.now())
+            native_slots = [origin == "native" for origin, _ in scope.keys]
+            colors = grant.calendar_colors if valid_color_slots(grant.mode, native_slots, grant.calendar_colors) else []
             return dict(result, kinds=["events"] * len(scope.keys), calendarNames=grant.calendar_names,
-                        resourcesBySource=groups, resources=[])
+                        calendarColors=colors, resourcesBySource=groups, resources=[])
     except ShareError as error:
         if error.code == "access_unavailable":
             raise dav_store.AccessUnavailable from None
