@@ -50,8 +50,8 @@ internal class CustomSyncServer private constructor(val base: HttpUrl) {
             fromAccount(server, bundle.connectOrigins + bundle.origin + bundle.syncServerOrigin)
 
         /** An address the user typed: its whole path is the server's, with or without a last slash. */
-        fun fromInput(server: String, bundle: WebAppBundle): CustomSyncServer? =
-            server.trim().let { fromAccount(if (it.endsWith('/')) it else "$it/", bundle) }
+        fun fromInput(server: String, hosted: Set<WebAppRequestPolicy.Origin>): CustomSyncServer? =
+            server.trim().let { fromAccount(if (it.endsWith('/')) it else "$it/", hosted) }
 
         /**
          * The address stored with an Android account. The SDK joins `api/v1/` to it, which drops a last

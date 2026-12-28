@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.security.KeyChain
 import android.view.Menu
 import android.view.MenuItem
 import android.webkit.RenderProcessGoneDetail
@@ -28,11 +29,13 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.UnsyncedNotesEntry
 import io.silentsuite.sync.ui.WebViewActivity
 import io.silentsuite.sync.ui.applySystemBarInsetsAsPadding
+import io.silentsuite.sync.ui.setup.MfaCodePrompt
 import io.silentsuite.sync.ui.setup.SessionHandoff
 import io.silentsuite.sync.ui.setup.WebSessionAdmission
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +54,8 @@ import java.util.concurrent.atomic.AtomicLong
  * The page runs in a fresh storage profile that is deleted afterwards; the account's web home
  * later receives its copy of the session from the account itself. Only this view gets the setup
  * bridge, and the bridge answers only a verified bundled sign-in document while the screen is
- * in front. Nothing here saves the view's state, so no credential reaches saved state or intents.
+ * in front. At the user's own server Android signs in itself, so this page never holds a token
+ * for it and can only name the server it already had checked. Nothing here saves the view's state, so no credential reaches saved state or intents.
  */
 class WebSignInActivity : BaseActivity() {
     override val statusBarMatchesPage get() = true
@@ -64,6 +68,8 @@ class WebSignInActivity : BaseActivity() {
     @Volatile private var servedMarker: Pair<Long, String>? = null
     private var verifiedLoad = -1L
     private var resumed = false
+    /** The user's own server, checked and kept here for the page now loaded. */
+    private var ownServer: CustomSyncServer? = null
     // Leaving while the account is being created would strand it without its setup screen.
     private val stayWhileAdmitting = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = Unit
@@ -164,6 +170,7 @@ class WebSignInActivity : BaseActivity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 verifiedLoad = -1
+                ownServer = null
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
@@ -246,30 +253,37 @@ class WebSignInActivity : BaseActivity() {
             else send(reply, error = "invalid")
             "session" -> {
                 val message = SessionHandoff.parse(fields)?.let(handoff::claim) ?: return send(reply, error = "invalid")
-                admitting = true
-                lifecycleScope.launch {
-                    val outcome = withContext(Dispatchers.IO) { WebSessionAdmission(applicationContext).admit(message) }
-                    admitting = false
-                    when (outcome) {
-                        is WebSessionAdmission.Outcome.Committed -> {
-                            // Consent for the home profile; opening the home repairs an interrupted one.
-                            runCatching { WebCalendar.get().enable(io.silentsuite.sync.ui.ExactAccountIdentity(
-                                outcome.account.type, outcome.account.name, outcome.creationId)) }
-                            send(reply, JSONObject().put("outcome", "committed"))
-                            setResult(RESULT_OK, Intent()
-                                .putExtra(EXTRA_ACCOUNT, outcome.account.name)
-                                .putExtra(EXTRA_CREATION_ID, outcome.creationId))
-                            finish()
-                        }
-                        is WebSessionAdmission.Outcome.Rejected ->
-                            if (pageLost) failed()
-                            else send(reply, JSONObject().put("outcome", "rejected").put("reason", outcome.reason))
-                        WebSessionAdmission.Outcome.Unknown -> {
-                            send(reply, JSONObject().put("outcome", "unknown"))
-                            setResult(RESULT_UNKNOWN)
-                            finish()
-                        }
-                    }
+                finishWith(reply) { WebSessionAdmission(applicationContext).admit(message) }
+            }
+            "signIn" -> {
+                val server = ownServer
+                val username = (fields["username"] as? String)?.takeIf { SessionHandoff.validUsername(it) }
+                val password = (fields["password"] as? String)?.takeIf { it.isNotEmpty() }
+                if (server == null || username == null || password == null || admitting ||
+                    fields.keys != setOf("v", "op", "server", "username", "password") || !names(fields, server))
+                    return send(reply, error = "invalid")
+                val codes = MfaCodePrompt.forActivity(this)
+                finishWith(reply) {
+                    WebSessionAdmission(applicationContext).signIn(server, username, password, codes) { !isFinishing && !isDestroyed }
+                }
+            }
+            "certificate", "clearCertificate" -> {
+                val server = ownServer
+                val origin = server?.let { EtebaseClientCertificates.origin(it.base) }
+                if (server == null || origin == null || admitting ||
+                    fields.keys != setOf("v", "op", "server") || !names(fields, server)) return send(reply, error = "invalid")
+                if (fields["op"] == "clearCertificate") {
+                    EtebaseClientCertificates.setAlias(this, origin, null)
+                    return send(reply, describe(server))
+                }
+                try {
+                    // The page learns only whether one is selected, never its name.
+                    KeyChain.choosePrivateKeyAlias(this, { alias ->
+                        if (alias != null) EtebaseClientCertificates.setAlias(applicationContext, origin, alias)
+                        runOnUiThread { if (webView === view) send(reply, describe(server)) }
+                    }, null, null, origin.host, origin.port, EtebaseClientCertificates.alias(this, origin))
+                } catch (_: ActivityNotFoundException) {
+                    send(reply, error = "unavailable")
                 }
             }
             "signup" -> if (fields.keys == setOf("v", "op") && fields["v"] == 1 && !admitting) {
@@ -282,11 +296,52 @@ class WebSignInActivity : BaseActivity() {
                     ?.takeIf { it.length <= MAX_SERVER_CHARS && it.toHttpUrlOrNull() != null }
                 if (server == null || fields.keys != setOf("v", "op", "server") || fields["v"] != 1 || admitting)
                     return send(reply, error = "invalid")
+                if (CustomServerHome.enabled()) {
+                    val selected = CustomServerHome.typed(server, bundle) ?: return send(reply, error = "invalid")
+                    ownServer = selected
+                    return send(reply, describe(selected))
+                }
                 send(reply)
                 setResult(RESULT_SERVER, Intent().putExtra(EXTRA_SERVER, server))
                 finish()
             }
             else -> send(reply, error = "invalid")
+        }
+    }
+
+    private fun names(fields: Map<String, Any?>, server: CustomSyncServer) =
+        fields["v"] == 1 && fields["server"] == server.base.toString()
+
+    private fun describe(server: CustomSyncServer) = JSONObject().put("server", server.base.toString())
+        .put("certificate", EtebaseClientCertificates.origin(server.base)
+            ?.let { EtebaseClientCertificates.alias(this, it) } != null)
+
+    /** Creates the account off the main thread, then reports it and closes, or lets the page go on. */
+    private fun finishWith(reply: JavaScriptReplyProxy, create: () -> WebSessionAdmission.Outcome) {
+        admitting = true
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) { create() }
+            admitting = false
+            when (outcome) {
+                is WebSessionAdmission.Outcome.Committed -> {
+                    // Consent for the home profile; opening the home repairs an interrupted one.
+                    runCatching { WebCalendar.get().enable(io.silentsuite.sync.ui.ExactAccountIdentity(
+                        outcome.account.type, outcome.account.name, outcome.creationId)) }
+                    send(reply, JSONObject().put("outcome", "committed"))
+                    setResult(RESULT_OK, Intent()
+                        .putExtra(EXTRA_ACCOUNT, outcome.account.name)
+                        .putExtra(EXTRA_CREATION_ID, outcome.creationId))
+                    finish()
+                }
+                is WebSessionAdmission.Outcome.Rejected ->
+                    if (pageLost) failed()
+                    else send(reply, JSONObject().put("outcome", "rejected").put("reason", outcome.reason))
+                WebSessionAdmission.Outcome.Unknown -> {
+                    send(reply, JSONObject().put("outcome", "unknown"))
+                    setResult(RESULT_UNKNOWN)
+                    finish()
+                }
+            }
         }
     }
 

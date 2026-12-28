@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.setup
 
+import android.app.Activity
 import android.content.DialogInterface
 import android.os.Handler
 import android.os.Looper
@@ -10,6 +11,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.TextView
+import androidx.activity.ComponentActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -96,12 +98,19 @@ internal class MfaCodePrompt(
         fun forFragment(fragment: Fragment): MfaCodePrompt {
             val main = Handler(Looper.getMainLooper())
             return MfaCodePrompt(fragment.lifecycle, { main.post(it) }) { request, answer ->
-                showDialog(fragment, main, request, answer)
+                showDialog(fragment.activity, main, request, answer)
             }
         }
 
-        private fun showDialog(fragment: Fragment, main: Handler, request: Request, answer: CompletableFuture<MfaCode?>) {
-            val activity = fragment.activity ?: run {
+        fun forActivity(activity: ComponentActivity): MfaCodePrompt {
+            val main = Handler(Looper.getMainLooper())
+            return MfaCodePrompt(activity.lifecycle, { main.post(it) }) { request, answer ->
+                showDialog(activity, main, request, answer)
+            }
+        }
+
+        private fun showDialog(host: Activity?, main: Handler, request: Request, answer: CompletableFuture<MfaCode?>) {
+            val activity = host ?: run {
                 answer.complete(null)
                 return
             }

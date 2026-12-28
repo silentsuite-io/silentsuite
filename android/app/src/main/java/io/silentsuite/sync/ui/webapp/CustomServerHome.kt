@@ -32,10 +32,15 @@ internal object CustomServerHome {
      */
     fun server(stored: String?, bundle: WebAppBundle? = null): CustomSyncServer? {
         if (!enabled() || stored == null) return null
-        val hosted = setOfNotNull(WebAppRequestPolicy.Origin.of(Constants.etebaseServiceUrl)) +
-            bundle?.let { it.connectOrigins + it.origin + it.syncServerOrigin }.orEmpty()
-        return CustomSyncServer.fromAccount(stored, hosted)?.takeIf { SessionRenewal.apiBase(stored) == it.api }
+        return CustomSyncServer.fromAccount(stored, hosted(bundle))?.takeIf { SessionRenewal.apiBase(stored) == it.api }
     }
+
+    /** The server a person typed on the sign-in page, under the same rules. */
+    fun typed(input: String, bundle: WebAppBundle): CustomSyncServer? =
+        if (enabled()) CustomSyncServer.fromInput(input, hosted(bundle)) else null
+
+    private fun hosted(bundle: WebAppBundle?) = setOfNotNull(WebAppRequestPolicy.Origin.of(Constants.etebaseServiceUrl)) +
+        bundle?.let { it.connectOrigins + it.origin + it.syncServerOrigin }.orEmpty()
 
     /** What one exact row may use now. Read again for every request, never kept as authority. */
     class Admission(val server: CustomSyncServer, val username: String, val pubkey: ByteArray, val session: SessionPair) {
