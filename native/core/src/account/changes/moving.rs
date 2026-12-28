@@ -23,7 +23,9 @@ impl Open {
         {
             return Ok(false);
         }
-        let manager = collections.item_manager(&root).map_err(|e| self.failure(&e))?;
+        let manager = collections
+            .item_manager(&root)
+            .map_err(|e| self.failure(&e))?;
         let item = match manager.fetch(&proof.uid, None) {
             Err(SdkError::NotFound(_)) => return Ok(false),
             reply => reply.map_err(|e| self.failure(&e))?,
