@@ -75,6 +75,14 @@ class WidgetOptionsTest {
             .contains("setPendingIntentTemplate(R.id.widget_month_agenda,"))
     }
 
+    @Test fun `widget settings left with Home stay out of the app's own task, one page at a time`() {
+        val activity = Regex("""<activity android:name="\.widgets\.WidgetOptionsActivity"[^>]*>""")
+            .find(File("src/main/AndroidManifest.xml").readText())!!.value
+        assertTrue(activity.contains("android:taskAffinity=\"\""))
+        assertTrue(File("src/main/java/io/silentsuite/sync/widgets/WidgetOptions.kt").readText()
+            .contains("Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK"))
+    }
+
     @Test fun `the settings button is 48dp in every widget and fits its header`() {
         val settings = Regex("""<TextView[^>]*@\+id/widget_settings"[^>]*>""")
         for (name in listOf("widget_agenda", "widget_month", "widget_suite")) {
