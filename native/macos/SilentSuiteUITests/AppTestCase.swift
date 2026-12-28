@@ -182,6 +182,14 @@ class AppTestCase: XCTestCase {
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30), app.debugDescription)
     }
 
+    func openImport(_ app: XCUIApplication) {
+        app.buttons["Settings"].firstMatch.click()
+        let topic = app.buttons["settings-import"]
+        XCTAssertTrue(topic.waitForExistence(timeout: 5))
+        topic.click()
+        XCTAssertTrue(text("Import Data", in: app).waitForExistence(timeout: 5))
+    }
+
     func openExperimental(_ app: XCUIApplication) {
         app.typeKey(",", modifierFlags: .command)
         let experimental = app.buttons["settings-experimental"]

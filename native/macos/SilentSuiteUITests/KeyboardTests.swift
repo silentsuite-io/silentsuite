@@ -34,6 +34,27 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(problems, [])
     }
 
+    func testConnectedCalendarsKeyboardNavigation() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        changeAccount(to: "connected", in: app)
+        openImport(app)
+        XCTAssertTrue(text("Studio", in: app).waitForExistence(timeout: 5))
+        var reachedManage = false
+        for _ in 0..<45 {
+            app.typeKey(.tab, modifierFlags: [])
+            let focused = controls().filter(\.hasFocus)
+            if focused.contains(where: { $0.text.contains("connections-manage") }) { reachedManage = true }
+            if reachedManage && focused.contains(where: { $0.text.contains("connections-refresh") }) {
+                app.typeKey(.space, modifierFlags: [])
+                XCTAssertTrue(text("Refreshed", in: app).waitForExistence(timeout: 5))
+                XCTAssertTrue(text("Studio", in: app).exists)
+                XCTAssertEqual(app.state, .runningForeground)
+                return
+            }
+        }
+        XCTFail("Could not reach calendar management and refresh with Tab")
+    }
+
     func testCalendarsInTheSidebar() {
         let app = launchDemo()
         let personal = app.checkBoxes["Personal"]

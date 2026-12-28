@@ -238,6 +238,65 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertFalse(app.staticTexts["offline-copy-synced"].exists)
     }
 
+    func testConnectedCalendarsStayWithTheSignedInAccount() {
+        let app = launchDemo()
+        openImport(app)
+        let manage = app.buttons["connections-manage"]
+        let refresh = app.buttons["connections-refresh"]
+        XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(manage.exists)
+        refresh.click()
+        XCTAssertTrue(text("Refreshed", in: app).waitForExistence(timeout: 5))
+
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "connected", in: app)
+        openImport(app)
+        let studio = text("Studio", in: app)
+        XCTAssertTrue(studio.waitForExistence(timeout: 5))
+        for part in ["Out of date", "Last synced", "2 pending"] {
+            XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+                format: "value CONTAINS %@ OR label CONTAINS %@", part, part)).firstMatch.exists)
+        }
+        XCTAssertEqual(manage.value as? String, "https://app.silentsuite.io/settings/import#caldav-connections")
+        XCTAssertEqual(app.state, .runningForeground)
+        refresh.click()
+        app.buttons["settings-account"].click()
+        XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
+        XCTAssertFalse(studio.exists)
+
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "offline", in: app)
+        openImport(app)
+        let error = app.staticTexts["connections-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Couldn’t load connected calendars. Check your connection and refresh.", in: app).exists)
+        XCTAssertFalse(studio.exists)
+        XCTAssertFalse(manage.exists)
+        XCTAssertTrue(refresh.isEnabled)
+    }
+
+    func testConnectedCalendarsAccessAndOrigin() {
+        let app = launchDemo()
+        changeAccount(to: "read-only", in: app)
+        openImport(app)
+        XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["connections-read-only"].exists)
+        XCTAssertFalse(app.buttons["connections-manage"].exists)
+        XCTAssertTrue(app.buttons["connections-refresh"].isEnabled)
+
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "unconfirmed", in: app)
+        openImport(app)
+        XCTAssertFalse(app.buttons["connections-refresh"].exists)
+        XCTAssertFalse(text("Connected calendars", in: app).exists)
+
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "own", server: "https://sync.example.com/Team/", in: app)
+        openImport(app)
+        XCTAssertFalse(text("Connected calendars", in: app).exists)
+        XCTAssertFalse(app.buttons["connections-manage"].exists)
+    }
+
     func testExtrasOpensAgenda() {
         let app = launchDemo()
         app.typeKey(",", modifierFlags: .command)

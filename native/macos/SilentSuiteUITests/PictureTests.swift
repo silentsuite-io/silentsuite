@@ -239,6 +239,9 @@ final class PictureTests: AppTestCase {
         for name in ["security", "region", "calendar", "appearance", "extras", "sharing", "import",
                      "export", "mobile", "desktop", "experimental", "report"] {
             app.buttons["settings-" + name].click()
+            if name == "import" {
+                XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
+            }
             if name == "export" {
                 XCTAssertTrue(app.buttons["export-notes"].waitForExistence(timeout: 10))
                 let first = app.buttons["export-calendar"].frame
@@ -281,6 +284,15 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.windows.buttons["Discard"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         take("app-question")
         choose("Discard", in: app)
+        func takeConnections(width: Int) {
+            app.typeKey("1", modifierFlags: [.command, .option])
+            changeAccount(to: "connected", shows: nil, in: app)
+            XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+            openImport(app)
+            XCTAssertTrue(text("Studio", in: app).waitForExistence(timeout: 5))
+            XCTAssertTrue(window.frame.contains(app.buttons["connections-manage"].frame))
+            take("settings-import-connected", width: width)
+        }
         func takeSignIn(width: Int) {
             signOut(app)
             let username = app.textFields["username"]
@@ -303,6 +315,7 @@ final class PictureTests: AppTestCase {
             take("signin-reveal", width: width)
             app.buttons["Hide password"].click()
         }
+        takeConnections(width: 1280)
         takeSignIn(width: 1280)
 
         app.launchArguments = ["--demo", "--narrow-window"]
@@ -329,7 +342,7 @@ final class PictureTests: AppTestCase {
         screenshot(app, "tasks-list-\(theme)-768")
         app.buttons["Settings"].firstMatch.click()
         let back = app.buttons["settings-back"]
-        for name in ["account", "calendar", "region", "appearance", "experimental"] {
+        for name in ["account", "calendar", "region", "appearance", "import", "experimental"] {
             let topic = app.buttons["settings-" + name]
             XCTAssertTrue(topic.waitForExistence(timeout: 5))
             topic.click()
@@ -338,6 +351,7 @@ final class PictureTests: AppTestCase {
             case "account": XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
             case "calendar": XCTAssertTrue(app.popUpButtons["default-reminder"].waitForExistence(timeout: 5))
             case "region": XCTAssertTrue(app.buttons["default-zone"].waitForExistence(timeout: 5))
+            case "import": XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
             case "experimental": XCTAssertTrue(app.checkBoxes["offline-copy"].waitForExistence(timeout: 5))
             default: XCTAssertTrue(app.buttons["accent-emerald"].waitForExistence(timeout: 5))
             }
@@ -345,6 +359,7 @@ final class PictureTests: AppTestCase {
             XCTAssertEqual(back.frame.midY - (window.frame.maxY - 800), 86, accuracy: 3)
             back.click()
         }
+        takeConnections(width: 768)
         takeSignIn(width: 768)
     }
 }

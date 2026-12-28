@@ -83,7 +83,14 @@ struct SettingsDetail: View {
                 heading("Sharing", "Manage invitations and members in the web app.")
                 webLink()
             case .import:
-                heading("Import Data", "Use the web app to import calendar events, tasks, and contacts.")
+                VStack(alignment: .leading, spacing: 0) {
+                    if let account = model.account, case .signedIn(_, _, _, let access, _) = model.session,
+                       access != .unconfirmed, !model.isLocked, ConnectedCalendars.supportsOrigin(account.server) {
+                        ConnectedCalendars(model: model, state: state, account: account, access: access)
+                            .id(ObjectIdentifier(model.preferences))
+                    }
+                    heading("Import Data", "Use the web app to import calendar events, tasks, and contacts.")
+                }
                 importFormats()
                 webLink()
             case .export:
