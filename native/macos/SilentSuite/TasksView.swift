@@ -344,7 +344,8 @@ struct TasksView: View {
                 // Cover the native selection fill in the outline gutter and row gap.
                 // The card border still identifies the keyboard selection.
                 .background {
-                    Look.background.padding(.horizontal, -32).padding(.bottom, -gap)
+                    // Completed and cancelled rows have an extra disclosure indent.
+                    Look.background.padding(.horizontal, -64).padding(.bottom, -gap)
                         .allowsHitTesting(false)
                 }
                 .tag(task.id)
@@ -363,8 +364,14 @@ struct TasksView: View {
                 detail(expanded)
             }
         }
-        .panel(Look.surface, line: selection == task.id && listFocused ? Look.primary :
-               hovered == task.id ? Look.muted.opacity(0.3) : Look.border, radius: 8)
+        .panel(Look.surface, line: hovered == task.id ? Look.muted.opacity(0.3) : Look.border, radius: 8)
+        .overlay {
+            if selection == task.id && listFocused {
+                RoundedRectangle(cornerRadius: 8, style: .circular)
+                    .strokeBorder(Look.focusRing, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
         .onHover { inside in
             if inside { hovered = task.id }
             else if hovered == task.id { hovered = nil }

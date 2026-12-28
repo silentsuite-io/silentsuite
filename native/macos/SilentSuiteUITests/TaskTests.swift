@@ -27,6 +27,16 @@ final class TaskTests: AppTestCase {
         XCTAssertTrue(app.textViews["task-description"].waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
+    func testSelectedCompletedTask() {
+        let app = launchTasks()
+        type("Bake bread", into: app.textFields["search"])
+        XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))
+        app.disclosureTriangles.firstMatch.click()
+        _ = expand("Bake bread", in: app)
+        screenshot(app, "selected-completed-task")
+        XCTAssertEqual(app.checkBoxes["Bake bread"].value as? Int, 1)
+    }
+
     func testExpandedTaskSavesOnlyEditedFields() {
         let app = launchTasks()
         let description = expand("Tax return", in: app)
@@ -197,7 +207,7 @@ final class TaskTests: AppTestCase {
         // The list may keep the selection when the task is out of sight. Space does not take it back.
         let tax = text("Tax return", in: app)
         // Opening Completed scrolls the first task behind the search field.
-        if !tax.isHittable { plants.scroll(byDeltaX: 0, deltaY: 160) }
+        plants.scroll(byDeltaX: 0, deltaY: 160)
         XCTAssertTrue(tax.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         // The row also handles double-clicks. Wait for the single click to select it.
         _ = expand("Tax return", in: app)
