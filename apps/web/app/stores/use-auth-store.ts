@@ -101,6 +101,7 @@ interface PendingSignup {
   billingSessionUserId?: string
   sessionBoundary?: () => boolean
   etebaseAccountReady?: boolean
+  recoveredExistingAccount?: boolean
   /** v1 remains readable only for a persisted historical redirect/retry. */
   billingContractVersion?: 1 | 2
   /** Provisioned user data — stored here until the entire signup flow completes. */
@@ -2988,6 +2989,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const { etebaseSignUp, etebaseLogIn } = await import('@/app/lib/etebase-auth')
       if (!current()) throw new Error('Signup was superseded.')
       let authResult: { authToken: string; savedSession: string }
+      let recoveredExistingAccount = false
       try {
         authResult = existing?.provisionedUser || existing?.etebaseAccountReady
           ? await etebaseLogIn(email, password, serverUrl)
@@ -3007,6 +3009,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
         // Recover legacy abandoned signups where Etebase was created before payment.
         if (!current()) throw new Error('Signup was superseded.')
+        recoveredExistingAccount = true
         authResult = await etebaseLogIn(email, password, serverUrl)
       }
       const { savedSession } = authResult
@@ -3038,7 +3041,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({
         // Hosted annual-v2 eligibility is server-authoritative and is returned only
         // by the closed provision/finalization responses. Do not infer it locally.
-        pendingSignup: { ...(reusablePending ?? {}), email, serverUrl, etebaseAccountReady: true, billingSessionUserId: undefined, sessionBoundary: boundary },
+        pendingSignup: { ...(reusablePending ?? {}), email, serverUrl, etebaseAccountReady: true,
+          ...(recoveredExistingAccount && { recoveredExistingAccount: true }), billingSessionUserId: undefined, sessionBoundary: boundary },
         isLoading: false,
       })
     } catch (err) {
@@ -3407,7 +3411,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     // A restore whose reset failed before this signup can have left the names held: its choices are saved from here on.
     releaseOwnedPreferences(pending.provisionedUser.id)
-    if (openWorkspace && !isAndroidBundle && !isIOSStore && !isDesktopBundle) markNewSignup(pending.provisionedUser.id, getAccountEpoch())
+    // A self-hosted signup can finish by logging in to an existing account after a conflict.
+    if (openWorkspace && !pending.recoveredExistingAccount && !isAndroidBundle && !isIOSStore && !isDesktopBundle) markNewSignup(pending.provisionedUser.id, getAccountEpoch())
     set({
       user: {
         id: pending.provisionedUser.id,
