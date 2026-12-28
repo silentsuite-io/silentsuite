@@ -12,7 +12,7 @@ final class ExportTests: AppTestCase {
     func testListAndArchiveSavePanelsCanBeCancelled() {
         let app = launchDemo()
         openExport(in: app)
-        pick("Work", from: "export-list-calendar")
+        pick("Work", from: "export-list-calendar", in: app)
         let sheet = app.sheets.firstMatch
         for button in ["export-calendar", "export-notes", "Export All Data (.zip)"] {
             app.buttons[button].click()
