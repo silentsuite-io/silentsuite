@@ -43,6 +43,14 @@ class HttpClientClosedContractTest {
     }
 
     @Test
+    fun signInShowsTheCertificateQuestionWithoutNotifications() {
+        // In the background the certificate service only posts a notification, and refuses when it may not.
+        for (path in listOf("ui/setup/BaseConfigurationFinder.kt", "ui/setup/WebSessionAdmission.kt"))
+            assertTrue(path, Regex("""HttpClient\.Builder\([^\n]*\)\.setForeground\(true\)\.build\(\)""")
+                    .containsMatchIn(source(path)))
+    }
+
+    @Test
     fun collectionModelKeepsTheClientOpenUntilCleared() {
         // The held Etebase account uses the client for the model's whole life.
         val model = source("ui/etebase/CollectionActivity.kt")

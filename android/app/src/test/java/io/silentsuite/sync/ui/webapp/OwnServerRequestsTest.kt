@@ -187,6 +187,8 @@ class OwnServerRequestsTest {
         val signIn = OwnServerSignIn(server, { _, _, _ -> MfaCode("totp", "123456") }) { 0L }
         assertEquals(200, login(signIn))
         assertEquals(listOf("login/", "mfa/verify/"), seen.toList())
+        // A server that never finishes answering cannot hold the screen for good.
+        assertEquals(300_000, signIn.client(certified()).callTimeoutMillis)
     }
 
     @Test fun signInLeavesTheServerNeitherByRedirectNorForAnotherAddress() {

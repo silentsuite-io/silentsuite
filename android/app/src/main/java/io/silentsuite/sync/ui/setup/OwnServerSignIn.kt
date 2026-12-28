@@ -20,8 +20,9 @@ internal class OwnServerSignIn(
 
     /** [certified] already has Android's trust and the KeyChain selection for this server. */
     fun client(certified: OkHttpClient): OkHttpClient = server.restrict(certified).newBuilder()
-        // The person may still have to trust the server's certificate or type a code, so only each read is limited.
-        .callTimeout(0, TimeUnit.SECONDS)
+        // Time to trust the server's certificate or type a code. Back is off meanwhile, so a server that
+        // keeps sending a little must not hold the screen for good.
+        .callTimeout(5, TimeUnit.MINUTES)
         .readTimeout(30, TimeUnit.SECONDS)
         .addInterceptor(alerts.interceptor(EtebaseClientCertificates.origin(server.base)))
         .addInterceptor(mfa)
