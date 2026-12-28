@@ -548,3 +548,20 @@ fn a_missed_reminder_waits_for_refill_and_rings_only_once_without_a_cache() {
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     assert_eq!(take(&mut account, at(9, 47)), nothing());
 }
+
+#[test]
+fn a_broken_list_does_not_silence_reminders_in_the_other_lists() {
+    let device = device(&[lunch()]);
+    let mut account = device.start_offline();
+    assert_eq!(take(&mut account, at(9, 44)), nothing());
+    account.set_offline_copy(false).unwrap();
+    drop(account);
+
+    let other = device.other.add_calendar("Broken");
+    device.line.loses.set(Loses::Nothing);
+    let mut account = device.start();
+    account.step();
+    device.server.remove(&other); // Listing its items now fails.
+    assert_eq!(sync(&mut account), SyncPhase::Failed);
+    assert_eq!(take(&mut account, at(9, 46)), ["Lunch"]);
+}

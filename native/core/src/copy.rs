@@ -162,18 +162,20 @@ impl LocalCopy {
         }
         self.remembered = true;
         if self.store.is_none() {
-            let opened = Store::open(&self.file);
-            match opened {
-                Ok((mut store, contents)) if contents == Contents::default() => {
-                    self.has_failed = store.switch_copy(false, |_| unreachable!()).is_err();
+            let existed = self.file.try_exists().unwrap_or(true);
+            match Store::open(&self.file) {
+                Ok((store, contents)) if contents == Contents::default() => {
                     self.store = Some(store);
                 }
                 _ => {
-                    self.is_unread = true;
+                    self.is_unread = existed;
                     self.has_failed = true;
                     return false;
                 }
             }
+        }
+        if let Some(store) = &mut self.store {
+            self.has_failed = store.switch_copy(false, |_| unreachable!()).is_err();
         }
         true
     }
