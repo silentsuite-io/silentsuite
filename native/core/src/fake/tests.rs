@@ -25,6 +25,21 @@ fn june(day: i32) -> CivilDate {
 struct App(Arc<CoreClient>);
 
 #[test]
+fn connected_calendar_examples_do_not_need_a_provider() {
+    let list = |name| block_on(App::new(name, true).0.calendar_connections());
+    let connected = list("connected").unwrap().unwrap();
+    assert_eq!(connected.sources.len(), 1);
+    let source = &connected.sources[0];
+    assert!(source.stale && source.pending == 2);
+    assert_eq!(source.label.as_deref(), Some("Studio"));
+    assert!(list("read-only").unwrap().unwrap().sources.is_empty());
+    assert!(matches!(
+        list("offline"),
+        Err(CoreError::ServerUnreachable { .. })
+    ));
+}
+
+#[test]
 fn self_hosted_demo_can_go_offline() {
     let client = CoreClient::fake(june(17)).unwrap();
     assert_eq!(block_on(client.check_server()), Ok(true));
