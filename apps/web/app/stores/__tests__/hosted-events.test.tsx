@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import pages from '../../../../../packages/core/fixtures/connected-calendar-pages.json'
 import { webcrypto } from 'node:crypto'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -459,5 +460,22 @@ it('rejects ambiguous, noncanonical, malformed UTF-8 and oversized calendar cont
       changes = () => respond({ ...page, upserts: [{ resourceId, version, rights: ['read'], ...payload }] })
       await expect(snapshot(scope, source)).rejects.toBeInstanceOf(HostedError)
     }
+  } finally { scope.close() }
+})
+
+it('applies the same connected calendar pages and deletion as desktop', async () => {
+  const { snapshot } = await import('@/app/lib/hosted-events/events')
+  setHostedEnabled(session, true)
+  const scope = openHostedScope(session, 'read')
+  let index = 0
+  changes = () => respond(pages[index++])
+  try {
+    const first = await snapshot(scope, source)
+    const titles = () => [...first.members.values()].map(member => member.event.title)
+    expect(titles()).toEqual(['Workshop', 'Café'])
+    const next = await snapshot(scope, { ...source, revision: 2 }, first)
+    expect([...next.members.values()].map(member => member.event.title)).toEqual(['Café'])
+    expect(titles()).toEqual(['Workshop', 'Café'])
+    expect(index).toBe(3)
   } finally { scope.close() }
 })
