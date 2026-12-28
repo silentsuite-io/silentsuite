@@ -173,7 +173,10 @@ impl FakeAccount {
         if let Some(minutes) = minutes {
             crate::event::edit::check_reminder(&draft.span, minutes)?;
         }
-        if matches!(draft.repeat, RepeatRule::Custom | RepeatRule::Pattern { .. }) {
+        if matches!(
+            draft.repeat,
+            RepeatRule::Custom | RepeatRule::Pattern { .. }
+        ) {
             return Err(invalid("a new event cannot have a custom repeat rule"));
         }
         if self.is_still_there(replaces.as_deref())? {

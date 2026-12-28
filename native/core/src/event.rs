@@ -721,7 +721,8 @@ fn units(mut text: &str, units: &[(char, i64)]) -> Option<i64> {
 /// Keep the day selectors of a stored rule. Unsupported clauses, additional
 /// dates and ambiguous limits must stay opaque, including on an offline retry.
 fn read_pattern(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule> {
-    if !event.fewer_dates.is_empty() || event.has_guests
+    if !event.fewer_dates.is_empty()
+        || event.has_guests
         || event.overrides.iter().any(|e| e.has_guests)
     {
         return None;
@@ -731,7 +732,8 @@ fn read_pattern(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule
     let mut ordinal = 0;
     let weekday = |d: &str| matches!(d, "MO" | "TU" | "WE" | "TH" | "FR" | "SA" | "SU");
     let valid = |v: &str, max: i32| {
-        v.parse::<i32>().is_ok_and(|n| n != 0 && (-max..=max).contains(&n))
+        v.parse::<i32>()
+            .is_ok_and(|n| n != 0 && (-max..=max).contains(&n))
     };
     for part in rule.split(';') {
         let (key, value) = part.split_once('=')?;
@@ -744,7 +746,10 @@ fn read_pattern(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule
             "FREQ" | "INTERVAL" | "COUNT" | "UNTIL" => simple.push(part),
             "WKST" if weekday(&value) => {}
             "BYMONTHDAY" if value.split(',').all(|day| valid(day, 31)) => {}
-            "BYMONTH" if value.split(',').all(|m| m.parse::<u8>().is_ok_and(|n| (1..=12).contains(&n))) => {}
+            "BYMONTH"
+                if value
+                    .split(',')
+                    .all(|m| m.parse::<u8>().is_ok_and(|n| (1..=12).contains(&n))) => {}
             "BYSETPOS" if value.split(',').all(|pos| valid(pos, 366)) => {}
             "BYDAY" => {
                 for day in value.split(',') {
@@ -766,7 +771,13 @@ fn read_pattern(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule
     {
         return None;
     }
-    let RepeatRule::Every { frequency, interval, ends, .. } = read_rule(&simple.join(";"), event, host)? else {
+    let RepeatRule::Every {
+        frequency,
+        interval,
+        ends,
+        ..
+    } = read_rule(&simple.join(";"), event, host)?
+    else {
         return None;
     };
     match frequency {
@@ -775,7 +786,11 @@ fn read_pattern(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule
         RepeatFrequency::Yearly => {}
         _ => return None,
     }
-    (interval <= 999).then_some(RepeatRule::Pattern { frequency, interval, ends })
+    (interval <= 999).then_some(RepeatRule::Pattern {
+        frequency,
+        interval,
+        ends,
+    })
 }
 
 /// The rule as the editor can show it. `None` if it says more than that.

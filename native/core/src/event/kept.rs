@@ -173,7 +173,10 @@ pub(crate) fn as_new(left: &Event, typed: &EventDraft, host: &TimeZone) -> (Even
     let mut series = with_all_texts(typed, series.draft(&typed.calendar_id, host));
     // A copy is made from the final stored content, not the pre-edit source.
     series.reminders = super::reminders::rows(&left.stored_alarms, left.all_day);
-    let is_custom = matches!(series.repeat, RepeatRule::Custom | RepeatRule::Pattern { .. });
+    let is_custom = matches!(
+        series.repeat,
+        RepeatRule::Custom | RepeatRule::Pattern { .. }
+    );
     let has_own_days =
         left.repeats() && !(left.excluded.is_empty() && left.replaced(host).is_empty());
     let repeat = if is_custom {
