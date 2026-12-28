@@ -691,9 +691,24 @@ function Choose-ImportFile([string] $Kind, [string] $File) {
     Wait-For 'the native open dialog' {
         -not $script:window.Current.IsEnabled -and [Native]::Foreground() -eq $script:process.Id -and (Find-Id '2')
     } | Out-Null
-    Send '%n'
-    $edit = $auto::FocusedElement.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    # The dialog can be visible before the file name edit has keyboard focus.
+    # Limit the lookup to the file name control, never the address bar.
+    $field = Wait-For 'the file name edit' {
+        $box = Find-Id '1148'
+        if ($box -and $box.Current.IsEnabled) {
+            if ($box.Current.ControlType -eq $types::Edit) { $box }
+            else {
+                $box.FindFirst($scope::Descendants, [Windows.Automation.PropertyCondition]::new(
+                    $auto::ControlTypeProperty, $types::Edit))
+            }
+        }
+    }
+    $field.SetFocus()
+    $edit = Get-Pattern $field ([Windows.Automation.ValuePattern]::Pattern)
     $edit.SetValue($File)
+    Wait-For 'the selected file name' {
+        $field.Current.HasKeyboardFocus -and $edit.Current.Value -eq $File
+    } | Out-Null
     Send '{ENTER}'
 }
 
