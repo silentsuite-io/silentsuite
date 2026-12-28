@@ -66,6 +66,7 @@
     <string name="navigation_drawer_logout">Sign out</string>
     <string name="navigation_drawer_sync_overview">Sync overview</string>
     <string name="navigation_drawer_help_about">Help &amp; about</string>
+    <string name="web_account_switch">Switch account</string>
     <string name="account_switcher_description">Account switcher for %1$s</string>
     <string name="account_switcher_expanded">Expanded</string>
     <string name="account_switcher_collapsed">Collapsed</string>

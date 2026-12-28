@@ -51,6 +51,7 @@
     <string name="navigation_drawer_logout">Abmelden</string>
     <string name="navigation_drawer_sync_overview">Synchronisierungsübersicht</string>
     <string name="navigation_drawer_help_about">Hilfe &amp; Info</string>
+    <string name="web_account_switch">Konto wechseln</string>
     <string name="account_switcher_description">Kontoauswahl für %1$s</string>
     <string name="account_switcher_expanded">Ausgeklappt</string>
     <string name="account_switcher_collapsed">Eingeklappt</string>

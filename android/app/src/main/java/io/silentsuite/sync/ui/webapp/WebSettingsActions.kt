@@ -14,6 +14,7 @@ import android.provider.CalendarContract
 import android.provider.Settings
 import android.os.SystemClock
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
@@ -50,6 +51,7 @@ import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.SchedulingDiagnostics
 import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.report.ReportProblemActivity
@@ -419,18 +421,19 @@ internal class WebSettingsActions(
                     val current = choices.indexOf(row)
                     if (current < 0) return unavailable()
                     fun cancel() = complete(null, WebSettingsProtocol.Error.CANCELLED)
-                    dialog = WebCalendarPrompts.dialogBuilder(activity)
-                        .setTitle(activity.getString(R.string.account_switcher_description, row.name))
-                        .setSingleChoiceItems(choices.map { it.name }.toTypedArray(), current) { picker, index ->
+                    val builder = WebCalendarPrompts.dialogBuilder(activity)
+                    val rows = ArrayAdapter(builder.context, R.layout.web_account_choice, choices.map { it.name })
+                    dialog = builder
+                        .setTitle(R.string.web_account_switch)
+                        .setSingleChoiceItems(rows, current) { picker, index ->
                             picker.dismiss()
                             if (!allowed()) return@setSingleChoiceItems
                             val selected = choices[index]
                             if (selected == row) return@setSingleChoiceItems cancel()
                             if (!WebCalendar.get().current(selected))
                                 return@setSingleChoiceItems unavailable()
-                            val target = Account(selected.name, selected.type)
                             val opened = WebHome.openSelected(activity, selected) ||
-                                open(AccountActivity.newHomeIntent(activity, target, selected.creationId))
+                                open(HomeActivity.newIntent(activity, selected))
                             done(opened)
                             if (opened) activity.closeProfile()
                         }

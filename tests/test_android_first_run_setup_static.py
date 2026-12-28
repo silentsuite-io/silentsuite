@@ -60,12 +60,16 @@ def test_drawer_uses_modern_local_icons_and_exact_generation_row_routing():
     entry = source(JAVA / "ui/HomeActivity.kt")
     assert "ExactAccountRouting.validate(Account(it.name, it.type), it.creationId, App.accountType, manager)" in entry
     assert "ActiveAccountManager.getActiveIdentity(this)" in entry
+    assert "val selectedHome = intent.component?.className == HomeActivity::class.java.name && intent.action == ACTION_OPEN_HOME" in entry
+    assert "val explicit = selectedHome || intent.hasExtra(EXTRA_ACCOUNT) || intent.hasExtra(EXTRA_CREATION_ID)" in entry
+    assert ".putExtra(EXTRA_ACCOUNT, Account(row.name, row.type))" in entry
+    assert ".putExtra(EXTRA_CREATION_ID, row.creationId)" in entry
     assert entry.index("PostLoginSetupActivity.newIntent(") < entry.index("ActiveAccountManager.setActiveAccount(this, row)")
     assert re.search(
         r"DeviceSignOut\.readMarker\(this\)\?\.takeIf \{ it\.row == row \}\?\.let \{ marker ->\s*"
         r"startActivity\(DeviceSignOutActivity\.newIntent\(this, marker\)\)\s*return\s*\}\s*"
-        r"if \(!explicit\)\s*\{\s*"
-        r"val launcher = intent\.action == Intent\.ACTION_MAIN && intent\.hasCategory\(Intent\.CATEGORY_LAUNCHER\) &&\s*"
+        r"if \(!explicit \|\| selectedHome\)\s*\{\s*"
+        r"val launcher = !explicit && intent\.action == Intent\.ACTION_MAIN && intent\.hasCategory\(Intent\.CATEGORY_LAUNCHER\) &&\s*"
         r"intent\.data == null\s*if \(WebHome\.open\(this, row, launcher\)\) return\s*"
         r"WebHome\.recoveryReason\(this, row\)\?\.let\s*\{ reason ->\s*"
         r"startActivity\(WebRecoveryActivity\.newIntent\(this, row, reason\)\)\s*return\s*\}\s*\}",

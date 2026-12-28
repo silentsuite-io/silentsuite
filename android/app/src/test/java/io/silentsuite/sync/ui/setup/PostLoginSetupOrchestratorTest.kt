@@ -35,7 +35,7 @@ class PostLoginSetupOrchestratorTest {
         }
         // The same durable COMPLETE row opens normally once startup really succeeds.
         assertEquals(
-            PostLoginSetupOrchestrator.Decision.OpenDashboard,
+            PostLoginSetupOrchestrator.Decision.OpenHome,
             decide(state = PostLoginSetupState.COMPLETE, bootstrapSucceeded = true),
         )
     }
@@ -56,7 +56,7 @@ class PostLoginSetupOrchestratorTest {
             PostLoginSetupState.READY to
                 PostLoginSetupOrchestrator.Decision.AwaitDone,
             PostLoginSetupState.COMPLETE to
-                PostLoginSetupOrchestrator.Decision.OpenDashboard,
+                PostLoginSetupOrchestrator.Decision.OpenHome,
             PostLoginSetupState.RECOVERY_REQUIRED to
                 PostLoginSetupOrchestrator.Decision.ShowRecovery,
         )

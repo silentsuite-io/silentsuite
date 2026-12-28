@@ -79,7 +79,7 @@ object PostLoginSetupOrchestrator {
         object IgnoreUserDecision : Decision()
         object PrepareInitialSyncRequestId : Decision()
         object AwaitDone : Decision()
-        object OpenDashboard : Decision()
+        object OpenHome : Decision()
         object ShowRecovery : Decision()
         object ResolveInAndroidSettings : Decision()
         object ClearOwnedRecordAndReturnToLogin : Decision()
@@ -134,7 +134,7 @@ object PostLoginSetupOrchestrator {
                 } else {
                     Decision.AwaitDone
                 }
-            PostLoginSetupState.COMPLETE -> Decision.OpenDashboard
+            PostLoginSetupState.COMPLETE -> Decision.OpenHome
             PostLoginSetupState.RECOVERY_REQUIRED ->
                 if (input.userDecision == UserDecision.REMOVE_INCOMPLETE) {
                     Decision.RemoveIncompleteAccount
