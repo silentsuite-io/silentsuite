@@ -25,7 +25,7 @@ export const setupModes = ['androidOnly', 'webOnly'] as const
 export type SetupMode = typeof setupModes[number]
 type NoArgs = Record<string, never>
 
-type GuideDomain = { type: Integration; uid?: string }
+type GuideDomain = { type: Integration; uid?: string; file?: true }
 type GuideReview = GuideDomain & { id: string }
 
 export interface AndroidSettingsArgs {
@@ -150,7 +150,7 @@ const guideStatus = z.union([
 ])
 
 const guidePage = z.union([
-  z.object({ reason: z.enum(['permission', 'appOnly', 'sync', 'offline', 'overflow', 'unavailable']) }).strict(),
+  z.object({ reason: z.enum(['permission', 'appOnly', 'taskApp', 'sync', 'offline', 'overflow', 'unavailable']) }).strict(),
   z.object({
     id: z.string().uuid(), free: z.boolean(), phoneOnly: guideCount, more: z.boolean(),
     sources: z.array(z.object({ label: guideLabel, checked: z.boolean() }).strict()).max(6),

@@ -69,9 +69,14 @@ internal object WebSettingsProtocol {
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
             val collection = guide && "uid" in args
-            if (guide && (!type || !collection && args["type"] == "tasks")) return false
+            val guideFile = guide && !collection && args["file"] == true
+            if (guide && (!type || !collection && !guideFile && args["type"] == "tasks")) return false
             if (collection && !transferUid.matches(args["uid"] as? String ?: return false)) return false
-            val guideKeys = if (collection) args.keys - "uid" else args.keys
+            val guideKeys = when {
+                collection -> args.keys - "uid"
+                guideFile -> args.keys - "file"
+                else -> args.keys
+            }
             return when (shape) {
                 Shape.GUIDE_STATUS -> guideKeys == setOf("type")
                 Shape.IMPORT -> {
@@ -83,7 +88,7 @@ internal object WebSettingsProtocol {
                 }
                 Shape.GUIDE_PAGE -> {
                     val offset = args["offset"] as? Long ?: return false
-                    args.keys == setOf("type", "offset", "id") && offset in 0L..510L && offset % 6 == 0L &&
+                    !collection && guideKeys == setOf("type", "offset", "id") && offset in 0L..510L && offset % 6 == 0L &&
                         (if (offset == 0L) args["id"] == "" else id(args["id"]) != null)
                 }
                 Shape.GUIDE_START -> {
@@ -94,10 +99,12 @@ internal object WebSettingsProtocol {
                         return sources == "file" || args["type"] != "tasks" &&
                             sources.toIntOrNull()?.let { it >= 0 && it.toString() == sources } == true
                     }
+                    if (guideKeys != setOf("type", "id", "target", "sources") || id(args["id"]) == null ||
+                        (args["target"] as? Long ?: -1L) !in 0L..511L) return false
+                    if (guideFile) return sources == "file"
                     if (sources.length !in 1..2047) return false
                     val indices = sources.split(',')
-                    args.keys == setOf("type", "id", "target", "sources") && id(args["id"]) != null &&
-                        (args["target"] as? Long ?: -1L) in 0L..511L && indices.size <= 512 &&
+                    indices.size <= 512 &&
                         indices.distinct().size == indices.size && indices.all {
                             val index = it.toIntOrNull()
                             index != null && index in 0..511 && index.toString() == it

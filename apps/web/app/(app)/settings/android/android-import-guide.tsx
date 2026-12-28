@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import type { AndroidSettingsClient, AndroidSettingsResult } from '@/app/lib/android-settings-channel'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
@@ -17,6 +17,10 @@ const steps: Step[] = ['calendar', 'contacts', 'tasks', 'apps', 'computer']
 
 export function AndroidImportGuide({ client, autoStart }: Props) {
   const t = useTranslations('AndroidImportGuide')
+  const transfers = useTranslations('AndroidTransfers')
+  const dialog = useRef<HTMLDialogElement>(null)
+  const leaveImport = useRef<(() => void) | null>(null)
+  const [source, setSource] = useState<'account' | 'file'>()
   const [open, setOpen] = useState(autoStart)
   const [step, setStep] = useState<Step>()
   const [done, setDone] = useState<Step[]>([])
@@ -26,30 +30,61 @@ export function AndroidImportGuide({ client, autoStart }: Props) {
     const next = [...done, step]
     setDone(next)
     setStep(undefined)
-    if (steps.every(item => next.includes(item))) setOpen(false)
+    if (steps.every(item => next.includes(item))) later()
   }
-  if (!open) return <Group><Row label={t('title')} onClick={() => setOpen(true)} /></Group>
+  useLayoutEffect(() => {
+    const node = dialog.current
+    if (!node) return
+    if (node.showModal) node.showModal()
+    else node.open = true
+    return () => node.close?.()
+  }, [open])
 
-  const later = () => { setOpen(false); setStep(undefined) }
+  const later = () => { setOpen(false); setStep(undefined); setSource(undefined) }
   const back = () => setStep(undefined)
+  function previous() {
+    if (leaveImport.current) leaveImport.current()
+    else if (step) back()
+    else if (source) setSource(undefined)
+    else later()
+  }
+  useAndroidOverlayBack(open, previous)
+
+  if (!open) return <Group><Row label={t('title')} onClick={() => setOpen(true)} /></Group>
+  const file = source === 'file' || step === 'tasks'
   return (
-    <Group label={t(step ?? 'title')}>
-      {!step ? (
-        <>
-          <Row label={t('intro')} />
-          {steps.map(item => <Row key={item} label={done.includes(item) ? t('checked', { label: t(item) }) : t(item)}
-            onClick={() => setStep(item)} />)}
+    <dialog ref={dialog} aria-labelledby="bring-title" onCancel={event => {
+      event.preventDefault()
+      previous()
+    }} className="m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto bg-[rgb(var(--background))] p-4 text-[rgb(var(--foreground))]">
+      <div key={step ?? source ?? 'start'} className="mx-auto max-w-xl space-y-4 py-4">
+        <h2 id="bring-title" className="text-xl font-semibold">{step ? t(step) : t('bring')}</h2>
+        {!source ? <>
+          <p className="text-sm">{t('intro')}</p>
+          <Group>
+            <Row label={transfers('device')} onClick={() => setSource('account')} />
+            <Row label={t('file')} onClick={() => setSource('file')} />
+          </Group>
           <Row label={t('later')} onClick={later} />
-        </>
-      ) : step === 'calendar' || step === 'contacts' ? (
-        <PhoneImport key={step} type={step} client={client} dismissed={dismissed}
-          back={back} later={later} complete={complete} />
-      ) : (
-        <>
-          {step === 'tasks' && <>
-            <Row label={t('task_help')} />
-            <Row label={t('files')} href={docs + 'tasks#import'} />
-          </>}
+        </> : !step ? (
+          <Group label={file ? t('file') : transfers('device')}>
+            {steps.map(item => {
+              const format = item === 'tasks' ? 'ICS / Todoist CSV'
+                : file && item === 'calendar' ? 'ICS' : file && item === 'contacts' ? 'VCF' : ''
+              const label = format ? `${t(item)} · ${format}` : t(item)
+              return <Row key={item} label={done.includes(item) ? t('checked', { label }) : label}
+                onClick={() => setStep(item)} />
+            })}
+            <Row label={t('back')} onClick={previous} />
+            <Row label={t('later')} onClick={later} />
+          </Group>
+        ) : step === 'calendar' || step === 'contacts' || step === 'tasks' ? (
+          <Group>
+            <PhoneImport key={step} type={step} client={client} dismissed={dismissed} guideFile={file} leaveImport={leaveImport}
+              back={back} later={later} complete={complete} />
+          </Group>
+        ) : (
+          <Group>
           {step === 'apps' && <>
             <Row label={t('app_help')} />
             <Row label={t('android')} href={docs + 'apps/android'} />
@@ -62,9 +97,10 @@ export function AndroidImportGuide({ client, autoStart }: Props) {
           <Row label={t('done')} onClick={complete} />
           <Row label={t('list')} onClick={back} />
           <Row label={t('later')} onClick={later} />
-        </>
-      )}
-    </Group>
+          </Group>
+        )}
+      </div>
+    </dialog>
   )
 }
 
@@ -84,12 +120,16 @@ export function CollectionImport({ client, destination, close }: {
   </Group>
 }
 
-function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
+function PhoneImport({ client, type, uid, dismissed, back, later, complete, guideFile, leaveImport }: {
+  leaveImport?: { current: (() => void) | null }
+  guideFile?: boolean
   client: AndroidSettingsClient; type: Domain | 'tasks'; uid?: string; dismissed: Set<string>
   back: () => void; later: () => void; complete: () => void
 }) {
   const t = useTranslations('AndroidImportGuide')
   const transfers = useTranslations('AndroidTransfers')
+  const file = guideFile ? true : undefined
+  const [requesting, setRequesting] = useState(false)
   const [offset, setOffset] = useState(0)
   const [view, setView] = useState<View>({ state: 'loading' })
   const revision = useRef(0)
@@ -103,7 +143,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
     if (action) copying.current = true
     clearTimeout(poll.current)
     try {
-      const status = await (action ? action() : client.request({ operation: 'readGuideStatus', args: { type, uid } }))
+      const status = await (action ? action() : client.request({ operation: 'readGuideStatus', args: { type, uid, file } }))
       if (current !== revision.current) return
       if (status.state === 'running' || status.state === 'choice') {
         active.current = status.id
@@ -126,7 +166,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
       if (uid) return setView({ state: 'source' })
       let review: Review | undefined
       for (let offset = 0; ; offset += 6) {
-        const page: Page = await client.request({ operation: 'reviewGuide', args: { type, offset, id: review?.id ?? '' } })
+        const page: Page = await client.request({ operation: 'reviewGuide', args: { type, file, offset, id: review?.id ?? '' } })
         if (current !== revision.current) return
         if ('reason' in page) return setView(page)
         if (!review) review = { ...page, sources: [...page.sources], targets: [...page.targets] }
@@ -146,7 +186,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
       if (action) return read()
       setView({ state: 'error' })
     }
-  }, [client, type, uid, dismissed])
+  }, [client, type, uid, dismissed, file])
 
   const invalidate = useCallback(() => {
     revision.current++
@@ -164,7 +204,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
   }, [refresh, invalidate])
 
   function cancelOrDismiss(id: string) {
-    void client.request({ operation: 'decideGuide', args: { type, uid, id, choice: 'cancel' } }).catch(() => {})
+    void client.request({ operation: 'decideGuide', args: { type, uid, file, id, choice: 'cancel' } }).catch(() => {})
   }
 
   function leave(exit: () => void) {
@@ -175,6 +215,11 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
   }
 
   useAndroidOverlayBack(!!uid, () => leave(back))
+  useLayoutEffect(() => {
+    if (!leaveImport) return
+    leaveImport.current = () => leave(back)
+    return () => { leaveImport.current = null }
+  })
 
   function retry() {
     if ('state' in view && (view.state === 'finished' || view.state === 'nothing')) {
@@ -188,7 +233,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
   function start(id: string, sources: string, target: number) {
     if (copying.current) return
     setView({ state: 'loading' })
-    void refresh(() => client.request({ operation: 'startGuide', args: { type, uid, id, sources, target } }))
+    void refresh(() => client.request({ operation: 'startGuide', args: { type, uid, file, id, sources, target } }))
   }
 
   async function reviewCollection(file: boolean, id = '', next = 0) {
@@ -212,12 +257,26 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
   function content() {
     if ('reason' in view) return <>
       <Row label={uid && view.reason === 'unavailable' ? transfers('unavailable') : t(view.reason)} />
-      {(view.reason === 'permission' || view.reason === 'appOnly' || view.reason === 'sync') &&
+      {view.reason === 'permission' && <Row label={t('allow')} disabled={requesting} onClick={() => {
+        setRequesting(true)
+        const current = revision.current
+        void client.request({ operation: 'openIntegrationPermissions', args: { type } })
+          .catch(() => { if (current === revision.current) retry() })
+          .finally(() => setRequesting(false))
+      }} />}
+      {(view.reason === 'taskApp' || view.reason === 'permission' || view.reason === 'appOnly' || view.reason === 'sync') &&
         <Row label={t('settings')} href="/settings/android/#system-sync" />}
-      {!uid && <Row label={t(type === 'calendar' ? 'calendar_file' : 'contacts_file')} />}
+      {view.reason === 'overflow' && <Row label={transfers('back')} onClick={() => leave(later)} />}
       <Row label={t('retry')} onClick={retry} />
     </>
     if ('sources' in view) {
+      if (guideFile) return <>
+        <Row label={t('intro')} />
+        <Row label={t('into')} />
+        {view.targets.map((name, index) => <Row key={index} label={name || transfers('unnamed')}
+          onClick={() => start(view.id, 'file', index)} />)}
+        {!view.targets.length && <Row label={t('unavailable')} />}
+      </>
       if (!uid && type !== 'tasks') return <Picker review={view} type={type}
         start={(sources, target) => start(view.id, sources, target)} />
       return <>
@@ -249,7 +308,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
         {(['skip', 'copy', 'update'] as const).map(choice =>
           <Row key={choice} label={t(choice === 'copy' ? 'copies' : choice)} onClick={() => {
             setView({ state: 'loading' })
-            void refresh(() => client.request({ operation: 'decideGuide', args: { type, uid, id: view.id, choice } }))
+            void refresh(() => client.request({ operation: 'decideGuide', args: { type, uid, file, id: view.id, choice } }))
           }} />)}
       </>
       case 'nothing': return <>

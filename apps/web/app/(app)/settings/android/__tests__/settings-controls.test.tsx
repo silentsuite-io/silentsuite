@@ -382,11 +382,12 @@ describe('Android Settings', () => {
     expect(acceptGuideOffer(epoch)).toBe(true)
     expect(acceptGuideOffer(epoch)).toBe(false)
     installTransfers(['calendar'])
-    expect(await screen.findByText('Import calendars')).toBeVisible()
+    expect(await screen.findByText('Bring your data')).toBeVisible()
     fireEvent.click(screen.getByText('Not now'))
     expect(await screen.findByText('Family')).toBeVisible()
     expect(takeGuideOffer(epoch)).toBe(false)
     fireEvent.click(screen.getByText('Get started'))
+    fireEvent.click(screen.getByText('From an account on this phone'))
     expect(screen.getByText('Import contacts')).toBeVisible()
   })
 
@@ -397,7 +398,7 @@ describe('Android Settings', () => {
     expect(acceptGuideOffer(epoch)).toBe(false)
     installTransfers([])
     expect(await screen.findByText('Get started')).toBeVisible()
-    expect(screen.queryByText('Import calendars')).toBeNull()
+    expect(screen.queryByText('Bring your data')).toBeNull()
   })
 
   it('asks for no transfer list with the web app home disabled', async () => {

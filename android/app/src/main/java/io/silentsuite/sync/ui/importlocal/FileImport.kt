@@ -23,6 +23,29 @@ import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.importlocal.ResultFragment.ImportResult
 import java.io.FileNotFoundException
 import java.io.InputStreamReader
+import java.io.InputStream
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
+import okio.Buffer
+import okio.source
+
+/** Read at most one byte past the limit before handing anything to a parser. */
+internal fun InputStream.guideReader(type: Type, checkActive: () -> Unit): InputStreamReader {
+    val limit = (if (type == Type.CONTACTS) 50L else 10L) * 1024 * 1024
+    val buffer = Buffer()
+    val input = source()
+    while (buffer.size <= limit) {
+        checkActive()
+        if (input.read(buffer, minOf(8192L, limit + 1 - buffer.size)) == -1L)
+            return buffer.inputStream().reader(Charsets.UTF_8)
+    }
+    throw IOException("Import file too large")
+}
+
+internal class GuideFileAccess(
+    val target: GuideImport.Target,
+    val beforeInspection: () -> Boolean,
+    val stillCurrent: () -> Boolean,
+)
 
 /** The caller owns the stream and schedules sync for any written prefix, even on cancellation. */
 internal suspend fun importFileEntries(
@@ -34,11 +57,15 @@ internal suspend fun importFileEntries(
     chooseDuplicates: suspend () -> DuplicateChoice,
     progress: (Int, Int) -> Unit,
     admitted: () -> Boolean = { true },
+    guide: GuideFileAccess? = null,
 ): ImportResult {
     val account = identity.account
     val uid = requireNotNull(identity.collectionUid)
     try {
-        val guard = WebTransfers.importGuard(context, identity, profile)
+        // The guide proves a tokenless destination empty and rechecks it after conflicts.
+        val guideTarget = guide?.target
+        val guard = guide?.stillCurrent ?: WebTransfers.importGuard(context, identity, profile)
+        val beforeInspection = guide?.beforeInspection ?: guard
         val missingUid = { entry: String ->
             DeviceImport.fileUid(identity.creationId, uid, identity.collectionType, entry)
         }
@@ -55,7 +82,7 @@ internal suspend fun importFileEntries(
 
             progress(0, events.size)
 
-            if (!guard())
+            if (!beforeInspection())
                 throw DeviceImporter.StaleRoute()
             val provider = context.contentResolver.acquireContentProviderClient(CalendarContract.CONTENT_URI)
             if (provider == null) {
@@ -68,6 +95,8 @@ internal suspend fun importFileEntries(
                 val ready = destination()
                 if (ready !is DeviceImporter.Destination.Ready) throw FileNotFoundException()
                 val calendar = ready.collection
+                if (guideTarget != null && calendar.id.toString() != guideTarget.providerId)
+                    throw DeviceImporter.StaleRoute()
                 importBatch(events, result, { requireNotNull(it.uid) }, calendar::importMatches,
                     choose = {
                         val choice = chooseDuplicates()
@@ -84,7 +113,8 @@ internal suspend fun importFileEntries(
                 provider.release()
             }
         } else if (identity.collectionType == ETEBASE_TYPE_TASKS) {
-            val tasks = Task.tasksFromReader(importReader, missingUid)
+            val tasks = if (guideTarget != null) readGuideTasks(importReader, missingUid)
+                else Task.tasksFromReader(importReader, missingUid)
 
             if (tasks.isEmpty()) {
                 Logger.log.warning("No tasks found in selected file.")
@@ -96,7 +126,7 @@ internal suspend fun importFileEntries(
 
             progress(0, tasks.size)
 
-            if (!guard())
+            if (!beforeInspection())
                 throw DeviceImporter.StaleRoute()
             val providerName = TaskProviderHandling.getWantedTaskSyncProvider(context)
             if (providerName == null) {
@@ -113,6 +143,8 @@ internal suspend fun importFileEntries(
             try {
                 fun destination() = LocalTaskList.findByName(account, provider, LocalTaskList.Factory, uid)
                 val list = destination() ?: throw FileNotFoundException()
+                if (guideTarget != null && "${providerName.authority}:${list.id}" != guideTarget.providerId)
+                    throw DeviceImporter.StaleRoute()
                 importBatch(tasks, result, { requireNotNull(it.uid) }, list::importMatches,
                     choose = {
                         val choice = chooseDuplicates()
@@ -145,7 +177,7 @@ internal suspend fun importFileEntries(
 
             progress(0, contacts.size)
 
-            if (!guard())
+            if (!beforeInspection())
                 throw DeviceImporter.StaleRoute()
             val provider = context.contentResolver.acquireContentProviderClient(ContactsContract.RawContacts.CONTENT_URI)
             if (provider == null) {
@@ -159,6 +191,8 @@ internal suspend fun importFileEntries(
                 if (ready !is DeviceImporter.Destination.Ready) throw FileNotFoundException()
                 val book = ready.collection
                 val generation = book.importGeneration(context)
+                if (guideTarget != null && generation != guideTarget.providerId)
+                    throw DeviceImporter.StaleRoute()
                 // Groups refer to source UIDs even when a member was copied under a new UID.
                 val ordered = contacts.sortedBy { it.group }
                 val memberCounts = contacts.filterNot { it.group }.groupingBy { it.uid }.eachCount()
