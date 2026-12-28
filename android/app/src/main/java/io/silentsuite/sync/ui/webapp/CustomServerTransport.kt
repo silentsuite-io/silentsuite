@@ -244,7 +244,7 @@ internal class CustomServerTransport(
                 call.execute().use { response -> answer(exchange, admission, response) }
             } finally {
                 exchange.call = null
-                clients.release(lease)
+                clients.giveBack(lease)
             }
         }
     }
@@ -370,7 +370,7 @@ internal class CustomServerTransport(
         private val state = Any()
         private val building = Any()
         private var latest: Lease? = null
-        private var inFront = false
+        private var visible = false
         private var closed = false
 
         @WorkerThread
@@ -389,7 +389,7 @@ internal class CustomServerTransport(
                     dispose(made)
                     throw IOException("Closed")
                 }
-                builder.setForeground(inFront)
+                builder.setForeground(visible)
                 latest?.let(::retire)
                 latest = made
                 made.users++
@@ -397,13 +397,13 @@ internal class CustomServerTransport(
             made
         }
 
-        fun release(lease: Lease) = synchronized(state) {
+        fun giveBack(lease: Lease) = synchronized(state) {
             lease.users--
             if (lease.retired && lease.users == 0) dispose(lease)
         }
 
         fun foreground(value: Boolean) = synchronized(state) {
-            inFront = value
+            visible = value
             latest?.builder?.setForeground(value)
             Unit
         }
