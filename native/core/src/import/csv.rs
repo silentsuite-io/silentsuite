@@ -33,10 +33,6 @@ fn record(input: &mut Peekable<Chars<'_>>) -> Option<Vec<String>> {
                     quoted = false;
                     closed = true;
                 }
-                '\r' => {
-                    let _ = input.next_if_eq(&'\n');
-                    field.push('\n');
-                }
                 _ => field.push(c),
             }
             continue;
@@ -121,7 +117,7 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
         let Some(item) = task(
             title,
             done,
-            notes,
+            indices[2].map(|_| notes),
             priority.trim(),
             date.trim(),
             zone.trim(),
@@ -140,10 +136,27 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
     (entries, skipped)
 }
 
+// TaskImport.tsx hashes JSON.stringify(todo) before converting to iCalendar.
+// Field order and missing vs empty description both affect the generated UID.
+#[derive(serde::Serialize)]
+struct Identity<'a> {
+    uid: &'a str,
+    summary: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'a str>,
+    status: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    priority: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    due: Option<&'a str>,
+    #[serde(rename = "dueParams", skip_serializing_if = "Option::is_none")]
+    due_params: Option<serde_json::Value>,
+}
+
 fn task(
     title: &str,
     done: bool,
-    notes: &str,
+    notes: Option<&str>,
     priority: &str,
     date: &str,
     zone: &str,
@@ -151,11 +164,11 @@ fn task(
     if title.trim().is_empty() {
         return None;
     }
-    // The selection hashes the document for its UID. A timestamp generated
-    // here would change the identity every time the same file is read.
     let mut todo = Component::new("VTODO");
-    todo.set_text("SUMMARY", title);
-    todo.set_text("DESCRIPTION", notes);
+    let normalize = |text: &str| text.replace("\r\n", "\n").replace('\r', "\n");
+    let summary = normalize(title);
+    todo.set_text("SUMMARY", &summary);
+    todo.set_text("DESCRIPTION", &normalize(notes.unwrap_or_default()));
     let status = if done { "COMPLETED" } else { "NEEDS-ACTION" };
     todo.add(format!("STATUS:{status}"));
     let number = match priority {
@@ -167,12 +180,33 @@ fn task(
     if let Some(number) = number {
         todo.add(format!("PRIORITY:{number}"));
     }
-    if !date.is_empty() {
-        todo.add(due(date, zone)?);
+    // Todoist also exports phrases like "every day". Like the web client,
+    // keep the task without inventing a deadline for a recurring phrase.
+    let line = if date.is_empty() || date.to_ascii_lowercase().starts_with("every ") {
+        None
+    } else {
+        Some(due(date, zone)?)
+    };
+    let identity = Identity {
+        uid: "",
+        summary: title,
+        description: notes,
+        status,
+        priority: number,
+        due: line.as_ref().and_then(|s| s.rsplit(':').next()),
+        due_params: line
+            .as_ref()
+            .filter(|s| s.starts_with("DUE;TZID="))
+            .map(|_| serde_json::json!({ "TZID": zone })),
+    };
+    let hash = super::hash_text(&serde_json::to_string(&identity).ok()?);
+    if let Some(line) = line {
+        todo.add(line);
     }
     Some(Entry {
+        csv_hash: Some(hash),
         key: String::new(),
-        title: title.to_owned(),
+        title: summary,
         content: Document::new(todo).write(),
         modified_ms: None,
     })
@@ -260,6 +294,27 @@ mod tests {
     use crate::{TaskPriority, TaskProgress};
 
     #[test]
+    fn repeat_import_matches_web_with_absent_and_empty_description() {
+        let cases = [
+            (
+                "CONTENT\nMilk",
+                "78ad4e4dfef4cd4a21f7e9a375d47d9a8c66efbb3c22c17080019d294562344e",
+            ),
+            (
+                "TYPE,CONTENT,DESCRIPTION,PRIORITY,DATE,TIMEZONE\n\
+                 completed,Milk,,2,2026-12-05 14:30,Europe/Berlin",
+                "4ded9f73c2d9d238523cea791561142bc047ff3efeb99478672ef92c1bb87cfc",
+            ),
+        ];
+        for (csv, hash) in cases {
+            let (mut entries, skipped) = tasks(csv.as_bytes());
+            assert_eq!(skipped, 0);
+            super::super::assign(crate::ListKind::Task, &mut entries).unwrap();
+            assert_eq!(entries[0].key, format!("import-{hash}-1"));
+        }
+    }
+
+    #[test]
     fn multiline_todoist_export_round_trips_as_one_task_per_row() {
         let csv = concat!(
             "TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT\n",
@@ -337,8 +392,10 @@ mod tests {
             "task,Inside broken quote,\n",
         );
         let (items, skipped) = tasks(csv.as_bytes());
-        assert_eq!((items.len(), skipped), (1, 11));
-        assert_eq!(items[0].title, "Safe");
+        assert_eq!((items.len(), skipped), (2, 10));
+        assert_eq!(items[0].title, "Unsupported");
+        assert!(!items[0].content.contains("DUE:"));
+        assert_eq!(items[1].title, "Safe");
     }
 
     #[test]

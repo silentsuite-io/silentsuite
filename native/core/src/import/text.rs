@@ -31,6 +31,7 @@ pub(super) fn markdown(
         title
     };
     Some(Entry {
+        csv_hash: None,
         key: ComposingNormalizerBorrowed::new_nfc()
             .normalize(&title)
             .into_owned(),
@@ -126,6 +127,7 @@ fn contact(content: String) -> Option<Entry> {
         title = "Untitled".to_owned();
     }
     Some(Entry {
+        csv_hash: None,
         key: uid(&card).unwrap_or_default(),
         title,
         content,

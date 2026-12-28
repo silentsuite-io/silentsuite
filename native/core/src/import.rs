@@ -17,6 +17,7 @@ pub(crate) struct Entry {
     pub(crate) title: String,
     pub(crate) content: String,
     pub(crate) modified_ms: Option<i64>,
+    csv_hash: Option<String>,
 }
 
 impl Entry {
@@ -46,6 +47,11 @@ pub(crate) fn key(kind: ListKind, value: &str) -> Option<String> {
     }
 }
 
+fn hash_text(source: &str) -> String {
+    let hash = digest(&SHA256, source.as_bytes());
+    hash.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 // Reserve explicit UIDs even in later files. Count identical inputs in one pass
 // so a large set of identical cards does not scan from suffix 1 each time.
 fn assign(kind: ListKind, entries: &mut [Entry]) -> Result<()> {
@@ -66,8 +72,7 @@ fn assign(kind: ListKind, entries: &mut [Entry]) -> Result<()> {
             _ => None,
         };
         let source = identity.as_deref().unwrap_or(&entry.content);
-        let hash = digest(&SHA256, source.as_bytes());
-        let hash: String = hash.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+        let hash = entry.csv_hash.take().unwrap_or_else(|| hash_text(source));
         let n = counts.entry(hash.clone()).or_insert(0_u32);
         loop {
             *n += 1;
