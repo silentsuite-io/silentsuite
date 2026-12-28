@@ -39,7 +39,6 @@ internal suspend fun importFileEntries(
     val uid = requireNotNull(identity.collectionUid)
     try {
         val guard = WebTransfers.importGuard(context, identity, profile)
-        val current = { guard() && admitted() }
         val missingUid = { entry: String ->
             DeviceImport.fileUid(identity.creationId, uid, identity.collectionType, entry)
         }
@@ -56,7 +55,7 @@ internal suspend fun importFileEntries(
 
             progress(0, events.size)
 
-            if (!current())
+            if (!guard())
                 throw DeviceImporter.StaleRoute()
             val provider = context.contentResolver.acquireContentProviderClient(CalendarContract.CONTENT_URI)
             if (provider == null) {
@@ -76,7 +75,7 @@ internal suspend fun importFileEntries(
                         if (checked !is DeviceImporter.Destination.Ready || checked.collection.id != calendar.id)
                             throw DeviceImporter.StaleRoute()
                         choice
-                    }, stillCurrent = current, progress = progress) { event, target, existing ->
+                    }, stillCurrent = guard, progress = progress, beforeWrite = admitted) { event, target, existing ->
                     event.uid = target
                     if (existing != null) existing.updateAsDirty(event)
                     else LocalEvent(calendar, event, target, null).addAsDirty()
@@ -97,7 +96,7 @@ internal suspend fun importFileEntries(
 
             progress(0, tasks.size)
 
-            if (!current())
+            if (!guard())
                 throw DeviceImporter.StaleRoute()
             val providerName = TaskProviderHandling.getWantedTaskSyncProvider(context)
             if (providerName == null) {
@@ -120,7 +119,7 @@ internal suspend fun importFileEntries(
                         if (TaskProviderHandling.getWantedTaskSyncProvider(context) != providerName ||
                             destination()?.id != list.id) throw DeviceImporter.StaleRoute()
                         choice
-                    }, stillCurrent = current, progress = progress,
+                    }, stillCurrent = guard, progress = progress, beforeWrite = admitted,
                     prepare = { it.remapTaskLinks(tasks) }) { task, target, existing ->
                     task.uid = target
                     if (existing != null) existing.updateAsDirty(task)
@@ -146,7 +145,7 @@ internal suspend fun importFileEntries(
 
             progress(0, contacts.size)
 
-            if (!current())
+            if (!guard())
                 throw DeviceImporter.StaleRoute()
             val provider = context.contentResolver.acquireContentProviderClient(ContactsContract.RawContacts.CONTENT_URI)
             if (provider == null) {
@@ -171,7 +170,7 @@ internal suspend fun importFileEntries(
                             checked.collection.importGeneration(context) != generation)
                             throw DeviceImporter.StaleRoute()
                         choice
-                    }, stillCurrent = current, progress = progress,
+                    }, stillCurrent = guard, progress = progress, beforeWrite = admitted,
                     skipped = { card, existing ->
                         if (!card.group && existing is LocalContact)
                             uidToLocalId[card.uid] = checkNotNull(existing.id)

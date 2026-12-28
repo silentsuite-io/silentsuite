@@ -3,10 +3,12 @@
 package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
+import android.content.ActivityNotFoundException
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.withResumed
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import ezvcard.io.CannotParseException
 import io.silentsuite.sync.R
 import android.content.Context
 import android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -16,6 +18,7 @@ import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.importlocal.DeviceImporter
 import io.silentsuite.sync.ui.importlocal.DuplicateChoice
 import io.silentsuite.sync.ui.importlocal.GuideImport
 import io.silentsuite.sync.ui.importlocal.ImportGuide
@@ -50,8 +53,11 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
     private var active: Batch? = null
     private var job: Job? = null
 
-    var picking = false
-        private set
+    private var picking = false
+    private var approved = false
+    val survivesPause get() = picking || (active?.uid != null && approved)
+
+    private class UpdateDeclined : Exception()
 
     internal class Review(val type: Type, val uid: String? = null) {
         var collection: WebCollectionImport? = null
@@ -83,7 +89,7 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
             prompt = answer
             val choice = try { answer.await() } finally { answer.cancel() }
             if (choice == DuplicateChoice.UPDATE && confirmUpdate != null) {
-                check(withContext(Dispatchers.Main) { confirmUpdate.invoke() })
+                if (!withContext(Dispatchers.Main) { confirmUpdate.invoke() }) throw UpdateDeclined()
             }
             return choice
         }
@@ -99,7 +105,7 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
         job?.cancel()
     }
 
-    suspend fun run(request: Request, current: () -> Boolean): JSONObject {
+    suspend fun run(request: Request, current: () -> Boolean, routeCurrent: () -> Boolean): JSONObject {
         val uid = request.args["uid"] as? String
         check(context.isHome || uid != null)
         val type = when (request.string("type")) {
@@ -139,15 +145,19 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
                 val ticket = checkNotNull(review)
                 ticket.consume(type, id, uid)
                 review = null
-                start(ticket, request, current)
+                start(ticket, request, current, routeCurrent)
             }
             Operation.decideGuide -> {
                 val choice = request.string("choice")
                 val batch = active
                 if (batch == null) {
                     check(choice == "cancel")
-                    checkNotNull(review).verify(type, id, uid)
-                    review = null
+                    if (uid != null && finished[type to uid]?.optString("id") == id) {
+                        finished.remove(type to uid)
+                    } else {
+                        checkNotNull(review).verify(type, id, uid)
+                        review = null
+                    }
                 } else {
                     check(batch.type == type && batch.id == id && batch.uid == uid)
                     if (choice == "cancel") cancel()
@@ -227,17 +237,23 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
             .put("targets", JSONArray(targets)).put("more", offset + 6 < size)
     }
 
-    private fun start(ticket: Review, request: Request, current: () -> Boolean) {
+    private fun start(ticket: Review, request: Request, current: () -> Boolean, routeCurrent: () -> Boolean) {
         val collection = ticket.collection
         val type = ticket.type
         val uid = ticket.uid
         val index = request.integer("target")
         val source = request.string("sources")
         val batch = if (collection == null) Batch(type, ticket.id) else Batch(type, ticket.id, uid) {
-            current() && confirm(context.getString(R.string.import_update), collection.name) && current()
+            approved = false
+            approved = current() && confirm(context.getString(R.string.import_update), collection.name) && current()
+            approved
         }
         val pendingKey = pending(type, uid)
-        fun firstWrite() { check(prefs.edit().putBoolean(pendingKey, true).commit()) }
+        var startedWriting = false
+        fun firstWrite() {
+            if (!prefs.edit().putBoolean(pendingKey, true).commit()) throw DeviceImporter.StaleRoute()
+            startedWriting = true
+        }
         val selected = if (collection != null) {
             require(index == 0L)
             if (collection.file) {
@@ -272,8 +288,9 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
                         return@launch
                     }
                     check(current())
+                    approved = true
                     withContext(Dispatchers.IO) {
-                        collection.copy(selected.singleOrNull() ?: -1, uri, batch, ::firstWrite)
+                        collection.copy(selected.singleOrNull() ?: -1, uri, batch, routeCurrent, ::firstWrite)
                     }
                 }
                 if (result.failed == 0L) prefs.edit().remove(pendingKey).apply()
@@ -282,9 +299,21 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
                     .put("failed", result.failed).put("ambiguous", result.ambiguous)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                finished[type to uid] = JSONObject().put("state", "interrupted")
+            } catch (_: UpdateDeclined) {
+                finished[type to uid] = JSONObject().put("state", "cancelled")
+            } catch (e: Exception) {
+                finished[type to uid] = if (uid == null || startedWriting) {
+                    JSONObject().put("state", "interrupted")
+                } else {
+                    // Only a fixed reason crosses the channel, never a provider message or file path.
+                    JSONObject().put("state", "nothing").put("id", batch.id).put("problem", when (e) {
+                        is CannotParseException -> "contactsFile"
+                        is ActivityNotFoundException -> "noPicker"
+                        else -> "nothingImported"
+                    })
+                }
             } finally {
+                approved = false
                 active = null
                 keepAwake?.clearFlags(FLAG_KEEP_SCREEN_ON)
             }
@@ -313,9 +342,10 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
     // Shared destinations can publish phone data to others. Require a native confirmation.
     private suspend fun confirm(from: String, target: String): Boolean {
         val answer = CompletableDeferred<Boolean>()
+        val destination = label(target).ifBlank { context.getString(R.string.import_unnamed_collection) }
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.import_dialog_title)
-            .setMessage(label(from) + "\n→ " + label(target) + "\n" + row.name)
+            .setMessage(label(from) + "\n→ " + destination + "\n" + row.name)
             .setPositiveButton(R.string.import_dialog_title) { _, _ -> answer.complete(true) }
             .setNegativeButton(android.R.string.cancel, null)
             .setOnDismissListener { answer.complete(false) }

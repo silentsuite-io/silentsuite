@@ -800,6 +800,10 @@
     }
   },
   "AndroidTransfers": {
+    "empty": "Auf diesem Gerät gibt es keine Konten mit importierbaren Einträgen.",
+    "contactsFile": "Nichts importiert. Exportiere die Kontaktdatei erneut oder versuche, sie in der Web-App zu importieren.",
+    "noPicker": "Auf diesem Gerät kann keine App eine Datei auswählen. Nichts importiert.",
+    "nothingImported": "Nichts importiert. Prüfe die Quelle und wähle eine Sammlung aus, die du bearbeiten kannst.",
     "unavailable": "Prüfe die Android-Synchronisierung und die Berechtigungen. Wähle eine Sammlung, die du bearbeiten kannst.",
     "file": "Aus einer Datei ({format})",
     "device": "Von einem Konto auf diesem Gerät",

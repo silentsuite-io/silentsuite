@@ -78,7 +78,7 @@ export function CollectionImport({ client, destination, close }: {
   const t = useTranslations('AndroidTransfers')
   const [dismissed] = useState(() => new Set<string>())
   return <Group label={t('import')}>
-    <Row label={destination.name || t('unnamed')} />
+    <Row label={destination.name.trim() || t('unnamed')} />
     <PhoneImport client={client} type={destination.type} uid={destination.uid} dismissed={dismissed}
       back={close} later={close} complete={close} />
   </Group>
@@ -115,7 +115,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
       const stopped = copying.current
       copying.current = false
       active.current = ''
-      if (status.state === 'finished' && !dismissed.has(status.id)) {
+      if ((status.state === 'finished' || status.state === 'nothing') && !dismissed.has(status.id)) {
         setView(status)
         return
       }
@@ -163,18 +163,24 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
     }
   }, [refresh, invalidate])
 
+  function cancelOrDismiss(id: string) {
+    void client.request({ operation: 'decideGuide', args: { type, uid, id, choice: 'cancel' } }).catch(() => {})
+  }
+
   function leave(exit: () => void) {
     invalidate()
-    if (active.current) {
-      void client.request({ operation: 'decideGuide', args: { type, uid, id: active.current, choice: 'cancel' } }).catch(() => {})
-    }
+    if (active.current) cancelOrDismiss(active.current)
+    else if (uid && 'state' in view && (view.state === 'finished' || view.state === 'nothing')) cancelOrDismiss(view.id)
     exit()
   }
 
   useAndroidOverlayBack(!!uid, () => leave(back))
 
   function retry() {
-    if ('state' in view && view.state === 'finished') dismissed.add(view.id)
+    if ('state' in view && (view.state === 'finished' || view.state === 'nothing')) {
+      dismissed.add(view.id)
+      if (uid) cancelOrDismiss(view.id)
+    }
     setView({ state: 'loading' })
     void refresh(undefined, true)
   }
@@ -217,7 +223,11 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
       return <>
         <Row label={t('copy')} />
         {view.phoneOnly > 0 && <Row label={t('phoneOnly', { count: view.phoneOnly })} />}
-        {!view.sources.length && <Row label={t('empty')} />}
+        {!view.sources.length && <>
+          <Row label={transfers('empty')} />
+          <Row label={transfers('file', { format: type === 'contacts' ? 'VCF' : 'ICS' })}
+            onClick={() => void reviewCollection(true)} />
+        </>}
         {view.sources.map((item, index) => <Row key={index} label={item.label}
           onClick={() => start(view.id, String(offset + index), 0)} />)}
         {offset > 0 && <Row label={transfers('previous')} onClick={() => void reviewCollection(false,
@@ -241,6 +251,10 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete }: {
             setView({ state: 'loading' })
             void refresh(() => client.request({ operation: 'decideGuide', args: { type, uid, id: view.id, choice } }))
           }} />)}
+      </>
+      case 'nothing': return <>
+        <div role="alert"><Row label={transfers(view.problem)} /></div>
+        <Row label={t('retry')} onClick={retry} />
       </>
       case 'finished': return <>
         <div role="status"><Row label={t('counts', { total: view.total, added: view.added, updated: view.updated,
