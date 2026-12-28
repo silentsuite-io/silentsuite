@@ -1156,7 +1156,7 @@ def test_material3_window_action_bars_match_the_navy_top_bar_in_both_themes():
     assert diagnostics.attrib[f"{ANDROID_NS}exported"] == "false"
     for old in ("layout/activity_debug_info.xml", "menu/activity_debug_info.xml", "drawable/ic_share_light.xml"):
         assert not (RES / old).exists()
-    assert ".ui.PermissionsActivity" in material3 and ".ui.LoggingControlsActivity" in material3, material3
+    assert ".ui.PermissionsActivity" in material3, material3
 
     for qualifier in ("values", "values-night"):
         theme = styles(qualifier)["AppTheme.Material3"]

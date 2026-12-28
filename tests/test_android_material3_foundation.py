@@ -184,4 +184,4 @@ def test_updated_androidx_nullability_keeps_event_invitation_attachment_failure_
     invitation = read("android/app/src/main/java/io/silentsuite/sync/utils/EventEmailInvitation.kt")
 
     assert "fun createIntent(event: Event, icsContent: String): Intent?" in invitation
-    assert "if (intent == null) unavailable()" in actions
+    assert "if (intent == null || openingNativeScreen) unavailable()" in actions
