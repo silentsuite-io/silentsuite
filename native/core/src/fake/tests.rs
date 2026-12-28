@@ -1042,6 +1042,19 @@ fn a_kept_note_only_offers_a_copy() {
 }
 
 #[test]
+fn shared_list_and_read_only_account_have_distinct_menu_hints() {
+    let member = App::new("ada", true);
+    let list = block_on(member.0.list_controls("holidays".into())).unwrap();
+    assert!(!list.can_edit);
+    assert_eq!(list.delete_block, Some(ListBlock::NotAdmin));
+
+    let read = App::new("read-only", true);
+    let list = block_on(read.0.list_controls("holidays".into())).unwrap();
+    assert!(!list.can_edit);
+    assert_eq!(list.delete_block, Some(ListBlock::ReadOnly));
+}
+
+#[test]
 fn list_edits_use_the_open_menu_revision_for_each_kind() {
     let app = App::new("ada", true);
     let client = &app.0;
