@@ -1370,6 +1370,22 @@ fn file_import_asks_again_and_consumes_each_choice_once() {
             let ambiguous = preview("Ambiguous");
             assert_eq!(ambiguous.ambiguous, 1);
             assert_eq!(save(ambiguous, DuplicateChoice::Update), (0, 1));
+        } else {
+            let controls = || block_on(client.list_controls(id.clone())).unwrap();
+            let clear = |revision| block_on(client.clear_list(id.clone(), revision)).unwrap();
+            let before = controls();
+            assert_eq!(before.count, 2);
+            assert_eq!(clear("stale".into()).status, ListStatus::Conflict);
+            assert_eq!(controls().count, 2);
+            let result = clear(before.revision);
+            assert_eq!(result.status, ListStatus::Done);
+            assert_eq!(result.deleted, 2);
+            assert!(result.next_revision.is_none());
+            assert_eq!(controls().count, 0);
+            let after: Vec<Value> = serde_json::from_str(&other_client(USER, &args, "")).unwrap();
+            assert!(after.is_empty());
+            block_on(client.sync_now()).unwrap();
+            wait_until("sync after clearing", || phase(&client) == SyncPhase::Idle);
         }
     }
 }

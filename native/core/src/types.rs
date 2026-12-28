@@ -918,3 +918,11 @@ pub struct LabelStyle {
     pub background: String,
     pub foreground: String,
 }
+
+#[derive(uniffi::Record)]
+pub struct ClearBatch {
+    pub status: ListStatus,
+    pub deleted: u32,
+    /// Only present when another batch is needed under the same confirmation.
+    pub next_revision: Option<String>,
+}
