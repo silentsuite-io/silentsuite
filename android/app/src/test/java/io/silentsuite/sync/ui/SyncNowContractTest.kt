@@ -14,7 +14,7 @@ class SyncNowContractTest {
     private val main = File("src/main/java/io/silentsuite/sync")
 
     @Test fun `Sync now during an adapter sync asks for Notes alone, and only after the account check`() {
-        val activity = File(main, "ui/AccountActivity.kt").readText().replace("\r\n", "\n")
+        val activity = File(main, "ui/account/AccountActivity.kt").readText().replace("\r\n", "\n")
         val start = "    private fun requestSync() {\n"
         assertEquals("Sync now is one function", 1, activity.split(start).size - 1)
         val body = activity.substringAfter(start).substringBefore("\n    }\n")

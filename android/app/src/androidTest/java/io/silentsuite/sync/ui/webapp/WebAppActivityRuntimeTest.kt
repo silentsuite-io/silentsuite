@@ -47,9 +47,11 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.preference.SwitchPreferenceCompat
@@ -93,7 +95,7 @@ import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.SyncStatusStore
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.AccountInfo
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.CollectionListItemInfo
@@ -213,6 +215,7 @@ class WebAppActivityRuntimeTest {
             assertTrue(ActiveAccountManager.setActiveAccount(context, row))
             launchHomeEntry()
             val native = awaitNativeDashboard(account)
+            checkDashboardReturn(native)
             onMain { native.finish() }
             instrumentation.waitForIdleSync()
             assertNull(WebHome.choice(context, row))
@@ -246,12 +249,17 @@ class WebAppActivityRuntimeTest {
             } finally {
                 instrumentation.removeMonitor(overview)
             }
-            launchHomeEntry()
-            val home = await("the launcher to open the opted-in web home") {
-                onMain {
-                    ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                        .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
-                }
+            val launcherOverview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
+            val home = try {
+                launchHomeEntry()
+                await("the launcher to open the opted-in web home") {
+                    onMain {
+                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                            .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
+                    }
+                }.also { assertEquals(0, launcherOverview.hits) }
+            } finally {
+                instrumentation.removeMonitor(launcherOverview)
             }
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
@@ -274,6 +282,7 @@ class WebAppActivityRuntimeTest {
                     home.takeIf { ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(it) == Stage.RESUMED }
                 }
             }
+            checkWebHomeReturn(home)
             onMain {
                 home.finish()
             }
@@ -1484,12 +1493,11 @@ class WebAppActivityRuntimeTest {
         onMain {
             try {
                 if (launchedFromPackage) {
-                    // Package launch resolves the saved row in AccountActivity, with no intent extras.
+                    // The launcher passes the exact saved generation to the fallback overview.
                     val selected = checkNotNull(dashboard.findViewById<View>(AccountActivity.accountRowViewId(expected)))
                     assertTrue(selected.isSelected)
-                } else {
-                    assertEquals(expected.creationId, dashboard.intent.getStringExtra(AccountActivity.EXTRA_CREATION_ID))
                 }
+                assertEquals(expected.creationId, dashboard.intent.getStringExtra(AccountActivity.EXTRA_CREATION_ID))
             } finally {
                 dashboard.finish()
             }
@@ -1556,6 +1564,82 @@ class WebAppActivityRuntimeTest {
         }
 
         fun answer(): Boolean = dispatchResult(checkNotNull(code), false)
+    }
+
+    private fun backgroundAndReturn(root: androidx.activity.ComponentActivity) {
+        val lifecycle = ActivityLifecycleMonitorRegistry.getInstance()
+        onMain {
+            assertTrue(root.isTaskRoot)
+            root.onBackPressedDispatcher.onBackPressed()
+        }
+        await("Back to background the root without finishing it") {
+            onMain { root.takeIf { lifecycle.getLifecycleStageOf(it) == Stage.STOPPED } }
+        }
+        launchHomeEntry()
+        await("the launcher to resume the same root") {
+            onMain { root.takeIf { lifecycle.getLifecycleStageOf(it) == Stage.RESUMED } }
+        }
+    }
+
+    private fun checkDashboardReturn(native: AccountActivity) {
+        backgroundAndReturn(native)
+        val drawer = onMain {
+            native.findViewById<DrawerLayout>(R.id.drawer_layout).also {
+                it.openDrawer(GravityCompat.START, false)
+                assertTrue(it.isDrawerOpen(GravityCompat.START))
+                native.onBackPressedDispatcher.onBackPressed()
+            }
+        }
+        await("Back to close the drawer after returning") {
+            onMain { drawer.takeUnless { it.isDrawerVisible(GravityCompat.START) } }
+        }
+        onMain {
+            val menu = native.findViewById<NavigationView>(R.id.nav_view).menu
+            assertTrue(native.onNavigationItemSelected(menu.findItem(R.id.nav_app_settings)))
+        }
+        val lifecycle = ActivityLifecycleMonitorRegistry.getInstance()
+        val settings = await("child settings") {
+            onMain {
+                lifecycle.getActivitiesInStage(Stage.RESUMED).filterIsInstance<AppSettingsActivity>()
+                    .singleOrNull { it.taskId == native.taskId }
+            }
+        }
+        onMain { settings.onBackPressedDispatcher.onBackPressed() }
+        await("Back from Settings to resume the same dashboard") {
+            onMain { native.takeIf { lifecycle.getLifecycleStageOf(it) == Stage.RESUMED } }
+        }
+    }
+
+    private fun checkWebHomeReturn(home: WebAppActivity) {
+        val page = "$ORIGIN/calendar/"
+        val view = onMain { checkNotNull(home.webViewForTesting).also { it.loadUrl(page) } }
+        await("the calendar fixture") {
+            onMain { view.takeIf { it.url == page && it.title == SECOND_TITLE && it.progress == 100 } }
+        }
+        onMain { view.clearHistory() }
+        await("the calendar to be the history root") { onMain { view.takeUnless { it.canGoBack() } } }
+        backgroundAndReturn(home)
+        // Chromium can skip history entries without user activation. Tap the fixture like the drawer.
+        val ready = CountDownLatch(1)
+        onMain {
+            view.evaluateJavascript("""
+                document.addEventListener("click", () => {
+                    history.pushState(null, "", "#drawer");
+                }, {once: true});
+            """.trimIndent()) { ready.countDown() }
+        }
+        assertTrue("Install the drawer tap handler", ready.await(10, TimeUnit.SECONDS))
+        val bounds = await("the returned web home to have focus") {
+            onMain { android.graphics.Rect().takeIf { view.hasWindowFocus() && view.getGlobalVisibleRect(it) } }
+        }
+        assertTrue(UiDevice.getInstance(instrumentation).click(bounds.centerX(), bounds.centerY()))
+        await("the drawer history entry") {
+            onMain { view.takeIf { it.url == "$page#drawer" && it.canGoBack() } }
+        }
+        onMain { home.onBackPressedDispatcher.onBackPressed() }
+        await("Back to dismiss the drawer entry after returning") {
+            onMain { view.takeIf { it.url == page && !it.canGoBack() } }
+        }
     }
 
     private fun launchHomeEntry() {

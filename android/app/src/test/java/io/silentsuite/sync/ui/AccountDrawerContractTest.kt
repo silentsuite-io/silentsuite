@@ -26,7 +26,7 @@ class AccountDrawerContractTest {
         listOf("nav_account_row", "nav_account_name", "nav_account_current_indicator", "@dimen/touch_target_min")
             .forEach { assertTrue(it, row.contains(it)) }
         assertTrue(toolbar.contains("account_show_fingerprint")); assertTrue(toolbar.contains("account_export_data"))
-        val activity = File(main, "java/io/silentsuite/sync/ui/AccountActivity.kt").readText()
+        val activity = File(main, "java/io/silentsuite/sync/ui/account/AccountActivity.kt").readText()
         val signOut = File(main, "java/io/silentsuite/sync/ui/AndroidCurrentAccountSignOut.kt").readText()
         listOf("R.id.caldav", "R.id.carddav", "R.id.taskdav").forEach { assertTrue(it, activity.contains(it)) }
         assertTrue(activity.contains("AppSettingsActivity.newIntent(this, account, accountCreationId)"))

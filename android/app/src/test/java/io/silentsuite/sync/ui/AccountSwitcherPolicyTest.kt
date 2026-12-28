@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui
 
+import io.silentsuite.sync.ui.account.AccountActivity
 import org.junit.Assert.*
 import org.junit.Test
 

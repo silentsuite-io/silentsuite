@@ -55,7 +55,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.NotificationPermissionFlow
@@ -512,9 +512,10 @@ class WebAppActivity : BaseActivity() {
                         // Keep the live sign-in form underneath so Back preserves any unfinished input.
                         startActivity(WebRecoveryActivity.newIntent(this@WebAppActivity, row, WebHome.RecoveryReason.SIGN_IN))
                     }
+                } else if (isHome) {
+                    leaveDashboardOrHome()
                 } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                    finish()
                 }
             }
         })

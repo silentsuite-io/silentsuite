@@ -16,6 +16,7 @@ import androidx.lifecycle.MutableLiveData
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.notes.edit.PendingNotesStore

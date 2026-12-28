@@ -20,7 +20,7 @@ import io.silentsuite.sync.utils.AccountRowChanges
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.setup.BaseConfigurationFinder.Configuration
 import io.silentsuite.sync.ui.ActiveAccountManager
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import java.util.logging.Level
 

@@ -6,7 +6,7 @@
  * http://www.gnu.org/licenses/gpl.html
  */
 
-package io.silentsuite.sync.ui
+package io.silentsuite.sync.ui.account
 
 import io.silentsuite.sync.HostedPlan
 import android.Manifest
@@ -67,7 +67,7 @@ import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.report.ReportProblemActivity
-import io.silentsuite.sync.ui.account.*
+import io.silentsuite.sync.ui.*
 import io.silentsuite.sync.externalcaldav.ReplicaStatusActivity
 import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.etebase.InvitationsActivity
@@ -312,10 +312,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
                 val drawerLayout = findViewById<DrawerLayout>(R.id.drawer_layout)
                 if (drawerLayout.isDrawerOpen(GravityCompat.START))
                     drawerLayout.closeDrawer(GravityCompat.START)
-                else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                }
+                else leaveDashboardOrHome()
             }
         })
 

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package io.silentsuite.sync.widget.month
 
+import io.silentsuite.sync.ui.HomeActivity
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -16,7 +17,6 @@ import android.text.format.DateFormat
 import android.view.View
 import android.widget.RemoteViews
 import io.silentsuite.sync.R
-import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.widgets.WidgetActionActivity
 import io.silentsuite.sync.widgets.WidgetEventReader
 import io.silentsuite.sync.widgets.WidgetRefresh
@@ -292,6 +292,6 @@ class MonthWidgetProvider : AppWidgetProvider() {
         }
 
         private fun appIntent(context: Context): PendingIntent = PendingIntent.getActivity(context, 0,
-            Intent(context, AccountActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            Intent(context, HomeActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 }

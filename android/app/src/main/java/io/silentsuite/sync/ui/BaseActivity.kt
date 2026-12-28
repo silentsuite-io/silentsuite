@@ -48,6 +48,11 @@ open class BaseActivity : AppCompatActivity() {
         applyReadableSystemBars()
     }
 
+    // A launcher root survives Back. Keep its drawer or web history callback enabled for the return.
+    protected fun leaveDashboardOrHome() {
+        if (!isTaskRoot || !moveTaskToBack(false)) finish()
+    }
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == android.R.id.home) {
             if (!supportFragmentManager.popBackStackImmediate()) {

@@ -9,7 +9,7 @@ import java.io.File
 class CopyConsistencyContractTest {
     private val strings = File("src/main/res/values/strings.xml").readText()
     private val about = File("src/main/java/io/silentsuite/sync/ui/AboutActivity.kt").readText()
-    private val account = File("src/main/java/io/silentsuite/sync/ui/AccountActivity.kt").readText()
+    private val account = File("src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt").readText()
     private val styleFiles = listOf("values/styles.xml", "values-night/styles.xml").map { File("src/main/res/$it").readText() }
     private val themeFiles = listOf("values/themes.xml", "values-night/themes.xml").map { File("src/main/res/$it").readText() }
 

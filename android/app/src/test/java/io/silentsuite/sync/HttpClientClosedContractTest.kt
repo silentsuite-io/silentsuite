@@ -19,7 +19,7 @@ class HttpClientClosedContractTest {
             "ui/etebase/CollectionActivity.kt",
             "ui/AppSettingsActivity.kt",
             "ui/ChangeEncryptionPasswordActivity.kt",
-            "ui/AccountActivity.kt",
+            "ui/account/AccountActivity.kt",
             "ui/AccountInfoViewModel.kt"
     )
 

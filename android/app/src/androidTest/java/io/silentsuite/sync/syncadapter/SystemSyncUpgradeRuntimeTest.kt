@@ -24,7 +24,7 @@ import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Mode
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Result
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
-import io.silentsuite.sync.ui.AccountActivity
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.ChangeEncryptionPasswordActivity

@@ -105,7 +105,7 @@ class BirthdayOptInTest {
     @Test fun theCalendarsMenuOffersNoBirthdaysAction() {
         val menu = File(main, "res/menu/caldav_actions.xml").readText()
         assertFalse(menu.contains("birthdays"))
-        val activity = File(main, "java/io/silentsuite/sync/ui/AccountActivity.kt").readText()
+        val activity = File(main, "java/io/silentsuite/sync/ui/account/AccountActivity.kt").readText()
         for (gone in listOf("renderBirthdaysActions", "setBirthdaysActionsEnabled", "switchBirthdays", "birthdaysBusy", "BirthdayMaintenance")) {
             assertFalse("$gone is removed from the dashboard", activity.contains(gone))
         }

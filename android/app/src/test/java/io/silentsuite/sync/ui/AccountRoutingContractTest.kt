@@ -17,7 +17,7 @@ class AccountRoutingContractTest {
 
     @Test
     fun settingsAndPostLoginSetupKeepTheExactAccount() {
-        val accountActivity = File(sourceRoot, "ui/AccountActivity.kt").readText()
+        val accountActivity = File(sourceRoot, "ui/account/AccountActivity.kt").readText()
         val appSettings = File(sourceRoot, "ui/AppSettingsActivity.kt").readText()
         val legacySettings = File(sourceRoot, "ui/AccountSettingsActivity.kt").readText()
         val notification = File(sourceRoot, "syncadapter/SyncNotification.kt").readText()
@@ -61,7 +61,7 @@ class AccountRoutingContractTest {
 
     @Test
     fun accountModelInitializesIdempotentlyAndEveryActivityObserves() {
-        val source = File(sourceRoot, "ui/AccountActivity.kt").readText()
+        val source = File(sourceRoot, "ui/account/AccountActivity.kt").readText()
 
         assertTrue(source.contains("model.initialize(this, account, accountCreationId)"))
         assertTrue(source.contains("model.observe(this)"))

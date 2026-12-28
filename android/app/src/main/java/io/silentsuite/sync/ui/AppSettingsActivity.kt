@@ -7,6 +7,7 @@
  */
 package io.silentsuite.sync.ui
 
+import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.accounts.AccountManager
