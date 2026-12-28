@@ -25,7 +25,8 @@ struct TaskTools: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField(destination == nil ? "Read-only" : "Add a task...", text: $title)
+            TextField("Add a task", text: $title,
+                      prompt: Text(destination == nil ? "Read-only" : "Add a task...").foregroundStyle(Look.muted))
                 .focused($adding)
                 .field(isFocused: adding)
                 .accessibilityLabel("Add a task")
@@ -45,7 +46,7 @@ struct TaskTools: View {
             due.isSet = false
             choosing = false
         }
-        TextField("Search tasks", text: $state.search)
+        TextField("Search tasks", text: $state.search, prompt: Text("Search tasks").foregroundStyle(Look.muted))
             .focused($searching)
             .field(isFocused: searching)
             .accessibilityLabel("Search tasks")
@@ -172,7 +173,7 @@ struct TasksView: View {
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
-        .padding(.horizontal, Look.Layout.contentPadding)
+        // The outline reserves space for the Completed and Cancelled disclosure triangles.
         .padding(.bottom, Look.Layout.contentPadding)
         .accessibilityLabel("Tasks")
         .contextMenu(forSelectionType: String.self) { ids in
@@ -286,7 +287,7 @@ struct TasksView: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets(top: 0, leading: 0,
-                                         bottom: task.id == group.tasks.last?.id ? 16 : 6, trailing: 8))
+                                         bottom: task.id == group.tasks.last?.id ? 18 : 6, trailing: 2))
         }
     }
 
@@ -349,7 +350,7 @@ struct TasksView: View {
             .fixedSize()
         }
         .padding(.horizontal, 13)
-        .padding(.vertical, task.labels.isEmpty ? 9 : 11)
+        .padding(.vertical, 11)
         .panel(Look.surface, line: selection == task.id ? Look.primary :
                active ? Look.muted.opacity(0.3) : Look.border, radius: 8)
         .onHover { inside in
@@ -414,9 +415,9 @@ extension TaskGroup {
         switch self {
         case .overdue: "Overdue"
         case .today: "Today"
-        case .nextDays: "Next 7 Days"
+        case .nextDays: "Next 7 days"
         case .later: "Later"
-        case .noDate: "No Date"
+        case .noDate: "No date"
         case .completed: "Completed"
         case .cancelled: "Cancelled"
         }

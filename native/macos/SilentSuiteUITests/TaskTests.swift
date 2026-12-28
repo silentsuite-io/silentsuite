@@ -76,7 +76,7 @@ final class TaskTests: AppTestCase {
 
     func testList() {
         let app = launchTasks()
-        for heading in ["Overdue", "Today", "Next 7 Days", "Later", "No Date", "Completed", "Cancelled"] {
+        for heading in ["Overdue", "Today", "Next 7 days", "Later", "No date", "Completed", "Cancelled"] {
             XCTAssertTrue(app.staticTexts[heading].waitForExistence(timeout: 5), heading + app.debugDescription)
         }
         screenshot(app, "tasks-light")
