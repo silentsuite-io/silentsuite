@@ -62,7 +62,7 @@ describe('Schedule-X month layout CSS', () => {
   })
 
   it('keeps phone and very short month rows readable by scrolling', () => {
-    expect(globalsCss).toMatch(/\.mobile-calendar-grid-scroll \.sx__month-grid-week\s*\{[^}]*min-height:\s*124px;/)
+    expect(globalsCss).toMatch(/\.mobile-calendar-grid-scroll \.sx__month-grid-week\s*\{[^}]*min-height:\s*148px;/)
     expect(globalsCss).toMatch(/@media \(max-height: 480px\)[\s\S]*?\.sx__month-grid-week\s*\{[^}]*min-height:\s*88px;/)
   })
 
@@ -75,6 +75,33 @@ describe('Schedule-X month layout CSS', () => {
   it('does not force connected phone bars into a single day', () => {
     expect(globalsCss).not.toMatch(
       /\.mobile-calendar-grid-scroll \.sx__month-grid-event(?:\.ss-month-multiday)?\s*\{[^}]*\bwidth:\s*100%\s*!important/,
+    )
+  })
+
+  it('does not clip multi-day bars at their start day cell boundary', () => {
+    const day = globalsCss.match(/\.sx-silentsuite-calendar \.sx__month-grid-day\s*\{([^}]*padding:\s*6px;[^}]*)\}/)
+    expect(day).not.toBeNull()
+    expect(day![1]).not.toMatch(/overflow:\s*hidden/)
+  })
+
+  it('moves busy day headers left so the overlaid more-events count never covers the date', () => {
+    expect(globalsCss).toMatch(
+      /\.sx-silentsuite-calendar \.sx__month-grid-day:has\(\.sx__month-grid-day__events-more\) \.sx__month-grid-day__header\s*\{[^}]*justify-content:\s*flex-start;/,
+    )
+  })
+
+  it('keeps compact row-one headers tight enough for three events on August 1 at 1280x720', () => {
+    expect(globalsCss).toMatch(
+      /\.sx-silentsuite-calendar\[data-month-density="compact"\] \.sx__month-grid-day\s*\{[^}]*padding:\s*2px 6px;/,
+    )
+    expect(globalsCss).toMatch(
+      /\.sx-silentsuite-calendar\[data-month-density="compact"\] \.sx__month-grid-day__header-date\s*\{[^}]*height:\s*16px;/,
+    )
+  })
+
+  it('keeps phone more-events count in flow below chips so it never covers two-digit dates', () => {
+    expect(globalsCss).toMatch(
+      /\.mobile-calendar-grid-scroll \.sx__month-grid-day__events-more\s*\{[^}]*position:\s*static;/,
     )
   })
 

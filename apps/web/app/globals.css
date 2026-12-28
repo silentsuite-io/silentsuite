@@ -647,7 +647,6 @@
   border: 1px solid rgb(var(--border) / max(0.32, var(--line-alpha-floor)));
   padding: 6px;
   min-height: 0;
-  overflow: hidden;
   background: rgb(var(--background));
   transition: background 0.12s ease;
 }
@@ -701,6 +700,22 @@
 .sx-silentsuite-calendar .sx__month-grid-event:focus-visible {
   outline: 2px solid rgb(var(--focus-ring));
   outline-offset: 1px;
+}
+
+/* When "+n more" overlays the top-right corner, move the date label to the
+   left so the count never covers the day number on busy cells. */
+.sx-silentsuite-calendar .sx__month-grid-day:has(.sx__month-grid-day__events-more) .sx__month-grid-day__header {
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding-left: 2px;
+}
+
+.sx-silentsuite-calendar .sx__month-grid-day:has(.sx__month-grid-day__events-more).sx__is-today .sx__month-grid-day__header,
+.sx-silentsuite-calendar .sx__month-grid-day:has(.sx__month-grid-day__events-more)[data-is-today="true"] .sx__month-grid-day__header {
+  align-items: center;
+  justify-content: center;
+  padding-left: 0;
+  margin-inline: 0 auto;
 }
 
 /* The "+n more" affordance overlays the cell corner instead of taking a
@@ -795,31 +810,32 @@
    the chips-per-day count follows the week-row height there. */
 @media (min-width: 768px) {
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day {
-    padding: 3px 6px;
+    padding: 2px 6px;
   }
 
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day__header-day-name {
     font-size: 0.6rem;
-    line-height: 1.1;
+    line-height: 1.05;
     padding: 0;
   }
 
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day__header {
-    font-size: 0.75rem;
-    padding: 0 4px 2px;
+    font-size: 0.72rem;
+    padding: 0 4px 1px;
   }
 
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day__header-date {
-    height: 18px;
-    width: 18px;
-    font-size: 0.72rem;
+    height: 16px;
+    width: 16px;
+    font-size: 0.7rem;
+    line-height: 16px;
     margin-bottom: 0;
   }
 
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day.sx__is-today .sx__month-grid-day__header,
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day[data-is-today="true"] .sx__month-grid-day__header {
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     margin-bottom: 0;
   }
 
@@ -991,9 +1007,25 @@
 
 @media (max-width: 767px) {
   /* Phone month rows keep a readable height and scroll vertically inside
-     the view container instead of shrinking until chips clip. */
+     the view container instead of shrinking until chips or "+n events" clip. */
   .mobile-calendar-grid-scroll .sx__month-grid-week {
-    min-height: 124px;
+    min-height: 148px;
+  }
+
+  /* Phone month rows scroll vertically, so "+n events" stays in flow below
+     the chips instead of overlaying a narrow 52px date header. */
+  .mobile-calendar-grid-scroll .sx__month-grid-day__events-more {
+    position: static;
+    display: block;
+    width: 100%;
+    margin-top: 2px;
+    padding: 1px 2px;
+    font-size: 0.58rem;
+    line-height: 1.25;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   /* A phone month cell has room for a title or a time. Tapping the event shows both. */

@@ -18,6 +18,7 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const buttonRef = useRef<HTMLButtonElement>(null)
+  const interactedInsideRef = useRef(false)
   const resolvedLocale = formatLocale(locale)
   const currentYear = currentDate.getFullYear()
   const currentMonth = currentDate.getMonth()
@@ -43,30 +44,50 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
 
   useEffect(() => {
     if (!open) return
+    interactedInsideRef.current = true
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       setOpen(false)
-      // Only take focus back when it was inside the picker; Escape pressed
-      // while working elsewhere must not steal focus.
-      if (containerRef.current?.contains(document.activeElement)) buttonRef.current?.focus()
+      // Return focus when it is inside the picker, or when it cleared to body
+      // after clicking empty space inside the dialog.
+      if (containerRef.current?.contains(document.activeElement) || interactedInsideRef.current) {
+        buttonRef.current?.focus()
+      }
+      interactedInsideRef.current = false
     }
     const onPointerDown = (event: MouseEvent) => {
       if (event.button !== 0) return
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false)
+      if (containerRef.current?.contains(event.target as Node)) {
+        interactedInsideRef.current = true
+      } else {
+        interactedInsideRef.current = false
+        setOpen(false)
+      }
+    }
+    const onFocusIn = (event: FocusEvent) => {
+      interactedInsideRef.current = Boolean(containerRef.current?.contains(event.target as Node | null))
     }
     const onFocusOut = (event: FocusEvent) => {
-      // Tabbing past the dialog (for example to the custom view selector)
-      // leaves the picker behind, so close it instead of leaving it open
-      // over the toolbar.
-      if (!containerRef.current?.contains(event.relatedTarget as Node | null)) setOpen(false)
+      // Only close when focus moves to another element outside the picker.
+      // When focus clears during an inside click (for example clicking empty
+      // dialog space after focusing the year select, or clicking a month
+      // button in Safari), relatedTarget is null and onPointerDown handles
+      // outside clicks.
+      const next = event.relatedTarget as Node | null
+      if (next && !containerRef.current?.contains(next)) {
+        interactedInsideRef.current = false
+        setOpen(false)
+      }
     }
     const container = containerRef.current
     document.addEventListener('keydown', onKeyDown)
     document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('focusin', onFocusIn)
     container?.addEventListener('focusout', onFocusOut)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('focusin', onFocusIn)
       container?.removeEventListener('focusout', onFocusOut)
     }
   }, [open])

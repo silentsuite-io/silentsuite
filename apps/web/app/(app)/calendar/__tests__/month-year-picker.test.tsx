@@ -89,6 +89,34 @@ describe('MonthYearPicker', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('stays open when focus clears during an inside click and returns focus on Escape', () => {
+    renderWithIntl(
+      <MonthYearPicker
+        label="December 2026"
+        currentDate={new Date(2026, 11, 15)}
+        locale="en"
+        onSelectDate={vi.fn()}
+      />,
+    )
+    const trigger = screen.getByRole('button', { name: 'December 2026' })
+    fireEvent.click(trigger)
+    const yearSelect = screen.getByLabelText('Year')
+    yearSelect.focus()
+
+    // Clicking empty dialog space (or a month button in Safari) fires focusout
+    // with relatedTarget === null and moves focus to body; the dialog must stay
+    // open and Escape must still return focus to the trigger button.
+    fireEvent.focusOut(yearSelect, { relatedTarget: null })
+    yearSelect.blur()
+    expect(document.activeElement).toBe(document.body)
+    expect(screen.getByRole('dialog', { name: 'December 2026' })).toBeInTheDocument()
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  })
+
   it('renders a plain heading when disabled', () => {
     renderWithIntl(
       <MonthYearPicker
