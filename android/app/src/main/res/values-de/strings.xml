@@ -627,8 +627,6 @@
     <string name="web_settings_device_scope">Diese Änderung gilt für alle Android-Konten auf diesem Gerät.</string>
     <string name="web_settings_account_scope">Android-Konto: %1$s</string>
     <string name="web_settings_open_subscription">Die SilentSuite-Abonnementseite für %1$s im Browser öffnen?</string>
-    <string name="web_settings_integration_permissions">Android-Berechtigungen für %1$s prüfen?</string>
-    <string name="web_settings_tasks_permissions">Berechtigungen für Aufgaben</string>
     <string name="web_settings_sync_both">Diesen Datentyp in der App anzeigen und mit Android synchronisieren?</string>
     <string name="web_settings_sync_android_only">Für diesen Datentyp „Nur mit Android synchronisieren“ auswählen?</string>
     <string name="web_settings_sync_web_only">Diesen Datentyp nicht mehr mit Android synchronisieren? Vorhandene Kopien in Android-Apps bleiben auf diesem Gerät und werden nicht mehr aktualisiert.</string>

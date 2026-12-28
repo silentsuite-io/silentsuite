@@ -97,7 +97,7 @@
     "permission": "SilentSuite needs permission to copy this data.",
     "allow": "Review permissions",
     "appOnly": "Enable Android sync to copy data from this phone.",
-    "sync": "Wait for sync to finish, then try again.",
+    "sync": "Waiting for sync…",
     "offline": "Connect to the internet and try again.",
     "overflow": "This list is too large. Open Import and export and choose Import beside one collection.",
     "phoneOnly": "Contacts saved only on this phone ({count}) need to be exported as a .vcf file and imported separately.",

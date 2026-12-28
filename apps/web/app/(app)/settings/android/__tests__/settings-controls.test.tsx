@@ -552,6 +552,16 @@ describe('Android Settings', () => {
     expect(reads()).toBe(2)
   })
 
+  it('adds a type whose first sync ends while the page is open', async () => {
+    const ready: AndroidSettingsResult<'readTransfers'>['ready'] = ['calendar', 'contacts']
+    installTransfers(ready)
+    expect(await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')).toBeVisible()
+    ready.push('tasks')
+    fireEvent(window, new Event('systemsyncchange'))
+    expect(await screen.findByRole('button', { name: /ZIP/ })).toBeVisible()
+    expect(screen.queryByText(/ZIP unavailable/)).toBeNull()
+  })
+
   it('withholds partial ZIPs and limits read-only collections to export', async () => {
     const bridge = installTransfers(['calendar'])
     expect(await screen.findByText('ZIP unavailable. Missing Android sync for Contacts, Tasks.')).toBeVisible()

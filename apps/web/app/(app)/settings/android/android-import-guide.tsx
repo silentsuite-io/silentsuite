@@ -206,6 +206,14 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete, guid
     }
   }, [refresh, invalidate])
 
+  // The first sync after a granted permission takes a moment. Go on by itself when it is done.
+  const waiting = !uid && 'reason' in view && view.reason === 'sync'
+  useEffect(() => {
+    if (!waiting) return
+    const timer = setInterval(() => void refresh(), 3000)
+    return () => clearInterval(timer)
+  }, [waiting, refresh])
+
   function cancelOrDismiss(id: string) {
     void client.request({ operation: 'decideGuide', args: { type, uid, file, id, choice: 'cancel' } }).catch(() => {})
   }

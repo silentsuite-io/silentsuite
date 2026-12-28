@@ -735,8 +735,6 @@
     <string name="web_settings_device_scope">This changes Android settings for all accounts on this device.</string>
     <string name="web_settings_account_scope">Android account: %1$s</string>
     <string name="web_settings_open_subscription">Open the hosted subscription page in your browser for %1$s?</string>
-    <string name="web_settings_integration_permissions">Review Android permissions for %1$s?</string>
-    <string name="web_settings_tasks_permissions">Tasks permissions</string>
     <string name="web_settings_sync_both">Show this type in the app and sync it to Android?</string>
     <string name="web_settings_sync_android_only">Choose “Only sync to Android” for this type?</string>
     <string name="web_settings_sync_web_only">Stop syncing this type to Android? Existing Android copies stay on this device and stop updating.</string>

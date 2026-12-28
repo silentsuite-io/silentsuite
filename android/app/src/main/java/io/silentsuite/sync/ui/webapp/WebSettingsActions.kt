@@ -796,9 +796,8 @@ internal class WebSettingsActions(
                     }
                     val target = eligible()
                     if (target == null) unavailable()
-                    else confirm(target.title, activity.getString(R.string.web_settings_integration_permissions, row.name)) {
-                        target == eligible() && allowed() && openPermissions(target)
-                    }
+                    // Android asks its own question. One of ours in front of it would only repeat it.
+                    else done(openPermissions(target))
                 }
                 WebSettingsProtocol.Operation.setSyncInterval -> {
                     val seconds = request.integer("seconds")
@@ -1206,15 +1205,15 @@ internal class WebSettingsActions(
         ContactsWriterBlock.STALE -> WebSettingsProtocol.Error.STALE
     }
 
-    private data class Integration(val authority: String, val permissions: List<String>, val title: Int)
+    private data class Integration(val authority: String, val permissions: List<String>)
 
     private fun integration(type: String): Integration? = when (type) {
         "calendar" -> Integration(CalendarContract.AUTHORITY,
-            listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), R.string.settings_caldav)
+            listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
         "contacts" -> Integration(App.addressBooksAuthority,
-            listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS), R.string.settings_carddav)
+            listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS))
         "tasks" -> TaskProviderHandling.getWantedTaskSyncProvider(activity)?.let {
-            Integration(it.authority, it.permissions.toList(), R.string.web_settings_tasks_permissions)
+            Integration(it.authority, it.permissions.toList())
         }
         else -> null
     }

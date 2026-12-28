@@ -76,6 +76,23 @@ describe('Android import guide', () => {
     await screen.findByText('Work')
   })
 
+  it('goes on by itself when the first sync ends', async () => {
+    vi.useFakeTimers()
+    const request = mount().mockResolvedValueOnce(idle).mockResolvedValueOnce({ reason: 'sync' })
+      .mockResolvedValueOnce(idle).mockResolvedValueOnce({ reason: 'sync' })
+      .mockResolvedValueOnce(idle).mockResolvedValueOnce(page)
+    click('From an account on this phone')
+    click('Import calendars')
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.getByText('Waiting for sync…')).toBeVisible()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(screen.getByText('Waiting for sync…')).toBeVisible()
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+    expect(screen.getByText('Work')).toBeVisible()
+    await act(async () => { await vi.advanceTimersByTimeAsync(9000) })
+    expect(request).toHaveBeenCalledTimes(6)
+  })
+
   it('dismisses the file result when leaving a failed import', async () => {
     const request = mount().mockResolvedValueOnce({ state: 'nothing', id, problem: 'contactsFile' })
       .mockResolvedValueOnce(idle)

@@ -397,6 +397,23 @@ export function AndroidSettingsControls({ topic, plan }: {
     if (topic === 'transfers' && account?.useWebHome) void runRef.current({ operation: 'readTransfers', args: { offset: 0 } })
   }, [topic, account])
 
+  // A type that is missing here can finish its first sync while the page is open.
+  const incomplete = topic === 'transfers' && !destination && transfers && transfers.ready.length < integrationTypes.length
+    ? transfers.offset : undefined
+  useEffect(() => {
+    if (incomplete === undefined) return
+    const reread = () => {
+      const client = clientRef.current
+      if (!client || changing.current) return
+      const request = readSequence.current
+      void client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
+        if (clientRef.current === client && request === readSequence.current) setTransfers({ ...page, offset: incomplete })
+      }, () => {})
+    }
+    window.addEventListener('systemsyncchange', reread)
+    return () => window.removeEventListener('systemsyncchange', reread)
+  }, [incomplete])
+
   // Android draws its own screens, so one choice sets both. The app's part works without Android.
   const chooseTheme = (mode: typeof themeModes[number]) => {
     setTheme(mode)

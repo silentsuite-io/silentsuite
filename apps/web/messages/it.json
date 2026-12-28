@@ -97,7 +97,7 @@
     "permission": "SilentSuite ha bisogno del permesso per copiare questi dati.",
     "allow": "Controlla le autorizzazioni",
     "appOnly": "Attiva la sincronizzazione Android per copiare i dati da questo telefono.",
-    "sync": "Attendi la fine della sincronizzazione e riprova.",
+    "sync": "In attesa della sincronizzazione…",
     "offline": "Connettiti a Internet e riprova.",
     "overflow": "La lista è troppo lunga. Apri Importa ed esporta e scegli Importa accanto a una raccolta.",
     "phoneOnly": "Esporta i contatti salvati solo su questo telefono ({count}) in un file .vcf e importali separatamente.",
