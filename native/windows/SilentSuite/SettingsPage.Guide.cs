@@ -10,7 +10,6 @@ public sealed partial class SettingsPage
 {
     private enum GuideStep { None, Source, Android, Calendar, Contacts, Tasks, Apps }
     private GuideStep guide;
-    private Button? guideSource;
 
     private ListKind? GuidedKind => guide switch
     {
@@ -38,13 +37,7 @@ public sealed partial class SettingsPage
     private void OnGuideSource(object sender, RoutedEventArgs e)
     {
         if (!CanChangeStep || guide != GuideStep.Source) return;
-        guideSource = (Button)sender;
-        ShowGuide(guideSource == GuideAndroid ? GuideStep.Android : GuideStep.Calendar);
-    }
-
-    private void OnGuideEmpty(object sender, RoutedEventArgs e)
-    {
-        if (CanChangeStep && guide == GuideStep.Source) ShowGuide(GuideStep.Apps);
+        ShowGuide(ReferenceEquals(sender, GuideAndroid) ? GuideStep.Android : GuideStep.Calendar);
     }
 
     private void OnGuideNext(object sender, RoutedEventArgs e)
@@ -76,7 +69,9 @@ public sealed partial class SettingsPage
         var active = step != GuideStep.None;
         var file = GuidedKind is not null;
         static Visibility ShowIf(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
-        if (!active || step == GuideStep.Source) guideSource = null;
+        GuideLater.Visibility = ShowIf(active);
+        GuideExportHelp.Visibility = ShowIf(!saved && step is GuideStep.Calendar or GuideStep.Contacts);
+        GuideExportHelp.IsExpanded = false;
         StandardImport.Visibility = ShowIf(!active);
         GuideHeader.Visibility = ShowIf(active);
         GuideFooter.Visibility = ShowIf(file || step == GuideStep.Android);
@@ -95,7 +90,7 @@ public sealed partial class SettingsPage
             return;
         }
 
-        GuideSources.Visibility = GuideEmpty.Visibility = ShowIf(step == GuideStep.Source);
+        GuideSources.Visibility = ShowIf(step == GuideStep.Source);
         GuideInstall.Visibility = ShowIf(step == GuideStep.Android);
         GuideApps.Visibility = ShowIf(step == GuideStep.Apps);
         GuideCalendar.Visibility = ShowIf(saved && step == GuideStep.Calendar);
@@ -113,7 +108,7 @@ public sealed partial class SettingsPage
         AutomationProperties.SetName(GuideNext, action);
         GuideTitle.Text = step switch
         {
-            GuideStep.Source => "Where is your calendar now?",
+            GuideStep.Source => "Bring your data",
             GuideStep.Android => "Continue on Android",
             GuideStep.Calendar => "Import your calendar",
             GuideStep.Contacts => "Import your contacts",
@@ -121,29 +116,32 @@ public sealed partial class SettingsPage
             _ => "Your apps",
         };
         GuideHelp.Text = GuideText(step, saved);
+        if (GuideExportHelp.Visibility == Visibility.Visible)
+        {
+            var calendar = step == GuideStep.Calendar;
+            GuideGoogle.Text = calendar
+                ? "Google · In Google Calendar, open Settings → Import & export → Export. Unzip the download and select the .ics files below."
+                : "Google · In Google Contacts, export as vCard and choose the .vcf file below.";
+            GuideApple.Text = calendar
+                ? "Apple · On your Mac, select a calendar in Calendar, choose File → Export → Export and select the .ics file below."
+                : "Apple · In Contacts on your Mac, select contacts and choose File → Export → Export vCard. Choose the .vcf file below.";
+            GuideOutlook.Text = calendar
+                ? "Outlook · Save your Outlook calendar as an .ics file and choose it below."
+                : "Outlook · Choose a vCard (.vcf). Outlook CSV files won’t work here.";
+        }
         GuideAccess(page.ImportRestriction());
         AutomationProperties.SetName(GuideHeading, GuideTitle.Text);
         GuideHeading.Focus(FocusState.Keyboard);
     }
 
-    private string GuideText(GuideStep step, bool saved) => step switch
+    private static string GuideText(GuideStep step, bool saved) => step switch
     {
-        GuideStep.Source => "Start with your events. Contacts and tasks come next.",
+        GuideStep.Source => "This is a one-time copy. Your originals stay where they are.",
         GuideStep.Android => "Install SilentSuite and sign in with the same account. Open Settings → Import and export. Tap Import beside your calendar or address book, then From an account on this phone. In Sync overview, open the calendar or address book and tap ⋮ → Import instead.",
         GuideStep.Calendar when saved => "Events imported. Open your calendar and check the original dates.",
         GuideStep.Contacts when saved => "Contacts imported.",
         GuideStep.Tasks when saved => "Tasks imported.",
-        GuideStep.Calendar when guideSource == GuideGoogle =>
-            "In Google Calendar, open Settings → Import & export → Export. Unzip the download and select the .ics files below.",
-        GuideStep.Calendar when guideSource == GuideApple =>
-            "On your Mac, select a calendar in Calendar, choose File → Export → Export and select the .ics file below.",
-        GuideStep.Calendar when guideSource == GuideOutlook => "Save your Outlook calendar as an .ics file and choose it below.",
         GuideStep.Calendar => "Select the .ics files from your old calendar app.",
-        GuideStep.Contacts when guideSource == GuideGoogle =>
-            "In Google Contacts, export as vCard and choose the .vcf file below.",
-        GuideStep.Contacts when guideSource == GuideApple =>
-            "In Contacts on your Mac, select contacts and choose File → Export → Export vCard. Choose the .vcf file below.",
-        GuideStep.Contacts when guideSource == GuideOutlook => "Choose a vCard (.vcf). Outlook CSV files won’t work here.",
         GuideStep.Contacts => "Choose a vCard (.vcf) from your contacts app.",
         GuideStep.Tasks => "Choose an .ics file containing tasks (VTODO) or a Todoist CSV export. Google Tasks JSON files aren’t supported.",
         _ => "Use the same account on each device. Save new entries in SilentSuite to sync them.",

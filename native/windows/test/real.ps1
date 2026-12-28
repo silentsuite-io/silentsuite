@@ -1187,7 +1187,7 @@ Check 'the other client reads calendar, task and restored Markdown imports' {
     Finish-Import 1 20
     Assert (@(Get-Stored 'SUMMARY:From CSV' 'tasks').Count -eq 21) 'mixed reimport skipped duplicates'
     Invoke-Element (Wait-Id 'ImportGuide')
-    Invoke-Element (Wait-Id 'GuideGoogle')
+    Invoke-Element (Wait-Id 'GuideFile')
     Review-File 'Event' $eventFile 0
     Assert (-not (Wait-Id 'GuideLater').Current.IsEnabled -and -not (Wait-Id 'GuideNext').Current.IsEnabled) 'guide locked during review'
     Invoke-Element (Wait-Id 'CancelImport')

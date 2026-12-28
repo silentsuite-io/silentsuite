@@ -363,9 +363,9 @@ function Wait-Import {
 
 function Take-ImportGuide {
     Invoke-Element (Wait-Id 'ImportGuide')
-    Wait-Id 'GuideGoogle' | Out-Null
+    Wait-Id 'GuideFile' | Out-Null
     Take 'settings-import-guide'
-    Invoke-Element (Wait-Id 'GuideGoogle')
+    Invoke-Element (Wait-Id 'GuideFile')
     Wait-For 'calendar step ready' { (Find-Id 'ImportEvent').Current.IsEnabled } | Out-Null
     Take 'settings-import-guide-calendar'
     $view = (Wait-Id 'SettingsScroll').Current.BoundingRectangle

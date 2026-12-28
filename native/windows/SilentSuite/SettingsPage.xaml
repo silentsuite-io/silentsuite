@@ -345,12 +345,6 @@
               </StackPanel>
             </StackPanel>
             <StackPanel x:Name="GuideHeader" Spacing="16" Visibility="Collapsed">
-              <Grid>
-                <TextBlock Text="Get started" VerticalAlignment="Center" FontWeight="Medium" Foreground="{ThemeResource primary-text}" />
-                <Button x:Name="GuideLater" AutomationProperties.Name="Not now" Click="OnGuideExit" HorizontalAlignment="Right" Style="{StaticResource GuideLink}">
-                  <TextBlock Text="Not now" TextDecorations="Underline" />
-                </Button>
-              </Grid>
               <local:SettingsHeading x:Name="GuideHeading" IsTabStop="True" UseSystemFocusVisuals="True"
                   AutomationProperties.AutomationId="GuideHeading" AutomationProperties.HeadingLevel="Level2"
                   AutomationProperties.AccessibilityView="Control">
@@ -358,15 +352,17 @@
               </local:SettingsHeading>
               <TextBlock x:Name="GuideHelp" TextWrapping="Wrap" />
               <StackPanel x:Name="GuideSources" Spacing="8">
+                <Button x:Name="GuideFile" Content="From a file" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
                 <Button x:Name="GuideAndroid" Content="On my Android phone" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
-                <Button x:Name="GuideGoogle" Content="Google" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
-                <Button x:Name="GuideApple" Content="Apple" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
-                <Button x:Name="GuideOutlook" Content="Outlook" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
-                <Button x:Name="GuideFile" Content="I have a file" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
               </StackPanel>
-              <Button x:Name="GuideEmpty" AutomationProperties.Name="Start empty" Click="OnGuideEmpty" Style="{StaticResource GuideLink}">
-                <TextBlock Text="Start empty" TextDecorations="Underline" />
-              </Button>
+              <Expander x:Name="GuideExportHelp" Header="How do I export a file?" HorizontalAlignment="Stretch"
+                  HorizontalContentAlignment="Stretch" AutomationProperties.Name="How do I export a file?">
+                <StackPanel Spacing="8">
+                  <TextBlock x:Name="GuideGoogle" TextWrapping="Wrap" />
+                  <TextBlock x:Name="GuideApple" TextWrapping="Wrap" />
+                  <TextBlock x:Name="GuideOutlook" TextWrapping="Wrap" />
+                </StackPanel>
+              </Expander>
               <HyperlinkButton x:Name="GuideInstall" Content="Android installation options" MinHeight="44"
                   NavigateUri="https://docs.silentsuite.io/user-guide/apps/android" />
               <StackPanel x:Name="GuideApps" Spacing="16">
@@ -431,6 +427,10 @@
               </Button>
               <Button x:Name="GuideNext" Grid.Column="1" Click="OnGuideNext" MinHeight="44" />
             </Grid>
+            <Button x:Name="GuideLater" AutomationProperties.Name="Not now" Click="OnGuideExit"
+                Visibility="Collapsed" Style="{StaticResource GuideLink}">
+              <TextBlock Text="Not now" TextDecorations="Underline" />
+            </Button>
           </StackPanel>
           <StackPanel x:Name="Other" Style="{StaticResource Card}" Visibility="Collapsed">
             <TextBlock x:Name="SectionTitle" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />

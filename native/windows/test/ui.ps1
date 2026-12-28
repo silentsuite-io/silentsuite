@@ -2056,24 +2056,31 @@ Check 'the manual guide uses the selected destination and returns to the full im
     Open-Preferences 'Import'
     Wait-For 'writable calendar' { (Find-Id 'ImportEvent').Current.IsEnabled } | Out-Null
     Choose-Preference 'ImportEventList' 'Calendar' '{DOWN}' 'Work'
-    $source = 'Where is your calendar now?'
+    $source = 'Bring your data'
     Enter-GuideStep 'ImportGuide' $source
     Assert (-not (Find-Id 'RefreshConnections') -and -not (Find-Id 'ClearEvent0')) 'no other import actions'
     Enter-GuideStep 'GuideAndroid' 'Continue on Android'
     Wait-Id 'GuideInstall' | Out-Null
     Enter-GuideStep 'GuideBack' $source
-    foreach ($provider in 'Apple', 'Outlook', 'File') {
-        Enter-GuideStep "Guide$provider" 'Import your calendar'
-        Assert ((Find-Id 'GuideHelp').Current.Name -like '*.ics*') 'local file instructions'
-        Enter-GuideStep 'GuideBack' $source
+    Enter-GuideStep 'GuideFile' 'Import your calendar'
+    Assert ((Wait-Id 'GuideHelp').Current.Name -like '*.ics*') 'local file instructions'
+    Enter-GuideStep 'GuideBack' $source
+    Enter-GuideStep 'GuideFile' 'Import your calendar'
+    $help = Get-Pattern (Wait-Id 'GuideExportHelp') ([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $help.Expand()
+    foreach ($provider in 'Google', 'Apple', 'Outlook') {
+        Assert ((Wait-Id "Guide$provider").Current.Name -like '*.ics*') "$provider export instructions"
     }
-    Enter-GuideStep 'GuideGoogle' 'Import your calendar'
-    Assert ((Find-Id 'GuideHelp').Current.Name -like 'In Google Calendar*') 'Google instructions'
+    $help.Collapse()
     Assert ((Get-Choice 'Calendar') -eq 'Work') 'calendar choice follows the guide'
     Assert (-not (Find-Id 'ImportContact') -and -not (Find-Id 'ImportTask')) 'only the calendar picker'
     Enter-GuideStep 'GuideNext' 'Import your contacts'
     Wait-Id 'ImportContact' | Out-Null
-    Assert ((Find-Id 'GuideHelp').Current.Name -like 'In Google Contacts*') 'same provider for contacts'
+    Assert ((Wait-Id 'GuideHelp').Current.Name -like '*.vcf*') 'vCard instructions'
+    $help = Get-Pattern (Wait-Id 'GuideExportHelp') ([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $help.Expand()
+    Assert ((Wait-Id 'GuideGoogle').Current.Name -like '*In Google Contacts*') 'export instructions follow the current step'
+    $help.Collapse()
     Enter-GuideStep 'GuideNext' 'Import your tasks'
     Wait-Id 'ImportTask' | Out-Null
     Assert (-not (Find-Id 'ImportEvent') -and -not (Find-Id 'ImportContact')) 'only the task picker'
@@ -2083,7 +2090,7 @@ Check 'the manual guide uses the selected destination and returns to the full im
     Wait-Id 'RefreshConnections' | Out-Null
     Assert ((Get-Choice 'Calendar') -eq 'Work') 'guide exit keeps the selected calendar'
     Enter-GuideStep 'ImportGuide' $source
-    Enter-GuideStep 'GuideEmpty' 'Your apps'
+    Assert ((Wait-Id 'GuideFile').Current.Name -eq 'From a file') 'file is available without a connected account'
     Invoke-Element (Wait-Id 'GuideLater')
     Wait-Id 'ImportGuide' | Out-Null
 }
