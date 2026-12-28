@@ -109,7 +109,7 @@ class WidgetOptionsActivity : BaseActivity() {
                 runCatching { calendars(account) }.getOrDefault(emptyList())
             } else emptyList()
             if ((result.isFailure && kind != WidgetKind.TODAY) || options.account(applicationContext) != account) {
-                label(R.string.widget_source_unavailable)
+                label(WidgetTasks.unavailable(result.exceptionOrNull()))
                 return@launch
             }
             val sources = result.getOrDefault(emptyList())

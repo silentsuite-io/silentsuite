@@ -6631,9 +6631,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return null
     }
     if (paused(collection.uid)) return null
-    if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free'
+    if (type === 'notes' && navigator.onLine && useAuthStore.getState().hostedPlan === 'free'
       && !await canAddFreeNotes(collection.uid, 1, offlineQueueGuard)) {
-      freeLimit('Free includes up to 10 notes. Upgrade to Premium to add more.')
+      const loaded = get().domainLoadState.notes
+      // Notes that could not be read cannot be counted: that is a missing connection, not the limit.
+      if (loaded === 'loaded') freeLimit('Free includes up to 10 notes. Upgrade to Premium to add more.')
+      else if (loaded === 'failed') options?.onRefused?.('queue-refused')
       return null
     }
     if (contactAttempt && !canWriteCollection(collection)) return null
@@ -6672,6 +6675,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     try {
       if (type === 'calendar' && tempId && (!navigator.onLine || get().offlineReplayBlocked)) return queueCreate()
       if (contactAttempt && !navigator.onLine) return retry ? null : queueCreate()
+      // The queue refuses a new note at once, instead of after a request that cannot succeed.
+      if (type === 'notes' && !navigator.onLine) return queueCreate()
       const core = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       let item: PreparedItem

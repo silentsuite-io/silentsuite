@@ -1092,6 +1092,7 @@
     <string name="widget_more">+%1$d</string>
     <string name="widget_choose">Inhalte auswählen</string>
     <string name="widget_source_unavailable">Nicht verfügbar. Prüfe Synchronisierung und Berechtigungen oder wähle eine andere Quelle.</string>
+    <string name="widget_tasks_in_app">Aufgaben stehen auf „Nur App“. Wähle „App + Android“ in SilentSuite unter Einstellungen › Synchronisierung.</string>
     <string name="widget_week">Woche</string>
     <string name="widget_next">Nächster Termin</string>
     <string name="widget_favorites">Favoriten</string>

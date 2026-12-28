@@ -104,6 +104,8 @@ internal data class WidgetOptions(
 
         fun settings(context: Context, id: Int): PendingIntent = PendingIntent.getActivity(context, id,
             Intent(context, WidgetOptionsActivity::class.java).setData(Uri.parse("silentsuite-widget://settings/$id"))
+                // One page at a time: a new tap replaces a page that was left open.
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }

@@ -410,8 +410,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/log_paths" />
         </provider>
+        <!-- Its own task: left with Home, it must not stay on top of the app. -->
         <activity android:name=".widgets.WidgetOptionsActivity" android:exported="false"
-            android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
+            android:taskAffinity="" android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
         <activity android:name=".widgets.SuiteActionActivity" android:exported="false"
             android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
         <service android:name=".widgets.SuiteWidgetService" android:exported="false"

@@ -286,6 +286,7 @@
     "setupFailed": "Dieses Konto konnte nicht hinzugefügt werden. Versuche es erneut.",
     "setupExists": "Dieses Konto ist schon auf diesem Handy.",
     "setupSignInFailed": "Anmeldung fehlgeschlagen.",
+    "setupWrongCredentials": "Benutzername oder Passwort ist falsch.",
     "setupStaysSignedIn": "Dieses Gerät bleibt angemeldet.",
     "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
     "requiredPassword": "Gib dein Passwort ein.",

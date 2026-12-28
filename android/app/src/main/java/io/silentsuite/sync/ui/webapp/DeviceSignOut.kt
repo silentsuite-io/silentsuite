@@ -26,6 +26,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.syncadapter.AccountAuthenticatorService
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.externalcaldav.UnsentDrafts
@@ -299,6 +300,9 @@ internal object DeviceSignOut {
         }.getOrNull() ?: return
         if (present) return
         Thread {
+            // The account service does this as Android reports a removal. A kill right after the removal loses that report.
+            runCatching { AccountAuthenticatorService.cleanupAccounts(context) }
+                .onFailure { Logger.log.warning("Address books of a signed-out account remain: ${it.javaClass.name}") }
             if (!departProfile(context, marker)) return@Thread
             if (marker.profile != NO_PROFILE)
                 ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(marker.row, marker.profile))

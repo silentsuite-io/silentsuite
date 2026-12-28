@@ -153,9 +153,9 @@ the classic overview, open **Settings → Android home** and turn off
 To switch back from the classic overview, use **Settings → Experimental →
 Web home**. You may need to sign in separately.
 
-The web home can keep an offline copy (Experimental). It is off by default. In
-the web home, open **Settings → Experimental** and turn on **Keep an offline
-copy on this device**.
+The web home keeps an encrypted offline copy, so it also opens without a
+connection. To turn it off, open **Settings → Sync** in the web home and turn
+off **Keep an offline copy on this device**. It then stays off for this account.
 
 - **Where the switch appears:** only in the web home, and only while the app remembers your web sign-in.
 - **What it holds:** the sections you use in the web home.

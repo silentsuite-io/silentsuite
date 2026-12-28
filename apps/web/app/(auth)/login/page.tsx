@@ -165,7 +165,7 @@ function OwnServerSignIn({ server, onChange }: { server: OwnServer; onChange: (s
   const [busy, setBusy] = useState(false)
   const message = (reason: string) => {
     switch (reason) {
-      case 'credentials': return t('setupSignInFailed')
+      case 'credentials': return t('setupWrongCredentials')
       case 'connection': return mfa('errUnreachable')
       case 'certificateRequired': return t('certificateRequired')
       case 'certificateRejected': return t('certificateRejected')

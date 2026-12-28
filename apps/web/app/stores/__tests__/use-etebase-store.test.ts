@@ -1389,6 +1389,32 @@ describe('useEtebaseStore.createItem failure reporting', () => {
     expect(onRefused).toHaveBeenCalledWith('queue-refused')
   })
 
+  it('refuses a new note at once while offline, on Free too, and never names the limit', async () => {
+    const { useAuthStore } = await import('../use-auth-store')
+    const plan = useAuthStore.getState().hostedPlan
+    const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
+    offlineQueueMock.enqueue.mockImplementation(async () => { throw await queueRefusal() })
+    const onRefused = vi.fn()
+    const create = () => useEtebaseStore.getState().createItem('notes', 'text', undefined, 'notebook-1', undefined, undefined, { suppressErrorToast: true, onRefused })
+    try {
+      useAuthStore.setState({ hostedPlan: 'free' })
+      useEtebaseStore.setState(state => ({ domainLoadState: { ...state.domainLoadState, notes: 'failed' } }))
+      await expect(create()).resolves.toBeNull()
+      // The browser still says online, but the notes could not be read and so not counted.
+      online.mockReturnValue(true)
+      await expect(create()).resolves.toBeNull()
+
+      expect(onRefused.mock.calls).toEqual([['queue-refused'], ['queue-refused']])
+      expect(coreMock.getCollection).not.toHaveBeenCalled()
+      expect(transaction).not.toHaveBeenCalled()
+      expect(toastStoreMock.showErrorToast).not.toHaveBeenCalled()
+    } finally {
+      online.mockRestore()
+      offlineQueueMock.enqueue.mockReset()
+      useAuthStore.setState({ hostedPlan: plan })
+    }
+  })
+
   it('with the options, a queue that fails another way reports failed', async () => {
     transaction.mockRejectedValueOnce(new TypeError('Failed to fetch'))
     offlineQueueMock.isOfflineError.mockReturnValue(true)
