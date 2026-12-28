@@ -53,6 +53,7 @@ extension AppModel {
 }
 
 enum GridLook {
+    @MainActor static var outline: Color { Look.border.opacity(LocalPalette.shared.contrast ? 1 : 0.4) }
     @MainActor static func frame(_ scheme: ColorScheme) -> Color {
         Look.border.opacity(LocalPalette.shared.contrast ? 1 : (scheme == .dark ? 0.25 : 0.4))
     }

@@ -2,7 +2,6 @@
 import SwiftUI
 
 struct MonthView: View {
-    @Environment(\.colorScheme) private var scheme
     let model: AppModel
     let state: WindowState
 
@@ -26,7 +25,6 @@ struct MonthView: View {
                             }
                         }
                         .frame(height: max(week.height, share))
-                        .overlay(alignment: .top) { GridLook.frame(scheme).frame(height: 1) }
                         .overlay {
                             EventBars(bars: week.bars, state: state, days: week.days, month: true)
                                 .padding(.top, week.first ? 58.5 : 42)

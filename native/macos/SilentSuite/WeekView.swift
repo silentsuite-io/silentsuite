@@ -21,7 +21,7 @@ struct WeekView: View {
                     EventBars(bars: bars, state: state, days: days, month: false)
                         .frame(height: max(0, CGFloat((bars.map(\.row).max() ?? -1) + 1) * 22 - 2))
                         .padding(.leading, gutter)
-                    GridLook.frame(scheme).frame(height: 1)
+                    GridLook.outline.frame(height: 1)
                     ZStack(alignment: .topLeading) {
                         hourLabels(hours, gutter: gutter)
                         HStack(spacing: 0) {
@@ -314,8 +314,12 @@ private struct BlockLabel: View {
             if height < 36 {
                 HStack(spacing: width < 100 ? 2 : 6) {
                     // A truncated title must not hide the repeat marker beside the time.
-                    if event.occurrence.repeats && (76..<100).contains(width) {
-                        Text("↻").font(Inter.font(10.88, .semibold)).fixedSize()
+                    if event.occurrence.repeats && width >= 76 {
+                        HStack(spacing: 2) {
+                            Text("↻").fixedSize()
+                            Text(event.title).lineLimit(1)
+                        }
+                        .font(Inter.font(10.88, .semibold))
                     } else {
                         Text(event.gridTitle).font(Inter.font(10.88, .semibold))
                     }
