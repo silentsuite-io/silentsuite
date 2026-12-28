@@ -13,6 +13,8 @@ public sealed partial class MainPage
     private bool readNotebooks;
     private bool sawNotebook;
     private bool settingUpNotebook;
+    private bool recheckNotebook;
+    private bool markerChecked;
     private string? notebookFailure;
 
     private static bool SyncedForNotebook(SyncStatus? status) => status is
@@ -20,7 +22,7 @@ public sealed partial class MainPage
             CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) };
 
     private bool SetupPending => Current == Notes && Notes.Collections.Length == 0
-        && (settingUpNotebook || notebookFailure is not null || !sawNotebook);
+        && (!readNotebooks || settingUpNotebook || notebookFailure is not null || NotebookReady);
 
     private bool NotebookReady => readNotebooks && IsLoaded && Current == Notes && Notes.IsLoaded && !sawNotebook
         && Notes.Collections.Length == 0 && !IsEditing && !HoldingSettings && !writingList
@@ -37,7 +39,22 @@ public sealed partial class MainPage
             : !CanManageLists ? "Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored."
             : notebookFailure ?? (CopyStatus?.Phase == SyncPhase.Offline ? "Connect to create your first notebook." : null);
         Notes.ShowSetup(message is null ? null : Translate(message), relevant && CanManageLists && notebookFailure is not null,
-            NotebookReady && !settingUpNotebook);
+            NotebookReady || settingUpNotebook);
+    }
+
+    // A sync can find an unanswered creation, including on the next launch.
+    private async void ClearResolvedMarker()
+    {
+        if (markerChecked || settingUpNotebook || !IsLoaded || IsLocked ||
+            session is not SessionState.SignedIn { Hosted: false } owner) return;
+        markerChecked = true;
+        try
+        {
+            if (await core.DeviceValue(NotebookMarker) is not null && IsLoaded && !IsLocked
+                && ReferenceEquals(session, owner) && !settingUpNotebook && Notes.Collections.Length > 0)
+                await core.SetDeviceValue(NotebookMarker, null);
+        }
+        catch (CoreException) { markerChecked = false; }
     }
 
     internal async void CheckFirstNotebook(bool retry = false)
@@ -48,15 +65,23 @@ public sealed partial class MainPage
         {
             sawNotebook = true;
             notebookFailure = null;
+            ClearResolvedMarker();
         }
         ShowNotebookSetup();
-        if (settingUpNotebook || !NotebookReady || retry != (notebookFailure is not null)) return;
+        if (settingUpNotebook)
+        {
+            if (!retry) recheckNotebook = true;
+            return;
+        }
+        if (!NotebookReady || retry != (notebookFailure is not null)) return;
 
         var owner = session;
         var visit = notesVisit;
         bool SameAccount() => IsLoaded && ReferenceEquals(session, owner);
         bool CurrentVisit() => SameAccount() && visit == notesVisit && NotebookReady;
         settingUpNotebook = true;
+        recheckNotebook = false;
+        var dispatched = false;
         ShowNotebookSetup();
         try
         {
@@ -70,6 +95,7 @@ public sealed partial class MainPage
                 return;
             }
             if ((await core.Notebooks()).Length != 0 || !CurrentVisit()) return;
+            markerChecked = false;
             await core.SetDeviceValue(NotebookMarker, "pending");
             if (!CurrentVisit() || await core.SessionState() != owner ||
                 !SyncedForNotebook(await core.SyncStatus()) || !CurrentVisit())
@@ -78,6 +104,7 @@ public sealed partial class MainPage
                 return;
             }
 
+            dispatched = true;
             var result = await core.EnsureFirstNotebook(owner, Translate("Personal Notes"));
             if (!SameAccount()) return;
             if (result.Status != ListStatus.Done && Notes.Collections.Length == 0)
@@ -88,6 +115,7 @@ public sealed partial class MainPage
             notebookFailure = null;
             if (visit == notesVisit) sawNotebook = true;
             await core.SetDeviceValue(NotebookMarker, null);
+            if (SameAccount()) markerChecked = true;
             if (SameAccount() && Current == Notes) await Notes.LoadCollections();
         }
         catch (CoreException)
@@ -105,7 +133,11 @@ public sealed partial class MainPage
         {
             settingUpNotebook = false;
             ShowNotebookSetup();
-            if (Current == Notes && (visit != notesVisit || !ReferenceEquals(session, owner))) CheckFirstNotebook();
+            if (SameAccount() && Notes.Collections.Length > 0) ClearResolvedMarker();
+            if (retry && SameAccount() && visit == notesVisit && notebookFailure is not null) Notes.AnnounceSetupFailure();
+            // Coalesce a completed sync during preflight. Never replay a dispatched write.
+            if (Current == Notes && (visit != notesVisit || !ReferenceEquals(session, owner)
+                || (!dispatched && recheckNotebook))) CheckFirstNotebook();
         }
     }
 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Collections.ObjectModel;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -41,6 +43,10 @@ public sealed partial class NoteSection : Section
         RetryNotebook.Visibility = VisibleIf(retry);
         RetryNotebook.IsEnabled = ready;
     }
+
+    internal void AnnounceSetupFailure() =>
+        FrameworkElementAutomationPeer.FromElement(RetryNotebook)?.RaiseNotificationEvent(
+            AutomationNotificationKind.Other, AutomationNotificationProcessing.MostRecent, SetupMessage.Text, "NotebookSetup");
 
     private void OnRetryNotebook(object sender, RoutedEventArgs args) => Page.CheckFirstNotebook(retry: true);
 

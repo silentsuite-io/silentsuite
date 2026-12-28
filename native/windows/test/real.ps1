@@ -828,8 +828,14 @@ Check 'retry checks the server for a peer notebook after restart' {
     Open-Section 'Notes'
     Wait-For 'restart did not replay setup' { (Find-Id 'RetryNotebook').Current.IsEnabled } | Out-Null
     node $otherClient notes make
-    (Wait-Id 'RetryNotebook').SetFocus()
-    Send '{ENTER}'
+    Remove-Item "$env:SS_FIXTURE_WORK/sync-held" -ErrorAction Ignore
+    Set-Content $lose 'hold-sync'
+    try {
+        (Wait-Id 'RetryNotebook').SetFocus()
+        Send '{ENTER}'
+        Wait-For 'fresh server check held' { Test-Path "$env:SS_FIXTURE_WORK/sync-held" } | Out-Null
+        Assert ((Wait-Id 'RetryNotebook').Current.HasKeyboardFocus) 'retry retains keyboard focus during setup'
+    } finally { Remove-Item $lose -ErrorAction Ignore }
     Wait-Name 'Hide Fixture notes' $types::Button | Out-Null
     Wait-Synced
     Assert (-not (Find-Name 'Hide Personal Notes')) 'peer notebook prevented duplicate setup'
