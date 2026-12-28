@@ -132,6 +132,8 @@ sign_in() {
   for i in $(seq 1 60); do
     $UI dump "$x"; ids="$($UI ids "$x")"
     if grep -qx sync_now <<<"$ids"; then log "$phase: dashboard reached"; shot "$phase-dashboard"; return 0; fi
+    # This emulator's WebView is too old for the web app, so the app ends on its recovery screen.
+    if grep -qx web_recovery_message <<<"$ids"; then log "$phase: recovery reached"; shot "$phase-recovery"; return 0; fi
     if grep -qx permission_allow_button <<<"$ids"; then $UI tap "$x" id:permission_allow_button; sleep 2; continue; fi
     # The web sign-in opens by itself where it can run. Its server form (#server) hands the URL to the native form.
     if grep -qx server <<<"$ids"; then
@@ -182,10 +184,18 @@ sign_in() {
   log "$phase: dashboard not reached"; shot "$phase-stuck"; cp "$x" "$OUT/$phase-stuck.xml"; return 1
 }
 
+# Taps Sync now: on the dashboard of older releases, or on the recovery screen, where it is below the fold.
 tap_sync() {
-  local x="$OUT/$1-sync.xml"
-  launch; $UI dump "$x"
-  $UI tap "$x" id:sync_now && log "$1: sync_now tapped" || log "$1: sync_now not found"
+  local x="$OUT/$1-sync.xml" id
+  launch
+  for _ in 1 2 3 4 5; do
+    $UI dump "$x"
+    for id in sync_now web_recovery_sync; do
+      $UI tap "$x" "id:$id" && { log "$1: $id tapped"; return; }
+    done
+    adb shell input swipe 160 420 160 120 300; sleep 1
+  done
+  log "$1: sync button not found"
 }
 
 # Watches phase $1 for up to $2 seconds until the address book holds $3 distinct contacts, then
