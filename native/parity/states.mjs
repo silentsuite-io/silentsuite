@@ -156,6 +156,16 @@ export const signedIn = [
     } },
   { name: 'calendar-edit', path: '/calendar', what: 'Edit an event', whole: true,
     open: async page => { await month(page); await openEvent(page, 'Zahnarzt') } },
+  { name: 'calendar-repeat', path: '/calendar', what: 'Repeat every two weeks for ten occurrences', whole: true,
+    open: async page => {
+      await openEvent(page, 'Planning')
+      const form = dialog(page)
+      await button(form, 'Custom').click()
+      await form.locator('input[name="recurrence-end"]').nth(1).check()
+      const count = form.locator('input[type="number"][max="999"]').last()
+      if (await count.inputValue() !== '10') throw new Error('Expected ten occurrences')
+      await count.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    } },
   { name: 'calendar-edit-series', path: '/calendar', what: 'Edit a series with every section open', whole: true,
     open: async page => {
       await openEvent(page, 'Planning')

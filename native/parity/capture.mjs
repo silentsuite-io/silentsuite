@@ -125,7 +125,7 @@ async function shoot(page, state, size, name, height) {
 
 async function capture(page, states, size) {
   for (const state of states) {
-    if (size.width === 768 && !['calendar-week', 'calendar-picker', 'calendar-month', 'calendar-new', 'calendar-new-all-day', 'calendar-reminders', 'calendar-reminders-all-day', 'calendar-edit', 'tasks-list', 'tasks-open', 'tasks-label-suggestions', 'tasks-label-color', 'signin-form', 'signin-reveal', 'settings-account', 'settings-calendar', 'settings-region', 'settings-appearance', 'settings-security', 'settings-import', 'settings-import-guide', 'settings-import-guide-calendar', 'settings-experimental', 'settings-export', 'settings-extras'].includes(state.name)) continue
+    if (size.width === 768 && !['calendar-week', 'calendar-picker', 'calendar-month', 'calendar-new', 'calendar-new-all-day', 'calendar-reminders', 'calendar-reminders-all-day', 'calendar-edit', 'calendar-repeat', 'tasks-list', 'tasks-open', 'tasks-label-suggestions', 'tasks-label-color', 'signin-form', 'signin-reveal', 'settings-account', 'settings-calendar', 'settings-region', 'settings-appearance', 'settings-security', 'settings-import', 'settings-import-guide', 'settings-import-guide-calendar', 'settings-experimental', 'settings-export', 'settings-extras'].includes(state.name)) continue
     if (only && !only.test(state.name)) continue
     try {
       await page.mouse.move(0, 0)
