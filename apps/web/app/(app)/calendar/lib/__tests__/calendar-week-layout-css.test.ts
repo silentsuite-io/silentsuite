@@ -33,6 +33,12 @@ describe('Schedule-X month layout CSS', () => {
     )
   })
 
+  it('does not force connected phone bars into a single day', () => {
+    expect(globalsCss).not.toMatch(
+      /\.mobile-calendar-grid-scroll \.sx__month-grid-event(?:\.ss-month-multiday)?\s*\{[^}]*\bwidth:\s*100%\s*!important/,
+    )
+  })
+
   it('keeps the chip start time whole and lets only the title truncate', () => {
     const time = globalsCss.match(
       /\.sx-silentsuite-calendar \.sx__month-grid-event \.sx__month-grid-event-time\s*\{([^}]*)\}/,

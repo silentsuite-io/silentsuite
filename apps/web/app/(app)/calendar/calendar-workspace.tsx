@@ -581,7 +581,7 @@ function CalendarPageBody() {
 
       {/* Desktop toolbar */}
       <div className="hidden md:flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="relative flex min-w-0 flex-wrap items-center gap-2">
           <button
             onClick={navigateToday}
             className="no-min-size min-h-10 rounded-xl border border-[rgb(var(--border))] px-3.5 py-1.5 text-sm font-medium text-[rgb(var(--foreground))] transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"

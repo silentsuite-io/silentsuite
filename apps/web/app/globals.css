@@ -890,8 +890,12 @@
     padding: 2px;
   }
 
-  .mobile-calendar-grid-scroll .sx__month-grid-event {
+  /* Preserve Schedule-X’s inline widths for bars spanning multiple days. */
+  .mobile-calendar-grid-scroll .sx__month-grid-event:not(.ss-month-multiday) {
     width: 100% !important;
+  }
+
+  .mobile-calendar-grid-scroll .sx__month-grid-event {
     min-height: 20px;
     border-radius: 5px !important;
     border-inline-start: none !important;

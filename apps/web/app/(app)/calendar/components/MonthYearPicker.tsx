@@ -58,7 +58,7 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
   }
 
   return (
-    <div ref={containerRef} className="relative min-w-0 max-w-full">
+    <div ref={containerRef} className="min-w-0 max-w-full">
       <button
         ref={buttonRef}
         type="button"
@@ -75,7 +75,7 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
         <div
           role="dialog"
           aria-label={label}
-          className="absolute left-0 top-full z-30 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 shadow-xl"
+          className="absolute right-0 top-full z-30 mt-2 w-64 max-w-full rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 shadow-xl"
         >
           <div className="mb-3 flex items-center justify-between gap-2">
             <select

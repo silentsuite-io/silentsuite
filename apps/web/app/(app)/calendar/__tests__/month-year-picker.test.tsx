@@ -32,7 +32,9 @@ describe('MonthYearPicker', () => {
     expect(trigger).toHaveFocus()
 
     fireEvent.click(trigger)
-    yearSelect.focus()
+    const reopenedYear = screen.getByLabelText('Year')
+    reopenedYear.focus()
+    expect(document.activeElement).toBe(reopenedYear)
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(trigger).toHaveFocus()
