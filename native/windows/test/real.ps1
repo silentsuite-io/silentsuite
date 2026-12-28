@@ -926,10 +926,11 @@ function Choose-ImportFile([string] $Kind, [string] $File) {
     # Use File name's access key, then verify the exact fixture path in the
     # foreground picker before opening anything.
     Assert (Test-Path -LiteralPath $File -PathType Leaf) 'the import fixture exists'
-    Assert ($File -match '^[a-zA-Z0-9_ .:/\\-]+$') 'literal SendKeys path'
+    # A short Windows directory name can contain ~, which SendKeys treats as Enter.
+    Assert ($File -cmatch '^[a-zA-Z0-9_ .:/~\\-]+$') 'literal SendKeys path'
     Send '%n'
     Assert ([Native]::Foreground() -eq $script:process.Id -and -not $script:window.Current.IsEnabled) 'open dialog active'
-    Send "^a$File"
+    Send ('^a' + $File.Replace('~', '{~}'))
     Wait-For 'the selected file name in the open dialog' {
         if ($script:window.Current.IsEnabled -or [Native]::Foreground() -ne $script:process.Id) { return $false }
         $items = @(Search ([Windows.Automation.Condition]::TrueCondition) |

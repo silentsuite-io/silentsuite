@@ -465,8 +465,24 @@ Check 'a series cannot end before it starts' {
     $last = & $day 'UntilDate'
     # The last day is a month after the start. Move the start past it.
     Invoke-Element (Wait-Id 'StartDate')
-    foreach ($i in 1..3) { Invoke-Element (Wait-Id 'NextButton'); Start-Sleep -Milliseconds 800 }
-    $item = Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, '15')) |
+    # The calendar behind the editor also has a NextButton. Wait for the
+    # picker, then follow its own month header through each transition.
+    $nextId = [Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, 'NextButton')
+    $picker = Wait-Id 'CalendarView'
+    foreach ($i in 1..3) {
+        $month = (Wait-Id 'HeaderButton').Current.Name
+        $next = Wait-For 'enabled next month in the date picker' {
+            $button = $picker.FindFirst($scope::Descendants, $nextId)
+            if ($button -and $button.Current.IsEnabled -and -not $button.Current.IsOffscreen) { $button }
+        }
+        Invoke-Element $next
+        Wait-For 'the next month header' {
+            $name = (Find-Id 'HeaderButton').Current.Name
+            $name -and $name -ne $month
+        } | Out-Null
+        Start-Sleep -Milliseconds 800
+    }
+    $item = $picker.FindAll($scope::Descendants, [Windows.Automation.PropertyCondition]::new($auto::NameProperty, '15')) |
         Where-Object { $_.GetCurrentPropertyValue($auto::IsSelectionItemPatternAvailableProperty) } | Select-Object -Last 1
     (Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Wait-For 'a start after the last day' { (& $day 'StartDate') -gt $last } | Out-Null

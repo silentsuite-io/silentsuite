@@ -17,7 +17,7 @@ import { startFixtures } from '../../../desktop/test/fixtures/start.mjs'
 
 const [ca, python, ...rest] = process.argv.slice(2)
 const authority = path.join(ca, 'ca.pem')
-const work = mkdtempSync(path.join(tmpdir(), 'real-'))
+const work = mkdtempSync(path.join(process.env.RUNNER_TEMP || tmpdir(), 'real-'))
 const direct = new URL(SYNC_A)
 const proxied = new URL(SYNC_A)
 proxied.port = '8448'
