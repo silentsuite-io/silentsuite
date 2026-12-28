@@ -14,6 +14,7 @@ pub(crate) struct Connected {
     revision: u64,
     stale: bool,
     until: Option<i64>,
+    stale_at: i64,
 }
 
 impl Connected {
@@ -75,10 +76,16 @@ impl Open {
                     ..CollectionView::default()
                 },
                 until,
+                stale_at: 0,
                 revision: 0,
                 stale: true,
             });
             calendar.until = until;
+            calendar.stale_at = source
+                .last_success
+                .as_ref()
+                .and_then(|s| s.parse::<jiff::Timestamp>().ok())
+                .map_or(0, |time| time.as_millisecond() + 600_000);
             if !calendar.valid() {
                 continue;
             }
@@ -98,7 +105,7 @@ impl Open {
                     restarted: false,
                 });
             } else {
-                calendar.stale = source.stale || source.state != "active";
+                calendar.stale = source.stale || source.state != "active" || now() >= calendar.stale_at;
             }
             view.connected.insert(id, calendar);
         }
@@ -106,6 +113,42 @@ impl Open {
 }
 
 impl RealAccount {
+    // Start polling only after this account has confirmed support. A sign-out
+    // drops both the timer and the pending pages with the session.
+    pub(super) fn connection_deadline(&self, open: &Open) -> Option<Instant> {
+        let poll = open.next_connections?;
+        let view = lock(&self.view);
+        let mut next = poll;
+        let clock = now();
+        for entry in view.connected.values() {
+            let stale = (!entry.stale).then_some(entry.stale_at);
+            for end in entry.until.into_iter().chain(stale) {
+                let wait = Duration::from_millis(end.saturating_sub(clock).max(0) as u64);
+                next = next.min(Instant::now() + wait);
+            }
+        }
+        Some(next)
+    }
+
+    pub(super) fn expire_connections(&self) -> bool {
+        let mut view = lock(&self.view);
+        let mut changed = false;
+        view.connected.retain(|_, entry| {
+            let valid = entry.valid();
+            if !entry.stale && now() >= entry.stale_at {
+                changed = true;
+                entry.stale = true;
+            }
+            changed |= !valid;
+            valid
+        });
+        drop(view);
+        if changed {
+            self.tell(CHANGES);
+        }
+        changed
+    }
+
     // All requests run on the account worker. A new list or sign-in replaces
     // pending downloads before any more pages can be requested.
     pub(super) fn connected_page(&mut self) {
@@ -151,7 +194,9 @@ impl RealAccount {
                             return;
                         }
                         if job.pages.apply(calendar).is_some() {
-                            calendar.stale |= job.source.stale || job.source.state != "active";
+                            calendar.stale |= job.source.stale
+                                || job.source.state != "active"
+                                || now() >= calendar.stale_at;
                         }
                     }
                 }
@@ -179,6 +224,10 @@ impl RealAccount {
             return Err(CoreError::SessionEnded);
         }
         if open.is_locked() || open.access == AccountAccess::Unconfirmed {
+            open.next_connections = None;
+            open.downloads.clear();
+            lock(&self.view).connected.clear();
+            self.tell(CHANGES);
             return Err(CoreError::AccessUnconfirmed);
         }
         let server = open.kept.signed_in.borrow().server.clone();
@@ -192,21 +241,48 @@ impl RealAccount {
             return Err(self.report(&Failure::SessionEnded));
         }
         let denied = matches!(&reply, Ok(a) if matches!(a.status, 401 | 403 | 404));
+        let result = listed(reply);
+        if open.next_connections.is_some() {
+            let retry = match &result {
+                Err(CoreError::TooManyAttempts {
+                    retry_after_seconds: Some(seconds),
+                }) => u64::from(*seconds).max(60),
+                _ => 60,
+            };
+            open.next_connections = Some(Instant::now() + Duration::from_secs(retry));
+        }
         if denied {
+            open.next_connections = None;
             open.downloads.clear();
             lock(&self.view).connected.clear();
             let _ = self.changes.send(CoreChange::Calendars);
             let _ = self.changes.send(CoreChange::Events);
         }
-        match listed(reply) {
+        match result {
             Ok(list) => {
+                let seconds = if list.sources.is_empty() { 900 } else { 60 };
+                open.next_connections = Some(Instant::now() + Duration::from_secs(seconds));
                 open.schedule(&list, &mut lock(&self.view));
                 self.tell(CHANGES);
                 Ok(Some(list))
             }
-            // Own servers offer this optional feature only after a successful probe.
-            Err(_) if !server.hosted => Ok(None),
-            Err(error) => Err(error),
+            Err(error) => {
+                let mut view = lock(&self.view);
+                let changed = view.connected.values().any(|entry| !entry.stale);
+                for entry in view.connected.values_mut() {
+                    entry.stale = true;
+                }
+                drop(view);
+                if changed {
+                    self.tell(CHANGES);
+                }
+                // An own server must confirm support before the section appears.
+                if server.hosted {
+                    Err(error)
+                } else {
+                    Ok(None)
+                }
+            }
         }
     }
 }

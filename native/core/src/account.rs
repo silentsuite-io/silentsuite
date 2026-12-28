@@ -110,6 +110,7 @@ struct Open {
     collections: BTreeMap<String, Synced>,
     round: Option<Round>,
     downloads: Vec<connections::Download>,
+    next_connections: Option<Instant>,
     /// Changes the server has not confirmed or not taken.
     queue: Queue,
     /// By the item and the revision a waiting change had made of it: the revision the server gave it.
@@ -429,6 +430,7 @@ impl RealAccount {
             collections: BTreeMap::new(),
             round: None,
             downloads: Vec::new(),
+            next_connections: None,
             queue: Queue::default(),
             accepted: BTreeMap::new(),
             is_connected: false,
@@ -619,8 +621,9 @@ impl RealAccount {
         }
         let check = open.next_check.as_ref().map(NextCheck::left);
         let check = check.map(|left| Instant::now() + left);
-        open.due
-            .map(|due| check.map_or(due, |check| due.min(check)))
+        let ordinary = open.due?;
+        let next = check.map_or(ordinary, |time| ordinary.min(time));
+        Some(self.connection_deadline(open).map_or(next, |t| t.min(next)))
     }
 
     /// Goes on with the sync, or starts one.
@@ -630,13 +633,22 @@ impl RealAccount {
             self.check_access();
             return;
         }
+        if self.expire_connections() {
+            return;
+        }
         let Some(open) = self.open.as_mut() else {
             return;
         };
         // Ordinary sync and queued writes get priority over provider reads.
-        if !open.downloads.is_empty() && open.due.is_some_and(|due| due > Instant::now()) {
-            self.connected_page();
-            return;
+        if open.due.is_some_and(|due| due > Instant::now()) {
+            if !open.downloads.is_empty() {
+                self.connected_page();
+                return;
+            }
+            if open.next_connections.is_some_and(|at| at <= Instant::now()) {
+                let _ = self.calendar_connections();
+                return;
+            }
         }
         let Some(mut round) = open.round.take() else {
             let listed = contained(|| open.list_collections(&self.view));
@@ -1602,11 +1614,16 @@ mod tests {
             let listing = serde_json::json!({"enabled": true, "sources": [{
                 "sourceId": "00000000-0000-4000-8000-000000000003",
                 "state": "active", "epoch": 1, "revision": revision, "label": "Studio",
+                "lastSuccess": jiff::Timestamp::now().to_string(),
                 "stale": false, "pending": 0, "atCapacity": false,
                 "rights": ["read", "update"], "capabilities": ["read", "update"]
             }]});
             json(200, &listing.to_string())
         };
+        let mut partial = pages[2].clone();
+        partial["nextCursor"] = "more".into();
+        let mut reset = pages[1].clone();
+        reset["targetRevision"] = 3.into();
         let http = Script::new([
             challenge(&SALT),
             login(),
@@ -1614,8 +1631,14 @@ mod tests {
             json(200, &pages[0].to_string()),
             json(200, &pages[1].to_string()),
             list(2),
+            json(200, &partial.to_string()),
+            json(503, "{}"),
+            list(2),
             json(200, &pages[2].to_string()),
             list(3),
+            json(409, r#"{"code":"conflict"}"#),
+            json(200, &reset.to_string()),
+            list(4),
             json(403, "{}"),
         ]);
         let store = Arc::default();
@@ -1642,12 +1665,28 @@ mod tests {
         let calendar = lock(&view).calendars().unwrap().remove(0);
         assert_eq!(calendar.name, "Studio");
         assert!(!calendar.can_write);
+        // An automatic refresh fails on page two. The deletion is still private.
+        account.pause();
+        account.open.as_mut().unwrap().next_connections = Some(Instant::now());
+        account.step();
+        account.step();
+        account.step();
+        assert_eq!(events().len(), 2);
+        let old = lock(&view).calendars().unwrap().remove(0);
+        assert!(old.name.contains("out of date"));
         account.calendar_connections().unwrap().unwrap();
         assert_eq!(events().len(), 2);
         account.connected_page();
         let remaining = events();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].title, "Café");
+        account.calendar_connections().unwrap().unwrap();
+        account.connected_page();
+        account.connected_page();
+        assert_eq!(events().len(), 1);
+        let request: serde_json::Value =
+            serde_json::from_slice(http.bodies.borrow().last().unwrap()).unwrap();
+        assert_eq!(request["sinceRevision"], 0);
         account.calendar_connections().unwrap().unwrap();
         account.connected_page();
         assert!(events().is_empty());
