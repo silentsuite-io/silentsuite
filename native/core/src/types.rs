@@ -831,3 +831,50 @@ pub struct DesktopAccount {
     pub storage_percent: Option<u32>,
     pub trial_days_left: Option<u32>,
 }
+
+/// Snapshot used by Settings. Provider calendars are separate from encrypted collections.
+#[derive(Clone, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarConnections {
+    pub enabled: bool,
+    #[serde(default)]
+    pub premium_required: bool,
+    pub sources: Vec<CalendarConnection>,
+}
+
+#[derive(Clone, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct CalendarConnection {
+    pub source_id: String,
+    pub epoch: u64,
+    pub revision: u64,
+    pub state: String,
+    pub label: Option<String>,
+    pub stale: bool,
+    pub pending: u32,
+    pub at_capacity: bool,
+    pub last_success: Option<String>,
+    pub valid_until: Option<String>,
+    pub next_poll: Option<String>,
+    pub capabilities: Vec<String>,
+    pub rights: Vec<String>,
+    pub progress: Option<ConnectionProgress>,
+    pub sync_issue: Option<String>,
+    pub overflow: Option<ConnectionOverflow>,
+}
+
+#[derive(Clone, Deserialize, uniffi::Record)]
+pub struct ConnectionProgress {
+    pub done: u32,
+    pub total: u32,
+}
+
+#[derive(Clone, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionOverflow {
+    pub listed: Option<u32>,
+    pub oversized: u32,
+    pub excess: u32,
+    pub file_label: Option<String>,
+    pub blocked: bool,
+}
