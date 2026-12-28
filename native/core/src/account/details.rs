@@ -1,6 +1,6 @@
 use super::*;
 use crate::admission::Plan;
-use crate::transport::{Method, Request};
+use crate::transport::{api_root, Method, Request};
 
 impl RealAccount {
     /// The self-hosted dashboard checks reachability, not the user's access.
@@ -17,7 +17,10 @@ impl RealAccount {
         }
         let request = Request {
             method: Method::Get,
-            url: server.url,
+            // The web app can redirect the site root even when sync is healthy.
+            url: api_root(&server.url)
+                .join("authentication/is_etebase/")
+                .expect("a relative path"),
             authorization: None,
             body: &[],
             json: true,
