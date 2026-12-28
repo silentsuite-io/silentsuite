@@ -159,19 +159,15 @@ struct EventBars: View {
                 let tips: CGFloat = (left ? 10 : 0) + (right ? 10 : 0)
                 let length = width * CGFloat(bar.last - bar.first + 1) - inset - tips
                 Button { state.editor = .existing(occurrenceID: event.id) } label: {
-                    HStack(spacing: 4) {
-                        if month && !long, let time = event.startText, width >= 100 {
-                            Text(time).monospacedDigit().fixedSize()
+                    let prefix = month && !long ? event.startText.map { $0 + " " } ?? "" : ""
+                    Text(verbatim: prefix + event.gridTitle)
+                        .font(Inter.font(month ? 10.88 : 12, month ? .medium : .semibold))
+                        .padding(.horizontal, 6)
+                        .frame(width: max(1, length), height: long && month ? 21 : 20,
+                               alignment: .leading)
+                        .overlay(alignment: .leading) {
+                            if !month && !left { GridLook.today.frame(width: 4) }
                         }
-                        Text(event.gridTitle)
-                    }
-                    .font(Inter.font(month ? 10.88 : 12, month ? .medium : .semibold))
-                    .padding(.horizontal, 6)
-                    .frame(width: max(1, length), height: long && month ? 21 : 20,
-                           alignment: .leading)
-                    .overlay(alignment: .leading) {
-                        if !month && !left { GridLook.today.frame(width: 4) }
-                    }
                 }
                 .buttonStyle(GridEventStyle(event: event, radius: long && month ? 6 : 4, isBar: !month))
                 .overlay(alignment: .leading) {

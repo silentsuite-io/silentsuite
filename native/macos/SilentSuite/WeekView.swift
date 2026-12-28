@@ -13,7 +13,7 @@ struct WeekView: View {
         let columns = events.map(WeekBlock.arrange)
         GeometryReader { proxy in
             let hours = Hours(columns: columns, space: proxy.size.height, display: state.display)
-            let gutter: CGFloat = proxy.size.width < 700 ? 52 : 75
+            let gutter: CGFloat = proxy.size.width < 620 ? 52 : 75
             ScrollView {
                 VStack(spacing: 0) {
                     headings(days)
@@ -312,9 +312,10 @@ private struct BlockLabel: View {
         let end = event.display.time(CivilDateTime(gmt: event.day.gmtDate().addingTimeInterval(Double(block.end) * 60)))
         Group {
             if height < 36 {
-                HStack(spacing: 6) {
+                HStack(spacing: width < 100 ? 2 : 6) {
                     Text(event.gridTitle).font(Inter.font(10.88, .semibold))
-                    if width > 90 {
+                    // Keep the start readable in a narrow day, but leave overlapping lanes a title.
+                    if width >= 76 {
                         Spacer(minLength: 0)
                         Text(start).font(Inter.font(10.88, .medium)).fixedSize()
                     }
@@ -322,7 +323,7 @@ private struct BlockLabel: View {
             } else {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(event.gridTitle).font(Inter.font(11.52, .semibold))
-                    detail(.clock, start + "–" + end)
+                    detail(.clock, width < 100 ? start : start + " – " + end)
                     if height >= 92 && !event.occurrence.location.isEmpty {
                         detail(.mapPin, event.occurrence.location)
                     }

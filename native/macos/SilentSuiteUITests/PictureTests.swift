@@ -27,6 +27,23 @@ final class PictureTests: AppTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             screenshot(app, "\(name)-\(theme)-1280")
         }
+        func checkCalendar(gridTop: CGFloat, week: Bool) {
+            // The picture job crops to the bottom 800 points. Search is 38 high with 12 below it.
+            let search = app.textFields["search"].frame
+            XCTAssertEqual(search.midY + 19 + 12 - (window.frame.maxY - 800), gridTop, accuracy: 3)
+            let title = app.staticTexts["page-title"].frame
+            let today = app.buttons["Today"].frame
+            XCTAssertEqual(title.midY, today.midY, accuracy: 3)
+            if week {
+                // Monday's 09:30 appointment starts just inside the first column after the hour labels.
+                let meetings = buttons("Stand-up", in: app).allElementsBoundByIndex
+                guard let first = meetings.min(by: { $0.frame.minX < $1.frame.minX }) else {
+                    return XCTFail("Missing Stand-up in Week")
+                }
+                XCTAssertEqual(first.frame.minX - window.frame.minX, window.frame.width < 900 ? 151 : 335, accuracy: 3)
+                XCTAssertTrue(first.label.contains("9:30"), first.label)
+            }
+        }
         func menu(_ name: String, _ button: String, _ item: String) {
             app.buttons[button].click()
             XCTAssertTrue(app.buttons[item].waitForExistence(timeout: 5), app.debugDescription)
@@ -37,6 +54,7 @@ final class PictureTests: AppTestCase {
 
         XCTAssertTrue(app.staticTexts["week-number"].exists, app.debugDescription)
         take("calendar-week")
+        checkCalendar(gridTop: 160, week: true)
         event("Planning", in: app).hover()
         take("calendar-hover-event", keepsPointer: true)
         app.buttons["Today"].hover()
@@ -49,6 +67,7 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
         assertFullMonthRow(app)
         take("calendar-month")
+        checkCalendar(gridTop: 160, week: false)
         app.typeKey("3", modifierFlags: .command)
         take("experimental-agenda")
         app.buttons["Week"].click()
@@ -228,11 +247,13 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.buttons["Expand sidebar"].waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "calendar-week-\(theme)-768")
+        checkCalendar(gridTop: 182, week: true)
         app.buttons["Month"].click()
         XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
         assertFullMonthRow(app)
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "calendar-month-\(theme)-768")
+        checkCalendar(gridTop: 160, week: false)
         app.typeKey("2", modifierFlags: [.command, .option])
         XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["quick-task"].isHittable)

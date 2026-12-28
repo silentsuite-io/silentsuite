@@ -150,13 +150,17 @@ private struct PageTools: View {
     var contentFocused: FocusState<Bool>.Binding
     @State private var width: CGFloat = 1040
 
+    // A 768-point window leaves 680 points with the sidebar collapsed, 496 with it open.
+    private var inlineDate: Bool { width >= (state.mode == .agenda ? 720 : 620) }
+    private var wrapWeek: Bool { state.mode == .week && inlineDate && width < 760 }
+
     var body: some View {
         if let new = state.area.newTitle {
             VStack(spacing: 12) {
                 HStack(spacing: 8) {
                     if state.area == .calendar {
-                        steps
-                        if width >= 720 { dateLabel }
+                        steps.fixedSize()
+                        if inlineDate { dateLabel }
                     } else {
                         Text(state.language.text(state.area.title))
                             .line(.lg, .semibold)
@@ -191,7 +195,7 @@ private struct PageTools: View {
                 } else if state.area != .calendar {
                     SearchField(text: $state.search, requests: state.searchRequests)
                 } else {
-                    if width < 720 {
+                    if !inlineDate {
                         HStack(spacing: 8) {
                             dateLabel
                             Spacer(minLength: 0)
@@ -220,14 +224,19 @@ private struct PageTools: View {
 
     @ViewBuilder private var dateLabel: some View {
         Text(state.title)
-            .line(.lg, .semibold)
+            .lineLimit(wrapWeek ? 2 : 1)
+            .paragraph(.lg, .semibold)
+            .frame(width: wrapWeek ? 142 : nil, height: TextSize.lg.height * (wrapWeek ? 2 : 1), alignment: .leading)
             .foregroundStyle(Look.foreground)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("page-title")
+            .help(state.title)
             .layoutPriority(1)
         if state.mode == .week {
             Text("Week \(state.weekNumber)")
-                .line(.xs, .medium)
+                .lineLimit(wrapWeek ? 2 : 1)
+                .paragraph(.xs, .medium)
+                .frame(width: wrapWeek ? 36 : nil)
                 .foregroundStyle(Look.muted)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
