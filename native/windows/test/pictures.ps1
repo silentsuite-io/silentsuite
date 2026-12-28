@@ -499,6 +499,10 @@ foreach ($theme in 'light', 'dark') {
         foreach ($menu in ('calendar-menu-default', 'Personal'), ('calendar-menu', 'Work'), ('calendar-menu-shared', 'Team holidays')) {
             Click-On "Open $($menu[1]) actions"
             Wait-Name 'Change color' | Out-Null
+            if ($menu[0] -eq 'calendar-menu-shared') {
+                Wait-Name 'Only an admin of this shared calendar can delete it.' | Out-Null
+                Assert (-not (Wait-Name 'Delete calendar' $types::MenuItem).Current.IsEnabled) 'shared calendar remains protected'
+            }
             Take $menu[0]
             Close-Menu 'Change color'
         }
