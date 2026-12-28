@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,15 +22,16 @@ const settings = {
   SS_FIXTURE_DIRECT: SYNC_A,
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
+  SS_FIXTURE_MANAGE_USER: 'macos-manage@example.test',
   SS_FIXTURE_PASSWORD: randomBytes(16).toString('hex'),
 }
 
 /** The other client: the library the web app uses, in a process of its own. */
-function otherClient(words, input = '') {
+function otherClient(words, input = '', user = settings.SS_FIXTURE_USER) {
   return execFileSync(process.execPath, [fileURLToPath(new URL('../../core/tests/second-client.mjs', import.meta.url)), ...words.split(' ')], {
     input,
     encoding: 'utf8',
-    env: { ...process.env, ...settings, NODE_EXTRA_CA_CERTS: path.join(ca, 'ca.pem') },
+    env: { ...process.env, ...settings, SS_FIXTURE_USER: user, NODE_EXTRA_CA_CERTS: path.join(ca, 'ca.pem') },
   })
 }
 
@@ -60,6 +61,14 @@ const requests = () => readFileSync(path.join(work, 'logs', 'sync-a.jsonl'), 'ut
 
 const fixtures = await startFixtures({ work, ca, python })
 try {
+  // Keep the destructive tests separate from the import and editing round trips.
+  const management = (command, input) => otherClient(command, input, settings.SS_FIXTURE_MANAGE_USER)
+  const kept = event('Keep', 10)
+  management('signup')
+  management('add', kept)
+  management('birthdays active')
+  management('tasks make')
+  for (let i = 0; i < 20; i++) management('tasks add', task('Clear ' + i))
   otherClient('signup')
   otherClient('add', event('First', 10))
   const before = requests().length
@@ -80,10 +89,19 @@ try {
     otherClient('add', event('Second', 12))
     console.log('The app has read the calendar; the other client added an event')
   }, 500)
+  const change = setInterval(() => {
+    if (!existsSync(path.join(work, 'review-open'))) return
+    clearInterval(change)
+    management('tasks add', task('Arrived during review'))
+    writeFileSync(path.join(work, 'review-changed'), '')
+  }, 500)
   const [status] = await once(tests, 'exit')
+  clearInterval(change)
   clearInterval(watch)
   process.exitCode = status ?? 1
   if (status === 0) {
+    assert.deepEqual(JSON.parse(management('tasks show')), [], 'the task list must survive empty')
+    assert.deepEqual(JSON.parse(management('show')).map(item => item.content), [kept])
     const events = JSON.parse(otherClient('show'))
     const titles = events.map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
     assert.deepEqual(titles, ['Changed', 'Picnic', 'Third'], 'the changes of the app are not on the server')

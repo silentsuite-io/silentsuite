@@ -198,6 +198,18 @@ class AppTestCase: XCTestCase {
         XCTAssertTrue(heading.waitForExistence(timeout: 5))
     }
 
+    func showImportFiles(_ app: XCUIApplication) {
+        app.buttons["manage-clear-calendar"].firstMatch.scroll(byDeltaX: 0, deltaY: -1200)
+        let files = app.buttons["import-files-calendar"]
+        XCTAssertTrue(files.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    func showImportTop(_ app: XCUIApplication) {
+        app.buttons["import-files-calendar"].scroll(byDeltaX: 0, deltaY: 1200)
+        let clear = app.buttons["manage-clear-calendar"].firstMatch
+        XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
     func openExperimental(_ app: XCUIApplication) {
         app.typeKey(",", modifierFlags: .command)
         let experimental = app.buttons["settings-experimental"]

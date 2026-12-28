@@ -238,6 +238,44 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertFalse(app.staticTexts["offline-copy-synced"].exists)
     }
 
+    func testManageImportedDataReviewAndFailure() {
+        let app = launchDemo()
+        openImport(app)
+        let clear = app.buttons["manage-clear-calendar"].firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons.matching(identifier: "manage-clear-calendar").count, 4)
+        XCTAssertEqual(app.buttons.matching(identifier: "manage-delete-calendar").count, 3)
+        XCTAssertFalse(app.buttons.matching(identifier: "manage-clear-calendar").element(boundBy: 3).isEnabled)
+        XCTAssertFalse(app.buttons["manage-clear-notes"].exists)
+        let confirm = app.buttons["manage-confirm"]
+        clear.click()
+        XCTAssertTrue(text("Delete all 3 events from “Personal”? The list will stay.", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("This syncs to all devices and cannot be undone.", in: app).exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(confirm.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+
+        let remove = app.buttons["manage-delete-calendar"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        remove.click()
+        XCTAssertTrue(text("Delete “Personal” and all 3 events in it?", in: app).waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(clear.waitForExistence(timeout: 10))
+        clear.click()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.click()
+        // Demo has no server to acknowledge a clear. No second submission is offered.
+        XCTAssertTrue(text("Couldn’t confirm the change. Sync and check the list before trying again.", in: app)
+            .waitForExistence(timeout: 10))
+        XCTAssertTrue(text("Confirmed deleted: 0 events", in: app).exists)
+        XCTAssertFalse(confirm.exists)
+        app.buttons["manage-done"].click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text("3 events", in: app).waitForExistence(timeout: 10))
+    }
+
     func testImportDestinationsAndMarkdownOptIn() {
         let app = launchDemo()
         openImport(app)
@@ -246,6 +284,7 @@ final class SettingsPageTests: AppTestCase {
             XCTAssertTrue(app.buttons["import-files-" + area].isEnabled)
         }
         XCTAssertFalse(app.buttons["import-files-notes"].exists)
+        showImportFiles(app)
         let calendar = app.popUpButtons["import-list-calendar"]
         calendar.click()
         XCTAssertTrue(calendar.menuItems["Work"].waitForExistence(timeout: 5))
@@ -257,6 +296,7 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
         XCTAssertEqual(app.popUpButtons["import-list-calendar"].value as? String, "Work")
         XCTAssertFalse(app.buttons["import-confirm"].exists)
+        showImportTop(app)
 
         app.buttons["settings-experimental"].click()
         let toggle = app.checkBoxes["import-markdown"]
@@ -266,12 +306,15 @@ final class SettingsPageTests: AppTestCase {
         wait(for: [expectation(for: NSPredicate(format: "value == 1 AND enabled == true"), evaluatedWith: toggle)], timeout: 10)
         app.buttons["settings-import"].click()
         XCTAssertTrue(app.buttons["import-files-notes"].waitForExistence(timeout: 10))
+        showImportFiles(app)
         let restore = app.checkBoxes["import-restore"]
         XCTAssertEqual(restore.value.map { "\($0)" }, "0")
         restore.click()
+        showImportTop(app)
         app.buttons["settings-experimental"].click()
         app.buttons["settings-import"].click()
         XCTAssertTrue(restore.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["manage-clear-notes"].exists)
         XCTAssertEqual(restore.value.map { "\($0)" }, "0")
         app.typeKey("1", modifierFlags: [.command, .option])
         changeAccount(to: "own", server: "https://sync.example.com/Team/", in: app)
@@ -295,6 +338,7 @@ final class SettingsPageTests: AppTestCase {
         openImport(app)
         let studio = text("Studio", in: app)
         XCTAssertTrue(studio.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["manage-clear-calendar"].exists)
         XCTAssertFalse(app.buttons["import-files-calendar"].exists)
         for part in ["Out of date", "Last synced", "2 pending"] {
             XCTAssertTrue(app.staticTexts.matching(NSPredicate(

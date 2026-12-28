@@ -34,6 +34,24 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(problems, [])
     }
 
+    func testCancelClearWithKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        openImport(app)
+        XCTAssertTrue(app.buttons["manage-clear-calendar"].firstMatch.waitForExistence(timeout: 10))
+        for _ in 0..<45 {
+            app.typeKey(.tab, modifierFlags: [])
+            if controls().contains(where: { $0.hasFocus && $0.text.contains("manage-clear-calendar") }) {
+                app.typeKey(.space, modifierFlags: [])
+                XCTAssertTrue(app.buttons["manage-confirm"].waitForExistence(timeout: 5))
+                app.typeKey(.escape, modifierFlags: [])
+                XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(text("3 events", in: app).waitForExistence(timeout: 10))
+                return
+            }
+        }
+        XCTFail("Could not reach Clear events with Tab")
+    }
+
     func testChooseImportFilesWithKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         openImport(app)

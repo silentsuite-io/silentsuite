@@ -15,11 +15,11 @@ final class ServerTests: AppTestCase {
         return value
     }
 
-    private func signIn(_ app: XCUIApplication) throws {
+    private func signIn(_ app: XCUIApplication, user: String = "USER") throws {
         let username = app.textFields["username"]
         XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
         enterOwnServer(try setting("SERVER"), in: app)
-        type(try setting("USER"), into: username)
+        type(try setting(user), into: username)
         type(try setting("PASSWORD"), into: app.secureTextFields["password"])
         app.buttons["Sign In"].click()
     }
@@ -67,6 +67,7 @@ final class ServerTests: AppTestCase {
             let choose = app.buttons["import-files-tasks"]
             XCTAssertTrue(choose.waitForExistence(timeout: 60))
             wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: choose)], timeout: 10)
+            if !choose.isHittable { showImportFiles(app) }
             choose.click()
             let open = app.sheets.buttons["Open"].firstMatch
             XCTAssertTrue(open.waitForExistence(timeout: 10))
@@ -118,6 +119,78 @@ final class ServerTests: AppTestCase {
         show("2", until: "Zinnia copy", in: app)
         XCTAssertTrue(text("Zinnia care", in: app).exists)
         app.typeKey("1", modifierFlags: [.command, .option])
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
+    func testVerifyTaskListManagement() throws {
+        let work = URL(fileURLWithPath: try setting("WORK"), isDirectory: true)
+        let app = launch()
+        try signIn(app, user: "MANAGE_USER")
+        XCTAssertTrue(event("Keep", in: app).waitForExistence(timeout: 60))
+        openImport(app)
+        let clear = app.buttons["manage-clear-tasks"].firstMatch
+        let confirm = app.buttons["manage-confirm"]
+        func review(_ count: Int) {
+            XCTAssertTrue(text("\(count) tasks", in: app).waitForExistence(timeout: 60))
+            XCTAssertTrue(clear.isEnabled)
+            XCTAssertFalse(app.buttons["manage-delete-tasks"].exists)
+            clear.click()
+            XCTAssertTrue(text("Delete all \(count) tasks from “Fixture tasks”? The list will stay.", in: app)
+                .waitForExistence(timeout: 10))
+        }
+        func finish(_ message: String, _ count: Int) {
+            XCTAssertTrue(text(message, in: app).waitForExistence(timeout: 60))
+            XCTAssertTrue(text("Confirmed deleted: \(count) tasks", in: app).exists)
+            XCTAssertFalse(confirm.exists)
+            app.buttons["manage-done"].click()
+            XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        }
+
+        review(20)
+        XCTAssertFalse(text("Birthdays", in: app).exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        review(20)
+        // The second client changes the reviewed list before the user approves.
+        try Data().write(to: work.appendingPathComponent("review-open"))
+        let changed = work.appendingPathComponent("review-changed")
+        let ready = NSPredicate { _, _ in FileManager.default.fileExists(atPath: changed.path) }
+        wait(for: [expectation(for: ready, evaluatedWith: app)], timeout: 30)
+        XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        confirm.click()
+        finish("The list changed. Sync and review it again.", 0)
+
+        // A new decision covers both batches, including the newly arrived task.
+        review(21)
+        screenshot(app, "server-manage-clear")
+        confirm.click()
+        finish("List cleared.", 21)
+        XCTAssertTrue(text("0 tasks", in: app).waitForExistence(timeout: 60))
+        XCTAssertFalse(clear.isEnabled)
+        XCTAssertFalse(app.buttons["manage-delete-calendar"].exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(event("Keep", in: app).waitForExistence(timeout: 10))
+        app.buttons["Add calendar"].click()
+        let field = app.textFields["list-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("Discard")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.checkBoxes["Discard"].waitForExistence(timeout: 30))
+        openImport(app)
+        let remove = app.buttons["manage-delete-calendar"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 60))
+        remove.click()
+        XCTAssertTrue(text("Delete “Discard” and all 0 events in it?", in: app).waitForExistence(timeout: 10))
+        confirm.click()
+        XCTAssertTrue(text("List deleted.", in: app).waitForExistence(timeout: 30))
+        app.buttons["manage-done"].click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(text("1 event", in: app).waitForExistence(timeout: 60))
+        XCTAssertFalse(remove.exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(event("Keep", in: app).waitForExistence(timeout: 10))
+        XCTAssertFalse(app.checkBoxes["Discard"].exists)
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
@@ -269,6 +342,7 @@ final class ServerTests: AppTestCase {
         openImport(app)
         XCTAssertTrue(app.staticTexts["import-unavailable"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["import-files-tasks"].exists)
+        XCTAssertFalse(app.buttons["manage-clear-calendar"].exists)
         app.typeKey("1", modifierFlags: [.command, .option])
         XCTAssertTrue(reconnect.waitForExistence(timeout: 5))
 
@@ -322,6 +396,7 @@ final class ServerTests: AppTestCase {
         openImport(app)
         XCTAssertTrue(app.staticTexts["import-unavailable"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["import-files-tasks"].exists)
+        XCTAssertFalse(app.buttons["manage-clear-calendar"].exists)
         app.typeKey("1", modifierFlags: [.command, .option])
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10), app.debugDescription)

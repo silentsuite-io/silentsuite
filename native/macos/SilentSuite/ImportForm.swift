@@ -2,6 +2,20 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension WindowArea {
+    @MainActor func importLists(_ client: CoreClient) async throws -> [ItemList] {
+        switch self {
+        case .calendar: try await client.calendars().map {
+            ItemList(id: $0.id, name: $0.name, color: $0.color, canWrite: $0.canWrite)
+        }
+        case .tasks: try await client.taskLists()
+        case .contacts: try await client.addressBooks()
+        case .notes: try await client.notebooks()
+        default: []
+        }
+    }
+}
+
 struct ImportSelection: Identifiable {
     let id: UUID
     let account: AppModel.Account
@@ -22,6 +36,8 @@ struct ImportForm: View {
     @State private var owner = Owner()
     @State private var panel: NSOpenPanel?
     @State private var selection: ImportSelection?
+    @State private var management: ListConfirmation?
+    @State private var managed: [ManagedList] = []
     @State private var lists: [WindowArea: [ItemList]] = [:]
     @State private var chosen: [WindowArea: String] = [:]
     @State private var restore = false
@@ -54,12 +70,22 @@ struct ImportForm: View {
                     Text("Some lists couldn’t be checked. Sync and try again.").paragraph(.sm)
                     Button("Check lists again") { Task { await load() } }.buttonStyle(WebButton())
                 }
+                if !managed.isEmpty {
+                    ImportedData(rows: managed, waiting: model.sync?.waitingChanges != 0) { row, deleting in
+                        guard available, !state.isAskingToQuit, model.importID == nil,
+                              model.sync?.waitingChanges == 0 else { return }
+                        let confirmation = ListConfirmation(row: row, deleting: deleting, account: account,
+                                                            scope: model.preferences)
+                        model.importID = confirmation.id
+                        management = confirmation
+                    }
+                }
                 ForEach(areas, id: \.self) { area in
                     if area != .calendar { Divider() }
                     section(area)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Choose up to 10,000 files, 64 MB total. Only writable lists on this server are shown.")
+                    Text("Choose up to 10,000 files, 64 MB total. Only writable lists on this server can receive imports.")
                         .paragraph(.xs)
                     if !model.listChoices.markdownImport {
                         Text("To import Markdown notes, turn on Import Markdown notes in Settings › Experimental.")
@@ -70,9 +96,14 @@ struct ImportForm: View {
             }
         }
         .background(WindowReader { owner.window = $0 })
-        .task(id: Request(generation: model.listGeneration, areas: areas, available: available && selection == nil)) {
+        .task(id: Request(generation: model.listGeneration, areas: areas,
+                          available: available && selection == nil && management == nil)) {
             // Keep the destination fixed and leave the worker free for the next batch.
-            if selection == nil { await load() }
+            if selection == nil && management == nil { await load() }
+        }
+        .sheet(item: $management) { confirmation in
+            ManageListReview(model: model, state: state, confirmation: confirmation)
+                .interactiveDismissDisabled()
         }
         .sheet(item: $selection) { selected in
             ImportReview(model: model, state: state, selection: selected)
@@ -143,25 +174,25 @@ struct ImportForm: View {
     }
 
     private func load() async {
-        guard available else { lists = [:]; return }
+        guard available else { lists = [:]; managed = []; return }
         loading = true
         var fetched: [WindowArea: [ItemList]] = [:]
+        var checked: [ManagedList] = []
         var failed = false
         for area in areas {
             guard !Task.isCancelled, available else { return }
             do {
-                let rows: [ItemList] = switch area {
-                case .calendar: try await model.client.calendars().map {
-                    ItemList(id: $0.id, name: $0.name, color: $0.color, canWrite: $0.canWrite)
-                }
-                case .tasks: try await model.client.taskLists()
-                case .contacts: try await model.client.addressBooks()
-                default: try await model.client.notebooks()
-                }
-                for row in rows where row.canWrite {
+                let rows = try await area.importLists(model.client)
+                for row in rows where row.canWrite || area != .notes {
                     guard !Task.isCancelled, available else { return }
-                    // Provider calendars are read-only. Exclude generated calendars too.
-                    let info = try await model.client.listControls(id: row.id)
+                    // Connected calendars have no ordinary list controls.
+                    let info: ListControls
+                    do { info = try await model.client.listControls(id: row.id) }
+                    catch CoreError.NotFound where area == .calendar && !row.canWrite { continue }
+                    if area != .notes && info.deleteBlock != .generated && info.deleteBlock != .notLoaded {
+                        checked.append(ManagedList(area: area, list: row, controls: info))
+                    }
+                    guard row.canWrite else { continue }
                     switch info.deleteBlock {
                     case .generated, .readOnly, .notLoaded, .unreadable: continue
                     default: fetched[area, default: []].append(row)
@@ -171,6 +202,7 @@ struct ImportForm: View {
         }
         guard !Task.isCancelled, available else { return }
         lists = fetched
+        managed = checked
         for area in areas where chosen[area] == nil {
             let preferred = model.listChoices.defaults[area]
             chosen[area] = fetched[area]?.first(where: { $0.id == preferred })?.id ?? fetched[area]?.first?.id

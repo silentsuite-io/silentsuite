@@ -27,6 +27,23 @@ final class PictureTests: AppTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             screenshot(app, "\(name)-\(theme)-\(width)")
         }
+        func takeManagement(width: Int) {
+            let clear = app.buttons["manage-clear-calendar"].firstMatch
+            XCTAssertTrue(clear.waitForExistence(timeout: 10))
+            let remove = app.buttons["manage-delete-calendar"].firstMatch
+            XCTAssertTrue(window.frame.contains(remove.frame))
+            XCTAssertLessThan(clear.frame.maxX, remove.frame.minX)
+            clear.click()
+            XCTAssertTrue(app.buttons["manage-confirm"].waitForExistence(timeout: 5))
+            take("settings-import-clear", width: width)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(clear.waitForExistence(timeout: 10))
+            showImportFiles(app)
+            XCTAssertTrue(window.frame.contains(app.buttons["import-files-calendar"].frame))
+            take("settings-import-files", width: width)
+            showImportTop(app)
+        }
         func takePicker(width: Int) {
             app.buttons["page-title"].click()
             let december = app.buttons["calendar-month-12"]
@@ -243,7 +260,7 @@ final class PictureTests: AppTestCase {
                 assertImportHeading(app)
                 XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
                 XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
-                XCTAssertTrue(window.frame.contains(app.buttons["import-files-calendar"].frame))
+                takeManagement(width: 1280)
             }
             if name == "export" {
                 XCTAssertTrue(app.buttons["export-notes"].waitForExistence(timeout: 10))
@@ -358,7 +375,7 @@ final class PictureTests: AppTestCase {
                 assertImportHeading(app)
                 XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
                 XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
-                XCTAssertTrue(window.frame.contains(app.buttons["import-files-calendar"].frame))
+                takeManagement(width: 768)
             case "experimental": XCTAssertTrue(app.checkBoxes["offline-copy"].waitForExistence(timeout: 5))
             default: XCTAssertTrue(app.buttons["accent-emerald"].waitForExistence(timeout: 5))
             }
