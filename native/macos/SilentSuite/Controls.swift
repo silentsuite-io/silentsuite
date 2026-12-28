@@ -287,14 +287,20 @@ struct Select<Value: Hashable>: View {
 /// Under the bar, in amber. It pushes the page down.
 struct Banner<Content: View>: View {
     let icon: Lucide
+    var multiline = false
     @ViewBuilder let content: Content
 
-    var body: some View {
+    private var row: some View {
         HStack(spacing: 8) {
             Icon(icon, 16).foregroundStyle(Color(light: 0xD97706, dark: 0xFBBF24))
             content
         }
-        .line(.sm)
+    }
+
+    var body: some View {
+        Group {
+            if multiline { row.paragraph(.sm) } else { row.line(.sm) }
+        }
         .foregroundStyle(Color(light: 0x92400E, dark: 0xFDE68A))
         .buttonStyle(BannerButton())
         .frame(maxWidth: .infinity, alignment: .leading)

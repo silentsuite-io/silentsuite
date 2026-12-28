@@ -66,6 +66,47 @@ final class ServerTests: AppTestCase {
         open.click()
     }
 
+    // The fixture client checks the original calendar independently after sign-out.
+    func testVerifyCalendarMove() throws {
+        _ = try setting("MOVE_USER")
+        let app = launch()
+        try signIn(app, user: "MOVE_USER")
+        let original = event("Lunch", in: app)
+        XCTAssertTrue(original.waitForExistence(timeout: 60), app.debugDescription)
+        app.buttons["Add calendar"].click()
+        let field = app.textFields["list-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("Outings")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.checkBoxes["Outings"].waitForExistence(timeout: 30))
+        original.click()
+        let destination = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'event-calendar-' AND label == 'Outings'")).firstMatch
+        XCTAssertTrue(destination.waitForExistence(timeout: 30), app.debugDescription)
+        clickEditorControl(destination, in: app)
+        replaceTitle("Team lunch", in: app)
+        app.buttons["Save"].click()
+        choose("confirm-event-move", in: app)
+        let moved = event("Team lunch", in: app)
+        XCTAssertTrue(moved.waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(moved.label.contains("Outings"), moved.label)
+        XCTAssertTrue(original.waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["event-move-notice"].exists)
+        signOut(app)
+        try signIn(app, user: "MOVE_USER")
+        XCTAssertTrue(moved.waitForExistence(timeout: 60), app.debugDescription)
+        XCTAssertTrue(moved.label.contains("Outings"), moved.label)
+        XCTAssertFalse(original.exists)
+        moved.click()
+        XCTAssertTrue(destination.waitForExistence(timeout: 30))
+        XCTAssertTrue(destination.isSelected)
+        XCTAssertEqual(app.textFields["location"].value as? String, "Studio")
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     // The second client checks both wall times, both TZIDs and the untouched floating format.
     func testVerifyEventTimeZones() throws {
         _ = try setting("ZONE_USER")

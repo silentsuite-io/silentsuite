@@ -23,6 +23,7 @@ const settings = {
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
   SS_FIXTURE_WELCOME_USER: 'macos-welcome@example.test',
+  SS_FIXTURE_MOVE_USER: 'macos-move@example.test',
   SS_FIXTURE_ZONE_USER: 'macos-zone@example.test',
   SS_FIXTURE_SPLIT_USER: 'macos-split@example.test',
   SS_FIXTURE_PATTERN_USER: 'macos-pattern@example.test',
@@ -85,6 +86,9 @@ try {
   const patterns = (command, input) => otherClient(command, input, settings.SS_FIXTURE_PATTERN_USER)
   patterns('signup')
   const today = new Date()
+  const moveClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_MOVE_USER)
+  moveClient('signup')
+  moveClient('add', event('Lunch', 12, today).replace('END:VEVENT', 'LOCATION:Studio\r\nEND:VEVENT'))
   const zoneClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_ZONE_USER)
   zoneClient('signup')
   const zoneDay = today.toISOString().slice(0, 10).replaceAll('-', '')
@@ -175,6 +179,7 @@ try {
     const brought = JSON.parse(welcome('tasks show'))
     const expected = ['Family picnic', ...Array.from({ length: 60 }, (_, i) => 'Welcome task ' + (i + 1))]
     assert.deepEqual(brought.map(({ content }) => content.match(/^SUMMARY:(.*)$/m)?.[1]).sort(), expected.sort())
+    assert.deepEqual(JSON.parse(moveClient('show')), [], 'moving must remove the source after saving the copy')
     const zoned = JSON.parse(zoneClient('show')).map(({ content }) => content.replaceAll('\r\n ', ''))
     assert.equal(zoned.length, 4)
     const times = title => zoned.find(text => text.includes('SUMMARY:' + title + '\r\n'))?.match(/^DT(?:START|END).*$/gm)

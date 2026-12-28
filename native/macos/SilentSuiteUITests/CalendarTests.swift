@@ -130,6 +130,93 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(drawn.frame.height, 72, accuracy: 2)
     }
 
+    func testMoveWholeSeriesBetweenCalendars() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        let before = buttons("Stand-up", in: app).count
+        XCTAssertGreaterThan(before, 1)
+        event("Stand-up", in: app).click()
+        let personal = app.buttons["event-calendar-personal"]
+        XCTAssertTrue(personal.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["event-calendar-holidays"].exists)
+        XCTAssertTrue(app.buttons["event-calendar-work"].isSelected)
+        clickEditorControl(personal, in: app)
+        XCTAssertFalse(app.buttons["Delete"].firstMatch.isEnabled)
+        replaceTitle("Team check-in", in: app)
+        app.typeKey(.return, modifierFlags: [])
+        let move = app.windows.buttons["confirm-event-move"].firstMatch
+        XCTAssertTrue(move.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(move.label, "Move all events")
+        XCTAssertFalse(app.buttons["Only This Event"].exists)
+        XCTAssertFalse(app.buttons["This and all future events"].exists)
+        XCTAssertTrue(text("Events changed on their own stay as they are.", in: app).exists)
+        screenshot(app, "move-series")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(move.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "Team check-in")
+        XCTAssertTrue(personal.isSelected)
+        app.buttons["Save"].click()
+        choose("confirm-event-move", in: app)
+        let saved = event("Team check-in", in: app)
+        XCTAssertTrue(saved.waitForExistence(timeout: 10))
+        XCTAssertFalse(event("Stand-up", in: app).exists)
+        XCTAssertEqual(buttons("Team check-in", in: app).count, before)
+        XCTAssertTrue(buttons("Team check-in", in: app).allElementsBoundByIndex.allSatisfy {
+            $0.label.contains("Personal")
+        })
+        saved.click()
+        XCTAssertTrue(personal.waitForExistence(timeout: 10))
+        XCTAssertTrue(personal.isSelected)
+    }
+
+    func testRefusedMoveRetainsDraftAndCanKeepOriginalCalendar() {
+        let app = launchDemo()
+        event("Zahnarzt Müller", in: app).click()
+        let work = app.buttons["event-calendar-work"]
+        XCTAssertTrue(work.waitForExistence(timeout: 10))
+        replaceTitle("refused", in: app)
+        work.click()
+        app.buttons["Save"].click()
+        let move = app.windows.buttons["confirm-event-move"].firstMatch
+        XCTAssertTrue(move.waitForExistence(timeout: 5))
+        XCTAssertEqual(move.label, "Move event")
+        move.click()
+        waitForProblem(containing: "Sync and review both calendars", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "refused")
+        XCTAssertEqual(app.textFields["location"].value as? String, "Hauptstraße 12")
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        XCTAssertTrue(work.isSelected)
+        app.buttons["event-calendar-personal"].click()
+        replaceTitle("Still personal", in: app)
+        save(in: app)
+        let saved = event("Still personal", in: app)
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(saved.label.contains("Personal"), saved.label)
+    }
+
+    func testPendingMoveClosesWithAccountNotice() {
+        let app = launchDemo()
+        event("Zahnarzt Müller", in: app).click()
+        let work = app.buttons["event-calendar-work"]
+        XCTAssertTrue(work.waitForExistence(timeout: 10))
+        work.click()
+        replaceTitle("unconfirmed", in: app)
+        app.buttons["Save"].click()
+        choose("confirm-event-move", in: app)
+        let notice = app.staticTexts["event-move-notice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("The original stays. A copy may still arrive. Check both calendars after sync. Don’t repeat the move.", in: app).exists)
+        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5))
+        app.buttons["Check Again"].click()
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(notice.exists)
+        changeAccount(to: "someone-else", in: app)
+        XCTAssertFalse(notice.exists)
+        event("Stand-up", in: app).click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["event-calendar-personal"].exists)
+        XCTAssertFalse(app.popUpButtons["calendar"].exists)
+    }
+
     func testMoveOneWeeklyDayAndRetryCollisionAsSingleEvent() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -652,9 +739,10 @@ final class CalendarTests: AppTestCase {
         let app = launchDemo()
         event("Zahnarzt Müller", in: app).click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
-        // The core cannot move an event to another calendar yet.
+        XCTAssertTrue(app.buttons["event-calendar-work"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.popUpButtons["calendar"].exists, app.debugDescription)
-        XCTAssertFalse(app.buttons["event-calendar-work"].exists)
+        XCTAssertTrue(app.buttons["event-calendar-personal"].isSelected)
+        XCTAssertFalse(app.buttons["event-calendar-work"].isSelected)
         replaceTitle("conflict", in: app)
         app.buttons["Save"].click()
         let reload = app.buttons["Discard and Reload"]
@@ -771,6 +859,10 @@ final class CalendarTests: AppTestCase {
         app.windows.buttons["Edit"].firstMatch.click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, "Planning and review")
+        // A kept draft can be corrected but cannot start a cross-calendar move.
+        XCTAssertFalse(app.popUpButtons["calendar"].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["event-calendar-work"].exists)
+        XCTAssertFalse(app.buttons["event-calendar-personal"].exists)
         XCTAssertTrue(text("The schedule changed. Review the date, repeat and reminders before saving.", in: app).exists,
                       app.debugDescription)
         screenshot(app, "date-reset")

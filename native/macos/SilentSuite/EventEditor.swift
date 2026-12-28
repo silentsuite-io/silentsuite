@@ -13,7 +13,10 @@ struct EventEditor: View {
     @State private var filled: EventDraft?
     /// The core fitted a kept change to a different schedule or conflicting reminders.
     @State private var isScheduleReset = false
-    /// Those a new event can be in. Taken once: when the session ends, none can be changed.
+    @State private var session: SessionState?
+    @State private var checked: MoveRequest?
+    @State private var destinations: [Calendar] = []
+    /// Keep a snapshot for new events and for the original name if access changes.
     @State private var calendars: [Calendar] = []
     @State private var question: SeriesAction?
     @State private var owner: AccountPreferences?
@@ -43,12 +46,13 @@ struct EventEditor: View {
     }
 
     var body: some View {
-        EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true,
+        EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true && (!moving || moveAction != nil),
                     hasTyped: form.map { !$0.canSave || $0.draft != filled } ?? false,
                     isStored: details != nil, save: askOrSave, delete: askToDelete, reload: reload,
-                    adopt: findSaved, eventSummary: summary) {
+                    adopt: findSaved, eventSummary: summary, movingEvent: moving) {
             if let form = Binding($form) {
-                EventFields(model: editor.model, form: form, original: filled?.span, calendars: calendars, fixedCalendar: fixedCalendar,
+                EventFields(model: editor.model, form: form, original: filled?.span, calendars: shownCalendars,
+                            storedID: details?.draft.calendarId, canMove: canMove,
                             isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
             }
         }
@@ -57,13 +61,23 @@ struct EventEditor: View {
             Button("Delete Event", role: .destructive) { delete(.allOccurrences) }
         }
         .sheet(item: $question) { action in
-            SeriesScope(action: action, allowSingle: action == .delete || canChangeOnlyThis,
-                        futureChanges: futureChanges, warning: action == .edit ? seriesWarning : nil) { scope in
+            SeriesScope(action: action, allowSingle: !moving && (action == .delete || canChangeOnlyThis),
+                        futureChanges: moving ? nil : futureChanges,
+                        warning: action != .delete && details?.repeats == true ? seriesWarning : nil) { scope in
                 guard question == action else { return }
                 question = nil
                 guard editor.canEdit, !editor.isClosed, editor.window.editor == target,
                       !editor.window.isAskingToQuit, !editor.model.hasEnded, !editor.model.isLocked,
                       owner === editor.model.preferences, !editor.model.preferences.signingOut else { return }
+                if case .move = action {
+                    guard scope == .allOccurrences, moving, action == moveAction else {
+                        editor.problem = .other(moveUnavailable)
+                        return
+                    }
+                    save(scope, confirmedMove: true)
+                    return
+                }
+                guard !moving else { return }
                 if scope == .thisAndFuture && futureChanges == nil {
                     editor.problem = .other(String(localized: "The event changed. Check the series before trying again."))
                     return
@@ -72,8 +86,24 @@ struct EventEditor: View {
             }
             .disabled(editor.window.isAskingToQuit)
         }
+        .task(id: moveRequest) {
+            checked = nil
+            guard let request = moveRequest else { return }
+            var allowed: [Calendar] = []
+            for calendar in request.calendars {
+                guard !Task.isCancelled, request == moveRequest else { return }
+                if let controls = try? await client.listControls(id: calendar.id),
+                   controls.canEdit, controls.deleteBlock == nil {
+                    allowed.append(calendar)
+                }
+            }
+            guard !Task.isCancelled, request == moveRequest else { return }
+            destinations = allowed
+            checked = request
+        }
         .task {
             owner = editor.model.preferences
+            session = editor.model.session
             calendars = editor.model.calendars.filter(\.canWrite)
             switch target {
             case .new(let day, let minutes):
@@ -119,7 +149,7 @@ struct EventEditor: View {
         }
         // Removing the rule or changing between timed and all-day events drops overrides.
         if let form, form.repeats == .never {
-            if futureChanges != nil {
+            if !moving && futureChanges != nil {
                 warnings.append(String(localized: "Choose “This and all future events” to end the series here. “All events” keeps only the first date and removes all individual edits."))
             } else {
                 warnings.append(String(localized: "Only the first event in the series remains. All later dates and all individual edits are deleted."))
@@ -132,10 +162,58 @@ struct EventEditor: View {
         return warnings.joined(separator: " ")
     }
 
-    /// The core cannot move an event to another calendar yet.
-    private var fixedCalendar: String? {
-        guard let details else { return nil }
-        return editor.model.calendars.first { $0.id == details.draft.calendarId }?.name ?? ""
+    private struct MoveUnavailable: Error {}
+
+    private struct MoveRequest: Equatable {
+        let revision: String
+        let generation: Int
+        let calendars: [Calendar]
+    }
+
+    private var moving: Bool {
+        guard let details, let form else { return false }
+        return form.calendarID != details.draft.calendarId
+    }
+
+    private var moveUnavailable: String {
+        String(localized: "Cannot move this event. Sync and review both calendars, or keep your edits in the original calendar.")
+    }
+
+    private var moveRequest: MoveRequest? {
+        let model = editor.model
+        // File imports use the same remembered, unlocked, idle own-server gate.
+        guard let details, details.canWrite, editor.keptID == nil, editor.revision == details.revision,
+              owner === model.preferences, session == model.session, model.canImportFiles,
+              model.importID == nil, !model.failed, model.sync?.waitingChanges == 0, model.waiting.isEmpty
+        else { return nil }
+        switch target {
+        case .existing, .reschedule: break
+        default: return nil
+        }
+        guard hasCurrentRevision(details) else { return nil }
+        let lists = model.calendars.filter(\.canWrite)
+        guard lists.count > 1, lists.contains(where: { $0.id == details.draft.calendarId }) else { return nil }
+        return MoveRequest(revision: details.revision, generation: model.listGeneration, calendars: lists)
+    }
+
+    private var canMove: Bool {
+        guard let details, let request = moveRequest, checked == request, destinations.count > 1,
+              destinations.contains(where: { $0.id == details.draft.calendarId }) else { return false }
+        return destinations.contains { $0.id == form?.calendarID }
+    }
+
+    private var shownCalendars: [Calendar] {
+        guard let details else { return calendars }
+        if canMove { return destinations }
+        let source = details.draft.calendarId
+        return editor.model.calendars.contains { $0.id == source } ? editor.model.calendars : calendars
+    }
+
+    private var moveAction: SeriesAction? {
+        guard moving, canMove, let details,
+              let source = destinations.first(where: { $0.id == details.draft.calendarId }),
+              let destination = destinations.first(where: { $0.id == form?.calendarID }) else { return nil }
+        return .move(from: source.name, to: destination.name, series: details.repeats)
     }
 
     private func visibleOccurrence(_ details: EventDetails) -> Occurrence? {
@@ -154,16 +232,20 @@ struct EventEditor: View {
         case .existing, .reschedule: break
         default: return nil
         }
+        return hasCurrentRevision(details) ? count : nil
+    }
+
+    private func hasCurrentRevision(_ details: EventDetails) -> Bool {
         if let occurrence = visibleOccurrence(details) {
-            return !occurrence.waiting && occurrence.revision == details.revision ? count : nil
+            return !occurrence.waiting && occurrence.revision == details.revision
         }
-        return outsideGridRevision == details.revision ? count : nil
+        return outsideGridRevision == details.revision
     }
 
     private func show(_ details: EventDetails) async {
         // Only Occurrence carries the pending flag. A reminder can open a date outside the grid.
         outsideGridRevision = nil
-        if details.futureChanges != nil, visibleOccurrence(details) == nil {
+        if details.canWrite, visibleOccurrence(details) == nil {
             let start = EventForm(details.draft, displayZone: editor.model.display.zone).start
             let before = CivilDate(gmt: start.addingTimeInterval(-86400))
             let days = try? await client.days(firstDay: before, dayCount: 3, displayZone: editor.window.display.zone)
@@ -213,6 +295,8 @@ struct EventEditor: View {
             // In a calendar that became read-only it is as good as gone.
             guard now.canWrite || calendars.isEmpty else { throw CoreError.NotFound }
             use(now)
+            // A recovered edit never authorizes a calendar move.
+            draft.calendarId = now.draft.calendarId
             // Older kept drafts omit these fields. Show current values without claiming an edit.
             if draft.labels == nil { draft.labels = now.draft.labels }
             if draft.reminders == nil { draft.reminders = now.draft.reminders }
@@ -251,7 +335,7 @@ struct EventEditor: View {
             guard let now = try? await client.eventDetails(occurrenceId: event.id), now.canWrite,
                   EventForm(now.draft, displayZone: editor.model.display.zone).draft == saved else { continue }
             use(now)
-            // The core cannot move it to the one the user may have chosen.
+            // Adopt the stored calendar without authorizing a move.
             form?.calendarID = saved.calendarId
             editor.keptID = nil
             return
@@ -262,6 +346,7 @@ struct EventEditor: View {
     private var canChangeOnlyThis: Bool { details?.draft.repeat == form?.draft.repeat }
 
     private func askToDelete() {
+        guard !moving else { return }
         if details?.repeats == true { question = .delete }
         else { isAskingToDelete = true }
     }
@@ -271,6 +356,9 @@ struct EventEditor: View {
             editor.closeUnchanged()
         } else if form?.endsTooEarly(old: details?.draft.repeat) == true {
             editor.problem = .other(String(localized: "The last day is before the start."))
+        } else if moving {
+            guard let moveAction else { return }
+            question = moveAction
         } else if details?.repeats == true {
             question = .edit
         } else {
@@ -278,14 +366,22 @@ struct EventEditor: View {
         }
     }
 
-    private func save(_ scope: EditScope) {
-        guard let form, form.canSave else { return }
+    private func save(_ scope: EditScope, confirmedMove: Bool = false) {
+        guard let form, form.canSave, confirmedMove == moving else { return }
         var draft = form.draft
         // nil preserves the stored categories, including occurrence overrides.
         // An explicit empty array removes the last label.
         if let details, details.draft.labels == draft.labels { draft.labels = nil }
         // Compare with the server because the initial form can contain a kept edit.
         if let details, details.draft.reminders == draft.reminders { draft.reminders = nil }
+        if confirmedMove {
+            guard scope == .allOccurrences, let details, let session, let owner,
+                  let request = moveRequest, canMove else { return }
+            editor.run(moving: true) { [draft] in
+                try await move(details, draft, request, session, owner)
+            }
+            return
+        }
         let revision = editor.revision
         editor.run(splitting: scope == .thisAndFuture) { [details, draft] in
             if let details {
@@ -296,6 +392,42 @@ struct EventEditor: View {
             guard scope == .allOccurrences else { throw CoreError.NotFound }
             return try await client.createEvent(draft: draft, replaces: editor.keptID)
         }
+    }
+
+    // Recheck the named calendars and session after consent. Never fall back to updateEvent.
+    private func move(_ details: EventDetails, _ draft: EventDraft, _ request: MoveRequest,
+                      _ session: SessionState, _ owner: AccountPreferences) async throws -> SaveResult {
+        let model = editor.model
+        let lists = try await client.calendars()
+        for id in [details.draft.calendarId, draft.calendarId] {
+            guard let named = request.calendars.first(where: { $0.id == id }), lists.contains(named) else {
+                throw MoveUnavailable()
+            }
+            let controls = try await client.listControls(id: id)
+            guard controls.canEdit, controls.deleteBlock == nil else { throw MoveUnavailable() }
+        }
+        let sync = try await client.syncStatus()
+        guard sync.phase == .idle, sync.waitingChanges == 0,
+              sync.copyState == .kept || sync.copyState == .notKept,
+              try await client.sessionState() == session, owner === model.preferences,
+              request == moveRequest, canMove, editor.window.editor == target,
+              !editor.window.isAskingToQuit, !editor.isClosed else { throw MoveUnavailable() }
+
+        let result = try await client.moveEvent(occurrenceId: details.occurrenceId,
+                                                revision: details.revision, draft: draft)
+        // The account-scoped notice survives dismissal. Never resubmit a partial move.
+        switch result {
+        case .saved: break
+        case .copyPending:
+            owner.moveNotice = String(localized: "The original stays. A copy may still arrive. Check both calendars after sync. Don’t repeat the move.")
+        case .removalPending:
+            owner.moveNotice = String(localized: "The copy is confirmed. Removing the original is pending. Check both calendars after sync. Don’t repeat the move.")
+        case .checkBoth:
+            owner.moveNotice = String(localized: "The copy is confirmed. Removal of the original is uncertain. Check both calendars after sync. Don’t repeat the move.")
+        case .conflict: return .conflict
+        case .refused(let reason): return .refused(reason: reason, detail: "")
+        }
+        return .saved
     }
 
     private func delete(_ scope: EditScope) {
@@ -314,8 +446,8 @@ private struct EventFields: View {
     @Binding var form: EventForm
     let original: EventSpan?
     let calendars: [Calendar]
-    /// Set if the event stays in the calendar it is in.
-    let fixedCalendar: String?
+    let storedID: String?
+    let canMove: Bool
     let isScheduleReset: Bool
     @FocusState.Binding var isTitleFocused: Bool
     @State private var conversionFailed = false
@@ -394,8 +526,7 @@ private struct EventFields: View {
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                 .panel(Look.background, radius: 12)
             }
-            EventCalendar(calendars: fixedCalendar == nil ? calendars : model.calendars,
-                          selected: $form.calendarID, fixed: fixedCalendar)
+            EventCalendar(calendars: calendars, selected: $form.calendarID, storedID: storedID, canMove: canMove)
         }
         .eventCard()
     }

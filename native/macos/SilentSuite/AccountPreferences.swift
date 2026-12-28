@@ -9,6 +9,8 @@ final class AccountPreferences {
     private(set) var pending: Task<Void, Never>?
     var busy: Bool { pending != nil }
     var signingOut = false
+    // A partial move outlives its editor, but never this account.
+    var moveNotice: String?
     private(set) var problem: String?
     private(set) var status: LocalizedStringResource?
     private(set) var reachedServer = false

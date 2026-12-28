@@ -4,26 +4,36 @@ import SwiftUI
 struct EventCalendar: View {
     let calendars: [Calendar]
     @Binding var selected: String
-    let fixed: String?
+    let storedID: String?
+    let canMove: Bool
+
+    private var original: Calendar? { calendars.first { $0.id == storedID } }
+    private var choosing: Bool { storedID == nil || canMove }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Icon(.calendar, 16).foregroundStyle(Look.primaryText).padding(.top, 2)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Calendar").line(.sm, .medium)
-                if let fixed {
-                    // There is no cross-calendar move. Show the stored calendar as text.
-                    if let calendar = calendars.first(where: { $0.id == selected }) {
-                        pill(calendar, chosen: true)
-                    } else {
-                        Text(verbatim: fixed).line(.sm).help(fixed)
-                    }
+                if !choosing {
+                    if let original { pill(original, chosen: true) }
+                    Text("To move an event, use two calendars you own on your own server. Stay signed in and sync all pending changes first.")
+                        .paragraph(.xs).foregroundStyle(Look.muted)
                 } else if calendars.count > 4 {
                     picker
                 } else {
                     ViewThatFits(in: .horizontal) {
                         pills
                         picker
+                    }
+                }
+                if let storedID, selected != storedID {
+                    if canMove, let original {
+                        Text("Moving from “\(original.name)”. Choose the original calendar to keep it there.")
+                            .paragraph(.xs).foregroundStyle(Look.muted)
+                    } else {
+                        Button("Cancel move and keep edits") { selected = storedID }
+                            .accessibilityIdentifier("cancel-event-move")
                     }
                 }
             }

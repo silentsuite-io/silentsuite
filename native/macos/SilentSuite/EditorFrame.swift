@@ -85,7 +85,7 @@ final class EditorState {
         }
     }
 
-    func run(splitting: Bool = false, _ change: @escaping @MainActor () async throws -> SaveResult) {
+    func run(splitting: Bool = false, moving: Bool = false, _ change: @escaping @MainActor () async throws -> SaveResult) {
         guard !isBusy else { return }
         isBusy = true
         problem = nil
@@ -114,7 +114,9 @@ final class EditorState {
             } catch CoreError.Unsupported where splitting, CoreError.InvalidInput where splitting {
                 problem = .other(String(localized: "This series can’t be split safely. Review the schedule or choose another option."))
             } catch {
-                problem = .other(message(for: error))
+                problem = .other(moving
+                    ? String(localized: "Cannot confirm this move. Sync and review both calendars before trying again.")
+                    : message(for: error))
             }
         }
     }
@@ -136,6 +138,7 @@ struct EditorFrame<Fields: View>: View {
     /// naming the kept change, which the core refuses: one that names none would make a second item.
     let adopt: () async -> Void
     var eventSummary: String? = nil
+    var movingEvent = false
     @ViewBuilder let fields: Fields
 
     @Environment(\.dismiss) private var dismiss
@@ -228,10 +231,10 @@ struct EditorFrame<Fields: View>: View {
                 } else if isStored && editor.canWrite {
                     Button("Delete", role: .destructive, action: delete)
                         .buttonStyle(WebButton(kind: .outline))
-                        .disabled(!canSend)
+                        .disabled(!canSend || movingEvent)
                 }
                 if editor.canWrite {
-                    Button("Done", action: save)
+                    Button(movingEvent ? "Move…" : "Done", action: save)
                         .buttonStyle(WebButton(kind: .main, radius: 20))
                         .accessibilityIdentifier("Save")
                         .keyboardShortcut(.defaultAction)
@@ -282,6 +285,10 @@ struct EditorFrame<Fields: View>: View {
             Icon(.triangleAlert, 16).foregroundStyle(Look.Shade.amber500)
             Group {
                 switch problem {
+                case .conflict where movingEvent:
+                    Text("The event changed or already exists there. Sync and review both calendars.")
+                case .refused(let reason) where movingEvent:
+                    Text("\(message(for: reason)) Sync and review both calendars.")
                 case .conflict: Text("This was changed elsewhere. Your change is not saved.")
                 case .refused(let reason): Text(message(for: reason))
                 case .other(let text): Text(text)

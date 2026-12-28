@@ -3,6 +3,7 @@ import SwiftUI
 
 enum SeriesAction: Hashable, Identifiable {
     case edit, delete
+    case move(from: String, to: String, series: Bool)
     var id: Self { self }
 }
 
@@ -22,11 +23,18 @@ struct SeriesScope: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(deleting ? "Delete recurring event" : "Edit recurring event")
-                    .line(.base, .semibold).accessibilityAddTraits(.isHeader)
-                Text(deleting ? "This is a recurring event. Choose how broadly to delete it." :
-                        "This is a recurring event. Choose how broadly to edit it.")
-                    .paragraph(.sm).foregroundStyle(Look.muted)
+                if case .move(let source, let destination, let series) = action {
+                    Text(series ? "Move recurring event" : "Move event")
+                        .line(.base, .semibold).accessibilityAddTraits(.isHeader)
+                    Text("From “\(source)” to “\(destination)”")
+                        .paragraph(.sm).foregroundStyle(Look.muted)
+                } else {
+                    Text(deleting ? "Delete recurring event" : "Edit recurring event")
+                        .line(.base, .semibold).accessibilityAddTraits(.isHeader)
+                    Text(deleting ? "This is a recurring event. Choose how broadly to delete it." :
+                            "This is a recurring event. Choose how broadly to edit it.")
+                        .paragraph(.sm).foregroundStyle(Look.muted)
+                }
             }
             .padding(.horizontal, 20).padding(.vertical, 16)
             Look.border.frame(height: 1)
@@ -39,8 +47,14 @@ struct SeriesScope: View {
                     option(.thisAndFuture, "This and all future events", id: "This and all future events",
                            detail: deleting ? "Remove this and all future occurrences" : "Modify this and all future occurrences")
                 }
-                option(.allOccurrences, "All events", id: "All Events",
-                       detail: deleting ? "Permanently delete all occurrences" : "Modify every occurrence of this event")
+                if case .move(_, _, let series) = action {
+                    option(.allOccurrences, series ? "Move all events" : "Move event", id: "confirm-event-move",
+                           detail: series ? "Only the whole series can move to another calendar." :
+                               "Save your edits in the new calendar and remove the original.")
+                } else {
+                    option(.allOccurrences, "All events", id: "All Events",
+                           detail: deleting ? "Permanently delete all occurrences" : "Modify every occurrence of this event")
+                }
                 if let warning {
                     Text(verbatim: warning).paragraph(.xs).foregroundStyle(Look.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)

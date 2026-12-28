@@ -378,6 +378,14 @@ private struct AccessBar: View {
     var body: some View {
         VStack(spacing: 0) {
             access
+            if case .signedIn = model.session, !model.isLocked, let notice = model.preferences.moveNotice {
+                Banner(icon: .triangleAlert, multiline: true) {
+                    Text(verbatim: notice)
+                        .accessibilityIdentifier("event-move-notice")
+                    Spacer()
+                    Button("Dismiss") { model.preferences.moveNotice = nil }
+                }
+            }
             if !model.waiting.isEmpty && !model.isLocked {
                 bar(.cloudOff) {
                     let titles = model.waiting.map(\.title).filter { !$0.isEmpty }

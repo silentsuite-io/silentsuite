@@ -146,7 +146,9 @@ final class SettingsPageTests: AppTestCase {
         visit.click()
         XCTAssertTrue(zone.waitForExistence(timeout: 5))
         XCTAssertEqual(zone.value as? String, "Asia/Tokyo")
-        XCTAssertFalse(app.buttons["event-calendar-personal"].exists)
+        XCTAssertTrue(app.buttons["event-calendar-personal"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["event-calendar-personal"].isSelected)
+        XCTAssertTrue(app.buttons["event-calendar-work"].isSelected)
         XCTAssertFalse(app.popUpButtons["calendar"].exists)
     }
 
