@@ -148,6 +148,11 @@ export function heldEditRetried(collectionType: EnqueuedEntry['collectionType'],
   if (collectionType === 'notes') owesReplay(accountEpoch)
 }
 
+/** After a refresh failed before it could discover permissions: this tab owes the queue a replay, unless it does already. */
+export function oweReplay(accountEpoch: number) {
+  if (!replayOwed(accountEpoch)) owesReplay(accountEpoch)
+}
+
 function replayOwed(accountEpoch: number) {
   return owedReplay !== null && owedReplay.accountEpoch === accountEpoch && isCurrentAccountEpoch(accountEpoch)
 }
@@ -528,6 +533,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       // First reconcile collection membership so manual sync notices calendars,
       // task lists, or address books deleted or created on another device.
       const syncEngineBeforeReconcile = etebase.syncEngine
+      const undiscovered = etebase.offlineReplayBlocked === true
       await etebase.reconcileCollections()
       assertCurrentAccountEpoch(accountEpoch)
       if (current && !current()) return
@@ -541,7 +547,8 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       // this store or permissions are still to be discovered. A replay of the poll already
       // running is awaited. A queue that cannot be read owes nothing, as before.
       const engine = reconciledEtebase.syncEngine
-      let owed = !source && !afterReplay && replayOwed(accountEpoch) && reconciledEtebase.offlineReplayBlocked !== true
+      // A refresh that found permissions still undiscovered also sends what waited for them.
+      let owed = !source && !afterReplay && (replayOwed(accountEpoch) || undiscovered) && reconciledEtebase.offlineReplayBlocked !== true
       if (owed && !automaticReplay) {
         const mark = owedReplay
         const waits = await changeWaits(guard).catch(() => null)

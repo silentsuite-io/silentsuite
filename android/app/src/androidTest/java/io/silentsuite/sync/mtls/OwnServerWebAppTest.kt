@@ -93,8 +93,8 @@ class OwnServerWebAppTest {
     }
 
     /**
-     * Signs in on the web page, opens the calendar, adds an event that reaches the server and turns on the
-     * offline copy. Without that choice the next step's calendar would rightly stay empty.
+     * Signs in on the web page, opens the calendar, adds an event that reaches the server and waits for the
+     * offline copy, which the app keeps by itself. Without it the next step's calendar would stay empty.
      */
     private fun signIn(name: String, password: String) {
         for (permission in listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
@@ -138,8 +138,7 @@ class OwnServerWebAppTest {
             val token = requireNotNull(SessionBlob.token(session(account)))
             assertFalse("the page holds no token of the server",
                 token in evaluate("JSON.stringify(localStorage) + JSON.stringify(sessionStorage) + document.cookie").toString())
-            evaluate("location.assign('/settings/experimental/')")
-            pressOn("#offline-copy")
+            evaluate("location.assign('/settings/android/#system-sync')")
             await("the offline copy") { shows("Offline copy ready.") }
             screenshot("own-server-offline-copy")
             leave()

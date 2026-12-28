@@ -791,6 +791,18 @@ describe('a replay owed by a note save that failed while the browser was online'
     expect(replay).toHaveBeenCalledTimes(2)
   })
 
+  it('Sync now sends what waited for permissions that a failed refresh left undiscovered', async () => {
+    etebaseMock.state.syncEngine = engine()
+    etebaseMock.state.offlineReplayBlocked = true
+    etebaseMock.state.reconcileCollections.mockImplementationOnce(async () => { etebaseMock.state.offlineReplayBlocked = false })
+    waiting(0, 1)
+    replaySends()
+
+    await syncNow()
+    await syncNow()
+    expect(replay).toHaveBeenCalledOnce()
+  })
+
   it('discovers permissions again when a refresh during the outage left the queue blocked, then sends', async () => {
     etebaseMock.state.syncEngine = engine()
     etebaseMock.state.offlineReplayBlocked = true

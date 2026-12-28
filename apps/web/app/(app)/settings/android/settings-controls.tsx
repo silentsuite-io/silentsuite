@@ -23,6 +23,7 @@ import { AndroidImportGuide, CollectionImport } from './android-import-guide'
 import { AndroidReport, restoreReportDraft, type ReportDraft, type ReportScreen } from './android-report'
 import { AndroidLicenses } from './android-licenses'
 import { RemovedCalendars } from '../collection/linked-calendar'
+import { OfflineCopySetting } from '../experimental/offline-copy-setting'
 import { takeGuideOffer } from '@/app/lib/android-guide-offer'
 import type { AndroidSettingsTopic } from './settings-list'
 import {
@@ -842,6 +843,7 @@ export function AndroidSettingsControls({ topic, plan }: {
       <fieldset disabled={!snapshot || busy} className="min-w-0 space-y-4" aria-label={experimental ? t('experimentalControls') : t('controls')}>
         {rows()}
       </fieldset>
+      {topic === 'sync' && <OfflineCopySetting />}
       {topic === 'appearance' && (
         <Group>
           <ChoiceRow label={languageLabel} value={device?.appLanguage ?? undefined} placeholder={placeholder}
