@@ -798,6 +798,64 @@ Check 'the other client reads calendar, task and restored Markdown imports' {
     Switch-To 'MarkdownImport' $false
     Wait-For 'Markdown disabled' { (Find-Id 'MarkdownImport').Current.IsEnabled -and -not (Test-On 'MarkdownImport') } | Out-Null
 }
+# Only the disposable fixture's tasks. Later tests still need its calendar and contacts.
+function Review-TaskClear([int] $Count) {
+    Open-Preferences 'Import'
+    Wait-For 'last task list ready with the reviewed count' {
+        $button = Find-Id 'ClearTask0'
+        $button.Current.IsEnabled -and $button.Current.Name -eq "Clear tasks · Fixture tasks · $Count tasks"
+    } 70 | Out-Null
+    Assert (-not (Find-Id 'DeleteTask0')) 'cannot delete the last task list'
+    Invoke-Element (Wait-Id 'ClearTask0')
+    Wait-Name 'Clear tasks?' | Out-Null
+    Wait-Name "Delete all $Count tasks from $(Quoted 'Fixture tasks')? The task list will remain. This syncs to all devices and cannot be undone." | Out-Null
+}
+
+Check 'an edit from the other client invalidates clear consent' {
+    $count = @(Get-Stored '' 'tasks').Count
+    Review-TaskClear $count
+    New-TaskText 'After review' | node $otherClient tasks add | Out-Null
+    Invoke-Element (Wait-Name 'Clear tasks' $types::Button)
+    Wait-For 'clear rejected the stale review' {
+        (Find-Id 'ManageStatus').Current.Name -like "The list changed.*Confirmed deletions · 0 of $count."
+    } 70 | Out-Null
+    Assert (@(Get-Stored '' 'tasks').Count -eq ($count + 1)) 'all tasks remain'
+}
+
+Check 'stop after a confirmed clear batch keeps the rest on the server' {
+    $count = @(Get-Stored '' 'tasks').Count
+    Assert ($count -gt 21) 'enough tasks for a second batch'
+    Review-TaskClear $count
+    try {
+        Set-Content $lose 'hold'
+        Invoke-Element (Wait-Name 'Clear tasks' $types::Button)
+        Wait-For 'first clear batch reached the server' { @(Get-Stored '' 'tasks').Count -eq ($count - 20) } 70 | Out-Null
+        Assert (-not (Wait-Id 'AccountButton').Current.IsEnabled) 'no account switch while clearing'
+        Invoke-Element (Wait-Id 'StopClear')
+        Wait-For 'stop acknowledged' {
+            $stopButton = Find-Id 'StopClear'
+            $stopButton -and -not $stopButton.Current.IsEnabled
+        } | Out-Null
+    } finally { Remove-Item $lose -ErrorAction Ignore }
+    Wait-For 'partial count after stop' {
+        (Find-Id 'ManageStatus').Current.Name -like "Clearing stopped.*Confirmed deletions · 20 of $count."
+    } 70 | Out-Null
+    Assert (@(Get-Stored '' 'tasks').Count -eq ($count - 20)) 'no further deletions'
+}
+
+Check 'the other client sees an empty task list after a new review' {
+    $count = @(Get-Stored '' 'tasks').Count
+    Review-TaskClear $count
+    Invoke-Element (Wait-Name 'Clear tasks' $types::Button)
+    Wait-For 'confirmed clear and empty list' {
+        (Find-Id 'ManageStatus').Current.Name -eq "List cleared. Confirmed deletions · $count of $count." -and
+            (Find-Id 'ClearTask0').Current.Name -like '*0 tasks'
+    } 70 | Out-Null
+    Assert (-not (Wait-Id 'ClearTask0').Current.IsEnabled) 'cannot clear an empty list'
+    Assert (@(Get-Stored '' 'tasks').Count -eq 0) 'the fixture list still exists with no tasks'
+    Assert (@(Get-Stored 'FN:Updated Sample' 'contacts').Count -eq 2) 'other collections untouched'
+}
+
 $script:privateView = $false
 
 Check 'closing the window while a change is being saved' {
@@ -907,6 +965,7 @@ Check 'signing in for this time only' {
         (Find-Id 'ImportContact') -and -not (Find-Id 'ImportStatus')
     } | Out-Null
     Assert (-not (Wait-Id 'ImportContact').Current.IsEnabled) 'temporary session cannot import'
+    Assert (-not (Wait-Id 'ClearEvent0').Current.IsEnabled) 'temporary session cannot clear'
     Assert-Disk
 }
 

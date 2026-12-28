@@ -364,6 +364,50 @@ await Check("the session file keeps a session that only Windows can read", () =>
     return Task.CompletedTask;
 });
 
+await Check("clearing keeps the last list and refuses protected or empty contents", () =>
+{
+    SilentSuite.ManagedList Row(ListBlock? block, uint count = 1, bool writable = true, bool admin = true) =>
+        new(new ItemList("id", "Work", "#123456", writable), new ListControls("revision", count, admin, block));
+    Equal(true, Row(null).CanDelete);
+    Equal(true, Row(null, 0).CanDelete);
+    Equal(false, Row(null, 0).CanClear);
+    Equal(false, Row(null, writable: false).CanClear);
+    Equal(false, Row(null, admin: false).CanDelete);
+    foreach (var block in Enum.GetValues<ListBlock>())
+    {
+        Equal(false, Row(block).CanDelete);
+        Equal(block == ListBlock.LastOne, Row(block).CanClear);
+    }
+    return Task.CompletedTask;
+});
+
+await Check("clear yields to sync, follows only confirmed revisions and never repeats a failure", async () =>
+{
+    foreach (var final in Enum.GetValues<ListStatus>())
+    {
+        var revisions = new Queue<string>(["review", "review", "next"]);
+        var totals = new List<uint>();
+        var status = await SilentSuite.ManagedList.Clear("review", () => Task.FromResult(true), revision =>
+        {
+            Equal(revisions.Dequeue(), revision);
+            return Task.FromResult(revisions.Count switch
+            {
+                2 => new ClearBatch(ListStatus.Done, 0, "review"),
+                1 => new ClearBatch(ListStatus.Done, 20, "next"),
+                _ => new ClearBatch(final, final == ListStatus.Done ? 1u : 0u, final == ListStatus.Done ? null : "ignored"),
+            });
+        }, totals.Add);
+        Equal((ListStatus?)final, status);
+        Equal(0, revisions.Count);
+        Equal(final == ListStatus.Done ? 21u : 20u, totals.Last());
+    }
+    uint deleted = 0;
+    var stopped = await SilentSuite.ManagedList.Clear("review", () => Task.FromResult(deleted == 0),
+        _ => Task.FromResult(new ClearBatch(ListStatus.Done, 20, "next")), count => deleted = count);
+    Equal((ListStatus?)null, stopped);
+    Equal(20u, deleted);
+});
+
 await Check("only an approved import can continue across periodic sync", () =>
 {
     bool Ready(SyncPhase phase, bool approved, bool synced = true) =>

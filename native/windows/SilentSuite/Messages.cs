@@ -57,8 +57,9 @@ internal static class Messages
     }
 
     // True if the user chose `action`. Enter and Escape both choose the safe answer.
-    public static Task<bool> Confirm(XamlRoot root, string title, string? text, string action, string cancel = "Cancel") =>
-        Ask(root, title, text, action, cancel, "QuietButton");
+    public static Task<bool> Confirm(XamlRoot root, string title, string? text, string action,
+        string cancel = "Cancel", CancellationToken stop = default) =>
+        Ask(root, title, text, action, cancel, "QuietButton", stop);
 
     public static Task<bool> Choose(XamlRoot root, string title, UIElement content) =>
         Ask(root, title, content, "Apply", "Cancel", "QuietButton");
@@ -68,7 +69,7 @@ internal static class Messages
     public static Task NotYet(XamlRoot root) => Ask(root, NotAvailable, UseWeb, "", "OK", "MainButton");
 
     private static async Task<bool> Ask(
-        XamlRoot root, string title, object? content, string action, string cancel, string cancelStyle)
+        XamlRoot root, string title, object? content, string action, string cancel, string cancelStyle, CancellationToken stop = default)
     {
         if (isAsking) return false;
         isAsking = true;
@@ -88,6 +89,8 @@ internal static class Messages
                 CloseButtonText = cancel,
                 DefaultButton = ContentDialogButton.Close,
             };
+            // An account change or quit must dismiss a pending destructive confirmation.
+            using var registration = stop.Register(dialog.Hide);
             return await dialog.ShowAsync() == ContentDialogResult.Primary;
         }
         finally

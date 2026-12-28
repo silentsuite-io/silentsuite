@@ -19,6 +19,27 @@
       <Setter Property="Margin" Value="12,0,0,4" />
       <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
     </Style>
+    <Style x:Key="ManagedHeading" BasedOn="{StaticResource GroupTitle}" TargetType="TextBlock">
+      <Setter Property="Margin" Value="0,0,0,4" />
+      <Setter Property="AutomationProperties.HeadingLevel" Value="Level4" />
+    </Style>
+    <Style x:Key="ManagedRow" TargetType="Grid">
+      <Setter Property="Background" Value="{ThemeResource background}" />
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="12,8" />
+    </Style>
+    <Style x:Key="ManageButton" BasedOn="{StaticResource OutlineButton}" TargetType="Button">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Padding" Value="12,0" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style x:Key="DeleteListButton" BasedOn="{StaticResource ManageButton}" TargetType="Button">
+      <Setter Property="Foreground" Value="{ThemeResource danger-text}" />
+      <Setter Property="BorderBrush" Value="{ThemeResource red-500}" />
+    </Style>
     <Style x:Key="Option" BasedOn="{StaticResource QuietButton}" TargetType="Button">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
@@ -263,6 +284,19 @@
               <TextBlock Text="Import Data" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
               <TextBlock x:Name="ImportIntro" Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
               <TextBlock x:Name="ImportRestrictionText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+            </StackPanel>
+            <StackPanel x:Name="ManageCard" Style="{StaticResource Card}" Background="{ThemeResource surface}"
+                KeyDown="OnImportKey" Visibility="Collapsed">
+              <StackPanel Spacing="4">
+                <TextBlock Text="Manage imported data" FontWeight="Medium" AutomationProperties.HeadingLevel="Level3" />
+                <TextBlock Style="{StaticResource Label}" Text="Clear the contents of a calendar, task list or address book, or delete extra collections and everything inside them." />
+              </StackPanel>
+              <TextBlock x:Name="ManageNotice" Style="{StaticResource Label}" Visibility="Collapsed" />
+              <TextBlock x:Name="ManageStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+              <Button x:Name="StopClear" Content="Stop after this batch" Click="OnCancelImport" Visibility="Collapsed" />
+              <ContentControl x:Name="ManageOptions" HorizontalContentAlignment="Stretch" IsTabStop="False">
+                <StackPanel x:Name="ManageRows" Spacing="16" />
+              </ContentControl>
             </StackPanel>
             <StackPanel x:Name="ImportActivity" KeyDown="OnImportKey" Spacing="12" Visibility="Collapsed">
               <TextBlock x:Name="ImportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />

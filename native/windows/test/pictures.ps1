@@ -142,6 +142,31 @@ function Wait-Import {
     Wait-Name 'No connected calendars.' | Out-Null
     if ((Get-Sync) -notlike 'Synced *') { Invoke-Element (Wait-Id 'SyncButton') }
     Wait-For 'writable import destinations' { (Find-Id 'ImportContact').Current.IsEnabled } | Out-Null
+    Wait-For 'enabled management buttons' { (Find-Id 'ClearEvent0').Current.IsEnabled } | Out-Null
+}
+
+function Take-ManagedLists {
+    $viewer = Wait-Id 'SettingsScroll'
+    $scroll = Get-Pattern $viewer ([Windows.Automation.ScrollPattern]::Pattern)
+    $view = $viewer.Current.BoundingRectangle
+    $first = (Wait-Id 'ClearEvent0').Current.BoundingRectangle
+    $range = $view.Height * (100 / $scroll.Current.VerticalViewSize - 1)
+    if ($range -gt 0) {
+        $percent = $scroll.Current.VerticalScrollPercent + 100 * ($first.Top - $view.Top - 125) / $range
+        $scroll.SetScrollPercent(-1, [Math]::Min(100.0, [Math]::Max(0.0, $percent)))
+    }
+    Take 'settings-manage'
+    $clear = (Wait-Id 'ClearEvent0').Current.BoundingRectangle
+    $delete = (Wait-Id 'DeleteEvent0').Current.BoundingRectangle
+    Assert ($clear.Top -ge $view.Top -and $clear.Bottom -le $view.Bottom -and $clear.Right -le $delete.Left -and
+        $delete.Right -le $view.Right) 'management actions are visible and separated'
+    Invoke-Element (Wait-Id 'ClearEvent0')
+    Wait-Name 'Clear events?' | Out-Null
+    Take 'settings-manage-confirm'
+    Send '{ESC}'
+    Wait-For 'review dismissed' { (Find-Id 'ImportContact').Current.IsEnabled } | Out-Null
+    $scroll.SetScrollPercent(-1, 100)
+    Take 'settings-import-files'
     $button = (Wait-Id 'ImportEvent').Current.BoundingRectangle
     Assert ($button.Width -gt 0 -and $button.Right -le $corner.Left + $width) 'file picker fits'
 }
@@ -346,6 +371,7 @@ foreach ($theme in 'light', 'dark') {
             if ($route[0] -eq 'Import') { Wait-Import }
             if ($route[0] -eq 'Experimental') { Wait-OfflineCopy $false }
             Take "settings-$($route[1])"
+            if ($route[0] -eq 'Import') { Take-ManagedLists }
         }
         Click-On 'Calendar' $types::RadioButton
         Click-On 'Add calendar'
@@ -456,6 +482,7 @@ foreach ($theme in 'light', 'dark') {
         Show-SettingsSection 'Import'
         Wait-Import
         Take 'settings-import'
+        Take-ManagedLists
         Click-On 'Expand sidebar'
         Take-SignIn
     }

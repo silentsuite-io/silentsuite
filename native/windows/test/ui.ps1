@@ -594,6 +594,7 @@ Check 'data that is locked until there is a connection' {
     Wait-Name 'Connect and sync to see connected calendars.' | Out-Null
     Assert (-not (Find-Id 'RefreshConnections')) 'no provider details while locked'
     Assert (-not (Find-Id 'ImportEvent')) 'no import destinations while locked'
+    Assert (-not (Find-Id 'ClearEvent0')) 'no management while locked'
     Show-SettingsSection 'Experimental'
     Wait-Name 'Connect to the internet to change the offline copy.' | Out-Null
     Wait-Name 'Offline copy setting unavailable' | Out-Null
@@ -1540,6 +1541,37 @@ Check 'changing language updates navigation and keeps a local choice' {
     Wait-Name 'Calendar' $types::RadioButton | Out-Null
 }
 
+Check 'manage imported data distinguishes clearing and deleting and protects read-only rows' {
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'demo sync' { (Get-Sync) -like 'Synced *' } | Out-Null
+    Open-Preferences 'Import'
+    Wait-For 'managed lists ready' { (Find-Id 'ClearEvent0').Current.IsEnabled } | Out-Null
+    foreach ($row in 'Event3', 'Task1', 'Contact1') {
+        Assert (-not (Wait-Id "Clear$row").Current.IsEnabled) 'read-only contents protected'
+        Assert (-not (Find-Id "Delete$row")) 'no delete on read-only list'
+    }
+    Assert (-not (Find-Id 'ClearNote0')) 'no notebook actions'
+    $clear = Wait-Id 'ClearEvent0'
+    $items = ($clear.Current.Name -split ' · ')[-1]
+    $clear.SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Clear events?' | Out-Null
+    Wait-Name "Delete all $items from $(Quoted 'Personal')? The calendar will remain. This syncs to all devices and cannot be undone." | Out-Null
+    Send '{ESC}'
+    Wait-For 'cancel keeps the contents' { $clear.Current.IsEnabled -and $clear.Current.Name.EndsWith($items) } | Out-Null
+    Invoke-Element (Wait-Id 'DeleteEvent0')
+    Wait-Name 'Delete calendar?' | Out-Null
+    Wait-Name "Delete calendar $(Quoted 'Personal') and all $items in it? This syncs to all devices and cannot be undone." | Out-Null
+    Send '{ESC}'
+    Wait-For 'cancel keeps the list' { $clear.Current.IsEnabled } | Out-Null
+    Invoke-Element (Wait-Id 'DeleteEvent0')
+    Invoke-Element (Wait-Name 'Delete calendar' $types::Button)
+    Wait-For 'deletion removes the destination' {
+        (Find-Id 'ClearEvent0').Current.Name -like '*Work*' -and
+            (Find-Id 'ImportEvent').Current.IsEnabled -and (Get-Choice 'Calendar') -eq 'Work'
+    } | Out-Null
+}
+
 Check 'file import requires synced writable destinations and explicit Markdown opt-in' {
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-For 'synced demo lists' { (Get-Sync) -like 'Synced *' } | Out-Null
@@ -1635,6 +1667,7 @@ Check 'connected calendars use the current account and support keyboard refresh'
     Wait-Name 'Studio' | Out-Null
     Wait-Name 'Use the web app to import files for this account.' | Out-Null
     Assert (-not (Find-Id 'ImportEvent')) 'no local file import for hosted accounts'
+    Assert (-not (Find-Id 'ClearEvent0')) 'no management for hosted accounts'
     Assert ((Wait-Id 'ConnectionDetail0').Current.Name -like 'Out of date · Last synced * · 2 pending') 'status, last sync and pending count'
     (Wait-Id 'RefreshConnections').SetFocus()
     Send '{ENTER}'

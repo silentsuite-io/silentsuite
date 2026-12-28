@@ -13,6 +13,7 @@ public sealed partial class SettingsPage
     private bool? markdownEnabled;
     private bool destinationsReady;
     private bool importApproved;
+    private string? manageWarning;
     private CancellationTokenSource? importStop;
     private TaskCompletionSource<DuplicateChoice?>? decision;
 
@@ -23,6 +24,10 @@ public sealed partial class SettingsPage
         destinationsReady = false;
         MarkdownCard.Visibility = ImportActivity.Visibility = Visibility.Collapsed;
         ImportRows.Children.Clear();
+        ManageCard.Visibility = StopClear.Visibility = Visibility.Collapsed;
+        ManageRows.Children.Clear();
+        manageWarning = null;
+        NoticeText(ManageStatus, null);
         ImportStatus.Text = "";
         ImportTitles.ItemsSource = null;
     }
@@ -39,6 +44,9 @@ public sealed partial class SettingsPage
         MarkdownImport.Visibility = markdownEnabled.HasValue ? Visibility.Visible : Visibility.Collapsed;
         var reason = page.ImportRestriction(importApproved);
         ImportOptions.IsEnabled = destinationsReady && reason is null && !page.IsSaving;
+        ManageOptions.IsEnabled = ImportOptions.IsEnabled && page.CopyStatus?.WaitingChanges == 0;
+        NoticeText(ManageNotice, page.CopyStatus?.WaitingChanges > 0
+            ? "Sync pending changes before clearing or deleting." : manageWarning);
         if (decision is not null) ContinueImport.IsEnabled = reason is null && importStop?.IsCancellationRequested == false;
         NoticeText(ImportRestrictionText, reason);
         MarkdownImport.IsEnabled = markdownEnabled.HasValue && reason is null && !page.IsSaving;
@@ -77,23 +85,56 @@ public sealed partial class SettingsPage
         }
         if (markdownEnabled == true)
             ImportIntro.Text = "Import calendar events, tasks, contacts and notes from other apps. Files are read on this device.";
+        await LoadRows(request, refreshFiles: true);
+    }
+
+    private async Task LoadRows(int request, bool refreshFiles, string? removed = null)
+    {
+        if (refreshFiles)
+        {
+            destinationsReady = false;
+            ImportRows.Children.Clear();
+        }
+        ManageRows.Children.Clear();
+        manageWarning = null;
+        ManageCard.Visibility = Visibility.Visible;
         try
         {
             foreach (var kind in Enum.GetValues<ListKind>())
             {
-                if (kind == ListKind.Note && markdownEnabled != true) continue;
+                if (kind == ListKind.Note && (!refreshFiles || markdownEnabled != true)) continue;
                 var lists = await FileLists(kind);
                 if (request != detailRequest) return;
-                AddImportRow(kind, lists.Where(list => list.CanWrite &&
-                    !list.Id.StartsWith("caldav:hosted:", StringComparison.Ordinal)).ToArray());
+                var ordinary = lists.Where(list => list.Id != removed &&
+                    !list.Id.StartsWith("caldav:hosted:", StringComparison.Ordinal)).ToArray();
+                if (refreshFiles) AddImportRow(kind, ordinary.Where(list => list.CanWrite).ToArray());
+                if (kind == ListKind.Note) continue;
+                var rows = new List<ManagedList>();
+                foreach (var list in ordinary)
+                {
+                    // A missing list must not block importing files to the others.
+                    ListControls? controls;
+                    try { controls = await core.ListControls(list.Id); }
+                    catch (CoreException) { controls = null; }
+                    if (request != detailRequest) return;
+                    if (controls is null || controls.DeleteBlock == ListBlock.NotLoaded)
+                        manageWarning = "Some lists are unavailable. Sync and open Import again.";
+                    else if (controls.DeleteBlock != ListBlock.Generated)
+                        rows.Add(new ManagedList(list, controls));
+                }
+                AddManagedGroup(kind, rows);
             }
             destinationsReady = true;
-            ImportActivity.Visibility = Visibility.Collapsed;
+            if (refreshFiles) ImportActivity.Visibility = Visibility.Collapsed;
             ShowImportAccess();
         }
         catch (CoreException)
         {
-            if (request == detailRequest) ReportImport("Could not load destinations. Sync and open Import again.");
+            if (request != detailRequest) return;
+            ManageRows.Children.Clear();
+            manageWarning = "Could not load lists. Sync and open Import again.";
+            ShowImportAccess();
+            if (refreshFiles) ReportImport("Could not load destinations. Sync and open Import again.");
         }
     }
 
@@ -225,6 +266,7 @@ public sealed partial class SettingsPage
     {
         if (importStop is null || importStop.IsCancellationRequested) return;
         importStop.Cancel();
+        StopClear.IsEnabled = false;
         decision?.TrySetResult(null);
         CancelImport.IsEnabled = ContinueImport.IsEnabled = false;
         CancelImport.Content = "Stopping…";
@@ -368,6 +410,11 @@ public sealed partial class SettingsPage
             {
                 try { await core.CancelImport(previewId); }
                 catch (Exception) { message = "Could not confirm cancellation. Sync and check the destination."; }
+            }
+            if (started && Current())
+            {
+                NoticeText(ManageStatus, null);
+                await LoadRows(request, refreshFiles: false);
             }
             importStop = null;
             importApproved = false;
