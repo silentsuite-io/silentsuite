@@ -96,6 +96,25 @@ final class ReminderTests: AppTestCase {
         screenshot(app, "reminder-clicked")
     }
 
+    func testFailedQuitReopensHiddenNote() {
+        let app = launchDemo()
+        turnRemindersOn(app)
+        app.buttons["Notes"].click()
+        let row = text("Planning", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        replaceTitle("refused", in: app)
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 6))
+        hideWindow(app)
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "refused")
+    }
+
     func testClosingHidesTheWindow() {
         let app = launchDemo()
         // Nothing is stored for this one.

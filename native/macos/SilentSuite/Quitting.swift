@@ -5,8 +5,8 @@ import UserNotifications
 
 /// Asks before quitting loses changes: text in the editor, and changes that wait for the server but
 /// could not be stored on this Mac. Closing the only window quits as well, but while reminders are on
-/// it only hides the window. That loses nothing: macOS closes no window with a sheet such as the
-/// editor over it.
+/// it only hides the window. An inline note stays alive in that hidden window, unlike a sheet
+/// which prevents the window from closing.
 ///
 /// The Quit command comes to `quit()`. While a sheet such as the editor is open, macOS itself refuses
 /// to quit when the Dock or a logout asks for it, so nothing is lost then either. The editor must not
@@ -101,7 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 await note.flush()
                 state.isAskingToQuit = false
                 // Leave the editor open for recovery on failure or further typing.
-                guard state.activeNote === note, !note.busy, !note.changed else { return }
+                guard state.activeNote === note else { return }
+                if note.busy || note.changed {
+                    showWindow()
+                    return
+                }
                 quit()
             }
         } else if !state.isAskingToQuit {
