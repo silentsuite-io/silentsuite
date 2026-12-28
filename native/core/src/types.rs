@@ -910,3 +910,11 @@ pub struct ConnectionOverflow {
     pub file_label: Option<String>,
     pub blocked: bool,
 }
+
+/// Shared by the label editor and all the places that show a label.
+#[derive(uniffi::Record)]
+pub struct LabelStyle {
+    pub key: String,
+    pub background: String,
+    pub foreground: String,
+}
