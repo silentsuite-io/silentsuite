@@ -79,11 +79,7 @@ public sealed partial class LabelEditor : UserControl
                     Describe();
                 };
                 palette.Unloaded += (_, _) => current.LabelColorsChanged -= Describe;
-                palette.Click += async (_, _) =>
-                {
-                    await current.ChangeLabelColor(text, palette);
-                    if (palette.IsLoaded) palette.Focus(FocusState.Keyboard);
-                };
+                palette.Click += async (_, _) => await current.ChangeLabelColor(text, palette);
                 contents.Children.Add(palette);
                 var index = Chips.Children.Count;
                 var remove = ActionButton("x");

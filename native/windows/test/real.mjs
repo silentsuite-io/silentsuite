@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:https'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -38,9 +38,14 @@ const proxy = createServer({
     const { pathname } = new URL(incoming.url, proxied)
     const isChange = pathname.endsWith('/item/transaction/')
     const isSingle = !isChange && /\/item\/[^/]+\/$/.test(pathname)
+    // Keep the worker busy while the editor applies a color and closes.
+    if (what === 'hold-sync') {
+      writeFileSync(path.join(work, 'sync-held'), '')
+      while (existsSync(lose)) await setTimeout(100)
+    }
     if (what === 'everything' || (what === 'answers' && !isChange)) return drop()
     if (what === 'unreadable' && isSingle) return answer.writeHead(200).end('?')
-    if (what && what !== 'hold' && what !== 'unreadable' && (pathname.endsWith('/item/') || (isChange && what === 'changes'))) return drop()
+    if (what && what !== 'hold' && what !== 'hold-sync' && what !== 'unreadable' && (pathname.endsWith('/item/') || (isChange && what === 'changes'))) return drop()
     const passed = request({
       // The server closes a connection that waits, which can cross with the next request.
       agent: false, host: '127.0.0.1', port: direct.port, servername: direct.hostname, ca: readFileSync(authority),

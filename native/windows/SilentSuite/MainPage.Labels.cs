@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Text.Json;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -13,7 +14,7 @@ public sealed partial class MainPage
     private readonly Dictionary<string, (SolidColorBrush Fill, SolidColorBrush Ink)> labelBrushes = [];
     private Dictionary<string, string>? labelColors;
     private Task labelLoad = Task.CompletedTask;
-    private bool savingLabel;
+    internal bool SavingLabel { get; private set; }
     private int labelGeneration;
     internal event Action? LabelColorsChanged;
 
@@ -25,8 +26,8 @@ public sealed partial class MainPage
         {
             if (labelColors?.GetValueOrDefault(style.Key) is { } color)
                 style = SilentsuiteCoreMethods.LabelStyle(text, color);
-            brushes = (new SolidColorBrush(Collection.BrushFor(style.Background).Color),
-                new SolidColorBrush(Collection.BrushFor(style.Foreground).Color));
+            brushes = (new SolidColorBrush(Collection.ParseColor(style.Background)),
+                new SolidColorBrush(Collection.ParseColor(style.Foreground)));
             labelBrushes.Add(style.Key, brushes);
         }
         return new TaskChip(text, brushes.Fill, brushes.Ink);
@@ -38,8 +39,8 @@ public sealed partial class MainPage
         foreach (var (key, brushes) in labelBrushes)
         {
             var style = SilentsuiteCoreMethods.LabelStyle(key, colors?.GetValueOrDefault(key));
-            brushes.Fill.Color = Collection.BrushFor(style.Background).Color;
-            brushes.Ink.Color = Collection.BrushFor(style.Foreground).Color;
+            brushes.Fill.Color = Collection.ParseColor(style.Background);
+            brushes.Ink.Color = Collection.ParseColor(style.Foreground);
         }
         LabelColorsChanged?.Invoke();
     }
@@ -47,8 +48,9 @@ public sealed partial class MainPage
     private void LoadLabelColors()
     {
         var generation = ++labelGeneration;
-        PaintLabels(null);
-        if (!savingLabel && !IsLocked && session is SessionState.SignedIn) labelLoad = Read();
+        // This page belongs to one account. Keep its last colors during reauthentication.
+        if (IsLocked) PaintLabels(null);
+        else if (!SavingLabel && session is SessionState.SignedIn) labelLoad = Read();
 
         async Task Read()
         {
@@ -64,13 +66,25 @@ public sealed partial class MainPage
 
     internal async Task ChangeLabelColor(string text, Button anchor)
     {
-        if (session is not SessionState.SignedIn { Access: AccountAccess.ReadWrite } owner || IsSaving) return;
+        if (IsSaving || IsLocked) return;
+        if (session is not SessionState.SignedIn { Access: AccountAccess.ReadWrite } owner)
+        {
+            await Messages.Show(XamlRoot, "Label colors unavailable",
+                new TextBlock { Text = "Sign in with write access to change label colors." });
+            return;
+        }
+        if (SavingLabel)
+        {
+            await Messages.Show(XamlRoot, "Saving label color",
+                new TextBlock { Text = "Wait for the previous color to finish saving." });
+            return;
+        }
+        if (labelLoad.IsCompleted && labelColors is null) LoadLabelColors();
         var generation = labelGeneration;
-        bool Current() => generation == labelGeneration && ReferenceEquals(session, owner)
-            && IsLoaded && anchor.IsLoaded && !IsLocked;
+        bool Current() => generation == labelGeneration && ReferenceEquals(session, owner) && IsLoaded && !IsLocked;
         await labelLoad;
-        if (!Current() || IsSaving) return;
-        if (labelColors is null)
+        if (!Current() || !anchor.IsLoaded || IsSaving || SavingLabel) return;
+        if (labelColors is not { } previous)
         {
             await Messages.Show(XamlRoot, "Label colors unavailable",
                 new TextBlock { Text = "Windows could not read your saved label colors." });
@@ -89,10 +103,13 @@ public sealed partial class MainPage
         picker.ColorChanged += (_, e) => hex.Text = LabelEditor.Hex(e.NewColor);
         hex.TextChanged += (_, _) =>
         {
-            if (LabelData.IsColor(hex.Text)) picker.Color = Collection.BrushFor(hex.Text).Color;
+            if (LabelData.IsColor(hex.Text)) picker.Color = Collection.ParseColor(hex.Text);
         };
         var content = new StackPanel { Spacing = 8, Children = { picker, hex } };
-        if (!await Messages.Choose(XamlRoot, "Change label color", content) || !Current() || IsSaving) return;
+        var apply = await Messages.Choose(XamlRoot, "Change label color", content, applyOnEnter: true);
+        if (!Current() || !anchor.IsLoaded) return;
+        anchor.Focus(FocusState.Keyboard);
+        if (!apply) return;
         var chosen = hex.Text.ToLowerInvariant();
         if (chosen == original) return;
         if (!LabelData.IsColor(chosen))
@@ -101,31 +118,36 @@ public sealed partial class MainPage
             return;
         }
 
-        savingLabel = true;
+        // Apply is independent of the editor from now on. A sync can delay device
+        // storage while the user continues typing, rebuilds the chips or closes the form.
+        var key = SilentsuiteCoreMethods.LabelStyle(text, null).Key;
+        if (key.Length == 0) return;
+        SavingLabel = true;
+        PaintLabels(new Dictionary<string, string>(previous) { [key] = chosen });
+        var saved = false;
         try
         {
-            // Merge with the current table even if another window saved a color.
             var next = LabelData.Read(await core.DeviceValue(LabelKey));
             var state = await core.SessionState();
-            if (!Current() || state is not SessionState.SignedIn { Access: AccountAccess.ReadWrite } user ||
-                user.Username != owner.Username || user.ServerUrl != owner.ServerUrl ||
-                user.Hosted != owner.Hosted || user.Remembered != owner.Remembered) return;
-            var key = SilentsuiteCoreMethods.LabelStyle(text, null).Key;
-            if (key.Length == 0) return;
-            next[key] = chosen;
-            await core.SetDeviceValue(LabelKey, JsonSerializer.Serialize(next));
-            if (generation == labelGeneration) PaintLabels(next);
+            if (Current() && state is SessionState.SignedIn { Access: AccountAccess.ReadWrite } user &&
+                user.Username == owner.Username && user.ServerUrl == owner.ServerUrl &&
+                user.Hosted == owner.Hosted && user.Remembered == owner.Remembered)
+            {
+                next[key] = chosen;
+                await core.SetDeviceValue(LabelKey, JsonSerializer.Serialize(next));
+                saved = true;
+                if (Current()) PaintLabels(next);
+            }
         }
-        catch (Exception error) when (error is JsonException or CoreException)
-        {
-            if (Current()) await Messages.Show(XamlRoot, "Color not saved",
-                new TextBlock { Text = "Windows could not save this label color." });
-        }
+        catch (Exception error) when (error is JsonException or CoreException) { }
         finally
         {
-            savingLabel = false;
-            // A session or lock notification during the write deferred its read.
+            SavingLabel = false;
+            if (!saved && !IsLocked) PaintLabels(previous);
             if (generation != labelGeneration && IsLoaded) LoadLabelColors();
         }
+        if (!saved && IsLoaded && !IsLocked)
+            await Messages.Show(XamlRoot, "Color not saved",
+                new TextBlock { Text = "Windows could not save this label color." });
     }
 }

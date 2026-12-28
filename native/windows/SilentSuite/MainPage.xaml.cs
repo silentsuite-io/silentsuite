@@ -151,7 +151,7 @@ public sealed partial class MainPage : UserControl
         var count = waiting.Count(change => !change.Stored);
         var lost = new[]
         {
-            IsSaving ? "A change is still being saved." : TextIsLost(),
+            IsSaving || SavingLabel ? "A change is still being saved." : TextIsLost(),
             count > 0 ? NotConfirmed(count) : null,
         };
         return lost.Any(text => text is not null) ? string.Join(' ', lost.OfType<string>()) : null;
@@ -361,7 +361,7 @@ public sealed partial class MainPage : UserControl
     {
         if (Importing) { Tell("Finish or cancel the import before logging out."); return; }
         if (WritingExport) { Tell("Wait for the export to finish before logging out."); return; }
-        if (savingSettings || savingLabel || ChangingOfflineCopy) { Tell("Wait for settings to finish saving before logging out."); return; }
+        if (savingSettings || SavingLabel || ChangingOfflineCopy) { Tell("Wait for settings to finish saving before logging out."); return; }
         if (!Tasks.LeaveRow() || !await LeaveNote()) return;
         var warning = Dates.Settings switch
         {

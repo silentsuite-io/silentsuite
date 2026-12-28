@@ -499,6 +499,42 @@ Check 'tasks with a real account, which the other client reads whole' {
     Assert (@(Get-Stored 'BEGIN:VTODO' 'tasks').Count -eq 2) 'the two others'
 }
 
+Check 'Apply survives rebuilding the chips and closing the row while a sync is waiting' {
+    Open-Section 'Tasks'
+    Expand-TaskRow 'Milk'
+    Set-Text 'NewLabel' 'Budget'
+    (Wait-Id 'NewLabel').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Change label color: Budget' $types::Button | Out-Null
+    Set-Content $lose 'hold-sync'
+    try {
+        Invoke-Element (Wait-Id 'SyncButton')
+        Wait-For 'the server reply to wait' { Test-Path "$env:SS_FIXTURE_WORK/sync-held" } | Out-Null
+        Set-LabelColor 'Budget' '#fef08a' | Out-Null
+        Assert-LightLabel 'Budget'
+        Invoke-Element (Wait-Name 'Remove label: Budget' $types::Button)
+        Invoke-Element (Wait-Id 'CloseButton')
+        Wait-TaskFolded
+        (Wait-Id 'QuickTitle').SetFocus()
+    } finally {
+        Remove-Item $lose -ErrorAction Ignore
+    }
+    Wait-Synced
+    Assert ($auto::FocusedElement.Current.AutomationId -eq 'QuickTitle') 'keyboard focus stayed on quick add'
+}
+
+Check 'the color applied before closing the editor survives restart' {
+    Open-Section 'Tasks'
+    Expand-TaskRow 'Milk'
+    Set-Text 'NewLabel' 'Budget'
+    (Wait-Id 'NewLabel').SetFocus()
+    Send '{ENTER}'
+    Assert-LightLabel 'Budget'
+    Invoke-Element (Wait-Name 'Remove label: Budget' $types::Button)
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-TaskFolded
+}
+
 Check 'a second client reads the Markdown and title written on Windows' {
     Open-Section 'Notes'
     node $otherClient notes make

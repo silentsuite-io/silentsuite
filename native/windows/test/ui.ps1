@@ -665,19 +665,6 @@ Check 'the task list' {
     Wait-Line 'Sell the old bike' | Out-Null
 }
 
-function Expand-TaskRow([string] $Title) {
-    $line = Wait-Line $Title
-    $line.SetFocus()
-    $box = $line.Current.BoundingRectangle
-    [Native]::Click($box.X + 100, $box.Y + 16)
-    Wait-Id 'RowDescription' | Out-Null
-    Assert ((Find-Id 'QuickTitle') -and -not (Find-Id 'TitleBox')) 'details appear inside Tasks'
-}
-
-function Wait-TaskFolded {
-    Wait-For 'task folded' { -not (Find-Id 'RowDescription') } | Out-Null
-}
-
 function Start-TaskDraft([string] $Trigger) {
     Open-Section 'Tasks'
     Wait-Line 'Tax return' | Out-Null

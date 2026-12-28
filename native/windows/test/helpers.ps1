@@ -191,6 +191,19 @@ function Get-Number([string] $Box) {
     (Get-Pattern (Wait-Id $Box) ([Windows.Automation.RangeValuePattern]::Pattern)).Current.Value
 }
 
+function Expand-TaskRow([string] $Title) {
+    $line = Wait-Line $Title
+    $line.SetFocus()
+    $box = $line.Current.BoundingRectangle
+    [Native]::Click($box.X + 100, $box.Y + 16)
+    Wait-Id 'RowDescription' | Out-Null
+    Assert ((Find-Id 'QuickTitle') -and -not (Find-Id 'TitleBox')) 'details appear inside Tasks'
+}
+
+function Wait-TaskFolded {
+    Wait-For 'task folded' { -not (Find-Id 'RowDescription') } | Out-Null
+}
+
 function Set-LabelColor([string] $Label, [string] $Hex, [switch] $Cancel) {
     $button = Wait-Name "Change label color: $Label" $types::Button
     Invoke-Element $button

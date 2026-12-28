@@ -27,8 +27,12 @@ internal sealed partial class Collection(ItemList item, bool isShown, bool isLoc
     internal static SolidColorBrush BrushFor(string hex)
     {
         if (brushes.TryGetValue(hex, out var brush)) return brush;
+        return brushes[hex] = new SolidColorBrush(ParseColor(hex));
+    }
+
+    internal static Color ParseColor(string hex)
+    {
         var rgb = uint.Parse(hex.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
-        return brushes[hex] = new SolidColorBrush(
-            Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+        return Color.FromArgb(255, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
     }
 }

@@ -61,15 +61,16 @@ internal static class Messages
         string cancel = "Cancel", CancellationToken stop = default) =>
         Ask(root, title, text, action, cancel, "QuietButton", stop);
 
-    public static Task<bool> Choose(XamlRoot root, string title, UIElement content) =>
-        Ask(root, title, content, "Apply", "Cancel", "QuietButton");
+    public static Task<bool> Choose(XamlRoot root, string title, UIElement content, bool applyOnEnter = false) =>
+        Ask(root, title, content, "Apply", "Cancel", "QuietButton", applyOnEnter: applyOnEnter);
 
     public static Task Show(XamlRoot root, string title, UIElement content) => Ask(root, title, content, "", "Close", "QuietButton");
 
     public static Task NotYet(XamlRoot root) => Ask(root, NotAvailable, UseWeb, "", "OK", "MainButton");
 
     private static async Task<bool> Ask(
-        XamlRoot root, string title, object? content, string action, string cancel, string cancelStyle, CancellationToken stop = default)
+        XamlRoot root, string title, object? content, string action, string cancel, string cancelStyle, CancellationToken stop = default,
+        bool applyOnEnter = false)
     {
         if (isAsking) return false;
         isAsking = true;
@@ -87,7 +88,7 @@ internal static class Messages
                 Content = content,
                 PrimaryButtonText = action,
                 CloseButtonText = cancel,
-                DefaultButton = ContentDialogButton.Close,
+                DefaultButton = applyOnEnter ? ContentDialogButton.Primary : ContentDialogButton.Close,
             };
             // An account change or quit must dismiss a pending destructive confirmation.
             using var registration = stop.Register(dialog.Hide);
