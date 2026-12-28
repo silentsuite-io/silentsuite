@@ -60,7 +60,7 @@ internal class WebSettingsChannel(
     private var adoptedLoad = -1L
 
     private lateinit var scope: CoroutineScope
-    private var guideRevision = 0L
+    @Volatile private var guideRevision = 0L
     private var onTransfers = false
 
     private fun invalidateGuide() {
@@ -184,7 +184,7 @@ internal class WebSettingsChannel(
     }
 
     fun pause() {
-        if (guide?.picking != true) invalidateGuide()
+        if (guide?.survivesPause != true) invalidateGuide()
         actions.invalidateReminders()
         resumed = false
         actions.invalidateNotesAttempt()
@@ -283,7 +283,10 @@ internal class WebSettingsChannel(
             scope.launch {
                 if (!current()) return@launch
                 try {
-                    val response = guide.run(request, ::current)
+                    val response = guide.run(request, ::current) {
+                        // Worker guard excludes focus, but navigation still revokes an approved copy.
+                        revision == guideRevision && document.load == loads.get()
+                    }
                     if (current()) send(reply, id, response)
                 } catch (cancelled: CancellationException) {
                     throw cancelled

@@ -45,19 +45,21 @@ internal class WebCollectionImport(
 
     init { check(current()) }
 
-    suspend fun copy(index: Int, uri: Uri?, batch: WebGuideImport.Batch, firstWrite: () -> Unit): ResultFragment.ImportResult {
+    suspend fun copy(index: Int, uri: Uri?, batch: WebGuideImport.Batch,
+                     routeCurrent: () -> Boolean, firstWrite: () -> Unit): ResultFragment.ImportResult {
         val job = coroutineContext
         val guard = WebTransfers.importGuard(app, identity, profile)
         var admitted = false
         fun valid(): Boolean {
             job.ensureActive()
-            return current() && guard()
+            return routeCurrent() && current() && guard()
         }
         fun admit(): Boolean {
             if (!valid()) return false
             if (!admitted) {
                 firstWrite()
                 admitted = true
+                return valid()
             }
             return true
         }
@@ -69,7 +71,7 @@ internal class WebCollectionImport(
                 checkNotNull(resolver.openInputStream(uri)).reader(Charsets.UTF_8).use { reader ->
                     importFileEntries(app, identity, profile, reader, result, batch::choose, batch::update, ::admit)
                 }
-                check(!result.isFailed)
+                result.e?.let { throw it }
             } else {
                 val source = options[index]
                 check(source in sources())
@@ -82,26 +84,26 @@ internal class WebCollectionImport(
                         val ready = destination()
                         check(ready is DeviceImporter.Destination.Ready)
                         val from = AndroidCalendar.findByID(source.account, provider, LocalCalendar.Factory, requireNotNull(source.id))
-                        DeviceImporter.copyCalendar(GuideEvent.installation(app), from, ready.collection, ::admit, {
+                        DeviceImporter.copyCalendar(GuideEvent.installation(app), from, ready.collection, ::valid, {
                             val answer = batch.choose()
                             val fresh = destination()
                             check(valid() && fresh is DeviceImporter.Destination.Ready &&
                                 fresh.collection.id == ready.collection.id && source in sources())
                             answer
-                        }, result, batch::update)
+                        }, result, batch::update, beforeWrite = ::admit)
                     } else {
                         fun destination() = DeviceImporter.destinationAddressBook(app, account, provider, target)
                         val ready = destination()
                         check(ready is DeviceImporter.Destination.Ready)
                         val book = ready.collection
                         val generation = book.importGeneration(app)
-                        DeviceImporter.copyContacts(LocalAddressBook(app, source.account, provider), book, ::admit, {
+                        DeviceImporter.copyContacts(LocalAddressBook(app, source.account, provider), book, ::valid, {
                             val answer = batch.choose()
                             val fresh = destination()
                             check(valid() && fresh is DeviceImporter.Destination.Ready && fresh.collection.account == book.account &&
                                 fresh.collection.importGeneration(app) == generation && source in sources())
                             answer
-                        }, result, batch::update)
+                        }, result, batch::update, beforeWrite = ::admit)
                     }
                 } finally {
                     provider.release()

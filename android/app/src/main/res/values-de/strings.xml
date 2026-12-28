@@ -365,6 +365,7 @@
     <string name="import_dialog_failed_title">Import fehlgeschlagen</string>
     <string name="import_dialog_failed_body">Grund: %s\nAn die Entwickler melden?</string>
     <string name="import_dialog_failed_generic">Der Import konnte nicht abgeschlossen werden. Versuche es erneut oder melde das Problem.</string>
+    <string name="import_unnamed_collection">Unbenannte Sammlung</string>
     <string name="import_dialog_contacts_parse_failed">Die ausgewählte Kontaktdatei konnte nicht gelesen werden. Exportiere sie erneut oder versuche, sie in der Web-App zu importieren.</string>
     <string name="import_dialog_unexpected_failure">Der Import konnte nicht abgeschlossen werden. Versuche es erneut oder melde das Problem.</string>
     <string name="import_dialog_loading_file">Datei wird geladen (kann eine Weile dauern)…</string>

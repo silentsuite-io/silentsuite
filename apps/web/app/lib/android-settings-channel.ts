@@ -137,6 +137,10 @@ const navigationEntry = z.object({ mode: z.enum(integrationModes), label: system
 const guideCount = z.number().int().nonnegative().safe()
 const guideLabel = z.string().max(80)
 const guideStatus = z.union([
+  z.object({
+    state: z.literal('nothing'), id: z.string().uuid(),
+    problem: z.enum(['contactsFile', 'noPicker', 'nothingImported']),
+  }).strict(),
   z.object({ state: z.enum(['idle', 'interrupted', 'cancelled']) }).strict(),
   z.object({ state: z.enum(['running', 'choice']), id: z.string().uuid(), done: guideCount, total: guideCount }).strict(),
   z.object({

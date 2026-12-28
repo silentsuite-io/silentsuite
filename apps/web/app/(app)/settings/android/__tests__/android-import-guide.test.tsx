@@ -180,4 +180,24 @@ describe('Android collection import', () => {
       operation: 'decideGuide', args: { type: 'contacts', uid: 'mine', id, choice: 'copy' },
     })
   })
+
+  it('offers a local file when the device list is empty', async () => {
+    const request = collection('contacts').mockResolvedValueOnce({ ...page, sources: [] })
+    fireEvent.click(await screen.findByText('From an account on this phone'))
+    await screen.findByText('From a file (VCF)')
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows a contacts parse error without replaying and dismisses that result on exit', async () => {
+    const request = collection('contacts').mockResolvedValueOnce({ ...page, sources: [] })
+      .mockResolvedValueOnce({ state: 'nothing', id, problem: 'contactsFile' })
+      .mockResolvedValueOnce(null)
+    fireEvent.click(await screen.findByText('From a file (VCF)'))
+    await screen.findByText(/Export the contacts file again/)
+    click('Back to transfers')
+    expect(request).toHaveBeenCalledTimes(4)
+    expect(request).toHaveBeenLastCalledWith({
+      operation: 'decideGuide', args: { type: 'contacts', uid: 'mine', id, choice: 'cancel' },
+    })
+  })
 })

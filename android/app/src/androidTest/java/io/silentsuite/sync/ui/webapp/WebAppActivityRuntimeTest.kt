@@ -95,6 +95,8 @@ import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
+import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.resource.LocalEvent
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.account.AccountActivity
@@ -1397,6 +1399,22 @@ class WebAppActivityRuntimeTest {
                 evaluate(scenario, "history.replaceState(null, '', '/settings/android/'); true")
                 checkExportPicker(scenario, registry, birthdays, birthday.uid, destination, untouched, row, profile, book)
             }
+            val uid = seed(Constants.ETEBASE_TYPE_CALENDAR, "")
+            val cached = synchronized(cache) { cache.collectionGet(collections, uid) }
+            for (permission in listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+                instrumentation.uiAutomation.grantRuntimePermission(context.packageName, permission)
+            val calendars = checkNotNull(context.contentResolver.acquireContentProviderClient(CalendarContract.AUTHORITY))
+            try {
+                LocalCalendar.create(account, calendars, cached)
+                val local = checkNotNull(LocalCalendar.findByName(account, calendars, LocalCalendar.Factory, uid))
+                try {
+                    checkCalendarImport(account, row, uid, local, registry, destination)
+                } finally {
+                    local.delete()
+                }
+            } finally {
+                calendars.release()
+            }
         } finally {
             WebAppActivity.resultRegistryForTesting = null
             TaskProviderHandling.wantedProviderResolver = previousProvider
@@ -1408,6 +1426,62 @@ class WebAppActivityRuntimeTest {
             authorities.forEach { ContentResolver.setIsSyncable(account, it, 0) }
             status.clear(account)
             EtebaseLocalCache.clearUserCache(context, account.name)
+        }
+    }
+
+    private fun checkCalendarImport(account: Account, row: ExactAccountIdentity, uid: String, local: LocalCalendar,
+                                    registry: ExportRegistry, file: File) {
+        fun ics(title: String) =
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:fixture-import\r\n" +
+                "DTSTAMP:20300101T000000Z\r\nDTSTART:20300101T100000Z\r\nDTEND:20300101T110000Z\r\n" +
+                "SUMMARY:$title\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        val event = at.bitfire.ical4android.Event.eventsFromReader(ics("Original").reader()).single()
+        LocalEvent(local, event, "fixture-import", null).addAsDirty()
+        file.writeText(ics("Edited"))
+        val prefs = context.getSharedPreferences("import_guide", Context.MODE_PRIVATE)
+        val pending = "${row.creationId}.pending.CALENDAR.$uid"
+        val synced = AtomicBoolean()
+        val previous = requestSyncDispatchOverride
+        try {
+            requestSyncDispatchOverride = { owner, authority, _ ->
+                if (owner == account && authority == CalendarContract.AUTHORITY) synced.set(true)
+            }
+            launch(account).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                evaluate(scenario, "history.replaceState(null, '', '/settings/android/#transfers'); true")
+                val target = "\"type\":\"calendar\",\"uid\":\"$uid\""
+                fun status(state: String) = await("collection import $state") {
+                    settingsCommand(scenario, "readGuideStatus", "{$target}").getJSONObject("result")
+                        .takeIf { it.getString("state") == state }
+                }
+                fun press(button: Int) = onView(withId(button)).inRoot(isDialog()).perform(click())
+                for (approve in listOf(false, true)) {
+                    val id = settingsCommand(scenario, "importCollection", """{$target,"file":true,"id":"","offset":0}""")
+                        .getJSONObject("result").getString("id")
+                    val start = """{$target,"id":"$id","target":0,"sources":"file"}"""
+                    assertTrue(settingsCommand(scenario, "startGuide", start).getBoolean("ok"))
+                    scenario.onActivity { registry.answer(Activity.RESULT_OK, transferUri(file)) }
+                    press(android.R.id.button1)
+                    status("choice")
+                    assertFalse(prefs.contains(pending))
+                    scenario.moveToState(Lifecycle.State.STARTED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    awaitSettings(scenario)
+                    assertEquals(id, status("choice").getString("id"))
+                    assertTrue(settingsCommand(scenario, "decideGuide",
+                        """{$target,"id":"$id","choice":"update"}""").getBoolean("ok"))
+                    press(if (approve) android.R.id.button1 else android.R.id.button2)
+                    if (approve) assertEquals(1, status("finished").getInt("updated")) else status("cancelled")
+                    assertFalse(prefs.contains(pending))
+                    assertEquals(approve, synced.get())
+                    assertEquals(if (approve) "Edited" else "Original", local.findByUid("fixture-import")?.event?.summary)
+                    assertEquals("unavailable", settingsCommand(scenario, "startGuide", start).getString("error"))
+                }
+            }
+        } finally {
+            requestSyncDispatchOverride = previous
+            prefs.edit().remove(pending).apply()
         }
     }
 

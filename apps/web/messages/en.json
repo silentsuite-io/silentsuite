@@ -800,6 +800,10 @@
     }
   },
   "AndroidTransfers": {
+    "empty": "No accounts on this phone have items you can import.",
+    "contactsFile": "Nothing was imported. Export the contacts file again or try importing it in the web app.",
+    "noPicker": "No app can choose a file on this phone. Nothing was imported.",
+    "nothingImported": "Nothing was imported. Check the source and choose a collection you can edit.",
     "unavailable": "Check Android sync and permissions. Choose a collection you can edit.",
     "file": "From a file ({format})",
     "device": "From an account on this phone",
