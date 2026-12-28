@@ -95,6 +95,8 @@ fn shared_profile() {
         .replace("\\ud800", "�")
         .replace("\\udc00", "�");
     let vectors: Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(vectors["contract"], "silentsuite.notes.markdown");
+    assert_eq!(vectors["version"], 1);
     let cases = vectors["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 73);
     for case in cases {
@@ -138,8 +140,22 @@ fn table_budget_includes_padding() {
 }
 
 #[test]
+fn preview_keeps_text_after_carriage_returns() {
+    let source = "\u{feff}# Title\r\n\r    code\r\rAfter";
+    let parts = note_blocks(source.into()).unwrap();
+    assert!(matches!(parts[0], NotePart::Heading { level: 1 }));
+    let expected = note_blocks("# Title\n\n    code\n\nAfter".into()).unwrap();
+    assert_eq!(description(&parts), description(&expected));
+    assert!(description(&parts)["text"].as_str().unwrap().contains("After"));
+}
+
+#[test]
 fn one_megabyte_body() {
-    let body = "a".repeat(1024 * 1024);
+    let mut section = "# Title\n\n- [x] **Done**\n- [ ] [Next](https://example.org)\n\n".to_owned();
+    section.push_str(&"Paragraph with a summary and action items. ".repeat(32));
+    section.push_str("\n\n");
+    let mut body = section.repeat(1024 * 1024 / section.len());
+    body.push_str(&"a".repeat(1024 * 1024 - body.len()));
     let start = std::time::Instant::now();
     assert!(note_blocks(body).is_some());
     eprintln!("1 MiB note preview: {:?}", start.elapsed());
