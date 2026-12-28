@@ -204,6 +204,14 @@ struct ImportReview: View {
         choice = .skip
         stopping = false
         progress = nil
+        // Access can return after an interrupted comparison. Never leave a spinner
+        // with no comparison running or reuse a preview that was cancelled.
+        defer {
+            if !Task.isCancelled, preview == nil, outcome == nil {
+                retry = true
+                outcome = state.language.string("Couldn’t compare the files. Check the files and destination, then sync and review again.")
+            }
+        }
         do {
             guard current, canStart else { throw CoreError.NotFound }
             let picked = try await PickedFile.read(selection.urls, extensions: selection.extensions)
