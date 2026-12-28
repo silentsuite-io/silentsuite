@@ -1,11 +1,12 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { MonthYearPicker } from '../components/MonthYearPicker'
 
 describe('MonthYearPicker', () => {
-  it('opens a month and year dialog, changes date, and closes on Escape', () => {
+  it('opens a month and year dialog, changes date, returns focus after selection and Escape', () => {
     const onSelectDate = vi.fn()
-    render(
+    renderWithIntl(
       <MonthYearPicker
         label="December 2026"
         currentDate={new Date(2026, 11, 15)}
@@ -21,20 +22,24 @@ describe('MonthYearPicker', () => {
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByRole('dialog', { name: 'December 2026' })).toBeInTheDocument()
 
-    fireEvent.change(screen.getByLabelText('Year'), { target: { value: '2027' } })
+    const yearSelect = screen.getByLabelText('Year')
+    fireEvent.change(yearSelect, { target: { value: '2027' } })
     expect(onSelectDate).toHaveBeenCalledWith(new Date(2027, 11, 1))
 
     fireEvent.click(screen.getByRole('button', { name: 'Mar' }))
     expect(onSelectDate).toHaveBeenCalledWith(new Date(2026, 2, 1))
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(trigger).toHaveFocus()
 
     fireEvent.click(trigger)
+    yearSelect.focus()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(trigger).toHaveFocus()
   })
 
   it('renders a plain heading when disabled', () => {
-    render(
+    renderWithIntl(
       <MonthYearPicker
         label="Custom view"
         currentDate={new Date(2026, 11, 15)}

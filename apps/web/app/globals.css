@@ -885,8 +885,14 @@
     display: none;
   }
 
+  .mobile-calendar-grid-scroll .sx__month-grid-day {
+    padding: 2px;
+  }
+
   .mobile-calendar-grid-scroll .sx__month-grid-event {
-    padding-inline: 2px !important;
+    min-height: 20px;
+    padding: 2px 3px 2px 5px !important;
+    font-size: 0.65rem;
   }
 
   .mobile-calendar-grid-scroll {
