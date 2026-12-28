@@ -60,7 +60,7 @@
 
     <InfoBar x:Name="Result" Grid.Row="1" IsClosable="False" />
 
-    <ScrollViewer Grid.Row="2" AutomationProperties.AutomationId="EditorScroll">
+    <ScrollViewer x:Name="EditorScroll" Grid.Row="2" AutomationProperties.AutomationId="EditorScroll">
       <!-- Turned off as a whole while a save has no answer yet. -->
       <ContentControl x:Name="Fields" HorizontalContentAlignment="Stretch" IsTabStop="False" />
     </ScrollViewer>

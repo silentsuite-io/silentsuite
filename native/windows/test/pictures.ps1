@@ -79,6 +79,43 @@ function Take([string] $Name, [switch] $KeepsPointer) {
     $graphics.Dispose(); $image.Dispose()
 }
 
+function Take-Notes {
+    Invoke-Element (Wait-Id 'ChooseBook')
+    Wait-For 'notebook search focused' { (Find-Id 'BookSearch').Current.HasKeyboardFocus } | Out-Null
+    Take 'notes-new-menu'
+    Send '{ESC}'
+    Wait-For 'notebook chooser closed' { -not (Find-Id 'BookSearch') } | Out-Null
+    Open-Line 'Planning' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Wait-Name 'Delete note' $types::MenuItem | Out-Null
+    Take 'notes-actions'
+    Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)
+    Wait-Name 'Delete' $types::Button | Out-Null
+    Take 'notes-delete'
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'delete cancelled' { -not (Find-Name 'Cancel' $types::Button) } | Out-Null
+    (Wait-Id 'TitleBox').SetFocus()
+    Send '{ESC}'
+    Wait-Closed
+    Invoke-Element (Wait-Name 'Close note preview' $types::Button)
+    Open-Line 'Lisbon in December' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Wait-Id 'BodyBox' | Out-Null
+    Wait-For 'note body below a single toolbar and title' {
+        $body = (Find-Id 'BodyBox').Current.BoundingRectangle
+        $tools = (Find-Id 'PreviewButton').Current.BoundingRectangle
+        [Math]::Abs($body.Top - $tools.Top - 101 * $scale) -le 3 -and $body.Height -ge 500 * $scale
+    } | Out-Null
+    Take 'notes-editor'
+    Toggle-Element (Wait-Id 'PreviewButton')
+    Wait-Id 'FormattedText' | Out-Null
+    Take 'notes-preview'
+    Send '{ESC}'
+    Wait-Closed
+    Invoke-Element (Wait-Name 'Close note preview' $types::Button)
+}
+
 function Take-LabelColor {
     Take 'tasks-open'
     $old = Set-LabelColor 'Money' '#fef08a'
@@ -498,16 +535,7 @@ foreach ($theme in 'light', 'dark') {
                 Wait-Line 'Tax return' | Out-Null
             }
             if ($page -eq 'Notes') {
-                Open-Line 'Lisbon in December' 'NoteBody'
-                Invoke-Element (Wait-Name 'Edit note' $types::Button)
-                Wait-Id 'BodyBox' | Out-Null
-                Take 'notes-editor'
-                Toggle-Element (Wait-Id 'PreviewButton')
-                Wait-Id 'FormattedText' | Out-Null
-                Take 'notes-preview'
-                Send '{ESC}'
-                Wait-Closed
-                Invoke-Element (Wait-Name 'Close note preview' $types::Button)
+                Take-Notes
                 Hide-List 'Personal Notes'
                 Wait-NoLine 'Lisbon in December'
                 Wait-Line 'Planning' | Out-Null
@@ -652,6 +680,10 @@ foreach ($theme in 'light', 'dark') {
         Wait-For 'task folded' { -not (Find-Id 'RowDescription') } | Out-Null
         $add = (Wait-Id 'AddButton').Current.BoundingRectangle
         Assert ($add.Width -gt 0 -and $add.Right -le $corner.Left + $width) 'quick add fits'
+        Click-On 'Notes' $types::RadioButton
+        Wait-Line 'Lisbon in December' | Out-Null
+        Take 'notes-list'
+        Take-Notes
         Click-On 'Settings' $types::RadioButton
         Wait-Id 'SettingsAccount' | Out-Null
         Assert (-not (Find-Id 'ProfileTitle')) 'narrow settings open on overview'

@@ -28,8 +28,40 @@
           <TextBlock Text="New note" />
         </StackPanel>
       </Button>
-      <DropDownButton x:Name="ChooseBook" Height="40" MaxWidth="178" Style="{StaticResource MainButton}"
-          CornerRadius="0,8,8,0" AutomationProperties.Name="Notebook for new notes" />
+      <Button x:Name="ChooseBook" Height="40" MaxWidth="178" Style="{StaticResource MainButton}"
+          CornerRadius="0,8,8,0" BorderBrush="#4DFFFFFF" BorderThickness="1,0,0,0" Padding="12,0"
+          AutomationProperties.Name="Notebook for new notes">
+        <Button.Flyout>
+          <Flyout x:Name="BookMenu" Placement="BottomEdgeAlignedRight" Opened="OnBooksOpened" Closed="OnBooksClosed">
+            <StackPanel Width="260" Spacing="8">
+              <TextBlock Text="New note in" FontWeight="SemiBold" />
+              <TextBox x:Name="BookSearch" PlaceholderText="Find a notebook" AutomationProperties.Name="Find a notebook"
+                  TextChanged="OnFilterBooks" PreviewKeyDown="OnBookKey" />
+              <ListView x:Name="BookChoices" MaxHeight="280" SelectionMode="None" IsItemClickEnabled="True"
+                  AutomationProperties.Name="Notebooks" ItemClick="OnChooseBook">
+                <ListView.ItemTemplate>
+                  <DataTemplate x:DataType="local:Collection">
+                    <Grid ColumnSpacing="8">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                      </Grid.ColumnDefinitions>
+                      <Ellipse Width="10" Height="10" Fill="{x:Bind Brush}" />
+                      <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                  </DataTemplate>
+                </ListView.ItemTemplate>
+              </ListView>
+              <TextBlock x:Name="NoBooks" Text="No matching notebooks" Foreground="{ThemeResource muted}" />
+            </StackPanel>
+          </Flyout>
+        </Button.Flyout>
+        <StackPanel Orientation="Horizontal" Spacing="6">
+          <Ellipse x:Name="BookDot" Width="10" Height="10" />
+          <TextBlock x:Name="BookName" MaxWidth="110" TextTrimming="CharacterEllipsis" />
+          <local:Icon Symbol="chevron-down" FontSize="14" Foreground="White" />
+        </StackPanel>
+      </Button>
     </StackPanel>
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>
@@ -65,7 +97,7 @@
                   <ColumnDefinition Width="*" />
                   <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Border Grid.RowSpan="2" Grid.ColumnSpan="3" Margin="-12,-10" CornerRadius="8"
+                <Border Grid.RowSpan="2" Grid.ColumnSpan="3" Margin="-13,-11" CornerRadius="8"
                     BorderThickness="1" BorderBrush="{ThemeResource primary}" Background="{ThemeResource primary-10}"
                     Visibility="{x:Bind Active}" />
                 <local:Icon Symbol="sticky-note" FontSize="16" Foreground="{ThemeResource muted}" />
@@ -94,11 +126,15 @@
         <TextBlock Grid.Row="1" x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center"
             Foreground="{ThemeResource muted}" />
       </Grid>
-      <TextBlock x:Name="Prompt" Grid.Column="1" Text="Select a note to preview."
-          VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{ThemeResource muted}" />
-      <Grid x:Name="Preview" Grid.Column="1" Visibility="Collapsed" RowSpacing="16">
+      <Border x:Name="Prompt" Grid.Column="1" Margin="16,0,0,0" BorderBrush="{ThemeResource border}"
+          BorderThickness="1" CornerRadius="8">
+        <TextBlock x:Name="PromptText" VerticalAlignment="Center" HorizontalAlignment="Center"
+            Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+      </Border>
+      <Grid x:Name="Preview" Grid.Column="1" Visibility="Collapsed">
         <Grid.RowDefinitions>
-          <RowDefinition Height="Auto" />
+          <RowDefinition Height="40" />
+          <RowDefinition Height="45" />
           <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid ColumnSpacing="8">
@@ -106,9 +142,14 @@
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
-          <TextBlock x:Name="NoteTitle" AutomationProperties.HeadingLevel="Level2"
-              Style="{StaticResource text-lg}" FontWeight="SemiBold" VerticalAlignment="Center"
-              TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
+          <Grid ColumnSpacing="6" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Ellipse x:Name="PreviewDot" Width="10" Height="10" />
+            <TextBlock Grid.Column="1" x:Name="PreviewBook" TextTrimming="CharacterEllipsis" />
+          </Grid>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
             <Button x:Name="EditButton" Content="Edit" Click="OnEdit" AutomationProperties.Name="Edit note"
                 Style="{StaticResource QuietButton}" Visibility="Collapsed" />
@@ -120,7 +161,12 @@
             </Button>
           </StackPanel>
         </Grid>
-        <ScrollViewer x:Name="Reader" Grid.Row="1" Background="{ThemeResource surface}" CornerRadius="6"
+        <Border Grid.Row="1" Margin="0,8,0,0" BorderBrush="{ThemeResource border}" BorderThickness="0,0,0,1">
+          <TextBlock x:Name="NoteTitle" AutomationProperties.HeadingLevel="Level2"
+              Style="{StaticResource text-lg}" FontWeight="SemiBold" VerticalAlignment="Center"
+              TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
+        </Border>
+        <ScrollViewer x:Name="Reader" Grid.Row="2" Margin="0,16,0,0" Background="{ThemeResource surface}" CornerRadius="6"
             BorderBrush="{ThemeResource border}" BorderThickness="1" Padding="12">
           <TextBlock x:Name="NoteBody" MaxWidth="540" HorizontalAlignment="Left" FontSize="15" LineHeight="24"
               TextWrapping="Wrap" IsTextSelectionEnabled="True" />

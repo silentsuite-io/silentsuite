@@ -15,6 +15,16 @@ public sealed partial class CollectionField : UserControl
         CollectionBox.IsEnabled = enabled;
     }
 
+    internal void Compact()
+    {
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(CollectionBox, (string)CollectionBox.Header);
+        CollectionBox.Header = null;
+        CollectionBox.Width = double.NaN;
+        CollectionBox.MinWidth = 0;
+        CollectionBox.Height = 40;
+        CollectionBox.HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
+    }
+
     internal void OnChoice(Action changed) => CollectionBox.SelectionChanged += (_, _) =>
     {
         if (Id is not null) changed();

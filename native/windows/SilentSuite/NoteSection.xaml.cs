@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
+using Windows.System;
 
 namespace SilentSuite;
 
@@ -16,6 +17,8 @@ public sealed partial class NoteSection : Section
     private NoteLine? selected;
     private NoteDetails? previewed;
     private string? chosenBook;
+    private SessionState? menuOwner;
+    private string? requestedBook;
 
     internal NoteSection(CoreClient core, MainPage page) : base(core, page)
     {
@@ -30,6 +33,7 @@ public sealed partial class NoteSection : Section
 
     internal void ShowAccess()
     {
+        PromptText.Text = Page.CanManageLists ? "Select a note to edit, or create a new one." : "Select a note to preview.";
         CreateBar.Visibility = VisibleIf(Page.CanManageLists);
         ReadOnlyLabel.Visibility = VisibleIf(!Page.CanManageLists);
         EditButton.Visibility = VisibleIf(Page.CanManageLists && previewed?.CanWrite == true);
@@ -57,40 +61,84 @@ public sealed partial class NoteSection : Section
 
     private void ShowBooks()
     {
-        var menu = new MenuFlyout();
         var current = NewBook;
-        ChooseBook.Visibility = VisibleIf(current is not null);
-        foreach (var book in Collections.Where(b => b.CanWrite))
+        var book = Collections.FirstOrDefault(b => b.Id == current);
+        ChooseBook.Visibility = VisibleIf(book is not null);
+        BookDot.Fill = book?.Brush;
+        BookName.Text = book?.Name ?? "";
+    }
+
+    private void OnBooksOpened(object sender, object args)
+    {
+        menuOwner = Page.TaskSession;
+        BookSearch.Text = "";
+        FilterBooks();
+        BookSearch.Focus(FocusState.Keyboard);
+    }
+
+    private void OnFilterBooks(object sender, TextChangedEventArgs args) => FilterBooks();
+
+    private void FilterBooks()
+    {
+        var query = BookSearch.Text.Trim();
+        var matches = Collections.Where(b => b.CanWrite && b.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        BookChoices.ItemsSource = matches;
+        NoBooks.Visibility = VisibleIf(matches.Length == 0);
+    }
+
+    private void OnBookKey(object sender, KeyRoutedEventArgs args)
+    {
+        if (BookChoices.Items.Count == 0) return;
+        if (args.Key == VirtualKey.Enter)
         {
-            if (book.Id == current)
-            {
-                var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                bar.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 10, Height = 10, Fill = book.Brush });
-                bar.Children.Add(new TextBlock { Text = book.Name, MaxWidth = 110, TextTrimming = TextTrimming.CharacterEllipsis });
-                ChooseBook.Content = bar;
-            }
-            var choice = new MenuFlyoutItem { Text = book.Name };
-            choice.Click += (_, _) =>
-            {
-                chosenBook = book.Id;
-                if (!book.IsShown)
-                {
-                    book.IsShown = true;
-                    Toggle(book);
-                    Page.ShowCollections(this);
-                }
-                else ShowBooks();
-            };
-            menu.Items.Add(choice);
+            args.Handled = true;
+            Choose((Collection)BookChoices.Items[0]);
         }
-        ChooseBook.Flyout = menu;
+        else if (args.Key == VirtualKey.Down && BookChoices.ContainerFromIndex(0) is ListViewItem first)
+            args.Handled = first.Focus(FocusState.Keyboard);
+    }
+
+    private void OnChooseBook(object sender, ItemClickEventArgs args) => Choose((Collection)args.ClickedItem);
+
+    private void Choose(Collection book)
+    {
+        requestedBook = book.Id;
+        BookMenu.Hide();
+    }
+
+    private async void OnBooksClosed(object sender, object args)
+    {
+        var id = requestedBook;
+        requestedBook = null;
+        var owner = menuOwner;
+        menuOwner = null;
+        if (owner != Page.TaskSession || !IsLoaded) return;
+        if (id is not null) await CreateIn(id);
+        else ChooseBook.Focus(FocusState.Keyboard);
     }
 
     private async void OnNew(object sender, RoutedEventArgs e)
     {
-        if (!Page.CanManageLists || !await Page.LeaveNote() || NewBook is not { } book) return;
+        if (menuOwner is null && NewBook is { } id) await CreateIn(id);
+    }
+
+    private async Task CreateIn(string id)
+    {
+        var owner = Page.TaskSession;
+        if (!Page.CanManageLists || Page.IsLocked || Messages.IsAsking || !await Page.LeaveNote()) return;
+        // A flush can outlive the account, the notebook or its write permission.
+        if (!IsLoaded || Page.IsEditing || Page.IsLocked || owner != Page.TaskSession || !Page.CanManageLists
+            || Collections.FirstOrDefault(b => b.Id == id && b.CanWrite) is not { } book) return;
+        chosenBook = id;
+        if (!book.IsShown)
+        {
+            book.IsShown = true;
+            Toggle(book);
+            Page.ShowCollections(this);
+        }
+        else ShowBooks();
         ClearPreview();
-        Page.Edit(new NoteForm(Core, Collections, null, new NoteDraft(book, "", "")));
+        Page.Edit(new NoteForm(Core, Collections, null, new NoteDraft(id, "", "")));
     }
 
     private void OnEdit(object sender, RoutedEventArgs e)
@@ -171,6 +219,13 @@ public sealed partial class NoteSection : Section
         selected = line;
         previewed = details;
         ShowAccess();
+        PreviewDot.Fill = line.Color;
+        PreviewBook.Text = line.Book;
+        if (focus && details.CanWrite)
+        {
+            chosenBook = line.BookId;
+            ShowBooks();
+        }
         NoteTitle.Text = line.Title;
         NoteMarkdown.Show(NoteBody, details.Draft.Text);
         ArrangePanes();
@@ -188,7 +243,7 @@ public sealed partial class NoteSection : Section
         Highlight(null);
         previewed = null;
         ShowAccess();
-        NoteTitle.Text = NoteBody.Text = "";
+        PreviewBook.Text = NoteTitle.Text = NoteBody.Text = "";
         ArrangePanes();
     }
 

@@ -30,6 +30,7 @@ public sealed partial class NoteForm : EditorForm
         title = new TextField(TitleBox, draft.Title);
         body = new TextField(BodyBox, draft.Text);
         Notebook.Fill("Notebook", books, draft.NotebookId, IsNew || conflict, allowFallback: !conflict);
+        Notebook.Compact();
         TitleBox.IsReadOnly = BodyBox.IsReadOnly = !CanWrite;
         TitleBox.TextChanged += (_, _) => Changed();
         BodyBox.TextChanged += (_, _) => Changed();
@@ -41,10 +42,24 @@ public sealed partial class NoteForm : EditorForm
         Unloaded += (_, _) => timer.Stop();
     }
 
+    internal void AddCommands(Grid actions, params Button[] buttons)
+    {
+        foreach (var button in buttons)
+        {
+            actions.Children.Remove(button);
+            button.Height = 40;
+            Commands.Children.Add(button);
+        }
+    }
+
     private void OnPreview(object sender, RoutedEventArgs e)
     {
         var preview = PreviewButton.IsChecked == true;
-        if (preview) NoteMarkdown.Show(FormattedText, body.Value);
+        if (preview)
+        {
+            NoteMarkdown.Show(FormattedText, body.Value);
+            Formatted.ChangeView(null, 0, null, true);
+        }
         BodyBox.Visibility = VisibleIf(!preview);
         Formatted.Visibility = VisibleIf(preview);
         if (!preview) BodyBox.Focus(FocusState.Keyboard);
@@ -75,7 +90,12 @@ public sealed partial class NoteForm : EditorForm
     internal void Conflict()
     {
         timer.Stop();
-        if (!NeedsCopy) Notebook.Fill("Notebook for the copy", books, Read().NotebookId, isNew: true, allowFallback: false);
+        if (!NeedsCopy)
+        {
+            Notebook.Fill("Notebook for the copy", books, Read().NotebookId, isNew: true, allowFallback: false);
+            Notebook.Compact();
+        }
+        Notebook.IsEnabled = true;
         NeedsCopy = true;
         StatusText.Text = "Not saved";
     }
@@ -135,7 +155,7 @@ public sealed partial class NoteForm : EditorForm
     }
 
     internal override void Delete(Button at, Action<Func<string?, Task<SaveResult>>> submit) =>
-        ConfirmDelete(at, () => submit(_ => core.DeleteNote(opened!.NoteId, opened.Revision, null)));
+        submit(_ => core.DeleteNote(opened!.NoteId, opened.Revision, null));
 
     internal override async Task<StoredItem> ReadStored()
     {

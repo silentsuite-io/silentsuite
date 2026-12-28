@@ -62,7 +62,18 @@ public sealed partial class ItemEditor : UserControl
         if (form is NoteForm note)
         {
             note.SaveDue += () => AutoSave(note);
-            DeleteButton.Content = "…";
+            // The note body scrolls independently so its commands and title stay in view.
+            EditorFrame.RowSpacing = 0;
+            EditorScroll.VerticalScrollMode = ScrollMode.Disabled;
+            EditorScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            EditorScroll.VerticalContentAlignment = Fields.VerticalContentAlignment = VerticalAlignment.Stretch;
+            Actions.Visibility = Visibility.Collapsed;
+            CloseButton.Width = DeleteButton.Width = 40;
+            CloseButton.Padding = DeleteButton.Padding = new Thickness(0);
+            SaveButton.Content = "Done";
+            ToolTipService.SetToolTip(SaveButton, "Save and close (Ctrl+S)");
+            note.AddCommands(Actions, DeleteButton, SaveButton, CloseButton);
+            DeleteButton.Content = new FontIcon { Glyph = "\uE712", FontSize = 16 };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DeleteButton, "Note actions");
             ToolTipService.SetToolTip(DeleteButton, "Note actions");
             if (note.NeedsCopy) OfferCopy(note);
@@ -103,7 +114,11 @@ public sealed partial class ItemEditor : UserControl
         else form.Save(SaveButton, Submit);
     }
 
-    private void OnDelete(object sender, RoutedEventArgs e) => form.Delete(DeleteButton, Submit);
+    private void OnDelete(object sender, RoutedEventArgs e)
+    {
+        if (form is NoteForm note) ShowNoteActions(note);
+        else form.Delete(DeleteButton, Submit);
+    }
 
     private void ShowMoveAction(EventForm calendar)
     {
@@ -350,6 +365,11 @@ public sealed partial class ItemEditor : UserControl
     {
         if (Messages.IsAsking || form is EventForm { ZoneOpen: true }) return;
         args.Handled = true;
+        if (noteActions is { } menu)
+        {
+            menu.Hide();
+            return;
+        }
         if (Labels?.DismissSuggestions() != true) Close();
     }
 

@@ -1372,6 +1372,36 @@ Check 'read notes from visible notebooks with the keyboard' {
     Wait-Name 'No visible notes' | Out-Null
 }
 
+Check 'new note notebook choice and actions keep keyboard focus' {
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Id 'ChooseBook')
+    Wait-For 'notebook search focused' { (Find-Id 'BookSearch').Current.HasKeyboardFocus } | Out-Null
+    Send 'zzzzz'
+    Wait-Name 'No matching notebooks' | Out-Null
+    Send '^awork'
+    Wait-For 'filtered notebooks' { -not (Find-Name 'No matching notebooks') } | Out-Null
+    Send '{ENTER}'
+    Set-Text 'TitleBox' 'Notebook choice'
+    Set-Text 'BodyBox' 'From the split button'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Assert ((Wait-Line 'Notebook choice').Current.Name.Contains('Work')) 'created in the selected notebook'
+    Open-Line 'Planning' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    (Wait-Id 'DeleteButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Delete note' $types::MenuItem | Out-Null
+    Send '{END}'
+    Wait-For 'last action' { (Find-Name 'Delete note' $types::MenuItem).Current.HasKeyboardFocus } | Out-Null
+    Send '{ESC}'
+    Wait-For 'actions button refocused' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Planning') 'escape dismissed only the menu'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Save' $types::MenuItem)
+    Wait-Closed
+}
+
 Check 'create, edit and delete a Markdown note' {
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null
@@ -1403,6 +1433,12 @@ Check 'create, edit and delete a Markdown note' {
     Invoke-Element (Wait-Name 'Edit note' $types::Button)
     Invoke-Element (Wait-Id 'DeleteButton')
     Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'delete dialog closed' { -not (Find-Name 'Cancel' $types::Button) } | Out-Null
+    Assert ((Get-Text 'BodyBox') -eq '## Keep this') 'cancel keeps the editor'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Delete' $types::Button)
     Wait-Closed
     Wait-NoLine 'Return tickets'
 }

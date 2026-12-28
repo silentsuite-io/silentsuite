@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -8,6 +9,37 @@ namespace SilentSuite;
 public sealed partial class ItemEditor
 {
     private Task<bool>? savingNote;
+
+    private MenuFlyout? noteActions;
+
+    private void ShowNoteActions(NoteForm note)
+    {
+        if (noteActions is not null || Messages.IsAsking || isBusy || sessionEnded) return;
+        static Style MenuStyle(string key) => (Style)Application.Current.Resources[key];
+        var menu = new MenuFlyout { MenuFlyoutPresenterStyle = MenuStyle("ListMenu") };
+        var save = new MenuItem { Text = "Save", Symbol = "check", Style = MenuStyle("SmallMenuItem") };
+        save.Click += (sender, args) =>
+        {
+            if (IsLoaded && !sessionEnded && !note.NeedsCopy && !note.MissingRevision) OnSave(sender, args);
+        };
+        var delete = new MenuItem { Text = "Delete note", Symbol = "trash-2", Style = MenuStyle("DangerMenuItem") };
+        var revision = note.Revision;
+        bool CanDelete() => IsLoaded && !sessionEnded && !isBusy && !note.NeedsCopy && !note.MissingRevision
+            && revision is not null && revision == note.Revision;
+        delete.Click += async (_, _) =>
+        {
+            // A pending autosave may replace the revision while the menu or dialog is open.
+            if (!CanDelete() || Messages.IsAsking) return;
+            if (await Messages.Confirm(XamlRoot, "Delete note?", "This also discards any unsaved edits.", "Delete")
+                && CanDelete()) note.Delete(DeleteButton, Submit);
+        };
+        menu.Items.Add(save);
+        menu.Items.Add(delete);
+        MenuItem.EnableNavigation(menu, DeleteButton);
+        menu.Closed += (_, _) => noteActions = null;
+        noteActions = menu;
+        menu.ShowAt(DeleteButton, new FlyoutShowOptions { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight });
+    }
 
     private async void AutoSave(NoteForm note)
     {
