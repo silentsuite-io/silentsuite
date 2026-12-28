@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use jiff::tz::TimeZone;
 
+use crate::account::connections::Connected;
 use crate::days::{arrange, invalid, range, time_zone};
 use crate::event::alarms::rings;
 use crate::event::edit::Stamp;
@@ -41,6 +42,8 @@ pub(crate) struct View {
     changed: BTreeMap<(String, String), Option<StoredItem>>,
     /// As the server has them, by their Etebase UID.
     pub(crate) collections: BTreeMap<String, CollectionView>,
+    /// Display only. Never an encrypted collection, export, alarm or write destination.
+    pub(crate) connected: BTreeMap<String, Connected>,
     /// Collections with changes that are not here yet. `None` before the first list of them.
     pub(crate) behind: Option<BTreeSet<String>>,
     /// Too much time has passed since the hosted service has confirmed the account. Nothing of it is
@@ -72,6 +75,10 @@ pub(crate) struct StoredItem {
 }
 
 impl StoredItem {
+    pub(crate) fn bytes(&self) -> usize {
+        self.content.len()
+    }
+
     /// `None` for content that is not of this kind.
     pub(crate) fn read(kind: Kind, revision: String, content: String) -> Option<Self> {
         if kind == Kind::Note {
@@ -154,6 +161,7 @@ impl Default for View {
             waiting: Vec::new(),
             changed: BTreeMap::new(),
             collections: BTreeMap::new(),
+            connected: BTreeMap::new(),
             behind: None,
             is_locked: false,
             is_from_disk: false,
@@ -256,7 +264,13 @@ impl View {
             color: list.color,
             can_write: list.can_write,
         });
-        Ok(calendars.collect())
+        let connected = self.connected_calendars().map(|(id, connected)| Calendar {
+            id: id.clone(),
+            name: connected.name(),
+            color: connected.list.color.clone(),
+            can_write: false,
+        });
+        Ok(calendars.chain(connected).collect())
     }
 
     /// The collections of one kind, by name.
@@ -308,7 +322,7 @@ impl View {
         if query.is_empty() {
             return Ok(found);
         }
-        for one in self.all(Kind::Event) {
+        for one in self.display_events() {
             let Parsed::Event(event) = &one.item.parsed else {
                 continue;
             };
@@ -334,7 +348,7 @@ impl View {
         let range = wall_time_to_instant(&zone, from)..wall_time_to_instant(&zone, to);
 
         let mut shown = Vec::new();
-        for one in self.all(Kind::Event) {
+        for one in self.display_events() {
             let Parsed::Event(event) = &one.item.parsed else {
                 continue;
             };
@@ -410,6 +424,26 @@ impl View {
             }
         }
         self.waiting = changes;
+    }
+
+    fn connected_calendars(&self) -> impl Iterator<Item = (&String, &Connected)> {
+        let active = !self.is_locked && matches!(self.session, SessionState::SignedIn { .. });
+        self.connected
+            .iter()
+            .filter(move |(_, c)| active && c.valid())
+    }
+
+    fn display_events(&self) -> impl Iterator<Item = Shown<'_>> {
+        let providers = self.connected_calendars().flat_map(|(id, calendar)| {
+            calendar.list.items.iter().map(move |(uid, item)| Shown {
+                collection_id: id,
+                collection: &calendar.list,
+                uid,
+                item,
+                is_waiting: false,
+            })
+        });
+        self.all(Kind::Event).chain(providers)
     }
 
     /// The items of one kind, as the user sees them.
@@ -654,7 +688,19 @@ impl View {
     ) -> Result<EventDetails> {
         self.require_shown()?;
         let (calendar_id, item, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
-        let (calendar, stored, event) = self.event(calendar_id, item)?;
+        let (calendar, stored, event) = if calendar_id.starts_with("caldav:hosted:") {
+            let connected = self
+                .connected_calendars()
+                .find(|(id, _)| *id == calendar_id);
+            let list = &connected.ok_or(CoreError::NotFound)?.1.list;
+            let stored = list.items.get(item).ok_or(CoreError::NotFound)?;
+            let Parsed::Event(event) = &stored.parsed else {
+                return Err(CoreError::NotFound);
+            };
+            (list, stored, event.as_ref())
+        } else {
+            self.event(calendar_id, item)?
+        };
         let occurrence = event.occurrence(key, device);
         let occurrence = occurrence.ok_or_else(|| self.absent(calendar_id))?;
         Ok(EventDetails {
