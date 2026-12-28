@@ -20,6 +20,14 @@ impl RealAccount {
             _ => return Err(invalid("choose how to handle duplicates once")),
         };
         plan.choice = Some(decision);
+        // A periodic sync may be reading our own last batch. Let it finish,
+        // yielding between pages, then recheck before saving another item.
+        if lock(&self.view).sync.phase == SyncPhase::Syncing && open.due.is_some() {
+            let progress = plan.progress.clone();
+            open.import = Some(plan);
+            self.step();
+            return Ok(progress);
+        }
         // Recheck the exact collection and item revisions without decrypting
         // the entire address book or calendar again for every batch.
         self.check_import(plan.kind, &plan.list)?;
@@ -91,8 +99,7 @@ impl RealAccount {
             ListKind::Event => {
                 let event = Event::read(&content).ok_or_else(|| invalid("invalid event"))?;
                 let host = TimeZone::system();
-                let shown = event.shown_near(None, &host).ok_or(CoreError::NotFound)?;
-                draft = Some(shown.draft(list, &host));
+                draft = Some(event.import_draft(list, &host));
                 Kind::Event
             }
             ListKind::Contact => Kind::Contact,

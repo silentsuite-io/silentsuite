@@ -15,6 +15,10 @@ on:
       - apps/web/app/stores/__tests__/desktop-labels.test.ts
       - apps/web/app/stores/use-label-color-store.ts
       - apps/web/app/components/import/__tests__/desktop-import-*.test.ts
+      - apps/web/app/components/import/read-import-text.ts
+      - apps/web/app/components/import/import-identity.ts
+      - packages/core/src/utils/ical-parser.ts
+      - packages/core/src/utils/vcard-parser.ts
       - apps/web/app/stores/__tests__/hosted-events.test.tsx
       - packages/core/src/models/reminders.ts
       - packages/core/src/utils/recurrence.ts
@@ -39,6 +43,10 @@ on:
       - apps/web/app/stores/__tests__/desktop-labels.test.ts
       - apps/web/app/stores/use-label-color-store.ts
       - apps/web/app/components/import/__tests__/desktop-import-*.test.ts
+      - apps/web/app/components/import/read-import-text.ts
+      - apps/web/app/components/import/import-identity.ts
+      - packages/core/src/utils/ical-parser.ts
+      - packages/core/src/utils/vcard-parser.ts
       - apps/web/app/stores/__tests__/hosted-events.test.tsx
       - packages/core/src/models/reminders.ts
       - packages/core/src/utils/recurrence.ts
