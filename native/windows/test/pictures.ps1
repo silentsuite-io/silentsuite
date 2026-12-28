@@ -147,11 +147,22 @@ function Center-Editor([string] $Top, [string] $Bottom, [string] $CheckBottom) {
     $scroll = Get-Pattern $viewer ([Windows.Automation.ScrollPattern]::Pattern)
     # WinUI can finish a focus-driven scroll after SetScrollPercent. Measure
     # the current row positions again before accepting the picture.
+    $seek = @{ direction = 'SmallIncrement' }
     Wait-For "$Top and $CheckBottom in view" {
         $view = $viewer.Current.BoundingRectangle
         $first = (Find-Id $Top).Current.BoundingRectangle
         $last = (Find-Id $Bottom).Current.BoundingRectangle
-        if ($first.Width -le 0 -or $last.Width -le 0) { return $false }
+        # WinUI clips the bounds of controls below the viewport. A zero
+        # rectangle gives no position to centre until we scroll it into view.
+        if ($first.IsEmpty -or $last.IsEmpty -or $first.Width -le 0 -or $last.Width -le 0 -or
+            $first.Height -le 0 -or $last.Height -le 0) {
+            if ($scroll.Current.VerticallyScrollable) {
+                if ($scroll.Current.VerticalScrollPercent -ge 99) { $seek.direction = 'SmallDecrement' }
+                if ($scroll.Current.VerticalScrollPercent -le 1) { $seek.direction = 'SmallIncrement' }
+                $scroll.Scroll('NoAmount', $seek.direction)
+            }
+            return $false
+        }
         $size = $scroll.Current.VerticalViewSize
         if ($scroll.Current.VerticallyScrollable -and $size -gt 0 -and $size -lt 100) {
             $range = $view.Height * (100 / $size - 1)
@@ -168,7 +179,7 @@ function Center-Editor([string] $Top, [string] $Bottom, [string] $CheckBottom) {
         $a = (Find-Id $Top).Current.BoundingRectangle
         $b = (Find-Id $CheckBottom).Current.BoundingRectangle
         $first.Equals($a) -and $a.Width -gt 0 -and $a.Top -ge $view.Top -and
-            $b.Width -gt 0 -and $b.Bottom -le $view.Bottom -and $b.Right -le $view.Right
+            $b.Width -gt 0 -and $b.Height -gt 0 -and $b.Top -ge $view.Top -and $b.Bottom -le $view.Bottom -and $b.Right -le $view.Right
     } | Out-Null
 }
 
@@ -197,7 +208,19 @@ function Take-EventReminders {
     Assert ((Get-Number 'IntervalBox') -eq 2) 'Planning repeats every two weeks'
     Select-RepeatEnd 'After'
     Assert ((Get-Number 'CountBox') -eq 10) 'default occurrence count'
+    # Move the title caret out of the way before editing the number.
+    (Wait-Id 'RepeatToggle').SetFocus()
+    Center-Editor 'CountBox' 'CountBox' 'UntilDate'
+    $count = (Wait-Id 'CountBox').Current.BoundingRectangle
+    [Native]::Click($count.Left + 18, $count.Top + $count.Height / 2)
     Send-Number 'CountBox' '10'
+    Wait-For 'count text owns keyboard focus' {
+        $box = Wait-Id 'CountBox'
+        $edit = $box.FindFirst($scope::Descendants, [Windows.Automation.PropertyCondition]::new(
+            $auto::ControlTypeProperty, $types::Edit))
+        $edit -and $edit.Current.HasKeyboardFocus -and (Get-FocusedField).Current.Value -eq '10'
+    } | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Planning') 'repeat count editing keeps the title'
     Center-Editor 'CountBox' 'CountBox' 'UntilDate'
     Take 'calendar-repeat'
     Invoke-Element (Wait-Id 'CloseButton')
