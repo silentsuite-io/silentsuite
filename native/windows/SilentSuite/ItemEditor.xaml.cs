@@ -136,7 +136,9 @@ public sealed partial class ItemEditor : UserControl
         }
         catch (CoreException.InvalidInput error) when (form is EventForm && error.detail == "unknown time zone")
         {
-            Tell(InfoBarSeverity.Error, "This time zone is not recognized. Keep the schedule and reminders unchanged. For recurring events, edit the text for all events.");
+            Tell(InfoBarSeverity.Error, form.IsNew
+                ? "This time zone is not recognized. Choose another time zone to save the new event."
+                : "This time zone is not recognized. Keep the schedule and reminders unchanged. For recurring events, edit the text for all events.");
         }
         catch (CoreException error) when (form is EventForm { Splitting: true }
             && error is CoreException.Unsupported or CoreException.InvalidInput)

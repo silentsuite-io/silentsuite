@@ -109,6 +109,7 @@ public sealed partial class EventForm
                 IsEnabled = IsNew, // Existing events cannot move between calendars.
             };
             AutomationProperties.SetName(pill, calendar.Name);
+            AutomationProperties.SetHelpText(pill, IsNew ? CalendarHeading.Text : "Calendar cannot be changed for an existing event.");
             var index = CalendarOptions.Children.Count;
             AutomationProperties.SetAutomationId(pill, $"CalendarOption{index + 1}");
             pill.PreviewKeyDown += (_, e) =>

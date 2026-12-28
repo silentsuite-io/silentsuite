@@ -83,6 +83,7 @@ Check 'calendar pills select the destination and a zone change alone needs confi
     Invoke-Element (Wait-Id 'NewButton')
     $personal = Wait-Name 'Personal' $types::RadioButton
     $work = Wait-Name 'Work' $types::RadioButton
+    Assert ($personal.Current.HelpText -eq 'Calendar' -and $work.Current.HelpText -eq 'Calendar') 'calendar group announced with each destination'
     Assert (-not (Find-Name 'Team holidays' $types::RadioButton)) 'no read-only destination'
     $personal.SetFocus()
     Send '{RIGHT}'
@@ -419,6 +420,7 @@ Check 'a new repeat rule is for all events only' {
     Open-Event 'Stand-up'
     Assert (-not (Wait-Id 'CalendarOption1').Current.IsEnabled -and
         -not (Wait-Id 'CalendarOption2').Current.IsEnabled) 'no other calendar for an existing event'
+    Assert ((Wait-Id 'CalendarOption2').Current.HelpText -eq 'Calendar cannot be changed for an existing event.') 'disabled calendar explains why'
     Select-Item 'RepeatBox' 'Monthly'
     Invoke-Element (Wait-Id 'SaveButton')
     Assert (-not (Wait-Name 'This event' $types::Button).Current.IsEnabled) '"This event" is off'
@@ -564,6 +566,12 @@ Check 'moving one named weekday to a free day persists' {
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Closed
+    # The editor can close before the agenda refreshes. The old card has the same title.
+    $moved = $date.AddDays(1).ToString('ddd, MMM d')
+    Wait-For 'the first Stand-up card on the moved day' {
+        $first = Get-Events 'Stand-up' | Select-Object -First 1
+        $first -and $first.Current.HelpText.StartsWith("$moved, ")
+    } | Out-Null
     Open-Event 'Stand-up'
     $saved = [DateTime]::Parse(((Get-Text 'StartDate') -replace '\u200e'))
     Assert ($saved.Date -eq $date.AddDays(1).Date) 'the weekday moved forward one day'
