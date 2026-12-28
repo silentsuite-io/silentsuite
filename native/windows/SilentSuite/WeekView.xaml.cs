@@ -256,10 +256,12 @@ public sealed partial class WeekView : UserControl
                     if (e.NewSize.Width < 86)
                     {
                         time.Visibility = Visibility.Collapsed;
-                        title.Text = (item.Repeats ? "↻  " : "") + start;
+                        Grid.SetColumnSpan(title, 2);
+                        title.Text = (item.Repeats ? "↻ " : "") + start;
                     }
                     else
                     {
+                        Grid.SetColumnSpan(title, 1);
                         title.Text = EventButtons.Caption(item);
                         time.Visibility = Visibility.Visible;
                     }

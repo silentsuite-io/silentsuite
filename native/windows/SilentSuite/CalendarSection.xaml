@@ -112,7 +112,7 @@
         <TextBlock x:Name="Zone" Grid.Column="2" VerticalAlignment="Center" FontSize="12"
             Foreground="{ThemeResource muted}" TextTrimming="CharacterEllipsis" />
       </Grid>
-      <Border Grid.Column="4" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="8">
+      <Border Grid.Column="4" VerticalAlignment="Center" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="8">
         <StackPanel Orientation="Horizontal">
           <RadioButton x:Name="WeekItem" Content="Week" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
           <RadioButton x:Name="MonthItem" Content="Month" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />

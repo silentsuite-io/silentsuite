@@ -233,6 +233,9 @@ public sealed partial class CalendarSection : Section
         Grid.SetColumn(Caption, separate ? 0 : 3);
         Grid.SetColumnSpan(Caption, separate ? 6 : 1);
         PeriodTitle.MaxWidth = compactWeek && !separate ? 142 : double.PositiveInfinity;
+        PeriodTitle.LineHeight = compactWeek && !separate ? 28 : 0;
+        PeriodTitle.LineStackingStrategy = compactWeek && !separate
+            ? LineStackingStrategy.BlockLineHeight : LineStackingStrategy.MaxHeight;
         PeriodTitle.TextWrapping = compactWeek && !separate ? TextWrapping.Wrap : TextWrapping.NoWrap;
         PeriodTitle.MaxLines = 2;
         WeekNumber.MaxWidth = compactWeek && !separate ? 36 : double.PositiveInfinity;

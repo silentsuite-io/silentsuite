@@ -85,6 +85,8 @@
         ItemClick="OnOpen" PreviewKeyDown="OnListKey" SelectionMode="None">
       <ListView.Resources>
         <Style TargetType="ListViewHeaderItem">
+          <Setter Property="MinHeight" Value="0" />
+          <Setter Property="Height" Value="36" />
           <Setter Property="IsTabStop" Value="False" />
           <Setter Property="Template">
             <Setter.Value>
