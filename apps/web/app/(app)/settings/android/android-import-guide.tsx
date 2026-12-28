@@ -48,7 +48,10 @@ export function AndroidImportGuide({ client, autoStart }: Props) {
     else if (source) setSource(undefined)
     else later()
   }
-  useAndroidOverlayBack(open, previous)
+  // Each system Back consumes one history entry, even when the dialog stays open.
+  useAndroidOverlayBack(open, later)
+  useAndroidOverlayBack(open && !!source, () => setSource(undefined))
+  useAndroidOverlayBack(open && !!step, previous)
 
   if (!open) return <Group><Row label={t('title')} onClick={() => setOpen(true)} /></Group>
   const file = source === 'file' || step === 'tasks'
@@ -210,7 +213,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete, guid
   function leave(exit: () => void) {
     invalidate()
     if (active.current) cancelOrDismiss(active.current)
-    else if (uid && 'state' in view && (view.state === 'finished' || view.state === 'nothing')) cancelOrDismiss(view.id)
+    else if ((uid || guideFile) && 'state' in view && (view.state === 'finished' || view.state === 'nothing')) cancelOrDismiss(view.id)
     exit()
   }
 
@@ -224,7 +227,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete, guid
   function retry() {
     if ('state' in view && (view.state === 'finished' || view.state === 'nothing')) {
       dismissed.add(view.id)
-      if (uid) cancelOrDismiss(view.id)
+      if (uid || guideFile) cancelOrDismiss(view.id)
     }
     setView({ state: 'loading' })
     void refresh(undefined, true)
@@ -271,7 +274,6 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete, guid
     </>
     if ('sources' in view) {
       if (guideFile) return <>
-        <Row label={t('intro')} />
         <Row label={t('into')} />
         {view.targets.map((name, index) => <Row key={index} label={name || transfers('unnamed')}
           onClick={() => start(view.id, 'file', index)} />)}
@@ -322,7 +324,7 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete, guid
         {view.added + view.updated > 0 && <Row label={t('verify')} />}
         {view.failed > 0 && <Row label={t('failedRows')} />}
         <Row label={t('another')} onClick={retry} />
-        {!uid && !view.failed && view.total > 0 && <Row label={t('done')} onClick={() => { dismissed.add(view.id); complete() }} />}
+        {!uid && !view.failed && view.total > 0 && <Row label={t('done')} onClick={() => { dismissed.add(view.id); leave(complete) }} />}
       </>
       default: return <>
         <Row label={view.state === 'interrupted' ? t('interrupted') : uid ? transfers('unavailable') : t('unavailable')} />

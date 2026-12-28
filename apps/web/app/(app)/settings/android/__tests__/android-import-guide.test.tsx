@@ -76,6 +76,18 @@ describe('Android import guide', () => {
     await screen.findByText('Work')
   })
 
+  it('dismisses the file result when leaving a failed import', async () => {
+    const request = mount().mockResolvedValueOnce({ state: 'nothing', id, problem: 'contactsFile' })
+      .mockResolvedValueOnce(idle)
+    click('From a file')
+    click('Import contacts · VCF')
+    await screen.findByText(/Export the contacts file again/)
+    click('Back to steps')
+    expect(request).toHaveBeenLastCalledWith({
+      operation: 'decideGuide', args: { type: 'contacts', file: true, id, choice: 'cancel' },
+    })
+  })
+
   it('only reads a chosen domain and cancels on Not now before reopening', async () => {
     const request = mount(false).mockResolvedValueOnce(idle).mockResolvedValueOnce(page).mockResolvedValueOnce(idle)
     click('Get started')
