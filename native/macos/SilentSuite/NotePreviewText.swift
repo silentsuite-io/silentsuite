@@ -181,16 +181,3 @@ struct NotePreviewButton: View {
         .help(active ? "Show source" : "Preview")
     }
 }
-
-struct ExpandNoteButton: View {
-    @Binding var expanded: Bool
-
-    var body: some View {
-        IconButton(icon: expanded ? .panelRightClose : .panelRightOpen,
-                   name: expanded ? "Show note list" : "Expand note", kind: .quiet, box: 40) {
-            expanded.toggle()
-        }
-        .accessibilityIdentifier("expand-note")
-        .help(expanded ? "Show note list" : "Expand note")
-    }
-}

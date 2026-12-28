@@ -4,7 +4,6 @@ import SwiftUI
 struct NoteEditor: View {
     let state: WindowState
     let inline: Bool
-    let canExpand: Bool
     @State private var note: NoteSession
     @State private var preview = false
     @State private var layers = Layers()
@@ -16,8 +15,7 @@ struct NoteEditor: View {
     @Environment(\.dismiss) private var dismiss
     private enum Field { case title, body }
 
-    init(model: AppModel, state: WindowState, target: EditorTarget, inline: Bool = false, canExpand: Bool = false) {
-        self.canExpand = canExpand
+    init(model: AppModel, state: WindowState, target: EditorTarget, inline: Bool = false) {
         self.inline = inline
         self.state = state
         _note = State(initialValue: NoteSession(model: model, state: state, target: target))
@@ -73,7 +71,6 @@ struct NoteEditor: View {
             }
         }
         .onChange(of: note.model.isLocked) { if note.model.isLocked { layers = Layers() } }
-        .onChange(of: canExpand) { layers = Layers() }
         .onChange(of: note.draft) { note.edited() }
         .task(id: note.changed ? note.draft : nil) {
             guard note.changed, !note.conflict else { return }
@@ -188,13 +185,11 @@ struct NoteEditor: View {
     private var actions: some View {
         MenuButton(name: "Note actions", width: 240) {
             var items: [WebMenu.Item] = []
-            if canExpand {
-                items.append(.init(icon: note.expanded ? .panelRightClose : .panelRightOpen,
-                                   title: note.expanded ? "Show note list" : "Expand note") {
-                    guard state.activeNote === note, !covered else { return }
-                    note.expanded.toggle()
-                })
-            }
+            items.append(.init(icon: .eye, title: preview ? "Edit text" : "Show preview") {
+                guard state.activeNote === note, !covered, !note.deleting else { return }
+                preview.toggle()
+                focus = preview ? nil : .body
+            })
             items.append(.init(icon: .check, title: "Save note", isOn: canSave, action: save))
             if note.id != nil && !note.conflict {
                 items.append(.init(icon: .trash2, title: "Delete note…", kind: .danger,

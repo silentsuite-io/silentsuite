@@ -8,7 +8,6 @@ final class NoteSession {
     let model: AppModel
     let account: AppModel.Account?
     let books: [ItemList]
-    var expanded = false
     var draft: NoteDraft
     private var saved: NoteDraft
     private(set) var id: String?

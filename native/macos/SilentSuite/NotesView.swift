@@ -23,7 +23,7 @@ struct NotesView: View {
                 let editing = state.noteInPane != nil
                 HStack(spacing: 16) {
                     // On resize, remove only the list. The editor keeps its draft and pending save.
-                    if !model.isLocked && (!editing || (proxy.size.width >= 820 && state.activeNote?.expanded != true)) {
+                    if !model.isLocked && (!editing || proxy.size.width >= 820) {
                         // Only the list and preview are rebuilt by sync, including our own saves.
                         NotesContent(model: model, state: state)
                             .id(model.notesGeneration)
@@ -32,7 +32,7 @@ struct NotesView: View {
                             .allowsHitTesting(!editing)
                     }
                     if let target = state.noteInPane {
-                        NoteEditor(model: model, state: state, target: target, inline: true, canExpand: proxy.size.width >= 820)
+                        NoteEditor(model: model, state: state, target: target, inline: true)
                     }
                 }
             }
@@ -86,7 +86,6 @@ private struct NoteBrowser: View {
     @State private var shown: [NoteEntry] = []
     @State private var selection: String?
     @State private var opened: String?
-    @State private var expanded = false
     @State private var loaded: Query?
     @State private var failed = false
     @State private var retry = 0
@@ -109,7 +108,7 @@ private struct NoteBrowser: View {
             let wide = editing || proxy.size.width >= 680
             let current = loaded == request ? shown.first { $0.id == opened } : nil
             HStack(spacing: 16) {
-                if editing || (wide && !expanded) || current == nil {
+                if wide || current == nil {
                     VStack(alignment: .leading, spacing: 8) {
                         if let book = books.first, state.notebook != nil {
                             HStack {
@@ -132,10 +131,9 @@ private struct NoteBrowser: View {
                     .focusSection()
                 }
                 if !editing, let current {
-                    NotePreview(model: model, note: current, wide: wide, expanded: $expanded, edit: { details in
+                    NotePreview(model: model, note: current, wide: wide, edit: { details in
                         guard state.editor == nil, !model.preferences.signingOut, !state.isAskingToQuit,
                               !state.isSigningInAgain, !state.isChecking, model.allowsNoteWrites else { return }
-                        expanded = false
                         state.editor = .note(details)
                     }) {
                         opened = nil
@@ -154,13 +152,11 @@ private struct NoteBrowser: View {
                 }
             }
             .onChange(of: state.searchRequests) {
-                expanded = false
                 if !wide { opened = nil }
             }
         }
         .task(id: request) {
             opened = nil
-            expanded = false
             selection = nil
             loaded = nil
             shown = []
@@ -299,7 +295,6 @@ private struct NotePreview: View {
     let model: AppModel
     let note: NoteEntry
     let wide: Bool
-    @Binding var expanded: Bool
     let edit: (NoteDetails) -> Void
     let back: () -> Void
     @State private var details: NoteDetails?
@@ -321,7 +316,6 @@ private struct NotePreview: View {
                     if details.canWrite, model.allowsNoteWrites {
                         Button("Edit") { edit(details) }.buttonStyle(WebButton())
                     }
-                    if wide { ExpandNoteButton(expanded: $expanded) }
                 }
             }
             .frame(height: 40)
