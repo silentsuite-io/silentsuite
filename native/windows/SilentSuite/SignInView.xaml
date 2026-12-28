@@ -4,93 +4,105 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
   <ScrollViewer>
-    <StackPanel
-        Width="320"
-        Margin="0,24"
-        HorizontalAlignment="Center"
-        VerticalAlignment="Center"
-        Spacing="12">
-      <Image
-          Width="56"
-          Height="56"
-          AutomationProperties.AccessibilityView="Raw"
-          Source="ms-appx:///Assets/SilentSuite.png" />
-      <TextBlock
-          HorizontalAlignment="Center"
-          AutomationProperties.HeadingLevel="Level1"
-          Style="{ThemeResource SubtitleTextBlockStyle}"
-          Text="Sign in" />
-      <TextBlock
-          HorizontalAlignment="Center"
-          Style="{ThemeResource CaptionTextBlockStyle}"
-          Text="Test build. Use a test account." />
-      <InfoBar x:Name="Problem" IsClosable="False" Severity="Error" />
-
-      <StackPanel x:Name="PasswordStep" Spacing="12">
-        <TextBox
-            x:Name="NameField"
-            Header="Email or username"
-            InputScope="EmailSmtpAddress"
-            IsSpellCheckEnabled="False"
-            KeyDown="OnPasswordStepKey" />
-        <Grid>
-          <PasswordBox x:Name="PasswordField" PasswordRevealMode="Hidden" Header="Password"
-              Padding="10,5,48,5" KeyDown="OnPasswordStepKey" />
-          <ToggleButton x:Name="RevealPassword" Width="48" Height="32" Padding="0"
-              HorizontalAlignment="Right" VerticalAlignment="Bottom"
-              Background="Transparent" BorderThickness="0"
-              AutomationProperties.Name="Show password" ToolTipService.ToolTip="Show password"
-              Checked="OnRevealChanged" Unchecked="OnRevealChanged">
-            <local:Icon x:Name="RevealIcon" Symbol="eye-off" FontSize="16" />
-          </ToggleButton>
-        </Grid>
-        <CheckBox x:Name="RememberBox" Content="Keep me signed in" IsChecked="True" />
-        <CheckBox
-            x:Name="OwnServer"
-            Checked="OnOwnServerChanged"
-            Content="Own server"
-            Unchecked="OnOwnServerChanged" />
-        <TextBox
-            x:Name="ServerField"
-            AutomationProperties.Name="Server address"
-            InputScope="Url"
-            IsSpellCheckEnabled="False"
-            KeyDown="OnPasswordStepKey"
-            PlaceholderText="https://"
-            Visibility="Collapsed" />
-        <Button
-            x:Name="SignInButton"
-            HorizontalAlignment="Stretch"
-            Click="OnSignIn"
-            Content="Sign in"
-            Style="{StaticResource MainButton}" />
-        <Button
-            x:Name="CancelButton"
-            HorizontalAlignment="Stretch"
-            Click="OnCancel"
-            Content="Cancel"
-            Visibility="Collapsed" />
+    <StackPanel Width="640" Margin="0,24" HorizontalAlignment="Center" VerticalAlignment="Center">
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="10">
+        <Image Width="32" Height="32" AutomationProperties.AccessibilityView="Raw" Source="ms-appx:///Assets/SilentSuite.png" />
+        <TextBlock Text="SilentSuite" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
       </StackPanel>
-
-      <StackPanel x:Name="CodeStep" Spacing="12" Visibility="Collapsed">
-        <TextBox
-            x:Name="CodeField"
-            Header="Code from your authenticator app"
-            IsSpellCheckEnabled="False"
-            KeyDown="OnCodeStepKey" />
-        <HyperlinkButton x:Name="MethodButton" Click="OnMethodChanged" Content="Use a recovery code" />
-        <Button
-            x:Name="ConfirmButton"
-            HorizontalAlignment="Stretch"
-            Click="OnConfirm"
-            Content="Confirm"
-            Style="{StaticResource MainButton}" />
-        <Button
-            x:Name="BackButton"
-            HorizontalAlignment="Stretch"
-            Click="OnBack"
-            Content="Back" />
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="6" Margin="0,12,0,28">
+        <local:Icon Symbol="shield-check" FontSize="16" Foreground="{ThemeResource primary-text}" />
+        <TextBlock Text="End-to-End Encrypted Productivity" FontWeight="Medium" Foreground="{ThemeResource primary-text}" />
       </StackPanel>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,0,0,24">
+        <local:Icon Symbol="lock" FontSize="14" Foreground="{ThemeResource primary-text}" />
+        <TextBlock Text="End-to-end encrypted" FontSize="12" Foreground="{ThemeResource muted}" />
+        <local:Icon Symbol="eye-off" FontSize="14" Margin="16,0,0,0" Foreground="{ThemeResource primary-text}" />
+        <TextBlock Text="Zero-knowledge" FontSize="12" Foreground="{ThemeResource muted}" />
+        <local:Icon Symbol="globe" FontSize="14" Margin="16,0,0,0" Foreground="{ThemeResource primary-text}" />
+        <TextBlock Text="Your Data, Your Control" FontSize="12" Foreground="{ThemeResource muted}" />
+      </StackPanel>
+      <Border Background="{ThemeResource background}" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="12" Padding="0,32">
+        <StackPanel Width="448" Spacing="10">
+          <TextBlock HorizontalAlignment="Center" AutomationProperties.HeadingLevel="Level1" FontSize="20" FontWeight="SemiBold" Text="Welcome back" />
+          <TextBlock HorizontalAlignment="Center" Foreground="{ThemeResource muted}" Text="Log in to your encrypted workspace" />
+          <TextBlock HorizontalAlignment="Center" Style="{ThemeResource CaptionTextBlockStyle}" Text="Test build. Use a test account." />
+          <InfoBar x:Name="Problem" IsClosable="False" Severity="Error" />
+
+          <StackPanel x:Name="PasswordStep" Spacing="16">
+            <TextBox
+                x:Name="NameField"
+                Header="Email or username"
+                InputScope="EmailSmtpAddress"
+                IsSpellCheckEnabled="False"
+                KeyDown="OnPasswordStepKey" />
+            <Grid Margin="0,16,0,16">
+              <PasswordBox x:Name="PasswordField" PasswordRevealMode="Hidden" Header="Password"
+                  Padding="10,5,48,5" KeyDown="OnPasswordStepKey" />
+              <ToggleButton x:Name="RevealPassword" Width="48" Height="32" Padding="0"
+                  HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                  Background="Transparent" BorderThickness="0"
+                  AutomationProperties.Name="Show password" ToolTipService.ToolTip="Show password"
+                  Checked="OnRevealChanged" Unchecked="OnRevealChanged">
+                <local:Icon x:Name="RevealIcon" Symbol="eye-off" FontSize="16" />
+              </ToggleButton>
+              <HyperlinkButton HorizontalAlignment="Right" VerticalAlignment="Top" Padding="0" MinHeight="20"
+                  x:Name="ForgotPassword" Content="Forgot password?" FontSize="12" NavigateUri="https://docs.silentsuite.io/user-guide/faq#can-i-reset-my-password" />
+            </Grid>
+            <Border Background="{ThemeResource surface}" BorderThickness="1" BorderBrush="{ThemeResource border}" CornerRadius="6" Padding="12,6">
+              <CheckBox x:Name="RememberBox" Content="Keep me signed in on this device" IsChecked="True" />
+            </Border>
+            <Button
+                x:Name="SignInButton"
+                HorizontalAlignment="Stretch"
+                Click="OnSignIn"
+                Content="Log in"
+                Style="{StaticResource MainButton}" />
+            <CheckBox
+                x:Name="OwnServer"
+                Checked="OnOwnServerChanged"
+                Content="Own server"
+                Unchecked="OnOwnServerChanged" />
+            <TextBox
+                x:Name="ServerField"
+                AutomationProperties.Name="Server address"
+                InputScope="Url"
+                IsSpellCheckEnabled="False"
+                KeyDown="OnPasswordStepKey"
+                PlaceholderText="https://"
+                Visibility="Collapsed" />
+            <Button
+                x:Name="CancelButton"
+                HorizontalAlignment="Stretch"
+                Click="OnCancel"
+                Content="Cancel"
+                Visibility="Collapsed" />
+          </StackPanel>
+
+          <StackPanel x:Name="CodeStep" Spacing="12" Visibility="Collapsed">
+            <TextBox
+                x:Name="CodeField"
+                Header="Code from your authenticator app"
+                IsSpellCheckEnabled="False"
+                KeyDown="OnCodeStepKey" />
+            <HyperlinkButton x:Name="MethodButton" Click="OnMethodChanged" Content="Use a recovery code" />
+            <Button
+                x:Name="ConfirmButton"
+                HorizontalAlignment="Stretch"
+                Click="OnConfirm"
+                Content="Confirm"
+                Style="{StaticResource MainButton}" />
+            <Button
+                x:Name="BackButton"
+                HorizontalAlignment="Stretch"
+                Click="OnBack"
+                Content="Back" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="4">
+            <TextBlock Text="Don't have an account?" Foreground="{ThemeResource muted}" VerticalAlignment="Center" />
+            <HyperlinkButton x:Name="SignUpLink" Content="Sign up" Padding="0" NavigateUri="https://app.silentsuite.io/signup" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
     </StackPanel>
   </ScrollViewer>
 </UserControl>
