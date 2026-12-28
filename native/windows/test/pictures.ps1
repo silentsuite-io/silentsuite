@@ -156,6 +156,21 @@ function Wait-Import {
     Wait-For 'enabled management buttons' { (Find-Id 'ClearEvent0').Current.IsEnabled } | Out-Null
 }
 
+function Take-ImportGuide {
+    Invoke-Element (Wait-Id 'ImportGuide')
+    Wait-Id 'GuideGoogle' | Out-Null
+    Take 'settings-import-guide'
+    Invoke-Element (Wait-Id 'GuideGoogle')
+    Wait-For 'calendar step ready' { (Find-Id 'ImportEvent').Current.IsEnabled } | Out-Null
+    Take 'settings-import-guide-calendar'
+    $view = (Wait-Id 'SettingsScroll').Current.BoundingRectangle
+    $button = (Wait-Id 'ImportEvent').Current.BoundingRectangle
+    Assert ($button.Width -gt 0 -and $button.Left -ge $view.Left -and $button.Right -le $view.Right -and
+        $button.Top -ge $view.Top -and $button.Bottom -le $view.Bottom) 'guided file picker fits'
+    Invoke-Element (Wait-Id 'GuideLater')
+    Wait-Import
+}
+
 function Take-ManagedLists {
     $viewer = Wait-Id 'SettingsScroll'
     $scroll = Get-Pattern $viewer ([Windows.Automation.ScrollPattern]::Pattern)
@@ -382,7 +397,10 @@ foreach ($theme in 'light', 'dark') {
             if ($route[0] -eq 'Import') { Wait-Import }
             if ($route[0] -eq 'Experimental') { Wait-OfflineCopy $false }
             Take "settings-$($route[1])"
-            if ($route[0] -eq 'Import') { Take-ManagedLists }
+            if ($route[0] -eq 'Import') {
+                Take-ImportGuide
+                Take-ManagedLists
+            }
         }
         Click-On 'Calendar' $types::RadioButton
         Click-On 'Add calendar'
@@ -499,6 +517,7 @@ foreach ($theme in 'light', 'dark') {
         Show-SettingsSection 'Import'
         Wait-Import
         Take 'settings-import'
+        Take-ImportGuide
         Take-ManagedLists
         Click-On 'Expand sidebar'
         Take-SignIn

@@ -100,7 +100,7 @@ public sealed partial class SettingsPage
     {
         var request = detailRequest;
         if (!IsLoaded || !button.IsLoaded || !button.IsEnabled || selected != "Import" || overview ||
-            !ManageOptions.IsEnabled || page.CopyStatus?.WaitingChanges != 0 ||
+            guide != GuideStep.None || !ManageOptions.IsEnabled || page.CopyStatus?.WaitingChanges != 0 ||
             page.ImportOwner is not { } owner || !page.BeginImport(this)) return;
         using var stop = new CancellationTokenSource();
         importStop = stop;

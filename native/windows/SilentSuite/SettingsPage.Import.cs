@@ -25,6 +25,7 @@ public sealed partial class SettingsPage
     private void ClearImport()
     {
         StopImport();
+        if (guide != GuideStep.None) ShowGuide(GuideStep.None, reset: true);
         markdownEnabled = null;
         loadingRows = rowsIncomplete = syncFinishedSinceRead = false;
         destinationsReady = false;
@@ -51,6 +52,7 @@ public sealed partial class SettingsPage
         if (selected is not ("Experimental" or "Import")) return;
         MarkdownImport.Visibility = markdownEnabled.HasValue ? Visibility.Visible : Visibility.Collapsed;
         var reason = page.ImportRestriction(importApproved);
+        GuideAccess(reason);
         syncFinishedSinceRead |= syncFinished;
         ImportOptions.IsEnabled = destinationsReady && !loadingRows && reason is null && !page.IsSaving;
         ManageOptions.IsEnabled = ImportOptions.IsEnabled && page.CopyStatus?.WaitingChanges == 0;
@@ -221,7 +223,11 @@ public sealed partial class SettingsPage
             ListKind.Contact => ("Contacts", "Address book", "vCard (.vcf), up to 50 MiB per file"),
             _ => ("Notes", "Notebook", "Markdown (.md), up to 512 KiB per file"),
         };
-        var row = new StackPanel { Spacing = 8, Style = (Style)Resources["Card"] };
+        var row = new StackPanel
+        {
+            Tag = kind.ToString(), Spacing = 8, Style = (Style)Resources["Card"],
+            Visibility = guide == GuideStep.None || GuidedKind == kind ? Visibility.Visible : Visibility.Collapsed,
+        };
         var heading = new TextBlock { Text = title, Style = (Style)Resources["ConnectionName"] };
         row.Children.Add(heading);
         row.Children.Add(new TextBlock { Text = formats, Style = (Style)Resources["Label"] });
@@ -341,11 +347,13 @@ public sealed partial class SettingsPage
     {
         var request = detailRequest;
         if (loadingRows || !destinationsReady || selected != "Import" || !IsLoaded || overview || !choose.IsLoaded ||
+            (guide != GuideStep.None && (GuidedKind != kind || ImportOptions.Visibility != Visibility.Visible)) ||
             page.ImportOwner is not { } owner || !page.BeginImport(this)) return;
         using var stop = new CancellationTokenSource();
         importStop = stop;
         string? previewId = null;
         var started = false;
+        var completed = false;
         var totals = "";
         var message = "Import cancelled.";
         bool Current() => IsLoaded && request == detailRequest && ReferenceEquals(page.ImportOwner, owner);
@@ -404,6 +412,7 @@ public sealed partial class SettingsPage
                 if (progress.Done)
                 {
                     previewId = null;
+                    completed = progress.Saved > 0 && progress.Pending == 0 && progress.Refused == 0;
                     message = progress.Pending > 0 ? "Sync to confirm pending changes before importing again."
                         : progress.Refused > 0 ? "Import stopped. Review refused changes before importing again." : "Import finished.";
                     return;
@@ -460,8 +469,16 @@ public sealed partial class SettingsPage
             var result = $"{message} {totals}".TrimEnd();
             if (page.EndImport(this, owner) && Current())
             {
-                if (choose.IsEnabled) choose.Focus(FocusState.Keyboard);
-                ReportImport(result);
+                if (completed && !stop.IsCancellationRequested && GuidedKind == kind)
+                {
+                    ImportStatus.Text = result;
+                    ShowGuide(guide, saved: true);
+                }
+                else
+                {
+                    if (choose.IsEnabled) choose.Focus(FocusState.Keyboard);
+                    ReportImport(result);
+                }
             }
             else if (started) page.ShowImportSummary(result);
         }

@@ -139,6 +139,11 @@ public sealed partial class MainPage
         }
     });
 
+    internal void OpenCalendar()
+    {
+        if (!IsLocked && !HoldingSettings) Side.Choose(Place.Calendar);
+    }
+
     internal void OpenAdministration()
     {
         if (!IsLocked && session is SessionState.SignedIn { Hosted: false }) Side.Choose(Place.Admin);

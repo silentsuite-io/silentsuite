@@ -599,6 +599,7 @@ Check 'data that is locked until there is a connection' {
     Wait-Name 'Connect and sync to see connected calendars.' | Out-Null
     Assert (-not (Find-Id 'RefreshConnections')) 'no provider details while locked'
     Assert (-not (Find-Id 'ImportEvent')) 'no import destinations while locked'
+    Assert (-not (Find-Id 'ImportGuide')) 'no manual guide for this account state'
     Assert (-not (Find-Id 'ClearEvent0')) 'no management while locked'
     Show-SettingsSection 'Experimental'
     Wait-Name 'Connect to the internet to change the offline copy.' | Out-Null
@@ -1526,6 +1527,7 @@ Check 'hosted accounts that may not do everything' {
     Open-Preferences 'Import'
     Wait-Name 'No connected calendars.' | Out-Null
     Assert (-not (Find-Id 'ManageConnections')) 'no browser management on a read-only account'
+    Assert (-not (Find-Id 'ImportGuide')) 'no manual guide for this account state'
     Open-Section 'Tasks'
     Wait-Line 'Tax return' | Out-Null
     foreach ($id in 'QuickTitle', 'DueButton', 'AddButton') {
@@ -1629,6 +1631,53 @@ Check 'manage imported data distinguishes clearing and deleting and protects rea
     } | Out-Null
 }
 
+function Enter-GuideStep([string] $Id, [string] $Heading) {
+    (Wait-Id $Id).SetFocus()
+    Send '{ENTER}'
+    Wait-For "keyboard focus at $Heading" {
+        $auto::FocusedElement.Current.AutomationId -eq 'GuideHeading' -and
+            $auto::FocusedElement.Current.Name -eq $Heading
+    } | Out-Null
+}
+
+Check 'the manual guide uses the selected destination and returns to the full import page' {
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'synced demo lists' { (Get-Sync) -like 'Synced *' } | Out-Null
+    Open-Preferences 'Import'
+    Wait-For 'writable calendar' { (Find-Id 'ImportEvent').Current.IsEnabled } | Out-Null
+    Choose-Preference 'ImportEventList' 'Calendar' '{DOWN}' 'Work'
+    $source = 'Where is your calendar now?'
+    Enter-GuideStep 'ImportGuide' $source
+    Assert (-not (Find-Id 'RefreshConnections') -and -not (Find-Id 'ClearEvent0')) 'no other import actions'
+    Enter-GuideStep 'GuideAndroid' 'Continue on Android'
+    Wait-Id 'GuideInstall' | Out-Null
+    Enter-GuideStep 'GuideBack' $source
+    foreach ($provider in 'Apple', 'Outlook', 'File') {
+        Enter-GuideStep "Guide$provider" 'Import your calendar'
+        Assert ((Find-Id 'GuideHelp').Current.Name -like '*.ics*') 'local file instructions'
+        Enter-GuideStep 'GuideBack' $source
+    }
+    Enter-GuideStep 'GuideGoogle' 'Import your calendar'
+    Assert ((Find-Id 'GuideHelp').Current.Name -like 'In Google Calendar*') 'Google instructions'
+    Assert ((Get-Choice 'Calendar') -eq 'Work') 'calendar choice follows the guide'
+    Assert (-not (Find-Id 'ImportContact') -and -not (Find-Id 'ImportTask')) 'only the calendar picker'
+    Enter-GuideStep 'GuideNext' 'Import your contacts'
+    Wait-Id 'ImportContact' | Out-Null
+    Assert ((Find-Id 'GuideHelp').Current.Name -like 'In Google Contacts*') 'same provider for contacts'
+    Enter-GuideStep 'GuideNext' 'Import your tasks'
+    Wait-Id 'ImportTask' | Out-Null
+    Assert (-not (Find-Id 'ImportEvent') -and -not (Find-Id 'ImportContact')) 'only the task picker'
+    Enter-GuideStep 'GuideNext' 'Your apps'
+    Invoke-Element (Wait-Id 'GuideFinish')
+    Wait-For 'return to manual entry' { $auto::FocusedElement.Current.AutomationId -eq 'ImportGuide' } | Out-Null
+    Wait-Id 'RefreshConnections' | Out-Null
+    Assert ((Get-Choice 'Calendar') -eq 'Work') 'guide exit keeps the selected calendar'
+    Enter-GuideStep 'ImportGuide' $source
+    Enter-GuideStep 'GuideEmpty' 'Your apps'
+    Invoke-Element (Wait-Id 'GuideLater')
+    Wait-Id 'ImportGuide' | Out-Null
+}
+
 Check 'file import requires synced writable destinations and explicit Markdown opt-in' {
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-For 'synced demo lists' { (Get-Sync) -like 'Synced *' } | Out-Null
@@ -1724,6 +1773,7 @@ Check 'connected calendars use the current account and support keyboard refresh'
     Wait-Name 'Studio' | Out-Null
     Wait-Name 'Use the web app to import files for this account.' | Out-Null
     Assert (-not (Find-Id 'ImportEvent')) 'no local file import for hosted accounts'
+    Assert (-not (Find-Id 'ImportGuide')) 'no manual guide for this account state'
     Assert (-not (Find-Id 'ClearEvent0')) 'no management for hosted accounts'
     Assert ((Wait-Id 'ConnectionDetail0').Current.Name -like 'Out of date · Last synced * · 2 pending') 'status, last sync and pending count'
     (Wait-Id 'RefreshConnections').SetFocus()

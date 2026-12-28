@@ -12,6 +12,34 @@
       <Setter Property="Spacing" Value="12" />
       <Setter Property="Padding" Value="16" />
     </Style>
+    <Style x:Key="GuidePanel" TargetType="StackPanel" BasedOn="{StaticResource Card}">
+      <Setter Property="MaxWidth" Value="576" />
+      <Setter Property="Margin" Value="24" />
+      <Setter Property="Padding" Value="24" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Background" Value="{ThemeResource surface}" />
+    </Style>
+    <Style x:Key="GuideChoice" TargetType="Button" BasedOn="{StaticResource OutlineButton}">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="16,12" />
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="FontWeight" Value="Normal" />
+    </Style>
+    <Style x:Key="GuideLink" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Foreground" Value="{ThemeResource primary-text}" />
+    </Style>
+    <Style x:Key="GuideDocs" TargetType="HyperlinkButton">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="MinHeight" Value="44" />
+      <Setter Property="Padding" Value="16,12" />
+    </Style>
     <Style x:Key="GroupTitle" TargetType="TextBlock">
       <Setter Property="Foreground" Value="{ThemeResource muted}" />
       <Setter Property="FontWeight" Value="SemiBold" />
@@ -265,65 +293,131 @@
               <TextBlock x:Name="MarkdownStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
             </StackPanel>
           </StackPanel>
-          <StackPanel x:Name="ImportFields" Spacing="24" Visibility="Collapsed">
-            <StackPanel x:Name="ConnectionsCard" Style="{StaticResource Card}" Visibility="Collapsed">
-              <TextBlock Text="Connected calendars" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
-              <TextBlock Text="Connect a calendar from another provider to keep it in sync. Importing a file copies events once."
-                  Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
-              <TextBlock x:Name="ConnectionStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-              <StackPanel x:Name="ConnectionRows" Spacing="12" />
-              <TextBlock x:Name="ConnectionGuidance" Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button x:Name="RefreshConnections" Content="Refresh" Click="OnRefreshConnections"
-                    AutomationProperties.Name="Refresh connected calendars" Style="{StaticResource OutlineButton}" />
-                <HyperlinkButton x:Name="ManageConnections" Content="Manage in the web app" Visibility="Collapsed"
-                    NavigateUri="https://app.silentsuite.io/settings/import#caldav-connections" />
+          <StackPanel x:Name="ImportFields" KeyDown="OnImportKey" Spacing="24" Visibility="Collapsed">
+            <StackPanel x:Name="StandardImport" Spacing="24">
+              <Button x:Name="ImportGuide" Content="Guide me through importing my data"
+                  MinHeight="44" Foreground="{ThemeResource primary-text}" Visibility="Collapsed" Click="OnGuideStart" />
+              <StackPanel x:Name="ConnectionsCard" Style="{StaticResource Card}" Visibility="Collapsed">
+                <TextBlock Text="Connected calendars" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+                <TextBlock Text="Connect a calendar from another provider to keep it in sync. Importing a file copies events once."
+                    Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+                <TextBlock x:Name="ConnectionStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <StackPanel x:Name="ConnectionRows" Spacing="12" />
+                <TextBlock x:Name="ConnectionGuidance" Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="RefreshConnections" Content="Refresh" Click="OnRefreshConnections"
+                      AutomationProperties.Name="Refresh connected calendars" Style="{StaticResource OutlineButton}" />
+                  <HyperlinkButton x:Name="ManageConnections" Content="Manage in the web app" Visibility="Collapsed"
+                      NavigateUri="https://app.silentsuite.io/settings/import#caldav-connections" />
+                </StackPanel>
               </StackPanel>
-            </StackPanel>
-            <StackPanel Spacing="4">
-              <TextBlock Text="Import Data" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
-              <TextBlock x:Name="ImportIntro" Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
-              <TextBlock x:Name="ImportRestrictionText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
-            </StackPanel>
-            <StackPanel x:Name="ManageCard" Style="{StaticResource Card}" Background="{ThemeResource surface}"
-                KeyDown="OnImportKey" Visibility="Collapsed">
               <StackPanel Spacing="4">
-                <local:SettingsHeading x:Name="ManageHeading" Content="Manage imported data" FontWeight="Medium"
-                    IsTabStop="True" UseSystemFocusVisuals="True" AutomationProperties.AutomationId="ManageHeading"
-                    AutomationProperties.HeadingLevel="Level3"
-                    AutomationProperties.Name="Manage imported data" AutomationProperties.AccessibilityView="Control" />
-                <TextBlock Style="{StaticResource Label}" Text="Clear the contents of a calendar, task list or address book, or delete extra collections and everything inside them." />
+                <TextBlock Text="Import Data" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+                <TextBlock x:Name="ImportIntro" Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+                <TextBlock x:Name="ImportRestrictionText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
               </StackPanel>
-              <TextBlock x:Name="ManageNotice" Style="{StaticResource Label}" Visibility="Collapsed" />
-              <TextBlock x:Name="ManageStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
-              <Button x:Name="StopClear" Content="Stop after this batch" Click="OnCancelImport" Visibility="Collapsed" />
-              <ContentControl x:Name="ManageOptions" HorizontalContentAlignment="Stretch" IsTabStop="False">
-                <StackPanel x:Name="ManageRows" Spacing="16" />
+              <StackPanel x:Name="ManageCard" Style="{StaticResource Card}" Background="{ThemeResource surface}"
+                  Visibility="Collapsed">
+                <StackPanel Spacing="4">
+                  <local:SettingsHeading x:Name="ManageHeading" Content="Manage imported data" FontWeight="Medium"
+                      IsTabStop="True" UseSystemFocusVisuals="True" AutomationProperties.AutomationId="ManageHeading"
+                      AutomationProperties.HeadingLevel="Level3"
+                      AutomationProperties.Name="Manage imported data" AutomationProperties.AccessibilityView="Control" />
+                  <TextBlock Style="{StaticResource Label}" Text="Clear the contents of a calendar, task list or address book, or delete extra collections and everything inside them." />
+                </StackPanel>
+                <TextBlock x:Name="ManageNotice" Style="{StaticResource Label}" Visibility="Collapsed" />
+                <TextBlock x:Name="ManageStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+                <Button x:Name="StopClear" Content="Stop after this batch" Click="OnCancelImport" Visibility="Collapsed" />
+                <ContentControl x:Name="ManageOptions" HorizontalContentAlignment="Stretch" IsTabStop="False">
+                  <StackPanel x:Name="ManageRows" Spacing="16" />
+                </ContentControl>
+              </StackPanel>
+            </StackPanel>
+            <StackPanel x:Name="GuideHeader" Spacing="16" Visibility="Collapsed">
+              <Grid>
+                <TextBlock Text="Get started" VerticalAlignment="Center" FontWeight="Medium" Foreground="{ThemeResource primary-text}" />
+                <Button x:Name="GuideLater" AutomationProperties.Name="Not now" Click="OnGuideExit" HorizontalAlignment="Right" Style="{StaticResource GuideLink}">
+                  <TextBlock Text="Not now" TextDecorations="Underline" />
+                </Button>
+              </Grid>
+              <local:SettingsHeading x:Name="GuideHeading" IsTabStop="True" UseSystemFocusVisuals="True"
+                  AutomationProperties.AutomationId="GuideHeading" AutomationProperties.HeadingLevel="Level2"
+                  AutomationProperties.AccessibilityView="Control">
+                <TextBlock x:Name="GuideTitle" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap" />
+              </local:SettingsHeading>
+              <TextBlock x:Name="GuideHelp" TextWrapping="Wrap" />
+              <StackPanel x:Name="GuideSources" Spacing="8">
+                <Button x:Name="GuideAndroid" Content="On my Android phone" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
+                <Button x:Name="GuideGoogle" Content="Google" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
+                <Button x:Name="GuideApple" Content="Apple" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
+                <Button x:Name="GuideOutlook" Content="Outlook" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
+                <Button x:Name="GuideFile" Content="I have a file" Click="OnGuideSource" Style="{StaticResource GuideChoice}" />
+              </StackPanel>
+              <Button x:Name="GuideEmpty" AutomationProperties.Name="Start empty" Click="OnGuideEmpty" Style="{StaticResource GuideLink}">
+                <TextBlock Text="Start empty" TextDecorations="Underline" />
+              </Button>
+              <HyperlinkButton x:Name="GuideInstall" Content="Android installation options" MinHeight="44"
+                  NavigateUri="https://docs.silentsuite.io/user-guide/apps/android" />
+              <StackPanel x:Name="GuideApps" Spacing="16">
+                <HyperlinkButton Style="{StaticResource GuideDocs}" AutomationProperties.Name="Android · Use your calendar and contacts apps"
+                    NavigateUri="https://docs.silentsuite.io/user-guide/apps/android">
+                  <TextBlock Text="Android · Use your calendar and contacts apps" TextWrapping="Wrap" />
+                </HyperlinkButton>
+                <HyperlinkButton Style="{StaticResource GuideDocs}" AutomationProperties.Name="Tasks on Android · Set up Tasks.org"
+                    NavigateUri="https://docs.silentsuite.io/user-guide/apps/tasks-org">
+                  <TextBlock Text="Tasks on Android · Set up Tasks.org" TextWrapping="Wrap" />
+                </HyperlinkButton>
+                <HyperlinkButton Style="{StaticResource GuideDocs}" AutomationProperties.Name="On your computer · Connect Thunderbird or Apple Calendar with SilentSuite Bridge"
+                    NavigateUri="https://docs.silentsuite.io/user-guide/apps/dav-bridge">
+                  <StackPanel Spacing="4">
+                    <TextBlock Text="On your computer" FontWeight="SemiBold" />
+                    <TextBlock Text="Use the browser or connect Thunderbird or Apple Calendar with SilentSuite Bridge." TextWrapping="Wrap" />
+                  </StackPanel>
+                </HyperlinkButton>
+                <Button x:Name="GuideFinish" Content="Finish" Click="OnGuideExit" Style="{StaticResource MainButton}" MinHeight="44" />
+              </StackPanel>
+              <TextBlock x:Name="GuideCopy" Text="This is a one-time copy. Your originals stay where they are."
+                  Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              <TextBlock x:Name="GuideRestriction" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+              <Button x:Name="GuideCalendar" AutomationProperties.Name="Open calendar" Click="OnGuideCalendar" Style="{StaticResource GuideLink}">
+                <TextBlock Text="Open calendar" TextDecorations="Underline" />
+              </Button>
+            </StackPanel>
+            <StackPanel x:Name="ImportFiles" Spacing="24">
+              <StackPanel x:Name="ImportActivity" Spacing="12" Visibility="Collapsed">
+                <TextBlock x:Name="ImportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <StackPanel x:Name="ImportReview" Style="{StaticResource Card}" Visibility="Collapsed">
+                  <ListView x:Name="ImportTitles" MaxHeight="112" SelectionMode="None" AutomationProperties.Name="Items to import" />
+                  <TextBlock Text="What should happen to the matches?" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level3" />
+                  <RadioButton x:Name="ImportSkip" GroupName="Duplicates" Content="Skip" AutomationProperties.Name="Skip"
+                      AutomationProperties.HelpText="Keep the existing items and import only new ones." />
+                  <TextBlock Text="Keep the existing items and import only new ones." Style="{StaticResource Label}" />
+                  <RadioButton x:Name="ImportAddCopies" GroupName="Duplicates" Content="Add copies" AutomationProperties.Name="Add copies"
+                      AutomationProperties.HelpText="Keep both versions of each match." />
+                  <TextBlock Text="Keep both versions of each match." Style="{StaticResource Label}" />
+                  <RadioButton x:Name="ImportUpdate" Checked="ImportActionChanged" Unchecked="ImportActionChanged" GroupName="Duplicates" Content="Update" AutomationProperties.Name="Update"
+                      AutomationProperties.HelpText="Replace matching items. Changes you made in SilentSuite will be lost." />
+                  <TextBlock Text="Replace matching items. Changes you made in SilentSuite will be lost. Ambiguous matches are skipped." Style="{StaticResource Label}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                  <Button x:Name="CancelImport" Content="Cancel" Click="OnCancelImport" Visibility="Collapsed" Style="{StaticResource OutlineButton}" />
+                  <Button x:Name="ContinueImport" Content="Continue" Click="OnContinueImport" Visibility="Collapsed" Style="{StaticResource MainButton}" />
+                </StackPanel>
+              </StackPanel>
+              <ContentControl x:Name="ImportOptions" IsTabStop="False" HorizontalContentAlignment="Stretch">
+                <StackPanel x:Name="ImportRows" Spacing="24" />
               </ContentControl>
             </StackPanel>
-            <StackPanel x:Name="ImportActivity" KeyDown="OnImportKey" Spacing="12" Visibility="Collapsed">
-              <TextBlock x:Name="ImportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-              <StackPanel x:Name="ImportReview" Style="{StaticResource Card}" Visibility="Collapsed">
-                <ListView x:Name="ImportTitles" MaxHeight="112" SelectionMode="None" AutomationProperties.Name="Items to import" />
-                <TextBlock Text="What should happen to the matches?" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level3" />
-                <RadioButton x:Name="ImportSkip" GroupName="Duplicates" Content="Skip" AutomationProperties.Name="Skip"
-                    AutomationProperties.HelpText="Keep the existing items and import only new ones." />
-                <TextBlock Text="Keep the existing items and import only new ones." Style="{StaticResource Label}" />
-                <RadioButton x:Name="ImportAddCopies" GroupName="Duplicates" Content="Add copies" AutomationProperties.Name="Add copies"
-                    AutomationProperties.HelpText="Keep both versions of each match." />
-                <TextBlock Text="Keep both versions of each match." Style="{StaticResource Label}" />
-                <RadioButton x:Name="ImportUpdate" Checked="ImportActionChanged" Unchecked="ImportActionChanged" GroupName="Duplicates" Content="Update" AutomationProperties.Name="Update"
-                    AutomationProperties.HelpText="Replace matching items. Changes you made in SilentSuite will be lost." />
-                <TextBlock Text="Replace matching items. Changes you made in SilentSuite will be lost. Ambiguous matches are skipped." Style="{StaticResource Label}" />
-              </StackPanel>
-              <StackPanel Orientation="Horizontal" Spacing="12">
-                <Button x:Name="CancelImport" Content="Cancel" Click="OnCancelImport" Visibility="Collapsed" Style="{StaticResource OutlineButton}" />
-                <Button x:Name="ContinueImport" Content="Continue" Click="OnContinueImport" Visibility="Collapsed" Style="{StaticResource MainButton}" />
-              </StackPanel>
-            </StackPanel>
-            <ContentControl x:Name="ImportOptions" IsTabStop="False" HorizontalContentAlignment="Stretch">
-              <StackPanel x:Name="ImportRows" Spacing="24" />
-            </ContentControl>
+            <Grid x:Name="GuideFooter" Visibility="Collapsed" ColumnSpacing="12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <Button x:Name="GuideBack" AutomationProperties.Name="Back" Click="OnGuideStart" Style="{StaticResource GuideLink}">
+                <TextBlock Text="Back" TextDecorations="Underline" />
+              </Button>
+              <Button x:Name="GuideNext" Grid.Column="1" Click="OnGuideNext" MinHeight="44" />
+            </Grid>
           </StackPanel>
           <StackPanel x:Name="Other" Style="{StaticResource Card}" Visibility="Collapsed">
             <TextBlock x:Name="SectionTitle" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />

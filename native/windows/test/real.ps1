@@ -851,9 +851,30 @@ Check 'the other client reads calendar, task and restored Markdown imports' {
     Review-File 'Task' $tasks 20
     Finish-Import 1 20
     Assert (@(Get-Stored 'SUMMARY:From CSV' 'tasks').Count -eq 21) 'mixed reimport skipped duplicates'
+    Invoke-Element (Wait-Id 'ImportGuide')
+    Invoke-Element (Wait-Id 'GuideGoogle')
+    Review-File 'Event' $eventFile 0
+    Assert (-not (Wait-Id 'GuideLater').Current.IsEnabled -and -not (Wait-Id 'GuideNext').Current.IsEnabled) 'guide locked during review'
+    Invoke-Element (Wait-Id 'CancelImport')
+    Wait-For 'guide stays on calendar after cancellation' {
+        (Find-Id 'ImportEvent').Current.IsEnabled -and (Find-Id 'GuideNext').Current.Name -eq 'Skip to contacts'
+    } | Out-Null
+    Assert (-not (Get-Stored 'SUMMARY:From file')) 'cancel wrote nothing from the guide'
     Review-File 'Event' $eventFile 0
     Finish-Import 1 0
+    Wait-Id 'GuideCalendar' | Out-Null
+    Assert ((Wait-Id 'GuideNext').Current.Name -eq 'Continue to contacts') 'confirmed save unlocks continuation'
     Assert (@(Get-Stored 'SUMMARY:From file').Count -eq 1) 'event on the server'
+    Invoke-Element (Wait-Id 'GuideCalendar')
+    Wait-Event 'Kept' | Out-Null
+    Open-Preferences 'Import'
+    Invoke-Element (Wait-Id 'ImportGuide')
+    Invoke-Element (Wait-Id 'GuideFile')
+    Review-File 'Event' $eventFile 1
+    Finish-Import 0 1
+    Assert (-not (Find-Id 'GuideCalendar')) 'skipping every match does not claim success'
+    Invoke-Element (Wait-Id 'GuideNext')
+    Wait-Id 'ImportContact' | Out-Null
     Show-SettingsSection 'Experimental'
     Switch-To 'MarkdownImport' $false
     Wait-For 'Markdown disabled' { (Find-Id 'MarkdownImport').Current.IsEnabled -and -not (Test-On 'MarkdownImport') } | Out-Null
@@ -1078,6 +1099,10 @@ Check 'signing in for this time only' {
     } | Out-Null
     Assert (-not (Wait-Id 'ImportContact').Current.IsEnabled) 'temporary session cannot import'
     Assert (-not (Wait-Id 'ClearEvent0').Current.IsEnabled) 'temporary session cannot clear'
+    Invoke-Element (Wait-Id 'ImportGuide')
+    Invoke-Element (Wait-Id 'GuideFile')
+    Wait-Id 'GuideRestriction' | Out-Null
+    Assert (-not (Wait-Id 'ImportEvent').Current.IsEnabled) 'guide respects the same temporary session restriction'
     Assert-Disk
 }
 
