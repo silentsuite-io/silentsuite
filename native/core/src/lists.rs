@@ -145,7 +145,10 @@ pub(crate) fn keep_change<T: Clone + PartialEq>(typed: &mut T, base: &T, now: &T
     }
 }
 
+pub(crate) const NOTEBOOK_COLOR: &str = "#f59e0b";
+
 pub(crate) enum ListEdit {
+    FirstNotebook(SessionState, String),
     Create(ListKind, String, String),
     Change(String, String, Option<String>, Option<String>),
     Delete(String, String),
@@ -154,6 +157,12 @@ pub(crate) enum ListEdit {
 impl ListEdit {
     pub(crate) fn validate(&self) -> Result<()> {
         let (name, color) = match self {
+            Self::FirstNotebook(session, name) => {
+                if !matches!(session, SessionState::SignedIn { hosted: false, .. }) {
+                    return Err(CoreError::ReadOnly);
+                }
+                (Some(name), None)
+            }
             Self::Create(_, name, color) => (Some(name), Some(color)),
             Self::Change(_, _, name, color) => (name.as_ref(), color.as_ref()),
             Self::Delete(..) => return Ok(()),

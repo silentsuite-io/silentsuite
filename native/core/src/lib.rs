@@ -602,6 +602,17 @@ impl CoreClient {
         .await
     }
 
+    /// On opening Notes with no notebooks, check the server before creating one.
+    /// On an unconfirmed outcome, sync and wait for an explicit retry.
+    pub async fn ensure_first_notebook(
+        &self,
+        session: SessionState,
+        name: String,
+    ) -> Result<ListOutcome> {
+        self.edit_list(ListEdit::FirstNotebook(session, name.trim().to_owned()))
+            .await
+    }
+
     pub async fn create_list(
         &self,
         kind: ListKind,
