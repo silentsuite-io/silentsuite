@@ -130,7 +130,20 @@ struct ImportGuide: View {
         } else {
             Text(verbatim: help).paragraph(.sm)
             if area == .calendar || area == .contacts {
-                DisclosureGroup("How do I export a file?", isExpanded: $showingHelp) {
+                Button { showingHelp.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Icon(showingHelp ? .chevronDown : .chevronRight, 14)
+                        Text("How do I export a file?").line(.sm, .medium)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(Bare())
+                .focusMark()
+                .accessibilityValue(showingHelp ? Text("Expanded") : Text("Collapsed"))
+                .accessibilityIdentifier("guide-export-help")
+                .focused($atStart, equals: step)
+                if showingHelp {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Source.allCases, id: \.self) { source in
                             Text(verbatim: source.rawValue + " · " + (area == .calendar ? source.events : source.contacts))
@@ -138,8 +151,6 @@ struct ImportGuide: View {
                         }
                     }
                 }
-                .accessibilityIdentifier("guide-export-help")
-                .focused($atStart, equals: step)
             }
             Text("This is a one-time copy. Your originals stay where they are.").paragraph(.sm).foregroundStyle(Look.muted)
             ImportForm(model: model, state: state, account: account, guided: area, completed: { saved = true })

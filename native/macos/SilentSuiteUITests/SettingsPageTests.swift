@@ -367,11 +367,14 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["guide-install"].waitForExistence(timeout: 5))
         app.buttons["guide-back"].click()
         app.buttons["From a file"].click()
-        let help = app.descendants(matching: .any)["guide-export-help"].firstMatch
+        let help = app.buttons["guide-export-help"]
         XCTAssertTrue(help.waitForExistence(timeout: 5))
         help.click()
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "In Google Calendar")).firstMatch.waitForExistence(timeout: 5))
+        let directions = app.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS %@ OR label CONTAINS %@", "In Google Calendar", "In Google Calendar")).firstMatch
+        XCTAssertTrue(directions.waitForExistence(timeout: 5))
         help.click()
+        XCTAssertTrue(directions.waitForNonExistence(timeout: 5))
         let files = app.buttons["import-files-calendar"]
         XCTAssertTrue(files.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["manage-clear-calendar"].firstMatch.exists)

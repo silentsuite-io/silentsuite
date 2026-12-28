@@ -141,6 +141,21 @@ final class KeyboardTests: AppTestCase {
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(app.buttons["guide-back"].waitForExistence(timeout: 5))
         XCTAssertTrue(focused("guide-install"))
+        app.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(focused("guide-back"))
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(app.buttons["From a file"].waitForExistence(timeout: 5))
+        XCTAssertTrue(focused("From a file"))
+        app.typeKey(.space, modifierFlags: [])
+        let help = app.buttons["guide-export-help"]
+        XCTAssertTrue(help.waitForExistence(timeout: 5))
+        XCTAssertTrue(focused("guide-export-help"))
+        app.typeKey(.space, modifierFlags: [])
+        let directions = app.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS %@ OR label CONTAINS %@", "In Google Calendar", "In Google Calendar")).firstMatch
+        XCTAssertTrue(directions.waitForExistence(timeout: 5))
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(directions.waitForNonExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
         assertImportHeading(app)
         XCTAssertTrue(focused("import-guide"))
