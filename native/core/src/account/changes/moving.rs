@@ -160,7 +160,7 @@ impl RealAccount {
         let mut raw = manager.cache_load(&base.record.0).map_err(cannot)?;
         raw.set_meta_raw(&meta).map_err(cannot)?;
         base.record = Record(manager.cache_save_with_content(&raw).map_err(cannot)?);
-        item.sent = Some(base.record.clone());
+        base.text.clone_from(&opened.text);
         item.text = Some(opened.text.clone());
         let item_id = crate::view::items::item_id(target, &item.uid);
         let copy = Change {
@@ -181,7 +181,7 @@ impl RealAccount {
             if !self.list_controls(list)?.can_edit {
                 return Err(CoreError::ReadOnly);
             }
-            self.check_import(kind, list)?;
+            self.check_transfer(kind, list)?;
         }
         if self.opened()?.import.is_some() {
             return Err(CoreError::AccessUnconfirmed);

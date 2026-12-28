@@ -718,8 +718,12 @@ impl Open {
             if let Some(sent) = &change.sent {
                 return manager.cache_load(&sent.0).ok();
             }
-            let mut item = manager.cache_load(&change.base.as_ref()?.record.0).ok()?;
+            let base = change.base.as_ref()?;
+            let mut item = manager.cache_load(&base.record.0).ok()?;
             match &change.text {
+                // A moved note starts with its exact source metadata. Reuse
+                // it even after an unsent attempt, unless a later edit folded in.
+                Some(text) if is_note && change.is_new() && text == &base.text => {}
                 Some(text) if is_note => crate::note::Pending::read(text)?.apply(&mut item)?,
                 Some(text) => item.set_content(text.as_bytes()).ok()?,
                 None => item.delete().ok()?,
