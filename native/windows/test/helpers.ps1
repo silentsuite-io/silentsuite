@@ -180,6 +180,34 @@ function Select-Item([string] $Box, [string] $Item) {
     $pattern.Collapse()
 }
 
+function Open-EventZone {
+    $field = Wait-For 'event time zones loaded' {
+        $box = Find-Id 'EventZone'
+        if ($box.Current.IsEnabled) { $box }
+    }
+    $field.SetFocus()
+    # Let the focus-driven scroll finish so it cannot close the popup.
+    Wait-For 'event time zone in view' {
+        $before = $field.Current.BoundingRectangle
+        Start-Sleep -Milliseconds 200
+        $field.Current.HasKeyboardFocus -and -not $field.Current.IsOffscreen -and
+            $before.Equals($field.Current.BoundingRectangle)
+    } | Out-Null
+    $popup = Get-Pattern $field ([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $popup.Expand()
+    Wait-For 'event time zone picker open' { $popup.Current.ExpandCollapseState -eq 'Expanded' } | Out-Null
+    $popup
+}
+
+# The time zone list is virtualized. Use its first entry via the keyboard.
+function Choose-FirstZone {
+    Open-EventZone | Out-Null
+    Send '{HOME}'
+    Wait-Name 'Africa/Abidjan' $types::ListItem | Out-Null
+    Send '{ENTER}'
+    Wait-For 'new event zone' { (Get-Choice 'Event time zone') -eq 'Africa/Abidjan' } | Out-Null
+}
+
 function Show-RepeatOptions {
     Invoke-Element (Wait-Id 'RepeatToggle')
     Wait-Id 'IntervalBox' | Out-Null

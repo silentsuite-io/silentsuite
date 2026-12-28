@@ -78,6 +78,37 @@ Check 'calendar actions, default and confirmed deletion' {
     Wait-For 'the calendar to go' { -not (Find-Name 'Hide Trips') } | Out-Null
 }
 
+Check 'calendar pills select the destination and a zone change alone needs confirmation' {
+    Open-Agenda
+    Invoke-Element (Wait-Id 'NewButton')
+    $personal = Wait-Name 'Personal' $types::RadioButton
+    $work = Wait-Name 'Work' $types::RadioButton
+    Assert (-not (Find-Name 'Team holidays' $types::RadioButton)) 'no read-only destination'
+    $personal.SetFocus()
+    Send '{RIGHT}'
+    Wait-For 'keyboard selects Work' {
+        (Get-Pattern $work ([Windows.Automation.SelectionItemPattern]::Pattern)).Current.IsSelected
+    } | Out-Null
+    Set-Text 'TitleBox' 'Work appointment'
+    Save-Editor
+    Assert ((Wait-Event 'Work appointment').Current.Name -match ', Work$') 'saved in Work'
+
+    Open-Event 'Zahnarzt Müller'
+    Wait-For 'the stored zone' { (Get-Choice 'Event time zone') -eq 'Europe/Berlin' } | Out-Null
+    Choose-FirstZone
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Assert (-not (Find-Id 'EventZone')) 'all day hides the time zone'
+    Toggle-Element (Wait-Id 'AllDayBox')
+    Assert ((Get-Choice 'Event time zone') -eq 'Africa/Abidjan') 'timed restores the selected zone'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+    Open-Event 'Zahnarzt Müller'
+    Assert ((Get-Choice 'Event time zone') -eq 'Europe/Berlin') 'discard preserves the stored zone'
+    Send '{ESC}'
+    Wait-Closed
+}
+
 Check 'calendar choices stay with the signed-in account' {
     Wait-Event 'Stand-up' | Out-Null
     Hide-List 'Familie'
@@ -386,7 +417,8 @@ Check 'changing the series warns before losing individual edits' {
 Check 'a new repeat rule is for all events only' {
     Open-Agenda
     Open-Event 'Stand-up'
-    Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'no other calendar for an existing event'
+    Assert (-not (Wait-Id 'CalendarOption1').Current.IsEnabled -and
+        -not (Wait-Id 'CalendarOption2').Current.IsEnabled) 'no other calendar for an existing event'
     Select-Item 'RepeatBox' 'Monthly'
     Invoke-Element (Wait-Id 'SaveButton')
     Assert (-not (Wait-Name 'This event' $types::Button).Current.IsEnabled) '"This event" is off'

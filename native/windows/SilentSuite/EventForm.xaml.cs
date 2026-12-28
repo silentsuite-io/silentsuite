@@ -58,14 +58,13 @@ public sealed partial class EventForm : EditorForm
         location = new TextField(LocationBox, draft.Location);
         description = new TextField(DescriptionBox, draft.Description);
 
-        CollectionField.Fill("Calendar", collections, draft.CalendarId, isNew: opened is null);
+        FillCalendars(draft.CalendarId);
 
-        string? zone = null;
         if (draft.Span is EventSpan.Timed timed)
         {
             start = new MomentField(StartDate, StartTime, timed.Start);
             end = new MomentField(EndDate, EndTime, timed.End);
-            zone = timed.Zone;
+            eventZone = timed.Zone;
         }
         else
         {
@@ -74,11 +73,8 @@ public sealed partial class EventForm : EditorForm
             end = new MomentField(EndDate, EndTime, days.LastDay.ToDate().ToDateTime(new(10, 0)).ToCivilTime());
             AllDayBox.IsChecked = true;
         }
-        if (zone is not null && zone != Dates.Zone)
-        {
-            ZoneText.Text = zone;
-            ZoneText.Visibility = Visibility.Visible;
-        }
+        ShowZone();
+        Loaded += LoadZones;
         if (scheduleReplaced)
         {
             ReplacedText.Visibility = Visibility.Visible;
@@ -144,7 +140,7 @@ public sealed partial class EventForm : EditorForm
 
     private bool IsAllDay => AllDayBox.IsChecked == true;
     private Weekday StartWeekday => start.Value.Date.ToDate().DayOfWeek.ToWeekday();
-    private string CalendarId => CollectionField.Id ?? original.CalendarId;
+    private string CalendarId => selectedCalendar ?? CollectionField.Id ?? original.CalendarId;
 
     private Weekday OriginalWeekday => WeekdayOf(original.Span);
 
@@ -211,7 +207,7 @@ public sealed partial class EventForm : EditorForm
 
     private void ShowFields()
     {
-        StartTime.Visibility = EndTime.Visibility = VisibleIf(!IsAllDay);
+        StartTime.Visibility = EndTime.Visibility = ZoneRow.Visibility = VisibleIf(!IsAllDay);
         var adjustable = RepeatBox.SelectedIndex is > Never and < Custom;
         if (!adjustable) repeatExpanded = false;
         RepeatToggle.Visibility = VisibleIf(adjustable);
@@ -295,9 +291,7 @@ public sealed partial class EventForm : EditorForm
     private EventSpan ReadSpan()
     {
         if (IsAllDay) return new EventSpan.AllDay(start.Value.Date, end.Value.Date);
-        // A new event and one that was all-day get the zone of this device. No zone is a choice too.
-        var zone = shown.Span is EventSpan.Timed timed ? timed.Zone : Dates.Zone;
-        return new EventSpan.Timed(start.Value, end.Value, zone);
+        return new EventSpan.Timed(start.Value, end.Value, eventZone);
     }
 
     private bool EndsBeforeStart => IsAllDay

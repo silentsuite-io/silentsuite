@@ -219,7 +219,21 @@ function Take-EventReminders {
         $title.Right -le $view.Right) 'title fits inside the details card'
     Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'calendar is inactive behind the event'
     Assert ((Wait-Id 'SaveButton').Current.Name -eq 'Done') 'event action is Done'
+    $lastCalendar = (Wait-Id 'CalendarOption3').Current.BoundingRectangle
+    Assert ($lastCalendar.Right -le $title.Right -and $lastCalendar.Width -gt 0 -and
+        $lastCalendar.Bottom -lt (Wait-Id 'StartDate').Current.BoundingRectangle.Top) 'calendar pills fit the details card'
     Take 'calendar-new'
+    $zone = Wait-For 'new event uses display zone' {
+        $field = Find-Id 'EventZone'
+        if ($field.Current.IsEnabled -and (Get-Choice 'Event time zone') -eq 'Europe/Berlin') { $field }
+    }
+    $zone.SetFocus()
+    Center-Editor 'EventZone' 'EventZone' 'EventZone'
+    $popup = Open-EventZone
+    Wait-Name 'Europe/Berlin' $types::ListItem | Out-Null
+    Take 'calendar-zone'
+    Send '{ESC}'
+    Wait-For 'zone picker closed' { $popup.Current.ExpandCollapseState -eq 'Collapsed' } | Out-Null
     Set-Text 'TitleBox' 'Concert'
     (Wait-Id 'AddReminder').SetFocus()
     Send '{ENTER}'

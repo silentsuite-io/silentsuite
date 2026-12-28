@@ -4,6 +4,27 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
   <local:EditorForm.Resources>
+    <Style x:Key="CalendarPill" TargetType="RadioButton">
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="MaxWidth" Value="156" />
+      <Setter Property="UseSystemFocusVisuals" Value="True" />
+      <Setter Property="FocusVisualMargin" Value="2" />
+      <Setter Property="Foreground" Value="{ThemeResource muted}" />
+      <Setter Property="Background" Value="{ThemeResource surface}" />
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border CornerRadius="18" Padding="12,6" BorderThickness="1"
+                BorderBrush="{TemplateBinding BorderBrush}" Background="{TemplateBinding Background}">
+              <ContentPresenter VerticalAlignment="Center" Content="{TemplateBinding Content}"
+                  Foreground="{TemplateBinding Foreground}" />
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="ScopeChoice" TargetType="Button" BasedOn="{StaticResource OutlineButton}">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="HorizontalContentAlignment" Value="Left" />
@@ -49,7 +70,16 @@
         <local:LabelEditor x:Name="LabelChips" Grid.Column="1" VerticalAlignment="Top" MinHeight="56" />
       </Grid>
       <Border Padding="12" CornerRadius="12" Background="{ThemeResource background}" BorderThickness="1" BorderBrush="{ThemeResource border}">
-        <local:CollectionField x:Name="CollectionField" />
+        <Grid>
+          <local:CollectionField x:Name="CollectionField" Visibility="Collapsed" />
+          <StackPanel x:Name="CalendarPills" Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <local:Icon Symbol="calendar-days" FontSize="14" Foreground="{ThemeResource primary-text}" />
+              <TextBlock Text="Calendar" FontWeight="Medium" />
+            </StackPanel>
+            <StackPanel x:Name="CalendarOptions" Orientation="Horizontal" Spacing="8" Margin="24,0,0,0" />
+          </StackPanel>
+        </Grid>
       </Border>
     </StackPanel>
     <StackPanel Spacing="16" Padding="16" CornerRadius="16"
@@ -84,7 +114,6 @@
             AutomationProperties.Name="End" MinWidth="0" VerticalAlignment="Center" />
         <TimePicker Grid.Column="2" x:Name="EndTime" VerticalAlignment="Center" AutomationProperties.Name="End time" />
       </Grid>
-      <TextBlock x:Name="ZoneText" Style="{ThemeResource CaptionTextBlockStyle}" Visibility="Collapsed" />
       <TextBlock
           x:Name="ReplacedText"
           Foreground="{ThemeResource SystemFillColorCautionBrush}"
@@ -143,6 +172,20 @@
           </Grid>
         </StackPanel>
       </StackPanel>
+      <Grid x:Name="ZoneRow" Style="{StaticResource ReminderRowStyle}" Padding="12" MinHeight="66">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <local:Icon Symbol="globe" FontSize="14" VerticalAlignment="Top" Margin="0,13,4,0"
+            Foreground="{ThemeResource primary-text}" />
+        <StackPanel Grid.Column="1" Spacing="6">
+          <ComboBox x:Name="EventZone" HorizontalAlignment="Stretch" MinWidth="0" MinHeight="40"
+              AutomationProperties.Name="Event time zone" IsEnabled="False" />
+          <TextBlock x:Name="ZoneText" Style="{ThemeResource CaptionTextBlockStyle}" Visibility="Collapsed"
+              Foreground="{ThemeResource muted}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+        </StackPanel>
+      </Grid>
     </StackPanel>
     <StackPanel x:Name="ReminderSection" Spacing="12" Padding="16" CornerRadius="16"
         Background="{ThemeResource surface}" BorderThickness="1" BorderBrush="{ThemeResource border}">

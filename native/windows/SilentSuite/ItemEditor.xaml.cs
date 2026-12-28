@@ -134,6 +134,10 @@ public sealed partial class ItemEditor : UserControl
             Tell(InfoBarSeverity.Warning, "Your session ended. Sign in to save.", "Sign in",
                 () => SignInRequested?.Invoke());
         }
+        catch (CoreException.InvalidInput error) when (form is EventForm && error.detail == "unknown time zone")
+        {
+            Tell(InfoBarSeverity.Error, "This time zone is not recognized. Keep the schedule and reminders unchanged. For recurring events, edit the text for all events.");
+        }
         catch (CoreException error) when (form is EventForm { Splitting: true }
             && error is CoreException.Unsupported or CoreException.InvalidInput)
         {
@@ -286,7 +290,7 @@ public sealed partial class ItemEditor : UserControl
 
     private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Messages.IsAsking) return;
+        if (Messages.IsAsking || form is EventForm { ZoneOpen: true }) return;
         args.Handled = true;
         if (Labels?.DismissSuggestions() != true) Close();
     }

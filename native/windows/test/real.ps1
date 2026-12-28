@@ -485,6 +485,79 @@ Check 'a new event that the server has after all is not made twice' {
 Remove-Item $lose -ErrorAction Ignore
 
 $ready = { Wait-Synced }
+Check 'event time zones keep wall times and imported identifiers on the server' {
+    Wait-Event 'Kept' | Out-Null
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^3'
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'New zoned event'
+    Choose-FirstZone
+    Save-Editor
+    Wait-Synced
+    $made = (Get-Stored 'SUMMARY:New zoned event').content
+    Assert ($made.Contains('DTSTART;TZID=Africa/Abidjan:') -and $made.Contains('DTEND;TZID=Africa/Abidjan:')) 'new event keeps chosen zone'
+
+    $day = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 12)
+    $date = $day.ToString('yyyyMMdd')
+    New-Text 'Zone change' $day | node $otherClient add | Out-Null
+    (New-Text 'No zone' $day).Replace(';TZID=Europe/Berlin', '') | node $otherClient add | Out-Null
+    (New-Text 'Offset time' $day).Replace('Europe/Berlin', '+0530') | node $otherClient add | Out-Null
+    (New-Text 'Legacy time' $day 'RRULE:FREQ=DAILY;COUNT=3').Replace('Europe/Berlin', 'Example/Legacy_Zone') |
+        node $otherClient add | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Open-Event 'Zone change'
+    Wait-For 'Berlin event' { (Get-Choice 'Event time zone') -eq 'Europe/Berlin' } | Out-Null
+    Choose-FirstZone
+    Save-Editor
+    Wait-Synced
+    $changed = (Get-Stored 'SUMMARY:Zone change').content
+    Assert ($changed.Contains("DTSTART;TZID=Africa/Abidjan:${date}T100000") -and
+        $changed.Contains("DTEND;TZID=Africa/Abidjan:${date}T110000")) 'only the zone changed'
+    Open-Event 'Zone change'
+    Wait-For 'stored event zone' { (Get-Choice 'Event time zone') -eq 'Africa/Abidjan' } | Out-Null
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+
+    Open-Event 'No zone'
+    Wait-For 'floating time' { (Get-Choice 'Event time zone') -eq 'Floating time' } | Out-Null
+    Save-As 'Still floating'
+    Wait-Closed
+    $floating = (Get-Stored 'SUMMARY:Still floating').content
+    Assert (($floating -split "`r`n") -contains "DTSTART:${date}T100000") 'floating title edit keeps no zone'
+    Open-Event 'Offset time'
+    Wait-For 'numeric offset available' { (Get-Choice 'Event time zone') -eq '+0530' } | Out-Null
+    Invoke-Element (Wait-Id 'AddReminder')
+    Save-Editor
+    $offset = (Get-Stored 'SUMMARY:Offset time').content
+    Assert ($offset.Contains('TZID=+0530') -and $offset.Contains('BEGIN:VALARM')) 'fixed offsets allow alarm edits'
+
+    Open-Event 'Legacy time'
+    Wait-For 'raw imported time zone' { (Get-Choice 'Event time zone') -eq 'Example/Legacy_Zone' } | Out-Null
+    $warning = 'This time zone is not recognized. Keep the schedule and reminders unchanged. For recurring events, edit the text for all events.'
+    Invoke-Element (Wait-Id 'AddReminder')
+    Save-As 'Legacy title' 'All events'
+    Wait-Name $warning | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Legacy title') 'refused alarm keeps the typed title'
+    Assert (-not (Get-Stored 'SUMMARY:Legacy title')) 'no partial alarm edit'
+    Invoke-Element (Wait-Id 'RemoveReminder1')
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'All events' $types::Button)
+    Wait-Closed
+    $legacy = (Get-Stored 'SUMMARY:Legacy title').content
+    Assert ($legacy.Contains('TZID=Example/Legacy_Zone') -and $legacy.Contains('COUNT=3') -and
+        -not $legacy.Contains('BEGIN:VALARM')) 'whole-series text edit preserves the unknown time zone'
+    Open-Event 'Legacy title'
+    Show-RepeatOptions
+    Send-Number 'IntervalBox' '2'
+    Send '^s'
+    Invoke-Element (Wait-Name 'All events' $types::Button)
+    Wait-Name $warning | Out-Null
+    Assert ((Get-Stored 'SUMMARY:Legacy title').content -eq $legacy) 'unknown zone schedule cannot be rewritten'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+}
+
 Check 'split a series through the editor and review changed future dates before deletion' {
     Wait-Event 'Kept' | Out-Null
     (Wait-Id 'NewButton').SetFocus()
