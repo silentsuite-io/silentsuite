@@ -23,7 +23,7 @@ const replayOfflineQueue = vi.fn()
 vi.mock('@/app/stores/use-note-store', () => ({ settleNoteTextForCount: () => settleNoteTextForCount() }))
 vi.mock('@/app/stores/use-sync-store', () => ({ useSyncStore: { getState: () => ({ replayOfflineQueue }) } }))
 
-import { deviceSignOutCount, reviewDeviceSignOut, syncBeforeSignOut, watchDeviceSignOutSync } from '@/app/lib/android-device-sign-out'
+import { reviewDeviceSignOut, syncBeforeSignOut, watchDeviceSignOutSync } from '@/app/lib/android-device-sign-out'
 import { installOwnServer, ownServerNative } from '@/app/lib/__tests__/own-server-native'
 
 describe('Android device sign-out review', () => {
@@ -39,17 +39,6 @@ describe('Android device sign-out review', () => {
   })
 
   const owner = { accountEpoch: 1, accountFingerprint: 'fp' }
-
-  it('only reads an aggregate before confirmation and treats either unreadable side as unknown', async () => {
-    readLocalOnlyChanges.mockResolvedValue({ count: 2 })
-    request.mockResolvedValueOnce({ count: 3 }).mockResolvedValueOnce({ count: null }).mockResolvedValueOnce({ count: 0 })
-    await expect(deviceSignOutCount(owner)).resolves.toBe(5)
-    await expect(deviceSignOutCount(owner)).resolves.toBeNull()
-    readLocalOnlyChanges.mockResolvedValue(null)
-    await expect(deviceSignOutCount(owner)).resolves.toBeNull()
-    expect(request.mock.calls.map(([command]) => command)).toEqual(
-      Array(3).fill({ operation: 'readSignOutCount', args: {} }))
-  })
 
   it('never sends a token or opens a native question after cancel or account replacement during recount', async () => {
     readLocalOnlyChanges.mockResolvedValue({ count: 0 })

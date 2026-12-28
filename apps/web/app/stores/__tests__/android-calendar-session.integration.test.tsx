@@ -462,30 +462,29 @@ describe('Android calendar logout', () => {
     return dialog
   }
 
-  it.each(['cancel', 'switch'])('closes the combined drawer review on %s without asking Android to sign out', async action => {
+  it.each(['cancel', 'switch', 'open'])('counts for the one question Android asks and removes nothing itself (%s)', async action => {
     await login()
     await initializeVault()
     await queueOfflineDeletion('event-a')
-    const operations: string[] = []
+    const reviews: unknown[] = []
     const port = Object.assign(new EventTarget(), {
       postMessage(raw: string) {
-        const { operation, id, version } = JSON.parse(raw)
-        operations.push(operation)
-        if (operation === 'readSignOutCount') {
-          port.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ version, id, ok: true, result: { count: 2 } }) }))
-        }
+        const { operation, id, version, args } = JSON.parse(raw)
+        if (operation !== 'reviewDeviceSignOut') return
+        reviews.push(args.webCount)
+        // Without an answer the page still waits for Android, and can be closed meanwhile.
+        if (action === 'open') port.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ version, id, ok: true, result: null }) }))
       },
     })
     vi.stubGlobal('silentSuiteAndroidSettings', port)
     renderWithIntl(<Header />)
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
-    const review = await screen.findByRole('dialog', { name: 'Sign out on this device?' })
-    await waitFor(() => expect(review).toHaveTextContent('3 changes are only on this device.'))
+    const review = await screen.findByRole('dialog', { name: 'Sign out' })
     if (action === 'switch') act(() => useEtebaseStore.setState({ accountFingerprint: 'different-account' }))
-    else fireEvent.click(within(review).getByRole('button', { name: 'Cancel' }))
-    expect(review).not.toBeInTheDocument()
-    expect(operations).not.toContain('reviewDeviceSignOut')
+    if (action === 'cancel') fireEvent.click(within(review).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(review).not.toBeInTheDocument())
+    if (action === 'open') expect(reviews).toEqual([1])
     expect(useAuthStore.getState().isAuthenticated).toBe(true)
     expect(await pendingItems()).toEqual(['event-a'])
   })

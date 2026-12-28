@@ -24,6 +24,12 @@
         <item name="colorOnErrorContainer">@color/semantic_on_error_container</item>
         <item name="shapeAppearanceOverlay">@style/AppTheme.ShapeAppearance.Dialog</item>
         <item name="buttonBarButtonStyle">@style/AppTheme.Dialog.Button</item>
+        <!-- The dialog layout reads these three; without them a Material 3 screen capitalises the buttons. -->
+        <item name="buttonBarPositiveButtonStyle">@style/AppTheme.Dialog.Button</item>
+        <item name="buttonBarNegativeButtonStyle">@style/AppTheme.Dialog.Button</item>
+        <item name="buttonBarNeutralButtonStyle">@style/AppTheme.Dialog.Button</item>
+        <!-- A Material 3 screen would tint the surface green. -->
+        <item name="elevationOverlayEnabled">false</item>
     </style>
 
     <style name="AppTheme.Dialog.Button" parent="Widget.MaterialComponents.Button.TextButton.Dialog">

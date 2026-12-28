@@ -415,11 +415,15 @@ describe('Android Settings', () => {
     expect(screen.queryByRole('textbox')).toBeNull()
   })
 
-  it('reviews unknown changes in Account before handing off to native confirmation', async () => {
+  it('hands sign-out in Account to the one question Android asks', async () => {
+    let refuse = true
     const bridge = new FakeBridge(command => {
       const result = command.operation === 'readDeviceSettings' ? device
         : command.operation === 'readAccountSettings' ? account
-        : command.operation === 'readSignOutCount' ? { count: null } : null
+        : null
+      if (command.operation === 'reviewDeviceSignOut' && refuse) {
+        return bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+      }
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
@@ -428,12 +432,13 @@ describe('Android Settings', () => {
     await waitFor(() => expect(signOut).toBeEnabled())
     const previousState = window.history.state
     fireEvent.click(signOut)
-    const review = await screen.findByRole('dialog', { name: 'Sign out on this device?' })
-    await waitFor(() => expect(review).toHaveTextContent('Any changes that are only on this device'))
-    expect(bridge.commands.some(command => command.operation === 'reviewDeviceSignOut')).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to confirmation' }))
-    await waitFor(() => expect(bridge.commands.filter(command => command.operation === 'reviewDeviceSignOut')).toHaveLength(1))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Sign out' })).toHaveTextContent('Checking for unsynced changes…')
+    expect(await screen.findByRole('alert')).toHaveTextContent('This control is unavailable')
+    refuse = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The count of the page was not readable here, so Android is told that it is unknown.
+    expect(bridge.commands.filter(command => command.operation === 'reviewDeviceSignOut').map(command => command.args.webCount)).toEqual([-1, -1])
     await waitFor(() => expect(window.history.state).toEqual(previousState))
   })
 

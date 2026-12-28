@@ -15,25 +15,6 @@ async function pageCount(account: SignOutAccount) {
   return -1
 }
 
-/** Display only. Neither this count nor a successful sync authorizes removal. */
-export async function deviceSignOutCount(account: SignOutAccount): Promise<number | null> {
-  const client = connectAndroidSettings()
-  if (!client) return null
-  try {
-    const [web, native] = await Promise.all([
-      pageCount(account),
-      client.request({ operation: 'readSignOutCount', args: {} }),
-    ])
-    if (!isSignOutAccountCurrent(account) || web < 0 || native.count === null) return null
-    const total = web + native.count
-    return Number.isSafeInteger(total) ? total : null
-  } catch {
-    return null
-  } finally {
-    client.close()
-  }
-}
-
 /**
  * Android handles sign-out for the current account on this device. The web home opens the native
  * question and sends only what the page alone knows, before the native screen covers (and pauses) it:
