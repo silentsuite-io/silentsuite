@@ -263,6 +263,7 @@ public sealed partial class MainPage : UserControl
         var request = ++syncRequest;
         var status = await core.SyncStatus();
         if (request != syncRequest) return;
+        var previous = CopyStatus;
         CopyStatus = status;
         var syncing = status.Phase == SyncPhase.Syncing;
         // Keep the explanation visible during automatic retries. Turning on a
@@ -282,7 +283,7 @@ public sealed partial class MainPage : UserControl
             if (SectionArea.Content is SettingsPage current)
             {
                 current.ShowOfflineCopy();
-                current.ShowImportAccess();
+                current.ShowImportAccess(ManagedList.SyncFinished(previous, status));
             }
         }
         var changes = await core.WaitingChanges();

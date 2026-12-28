@@ -12,7 +12,12 @@ public sealed partial class SettingsPage
     private const string MarkdownKey = "import.markdown";
     private bool? markdownEnabled;
     private bool destinationsReady;
+    private readonly Dictionary<ListKind, string> selectedDestinations = [];
+    private bool restoreHeaders;
     private bool importApproved;
+    private bool loadingRows;
+    private bool rowsIncomplete;
+    private bool syncFinishedSinceRead;
     private string? manageWarning;
     private CancellationTokenSource? importStop;
     private TaskCompletionSource<DuplicateChoice?>? decision;
@@ -21,7 +26,10 @@ public sealed partial class SettingsPage
     {
         StopImport();
         markdownEnabled = null;
+        loadingRows = rowsIncomplete = syncFinishedSinceRead = false;
         destinationsReady = false;
+        selectedDestinations.Clear();
+        restoreHeaders = false;
         MarkdownCard.Visibility = ImportActivity.Visibility = Visibility.Collapsed;
         ImportRows.Children.Clear();
         ManageCard.Visibility = StopClear.Visibility = Visibility.Collapsed;
@@ -38,20 +46,27 @@ public sealed partial class SettingsPage
         block.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    internal void ShowImportAccess()
+    internal void ShowImportAccess(bool syncFinished = false)
     {
         if (selected is not ("Experimental" or "Import")) return;
         MarkdownImport.Visibility = markdownEnabled.HasValue ? Visibility.Visible : Visibility.Collapsed;
         var reason = page.ImportRestriction(importApproved);
-        ImportOptions.IsEnabled = destinationsReady && reason is null && !page.IsSaving;
+        syncFinishedSinceRead |= syncFinished;
+        ImportOptions.IsEnabled = destinationsReady && !loadingRows && reason is null && !page.IsSaving;
         ManageOptions.IsEnabled = ImportOptions.IsEnabled && page.CopyStatus?.WaitingChanges == 0;
         NoticeText(ManageNotice, page.CopyStatus?.WaitingChanges > 0
-            ? "Sync pending changes before clearing or deleting." : manageWarning);
+            ? "Resolve unsaved changes or sync pending edits before clearing or deleting." : manageWarning);
         if (decision is not null) ContinueImport.IsEnabled = reason is null && importStop?.IsCancellationRequested == false;
         NoticeText(ImportRestrictionText, reason);
         MarkdownImport.IsEnabled = markdownEnabled.HasValue && reason is null && !page.IsSaving;
         NoticeText(MarkdownStatus, reason ?? (markdownEnabled.HasValue ? null : "Markdown import setting unavailable."));
         if (page.CopyStatus?.Phase is SyncPhase.Offline or SyncPhase.Failed || page.IsLocked) StopImport();
+
+        // Sync may finish during a list read or a confirmation. Recheck only incomplete
+        // controls once per completed sync, leaving the file pickers and results intact.
+        if (selected == "Import" && IsLoaded && !overview && ManageOptions.IsEnabled &&
+            rowsIncomplete && syncFinishedSinceRead && importStop is null)
+            page.Try(() => LoadRows(detailRequest, refreshFiles: false));
     }
 
     private async void LoadImport(int request)
@@ -90,6 +105,10 @@ public sealed partial class SettingsPage
 
     private async Task LoadRows(int request, bool refreshFiles, string? removed = null)
     {
+        loadingRows = true;
+        syncFinishedSinceRead = false;
+        rowsIncomplete = page.CopyStatus?.WaitingChanges > 0;
+        ShowImportAccess();
         if (refreshFiles)
         {
             destinationsReady = false;
@@ -107,7 +126,8 @@ public sealed partial class SettingsPage
                 if (request != detailRequest) return;
                 var ordinary = lists.Where(list => list.Id != removed &&
                     !list.Id.StartsWith("caldav:hosted:", StringComparison.Ordinal)).ToArray();
-                if (refreshFiles) AddImportRow(kind, ordinary.Where(list => list.CanWrite).ToArray());
+                var names = ImportReader.DestinationNames(ordinary);
+                if (refreshFiles) AddImportRow(kind, ordinary.Where(list => list.CanWrite).ToArray(), names);
                 if (kind == ListKind.Note) continue;
                 var rows = new List<ManagedList>();
                 foreach (var list in ordinary)
@@ -117,24 +137,33 @@ public sealed partial class SettingsPage
                     try { controls = await core.ListControls(list.Id); }
                     catch (CoreException) { controls = null; }
                     if (request != detailRequest) return;
+                    if (controls is null || controls.DeleteBlock is ListBlock.NotLoaded or ListBlock.WaitingChanges)
+                        rowsIncomplete = true;
                     if (controls is null || controls.DeleteBlock == ListBlock.NotLoaded)
-                        manageWarning = "Some lists are unavailable. Sync and open Import again.";
+                        manageWarning = "Some lists are unavailable. Sync to refresh them.";
                     else if (controls.DeleteBlock != ListBlock.Generated)
                         rows.Add(new ManagedList(list, controls));
                 }
-                AddManagedGroup(kind, rows);
+                AddManagedGroup(kind, rows, names);
             }
             destinationsReady = true;
             if (refreshFiles) ImportActivity.Visibility = Visibility.Collapsed;
-            ShowImportAccess();
         }
         catch (CoreException)
         {
             if (request != detailRequest) return;
             ManageRows.Children.Clear();
+            rowsIncomplete = true;
             manageWarning = "Could not load lists. Sync and open Import again.";
-            ShowImportAccess();
             if (refreshFiles) ReportImport("Could not load destinations. Sync and open Import again.");
+        }
+        finally
+        {
+            if (request == detailRequest)
+            {
+                loadingRows = false;
+                ShowImportAccess();
+            }
         }
     }
 
@@ -183,7 +212,7 @@ public sealed partial class SettingsPage
             && user.Username == owner.Username && user.ServerUrl == owner.ServerUrl;
     }
 
-    private void AddImportRow(ListKind kind, ItemList[] lists)
+    private void AddImportRow(ListKind kind, ItemList[] lists, IReadOnlyDictionary<string, string> names)
     {
         var (title, label, formats) = kind switch
         {
@@ -208,9 +237,14 @@ public sealed partial class SettingsPage
         var destination = new ComboBox { Header = label, HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(destination, $"Import{kind}List");
         AutomationProperties.SetName(destination, label);
-        var names = ImportReader.DestinationNames(lists);
-        foreach (var name in names) destination.Items.Add(name);
-        destination.SelectedIndex = 0;
+        foreach (var list in lists) destination.Items.Add(names[list.Id]);
+        // Deleting another list can rebuild the pickers. Keep choices by ID, never by position.
+        destination.SelectionChanged += (_, _) =>
+        {
+            if (destination.SelectedIndex >= 0) selectedDestinations[kind] = lists[destination.SelectedIndex].Id;
+        };
+        var selectedId = selectedDestinations.GetValueOrDefault(kind);
+        destination.SelectedIndex = Math.Max(0, Array.FindIndex(lists, list => list.Id == selectedId));
         grid.Children.Add(destination);
         var choose = new Button
         {
@@ -225,7 +259,9 @@ public sealed partial class SettingsPage
         CheckBox? restore = null;
         if (kind == ListKind.Note)
         {
-            restore = new CheckBox { Content = "Restore SilentSuite export headers" };
+            restore = new CheckBox { Content = "Restore SilentSuite export headers", IsChecked = restoreHeaders };
+            restore.Checked += (_, _) => restoreHeaders = true;
+            restore.Unchecked += (_, _) => restoreHeaders = false;
             AutomationProperties.SetAutomationId(restore, "RestoreHeaders");
             row.Children.Add(restore);
             row.Children.Add(new TextBlock
@@ -237,7 +273,9 @@ public sealed partial class SettingsPage
         choose.Click += (_, _) =>
         {
             var index = destination.SelectedIndex;
-            if (index >= 0) Import(kind, lists[index].Id, names[index], restore?.IsChecked == true, choose);
+            if (index < 0) return;
+            var id = lists[index].Id;
+            Import(kind, id, names[id], restore?.IsChecked == true, choose);
         };
     }
 
@@ -302,7 +340,7 @@ public sealed partial class SettingsPage
     private async void Import(ListKind kind, string listId, string destination, bool restore, Button choose)
     {
         var request = detailRequest;
-        if (!destinationsReady || selected != "Import" || !IsLoaded || overview || !choose.IsLoaded ||
+        if (loadingRows || !destinationsReady || selected != "Import" || !IsLoaded || overview || !choose.IsLoaded ||
             page.ImportOwner is not { } owner || !page.BeginImport(this)) return;
         using var stop = new CancellationTokenSource();
         importStop = stop;

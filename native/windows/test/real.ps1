@@ -390,9 +390,18 @@ Check 'changes that wait outlast a restart and are sent once' {
     Wait-Closed
     Assert (-not (Get-Stored 'Room 5b') -and -not (Get-Stored 'SUMMARY:Made offline')) 'nothing on the server yet'
 
+    Open-Preferences 'Import'
+    Wait-Name 'Resolve unsaved changes or sync pending edits before clearing or deleting.' | Out-Null
+    Wait-For 'the offline list read to finish' { -not (Find-Id 'ImportStatus') -and (Find-Id 'ImportEvent') } | Out-Null
+    # A list that has not loaded its item pages yet is omitted until sync.
+    $offlineClear = Find-Id 'ClearEvent0'
+    if ($offlineClear) { Assert (-not $offlineClear.Current.IsEnabled) 'offline clear unavailable' }
     Remove-Item $lose
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Synced
+    Wait-For 'calendar can be cleared without leaving Import' { (Find-Id 'ClearEvent0').Current.IsEnabled } 70 | Out-Null
+    Choose-Page 'Calendar'
+    Wait-Event 'Made offline' | Out-Null
     Wait-Stored 'LOCATION:Room 5b'
     Wait-Stored 'SUMMARY:Made offline'
     Assert (-not (Get-Stored 'SUMMARY:Lost answer')) 'the deleted event is gone on the server'
@@ -852,8 +861,35 @@ Check 'the other client sees an empty task list after a new review' {
             (Find-Id 'ClearTask0').Current.Name -like '*0 tasks'
     } 70 | Out-Null
     Assert (-not (Wait-Id 'ClearTask0').Current.IsEnabled) 'cannot clear an empty list'
+    Wait-For 'focus on the section after clearing' { $auto::FocusedElement.Current.AutomationId -eq 'ManageHeading' } | Out-Null
     Assert (@(Get-Stored '' 'tasks').Count -eq 0) 'the fixture list still exists with no tasks'
     Assert (@(Get-Stored 'FN:Updated Sample' 'contacts').Count -eq 2) 'other collections untouched'
+}
+
+Check 'delete only a newly created empty calendar from Import' {
+    Invoke-Element (Wait-Name 'Add calendar' $types::Button)
+    Set-Text 'ListName' 'Disposable calendar'
+    Invoke-Element (Wait-Name 'Create' $types::Button)
+    Wait-For 'additional calendar on the server' { Find-Name 'Open Disposable calendar actions' $types::Button } 70 | Out-Null
+    Wait-Synced
+    Open-Preferences 'Import'
+    $remove = Wait-For 'delete only the empty calendar' {
+        $button = Find-Name 'Delete calendar · Disposable calendar · 0 events' $types::Button
+        if ($button.Current.IsEnabled) { $button }
+    } 70
+    Invoke-Element $remove
+    Wait-Name "Delete calendar $(Quoted 'Disposable calendar') (0 events)? This syncs to all devices and cannot be undone." | Out-Null
+    Invoke-Element (Wait-Name 'Delete calendar' $types::Button)
+    Wait-For 'empty calendar deleted and focus restored' {
+        (Find-Id 'ManageStatus').Current.Name -like 'List deleted.*' -and
+            $auto::FocusedElement.Current.AutomationId -eq 'ManageHeading'
+    } 70 | Out-Null
+    Choose-Page 'Calendar'
+    Wait-Event 'Kept' | Out-Null
+    Wait-For 'the original calendar remains after sync' {
+        (Find-Name 'Fixture calendar') -and -not (Find-Name 'Disposable calendar')
+    } 70 | Out-Null
+    Assert (@(Get-Stored 'SUMMARY:Kept').Count -eq 1) 'original event intact'
 }
 
 $script:privateView = $false

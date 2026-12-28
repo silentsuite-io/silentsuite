@@ -10,17 +10,17 @@ internal static class ImportReader
         status is { LastSynced: not null } &&
         (status.Phase == SyncPhase.Idle || (approved && status.Phase == SyncPhase.Syncing));
 
-    internal static string[] DestinationNames(ItemList[] lists)
+    internal static Dictionary<string, string> DestinationNames(ItemList[] lists)
     {
-        var names = lists.Select(list => list.Name).ToArray();
-        // Keep the picker order, but use stable numbering even if the server reorders lists.
-        foreach (var group in Enumerable.Range(0, lists.Length).GroupBy(i => names[i].Trim(), StringComparer.OrdinalIgnoreCase))
+        // Number once before hiding read-only destinations in the file picker.
+        var names = lists.ToDictionary(list => list.Id, list => list.Name, StringComparer.Ordinal);
+        foreach (var group in lists.GroupBy(list => list.Name.Trim(), StringComparer.OrdinalIgnoreCase))
         {
             var count = group.Count();
             if (count < 2) continue;
             var number = 0;
-            foreach (var i in group.OrderBy(i => lists[i].Id, StringComparer.Ordinal))
-                names[i] = $"{++number} of {count} · {lists[i].Color} · {lists[i].Name}";
+            foreach (var list in group.OrderBy(list => list.Id, StringComparer.Ordinal))
+                names[list.Id] = $"{++number} of {count} · {list.Color} · {list.Name}";
         }
         return names;
     }

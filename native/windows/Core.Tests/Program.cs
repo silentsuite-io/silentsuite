@@ -364,6 +364,22 @@ await Check("the session file keeps a session that only Windows can read", () =>
     return Task.CompletedTask;
 });
 
+await Check("incomplete managed lists refresh once when the queue drains or a sync completes", () =>
+{
+    var time = DateTime.UtcNow;
+    var ready = new SyncStatus(SyncPhase.Idle, time, 0, OfflineCopy.Kept);
+    var queued = new SyncStatus(SyncPhase.Idle, time, 1, OfflineCopy.Kept);
+    var syncing = new SyncStatus(SyncPhase.Syncing, time, 0, OfflineCopy.Kept);
+    Equal(false, SilentSuite.ManagedList.SyncFinished(ready, queued));
+    Equal(false, SilentSuite.ManagedList.SyncFinished(queued, syncing));
+    Equal(true, SilentSuite.ManagedList.SyncFinished(queued, ready));
+    Equal(true, SilentSuite.ManagedList.SyncFinished(syncing, ready));
+    Equal(false, SilentSuite.ManagedList.SyncFinished(ready, ready));
+    Equal(true, SilentSuite.ManagedList.SyncFinished(ready,
+        new SyncStatus(SyncPhase.Idle, time.AddSeconds(1), 0, OfflineCopy.Kept)));
+    return Task.CompletedTask;
+});
+
 await Check("clearing keeps the last list and refuses protected or empty contents", () =>
 {
     SilentSuite.ManagedList Row(ListBlock? block, uint count = 1, bool writable = true, bool admin = true) =>
@@ -427,15 +443,16 @@ await Check("same-name import destinations stay distinct even with identical col
 {
     ItemList[] lists = [
         new("b", "Work", "#123456", true),
-        new("a", "Work", "#123456", true),
+        new("a", "Work", "#123456", false),
         new("c", "Home", "#123456", true),
     ];
     var names = SilentSuite.ImportReader.DestinationNames(lists);
-    Equal("2 of 2 · #123456 · Work", names[0]);
-    Equal("1 of 2 · #123456 · Work", names[1]);
-    Equal("Home", names[2]);
+    Equal("2 of 2 · #123456 · Work", names[lists.First(list => list.CanWrite).Id]);
+    Equal("1 of 2 · #123456 · Work", names["a"]);
+    Equal("Home", names["c"]);
     Array.Reverse(lists);
-    True(names.Reverse().SequenceEqual(SilentSuite.ImportReader.DestinationNames(lists)), "stable per destination");
+    var reordered = SilentSuite.ImportReader.DestinationNames(lists);
+    foreach (var list in lists) Equal(names[list.Id], reordered[list.Id]);
     return Task.CompletedTask;
 });
 

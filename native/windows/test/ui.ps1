@@ -492,6 +492,11 @@ Check 'a change that turns out as not saved' {
     $note = "$(Quoted 'unconfirmed conflict') was not saved."
     Wait-Name $note | Out-Null
     Save-Screenshot 'agenda-not-saved'
+    Open-Preferences 'Import'
+    Wait-Name 'Resolve unsaved changes or sync pending edits before clearing or deleting.' | Out-Null
+    Assert (-not (Wait-Id 'ClearEvent0').Current.IsEnabled) 'the kept draft blocks clearing'
+    Choose-Page 'Calendar'
+    Wait-Name $note | Out-Null
     Invoke-Element (Wait-Name 'Open' $types::Button)
     Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title'
     Send '{ESC}'
@@ -1539,6 +1544,34 @@ Check 'changing language updates navigation and keeps a local choice' {
         Wait-Name 'Lingua' | Out-Null
     } finally { Choose-Page 'English' }
     Wait-Name 'Calendar' $types::RadioButton | Out-Null
+}
+
+Check 'settling a queued edit enables management in place without resetting the chosen destination' {
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'demo sync' { (Get-Sync) -like 'Synced *' } | Out-Null
+    New-Event 'unconfirmed'
+    Wait-Closed
+    Wait-Name "$(Quoted 'unconfirmed') is not confirmed by the server." | Out-Null
+    Open-Preferences 'Import'
+    Wait-For 'file destinations ready' { (Find-Id 'ImportEvent').Current.IsEnabled } | Out-Null
+    Choose-Preference 'ImportEventList' 'Calendar' '{DOWN}' 'Work'
+    Assert (-not (Wait-Id 'ClearEvent0').Current.IsEnabled) 'queued changes block clearing'
+    Assert (-not (Find-Id 'DeleteEvent0')) 'no deletion while queued'
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Wait-For 'clear and delete available without reopening Import' {
+        (Find-Id 'ClearEvent0').Current.IsEnabled -and (Find-Id 'DeleteEvent0').Current.IsEnabled
+    } | Out-Null
+    Assert ((Get-Choice 'Calendar') -eq 'Work') 'refresh kept the chosen calendar'
+}
+
+Check 'closing the app dismisses an unapproved clear' {
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'demo sync' { (Get-Sync) -like 'Synced *' } | Out-Null
+    Open-Preferences 'Import'
+    Wait-For 'management ready' { (Find-Id 'ClearEvent0').Current.IsEnabled } | Out-Null
+    Invoke-Element (Wait-Id 'ClearEvent0')
+    Wait-Name 'Clear events?' | Out-Null
+    # Check closes the window with the confirmation still open and requires a clean exit.
 }
 
 Check 'manage imported data distinguishes clearing and deleting and protects read-only rows' {

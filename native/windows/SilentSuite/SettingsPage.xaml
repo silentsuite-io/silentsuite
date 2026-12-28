@@ -288,7 +288,10 @@
             <StackPanel x:Name="ManageCard" Style="{StaticResource Card}" Background="{ThemeResource surface}"
                 KeyDown="OnImportKey" Visibility="Collapsed">
               <StackPanel Spacing="4">
-                <TextBlock Text="Manage imported data" FontWeight="Medium" AutomationProperties.HeadingLevel="Level3" />
+                <local:SettingsHeading x:Name="ManageHeading" Content="Manage imported data" FontWeight="Medium"
+                    IsTabStop="True" UseSystemFocusVisuals="True" AutomationProperties.AutomationId="ManageHeading"
+                    AutomationProperties.HeadingLevel="Level3"
+                    AutomationProperties.Name="Manage imported data" AutomationProperties.AccessibilityView="Control" />
                 <TextBlock Style="{StaticResource Label}" Text="Clear the contents of a calendar, task list or address book, or delete extra collections and everything inside them." />
               </StackPanel>
               <TextBlock x:Name="ManageNotice" Style="{StaticResource Label}" Visibility="Collapsed" />

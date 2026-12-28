@@ -9,7 +9,7 @@ namespace SilentSuite;
 
 public sealed partial class SettingsPage
 {
-    private void AddManagedGroup(ListKind kind, List<ManagedList> rows)
+    private void AddManagedGroup(ListKind kind, List<ManagedList> rows, IReadOnlyDictionary<string, string> names)
     {
         if (rows.Count == 0) return;
         var (collection, item) = kind switch
@@ -25,13 +25,12 @@ public sealed partial class SettingsPage
             Style = (Style)Resources["ManagedHeading"],
             Text = (collection + "s").ToUpperInvariant(),
         });
-        var names = ImportReader.DestinationNames([.. rows.Select(row => row.List)]);
         // A confirmed deletion can precede the next sync of the local list index.
         var hasAnother = rows.Count(row => row.List.CanWrite) > 1;
         for (var index = 0; index < rows.Count; index++)
         {
             var row = rows[index];
-            var name = names[index];
+            var name = names[row.List.Id];
             var count = row.Controls.Count;
             var items = $"{count} {item}{(count == 1 ? "" : "s")}";
             var grid = new Grid { Style = (Style)Resources["ManagedRow"], ColumnSpacing = 8 };
@@ -86,8 +85,10 @@ public sealed partial class SettingsPage
                 }
                 AutomationProperties.SetAutomationId(button, $"{(delete ? "Delete" : "Clear")}{kind}{index}");
                 AutomationProperties.SetName(button, $"{action} · {name} · {items}");
-                var question = delete ? $"Delete {collection} “{name}” and all {items} in it?"
-                    : $"Delete all {items} from “{name}”? The {collection} will remain.";
+                var contents = count > 1 ? $"all {items}" : items;
+                var question = !delete ? $"Delete {contents} from “{name}”? The {collection} will remain."
+                    : count == 0 ? $"Delete {collection} “{name}” ({items})?"
+                    : $"Delete {collection} “{name}” and {contents} in it?";
                 button.Click += (_, _) => Manage(kind, row, button, delete, action, question);
                 return button;
             }
@@ -180,7 +181,9 @@ public sealed partial class SettingsPage
             if (started) message += $" Confirmed deletions · {deleted} of {row.Controls.Count}.";
             if (page.EndImport(this, owner) && Current())
             {
-                if (button.IsLoaded && button.IsEnabled) button.Focus(FocusState.Keyboard);
+                // A completed change replaces the clicked row. Avoid focusing another destructive action.
+                if (started || !button.IsLoaded || !button.IsEnabled) ManageHeading.Focus(FocusState.Keyboard);
+                else button.Focus(FocusState.Keyboard);
                 if (message is not null)
                 {
                     NoticeText(ManageStatus, message);

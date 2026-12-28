@@ -15,6 +15,12 @@ public sealed partial class SettingsNavigationPanel : StackPanel
     protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
 }
 
+// Keep a keyboard and automation target when a clear or delete replaces the row.
+public sealed partial class SettingsHeading : ContentControl
+{
+    protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
+}
+
 public sealed partial class SettingsPage : UserControl
 {
     private readonly Action reminders;
