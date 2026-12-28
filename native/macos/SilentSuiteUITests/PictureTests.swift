@@ -27,6 +27,39 @@ final class PictureTests: AppTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             screenshot(app, "\(name)-\(theme)-\(width)")
         }
+        func takeFirstImport(width: Int) {
+            openEmptyCalendar(app)
+            let entry = app.buttons["first-import-entry"]
+            XCTAssertTrue(window.frame.contains(entry.frame))
+            take("first-import-entry", width: width)
+            entry.click()
+            let source = app.buttons["first-import-files"]
+            XCTAssertTrue(source.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            take("first-import", width: width)
+            source.click()
+            XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
+            XCTAssertTrue(window.frame.contains(app.buttons["first-import-close"].frame))
+            take("first-import-files", width: width)
+            app.buttons["first-import-close"].click()
+            XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 5))
+            take("first-import-before", width: width)
+        }
+
+        // Capture the empty account separately so failures in a populated
+        // editor cannot prevent us from checking both window sizes.
+        XCTAssertEqual(window.frame.width, 1280, accuracy: 1)
+        takeFirstImport(width: 1280)
+        app.launchArguments = ["--demo", "--narrow-window"]
+        app.launch()
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30))
+        XCTAssertEqual(window.frame.width, 768, accuracy: 1)
+        if app.buttons["Collapse sidebar"].exists { app.buttons["Collapse sidebar"].click() }
+        takeFirstImport(width: 768)
+        app.launchArguments = ["--demo"]
+        app.launch()
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30))
+        XCTAssertEqual(window.frame.width, 1280, accuracy: 1)
+
         func takeLabelColor(width: Int) {
             let sidebar: CGFloat = width == 768 ? 56 : 240
             XCTAssertEqual(text("Tax return", in: app).frame.minX - window.frame.minX, sidebar + 61, accuracy: 3)
@@ -409,23 +442,6 @@ final class PictureTests: AppTestCase {
             XCTAssertTrue(window.frame.contains(app.buttons["connections-manage"].frame))
             take("settings-import-connected", width: width)
         }
-        func takeFirstImport(width: Int) {
-            openEmptyCalendar(app)
-            let entry = app.buttons["first-import-entry"]
-            XCTAssertTrue(window.frame.contains(entry.frame))
-            take("first-import-entry", width: width)
-            entry.click()
-            let source = app.buttons["first-import-files"]
-            XCTAssertTrue(source.wait(for: \.isEnabled, toEqual: true, timeout: 10))
-            take("first-import", width: width)
-            source.click()
-            XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
-            XCTAssertTrue(window.frame.contains(app.buttons["first-import-close"].frame))
-            take("first-import-files", width: width)
-            app.buttons["first-import-close"].click()
-            XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 5))
-            take("first-import-before", width: width)
-        }
         func takeSignIn(width: Int) {
             signOut(app)
             let username = app.textFields["username"]
@@ -449,7 +465,6 @@ final class PictureTests: AppTestCase {
             app.buttons["Hide password"].click()
         }
         takeConnections(width: 1280)
-        takeFirstImport(width: 1280)
         takeSignIn(width: 1280)
 
         app.launchArguments = ["--demo", "--narrow-window"]
@@ -504,7 +519,6 @@ final class PictureTests: AppTestCase {
             back.click()
         }
         takeConnections(width: 768)
-        takeFirstImport(width: 768)
         takeSignIn(width: 768)
     }
 }
