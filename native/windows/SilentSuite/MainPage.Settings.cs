@@ -58,7 +58,7 @@ public sealed partial class MainPage
         WelcomeEntry.Visibility = Visibility.Collapsed;
     }
 
-    private void OnBringData(object sender, RoutedEventArgs e) => ChooseWelcome(sender == BringData);
+    private void OnBringData(object sender, RoutedEventArgs e) => ChooseWelcome(ReferenceEquals(sender, BringData));
 
     internal async void ChooseWelcome(bool open, SettingsPage? source = null)
     {
