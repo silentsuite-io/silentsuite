@@ -2,6 +2,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+// Let UI tests act between two real server batches, even on a fast loopback connection.
+func yieldImportBatch(changed: Bool) async {
+    if changed && CommandLine.arguments.contains("--slow-import-batches") {
+        try? await Task.sleep(for: .seconds(10))
+    }
+    await Task.yield()
+}
+
 extension WindowArea {
     @MainActor func importLists(_ client: CoreClient) async throws -> [ItemList] {
         switch self {
@@ -35,8 +43,6 @@ struct ImportForm: View {
     private final class Owner { weak var window: NSWindow? }
     @State private var owner = Owner()
     @State private var panel: NSOpenPanel?
-    @State private var selection: ImportSelection?
-    @State private var management: ListConfirmation?
     @State private var managed: [ManagedList] = []
     @State private var lists: [WindowArea: [ItemList]] = [:]
     @State private var chosen: [WindowArea: String] = [:]
@@ -77,7 +83,7 @@ struct ImportForm: View {
                         let confirmation = ListConfirmation(row: row, deleting: deleting, account: account,
                                                             scope: model.preferences)
                         model.importID = confirmation.id
-                        management = confirmation
+                        state.listConfirmation = confirmation
                     }
                 }
                 ForEach(areas, id: \.self) { area in
@@ -97,17 +103,10 @@ struct ImportForm: View {
         }
         .background(WindowReader { owner.window = $0 })
         .task(id: Request(generation: model.listGeneration, areas: areas,
-                          available: available && selection == nil && management == nil)) {
-            // Keep the destination fixed and leave the worker free for the next batch.
-            if selection == nil && management == nil { await load() }
-        }
-        .sheet(item: $management) { confirmation in
-            ManageListReview(model: model, state: state, confirmation: confirmation)
-                .interactiveDismissDisabled()
-        }
-        .sheet(item: $selection) { selected in
-            ImportReview(model: model, state: state, selection: selected)
-                .interactiveDismissDisabled()
+                          available: available && model.importID == nil)) {
+            // Freeze the chosen destination from opening the file panel until
+            // the review closes. A sync can otherwise empty the lists mid-pick.
+            if model.importID == nil { await load() }
         }
         .onDisappear { panel?.cancel(nil) }
     }
@@ -241,8 +240,8 @@ struct ImportForm: View {
             await NSAlert.say("Couldn’t check the destination.", "Wait for sync to finish and choose the files again.")
             return
         }
-        selection = ImportSelection(id: id, account: account, scope: scope, kind: kind,
-                                    destination: destination, urls: picker.urls, extensions: formats,
-                                    restore: area == .notes && restore)
+        state.importSelection = ImportSelection(id: id, account: account, scope: scope, kind: kind,
+                                                destination: destination, urls: picker.urls, extensions: formats,
+                                                restore: area == .notes && restore)
     }
 }

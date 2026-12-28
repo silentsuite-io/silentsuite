@@ -82,6 +82,8 @@ private struct RootView: View {
         }
         .onChange(of: model.account) { previous, _ in
             guard previous != nil else { return }
+            state.importSelection = nil
+            state.listConfirmation = nil
             state.settingsTopic = nil
             state.listEditing = ListEditing()
             state.activeNote?.invalidate()

@@ -139,6 +139,8 @@ final class WindowState {
     }
     var isAskingToQuit = false
     var isSigningInAgain = false
+    var importSelection: ImportSelection?
+    var listConfirmation: ListConfirmation?
     /// Goes up when the user asks for the search field.
     var searchRequests = 0
     /// The tasks and contacts that are being changed without an editor.

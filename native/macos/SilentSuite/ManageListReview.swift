@@ -24,10 +24,14 @@ struct ManageListReview: View {
     private var deleting: Bool { confirmation.deleting }
     private var title: String { deleting ? row.deleteTitle : row.clearTitle }
 
-    private var current: Bool {
+    private var sameOwner: Bool {
         !left && model.importID == confirmation.id && model.preferences === confirmation.scope &&
-            model.account == confirmation.account && !model.isLocked && !model.hasEnded &&
-            state.area == .settings && state.settingsTopic == .import
+            model.account == confirmation.account
+    }
+
+    private var current: Bool {
+        guard case .signedIn(_, _, false, .readWrite, true) = model.session else { return false }
+        return sameOwner && !model.isLocked && state.area == .settings && state.settingsTopic == .import
     }
 
     private var allowed: Bool {
@@ -38,9 +42,12 @@ struct ManageListReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(verbatim: title).line(.lg, .semibold).accessibilityAddTraits(.isHeader)
-            if !current {
+            Text(verbatim: sameOwner ? title : "Manage imported data").line(.lg, .semibold).accessibilityAddTraits(.isHeader)
+            if !sameOwner {
                 Text("This review is no longer available.").paragraph(.sm)
+            } else if !current {
+                Text("Sign in again, sync and check the list. The last change may not have been confirmed.")
+                    .paragraph(.sm).accessibilityIdentifier("manage-result")
             } else if let outcome {
                 Text(verbatim: outcome).paragraph(.sm).accessibilityIdentifier("manage-result")
             } else if writing {
@@ -61,7 +68,7 @@ struct ManageListReview: View {
                     Text("Wait for sync to finish or cancel and check your access.").paragraph(.sm)
                 }
             }
-            if current && (writing || outcome != nil) {
+            if sameOwner && (writing || outcome != nil) {
                 Text(verbatim: "Confirmed deleted: " + row.items(deleted)).paragraph(.sm)
                     .accessibilityIdentifier("manage-count")
             }
@@ -73,11 +80,12 @@ struct ManageListReview: View {
                 } else if writing {
                     if !deleting {
                         Button(stopping ? "Stopping…" : "Stop") { stopping = true }
+                            .keyboardShortcut(.cancelAction)
                             .disabled(stopping).accessibilityIdentifier("manage-stop")
                     }
                 } else {
                     Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                    Button(title, role: .destructive) {
+                    Button(sameOwner ? title : "Confirm", role: .destructive) {
                         guard !writing, outcome == nil, allowed else { return }
                         writing = true
                         Task { await apply() }
@@ -151,7 +159,7 @@ struct ManageListReview: View {
                 }
                 // A sync step can return the same revision and zero deletions.
                 revision = next
-                await Task.yield()
+                await yieldImportBatch(changed: batch.deleted > 0)
             }
             outcome = "Stopped. The list and remaining items were kept."
         } catch {

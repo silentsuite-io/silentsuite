@@ -110,6 +110,16 @@ struct CalendarWindow: View {
             }
         }
         .sheet(item: $state.sheetEditor) { target in editor(target) }
+        // Settings is rebuilt when a session ends. Keep the active review and
+        // its acknowledged counts alive until dismissal or an account change.
+        .sheet(item: $state.listConfirmation) { confirmation in
+            ManageListReview(model: model, state: state, confirmation: confirmation)
+                .interactiveDismissDisabled()
+        }
+        .sheet(item: $state.importSelection) { selection in
+            ImportReview(model: model, state: state, selection: selection)
+                .interactiveDismissDisabled()
+        }
         .sheet(isPresented: $state.isSigningInAgain) {
             SignInView(client: model.client, session: model.session, editing: state.editingTaskRow || model.preferences.value?.unsent == true,
                        isCovered: state.isAskingToQuit) {

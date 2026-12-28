@@ -43,6 +43,21 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 10))
     }
 
+    private func chooseTaskFile(_ file: URL, in app: XCUIApplication) {
+        let choose = app.buttons["import-files-tasks"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 60))
+        wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: choose)], timeout: 10)
+        if !choose.isHittable { showImportFiles(app) }
+        choose.click()
+        let open = app.sheets.buttons["Open"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        app.typeKey("g", modifierFlags: [.command, .shift])
+        app.typeText(file.path)
+        app.typeKey(.return, modifierFlags: [])
+        wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: open)], timeout: 10)
+        open.click()
+    }
+
     func testVerifyTaskFileImport() throws {
         _ = try setting("SERVER")
         let app = launch()
@@ -64,18 +79,7 @@ final class ServerTests: AppTestCase {
             }
             lines += ["END:VCALENDAR", ""]
             try Data(lines.joined(separator: "\r\n").utf8).write(to: file, options: .atomic)
-            let choose = app.buttons["import-files-tasks"]
-            XCTAssertTrue(choose.waitForExistence(timeout: 60))
-            wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: choose)], timeout: 10)
-            if !choose.isHittable { showImportFiles(app) }
-            choose.click()
-            let open = app.sheets.buttons["Open"].firstMatch
-            XCTAssertTrue(open.waitForExistence(timeout: 10))
-            app.typeKey("g", modifierFlags: [.command, .shift])
-            app.typeText(file.path)
-            app.typeKey(.return, modifierFlags: [])
-            wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: open)], timeout: 10)
-            open.click()
+            chooseTaskFile(file, in: app)
             XCTAssertTrue(text("\(extra + 1) found · \(matching) matching · 0 skipped", in: app).waitForExistence(timeout: 60))
             XCTAssertTrue(text(title, in: app).exists)
             XCTAssertTrue(text("Destination: Fixture tasks", in: app).exists)
@@ -193,6 +197,92 @@ final class ServerTests: AppTestCase {
         XCTAssertFalse(app.checkBoxes["Discard"].exists)
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
+    func testVerifyTaskSessionLoss() throws {
+        let work = URL(fileURLWithPath: try setting("WORK"), isDirectory: true)
+        let app = launch(arguments: ["--slow-import-batches"])
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ics")
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        func startImport(_ count: Int) throws {
+            var lines = ["BEGIN:VCALENDAR", "VERSION:2.0"]
+            for i in 0..<count {
+                lines += ["BEGIN:VTODO", "UID:review-\(i)", "DTSTAMP:20261201T080000Z",
+                          "SUMMARY:Private task \(i)", "END:VTODO"]
+            }
+            lines += ["END:VCALENDAR", ""]
+            try Data(lines.joined(separator: "\r\n").utf8).write(to: file, options: .atomic)
+            openImport(app)
+            chooseTaskFile(file, in: app)
+            XCTAssertTrue(text("\(count) found · 0 matching · 0 skipped", in: app).waitForExistence(timeout: 60))
+            XCTAssertTrue(text("Destination: Fixture tasks", in: app).exists)
+            app.buttons["import-confirm"].click()
+        }
+
+        func startClear(_ count: Int) {
+            XCTAssertTrue(text("\(count) tasks", in: app).waitForExistence(timeout: 60))
+            let clear = app.buttons["manage-clear-tasks"].firstMatch
+            if !clear.isHittable { showImportTop(app) }
+            clear.click()
+            XCTAssertTrue(app.buttons["manage-confirm"].waitForExistence(timeout: 10))
+            app.buttons["manage-confirm"].click()
+            XCTAssertTrue(text("Confirmed deleted: 20 tasks", in: app).waitForExistence(timeout: 60))
+            XCTAssertTrue(app.buttons["manage-stop"].exists)
+        }
+
+        func endSession(_ action: String, destination: String) throws {
+            try Data().write(to: work.appendingPathComponent("end-" + action))
+            let notice = "Sign in again, sync and check the \(destination). The last change may not have been confirmed."
+            XCTAssertTrue(text(notice, in: app).waitForExistence(timeout: 60))
+            XCTAssertTrue(app.sheets.firstMatch.exists)
+            for name in ["Fixture tasks", "Private task"] {
+                let names = NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", name, name)
+                XCTAssertFalse(app.sheets.staticTexts.matching(names).firstMatch.exists)
+            }
+        }
+
+        try signIn(app, user: "CLEAR_USER")
+        XCTAssertTrue(event("Review", in: app).waitForExistence(timeout: 60))
+        try startImport(41)
+        XCTAssertTrue(text("Import complete.", in: app).waitForExistence(timeout: 120))
+        app.buttons["import-done"].click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        startClear(41)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(text("Stopped. The list and remaining items were kept.", in: app).waitForExistence(timeout: 30))
+        app.buttons["manage-done"].click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        startClear(21)
+        try endSession("clear", destination: "list")
+        XCTAssertTrue(app.buttons["manage-done"].waitForExistence(timeout: 30))
+        XCTAssertTrue(text("Confirmed deleted: 20 tasks", in: app).exists)
+        app.buttons["manage-done"].click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(text("Your session has ended.", in: app).waitForExistence(timeout: 10))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        signOut(app)
+
+        try signIn(app, user: "IMPORT_USER")
+        XCTAssertTrue(event("Review", in: app).waitForExistence(timeout: 60))
+        XCTAssertFalse(app.staticTexts["manage-count"].exists)
+        XCTAssertFalse(app.staticTexts["manage-result"].exists)
+        try startImport(21)
+        let saved = app.staticTexts.matching(NSPredicate(
+            format: "value BEGINSWITH 'Saved 20 ·' OR label BEGINSWITH 'Saved 20 ·'")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["import-stop"].exists)
+        try endSession("import", destination: "destination")
+        XCTAssertTrue(app.buttons["import-done"].waitForExistence(timeout: 30))
+        XCTAssertTrue(saved.exists)
+        XCTAssertFalse(app.buttons["import-again"].exists)
+        app.buttons["import-done"].click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(text("Your session has ended.", in: app).waitForExistence(timeout: 10))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["import-counts"].exists)
     }
 
     func testTasksAndContacts() throws {

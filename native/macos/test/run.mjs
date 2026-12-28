@@ -23,6 +23,8 @@ const settings = {
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
   SS_FIXTURE_MANAGE_USER: 'macos-manage@example.test',
+  SS_FIXTURE_CLEAR_USER: 'macos-clear@example.test',
+  SS_FIXTURE_IMPORT_USER: 'macos-import@example.test',
   SS_FIXTURE_PASSWORD: randomBytes(16).toString('hex'),
 }
 
@@ -59,8 +61,19 @@ function items(kind, field) {
 
 const requests = () => readFileSync(path.join(work, 'logs', 'sync-a.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
 
+// As in the core round trip, enrolling the fixture's second client ends the app session.
+process.env.ETEBASE_MFA_ENCRYPTION_KEY = randomBytes(32).toString('base64url')
+process.env.ETEBASE_MFA_ENROLLMENT_ENABLED = 'true'
 const fixtures = await startFixtures({ work, ca, python })
+delete process.env.ETEBASE_MFA_ENCRYPTION_KEY
+delete process.env.ETEBASE_MFA_ENROLLMENT_ENABLED
 try {
+  const interruptions = [['clear', settings.SS_FIXTURE_CLEAR_USER], ['import', settings.SS_FIXTURE_IMPORT_USER]]
+  for (const [, user] of interruptions) {
+    otherClient('signup', '', user)
+    otherClient('add', event('Review', 10), user)
+    otherClient('tasks make', '', user)
+  }
   // Keep the destructive tests separate from the import and editing round trips.
   const management = (command, input) => otherClient(command, input, settings.SS_FIXTURE_MANAGE_USER)
   const kept = event('Keep', 10)
@@ -95,11 +108,22 @@ try {
     management('tasks add', task('Arrived during review'))
     writeFileSync(path.join(work, 'review-changed'), '')
   }, 500)
+  const endings = interruptions.map(([action, user]) => {
+    const timer = setInterval(() => {
+      if (!existsSync(path.join(work, 'end-' + action))) return
+      clearInterval(timer)
+      otherClient('two-factor', '', user)
+    }, 200)
+    return timer
+  })
   const [status] = await once(tests, 'exit')
+  endings.forEach(clearInterval)
   clearInterval(change)
   clearInterval(watch)
   process.exitCode = status ?? 1
   if (status === 0) {
+    assert.equal(JSON.parse(otherClient('tasks show', '', settings.SS_FIXTURE_CLEAR_USER)).length, 1)
+    assert.equal(JSON.parse(otherClient('tasks show', '', settings.SS_FIXTURE_IMPORT_USER)).length, 20)
     assert.deepEqual(JSON.parse(management('tasks show')), [], 'the task list must survive empty')
     assert.deepEqual(JSON.parse(management('show')).map(item => item.content), [kept])
     const events = JSON.parse(otherClient('show'))

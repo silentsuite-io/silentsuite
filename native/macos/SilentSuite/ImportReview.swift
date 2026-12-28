@@ -16,10 +16,14 @@ struct ImportReview: View {
     @State private var retry = false
     @State private var attempt = 0
 
-    private var current: Bool {
+    private var sameOwner: Bool {
         !left && model.importID == selection.id && model.preferences === selection.scope &&
-            model.account == selection.account && !model.isLocked && !model.hasEnded &&
-            state.area == .settings && state.settingsTopic == .import
+            model.account == selection.account
+    }
+
+    private var current: Bool {
+        guard case .signedIn(_, _, false, .readWrite, true) = model.session else { return false }
+        return sameOwner && !model.isLocked && state.area == .settings && state.settingsTopic == .import
     }
 
     var body: some View {
@@ -46,9 +50,8 @@ struct ImportReview: View {
                 } else {
                     ProgressView("Checking files and comparing items…")
                 }
-            } else if model.preferences === selection.scope && model.account == selection.account {
-                // Keep only totals visible while locked. The destination and file titles stay hidden.
-                Text("Check the destination after signing in again.")
+            } else if sameOwner {
+                Text("Sign in again, sync and check the destination. The last change may not have been confirmed.")
                     .paragraph(.sm).accessibilityIdentifier("import-result")
                 if progress != nil { counts }
             }
@@ -76,7 +79,7 @@ struct ImportReview: View {
                     Button("Cancel") { dismiss() }
                         .keyboardShortcut(.cancelAction)
                         .accessibilityIdentifier("import-cancel")
-                    if let preview, !preview.titles.isEmpty {
+                    if current, let preview, !preview.titles.isEmpty {
                         Button(choice == .update ? "Update and import" : "Import") {
                             guard !writing, outcome == nil, self.preview?.id == preview.id,
                                   current, model.canImportFiles else { return }
@@ -223,6 +226,7 @@ struct ImportReview: View {
                 // A step can advance sync without changing counts. Approval
                 // still belongs to this plan and must never be resubmitted.
                 first = nil
+                let changed = step.saved != progress?.saved
                 progress = step
                 if step.done {
                     preview = nil
@@ -235,7 +239,7 @@ struct ImportReview: View {
                     }
                     return
                 }
-                await Task.yield()
+                await yieldImportBatch(changed: changed)
             }
             outcome = "Import stopped. Items already saved are still in the list."
         } catch {

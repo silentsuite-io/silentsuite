@@ -205,7 +205,9 @@ class AppTestCase: XCTestCase {
     }
 
     func showImportTop(_ app: XCUIApplication) {
-        app.buttons["import-files-calendar"].scroll(byDeltaX: 0, deltaY: 1200)
+        // A refresh after the file panel closes may already have returned to the top.
+        let files = app.buttons["import-files-calendar"]
+        if files.isHittable { files.scroll(byDeltaX: 0, deltaY: 1200) }
         let clear = app.buttons["manage-clear-calendar"].firstMatch
         XCTAssertTrue(clear.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
