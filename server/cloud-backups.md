@@ -12,6 +12,8 @@ For a separate deployment, use a dedicated Google web client with only the `driv
 
 The worker stores the Google permission encrypted and uses an account identifier hash to recognize the same destination. It does not store a Google email address. When a connection ends, the worker tries to revoke permissions that are no longer in use. It retries failures for up to 24 hours. Stopping backups does not remove existing files from Google Drive.
 
+Before using `--purge`, ask users to remove access in their Google account. Purging stored credentials does not revoke them at Google.
+
 ## What the server stores
 
 A backup copies rows and files the server already holds: ciphertext, and the account key wrapped with the user's password. Making one needs no password and decrypts nothing.

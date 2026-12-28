@@ -9,7 +9,7 @@ Automatic backups are not available yet on the hosted service. When available, t
 - Anyone who gets a backup file can try to guess your password, as often as they like. Two-factor authentication does not protect the file. Use a long password that you use nowhere else.
 :::
 
-These steps are for Nextcloud and WebDAV.
+These steps are for Nextcloud and WebDAV. You need a version of the web app that includes the Automatic backups setting. Updating the server alone does not add it.
 
 ## Connect Nextcloud with a folder link (recommended)
 

@@ -103,7 +103,8 @@ def write_backup(user: UserType, stream: t.BinaryIO, max_bytes: int) -> t.Tuple[
     memberships = models.Collection.objects.filter(members__user=user)
     plans = {}
     if hosted.enabled():
-        owners = hosted.incoming_owners(memberships, user.pk)
+        # Inactive owners can still have shares while deletion drains their jobs.
+        owners = hosted.incoming_owners(memberships.filter(owner__is_active=True), user.pk)
         if owners:
             plans = {pk: hosted.plan(pk) for pk in owners | {user.pk}}
     # "medium" leaves chunk contents out: the sync API's own reading fails on a missing file and

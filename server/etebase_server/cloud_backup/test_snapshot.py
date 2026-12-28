@@ -272,6 +272,22 @@ def test_hosted_access_limits_what_is_included(alice, bob, user_factory, monkeyp
     assert uids(backup(alice)[0]) == [own.uid, other.uid]
 
 
+def test_inactive_share_owner_needs_no_plan_for_backup(alice, bob, monkeypatch):
+    own = _add_collection(alice)
+    _add_member(_add_collection(bob), alice, models.AccessLevels.READ_WRITE)
+    bob.is_active = False
+    bob.save(update_fields=["is_active"])
+
+    def lookup(pk):
+        if pk == bob.pk:
+            raise hosted.unavailable()
+        return "premium"
+
+    monkeypatch.setattr(hosted, "enabled", lambda: True)
+    monkeypatch.setattr(hosted, "plan", lookup)
+    assert uids(backup(alice)[0]) == [own.uid]
+
+
 def test_new_share_owner_after_plan_lookup_requires_a_fresh_snapshot(alice, bob, user_factory, monkeypatch):
     carol = user_factory("carol-login", "carol@example.com")
     _add_member(_add_collection(bob), alice, models.AccessLevels.READ_WRITE)
