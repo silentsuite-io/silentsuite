@@ -20,7 +20,20 @@ enum AppLanguage: String, CaseIterable {
         }
     }
 
-    var locale: Locale { Locale(identifier: rawValue) }
+    var locale: Locale {
+        let system = Locale.current
+        // A language-only identifier would also change date order and the clock in DatePicker.
+        var parts = Locale.Components(locale: system)
+        parts.languageComponents.languageCode = Locale.LanguageCode(rawValue)
+        parts.languageComponents.script = nil
+        parts.languageComponents.region = system.region
+        parts.hourCycle = system.hourCycle
+        return Locale(components: parts)
+    }
+
+    func string(_ resource: LocalizedStringResource) -> String {
+        String(localized: text(resource))
+    }
 
     func text(_ resource: LocalizedStringResource) -> LocalizedStringResource {
         var localized = resource

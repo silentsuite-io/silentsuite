@@ -67,7 +67,7 @@ enum EditorTarget: Hashable, Identifiable {
     case newNote
     case note(NoteDetails)
     case newTask
-    case task(id: String)
+    case task(id: String, readOnly: Bool = false)
     case newContact
     case contact(id: String)
     /// A change that the core keeps because it was not saved, and why.
@@ -187,9 +187,9 @@ final class WindowState {
 
     var title: String {
         guard mode == .week, let first = days.first, let last = days.last else {
-            return date.formatted(.dateTime.month(.wide).year())
+            return date.formatted(.dateTime.month(.wide).year().locale(language.locale))
         }
-        return (first..<last).formatted(.interval.day().month(.wide).year())
+        return (first..<last).formatted(.interval.day().month(.wide).year().locale(language.locale))
     }
 
     /// The fourth day determines which year a week belongs to, also across New Year.

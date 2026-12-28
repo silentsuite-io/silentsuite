@@ -49,6 +49,15 @@ final class TaskTests: AppTestCase {
         wait(for: [expectation(for: NSPredicate(format: "enabled == true"), evaluatedWith: input)], timeout: 5)
         XCTAssertFalse(app.buttons["Add"].isEnabled)
         XCTAssertNotEqual(input.value as? String, "unconfirmed refused")
+        let waiting = app.checkBoxes["unconfirmed refused"]
+        XCTAssertTrue(waiting.waitForExistence(timeout: 5))
+        XCTAssertFalse(waiting.isEnabled)
+        openTask("unconfirmed refused", in: app)
+        XCTAssertFalse(titleField(app).isEnabled)
+        XCTAssertFalse(app.buttons["Save"].exists)
+        XCTAssertFalse(app.buttons["Delete"].exists)
+        app.buttons["Done"].click()
+        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5))
     }
 
     func testHostedDemoCanCompleteWritableTask() {

@@ -168,7 +168,7 @@ private struct PageTools: View {
                     if state.area == .calendar {
                         // View > Agenda and Command-3 stay available from both grid modes.
                         let modes = state.mode == .agenda ? CalendarMode.allCases : [.week, .month]
-                        Segments(choices: modes.map { Choice(value: $0, title: $0.title) }, selection: $state.mode)
+                        Segments(choices: modes.map { Choice(value: $0, title: state.language.text($0.title)) }, selection: $state.mode)
                             .fixedSize()
                     }
                     if state.area != .calendar || model.canCreate {
@@ -244,7 +244,7 @@ private struct PageTools: View {
 
     private var steps: some View {
         HStack(spacing: 8) {
-            Button("Today") { state.date = state.display.today }
+            Button(state.language.string("Today")) { state.date = state.display.today }
                 .focused(contentFocused)
                 .buttonStyle(WebButton(isSmall: true, radius: Look.Radius.md))
             IconButton(icon: .chevronLeft, name: "Previous", kind: .quiet, size: 20) { state.move(by: -1) }
@@ -364,7 +364,7 @@ private struct EventResult: View {
         let event = DayEvent(occurrence: occurrence, calendar: calendar, day: first, display: state.display)
         let day = SystemCalendar.gmt.dateComponents([.year, .month, .day], from: first.gmtDate())
         let date = SystemCalendar(identifier: .gregorian).date(from: day) ?? state.date
-        let when = [state.display.date(first, fallback: date.formatted(date: .abbreviated, time: .omitted)), event.startText]
+        let when = [state.display.date(first, fallback: date.formatted(Date.FormatStyle(date: .abbreviated, locale: state.language.locale))), event.startText]
             .compactMap { $0 }.joined(separator: ", ")
         let detail = [calendar?.name, when].compactMap { $0 }.joined(separator: " · ")
         Button {

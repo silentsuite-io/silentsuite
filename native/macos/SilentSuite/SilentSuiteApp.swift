@@ -149,14 +149,14 @@ private struct MenuCommands: Commands {
             Button("About \(AppInfo.name)") { AppInfo.showAbout() }
         }
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…") {
+            Button(state.language.string("Settings") + "…") {
                 delegate.showWindow()
                 state.area = .settings
                 state.settingsTopic = .account
             }
             .keyboardShortcut(",")
             .disabled(isOff)
-            SettingsLink { Text("Reminders…") }
+            SettingsLink { Text(state.language.string("Reminders") + "…") }
                 .keyboardShortcut(",", modifiers: [.command, .option])
         }
         CommandGroup(replacing: .appTermination) {
@@ -189,7 +189,7 @@ private struct MenuCommands: Commands {
                 modeItem(.week, "2")
                 modeItem(.agenda, "3")
                 Divider()
-                Button("Today") { state.date = state.display.today }
+                Button(state.language.string("Today")) { state.date = state.display.today }
                     .keyboardShortcut("t")
                 Button("Previous") { state.move(by: -1) }
                     .keyboardShortcut(.leftArrow)
@@ -199,7 +199,7 @@ private struct MenuCommands: Commands {
             }
             .disabled(isOff || state.area != .calendar)
         }
-        CommandMenu("Account") {
+        CommandMenu(state.language.string("Account")) {
             if let username = model.username {
                 Text(username)
             }
@@ -214,14 +214,14 @@ private struct MenuCommands: Commands {
 
     private func areaItem(_ area: WindowArea, _ key: KeyEquivalent) -> some View {
         Toggle(isOn: Binding(get: { state.area == area }, set: { _ in state.area = area })) {
-            Text(area.title)
+            Text(verbatim: state.language.string(area.title))
         }
         .keyboardShortcut(key, modifiers: [.command, .option])
     }
 
     private func modeItem(_ mode: CalendarMode, _ key: KeyEquivalent) -> some View {
         Toggle(isOn: Binding(get: { state.mode == mode }, set: { _ in state.mode = mode })) {
-            Text(mode.title)
+            Text(verbatim: state.language.string(mode.title))
         }
         .keyboardShortcut(key)
     }

@@ -60,6 +60,7 @@ struct AgendaView: View {
 }
 
 private struct AgendaCard: View {
+    @Environment(\.locale) private var locale
     let event: DayEvent
     @State private var hovered = false
 
@@ -68,7 +69,7 @@ private struct AgendaCard: View {
         case .allDay(let day, _): day
         case .timed(let start, _, _): start.date
         }
-        return event.display.date(first, fallback: first.gmtDate().formatted(Date.FormatStyle(timeZone: .gmt).weekday(.abbreviated).month().day()))
+        return event.display.date(first, fallback: first.gmtDate().formatted(Date.FormatStyle(locale: locale, timeZone: .gmt).weekday(.abbreviated).month().day()))
     }
 
     private var time: String {

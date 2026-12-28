@@ -23,6 +23,18 @@ final class ExportTests: AppTestCase {
         }
     }
 
+    func testArchiveSaveSurvivesSwitchingApps() {
+        let app = launchDemo()
+        openExport(in: app)
+        app.buttons["Export All Data (.zip)"].click()
+        XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+        let sheet = app.windows["main"].sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 15), app.debugDescription)
+        app.activate()
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+    }
+
     func testSaveAllDataWithNativePanel() throws {
         let app = launchDemo()
         openExport(in: app)

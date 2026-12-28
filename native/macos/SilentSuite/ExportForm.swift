@@ -19,6 +19,9 @@ struct ExportForm: View {
     @State private var progress = ""
     @State private var result = ""
     @State private var panel: NSSavePanel?
+    // The main window can change while the archive is being prepared.
+    private final class Owner { weak var window: NSWindow? }
+    @State private var owner = Owner()
 
     private var current: Bool {
         !Task.isCancelled && model.account == account && !model.isLocked && !model.hasEnded
@@ -50,6 +53,7 @@ struct ExportForm: View {
             Text("Includes calendars, task lists, address books and notes. Exports are unencrypted. Choose a safe location.")
                 .paragraph(.xs).foregroundStyle(Look.muted)
         }
+        .background(WindowReader { owner.window = $0 })
         .disabled(!request.isEmpty)
         .task(id: model.listGeneration) { await load() }
         .task(id: request) {
@@ -148,7 +152,11 @@ struct ExportForm: View {
             let bytes: Data
             if zip { bytes = try await ExportArchive.make(files) }
             else { bytes = Data(first.bytes) }
-            guard current, let window = NSApp.mainWindow else { return }
+            guard current else { return }
+            guard let window = owner.window else {
+                result = "Could not open Save. Return to Export and try again."
+                return
+            }
             let picker = NSSavePanel()
             picker.nameFieldStringValue = all ? "silentsuite-export.zip" : zip ? "silentsuite-notes.zip" : first.name
             picker.message = "This file is unencrypted. Choose a safe location."

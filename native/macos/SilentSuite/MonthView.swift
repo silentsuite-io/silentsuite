@@ -85,7 +85,7 @@ private struct MonthCell: View {
         let today = state.isToday(day)
         VStack(spacing: 0) {
             if first {
-                Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
                     .line(.px11)
                     .foregroundStyle(GridLook.day)
                     .accessibilityHidden(true)
@@ -96,7 +96,7 @@ private struct MonthCell: View {
                 .frame(width: 24, height: 24)
                 .background(today ? GridLook.today : .clear, in: .circle)
                 .accessibilityIdentifier(today ? "month-today" : "month-day")
-                .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityAction(named: Text("Show week")) { open() }
             if hidden > 0 {

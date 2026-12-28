@@ -35,8 +35,14 @@ struct TaskEditor: View {
         .task {
             lists = editor.model.taskLists.filter(\.canWrite)
             switch target {
-            case .task(let id):
-                await editor.load { show(try await client.taskDetails(taskId: id)) }
+            case .task(let id, let readOnly):
+                await editor.load {
+                    show(try await client.taskDetails(taskId: id))
+                    // Only the recovery flow can replace a pending change.
+                    if readOnly || editor.model.tasks.contains(where: { $0.id == id && $0.waiting }) {
+                        editor.canWrite = false
+                    }
+                }
             case .kept(let change, let problem):
                 await editor.load { try await reopen(change, problem) }
             default:

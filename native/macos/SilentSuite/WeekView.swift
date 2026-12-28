@@ -47,7 +47,7 @@ struct WeekView: View {
             ForEach(days, id: \.self) { day in
                 let today = state.isToday(day)
                 VStack(spacing: 4) {
-                    Text(day.formatted(.dateTime.weekday(.abbreviated)).uppercased())
+                    Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
                         .font(Inter.font(12, today ? .bold : .medium))
                         .frame(height: 18)
                         .foregroundStyle(today ? GridLook.today : GridLook.day)
@@ -61,7 +61,7 @@ struct WeekView: View {
                 .padding(.top, 21)
                 .padding(.bottom, 12)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
                 .accessibilityAddTraits([.isHeader, .isStaticText])
                 .accessibilityIdentifier(today ? "week-today" : "week-day")
             }
@@ -158,7 +158,7 @@ private struct WeekColumn: View {
                     }
                     .buttonStyle(GridEventStyle(event: block.event))
                     .help(block.event.spokenText + " " + block.event.occurrence.location)
-                    .accessibilityLabel(block.event.spokenText + ", " + day.formatted(date: .complete, time: .omitted))
+                    .accessibilityLabel(block.event.spokenText + ", " + day.formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
                     .highPriorityGesture(move(block, width: proxy.size.width, height: height),
                                          including: block.event.occurrence.canMove ? .all : .subviews)
                     .offset(x: width * CGFloat(block.lane) + 3, y: hours.y(block.start) + 1)

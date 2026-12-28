@@ -19,7 +19,7 @@ struct SmallCalendar: View {
             HStack(spacing: 0) {
                 ForEach(days.prefix(7), id: \.self) { day in
                     // The web app has its own short names, of two letters.
-                    Text(day.formatted(.dateTime.weekday(.abbreviated)).prefix(2))
+                    Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).prefix(2))
                         .line(.px10, .medium)
                         .foregroundStyle(Look.muted)
                         .frame(maxWidth: .infinity)
@@ -64,7 +64,7 @@ struct SmallCalendar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Small calendar")
-        .accessibilityValue(marked.map { days[$0].formatted(date: .complete, time: .omitted) } ?? "")
+        .accessibilityValue(marked.map { days[$0].formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)) } ?? "")
         .focusable(interactions: .activate)
         .focused($hasFocus)
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow, .return, .space], phases: [.down, .repeat]) { key in
@@ -100,6 +100,7 @@ struct SmallCalendar: View {
 }
 
 private struct DayCell: View {
+    @Environment(\.locale) private var locale
     let day: Date
     let date: Date
     let today: Date
@@ -144,7 +145,7 @@ private struct DayCell: View {
             .animation(.easeInOut(duration: 0.1), value: isHovered)
             .onTapGesture(perform: open)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+            .accessibilityLabel(day.formatted(Date.FormatStyle(date: .complete, locale: locale)))
             .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
             .accessibilityIdentifier("day")
             .accessibilityAction(.default, open)

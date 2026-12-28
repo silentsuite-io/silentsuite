@@ -56,7 +56,7 @@ struct TaskTools: View {
         MenuButton(name: "Due", width: 160) {
             let today = CivilDate(state.display.today).gmtDate()
             return [
-                .init(title: "Today") { setDue(today) },
+                .init(title: state.language.text("Today")) { setDue(today) },
                 .init(title: "Tomorrow") {
                     if let tomorrow = SystemCalendar.gmt.date(byAdding: .day, value: 1, to: today) { setDue(tomorrow) }
                 },
@@ -69,7 +69,7 @@ struct TaskTools: View {
             HStack(spacing: 6) {
                 Icon(.calendar, 16)
                 if due.isSet {
-                    let date = due.day.formatted(Date.FormatStyle(timeZone: .gmt).weekday(.abbreviated).month(.abbreviated).day())
+                    let date = due.day.formatted(Date.FormatStyle(locale: state.language.locale, timeZone: .gmt).weekday(.abbreviated).month(.abbreviated).day())
                     Text("Due \(date)")
                 } else {
                     Text("Due")
@@ -227,8 +227,8 @@ struct TasksView: View {
 
     private func open(_ id: String?) {
         guard let id, !state.changing.contains(id),
-              let task = model.tasks.first(where: { $0.id == id }), !task.waiting else { return }
-        state.editor = .task(id: id)
+              let task = model.tasks.first(where: { $0.id == id }) else { return }
+        state.editor = .task(id: id, readOnly: task.waiting)
     }
 
     private func setDone(_ task: TaskEntry, _ done: Bool) {
@@ -269,7 +269,7 @@ struct TasksView: View {
 
     private func heading(_ group: Heading) -> some View {
         HStack(spacing: 4) {
-            Text(group.id.name).accessibilityIdentifier(String(localized: group.id.name))
+            Text(state.language.text(group.id.name)).accessibilityIdentifier(state.language.string(group.id.name))
             Text("· \(group.tasks.count)")
         }
         .line(.xs, .medium)
@@ -322,7 +322,7 @@ struct TasksView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
                 if let due = task.due {
-                    Text(due.summary(in: state.display, closed: closed))
+                    Text(due.summary(in: state.display, language: state.language, closed: closed))
                         .accessibilityIdentifier("task-due")
                         .line(.xs)
                         .foregroundStyle(task.group == .overdue ? Look.dangerText :
@@ -336,7 +336,7 @@ struct TasksView: View {
                 }
                 HStack(spacing: 12) {
                     IconButton(icon: .pencil, name: "Edit task", kind: .quiet, box: 24) { open(task.id) }
-                        .disabled(task.waiting || state.changing.contains(task.id))
+                        .disabled(state.changing.contains(task.id))
                     if editable(task) {
                         IconButton(icon: .x, name: "Delete task", kind: .quiet, box: 24) { remove(task) }
                     }
@@ -386,19 +386,19 @@ private struct TaskCheck: ToggleStyle {
 }
 
 private extension TaskDate {
-    func summary(in display: CalendarDisplay, closed: Bool) -> String {
+    func summary(in display: CalendarDisplay, language: AppLanguage, closed: Bool) -> String {
         let date = day.gmtDate()
         let today = CivilDate(display.today).gmtDate()
         let offset = SystemCalendar.gmt.dateComponents([.day], from: today, to: date).day ?? 0
         let label: String
         switch offset {
         case -1: label = String(localized: "Yesterday")
-        case 0: label = String(localized: "Today")
+        case 0: label = language.string("Today")
         case 1: label = String(localized: "Tomorrow")
         case 2...6: label = String(localized: "In \(offset)d")
         default:
             if offset < -1 && !closed { return String(localized: "\(-offset)d overdue") }
-            label = date.formatted(Date.FormatStyle(timeZone: .gmt).month(.abbreviated).day())
+            label = date.formatted(Date.FormatStyle(locale: language.locale, timeZone: .gmt).month(.abbreviated).day())
         }
         if case .timed(let at, _) = self { return label + " " + display.time(at) }
         return label

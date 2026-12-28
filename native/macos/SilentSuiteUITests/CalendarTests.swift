@@ -4,6 +4,24 @@ import XCTest
 /// Runs the app on the core's made-up account. The app reads again only when the core's listener
 /// tells it to, so every check for a changed event, calendar or session also covers the listener.
 final class CalendarTests: AppTestCase {
+    func testEnglishNavigationKeepsBritishRegionWithGermanSystemLanguage() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-12-24T10:05"
+        app.launchArguments = ["--demo", "-AppleLanguages", "(de)", "-AppleLocale", "de_GB"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Month"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Today"].exists)
+        XCTAssertTrue(app.menuBars.menuBarItems["Account"].exists)
+        app.buttons["Month"].click()
+        let today = app.descendants(matching: .any)["month-today"].firstMatch
+        XCTAssertTrue(today.waitForExistence(timeout: 5))
+        XCTAssertTrue(pageTitle(app).contains("December"), pageTitle(app))
+        let spoken = today.label + " " + (today.value as? String ?? "")
+        XCTAssertTrue(spoken.contains("Thursday"), spoken)
+        XCTAssertTrue(spoken.contains("24 December"), spoken)
+    }
+
     func testNarrowMonthToAgendaByKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         XCTAssertLessThan(app.windows.firstMatch.frame.width, 900)

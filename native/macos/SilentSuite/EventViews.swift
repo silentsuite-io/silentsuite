@@ -180,7 +180,7 @@ struct EventBars: View {
                 .overlay(alignment: .trailing) {
                     if right { tip.offset(x: 10) }
                 }
-                .accessibilityLabel(event.spokenText + ", " + days[bar.first].formatted(date: .complete, time: .omitted))
+                .accessibilityLabel(event.spokenText + ", " + days[bar.first].formatted(Date.FormatStyle(date: .complete, locale: state.language.locale)))
                 .help(event.spokenText)
                 .offset(x: CGFloat(bar.first) * width + (month ? 5 : left ? 10 : 0),
                         y: top(of: bar))
