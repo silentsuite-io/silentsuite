@@ -424,6 +424,7 @@
     "contactPrefix": "Wenn sich der Fehler wiederholt, bitte kontaktiere uns"
   },
   "SettingsSecurity": {
+    "changePassword": "Passwort ändern",
     "AccountFingerprint": {
       "title": "Account-Fingerabdruck",
       "description": "Vergleiche diesen Fingerabdruck mit Android und der Bridge, um sicherzugehen, dass sie mit demselben verschlüsselten Konto verbunden sind. Er ist kein Wiederherstellungsgeheimnis. Personen, mit denen du teilst, sollten diesen Fingerabdruck über einen separaten Kanal mit dir vergleichen, etwa persönlich oder in einem privaten Chat.",

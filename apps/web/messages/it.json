@@ -424,6 +424,7 @@
     "contactPrefix": "Se il problema persiste, contattaci all'indirizzo"
   },
   "SettingsSecurity": {
+    "changePassword": "Cambia password",
     "AccountFingerprint": {
       "title": "Impronta digitale dell'account (Fingerprint)",
       "description": "Confronta questa impronta digitale con Android e il bridge per confermare che siano connessi allo stesso account crittografato. Non si tratta di un segreto di ripristino. Le persone con cui condividi i contenuti dovrebbero confrontare questa impronta con te tramite un canale separato, ad esempio di persona o durante una chiamata.",

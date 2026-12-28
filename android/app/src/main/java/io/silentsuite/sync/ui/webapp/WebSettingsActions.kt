@@ -52,6 +52,7 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.account.SystemAppActions
+import io.silentsuite.sync.ui.ChangeEncryptionPasswordActivity
 import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.ClientCertificateSelection
 import io.silentsuite.sync.ui.NativeSyncSettings
@@ -844,6 +845,10 @@ internal class WebSettingsActions(
                 Operation.openClientCertificate ->
                     if (ClientCertificateSelection.read(activity, row) == null) unavailable()
                     else done(open(ClientCertificateActivity.newIntent(activity, account, row.creationId)))
+                // The page of an own-server account holds no usable session, so Android changes the password.
+                Operation.openPasswordChange ->
+                    if (!CalendarWake.selfHosted(activity, account)) unavailable()
+                    else done(open(ChangeEncryptionPasswordActivity.newIntent(activity, account, row.creationId)))
                 Operation.readCalendarWake -> activity.lifecycleScope.launch {
                     val state = WebCalendarWake(activity, row).snapshot()
                     if (allowed()) complete(state, null)
@@ -1133,7 +1138,8 @@ internal class WebSettingsActions(
             }
             .put("syncInterval", interval?.takeIf { it in WebSettingsProtocol.intervals } ?: AccountSettings.SYNC_INTERVAL_MANUALLY)
             .put("syncWifiOnly", settings.syncWifiOnly)
-            .put("backgroundRefresh", BackgroundRefresh.enabled(activity))
+            // It runs for shared hosted sessions only; an own server's types on the phone sync natively.
+            .apply { if (!CalendarWake.selfHosted(activity, account)) put("backgroundRefresh", BackgroundRefresh.enabled(activity)) }
             .put("newSync", NewSync.state(manager, account).name.lowercase())
             .put("hasLegacyWifiNetwork", settings.syncWifiOnlySSID != null)
             .put("canRecoverDeletedContacts", bound && !settings.etebaseSession.isNullOrBlank())

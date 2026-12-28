@@ -118,7 +118,7 @@ class HomeActivity : BaseActivity() {
         if (WebHome.open(this, row, launcher || explicit || routed, path)) return
         if (WebHome.needsOldOverview(this, row)) {
             // The only way left to the old overview: an account on its own server, or a build without the web app.
-            // Remove it together with AccountActivity once the web app opens those accounts.
+            // Remove it together with AccountActivity once CustomServerHome is on for everyone.
             openOldOverview(row)
             return
         }

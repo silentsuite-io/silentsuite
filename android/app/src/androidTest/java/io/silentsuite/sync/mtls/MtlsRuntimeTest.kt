@@ -4,6 +4,7 @@ import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Application
+import android.app.Dialog
 import android.app.admin.DevicePolicyManager
 import android.content.ContentResolver
 import android.content.Context
@@ -42,6 +43,7 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.SessionBlob
 import io.silentsuite.sync.notes.edit.UnsyncedNotes
 import io.silentsuite.sync.syncadapter.SyncNotification
+import io.silentsuite.sync.ui.ChangeEncryptionPasswordActivity
 import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.ClientCertificateSelection
 import io.silentsuite.sync.ui.CurrentAccountSignOutState
@@ -312,13 +314,21 @@ class MtlsRuntimeTest {
 
             // Interrupted before the web home was enabled: opening setup repairs exactly this row.
             WebAppActivity.assetsOverride = instrumentation.context.assets
+            assertTrue("the old overview stays while this is off", WebHome.needsOldOverview(context, row))
             WebHomeGateOverride.customServers = true
+            assertFalse("no old overview once it is on", WebHome.needsOldOverview(context, row))
             var profile: WebCalendarProfile? = null
             instrumentation.runOnMainSync {
                 WebCalendar.get().repairShared(row)
                 profile = WebCalendar.get().enabledProfile(row)
             }
             assertEquals(base, requireNotNull(profile) { "no web home" }.server)
+
+            val changed = changePassword(account, row.creationId, password, UUID.randomUUID().toString())
+            assertEquals("still the same account", name, SessionBlob.identity(changed)?.username)
+            assertTrue("the new session works", works(changed))
+            assertFalse("the server ended the earlier session", works(session))
+            assertEquals("the old password is refused", WebSessionAdmission.Outcome.Rejected("credentials"), signIn())
 
             val store = ViewModelStore()
             lateinit var model: CurrentAccountSignOutViewModel
@@ -341,12 +351,34 @@ class MtlsRuntimeTest {
                 instrumentation.runOnMainSync { store.clear() }
             }
             assertFalse(account in manager.getAccountsByType(account.type))
-            assertFalse("the server ended the session", works(session))
+            assertFalse("the server ended the session", works(changed))
         } finally {
             WebHomeGateOverride.customServers = false
             WebAppActivity.assetsOverride = null
             manager.removeAccountExplicitly(account)
         }
+    }
+
+    /** Android's own password screen, as the web settings and recovery open it. Returns the row's new session. */
+    private fun changePassword(account: Account, creationId: String, old: String, new: String): String {
+        val manager = AccountManager.get(context)
+        fun session() = manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
+        val before = session()
+        ChangeEncryptionPasswordActivity.syncRequestOverride = { _, _ -> }
+        try {
+            ActivityScenario.launch<ChangeEncryptionPasswordActivity>(
+                ChangeEncryptionPasswordActivity.newIntent(context, account, creationId)).use { scenario ->
+                scenario.onActivity {
+                    it.progress = Dialog(it)
+                    it.changePasswordDo(old, new)
+                }
+                val deadline = SystemClock.uptimeMillis() + 60_000
+                while (session() == before && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(200)
+            }
+        } finally {
+            ChangeEncryptionPasswordActivity.syncRequestOverride = null
+        }
+        return requireNotNull(session()).also { assertFalse("the password did not change", it == before) }
     }
 
     /**

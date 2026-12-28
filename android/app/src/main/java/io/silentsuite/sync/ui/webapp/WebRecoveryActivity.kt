@@ -326,7 +326,9 @@ class WebRecoveryActivity : BaseActivity() {
         // A device check that passes keeps the reason a running web view reported.
         WebHome.deviceFailure(this, row)?.let { reason = it }
         val signingIn = reason == WebHome.RecoveryReason.SIGN_IN
-        val choosing = reason == WebHome.RecoveryReason.CHOICE
+        // An own server whose address the web app refuses. Sync and every other action here still work.
+        val refused = !WebHome.serverSupported(this, row)
+        val choosing = reason == WebHome.RecoveryReason.CHOICE && !refused
         findViewById<TextView>(R.id.web_recovery_message).text =
             if (overPage) row.name else getString(if (choosing) R.string.web_home_enter_title else R.string.web_recovery_failed)
         findViewById<TextView>(R.id.web_recovery_account).apply {
@@ -341,7 +343,7 @@ class WebRecoveryActivity : BaseActivity() {
         findViewById<View>(R.id.web_recovery_certificate).visibility =
             if (ClientCertificateSelection.read(this, row) == null) View.GONE else View.VISIBLE
         // On this device another attempt cannot succeed; every other action still works.
-        retry.visibility = if (reason == WebHome.RecoveryReason.WEB_SIGN_IN_UNSUPPORTED) View.GONE else View.VISIBLE
+        retry.visibility = if (refused || reason == WebHome.RecoveryReason.WEB_SIGN_IN_UNSUPPORTED) View.GONE else View.VISIBLE
         retry.setText(when {
             signingIn -> R.string.account_choice_sign_in
             choosing -> R.string.web_home_enter

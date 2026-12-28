@@ -89,6 +89,7 @@ export interface AndroidSettingsArgs {
   readCalendarWake: NoArgs
   setCalendarWake: { enabled: boolean }
   openClientCertificate: NoArgs
+  openPasswordChange: NoArgs
   setSystemSync: { type: Integration; mode: IntegrationMode }
   openIntegrationPermissions: { type: Integration }
   setSyncInterval: { seconds: SyncInterval }
