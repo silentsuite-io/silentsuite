@@ -44,6 +44,7 @@ pub struct EventForm {
     pub end: i64,
     pub zone: Option<String>,
     pub repeat: Repeat,
+    stored_rule: RepeatRule,
     pub interval: i32,
     pub weekdays: Vec<Weekday>,
     pub ending: Ending,
@@ -65,6 +66,7 @@ impl EventForm {
             end: start + 3600,
             zone: Some(zone),
             repeat: Repeat::Never,
+            stored_rule: RepeatRule::Custom,
             interval: 1,
             weekdays: Vec::new(),
             ending: Ending::Never,
@@ -95,6 +97,7 @@ impl EventForm {
             location: draft.location.clone(),
             notes: draft.description.clone(),
             labels: draft.labels.clone(),
+            stored_rule: draft.repeat.clone(),
             calendar_id: draft.calendar_id.clone(),
             all_day,
             start,
@@ -109,7 +112,7 @@ impl EventForm {
         };
         match &draft.repeat {
             RepeatRule::Never => {}
-            RepeatRule::Custom => form.repeat = Repeat::Custom,
+            RepeatRule::Custom | RepeatRule::Pattern { .. } => form.repeat = Repeat::Custom,
             RepeatRule::Every {
                 frequency,
                 interval,
@@ -157,7 +160,7 @@ impl EventForm {
             },
             repeat: match self.repeat {
                 Repeat::Never => RepeatRule::Never,
-                Repeat::Custom => RepeatRule::Custom,
+                Repeat::Custom => self.stored_rule.clone(),
                 Repeat::Every(frequency) => RepeatRule::Every {
                     frequency,
                     interval: self.interval,
@@ -331,6 +334,11 @@ mod tests {
         for draft in [
             draft(all_day, RepeatRule::Never),
             draft(timed(None), RepeatRule::Custom),
+            draft(timed(None), RepeatRule::Pattern {
+                frequency: RepeatFrequency::Monthly,
+                interval: 2,
+                ends: RepeatEnd::AfterCount { count: 4 },
+            }),
             draft(timed(Some("Europe/Berlin")), weekly(RepeatEnd::Forever)),
             draft(timed(None), weekly(RepeatEnd::AfterCount { count: 3 })),
             draft(timed(None), weekly(RepeatEnd::OnDate { last_day: DAY_ONE })),

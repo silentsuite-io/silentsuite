@@ -135,6 +135,13 @@ pub enum RepeatRule {
         weekdays: Vec<Weekday>,
         ends: RepeatEnd,
     },
+    /// The original rule fixes the days. Only interval and end are editable.
+    /// Use Every to replace it, never Pattern to create a new rule.
+    Pattern {
+        frequency: RepeatFrequency,
+        interval: i32,
+        ends: RepeatEnd,
+    },
     /// The event repeats in a way the editor cannot show. Saving this value keeps the stored rule.
     Custom,
 }

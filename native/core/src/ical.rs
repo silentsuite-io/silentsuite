@@ -242,6 +242,15 @@ impl Component {
         self.0.insert(at, line);
     }
 
+    /// Rewriting a value would drop parameters or collapse several properties.
+    pub(crate) fn can_replace_value(&self, name: &str) -> bool {
+        match self.lines_of(name).as_slice() {
+            [] => true,
+            [at] => self.0[*at].split_once(':').is_some_and(|(left, _)| left.eq_ignore_ascii_case(name)),
+            _ => false,
+        }
+    }
+
     /// Puts one line in the place of all its properties of this name.
     pub(crate) fn set(&mut self, name: &str, line: String) {
         match self.lines_of(name).first() {
