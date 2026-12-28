@@ -13,7 +13,7 @@ public sealed partial class MainPage
     internal bool Importing { get; private set; }
     internal bool HoldingSettings => ChangingOfflineCopy || Importing;
 
-    internal string? ImportRestriction => session switch
+    internal string? ImportRestriction(bool approved = false) => session switch
     {
         SessionState.SignedIn { Hosted: true } => "Use the web app to import files for this account.",
         SessionState.SignedIn { Access: AccountAccess.ReadOnly } => "This account is read-only.",
@@ -23,7 +23,7 @@ public sealed partial class MainPage
         SessionState.SignedIn { Remembered: false } => "Choose “Keep me signed in on this device” when signing in to import files.",
         _ when !isStored || copyState == OfflineCopy.Failed => "Windows could not store your data. Check device storage and sign in again.",
         _ when CopyStatus?.Phase == SyncPhase.Offline => "Reconnect and sync before importing files.",
-        _ when CopyStatus is not { Phase: SyncPhase.Idle, LastSynced: not null } => "Finish syncing before importing files.",
+        _ when !ImportReader.CanProceed(CopyStatus, approved) => "Finish syncing before importing files.",
         _ => null,
     };
 
@@ -31,21 +31,35 @@ public sealed partial class MainPage
 
     internal bool BeginImport(SettingsPage source)
     {
-        if (IsSaving || ImportRestriction is not null || !ReferenceEquals(SectionArea.Content, source)) return false;
+        if (IsSaving || ImportRestriction() is not null || !ReferenceEquals(SectionArea.Content, source)) return false;
+        ImportSummary.IsOpen = false;
         Importing = true;
         Top.IsEnabled = Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = false;
         source.SettingsBusy(true);
         return true;
     }
 
-    internal void EndImport(SettingsPage source, SessionState.SignedIn owner)
+    internal bool EndImport(SettingsPage source, SessionState.SignedIn owner)
     {
         Importing = false;
         Top.IsEnabled = Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = true;
         if (ReferenceEquals(SectionArea.Content, source)) source.SettingsBusy(false);
         var target = deferredReminder;
         deferredReminder = null;
-        if (target is not null && IsLoaded && !IsLocked && ReferenceEquals(session, owner)) Open(target);
+        if (target is not null && IsLoaded && !IsLocked && ReferenceEquals(session, owner))
+        {
+            Open(target);
+            return false;
+        }
+        return ReferenceEquals(SectionArea.Content, source);
+    }
+
+    // MainPage belongs to one account and server. Keep only the outcome and counts
+    // when a lock, session refresh or reminder has replaced the review.
+    internal void ShowImportSummary(string result)
+    {
+        ImportSummary.Message = result;
+        ImportSummary.IsOpen = true;
     }
 
     internal void StopImport()

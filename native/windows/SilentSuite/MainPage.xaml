@@ -51,6 +51,7 @@
           </InfoBar>
           <InfoBar x:Name="NotificationWarning" Severity="Warning" Margin="0,0,0,8" Visibility="{x:Bind NotificationWarning.IsOpen, Mode=OneWay}" />
           <local:WaitingNotes x:Name="Waiting" Margin="0,0,0,8" Visibility="Collapsed" />
+          <InfoBar x:Name="ImportSummary" Margin="0,0,0,8" Visibility="{x:Bind ImportSummary.IsOpen, Mode=OneWay}" />
           <InfoBar x:Name="Problem" Severity="Error" Margin="0,0,0,8" Visibility="{x:Bind Problem.IsOpen, Mode=OneWay}" />
         </StackPanel>
         <ContentControl

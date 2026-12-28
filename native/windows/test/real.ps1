@@ -673,7 +673,7 @@ Remove-Item $lose -ErrorAction Ignore
 $ready = { Wait-Event 'Kept' | Out-Null; Wait-Synced }
 # Use a native file dialog, not a path passed directly to the app. Keep the dialog
 # and preview out of failure logs. Only synthetic fixture data is used here.
-function Review-File([string] $Kind, [string] $File, [int] $MatchCount) {
+function Choose-ImportFile([string] $Kind, [string] $File) {
     $button = Wait-For 'an available destination' {
         $element = Find-Id "Import$Kind"
         if ($element -and $element.Current.IsEnabled) { $element }
@@ -686,6 +686,10 @@ function Review-File([string] $Kind, [string] $File, [int] $MatchCount) {
     $edit = $auto::FocusedElement.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     $edit.SetValue($File)
     Send '{ENTER}'
+}
+
+function Review-File([string] $Kind, [string] $File, [int] $MatchCount) {
+    Choose-ImportFile $Kind $File
     $expected = if ($MatchCount -eq 1) { '1 match' } else { "$MatchCount matches" }
     Wait-For 'the duplicate decision and expected count' {
         (Find-Id 'ContinueImport').Current.IsEnabled -and (Find-Id 'ImportStatus').Current.Name -like "*· $expected ·*"
@@ -759,13 +763,26 @@ Check 'the other client reads calendar, task and restored Markdown imports' {
     Finish-Import 1 0
     $notes = @(Get-Stored 'Markdown example' 'notes')
     Assert ($notes.Count -eq 1 -and $notes[0].meta.name -ceq 'Restored' -and $notes[0].content -ceq 'Markdown example') 'restored title and body'
+    $tooMany = Join-Path $env:SS_FIXTURE_WORK 'too-many.csv'
+    [IO.File]::WriteAllText($tooMany, "TYPE,CONTENT`n" + ("task,Example`n" * 100001))
+    Choose-ImportFile 'Task' $tooMany
+    Wait-For 'smaller selection guidance before review' {
+        (Find-Id 'ImportStatus').Current.Name -like 'No files were imported.*smaller selection*' -and
+            (Find-Id 'AccountButton').Current.IsEnabled
+    } 70 | Out-Null
+    Assert (-not (Find-Id 'ContinueImport')) 'no approval for an oversized selection'
     Review-File 'Task' $tasks 0
     # Hold the first reply until Stop is requested. Only the current batch can finish.
     try {
         Set-Content $lose 'hold'
         Invoke-Element (Wait-Id 'ContinueImport')
         Wait-For 'the first task transaction' { Get-Stored 'SUMMARY:From CSV' 'tasks' } 70 | Out-Null
+        Assert (-not (Wait-Id 'AccountButton').Current.IsEnabled) 'account locked during a batch'
         Invoke-Element (Wait-Id 'CancelImport')
+        Wait-For 'Stop acknowledged while the current batch finishes' {
+            $stopButton = Find-Id 'CancelImport'
+            $stopButton -and -not $stopButton.Current.IsEnabled
+        } | Out-Null
     } finally { Remove-Item $lose -ErrorAction Ignore }
     Wait-For 'stopped after the first batch' {
         (Find-Id 'ImportStatus').Current.Name -like 'Import stopped.*20 saved · 0 skipped · 0 pending · 0 refused'
@@ -886,7 +903,10 @@ Check 'signing in for this time only' {
     Wait-Event 'Kept' | Out-Null
     Open-Preferences 'Import'
     Wait-Name 'Choose “Keep me signed in on this device” when signing in to import files.' | Out-Null
-    Assert (-not (Find-Id 'ImportContact').Current.IsEnabled) 'temporary session cannot import'
+    Wait-For 'temporary session destinations loaded' {
+        (Find-Id 'ImportContact') -and -not (Find-Id 'ImportStatus')
+    } | Out-Null
+    Assert (-not (Wait-Id 'ImportContact').Current.IsEnabled) 'temporary session cannot import'
     Assert-Disk
 }
 

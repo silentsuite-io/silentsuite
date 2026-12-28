@@ -364,6 +364,37 @@ await Check("the session file keeps a session that only Windows can read", () =>
     return Task.CompletedTask;
 });
 
+await Check("only an approved import can continue across periodic sync", () =>
+{
+    bool Ready(SyncPhase phase, bool approved, bool synced = true) =>
+        SilentSuite.ImportReader.CanProceed(
+            new SyncStatus(phase, synced ? DateTime.UtcNow : null, 0, OfflineCopy.Kept), approved);
+    Equal(true, Ready(SyncPhase.Idle, false));
+    Equal(false, Ready(SyncPhase.Syncing, false));
+    Equal(true, Ready(SyncPhase.Syncing, true));
+    Equal(false, Ready(SyncPhase.Syncing, true, synced: false));
+    Equal(false, Ready(SyncPhase.Offline, true));
+    Equal(false, Ready(SyncPhase.Failed, true));
+    Equal(false, SilentSuite.ImportReader.CanProceed(null, true));
+    return Task.CompletedTask;
+});
+
+await Check("same-name import destinations stay distinct even with identical colors and reordered lists", () =>
+{
+    ItemList[] lists = [
+        new("b", "Work", "#123456", true),
+        new("a", "Work", "#123456", true),
+        new("c", "Home", "#123456", true),
+    ];
+    var names = SilentSuite.ImportReader.DestinationNames(lists);
+    Equal("2 of 2 · #123456 · Work", names[0]);
+    Equal("1 of 2 · #123456 · Work", names[1]);
+    Equal("Home", names[2]);
+    Array.Reverse(lists);
+    True(names.Reverse().SequenceEqual(SilentSuite.ImportReader.DestinationNames(lists)), "stable per destination");
+    return Task.CompletedTask;
+});
+
 await Check("import reads basenames and timestamps and enforces limits before preview", async () =>
 {
     var folder = Directory.CreateTempSubdirectory("imports-").FullName;

@@ -12,6 +12,7 @@ public sealed partial class SettingsPage
     private const string MarkdownKey = "import.markdown";
     private bool? markdownEnabled;
     private bool destinationsReady;
+    private bool importApproved;
     private CancellationTokenSource? importStop;
     private TaskCompletionSource<DuplicateChoice?>? decision;
 
@@ -36,7 +37,7 @@ public sealed partial class SettingsPage
     {
         if (selected is not ("Experimental" or "Import")) return;
         MarkdownImport.Visibility = markdownEnabled.HasValue ? Visibility.Visible : Visibility.Collapsed;
-        var reason = page.ImportRestriction;
+        var reason = page.ImportRestriction(importApproved);
         ImportOptions.IsEnabled = destinationsReady && reason is null && !page.IsSaving;
         if (decision is not null) ContinueImport.IsEnabled = reason is null && importStop?.IsCancellationRequested == false;
         NoticeText(ImportRestrictionText, reason);
@@ -136,7 +137,7 @@ public sealed partial class SettingsPage
     {
         var state = await core.SessionState();
         return IsLoaded && request == detailRequest && ReferenceEquals(page.ImportOwner, owner)
-            && page.ImportRestriction is null
+            && page.ImportRestriction(importApproved) is null
             && state is SessionState.SignedIn { Remembered: true, Hosted: false, Access: AccountAccess.ReadWrite } user
             && user.Username == owner.Username && user.ServerUrl == owner.ServerUrl;
     }
@@ -166,7 +167,8 @@ public sealed partial class SettingsPage
         var destination = new ComboBox { Header = label, HorizontalAlignment = HorizontalAlignment.Stretch };
         AutomationProperties.SetAutomationId(destination, $"Import{kind}List");
         AutomationProperties.SetName(destination, label);
-        foreach (var list in lists) destination.Items.Add(list.Name);
+        var names = ImportReader.DestinationNames(lists);
+        foreach (var name in names) destination.Items.Add(name);
         destination.SelectedIndex = 0;
         grid.Children.Add(destination);
         var choose = new Button
@@ -193,8 +195,8 @@ public sealed partial class SettingsPage
         }
         choose.Click += (_, _) =>
         {
-            if (destination.SelectedIndex >= 0)
-                Import(kind, lists[destination.SelectedIndex], restore?.IsChecked == true, choose);
+            var index = destination.SelectedIndex;
+            if (index >= 0) Import(kind, lists[index].Id, names[index], restore?.IsChecked == true, choose);
         };
     }
 
@@ -243,7 +245,7 @@ public sealed partial class SettingsPage
         ImportTitles.ItemsSource = preview.Titles;
         ImportSkip.IsChecked = true;
         ImportReview.Visibility = ContinueImport.Visibility = Visibility.Visible;
-        ContinueImport.IsEnabled = page.ImportRestriction is null;
+        ContinueImport.IsEnabled = page.ImportRestriction() is null;
         decision = new TaskCompletionSource<DuplicateChoice?>(TaskCreationOptions.RunContinuationsAsynchronously);
         ImportSkip.Focus(FocusState.Keyboard);
         try { return await decision.Task; }
@@ -255,7 +257,7 @@ public sealed partial class SettingsPage
         }
     }
 
-    private async void Import(ListKind kind, ItemList destination, bool restore, Button choose)
+    private async void Import(ListKind kind, string listId, string destination, bool restore, Button choose)
     {
         var request = detailRequest;
         if (!destinationsReady || selected != "Import" || !IsLoaded || overview || !choose.IsLoaded ||
@@ -291,7 +293,7 @@ public sealed partial class SettingsPage
             }
             stop.Token.ThrowIfCancellationRequested();
             ReportImport("Checking for matches…");
-            var preview = await core.PreviewImport(kind, destination.Id, files, restore);
+            var preview = await core.PreviewImport(kind, listId, files, restore);
             previewId = preview.Id;
             stop.Token.ThrowIfCancellationRequested();
             if (!Current()) return;
@@ -301,8 +303,9 @@ public sealed partial class SettingsPage
                 message = "Nothing to import.";
                 return;
             }
-            var choice = await Review(preview, destination.Name);
+            var choice = await Review(preview, destination);
             if (choice is null || stop.IsCancellationRequested) return;
+            importApproved = true;
             if (!await CurrentAccount(owner, request))
             {
                 message = "Sync and choose files again to review this import.";
@@ -343,6 +346,7 @@ public sealed partial class SettingsPage
                 NotSupportedException => "Choose local files on this device.",
                 InvalidDataException => "Check the file types and sizes. Choose at most 10,000 files and 64 MiB in total.",
                 IOException or UnauthorizedAccessException => "Could not read the selected files. Check access and choose them again.",
+                CoreException.InvalidInput when !started => "No files were imported. Check the file format or choose a smaller selection (up to 100,000 items).",
                 CoreException.Unsupported => "This import is not supported.",
                 CoreException.WaitingChanges => "Resolve pending changes and sync before importing.",
                 CoreException.ReadOnly or CoreException.SessionEnded or CoreException.AccessUnconfirmed => Messages.For((CoreException)error),
@@ -350,7 +354,7 @@ public sealed partial class SettingsPage
             };
             if (started) message = "Import interrupted. Check the destination before choosing files again. Last confirmed totals ·";
             if (Current() && !stop.IsCancellationRequested &&
-                error is CoreException.InvalidInput or CoreException.ServerUnreachable or CoreException.NotFound)
+                (error is CoreException.ServerUnreachable or CoreException.NotFound || (started && error is CoreException.InvalidInput)))
             {
                 // A failed step consumes consent. Sync, then require a new selection and review.
                 try { await core.SyncNow(); }
@@ -366,13 +370,15 @@ public sealed partial class SettingsPage
                 catch (Exception) { message = "Could not confirm cancellation. Sync and check the destination."; }
             }
             importStop = null;
+            importApproved = false;
             ImportOptions.Visibility = Visibility.Visible;
-            page.EndImport(this, owner);
-            if (Current())
+            var result = $"{message} {totals}".TrimEnd();
+            if (page.EndImport(this, owner) && Current())
             {
                 if (choose.IsEnabled) choose.Focus(FocusState.Keyboard);
-                ReportImport($"{message} {totals}".TrimEnd());
+                ReportImport(result);
             }
+            else if (started) page.ShowImportSummary(result);
         }
     }
 }

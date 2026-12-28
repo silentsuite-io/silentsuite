@@ -5,6 +5,26 @@ namespace SilentSuite;
 
 internal static class ImportReader
 {
+    // After approval the core can advance periodic sync between import steps.
+    internal static bool CanProceed(SyncStatus? status, bool approved) =>
+        status is { LastSynced: not null } &&
+        (status.Phase == SyncPhase.Idle || (approved && status.Phase == SyncPhase.Syncing));
+
+    internal static string[] DestinationNames(ItemList[] lists)
+    {
+        var names = lists.Select(list => list.Name).ToArray();
+        // Keep the picker order, but use stable numbering even if the server reorders lists.
+        foreach (var group in Enumerable.Range(0, lists.Length).GroupBy(i => names[i].Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            var count = group.Count();
+            if (count < 2) continue;
+            var number = 0;
+            foreach (var i in group.OrderBy(i => lists[i].Id, StringComparer.Ordinal))
+                names[i] = $"{++number} of {count} · {lists[i].Color} · {lists[i].Name}";
+        }
+        return names;
+    }
+
     internal static string[] Extensions(ListKind kind) => kind switch
     {
         ListKind.Event => [".ics"],
