@@ -330,6 +330,12 @@ class MtlsRuntimeTest {
             assertFalse("the server ended the earlier session", works(session))
             assertEquals("the old password is refused", WebSessionAdmission.Outcome.Rejected("credentials"), signIn())
 
+            // Without these the app cannot count the phone's copies and rightly refuses an answer given for none.
+            for (permission in listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR,
+                Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS))
+                shell("pm grant ${context.packageName} $permission")
+            val copies = requireNotNull(DeviceSignOut.nativeKeys(context, row)) { "the phone's copies cannot be counted" }
+            assertEquals("nothing unsent on the phone", emptySet<String>(), copies)
             val store = ViewModelStore()
             lateinit var model: CurrentAccountSignOutViewModel
             try {
@@ -338,7 +344,7 @@ class MtlsRuntimeTest {
                         context.applicationContext as Application))[CurrentAccountSignOutViewModel::class.java]
                     val bound = requireNotNull(profile)
                     model.initialize(account, row.creationId, DeviceSignOut.Seams(context, row, bound.name, bound.generation))
-                    model.confirmDevice(UnsyncedNotes(0, 0, unreadable = false), emptySet())
+                    model.confirmDevice(UnsyncedNotes(0, 0, unreadable = false), copies)
                     model.begin()
                 }
                 val deadline = SystemClock.uptimeMillis() + 30_000
