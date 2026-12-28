@@ -107,4 +107,4 @@ SilentSuite is a multi-license repository:
 
 [Third-party logo notices](./apps/docs/app-logo-notices.md)
 
-<img src="./.github/assets/history.svg" width="100%" alt="Project timeline from left to right. EteSync launched in 2017, EteSync 2.0 in October 2020 and Etebase in November 2020. SilentSuite began as an independent fork in March 2026." />
+<img src="./.github/assets/history.svg" width="100%" alt="Project timeline from left to right. EteSync launched in 2017, EteSync 2.0 in October 2020 and Etebase in November 2020. SilentSuite began as an independent fork in March 2026. The timeline continues with a right arrow." />

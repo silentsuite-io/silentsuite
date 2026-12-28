@@ -1,11 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="184" viewBox="0 0 600 184" role="img" aria-labelledby="title">
   <title id="title">EteSync (2017), EteSync 2.0 (2020), Etebase (2020), SilentSuite (2026)</title>
   <style>
-    .paper { fill: #f5f8fa }
     .names { fill: #101923 }
     .years { fill: #04694e }
     @media (prefers-color-scheme: dark) {
-      .paper { fill: #151f2b }
       .names { fill: #f0f6fc }
       .years { fill: #34d399 }
     }
@@ -141,7 +139,6 @@
     </symbol>
   </defs>
 
-  <rect class="paper" width="600" height="184" rx="16"/>
   <use href="#ete" x="33" y="13" width="62" height="62"/>
   <use href="#ete" x="184" y="13" width="62" height="62"/>
   <use href="#ete" x="341" y="13" width="62" height="62"/>
@@ -155,7 +152,7 @@
       <text x="522" y="104">SilentSuite</text>
     </g>
     <g fill="#10b981">
-      <path d="M64 126H522" stroke="#10b981" stroke-width="4"/>
+      <path d="M64 126H590 M578 115L590 126 578 137" fill="none" stroke="#10b981" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
       <circle cx="64" cy="126" r="7"/>
       <circle cx="215" cy="126" r="7"/>
       <circle cx="372" cy="126" r="7"/>
