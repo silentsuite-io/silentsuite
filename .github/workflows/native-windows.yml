@@ -46,7 +46,7 @@ jobs:
   app:
     name: Build and open the app (x64)
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
