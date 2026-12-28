@@ -437,3 +437,78 @@ def test_calendar_names_never_extend_v2_scope(sharing, owner, hosted):
     issued = create(sharing, headers, full)
     grant = activate(sharing, headers, issued["grant"])
     assert grant.calendar_names == []
+
+
+@pytest.mark.parametrize("_backend", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgres_only)])
+def test_calendar_color_upgrade_and_rollback_preserve_contract(owner, _backend):
+    user, source, _ = owner
+    before = ("outbound_caldav", "0006_calendar_names")
+    values = dict(owner_id=user.pk, source_id=source.pk, label="Legacy", zone="UTC", mode="full",
+                  salt=bytes(32), verifier=bytes(32), calendar_names=["Original"])
+    try:
+        existing = Grant.objects.create(**values, username=_uid("grant"), calendar_colors=["#123456"])
+        MigrationExecutor(connection).migrate([before])
+        old = MigrationExecutor(connection).loader.project_state([before]).apps.get_model("outbound_caldav", "Grant")
+        assert old.objects.get(pk=existing.pk).calendar_names == ["Original"]
+        with pytest.raises(IntegrityError, match="immutable contract"), transaction.atomic():
+            old.objects.update(contract_version=2, expected_count=1)
+    finally:
+        MigrationExecutor(connection).migrate(legacy.LATEST)
+    # An older application can still create grants after the schema upgrade.
+    old.objects.create(**values, username=_uid("grant"))
+    assert Grant.objects.filter(calendar_names=["Original"], calendar_colors=[]).count() == 2
+    with pytest.raises(IntegrityError, match="immutable contract"), transaction.atomic():
+        Grant.objects.update(contract_version=2, expected_count=1)
+
+
+@pytest.mark.parametrize("_backend", ["sqlite", pytest.param("postgresql", marks=pytest.mark.postgres_only)])
+def test_v2_calendar_colors_only_on_native_slots(sharing, owner, hosted, monkeypatch, _backend):
+    _, source, headers = owner
+    full = selection(hosted, source)
+    colors = [None, "#1234AB"]
+    for body in (
+        dict(selection(hosted), calendarColors=[None]),
+        dict(full, calendarColors=colors[::-1]),
+        dict(full, calendarColors=[None]),
+        dict(selection(hosted, source, destination=0), calendarColors=colors),
+        dict(full, mode="scheduler", accessLevel="read_only", calendarColors=colors),
+    ):
+        assert sharing.post(ROOT, headers=headers, json=body).status_code == 400
+    issued = create(sharing, headers, dict(full, calendarColors=colors))
+    assert "calendarColors" not in str(issued) and "#1234AB" not in str(issued)
+    grant = activate(sharing, headers, issued["grant"])
+    assert grant.calendar_colors == colors
+    target = f"{ROOT}/{grant.pk}"
+
+    def current():
+        return sharing.get(target + "/state", headers=headers).json()["grant"]
+
+    def publish(payload, status):
+        response = sharing.post(target + "/publish", headers=headers, json=payload)
+        assert response.status_code == status, response.text
+        assert "calendarColors" not in response.text and "#1234AB" not in response.text
+
+    data = dict(legacy.guard(current()), projection={"full": []})
+    publish(dict(data, calendarColors=colors[::-1]), 400)
+    publish(dict(data, projection=dict(full=[], calendarColors=colors)), 400)
+    publish(data, 200)
+    sharing.app.include_router(test_dav.dav.router)
+    monkeypatch.setitem(test_dav.CREDENTIALS, "full", (issued["username"], issued["password"]))
+    home = f"{config.DAV_V2_BASE}calendars/{grant.pk}/"
+    assert legacy.dav_colors(sharing, home) == {home + "events-2/": "#1234ABFF"}
+
+    update = dict(legacy.guard(current()), projection={"full": []}, calendarColors=[None, "#6789AB"])
+    legacy.native_write(source, source.uid, source.main_item.etag)
+    publish(update, 409)
+    grant.refresh_from_db()
+    assert grant.calendar_colors == colors
+    publish(update | legacy.guard(current()), 200)
+    assert legacy.dav_colors(sharing, home) == {home + "events-2/": "#6789ABFF"}
+
+    hosted.epoch += 1
+    hosted.save()
+    confirmed = sharing.post(target + "/reconfirm", headers=headers, json=approval(current()))
+    assert confirmed.status_code == 200
+    grant.refresh_from_db()
+    assert grant.calendar_colors == []
+    publish(update | legacy.guard(current()), 400)

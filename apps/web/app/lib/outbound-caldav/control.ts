@@ -1,3 +1,4 @@
+import { checkCalendarColors, type CalendarColors } from './calendar-colors'
 import type { CalendarNames } from './calendar-names'
 import { calendarControl } from './grants-v2'
 import { z } from 'zod'
@@ -149,7 +150,7 @@ export type GrantSource = Grant['sources'][number]
 export type CreateGrant = Pick<Grant, 'label' | 'zone'> & (
   | { mode: 'full'; sourceUid: string; accessLevel?: never }
   | { mode: 'scheduler'; sourceUid: string; busySourceUids?: string[]; accessLevel?: Grant['accessLevel'] }
-  | CalendarNames & { mode: 'full'; sources: Pick<GrantSource, 'uid' | 'kind'>[]; accessLevel?: Grant['accessLevel'] }
+  | CalendarNames & CalendarColors & { mode: 'full'; sources: Pick<GrantSource, 'uid' | 'kind'>[]; accessLevel?: Grant['accessLevel'] }
 )
 export type GrantCredentials = z.infer<typeof createResult>
 export type Rejection = 'conflict' | 'unsupported' | 'unavailable'
@@ -222,10 +223,17 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
     const timer = setTimeout(abort, 8_000)
     try {
       // Pairing and source discovery keep their original, strict query shape.
-      const query = path === '/capability' ? '?kinds=1&availability=1&grantsV2=1&calendarNames=1'
+      const query = path === '/capability' ? '?kinds=1&availability=1&grantsV2=1&calendarNames=1&calendarColors=1'
         : path.startsWith('/grants-v2') ? ''
         : !legacyScheduler && (path === '/grants' || path.startsWith('/grants/')) ? '?kinds=1&availability=1' : '?kinds=1'
-      const serialized = body === undefined ? undefined : JSON.stringify(body)
+      let serialized = body === undefined ? undefined : JSON.stringify(body)
+      // A write accepted by an older publisher may already fill the entire snapshot.
+      // Keep that write publishable and leave the last color until a smaller refresh.
+      if (path.endsWith('/publish') && body && typeof body === 'object' && 'calendarColors' in body
+        && serialized && byteLength(serialized) > MAX_SNAPSHOT_BYTES) {
+        const { calendarColors: _colors, ...snapshot } = body
+        serialized = JSON.stringify(snapshot)
+      }
       if (method === 'POST' && (path === '/grants' || path === '/pairings/prepare' || path === '/grants-v2')
         && serialized && byteLength(serialized) > 8192) throw new ControlError(413)
       const response = await fetchWithSessionRenewal(scope.account as Parameters<typeof fetchWithSessionRenewal>[0], (current) => send(`${origin}${API}${path}${query}`, {
@@ -270,7 +278,7 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
   return {
     calendars: calendarControl(request),
     async capability() {
-      return request('/capability', 'GET', z.object({ enabled: z.literal(true), calendarNames: z.boolean().optional(), agentPairing: z.boolean().optional(), availabilityOnly: z.boolean().optional(), grantsV2: z.boolean().optional(), manageGrantsV2: z.boolean().optional(), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
+      return request('/capability', 'GET', z.object({ enabled: z.literal(true), calendarNames: z.boolean().optional(), calendarColors: z.boolean().optional(), agentPairing: z.boolean().optional(), availabilityOnly: z.boolean().optional(), grantsV2: z.boolean().optional(), manageGrantsV2: z.boolean().optional(), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
     },
     async lookupPairing(userCode: string) {
       const code = pairingCode(userCode)
@@ -293,6 +301,7 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
         || !share.sources.length || share.sources.length > MAX_SCHEDULER_SOURCES
         || new Set(share.sources.map((s) => s.uid)).size !== share.sources.length
         || share.sources.some((s) => !review.kinds.includes(s.kind))) throw new ControlError(0)
+      checkCalendarColors(share.calendarColors, share.sources.map((s) => s.kind === 'events'))
       const { grant: g, expiresAt } = await request('/pairings/prepare', 'POST', preparedPairing, { requestId, userCode, share }, 201)
       if (expiresAt !== review.expiresAt || g.id === requestId || g.label !== share.label || g.zone !== share.zone
         || g.accessLevel !== share.accessLevel || g.sources.length !== share.sources.length
@@ -323,6 +332,7 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
       ]
       if (!expected.length || expected.length > MAX_SCHEDULER_SOURCES
         || new Set(expected.map((s) => s.uid)).size !== expected.length) throw new ControlError(0)
+      if (advanced) checkCalendarColors(input.calendarColors, input.sources.map((s) => s.kind === 'events'))
       const body = advanced ? input : {
         sourceUid: input.sourceUid, mode: input.mode, zone: input.zone, label: input.label,
         ...(input.accessLevel ? { accessLevel: input.accessLevel } : {}),
@@ -344,10 +354,11 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
     async revoke(id: string) {
       await request(grantPath(id), 'DELETE')
     },
-    async publish(g: Grant, snapshot: Snapshot) {
+    async publish(g: Grant, snapshot: Snapshot, calendarColors?: (string | null)[]) {
       const body = publishBody(g, snapshot)
       if ('full' in body && byteLength(JSON.stringify(body)) > MAX_SNAPSHOT_BYTES) throw new PublicationError('share_too_large')
-      await request(`${grantPath(g.id)}/publish`, 'POST', z.object({ grant }), body)
+      await request(`${grantPath(g.id)}/publish`, 'POST', z.object({ grant }),
+        calendarColors && 'full' in body ? { ...body, calendarColors } : body)
     },
     async unavailable(g: Grant, reason: PublishFailure) {
       await request(`${grantPath(g.id)}/unavailable`, 'POST', z.object({ grant }), {

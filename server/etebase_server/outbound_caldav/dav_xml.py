@@ -13,6 +13,7 @@ from .kinds import VCARD_VERSIONS
 D = "{DAV:}"
 C = "{urn:ietf:params:xml:ns:caldav}"
 A = "{urn:ietf:params:xml:ns:carddav}"
+ICAL = "{http://apple.com/ns/ical/}"
 MAX_XML_BYTES = 256 * 1024
 MAX_MULTIGET = 2048
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
@@ -22,6 +23,7 @@ ADDRESS_REPORTS = (A + "addressbook-query", A + "addressbook-multiget")
 ET.register_namespace("D", D[1:-1])
 ET.register_namespace("C", C[1:-1])
 ET.register_namespace("A", A[1:-1])
+ET.register_namespace("ICAL", ICAL[1:-1])
 
 
 class DavError(Exception):

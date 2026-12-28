@@ -38,7 +38,7 @@ BASE = "/api/v1/outbound-caldav"
 ORIGIN = "https://calendar.test"
 EVENT_NAME = "synthetic-pencil.ics"
 EVENT_UID = "synthetic-pencil"
-LATEST = [("hosted_caldav", "0003_renewal"), ("outbound_caldav", "0006_calendar_names")]
+LATEST = [("hosted_caldav", "0003_renewal"), ("outbound_caldav", "0007_calendar_colors")]
 User = get_typed_user_model()
 
 
@@ -1722,3 +1722,81 @@ def test_calendar_names_only_on_matching_collection_rows(sharing, owner, monkeyp
     assert sharing.delete(target + "?kinds=1", headers=headers).status_code == 204
     assert not Grant.objects.filter(pk=grant["id"]).exists()
     assert dav_http.propfind(sharing, home, "<d:displayname/>", account="full").status_code == 401
+
+
+def test_calendar_colors_require_opt_in_and_explicit_event_sources(sharing, owner):
+    user, source, headers = owner
+    path = BASE + "/capability"
+    for query in ("", "?calendarColors=0", "?calendarColors=1&calendarColors=1"):
+        assert sharing.get(path + query, headers=headers).json() == {"enabled": True}
+    assert sharing.get(path + "?calendarColors=1", headers=headers).json() == {"enabled": True, "calendarColors": True}
+
+    common = dict(label="Synthetic", zone="UTC", mode="full")
+    event = dict(uid=source.uid, kind="events")
+    invalid = [dict(common, sources=[event], calendarColors=value) for value in (
+        None, [], [None, None], [42], [""], ["abc123"], ["#abc"], ["#12345678"], ["#abcdef\n"], ["#gg0000"],
+    )]
+    other = _add_collection(user)
+    for kind in ("tasks", "contacts", "notes"):
+        row = dict(uid=other.uid, kind=kind)
+        invalid.append(dict(common, sources=[row], calendarColors=[None]))
+        invalid.append(dict(common, sources=[event, row], calendarColors=[None, "#112233"]))
+    for access in ("read_write", "read_only"):
+        for mode in ("scheduler", "full"):
+            invalid.append(common | dict(mode=mode, sourceUid=source.uid, accessLevel=access, calendarColors=[None]))
+    for body in invalid:
+        assert sharing.post(BASE + "/grants" + AVAILABILITY, headers=headers, json=body).status_code == 400
+    assert not Grant.objects.exists()
+    legacy = add_kinds_grant(sharing, headers, [(source, "events")])
+    url = f"{BASE}/grants/{legacy['id']}/publish?kinds=1"
+    for colors in ([None], ["#112233"]):
+        response = sharing.post(url, headers=headers, json=dict(guard(legacy), full=[], calendarColors=colors))
+        assert response.status_code == 400
+    assert Grant.objects.get().calendar_colors == []
+
+
+@pytest.mark.parametrize("access", ["read_only", "read_write"])
+def test_calendar_colors_follow_guarded_publication(sharing, owner, monkeypatch, access):
+    user, source, headers = owner
+    sharing.app.include_router(dav_http.dav.router)
+    item = native_write(source)
+    sources = [dict(uid=source.uid, kind="events"), dict(uid=_add_collection(user).uid, kind="tasks")]
+    body = dict(sources=sources, mode="full", label="Synthetic", zone="UTC", accessLevel=access,
+                calendarColors=[None, None])
+    created = sharing.post(BASE + "/grants?kinds=1", headers=headers, json=body)
+    assert created.status_code == 201
+    issued = created.json()
+    grant = issued["grant"]
+    url = f"{BASE}/grants/{grant['id']}/publish?kinds=1"
+    data = dict(guard(grant), full=[kind_binding(source, item, href=EVENT_NAME, content=ics())])
+    for colors in ([], [None], [None, "#112233"], ["#123456FF", None]):
+        assert sharing.post(url, headers=headers, json=dict(data, calendarColors=colors)).status_code == 400
+    colors = ["#abc123", None]
+    raw = json.dumps(dict(data, calendarColors=colors)).encode()
+    json_headers = headers | {"Content-Type": "application/json"}
+    assert sharing.post(url, headers=json_headers, content=raw.ljust(config.MAX_BODY + 1)).status_code == 413
+    published = sharing.post(url, headers=json_headers, content=raw.ljust(config.MAX_BODY))
+    assert published.status_code == 200
+    assert sharing.post(url, headers=headers, json=dict(data, calendarColors=[None, None])).status_code == 409
+    unchanged = sharing.post(url, headers=headers, json=data | guard(published.json()["grant"]))
+    assert unchanged.status_code == 200
+    for result in (issued, published.json(), unchanged.json(), kind_state(sharing, headers, grant["id"]),
+                   sharing.get(BASE + "/grants?kinds=1", headers=headers).json()):
+        assert "calendarColors" not in str(result) and "#abc123" not in str(result).lower()
+
+    monkeypatch.setitem(dav_http.CREDENTIALS, "full", (issued["username"], issued["password"]))
+    home = f"{dav_http.HOME}{grant['id']}/"
+    first = grant["sources"][0]["davPath"]
+    assert dav_colors(sharing, home) == {first: "#ABC123FF"}
+    assert dav_colors(sharing, first) == {first: "#ABC123FF"}
+    cleared = data | guard(unchanged.json()["grant"]) | {"calendarColors": [None, None]}
+    assert sharing.post(url, headers=headers, json=cleared).status_code == 200
+    assert Grant.objects.get().calendar_colors == [None, None]
+    assert dav_colors(sharing, home) == {}
+
+
+def dav_colors(client, path):
+    prop = '<i:calendar-color xmlns:i="http://apple.com/ns/ical/"/>'
+    rows = dav_http.rows(dav_http.propfind(client, path, prop, depth="1", account="full"))
+    tag = "{http://apple.com/ns/ical/}calendar-color"
+    return {href: value.text for href, row in rows.items() if (value := dav_http.property_values(row).get(tag)) is not None}

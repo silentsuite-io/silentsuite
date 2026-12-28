@@ -1,3 +1,4 @@
+import { normalizeCalendarColor } from './calendar-colors'
 import { verifyApprovalV2 } from './approval'
 import type { GrantState, Intent } from './control'
 import { approvalV2, sameScope, type CalendarGrant, type CalendarState } from './grants-v2'
@@ -25,7 +26,7 @@ export async function publishCalendarGrant(context: PublisherContext, listed: Ca
   const { grant: g } = state
   if (!g.active || !sameScope(g, listed) || g.phase !== listed.phase || listed.generation !== g.generation
     || g.sourceToken !== listed.sourceToken || g.proposedSources) return
-  await verifyApprovalV2(g.id, approvalV2(owner, g), context)
+  const colorsApproved = await verifyApprovalV2(g.id, approvalV2(owner, g), context)
   assertCurrent()
   const native = nativeState(state)
   const { sources } = native.grant
@@ -62,7 +63,12 @@ export async function publishCalendarGrant(context: PublisherContext, listed: Ca
   // Outstanding changes belong to the recipient until resolved. Never replace their projection.
   if (g.pending || state.work.length || g.phase !== 'stale') return
   const now = (context.now ?? Date.now)()
-  const rows = (await scan(context, sources, g.mode === 'full')).map((read) => read.rows)
+  const scanned = await scan(context, sources, g.mode === 'full')
+  const rows = scanned.map((read) => read.rows)
+  const colors = context.calendarColors && colorsApproved && g.mode === 'full' && scanned.length
+    ? g.sources.map(s => s.origin === 'native'
+      ? normalizeCalendarColor(scanned.find(r => r.collection.uid === s.uid)?.collection.getMeta().color) : null)
+    : undefined
   const { start, end } = coverageBounds(now)
   const snapshot = !sources.length && g.mode === 'scheduler'
     ? { coverageStart: start, coverageEnd: end, busy: [] }
@@ -72,5 +78,5 @@ export async function publishCalendarGrant(context: PublisherContext, listed: Ca
   } : snapshot
   await context.assertSourcesIdle(sources)
   assertCurrent()
-  await calendars.publish(g, projection)
+  await calendars.publish(g, projection, colors)
 }

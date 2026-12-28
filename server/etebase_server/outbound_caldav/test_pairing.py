@@ -169,8 +169,9 @@ def test_only_pickup_releases_a_grant(client, owner, monkeypatch):
     now = timezone.now()
     monkeypatch.setattr(timezone, "now", lambda: now)
     name = "Synthetic paired 961"
-    data, grant, finish = prepare(client, owner, calendarNames=[name])
+    data, grant, finish = prepare(client, owner, calendarNames=[name], calendarColors=["#A1B2C3"])
     assert name not in str(grant) and "calendarNames" not in grant
+    assert "#A1B2C3" not in str(grant) and "calendarColors" not in grant
     url = f"{BASE}/grants/{grant['id']}"
     row = Grant.objects.get()
     # Even knowledge of a matching verifier must not permit early DAV access.
@@ -219,7 +220,7 @@ def test_only_pickup_releases_a_grant(client, owner, monkeypatch):
     published = check(client.post(url + "/publish", headers=headers, json=guard(grant) | {"full": []}), 200)
     assert name not in str(published)
     result = discover()
-    assert result.status_code == 207 and name in result.text
+    assert result.status_code == 207 and name in result.text and "#A1B2C3FF" in result.text
     check(client.delete(url + "?kinds=1", headers=headers), 204)
     assert discover().status_code == 401
     assert dav_store.authenticate(login["username"], login["password"]) is None
@@ -431,7 +432,7 @@ def test_pairing_migration_preserves_existing_grants(client, owner, _backend):
         _, _, finish = prepare(client, owner)
         with pytest.raises(RuntimeError, match="Drain outstanding"):
             MigrationExecutor(connection).migrate([previous])
-        # The rollback already removed calendar_names before the pairing guard stopped it.
+        # The rollback already removed calendar_names and calendar_colors before the pairing guard stopped it.
         # Restore the current schema before revoking through the current owner API.
         MigrationExecutor(connection).migrate(LATEST)
         check(client.delete(f"{BASE}/grants/{finish['grantId']}?kinds=1", headers=owner[2]), 204)
@@ -441,7 +442,7 @@ def test_pairing_migration_preserves_existing_grants(client, owner, _backend):
         MigrationExecutor(connection).migrate(LATEST)
 
 
-def test_calendar_name_body_limits(client, owner, settings, monkeypatch):
+def test_calendar_metadata_body_limits(client, owner, settings, monkeypatch):
     user, source, headers = owner
     monkeypatch.setattr(settings, "ETEBASE_OUTBOUND_CALDAV_GRANTS_V2_ENABLED", True, raising=False)
     decision = review(client, headers, start(client))
@@ -452,6 +453,7 @@ def test_calendar_name_body_limits(client, owner, settings, monkeypatch):
         row.save(update_fields=["uid"])
     names = [str(i) + '"\\' + "📅" * 125 for i in range(8)]
     share = selection(source, label="📅" * 100, zone="America/Argentina/Buenos_Aires", calendarNames=names,
+                      calendarColors=["#AB1234"] * 8,
                       sources=[dict(uid=row.uid, kind="events") for row in sources])
     v2 = dict(share, sources=[dict(uid=row.uid, origin="native", epoch=None) for row in sources],
               durable=True, destination=None)
@@ -465,7 +467,9 @@ def test_calendar_name_body_limits(client, owner, settings, monkeypatch):
         assert 4096 < len(raw) <= 8192
         check(client.post(path, headers=headers, content=raw.ljust(8193)), 413, "capacity")
         issued = check(client.post(path, headers=headers, content=raw.ljust(8192)), 201)
-        assert Grant.objects.get(pk=issued["grant"]["id"]).calendar_names == names
+        grant = Grant.objects.get(pk=issued["grant"]["id"])
+        assert grant.calendar_names == names and grant.calendar_colors == share["calendarColors"]
+        assert "calendarColors" not in str(issued)
         assert "calendarNames" not in str(issued)
     for verb in ("lookup", "deny", "finish"):
         check(client.post(f"{ROOT}/{verb}?kinds=1", headers=headers, content=b"x" * 4097), 413, "capacity")

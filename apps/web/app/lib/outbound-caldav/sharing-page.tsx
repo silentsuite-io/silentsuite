@@ -1,6 +1,7 @@
 'use client'
 
-import { calendarName, CalendarNameNotice } from './calendar-names'
+import { normalizeCalendarColor } from './calendar-colors'
+import { calendarName, CalendarNameNotice, CalendarColorNotice } from './calendar-names'
 import { ShareNotice } from './share-focus'
 
 import { PremiumPrompt } from '@/app/components/premium-prompt'
@@ -169,7 +170,7 @@ function SessionShares({ session, canShare, status, agent, onLocked }: {
   return <div className="space-y-4">
     {form && (!agent || canWrite) && (agent && !pairing
       ? <p role="status" className="text-sm">This server doesn’t support agent pairing.</p>
-      : <ShareForms namesEnabled={!!form.calendarNames} paused={!ready} key={String(agent)} agent={agent} onLocked={onLocked}
+      : <ShareForms namesEnabled={!!form.calendarNames} colorsEnabled={!!form.calendarColors} paused={!ready} key={String(agent)} agent={agent} onLocked={onLocked}
           session={session} kinds={form.kinds} calendars={!!form.grantsV2}
           availabilityOnly={!!form.availabilityOnly && !!form.kinds?.includes('events')} onCreated={onCreated} onPairing={(result) => {
             if (result) onCreated(result.grantId)
@@ -185,8 +186,8 @@ function SessionShares({ session, canShare, status, agent, onLocked }: {
 
 type PairingOutcome = { grantId: string; finished: boolean; expiresAt: string } | null
 
-function ShareForms({ namesEnabled, paused, session, agent, onLocked, kinds, calendars, availabilityOnly, onCreated, onPairing }: {
-  namesEnabled: boolean; paused: boolean; agent: boolean; onLocked: (locked: boolean) => void
+function ShareForms({ namesEnabled, colorsEnabled, paused, session, agent, onLocked, kinds, calendars, availabilityOnly, onCreated, onPairing }: {
+  namesEnabled: boolean; colorsEnabled: boolean; paused: boolean; agent: boolean; onLocked: (locked: boolean) => void
   session: Session; kinds?: readonly SourceKind[]; calendars: boolean; availabilityOnly: boolean
   onCreated: (id: string) => void; onPairing: (outcome: PairingOutcome) => void
 }) {
@@ -286,8 +287,8 @@ function ShareForms({ namesEnabled, paused, session, agent, onLocked, kinds, cal
     </div>}
     {!agent && calendars && <button type="button" disabled={paused || creating || busy} className={OUTLINE}
       onClick={() => setDurable(!durable)}>{durable ? 'Back to standard shares' : 'Share connected or always-on calendars'}</button>}
-    {!agent && calendars && durable ? <CalendarShareForm namesEnabled={namesEnabled} paused={paused} session={session} onBusy={setCreating} />
-      : (!agent || review) && <CreateShare namesEnabled={namesEnabled} key={review ? review.requestId + String(notesEnabled) : 'manual'}
+    {!agent && calendars && durable ? <CalendarShareForm namesEnabled={namesEnabled} colorsEnabled={colorsEnabled} paused={paused} session={session} onBusy={setCreating} />
+      : (!agent || review) && <CreateShare namesEnabled={namesEnabled} colorsEnabled={colorsEnabled} key={review ? review.requestId + String(notesEnabled) : 'manual'}
       session={session} kinds={permitted} notesEnabled={notesEnabled} availabilityOnly={availabilityOnly} onCreated={onCreated}
       review={review} paused={paused} disabled={busy || paused} onBusy={setCreating} onPairing={(result) => {
         reset()
@@ -297,8 +298,8 @@ function ShareForms({ namesEnabled, paused, session, agent, onLocked, kinds, cal
   </>
 }
 
-function CreateShare({ namesEnabled, paused, session, kinds, notesEnabled, availabilityOnly, onCreated, review, disabled, onBusy, onPairing }: {
-  namesEnabled: boolean; paused: boolean; notesEnabled: boolean; availabilityOnly: boolean; review: PairingReview | null; disabled: boolean; onBusy: (busy: boolean) => void; onPairing: (outcome: PairingOutcome) => void
+function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, notesEnabled, availabilityOnly, onCreated, review, disabled, onBusy, onPairing }: {
+  namesEnabled: boolean; colorsEnabled: boolean; paused: boolean; notesEnabled: boolean; availabilityOnly: boolean; review: PairingReview | null; disabled: boolean; onBusy: (busy: boolean) => void; onPairing: (outcome: PairingOutcome) => void
   session: Session; kinds?: readonly SourceKind[]; onCreated: (grantId: string) => void
 }) {
   const calendarsInStore = useEtebaseStore((s) => s.collections.calendar)
@@ -317,7 +318,7 @@ function CreateShare({ namesEnabled, paused, session, kinds, notesEnabled, avail
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
   const [consent, setConsent] = useState(false)
   // Reconnects can change the disclosure. Keep any one-time password on screen.
-  useEffect(() => { setConsent(false) }, [namesEnabled])
+  useEffect(() => { setConsent(false) }, [namesEnabled, colorsEnabled])
   const [credentials, setCredentials] = useState<GrantCredentials | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -391,6 +392,7 @@ function CreateShare({ namesEnabled, paused, session, kinds, notesEnabled, avail
   const selected = calendars.find((calendar) => calendar.uid === primary && busyUids.includes(calendar.uid))
   const chosen = collections?.filter((item) => picked.includes(item.uid)) ?? []
   const chosenKinds = SOURCE_KINDS.filter((kind) => chosen.some((item) => item.kind === kind))
+  const shareColors = colorsEnabled && !legacy && !scheduler && chosenKinds.includes('events')
   const names = namesEnabled && !legacy && !scheduler && chosenKinds.includes('events')
     ? chosen.map((item) => item.kind === 'events' ? calendarName(item.rawName) : null) : undefined
   const ready = accessChoices.includes(access) && (scheduler ? !!selected : chosen.length > 0 && chosen.length <= maxPicked)
@@ -433,18 +435,22 @@ function CreateShare({ namesEnabled, paused, session, kinds, notesEnabled, avail
       const { nativeSource } = await import('@/app/lib/outbound-caldav/native')
       scope.assertCurrent()
       const expected = scheduler ? busyUids.map((uid) => calendars.find((item) => item.uid === uid)) : chosen
+      const colors: (string | null)[] = []
       for (const item of expected) {
         const collection = item && await nativeSource(session.account, item.uid, item.kind, scope.assertCurrent)
         scope.assertCurrent()
-        if (!item || !collection || collection.getMeta().name !== item.rawName) {
+        const meta = collection?.getMeta()
+        if (!item || !meta || meta.name !== item.rawName) {
           setConsent(false)
           setError('The selected collections changed. Reload the page and confirm the share again.')
           return
         }
+        if (shareColors) colors.push(item.kind === 'events' ? normalizeCalendarColor(meta.color) : null)
       }
       const base = { label: label.trim(), zone: validZone }
       const full: PairingShare = {
         ...base, mode: 'full', accessLevel: access === 'read_only' ? 'read_only' : 'read_write',
+        ...(shareColors ? { calendarColors: colors } : {}),
         ...(names?.some(Boolean) ? { calendarNames: names } : {}),
         sources: chosen.map(({ uid, kind }) => ({ uid, kind })),
       }
@@ -551,6 +557,7 @@ function CreateShare({ namesEnabled, paused, session, kinds, notesEnabled, avail
             </label>}
             <Warnings scheduler={scheduler} calendars={busyUids.length} kinds={chosenKinds} readOnly={availability || access === 'read_only'} />
             {names && <CalendarNameNotice names={names.filter((_, i) => chosen[i]!.kind === 'events')} />}
+            {shareColors && <CalendarColorNotice />}
             {review && access === 'full' && <p className={WARNING}>Malicious instructions in shared content could trick an agent with Full access into changing or deleting your data.</p>}
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />

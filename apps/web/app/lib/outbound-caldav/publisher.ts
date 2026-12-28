@@ -1,12 +1,14 @@
 import { byteLength, MAX_ITEMS, MAX_SNAPSHOT_BYTES, PublicationError, type PublishFailure } from './kinds'
 import { nativeSource, readSource, type AssertCurrent, type SourceItem } from './native'
-import { isGrantApproved } from './approval'
+import { normalizeCalendarColor } from './calendar-colors'
+import { publicationApproval } from './approval'
 import { ControlError, type Grant, type GrantSource, type GrantState, type Intent, type OwnerControl } from './control'
 import { IntentError, makeSnapshot, prepareIntent, type Projection } from './transactions'
-import { serializeNativeItem, type NativeAccount, type NativeItemManager } from './wire'
+import { serializeNativeItem, type NativeAccount, type NativeCollection, type NativeItemManager } from './wire'
 
 export interface PublisherContext {
   account: NativeAccount
+  calendarColors?: boolean
   owner?: { origin: string; userId: string; fingerprint: string }
   control: OwnerControl
   assertCurrent: AssertCurrent
@@ -32,7 +34,7 @@ const MAX_REPORTED_GENERATIONS = 32
 const refusedAt = new WeakMap<OwnerControl, Map<string, number>>()
 
 async function checkApproval(context: CopyContext, grant: Grant) {
-  const allowed = await isGrantApproved(context, grant)
+  const allowed = await publicationApproval(context, grant)
   context.assertCurrent()
   const refused = refusedAt.get(context.control) ?? new Map<string, number>()
   refusedAt.set(context.control, refused)
@@ -65,8 +67,9 @@ async function refuse({ control, assertCurrent }: CopyContext, grant: Grant) {
  * scheduling share is never renewed: without this, an unapproved one stays served. Resolves to
  * whether the share is approved; an unapproved one is reported unavailable once per generation.
  */
-export async function enforceApproval(context: CopyContext, grant: Grant): Promise<boolean> {
-  if (await checkApproval(context, grant)) return true
+export async function enforceApproval(context: CopyContext, grant: Grant) {
+  const approval = await checkApproval(context, grant)
+  if (approval) return approval
   await refuse(context, grant)
   return false
 }
@@ -79,14 +82,14 @@ export async function scan(context: CopyContext, sources: readonly GrantSource[]
   assertCurrent()
   const manager = account.getCollectionManager()
   const budget = shareWideLimit ? { items: MAX_ITEMS, bytes: MAX_SNAPSHOT_BYTES } : undefined
-  const scanned: { items: NativeItemManager; rows: SourceItem[] }[] = []
+  const scanned: { collection: NativeCollection; items: NativeItemManager; rows: SourceItem[] }[] = []
   for (const { uid, token, kind } of sources) {
     if (!token) throw new IntentError('conflict')
     const collection = await nativeSource(account, uid, kind, assertCurrent)
     assertCurrent()
     if (!collection || collection.stoken !== token) throw new IntentError('conflict')
     const items = manager.getItemManager(collection)
-    scanned.push({ items, rows: await readSource(items, collection, kind, assertCurrent, budget, uid === growing ? 1 : 0) })
+    scanned.push({ collection, items, rows: await readSource(items, collection, kind, assertCurrent, budget, uid === growing ? 1 : 0) })
     assertCurrent()
   }
   return scanned
@@ -148,12 +151,18 @@ export async function refreshSnapshot(context: PublisherContext, state: GrantSta
   const { grant } = state
   if (!grant.sourceToken || hasLiveWork(state, clock(context))) return
   // Only the owner's encrypted approval, never the server's grant alone, admits a source; check before any read.
-  if (!await enforceApproval(context, grant)) return
+  const approval = await enforceApproval(context, grant)
+  if (!approval) return
+  let colors: (string | null)[] | undefined
   let snapshot
   let reason: PublishFailure = 'source_unavailable'
   try {
     const scanned = await scan(context, grant.sources, grant.mode === 'full')
     assertCurrent()
+    if (context.calendarColors && approval === 'colors' && grant.sources.some(s => s.kind === 'events')) {
+      colors = scanned.map(({ collection }, i) => grant.sources[i]!.kind === 'events'
+        ? normalizeCalendarColor(collection.getMeta().color) : null)
+    }
     snapshot = makeSnapshot(state, scanned.map(({ rows }) => rows), projection, clock(context))
   } catch (error) {
     assertCurrent()
@@ -177,7 +186,7 @@ export async function refreshSnapshot(context: PublisherContext, state: GrantSta
   }
   if (snapshot) {
     try {
-      await control.publish(grant, snapshot)
+      await control.publish(grant, snapshot, colors)
       return
     } catch (error) {
       assertCurrent()

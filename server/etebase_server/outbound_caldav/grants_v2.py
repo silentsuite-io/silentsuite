@@ -307,6 +307,7 @@ def create(owner_id, request):
             source=live[anchor.uid] if anchor.origin == "native" else None,
             hosted_source=hosted[anchor.uid] if anchor.origin == "hosted" else None,
             calendar_names=request.calendarNames,
+            calendar_colors=request.calendarColors,
             access_level=request.accessLevel, zone=request.zone, label=request.label,
             username=service.issue_secret(), salt=salt, verifier=service.password_verifier(salt, password),
         )
@@ -339,6 +340,8 @@ def approve(owner_id, grant_id, request, *, reconfirm):
         scope = service.resolve_scope(grant, proposing=True)
         _require_current(scope, timezone.now())
         if reconfirm:
+            # Approval of new provider epochs does not carry color consent forward.
+            grant.calendar_colors = []
             for row, proposed in zip(grant.grantsource_set.all(), request.proposedSources, strict=True):
                 if row.hosted_source_id:
                     row.expected_epoch = proposed.epoch
@@ -347,7 +350,7 @@ def approve(owner_id, grant_id, request, *, reconfirm):
         grant.active = True
         grant.generation += 1
         grant.published_token = ""
-        grant.save(update_fields=["active", "generation", "published_token"])
+        grant.save(update_fields=["active", "generation", "published_token", "calendar_colors"])
         if any(origin == "hosted" for origin, _ in scope.keys):
             renewal.arm(owner_id)
         return {"grant": _describe(grant)}
@@ -379,9 +382,10 @@ def publish(owner_id, grant_id, request):
             raise ShareError(409, "work_pending")
         now = timezone.now()
         _require_current(scope, now)
+        service.update_calendar_colors(grant, request.calendarColors, [origin == "native" for origin, _ in scope.keys])
         dav_v2.publish(grant, scope, request.projection, now)
         grant.generation += 1
-        grant.save(update_fields=["generation", "busy", "coverage_start", "coverage_end"])
+        grant.save(update_fields=["generation", "busy", "coverage_start", "coverage_end", "calendar_colors"])
         stamp(grant, scope, now)
         if any(origin == "hosted" for origin, _ in scope.keys):
             renewal.arm(owner_id)

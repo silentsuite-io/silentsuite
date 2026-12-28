@@ -31,7 +31,7 @@ beforeEach(() => {
 it('approves a new share for the grant the server confirmed', async () => {
   const owner = fakeOwner()
   await expect(control(owner).create(input)).resolves.toMatchObject({ grant })
-  expect(approval.write).toHaveBeenCalledWith(grant, expect.objectContaining({ account, assertCurrent }))
+  expect(approval.write).toHaveBeenCalledWith(grant, expect.objectContaining({ account, assertCurrent }), 'create', false)
   expect(owner.revoke).not.toHaveBeenCalled()
 })
 
