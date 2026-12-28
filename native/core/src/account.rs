@@ -1534,14 +1534,18 @@ mod tests {
     }
 
     #[test]
-    fn checking_the_server_root_sends_no_session() {
-        let http = Script::new([challenge(&SALT), login(), json(404, "")]);
+    fn checking_the_sync_endpoint_sends_no_session() {
+        let http = Script::new([challenge(&SALT), login(), json(200, "null")]);
         let store = Arc::default();
         let mut account = account(&http, &store);
-        sign_in(&mut account, false);
+        let server = ServerChoice::SelfHosted {
+            url: "https://sync.example.com/base".to_owned(),
+        };
+        let step = account.sign_in(&server, "ada", PASSWORD.clone(), false);
+        assert_eq!(step, Ok(SignInStep::Done));
         assert_eq!(account.check_server(), Ok(true));
         let requests = http.asked.borrow();
-        assert_eq!(requests[2].1, "/");
+        assert_eq!(requests[2].1, "/base/api/v1/authentication/is_etebase/");
         assert!(requests[2].2.is_empty());
     }
 
