@@ -78,25 +78,32 @@ final class ListChoices {
     }
 
     func setLabelColor(_ hex: String, for label: String, model: AppModel) {
+        struct AccessChanged: Error {}
         let base = labelStyle(label: label, custom: nil)
-        guard canColorLabels(model), !base.key.isEmpty, Self.validColor(hex), let session = model.session else { return }
+        guard canColorLabels(model), !base.key.isEmpty, Self.validColor(hex),
+              let session = model.session, let owner = model.account else { return }
         let earlier = lastWrite
         lastWrite = Task {
             await earlier?.value
-            guard canColorLabels(model), model.session == session, var colors = labelColors else { return }
-            colors[base.key] = hex.lowercased() == base.background ? nil : hex.lowercased()
             do {
+                guard canColorLabels(model), model.session == session, var colors = labelColors else {
+                    throw AccessChanged()
+                }
+                colors[base.key] = hex.lowercased() == base.background ? nil : hex.lowercased()
                 let data = try JSONEncoder().encode(colors)
                 guard try await model.client.sessionState() == session, model.session == session,
-                      canColorLabels(model) else { return }
+                      canColorLabels(model) else { throw AccessChanged() }
                 // The core keeps device values in memory for temporary sessions.
                 try await model.client.setDeviceValue(name: "label.colors", value: String(decoding: data, as: UTF8.self))
-                guard model.listChoices === self, model.session == session else { return }
+                // Keep the next queued write based on the committed table even if access refreshed.
+                guard model.listChoices === self, model.account == owner else { return }
                 labelColors = colors
             } catch {
-                if model.listChoices === self, model.session == session {
-                    await NSAlert.say(String(localized: "Couldn’t save the label color on this Mac."), message(for: error))
-                }
+                guard model.listChoices === self, model.account == owner, !model.preferences.signingOut else { return }
+                let reason = error is AccessChanged || model.session != session
+                    ? String(localized: "Account access changed. Check your access and try again.")
+                    : message(for: error)
+                await NSAlert.say(String(localized: "Couldn’t save the label color on this Mac."), reason)
             }
         }
     }

@@ -5,6 +5,8 @@ struct LabelChip: View {
     let model: AppModel
     let label: String
     var remove: (() -> Void)?
+    // Inline tasks can open this picker without an editor sheet.
+    @Environment(EditorState.self) private var editor: EditorState?
     @Environment(\.isEnabled) private var enabled
     @State private var choosing = false
     @State private var owner: ListChoices?
@@ -76,6 +78,8 @@ struct LabelChip: View {
         .padding(14)
         .frame(width: 280)
         .foregroundStyle(Look.foreground)
+        .onAppear { editor?.choosingLabelColor = true }
+        .onDisappear { editor?.choosingLabelColor = false }
         .onExitCommand { choosing = false }
     }
 }

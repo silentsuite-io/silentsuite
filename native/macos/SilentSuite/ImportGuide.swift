@@ -10,7 +10,8 @@ struct ImportGuide: View {
     @State private var step = Step.source
     @State private var source = Source.file
     @State private var saved = false
-    @AccessibilityFocusState private var atHeading: Bool
+    @AccessibilityFocusState private var heading: Step?
+    @FocusState private var atStart: Bool
 
     private enum Source: String, CaseIterable {
         case google = "Google", apple = "Apple", outlook = "Outlook", file = "I have a file"
@@ -43,7 +44,12 @@ struct ImportGuide: View {
     private func show(_ next: Step) {
         saved = false
         step = next
-        atHeading = true
+    }
+
+    private func focusStep() {
+        // The button that opened this step has gone. Start before its choices and links.
+        if KeyUse.shared.isOn { atStart = true }
+        heading = step
     }
 
     var body: some View {
@@ -51,10 +57,12 @@ struct ImportGuide: View {
             HStack {
                 Text("Get started").line(.sm, .medium).foregroundStyle(Look.primaryText)
                 Spacer()
-                Button("Not now") { showing = false }.accessibilityIdentifier("guide-later")
+                Button("Not now") { showing = false }
+                    .accessibilityIdentifier("guide-later")
+                    .focused($atStart)
             }
             Text(verbatim: step.rawValue).line(.xl, .semibold)
-                .accessibilityAddTraits(.isHeader).accessibilityFocused($atHeading)
+                .accessibilityAddTraits(.isHeader).accessibilityFocused($heading, equals: step)
             switch step {
             case .source:
                 Text("Start with your events. Contacts and tasks come next.").paragraph(.sm)
@@ -93,7 +101,13 @@ struct ImportGuide: View {
         .frame(maxWidth: 576, alignment: .leading)
         .panel(Look.surface, radius: 12)
         .frame(maxWidth: .infinity)
-        .onAppear { atHeading = true }
+        .onChange(of: step, initial: true) { focusStep() }
+        .onChange(of: model.importID) {
+            if model.importID == nil { focusStep() }
+        }
+        .onExitCommand {
+            if model.importID == nil && !state.isAskingToQuit { showing = false }
+        }
     }
 
     private func choice(_ label: String, perform: @escaping () -> Void) -> some View {
@@ -120,11 +134,8 @@ struct ImportGuide: View {
         } else {
             Text(verbatim: help).paragraph(.sm)
             Text("This is a one-time copy. Your originals stay where they are.").paragraph(.sm).foregroundStyle(Look.muted)
-            ImportForm(model: model, state: state, account: account, guided: area, completed: {
-                saved = true
-                atHeading = true
-            })
-            .id(area)
+            ImportForm(model: model, state: state, account: account, guided: area, completed: { saved = true })
+                .id(area)
         }
         HStack {
             if !saved { Button("Back") { show(.source) } }

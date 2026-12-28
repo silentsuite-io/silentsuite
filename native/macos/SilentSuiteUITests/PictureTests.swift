@@ -65,6 +65,9 @@ final class PictureTests: AppTestCase {
             take("settings-import-guide-calendar", width: width)
             app.buttons["guide-later"].click()
             assertImportHeading(app)
+            // The guide temporarily replaces both sections. Wait for their fresh reads.
+            XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
         }
         func takePicker(width: Int) {
             app.buttons["page-title"].click()

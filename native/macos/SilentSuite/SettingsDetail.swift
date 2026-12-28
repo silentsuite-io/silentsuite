@@ -8,6 +8,7 @@ struct SettingsDetail: View {
     let details: DesktopAccount?
     let loading: Bool
     @State private var guiding = false
+    @FocusState private var guideFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: topic == .appearance || topic == .experimental ? 16 : 24) {
@@ -92,6 +93,7 @@ struct SettingsDetail: View {
                         Button("Guide me through importing my data") { guiding = true }
                             .buttonStyle(WebButton())
                             .accessibilityIdentifier("import-guide")
+                            .focused($guideFocused)
                             .disabled(model.importID != nil)
                     }
                     importContent
@@ -139,6 +141,9 @@ struct SettingsDetail: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: guiding) {
+            guideFocused = !guiding && KeyUse.shared.isOn
+        }
     }
 
     private var canGuide: Bool {

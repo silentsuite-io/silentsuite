@@ -9,6 +9,7 @@ final class EditorState {
     let model: AppModel
     let window: WindowState
     var canWrite = true
+    var choosingLabelColor = false
     private(set) var isBusy = false
     var problem: SaveProblem?
     /// The change this editor was opened for. The core keeps it until this editor has saved, so
@@ -132,7 +133,7 @@ struct EditorFrame<Fields: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             if isFilled {
-                fields.disabled(!editor.canEdit)
+                fields.environment(editor).disabled(!editor.canEdit)
             } else if editor.problem == nil {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -180,7 +181,7 @@ struct EditorFrame<Fields: View>: View {
     private var canSend: Bool { editor.canEdit && !editor.model.hasEnded && !isCovered }
 
     /// While something is on top of the editor, Escape and Return must not reach its buttons.
-    private var isCovered: Bool { isSigningIn || editor.window.isAskingToQuit }
+    private var isCovered: Bool { isSigningIn || editor.choosingLabelColor || editor.window.isAskingToQuit }
 
     private var buttons: some View {
         HStack {

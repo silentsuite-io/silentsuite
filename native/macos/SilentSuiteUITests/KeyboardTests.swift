@@ -52,6 +52,30 @@ final class KeyboardTests: AppTestCase {
         XCTFail("Could not reach Clear events with Tab")
     }
 
+    func testImportGuideKeyboardFocus() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        openImport(app)
+        func focused(_ id: String) -> Bool {
+            controls().contains { $0.hasFocus && $0.text.contains(id) }
+        }
+        for _ in 0..<45 {
+            app.typeKey(.tab, modifierFlags: [])
+            if focused("import-guide") { break }
+        }
+        guard focused("import-guide") else { return XCTFail("Could not reach the import guide with Tab") }
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(app.buttons["guide-later"].waitForExistence(timeout: 5))
+        XCTAssertTrue(focused("guide-later"))
+        app.typeKey(.tab, modifierFlags: [])
+        XCTAssertTrue(focused("On my Android phone"))
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(app.buttons["guide-back"].waitForExistence(timeout: 5))
+        XCTAssertTrue(focused("guide-later"))
+        app.typeKey(.escape, modifierFlags: [])
+        assertImportHeading(app)
+        XCTAssertTrue(focused("import-guide"))
+    }
+
     func testChooseImportFilesWithKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         openImport(app)
@@ -127,6 +151,8 @@ final class KeyboardTests: AppTestCase {
         app.typeKey("2", modifierFlags: [.command, .option])
         XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
         openTask("Tax return", in: app)
+        type("Unfinished edit", into: titleField(app))
+        XCTAssertTrue(app.buttons["Save"].isEnabled)
         XCTAssertTrue(app.buttons["Change color for Money"].waitForExistence(timeout: 5))
         for _ in 0..<40 {
             app.typeKey(.tab, modifierFlags: [])
@@ -138,9 +164,13 @@ final class KeyboardTests: AppTestCase {
                 XCTAssertTrue(hex.waitForExistence(timeout: 5))
                 type("#bad", into: hex)
                 XCTAssertFalse(app.buttons["label-color-apply"].isEnabled)
+                app.typeKey(.return, modifierFlags: [])
+                XCTAssertEqual(hex.value as? String, "#bad")
+                XCTAssertFalse(app.buttons["label-color-apply"].isEnabled)
                 app.typeKey(.escape, modifierFlags: [])
                 XCTAssertTrue(hex.waitForNonExistence(timeout: 5))
-                XCTAssertTrue(titleField(app).exists)
+                XCTAssertEqual(titleField(app).value as? String, "Unfinished edit")
+                XCTAssertTrue(app.buttons["Save"].wait(for: \.isEnabled, toEqual: true, timeout: 5))
                 checkLabelColor("#10b981", text: "#ffffff", for: "Money", in: app)
                 return
             }
