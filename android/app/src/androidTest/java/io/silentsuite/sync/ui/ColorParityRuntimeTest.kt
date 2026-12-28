@@ -1,5 +1,7 @@
 package io.silentsuite.sync.ui
 
+import android.accounts.Account
+import android.accounts.AccountManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -24,6 +26,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.App
 import io.silentsuite.sync.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -31,6 +35,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.net.URI
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -151,7 +156,7 @@ class ColorParityRuntimeTest {
         }
     }
 
-    private fun waitForActionBar(scenario: ActivityScenario<LoggingControlsActivity>) {
+    private fun waitForActionBar(scenario: ActivityScenario<ClientCertificateActivity>) {
         repeat(40) {
             var ready = false
             scenario.onActivity { activity ->
@@ -162,7 +167,7 @@ class ColorParityRuntimeTest {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             SystemClock.sleep(50)
         }
-        throw AssertionError("LoggingControlsActivity window action bar was not attached, shown, and laid out")
+        throw AssertionError("ClientCertificateActivity window action bar was not attached, shown, and laid out")
     }
 
     private fun assertActionBar(activity: BaseActivity, label: String) {
@@ -402,11 +407,22 @@ class ColorParityRuntimeTest {
         }
     }
 
-    private fun screen(block: (ActivityScenario<LoggingControlsActivity>) -> Unit) {
-        val intent = LoggingControlsActivity.newIntent(InstrumentationRegistry.getInstrumentation().targetContext, row = null)
-        ActivityScenario.launch<LoggingControlsActivity>(intent).use { scenario ->
-            waitForActionBar(scenario)
-            block(scenario)
+    /** A screen that keeps Android's own action bar. It needs an account on its own server. */
+    private fun screen(block: (ActivityScenario<ClientCertificateActivity>) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = AccountManager.get(context)
+        val account = Account("color-parity-${System.nanoTime()}@example.invalid", App.accountType)
+        check(manager.addAccountExplicitly(account, null, null))
+        try {
+            AccountSettings.setUserData(manager, account, URI("https://example.invalid/"), account.name)
+            check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "color-parity"))
+            ActivityScenario.launch<ClientCertificateActivity>(
+                ClientCertificateActivity.newIntent(context, account, "color-parity")).use { scenario ->
+                waitForActionBar(scenario)
+                block(scenario)
+            }
+        } finally {
+            manager.removeAccountExplicitly(account)
         }
     }
 

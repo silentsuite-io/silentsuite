@@ -231,7 +231,7 @@ class NotesRuntimeTest {
                 NotesSyncCoordinator.request(context, account, "stale-generation", NotesSyncPolicy.Trigger.SCREEN))
             assertFalse(NotesSyncCoordinator.isPending(identity) || NotesSyncCoordinator.isActive(identity))
 
-            NotesSyncCoordinator.request(context, account, generation, NotesSyncPolicy.Trigger.SCREEN)
+            NotesSyncCoordinator.request(context, account, generation, NotesSyncPolicy.Trigger.SCREEN_OPEN)
             waitUntil("the Notes job starts") { started.count == 1L }
             waitUntil("run request recorded") { firstRunManual.get() != null }
             assertEquals("not a run the user started", false, firstRunManual.get())

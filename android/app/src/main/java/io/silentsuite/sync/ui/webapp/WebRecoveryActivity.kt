@@ -10,6 +10,7 @@ package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.accounts.OnAccountsUpdateListener
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
@@ -22,6 +23,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.annotation.VisibleForTesting
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import com.google.android.material.button.MaterialButton
@@ -75,6 +77,11 @@ class WebRecoveryActivity : BaseActivity() {
     private val schedule by lazy { RecoverySchedule(this, row, ::canRetry) { refreshSync() } }
     private var syncLoad: Job? = null
     private var accountPicker: AlertDialog? = null
+    /** Behind another screen, a removed account leaves nothing to come back to. In front, resuming routes it on. */
+    private val accountsListener = OnAccountsUpdateListener { accounts ->
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && accounts.none {
+                it.type == row.type && it.name == row.name }) finish()
+    }
     private val diagnostics = DiagnosticsPreview(this, ::canRetry)
     private val signInAgain = SignInAgain()
     private val overPage get() = reason == WebHome.RecoveryReason.SIGN_IN
@@ -84,6 +91,7 @@ class WebRecoveryActivity : BaseActivity() {
         val parsed = parse(intent) ?: return finish()
         row = parsed.first
         reason = savedInstanceState?.getString(EXTRA_REASON)?.let(::reasonOf) ?: parsed.second
+        AccountManager.get(this).addOnAccountsUpdatedListener(accountsListener, null, false)
         setContentView(R.layout.activity_web_recovery)
         retry = findViewById(R.id.web_recovery_retry)
         retry.setOnClickListener {
@@ -214,6 +222,7 @@ class WebRecoveryActivity : BaseActivity() {
     }
 
     override fun onDestroy() {
+        if (::row.isInitialized) AccountManager.get(this).removeOnAccountsUpdatedListener(accountsListener)
         diagnostics.dismiss()
         signInAgain.dismiss()
         super.onDestroy()
