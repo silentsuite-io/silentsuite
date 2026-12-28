@@ -21,6 +21,7 @@ vi.mock('@/app/stores/use-note-store', () => ({ settleNoteTextForCount: () => se
 vi.mock('@/app/stores/use-sync-store', () => ({ useSyncStore: { getState: () => ({ replayOfflineQueue }) } }))
 
 import { deviceSignOutCount, reviewDeviceSignOut, syncBeforeSignOut, watchDeviceSignOutSync } from '@/app/lib/android-device-sign-out'
+import { installOwnServer, ownServerNative } from '@/app/lib/__tests__/own-server-native'
 
 describe('Android device sign-out review', () => {
   beforeEach(() => {
@@ -93,6 +94,19 @@ describe('Android device sign-out review', () => {
     account = { authToken: 'x'.repeat(513) }
     await reviewDeviceSignOut()
     for (const call of request.mock.calls) expect(call[0].args).toEqual({ webCount: 0 })
+  })
+
+  it('on the user\'s own server asks Android with the unsent changes, and never removes anything itself', async () => {
+    installOwnServer(ownServerNative({}))
+    try {
+      readLocalOnlyChanges.mockResolvedValue({ count: 2, keys: new Set() })
+      await expect(reviewDeviceSignOut()).resolves.toBe('opened')
+      expect(request).toHaveBeenCalledWith({ operation: 'reviewDeviceSignOut', args: { webCount: 2 } })
+      bridge = false
+      await expect(reviewDeviceSignOut()).resolves.toBe('failed')
+    } finally {
+      installOwnServer(null)
+    }
   })
 
   it('reports unavailable without the bridge and failed when Android refuses', async () => {
