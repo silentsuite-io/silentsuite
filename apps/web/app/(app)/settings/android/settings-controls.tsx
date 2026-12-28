@@ -243,7 +243,7 @@ export function AndroidSettingsControls({ topic, plan }: {
           window.dispatchEvent(new Event('focus'))
         }
         // Launch acknowledgements precede Android's onResume snapshot.
-        if (command.operation === 'openSyncOverview' || command.operation === 'installTasksOrg' || command.operation === 'installOpenTasks' ||
+        if (command.operation === 'installTasksOrg' || command.operation === 'installOpenTasks' ||
           command.operation === 'openBatterySettings' || command.operation === 'openIntegrationPermissions' ||
           command.operation === 'openExactAlarms' || command.operation === 'openNotificationSettings') return
         if (command.operation === 'setBirthdaysEnabled' && stillCurrent())
@@ -402,7 +402,6 @@ export function AndroidSettingsControls({ topic, plan }: {
           {account?.hasLegacyWifiNetwork && <Row label={t('removeSavedWifi')} onClick={open({ operation: 'clearLegacyWifiNetwork', args: {} })} />}
           <Row label={shared('syncNow')} disabled={syncStatus === 'offline' || syncStatus === 'syncing'}
             onClick={open({ operation: 'syncAll', args: {} })} />
-          <Row label={t('syncOverview')} onClick={open({ operation: 'openSyncOverview', args: {} })} />
         </Group>
         <Group>
           <SwitchRow label={t('advancedSync')} checked={showAdvancedSync} onChange={setShowAdvancedSync} />

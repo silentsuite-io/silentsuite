@@ -1,5 +1,6 @@
 'use client'
 
+import { useRouter } from 'next/navigation'
 import { useEffect } from 'react'
 import { FreePlanSync } from '@/app/components/free-plan'
 import { useTranslations } from 'next-intl'
@@ -30,6 +31,26 @@ import { isSelfHosted } from '@/app/lib/self-hosted'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
 
 export default function AuthenticatedShell({ children }: { children: React.ReactNode }) {
+  const router = useRouter()
+  useEffect(() => {
+    if (!isAndroidBundle) return
+    function openSettings(event: Event) {
+      // Leave an open editor intact. The host can still show repairs over the draft.
+      if (document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"]')) return
+      // Inline task and contact editors save on blur. A native tap can leave them focused.
+      const field = document.activeElement
+      if (field instanceof HTMLElement && (field.matches('input, textarea, select') || field.isContentEditable)) return
+      event.preventDefault()
+      router.push(event.type === 'androidsyncsettings' ? '/settings/android/#system-sync' : '/settings/account/')
+    }
+    window.addEventListener('androidsyncsettings', openSettings)
+    window.addEventListener('androidaccountsettings', openSettings)
+    return () => {
+      window.removeEventListener('androidsyncsettings', openSettings)
+      window.removeEventListener('androidaccountsettings', openSettings)
+    }
+  }, [router])
+
   // Older hosts keep their native padding. Only this shell handles overlapping system bars.
   useEffect(() => {
     if (!isAndroidBundle) return
