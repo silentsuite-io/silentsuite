@@ -157,7 +157,7 @@ public sealed partial class NoteSection : Section
         if (menuOwner is null && NewBook is { } id) await CreateIn(id);
     }
 
-    private async Task CreateIn(string id)
+    internal async Task CreateIn(string id)
     {
         var owner = Page.TaskSession;
         if (!Page.CanManageLists || Page.IsLocked || Messages.IsAsking || !await Page.LeaveNote()) return;

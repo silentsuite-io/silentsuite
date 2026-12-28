@@ -1382,6 +1382,20 @@ Check 'read notes from visible notebooks with the keyboard' {
     Wait-Name 'No visible notes' | Out-Null
 }
 
+Check 'new note from a hidden sidebar notebook' {
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Name 'Hide Work' $types::Button)
+    Wait-Name 'Show Work' $types::Button | Out-Null
+    Invoke-Element (Wait-Name 'Create note in Work' $types::Button)
+    Wait-Id 'TitleBox' | Out-Null
+    Assert ((Get-Choice 'Notebook') -eq 'Work') 'sidebar targets Work'
+    Send '{ESC}'
+    Wait-Closed
+    Wait-Name 'Hide Work' $types::Button | Out-Null
+    Wait-Line 'Planning' | Out-Null
+}
+
 Check 'new note notebook choice and actions keep keyboard focus' {
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null

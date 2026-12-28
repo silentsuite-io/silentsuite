@@ -83,6 +83,11 @@ public sealed partial class MainPage : UserControl
         Side.AddRequested += AddList;
         Side.NotebookNameCancelled += () => CheckFirstNotebook();
         Side.AllRequested += Notes.ShowAll;
+        Side.CreateNoteRequested += book =>
+        {
+            if (place == Place.Notes && !Side.EditingNotebook && !SetupPending && !writingList
+                && Notes.Collections.Contains(book)) Try(() => Notes.CreateIn(book.Id));
+        };
         Notes.Loaded += (_, _) => CheckFirstNotebook();
         Side.Collapsed += isCollapsed => choices.IsCollapsed = isCollapsed;
         // The web app starts without it in a window that is not wide.
@@ -684,7 +689,8 @@ public sealed partial class MainPage : UserControl
     private void ShowLists()
     {
         Side.AllowListCreation(CanManageLists && !SetupPending);
-        Side.ShowLists(place, Current?.Collections ?? [], Current?.Preferred, listId => Current?.CountOf(listId));
+        Side.ShowLists(place, Current?.Collections ?? [], Current?.Preferred, listId => Current?.CountOf(listId),
+            CanManageLists && !IsLocked);
         if (Current is { } section && unconfirmedLists.TryGetValue(section, out var pending)
             && section.Collections.Any(list => list.Id == pending.Id)) unconfirmedLists.Remove(section);
     }

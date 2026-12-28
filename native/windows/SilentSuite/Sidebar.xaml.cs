@@ -46,6 +46,8 @@ public sealed partial class Sidebar : UserControl
 
     internal event Action<Collection>? ListToggled;
     internal event Action? AllRequested;
+    internal event Action<Collection>? CreateNoteRequested;
+    private void OnAllBooks(object sender, RoutedEventArgs e) => AllRequested?.Invoke();
     internal event Action<ListRow>? ActionsRequested;
     internal event Action? AddRequested;
 
@@ -81,11 +83,11 @@ public sealed partial class Sidebar : UserControl
     internal void FocusOn(Place place) => buttons[place].Focus(FocusState.Pointer);
 
     // `count` says how many are in a list, if that is known and shown.
-    internal void ShowLists(Place place, Collection[] lists, string? preferred, Func<string, int?> count)
+    internal void ShowLists(Place place, Collection[] lists, string? preferred, Func<string, int?> count, bool allowNotes)
     {
         if (nameEditor is not null && editingPlace == place)
         {
-            deferredLists = () => ShowLists(place, lists, preferred, count);
+            deferredLists = () => ShowLists(place, lists, preferred, count, allowNotes);
             return;
         }
         deferredLists = null;
@@ -95,21 +97,19 @@ public sealed partial class Sidebar : UserControl
         AutomationProperties.SetName(AddList, $"Add {place.List}");
         nameEditor = null;
         Rows.Children.Clear();
-        if (place == Place.Notes)
-        {
-            var all = new Button
-            {
-                Content = "All notebooks", Style = (Style)Application.Current.Resources["QuietButton"],
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                FontSize = 12, Height = 28, MinHeight = 28, Padding = new Thickness(12, 0, 12, 0),
-            };
-            all.Click += (_, _) => AllRequested?.Invoke();
-            Rows.Children.Add(all);
-        }
+        AllBooks.Visibility = place == Place.Notes ? Visibility.Visible : Visibility.Collapsed;
+        void UpdateSelection() => BooksSelected.Visibility =
+            lists.All(book => book.IsShown) ? Visibility.Visible : Visibility.Collapsed;
+        UpdateSelection();
         foreach (var list in lists)
         {
-            var row = new ListRow(list, place, list.Id == preferred, count(list.Id));
-            row.Toggled += () => ListToggled?.Invoke(list);
+            var row = new ListRow(list, place, list.Id == preferred, count(list.Id),
+                allowNotes ? CreateNoteRequested : null);
+            row.Toggled += () =>
+            {
+                ListToggled?.Invoke(list);
+                if (place == Place.Notes) UpdateSelection();
+            };
             row.ActionsRequested += source => ActionsRequested?.Invoke(source);
             Rows.Children.Add(row);
         }

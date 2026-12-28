@@ -15,7 +15,7 @@
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="20" />
         <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="40" />
+        <ColumnDefinition x:Name="ActionsWidth" Width="40" />
       </Grid.ColumnDefinitions>
       <Button
           x:Name="ShowButton"
@@ -78,6 +78,13 @@
           FontSize="12"
           Foreground="{ThemeResource default-star}"
           IsFilled="True" />
+      <Button
+          x:Name="NewInBook"
+          Grid.Column="2"
+          HorizontalAlignment="Left"
+          Visibility="Collapsed"
+          Style="{StaticResource TinyButton}"
+          Tag="plus" />
       <Button
           x:Name="MenuButton"
           Grid.Column="2"

@@ -19,12 +19,22 @@ public sealed partial class ListRow : UserControl
     private readonly bool isDefault;
 
     // `count` is how many are in it, if the row shows that.
-    internal ListRow(Collection list, Place place, bool isDefault, int? count)
+    internal ListRow(Collection list, Place place, bool isDefault, int? count, Action<Collection>? createNote)
     {
         (this.list, this.place, this.isDefault) = (list, place, isDefault);
         InitializeComponent();
         NameText.Text = PaleName.Text = list.Name;
         Square.BorderBrush = list.Brush;
+        if (place == Place.Notes && list.CanWrite && createNote is not null)
+        {
+            ActionsWidth.Width = new GridLength(isDefault ? 64 : 48);
+            NewInBook.Margin = new Thickness(isDefault ? 16 : 0, 0, 0, 0);
+            NewInBook.Visibility = Visibility.Visible;
+            var label = $"Create note in {list.Name}";
+            AutomationProperties.SetName(NewInBook, label);
+            ToolTipService.SetToolTip(NewInBook, label);
+            NewInBook.Click += (_, _) => createNote(list);
+        }
         Star.Symbol = isDefault ? "star" : "";
         AutomationProperties.SetName(MenuButton, $"Open {list.Name} actions");
         if (isDefault) AutomationProperties.SetFullDescription(ShowButton, $"Default {place.List}");
