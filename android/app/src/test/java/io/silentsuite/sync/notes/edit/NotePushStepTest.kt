@@ -918,6 +918,7 @@ class NotePushStepTest {
         run()
         assertEquals(pending.revision, entry("a").revision)
         assertEquals(pending.state, entry("a").state)
+        assertEquals(FailureKind.PLAN_LIMIT.name, entry("a").lastFailureCategory)
         assertTrue(pending.blob.contentEquals(entry("a").blob))
         server.uploadError = { null }
         assertEquals(1, run().pushed)

@@ -3305,6 +3305,8 @@ class WebAppActivityRuntimeTest {
         val store = PendingNotesStore.forIdentity(context, row.type, row.name, row.creationId)
         val note = "fixture-native-pending"
         try {
+            // With Notes on, a run can still send the change, so it goes first.
+            assertTrue(AccountSettings.writeNotesEnabled(manager, account, true))
             assertTrue(store.saveLocal(note, "fixture-notebook", "r1", byteArrayOf(1), isCreate = false)
                 is PendingNotesStore.SaveOutcome.Saved)
             launch(account).use { page ->
@@ -3385,16 +3387,37 @@ class WebAppActivityRuntimeTest {
             assertEquals(1, heldStore.unsynced().count)
             heldStore.discard("fixture-home-held")
 
+            // With Notes off here, no run sends the change. It stays in its store as well.
+            val off = homeAccount("home-notes-off")
+            val offRow = identity(off)
+            val offStore = PendingNotesStore.forIdentity(context, offRow.type, offRow.name, offRow.creationId)
+            assertTrue(offStore.saveLocal("fixture-home-off", "fixture-notebook", "r1", byteArrayOf(1), isCreate = false)
+                is PendingNotesStore.SaveOutcome.Saved)
+            assertEquals("web", homeNotesOwner(off))
+            assertEquals(1, offStore.unsynced().count)
+            offStore.discard("fixture-home-off")
+
             val pending = homeAccount("home-notes-pending")
             val pendingRow = identity(pending)
             val store = PendingNotesStore.forIdentity(context, pendingRow.type, pendingRow.name, pendingRow.creationId)
             val note = "fixture-home-pending"
+            val previousRunner = NotesSyncCoordinator.runnerOverride
+            NotesSyncCoordinator.runnerOverride = { _, _, _, _ -> }
             try {
+                assertTrue(AccountSettings.writeNotesEnabled(manager, pending, true))
                 assertTrue(store.saveLocal(note, "fixture-notebook", "r1", byteArrayOf(1), isCreate = false)
                     is PendingNotesStore.SaveOutcome.Saved)
                 assertEquals("native", homeNotesOwner(pending))
                 assertEquals(1, store.unsynced().count)
+                // Text the plan refused would otherwise keep Notes closed until the plan changes.
+                val waiting = (store.read(note) as PendingNotesStore.Read.Present).entry
+                assertTrue(NotesSyncCoordinator.drainForTesting(10_000))
+                assertTrue(store.recordFailure(note, waiting.version,
+                    io.silentsuite.sync.notes.edit.NotePushPolicy.FailureKind.PLAN_LIMIT.name, now = 1L))
+                assertEquals("web", homeNotesOwner(pending))
+                assertEquals(1, store.unsynced().count)
             } finally {
+                NotesSyncCoordinator.runnerOverride = previousRunner
                 store.discard(note)
             }
             assertEquals("web", homeNotesOwner(pending))

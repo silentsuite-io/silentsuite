@@ -4951,10 +4951,10 @@ class PendingNotesStoreTest {
 
     @Test fun `only readable held text lets Notes move to the web editor`() {
         val s = identityStore(tmp.newFolder("no_backup_held"))
-        fun onlyHeld(): Boolean {
+        fun onlyHeld(neverSent: Boolean = false): Boolean {
             val hold = PendingNotesStore.RemovalHold()
             return try {
-                s.onlyHeldText(s.removalCheck(hold))
+                s.onlyHeldText(s.removalCheck(hold), neverSent)
             } finally {
                 hold.release()
             }
@@ -4962,6 +4962,13 @@ class PendingNotesStoreTest {
         assertFalse("an empty store is clean, not held", onlyHeld())
         saved(s.saveLocal("n1", "b1", "r1", blob("a"), isCreate = false))
         assertFalse("a waiting change is sent first", onlyHeld())
+        assertTrue("unless no run sends it", onlyHeld(neverSent = true))
+        val waiting = (s.read("n1") as Read.Present).entry
+        s.recordFailure("n1", waiting.version, NotePushPolicy.FailureKind.TRANSIENT.name, now = 1)
+        assertFalse("a passing failure is tried again first", onlyHeld())
+        s.recordFailure("n1", waiting.version, NotePushPolicy.FailureKind.PLAN_LIMIT.name, now = 1)
+        assertTrue("the plan leaves no room for it", onlyHeld())
+        assertTrue("its text stays as it was", waiting.blob.contentEquals((s.read("n1") as Read.Present).entry.blob))
         assertEquals(PendingNotesStore.HoldOutcome.HELD, s.hold("n1", HeldReason.READ_ONLY, now = 1))
         val before = filesOf(s.dir)
         assertTrue(onlyHeld())
@@ -4973,6 +4980,7 @@ class PendingNotesStoreTest {
         assertTrue(onlyHeld())
         File(s.dir, "n2.note").writeBytes(blob("damaged"))
         assertFalse("a file that cannot be read", onlyHeld())
+        assertFalse("also where no run sends anything", onlyHeld(neverSent = true))
     }
 
     @Test fun `a removal hold a check took refuses every save into the store and writes nothing until each hold is released`() {
