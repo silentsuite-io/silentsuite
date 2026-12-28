@@ -1650,7 +1650,13 @@ mod tests {
             month: 12,
             day: 15,
         };
-        let events = || lock(&view).days(day, 1, "UTC").unwrap().remove(0).occurrences;
+        let events = || {
+            lock(&view)
+                .days(day, 1, "UTC")
+                .unwrap()
+                .remove(0)
+                .occurrences
+        };
         account.calendar_connections().unwrap().unwrap();
         account.connected_page();
         assert!(events().is_empty());

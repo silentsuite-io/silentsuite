@@ -428,7 +428,9 @@ impl View {
 
     fn connected_calendars(&self) -> impl Iterator<Item = (&String, &Connected)> {
         let active = !self.is_locked && matches!(self.session, SessionState::SignedIn { .. });
-        self.connected.iter().filter(move |(_, c)| active && c.valid())
+        self.connected
+            .iter()
+            .filter(move |(_, c)| active && c.valid())
     }
 
     fn display_events(&self) -> impl Iterator<Item = Shown<'_>> {
@@ -687,7 +689,9 @@ impl View {
         self.require_shown()?;
         let (calendar_id, item, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
         let (calendar, stored, event) = if calendar_id.starts_with("caldav:hosted:") {
-            let connected = self.connected_calendars().find(|(id, _)| *id == calendar_id);
+            let connected = self
+                .connected_calendars()
+                .find(|(id, _)| *id == calendar_id);
             let list = &connected.ok_or(CoreError::NotFound)?.1.list;
             let stored = list.items.get(item).ok_or(CoreError::NotFound)?;
             let Parsed::Event(event) = &stored.parsed else {
