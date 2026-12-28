@@ -21,6 +21,7 @@ import { NoteImportSetting } from '@/app/components/import/NoteImportSetting'
 import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
+import { CloudBackupSetting } from './cloud-backup-setting'
 
 export default function ExperimentalSettingsPage() {
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
@@ -61,6 +62,7 @@ function ExperimentalSettings() {
       <SecurityKeysExperiment />
       {isIOSStore && <CalendarViewsSetting />}
       <EventInvitationsSetting />
+      <CloudBackupSetting />
       {!isAndroidBundle && (
         <>
           {isIOSStore && <AppearanceSetting />}

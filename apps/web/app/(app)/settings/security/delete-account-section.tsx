@@ -2,8 +2,11 @@
 
 import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useTranslations } from 'next-intl'
 import { Button, Input } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { endCloudBackup } from '@/app/lib/cloud-backup/client'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { SignOutDialog } from '@/app/components/SignOutDialog'
 import {
@@ -17,6 +20,7 @@ import { captureAccountOwner, classifyAccountMode, isAccountOwner, type AccountO
 
 export function DeleteAccountSection({ mode }: { mode: 'hosted' | 'local' }) {
   const router = useRouter()
+  const t = useTranslations('CloudBackup')
   const { logout } = useAuthStore()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [confirmText, setConfirmText] = useState('')
@@ -66,6 +70,19 @@ export function DeleteAccountSection({ mode }: { mode: 'hosted' | 'local' }) {
           return
         }
         await signOutAndLeave()
+        return
+      }
+
+      // Billing's deletion leaves the sync account, whose backups would go on with the stored cloud login.
+      try {
+        await endCloudBackup(useEtebaseStore.getState().account as Parameters<typeof endCloudBackup>[0])
+      } catch {
+        setError(t('deletionBlocked'))
+        setDeleting(false)
+        return
+      }
+      if (!isAccountOwner(owner)) {
+        setDeleting(false)
         return
       }
 
