@@ -1388,7 +1388,19 @@ Check 'new note notebook choice and actions keep keyboard focus' {
     Wait-Closed
     Assert ((Wait-Line 'Notebook choice').Current.Name.Contains('Work')) 'created in the selected notebook'
     Open-Line 'Planning' 'NoteBody'
+    Invoke-Element (Wait-Id 'ChooseBook')
+    Wait-For 'preview notebook search' { (Find-Id 'BookSearch').Current.HasKeyboardFocus } | Out-Null
+    Send '{ESC}'
+    Wait-For 'chooser returned focus' { (Find-Id 'ChooseBook').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Agenda')) 'Escape preserved preview'
     Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Set-Text 'BodyBox' 'Still editing'
+    Invoke-Element (Wait-Id 'ChooseBook')
+    Wait-For 'editor notebook search' { (Find-Id 'BookSearch').Current.HasKeyboardFocus } | Out-Null
+    Send '{ESC}'
+    Wait-For 'chooser returned focus to split button' { (Find-Id 'ChooseBook').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Get-Text 'BodyBox') -eq 'Still editing') 'Escape preserved the draft'
+    Wait-Name 'Saved' | Out-Null
     (Wait-Id 'DeleteButton').SetFocus()
     Send '{ENTER}'
     Wait-Name 'Delete note' $types::MenuItem | Out-Null
@@ -1434,11 +1446,25 @@ Check 'create, edit and delete a Markdown note' {
     Invoke-Element (Wait-Id 'DeleteButton')
     Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)
     Invoke-Element (Wait-Name 'Cancel' $types::Button)
-    Wait-For 'delete dialog closed' { -not (Find-Name 'Cancel' $types::Button) } | Out-Null
+    Wait-For 'actions focused on cancel' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
     Assert ((Get-Text 'BodyBox') -eq '## Keep this') 'cancel keeps the editor'
+    Set-Text 'BodyBox' '## Keep this too'
+    Invoke-Element (Wait-Id 'DeleteButton')
+    Wait-Name 'Delete note' $types::MenuItem | Out-Null
+    Start-Sleep -Milliseconds 1800 # Autosave advances the revision while the menu is open.
+    Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)
+    Wait-Name 'Delete note' $types::Button | Out-Null
+    Send '{ESC}'
+    Wait-For 'delete dialog closed' { -not (Find-Name 'Cancel' $types::Button) } | Out-Null
+    Wait-For 'delete cancel returns focus to actions' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Get-Text 'BodyBox') -eq '## Keep this too') 'cancel keeps the editor'
+    Wait-Name 'Saved' | Out-Null
+    Set-Text 'BodyBox' '## Delete after saving'
     Invoke-Element (Wait-Id 'DeleteButton')
     Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)
-    Invoke-Element (Wait-Name 'Delete' $types::Button)
+    Wait-Name 'Delete note' $types::Button | Out-Null
+    Start-Sleep -Milliseconds 1800 # Autosave can also complete inside confirmation.
+    Invoke-Element (Wait-Name 'Delete note' $types::Button)
     Wait-Closed
     Wait-NoLine 'Return tickets'
 }

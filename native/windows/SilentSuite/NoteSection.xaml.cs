@@ -71,6 +71,7 @@ public sealed partial class NoteSection : Section
     private void OnBooksOpened(object sender, object args)
     {
         menuOwner = Page.TaskSession;
+        if (InlineEditor is { } editor) editor.ChoosingNotebook = true;
         BookSearch.Text = "";
         FilterBooks();
         BookSearch.Focus(FocusState.Keyboard);
@@ -82,8 +83,16 @@ public sealed partial class NoteSection : Section
     {
         var query = BookSearch.Text.Trim();
         var matches = Collections.Where(b => b.CanWrite && b.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
-        BookChoices.ItemsSource = matches;
+        var current = NewBook;
+        BookChoices.ItemsSource = matches.Select(b => new NotebookChoice(b, b.Id == current)).ToArray();
         NoBooks.Visibility = VisibleIf(matches.Length == 0);
+    }
+
+    private void OnChooserKey(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != VirtualKey.Escape) return;
+        args.Handled = true;
+        BookMenu.Hide();
     }
 
     private void OnBookKey(object sender, KeyRoutedEventArgs args)
@@ -92,13 +101,13 @@ public sealed partial class NoteSection : Section
         if (args.Key == VirtualKey.Enter)
         {
             args.Handled = true;
-            Choose((Collection)BookChoices.Items[0]);
+            Choose(((NotebookChoice)BookChoices.Items[0]).Book);
         }
         else if (args.Key == VirtualKey.Down && BookChoices.ContainerFromIndex(0) is ListViewItem first)
             args.Handled = first.Focus(FocusState.Keyboard);
     }
 
-    private void OnChooseBook(object sender, ItemClickEventArgs args) => Choose((Collection)args.ClickedItem);
+    private void OnChooseBook(object sender, ItemClickEventArgs args) => Choose(((NotebookChoice)args.ClickedItem).Book);
 
     private void Choose(Collection book)
     {
@@ -112,6 +121,7 @@ public sealed partial class NoteSection : Section
         requestedBook = null;
         var owner = menuOwner;
         menuOwner = null;
+        if (InlineEditor is { } editor) editor.ChoosingNotebook = false;
         if (owner != Page.TaskSession || !IsLoaded) return;
         if (id is not null) await CreateIn(id);
         else ChooseBook.Focus(FocusState.Keyboard);
@@ -249,6 +259,11 @@ public sealed partial class NoteSection : Section
 
     private void OnClose(object sender, RoutedEventArgs e)
     {
+        if (menuOwner is not null)
+        {
+            BookMenu.Hide();
+            return;
+        }
         var id = selected?.Id;
         ClearPreview();
         if (!Lines.Focus(List, id)) SearchBox.Focus(FocusState.Programmatic);
@@ -281,6 +296,11 @@ public sealed partial class NoteSection : Section
         if (Browser.Visibility == Visibility.Collapsed) ClearPreview();
         SearchBox.Focus(FocusState.Keyboard);
     }
+}
+
+internal sealed partial record NotebookChoice(Collection Book, bool Current)
+{
+    public override string ToString() => Book.Name;
 }
 
 internal sealed partial record NoteLine(string Id, string Revision, string Title, string Excerpt, string Edited,

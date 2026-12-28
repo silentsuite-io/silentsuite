@@ -91,11 +91,11 @@ function Take-Notes {
     Wait-Name 'Delete note' $types::MenuItem | Out-Null
     Take 'notes-actions'
     Invoke-Element (Wait-Name 'Delete note' $types::MenuItem)
-    Wait-Name 'Delete' $types::Button | Out-Null
+    Wait-Name 'Delete note' $types::Button | Out-Null
     Take 'notes-delete'
     Invoke-Element (Wait-Name 'Cancel' $types::Button)
     Wait-For 'delete cancelled' { -not (Find-Name 'Cancel' $types::Button) } | Out-Null
-    (Wait-Id 'TitleBox').SetFocus()
+    Wait-For 'actions button refocused' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
     Send '{ESC}'
     Wait-Closed
     Invoke-Element (Wait-Name 'Close note preview' $types::Button)

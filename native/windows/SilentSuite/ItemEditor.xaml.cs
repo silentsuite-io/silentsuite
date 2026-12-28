@@ -361,9 +361,11 @@ public sealed partial class ItemEditor : UserControl
         if (Result.ActionButton is { } button) button.IsEnabled = !busy;
     }
 
+    internal bool ChoosingNotebook { get; set; }
+
     private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (Messages.IsAsking || form is EventForm { ZoneOpen: true }) return;
+        if (ChoosingNotebook || Messages.IsAsking || form is EventForm { ZoneOpen: true }) return;
         args.Handled = true;
         if (noteActions is { } menu)
         {

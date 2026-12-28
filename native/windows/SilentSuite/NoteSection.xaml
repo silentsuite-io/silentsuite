@@ -33,21 +33,23 @@
           AutomationProperties.Name="Notebook for new notes">
         <Button.Flyout>
           <Flyout x:Name="BookMenu" Placement="BottomEdgeAlignedRight" Opened="OnBooksOpened" Closed="OnBooksClosed">
-            <StackPanel Width="260" Spacing="8">
+            <StackPanel Width="260" Spacing="8" PreviewKeyDown="OnChooserKey">
               <TextBlock Text="New note in" FontWeight="SemiBold" />
               <TextBox x:Name="BookSearch" PlaceholderText="Find a notebook" AutomationProperties.Name="Find a notebook"
                   TextChanged="OnFilterBooks" PreviewKeyDown="OnBookKey" />
               <ListView x:Name="BookChoices" MaxHeight="280" SelectionMode="None" IsItemClickEnabled="True"
                   AutomationProperties.Name="Notebooks" ItemClick="OnChooseBook">
                 <ListView.ItemTemplate>
-                  <DataTemplate x:DataType="local:Collection">
+                  <DataTemplate x:DataType="local:NotebookChoice">
                     <Grid ColumnSpacing="8">
                       <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                       </Grid.ColumnDefinitions>
-                      <Ellipse Width="10" Height="10" Fill="{x:Bind Brush}" />
-                      <TextBlock Grid.Column="1" Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                      <local:Icon Symbol="check" FontSize="16" Visibility="{x:Bind Current}" />
+                      <Ellipse Grid.Column="1" Width="10" Height="10" Fill="{x:Bind Book.Brush}" />
+                      <TextBlock Grid.Column="2" Text="{x:Bind Book.Name}" TextTrimming="CharacterEllipsis" />
                     </Grid>
                   </DataTemplate>
                 </ListView.ItemTemplate>

@@ -23,15 +23,26 @@ public sealed partial class ItemEditor
             if (IsLoaded && !sessionEnded && !note.NeedsCopy && !note.MissingRevision) OnSave(sender, args);
         };
         var delete = new MenuItem { Text = "Delete note", Symbol = "trash-2", Style = MenuStyle("DangerMenuItem") };
-        var revision = note.Revision;
-        bool CanDelete() => IsLoaded && !sessionEnded && !isBusy && !note.NeedsCopy && !note.MissingRevision
-            && revision is not null && revision == note.Revision;
         delete.Click += async (_, _) =>
         {
-            // A pending autosave may replace the revision while the menu or dialog is open.
-            if (!CanDelete() || Messages.IsAsking) return;
-            if (await Messages.Confirm(XamlRoot, "Delete note?", "This also discards any unsaved edits.", "Delete")
-                && CanDelete()) note.Delete(DeleteButton, Submit);
+            if (!IsLoaded || Messages.IsAsking) return;
+            var confirmed = await Messages.Confirm(XamlRoot, "Delete note?",
+                $"Delete {Messages.Quoted(note.DisplayTitle)}? This cannot be undone.", "Delete note");
+            if (!confirmed)
+            {
+                if (savingNote is { } pending) await pending;
+                if (IsLoaded) DeleteButton.Focus(FocusState.Keyboard);
+                return;
+            }
+
+            // The debounce may finish while either popup is open. Flush this editor's
+            // edits, then delete only the revision it actually saved, never a fresh read.
+            if (!IsLoaded) return;
+            if (await FlushNote() && IsLoaded && !sessionEnded && !note.NeedsCopy
+                && !note.MissingRevision && note.Revision is not null)
+                note.Delete(DeleteButton, Submit);
+            else if (IsLoaded && !Result.IsOpen)
+                Tell(InfoBarSeverity.Warning, "The note could not be deleted. Review your edits and try again.");
         };
         menu.Items.Add(save);
         menu.Items.Add(delete);

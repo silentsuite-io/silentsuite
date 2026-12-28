@@ -77,6 +77,7 @@ public sealed partial class NoteForm : EditorForm
         if (!NeedsCopy && !MissingRevision) timer.Start();
     }
 
+    internal string DisplayTitle => string.IsNullOrWhiteSpace(title.Value) ? "Untitled" : title.Value;
     internal override string Kind => "note";
     internal override bool IsNew => opened is null;
     internal override bool CanWrite => NeedsCopy || (opened?.CanWrite ?? books.Any(b => b.CanWrite));
