@@ -1017,7 +1017,9 @@ Check 'after restart the color remains and clearing the last label removes categ
     Assert ((Get-Stored 'SUMMARY:Kept').content.Contains('TRIGGER:-PT45M')) 'unrelated label and location edits preserve the alarm'
     Open-Event 'Kept'
     Invoke-Element (Wait-Name 'Remove label: Money' $types::Button)
-    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Suggest Money' $types::Button | Out-Null
+    # Saving with a suggestion open must not add the highlighted label back.
+    Send '^s'
     Wait-Closed
     Assert ((Get-Stored 'SUMMARY:Kept').content -notmatch 'CATEGORIES:') 'explicitly cleared categories'
 }

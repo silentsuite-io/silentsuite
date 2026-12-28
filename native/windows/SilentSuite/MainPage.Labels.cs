@@ -10,6 +10,12 @@ namespace SilentSuite;
 
 public sealed partial class MainPage
 {
+    internal bool CanSuggest(LabelEditor field) => Editor?.Labels == field && IsLoaded && !IsLocked &&
+        !IsSaving && session is SessionState.SignedIn { Access: AccountAccess.ReadWrite };
+
+    internal Task<string[]> LabelSuggestions(string text, string[] chosen) => core.LabelSuggestions(text, chosen);
+    internal Task RefreshLabelSuggestions() => core.RefreshLabelSuggestions();
+
     private const string LabelKey = "label.colors";
     private readonly Dictionary<string, (SolidColorBrush Fill, SolidColorBrush Ink)> labelBrushes = [];
     private Dictionary<string, string>? labelColors;

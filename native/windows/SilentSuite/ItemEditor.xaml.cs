@@ -56,6 +56,8 @@ public sealed partial class ItemEditor : UserControl
         first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
     }
 
+    internal LabelEditor? Labels => form.LabelInput;
+
     // Fetching another version loses nothing that the user has not given up.
     internal bool IsSaving => isBusy && !isReloading;
 
@@ -256,7 +258,7 @@ public sealed partial class ItemEditor : UserControl
     private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
         args.Handled = true;
-        Close();
+        if (Labels?.DismissSuggestions() != true) Close();
     }
 
     private void OnClose(object sender, RoutedEventArgs e) => Close();

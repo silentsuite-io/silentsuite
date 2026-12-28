@@ -163,6 +163,7 @@ public sealed partial class MainPage : UserControl
     internal void SetSession(SessionState newSession, bool isNowStored)
     {
         var wasSignedIn = session is SessionState.SignedIn;
+        Editor?.Labels?.DismissSuggestions();
         (session, isStored) = (newSession, isNowStored);
         LoadLabelColors();
         CopyStatus = null;
@@ -276,7 +277,11 @@ public sealed partial class MainPage : UserControl
             LoadLabelColors();
             if (SectionArea.Content is SettingsPage settings) settings.ShowDetails();
             ShowAccount();
-            if (IsLocked) Locked?.Invoke();
+            if (IsLocked)
+            {
+                Editor?.Labels?.DismissSuggestions();
+                Locked?.Invoke();
+            }
             else if (IsLoaded && Dates.Settings is null) ReadSettings();
         }
         else

@@ -82,6 +82,10 @@ function Take-LabelColor {
     } finally {
         Set-LabelColor 'Money' $old | Out-Null
     }
+    Show-TaskSuggestions
+    Take 'tasks-label-suggestions'
+    Hide-LabelSuggestions
+    Wait-Id 'RowDescription' | Out-Null
 }
 
 function Assert-ViewSwitcher {

@@ -225,6 +225,21 @@ function Assert-LightLabel([string] $Label) {
     } | Out-Null
 }
 
+function Show-TaskSuggestions {
+    (Wait-Id 'NewLabel').SetFocus()
+    Wait-For 'the first suggestion with focus still in the label field' {
+        (Find-Id 'NewLabel').Current.HasKeyboardFocus -and
+            (Find-Name 'Suggest Friends' $types::Button).Current.ItemStatus -eq 'Selected' -and
+            -not (Find-Name 'Suggest Friends' $types::Button).Current.IsOffscreen
+    } | Out-Null
+    Assert (-not (Find-Name 'Suggest Money') -and -not (Find-Name 'Suggest Zuhause')) 'chosen labels are excluded'
+}
+
+function Hide-LabelSuggestions {
+    Send '{ESC}'
+    Wait-For 'the suggestions to close' { -not (Find-Id 'LabelSuggestions') } | Out-Null
+}
+
 function Add-EventLabel([string] $Label) {
     Set-Text 'LabelsBox' $Label
     (Wait-Id 'LabelsBox').SetFocus()

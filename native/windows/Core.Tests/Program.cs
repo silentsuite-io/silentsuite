@@ -364,6 +364,15 @@ await Check("the session file keeps a session that only Windows can read", () =>
     return Task.CompletedTask;
 });
 
+await Check("label suggestions span tasks and contacts and exclude the current chips", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    Equal("Friends", string.Join(",", await core.LabelSuggestions("", [" money ", "ZUHAUSE"])));
+    await core.RefreshLabelSuggestions();
+    Equal("Money", string.Join(",", await core.LabelSuggestions(" ON ", ["Friends"])));
+    Equal(0, (await core.LabelSuggestions("iEn", ["friends"])).Length);
+});
+
 await Check("label colors are keyed by the shared style and damaged preferences cannot be replaced", () =>
 {
     var colors = SilentSuite.LabelData.Read("""{"money":"#FEF08A"}""");

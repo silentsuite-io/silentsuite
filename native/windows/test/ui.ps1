@@ -831,6 +831,57 @@ Check 'a clean expansion allows another task to be completed or deleted' {
     Wait-NoLine 'Water the plants'
 }
 
+Check 'keyboard and pointer label suggestions across editors' {
+    Open-Section 'Tasks'
+    Expand-TaskRow 'Tax return'
+    Show-TaskSuggestions
+    Set-Text 'NewLabel' 'ZZZ'
+    Set-Text 'NewLabel' 'iEN'
+    Wait-Name 'Suggest Friends' $types::Button | Out-Null
+    Hide-LabelSuggestions
+    Assert ((Get-Text 'NewLabel') -ceq 'iEN') 'Escape keeps the typed fragment and editor open'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-TaskFolded
+    Open-Line 'Tax return' 'TitleBox'
+    (Wait-Id 'LabelsBox').SetFocus()
+    Wait-Name 'Suggest Friends' $types::Button | Out-Null
+    Send '{ENTER}'
+    Wait-Name 'Remove label: Friends' $types::Button | Out-Null
+    Send '^s'
+    Wait-Closed
+    Expand-TaskRow 'Tax return'
+    Wait-Name 'Remove label: Friends' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-TaskFolded
+    Open-Section 'Contacts'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    (Wait-Id 'LabelsBox').SetFocus()
+    Wait-Name 'Suggest Money' $types::Button | Out-Null
+    Assert (-not (Find-Name 'Suggest Friends')) 'contact label is excluded'
+    Send '{UP}'
+    Wait-For 'Up wraps to the last match' { (Find-Name 'Suggest Zuhause').Current.ItemStatus -eq 'Selected' } | Out-Null
+    Send '{DOWN}'
+    Wait-For 'Down wraps to the first match' { (Find-Name 'Suggest Money').Current.ItemStatus -eq 'Selected' } | Out-Null
+    Set-Text 'LabelsBox' 'AuS'
+    Wait-For 'only the matching task label' {
+        (Find-Name 'Suggest Zuhause') -and -not (Find-Name 'Suggest Money')
+    } | Out-Null
+    Wait-For 'the matching button in view' {
+        $match = Find-Name 'Suggest Zuhause' $types::Button
+        $match -and -not $match.Current.IsOffscreen
+    } | Out-Null
+    Start-Sleep -Milliseconds 300 # Let the editor scroll into place before the pointer goes down.
+    $box = (Wait-Name 'Suggest Zuhause' $types::Button).Current.BoundingRectangle
+    [Native]::Click($box.X + $box.Width / 2, $box.Y + $box.Height / 2)
+    Wait-Name 'Remove label: Zuhause' $types::Button | Out-Null
+    Assert ((Get-Text 'LabelsBox') -eq '') 'the choice replaced the partial text'
+    Assert ((Wait-Id 'LabelsBox').Current.HasKeyboardFocus) 'a pointer choice leaves focus in the field'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-For 'contact closed' { -not (Find-Id 'GivenBox') } | Out-Null
+}
+
 Check 'label colors follow the account and label across tasks and events' {
     Open-Section 'Tasks'
     Expand-TaskRow 'Tax return'
@@ -844,7 +895,11 @@ Check 'label colors follow the account and label across tasks and events' {
     Open-Agenda
     Invoke-Element (Wait-Id 'NewButton')
     Set-Text 'TitleBox' 'Label sample'
-    Add-EventLabel 'money'
+    (Wait-Id 'LabelsBox').SetFocus()
+    Set-Text 'LabelsBox' 'money'
+    Wait-Name 'Suggest Money' $types::Button | Out-Null
+    Hide-LabelSuggestions
+    Send '{ENTER}'
     Assert-LightLabel 'money'
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Closed
@@ -912,10 +967,12 @@ Check 'expanded task drafts survive navigation and require explicit discard' {
     Wait-TaskFolded
     Expand-TaskRow 'Tax return'
     Assert ((Get-Text 'RowDescription') -eq 'The papers are in the blue folder.') 'discard restores the original'
-    Set-Text 'NewLabel' 'Unsaved label'
+    (Wait-Id 'NewLabel').SetFocus()
+    Set-Text 'NewLabel' 'Fri'
+    Wait-Name 'Suggest Friends' $types::Button | Out-Null
     Choose-Account 'Log out'
     Wait-Name 'Save or discard your task changes first.' | Out-Null
-    Assert ((Get-Text 'NewLabel') -eq 'Unsaved label') 'sign-out keeps the pending label'
+    Assert ((Get-Text 'NewLabel') -ceq 'Fri') 'sign-out keeps the pending label'
     Close-Losing 'The open task is not saved.'
 }
 
@@ -925,6 +982,7 @@ Check 'expanded tasks preserve times, recurrence and read-only access' {
     Assert (-not (Find-Id 'SaveButton') -and -not (Find-Id 'DeleteButton')) 'no read-only writes'
     Assert ((Get-Pattern (Wait-Id 'RowDescription') ([Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly) 'read-only description'
     Assert (-not (Wait-Id 'RowPriority').Current.IsEnabled) 'read-only priority'
+    Assert (-not (Find-Id 'NewLabel') -and -not (Find-Id 'LabelSuggestions')) 'no read-only label input'
     Invoke-Element (Wait-Id 'CloseButton')
     Wait-TaskFolded
     foreach ($title in 'Send the offer', 'Water the plants') {
