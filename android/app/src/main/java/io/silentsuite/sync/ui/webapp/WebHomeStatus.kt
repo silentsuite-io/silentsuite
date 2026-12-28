@@ -124,6 +124,8 @@ internal class WebHomeStatus(
             if (!current()) return@setOnClickListener
             when (presentation.action) {
                 AccountDashboardAction.FIX_PERMISSIONS -> PermissionsActivity.requestForAccount(activity, account, row.creationId)
+                // A separate Android session can expire while the bundled app is still signed in.
+                AccountDashboardAction.OPEN_ACCOUNT_SETTINGS -> activity.openNativeDashboard(row, leaveWeb = false)
                 else -> activity.openStatusSettings(row, subscription = false)
             }
         }

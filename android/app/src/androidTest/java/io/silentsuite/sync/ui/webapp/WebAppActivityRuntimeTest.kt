@@ -358,6 +358,13 @@ class WebAppActivityRuntimeTest {
                 }
 
                 calendarState(SyncStatusStore.FailureCategory.AUTHENTICATION)
+                launchWebHome(account).use { scenario ->
+                    awaitPage(scenario, START_TITLE)
+                    evaluate(scenario, "location.href = '/calendar/'; 'asked'")
+                    awaitPage(scenario, SECOND_TITLE)
+                    openStatusOverview(scenario, account, R.string.dashboard_status_authentication)
+                }
+                // Restore/login has no authenticated settings listener.
                 launchWebHome(account).use { openStatusOverview(it, account, R.string.dashboard_status_authentication) }
 
                 // Limited integrations skip the automatic prompt. The visible action may still

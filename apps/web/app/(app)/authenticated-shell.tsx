@@ -37,6 +37,9 @@ export default function AuthenticatedShell({ children }: { children: React.React
     function openSettings(event: Event) {
       // Leave an open editor intact. The host can still show repairs over the draft.
       if (document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"]')) return
+      // Inline task and contact editors save on blur. A native tap can leave them focused.
+      const field = document.activeElement
+      if (field instanceof HTMLElement && (field.matches('input, textarea, select') || field.isContentEditable)) return
       event.preventDefault()
       router.push(event.type === 'androidsyncsettings' ? '/settings/android/#system-sync' : '/settings/account/')
     }
