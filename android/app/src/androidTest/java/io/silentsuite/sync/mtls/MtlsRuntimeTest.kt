@@ -61,7 +61,6 @@ import io.silentsuite.sync.ui.webapp.WebAppActivity
 import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.ui.webapp.WebCalendarProfile
 import io.silentsuite.sync.ui.webapp.WebHome
-import io.silentsuite.sync.ui.webapp.WebHomeGateOverride
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -314,7 +313,6 @@ class MtlsRuntimeTest {
 
             // Interrupted before the web home was enabled: opening setup repairs exactly this row.
             WebAppActivity.assetsOverride = instrumentation.context.assets
-            WebHomeGateOverride.customServers = true
             var profile: WebCalendarProfile? = null
             instrumentation.runOnMainSync {
                 WebCalendar.get().repairShared(row)
@@ -358,7 +356,6 @@ class MtlsRuntimeTest {
             assertFalse(account in manager.getAccountsByType(account.type))
             assertFalse("the server ended the session", works(changed))
         } finally {
-            WebHomeGateOverride.customServers = false
             WebAppActivity.assetsOverride = null
             manager.removeAccountExplicitly(account)
         }
@@ -405,8 +402,6 @@ class MtlsRuntimeTest {
             AccountSettings.KEY_LIMITED_INTEGRATIONS, "true"))
         WebAppActivity.assetsOverride = instrumentation.context.assets
         try {
-            assertFalse("off by default", setHome(true))
-            WebHomeGateOverride.customServers = true
             assertTrue(setHome(true))
             ActivityScenario.launch<WebAppActivity>(
                 WebAppActivity.homeIntent(context, Account(row.name, row.type), row.creationId)).use { scenario ->
@@ -458,7 +453,6 @@ class MtlsRuntimeTest {
             }
         } finally {
             setHome(false)
-            WebHomeGateOverride.customServers = false
             WebAppActivity.assetsOverride = null
         }
     }
