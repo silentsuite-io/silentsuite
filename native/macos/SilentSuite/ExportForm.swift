@@ -79,6 +79,8 @@ struct ExportForm: View {
                 ForEach(lists) { list in Text(verbatim: list.name).tag(list.id) }
             }
             .labelsHidden()
+            .controlSize(.large)
+            .frame(height: 33)
             .frame(maxWidth: 320)
             .accessibilityIdentifier("export-list-" + area.rawValue)
             Button { request = [area] } label: {

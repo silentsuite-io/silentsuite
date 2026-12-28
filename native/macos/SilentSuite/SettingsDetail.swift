@@ -168,7 +168,7 @@ struct SettingsDetail: View {
     }
 
     private func heading(_ title: LocalizedStringResource, _ description: LocalizedStringResource) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: topic == .export ? 24 : 8) {
             Text(state.language.text(title)).line(.lg, .semibold).accessibilityAddTraits(.isHeader)
             Text(description).paragraph(.sm).foregroundStyle(Look.muted)
         }

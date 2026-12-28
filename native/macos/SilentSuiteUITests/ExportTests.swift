@@ -7,6 +7,8 @@ final class ExportTests: AppTestCase {
         XCTAssertTrue(app.buttons["Export"].waitForExistence(timeout: 5))
         app.buttons["Export"].click()
         XCTAssertTrue(app.buttons["export-notes"].waitForExistence(timeout: 10))
+        // Keep the archive button fully in view, including on the shorter test display.
+        app.buttons["export-calendar"].scroll(byDeltaX: 0, deltaY: -120)
     }
 
     func testListAndArchiveSavePanelsCanBeCancelled() {

@@ -76,7 +76,7 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == 'event-result'")).firstMatch.waitForExistence(timeout: 5))
         app.buttons["Today"].click()
         take("calendar-search")
-        type("no such event", into: search)
+        type("xyz", into: search)
         XCTAssertTrue(text("No results", in: app).waitForExistence(timeout: 5))
         app.buttons["Today"].click()
         take("calendar-search-none")
@@ -140,7 +140,7 @@ final class PictureTests: AppTestCase {
                 type("plan", into: search)
                 XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))
                 take("tasks-search")
-                type("no matches here", into: search)
+                type("xyz", into: search)
                 XCTAssertTrue(text("No tasks match your search", in: app).waitForExistence(timeout: 5))
                 take("tasks-search-none")
                 app.typeKey(.escape, modifierFlags: [])
@@ -170,7 +170,7 @@ final class PictureTests: AppTestCase {
                 type("plan", into: field)
                 XCTAssertTrue(text("Empty page", in: app).waitForNonExistence(timeout: 5))
                 take("notes-search")
-                type("no such note", into: field)
+                type("xyz", into: field)
                 XCTAssertTrue(text("No matching notes", in: app).waitForExistence(timeout: 5))
                 take("notes-search-none")
                 app.typeKey(.escape, modifierFlags: [])
@@ -188,6 +188,9 @@ final class PictureTests: AppTestCase {
             app.buttons["settings-" + name].click()
             if name == "export" {
                 XCTAssertTrue(app.buttons["export-notes"].waitForExistence(timeout: 10))
+                let first = app.buttons["export-calendar"].frame
+                let second = app.buttons["export-tasks"].frame
+                XCTAssertEqual(second.minY - first.minY, 125, accuracy: 2)
             }
             take("settings-" + name)
         }
