@@ -30,6 +30,12 @@ $ready = {
     (Get-Frame).SetWindowVisualState([Windows.Automation.WindowVisualState]::Normal)
     Start-Sleep -Milliseconds 500
     $script:corner = [Native]::Resize($handle, $width * $scale, ($height + $strip) * $scale + $edge)
+    # A failed narrow run can leave the persisted sidebar collapsed for the next theme.
+    if ($width -ge 1200) {
+        $toggle = Wait-Id 'CollapseButton'
+        if ($toggle.Current.Name -eq 'Expand sidebar') { Invoke-Element $toggle }
+        Wait-Name 'Collapse sidebar' $types::Button | Out-Null
+    }
 }
 
 function Point-At([string] $Name, $Type, [switch] $Hover) {
@@ -156,6 +162,24 @@ function Center-Editor([string] $Top, [string] $Bottom, [string] $CheckBottom) {
     } | Out-Null
 }
 
+function Select-SecondReminder([string] $Option) {
+    # Adding a row and changing all-day both rebuild the controls. Opening a popup
+    # during the ensuing scroll can close it before the list item is selected.
+    $picker = Wait-For 'second reminder laid out' {
+        $field = Find-Id 'Reminder2'
+        if ($field -and $field.Current.IsEnabled -and $field.Current.BoundingRectangle.Height -gt 0) { $field }
+    }
+    $picker.SetFocus()
+    Center-Editor 'Reminder1' 'Reminder2' 'RemoveReminder2'
+    Wait-For 'focused reminder picker settled in view' {
+        $before = $picker.Current.BoundingRectangle
+        Start-Sleep -Milliseconds 200
+        $picker.Current.HasKeyboardFocus -and -not $picker.Current.IsOffscreen -and
+            $before.Equals($picker.Current.BoundingRectangle)
+    } | Out-Null
+    Select-Item 'Reminder2' $Option
+}
+
 function Take-EventReminders {
     Open-Event 'Planning'
     Show-RepeatOptions
@@ -177,15 +201,16 @@ function Take-EventReminders {
     Wait-Id 'Reminder1' | Out-Null
     Take 'calendar-new'
     Set-Text 'TitleBox' 'Concert'
-    Invoke-Element (Wait-Id 'AddReminder')
-    Select-Item 'Reminder2' 'Custom…'
+    (Wait-Id 'AddReminder').SetFocus()
+    Send '{ENTER}'
+    Select-SecondReminder 'Custom…'
     Set-Text 'ReminderMinutes2' '45'
     (Wait-Id 'ReminderMinutes2').SetFocus()
     Center-Editor 'Reminder1' 'Reminder2' 'RemoveReminder2'
     Take 'calendar-reminders'
     Toggle-Element (Wait-Id 'AllDayBox')
     Wait-Id 'ReminderTime2' | Out-Null
-    Select-Item 'Reminder2' '1 day before'
+    Select-SecondReminder '1 day before'
     Wait-For 'day before at nine' {
         (Get-Choice 'Reminder 2') -eq '1 day before' -and (Find-Id 'ReminderTime2').Current.HelpText -eq '09:00'
     } | Out-Null
