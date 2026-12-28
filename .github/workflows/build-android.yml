@@ -226,6 +226,7 @@ jobs:
               $app/main/java/io/silentsuite/sync/ui/webapp/CustomServerHome.kt \
               $app/main/java/io/silentsuite/sync/ui/webapp/CustomServerProtocol.kt \
               $app/main/java/io/silentsuite/sync/ui/webapp/CustomServerTransport.kt \
+              apps/web/app/lib/android-server-transport.ts \
               $app/main/java/io/silentsuite/sync/ui/setup/OwnServerSignIn.kt \
               $app/main/java/io/silentsuite/sync/ui/setup/WebSessionAdmission.kt \
               $app/main/java/io/silentsuite/sync/ui/ChangeEncryptionPasswordActivity.kt \
@@ -1756,6 +1757,11 @@ jobs:
             --require-android-ndk-major libetebase_android.so=28 \
             --require-android-ndk-major libsilentsuite_sync_jni.so=28 \
             app/libs/client-2.3.2-16kb.aar
+
+      # The debug APK of this job carries it, so the lane also drives the real web app.
+      - name: Build the web bundle
+        working-directory: ${{ github.workspace }}
+        run: bash android/scripts/build-web-bundle.sh
 
       - name: Self-host server and client-certificate proxy
         working-directory: ${{ github.workspace }}
