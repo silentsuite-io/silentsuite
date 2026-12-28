@@ -339,12 +339,18 @@ struct TasksView: View {
 
     private func rows(_ group: Heading) -> some View {
         ForEach(group.tasks, id: \.id) { task in
+            let gap: CGFloat = task.id == group.tasks.last?.id ? 18 : 6
             row(task)
+                // Cover the native selection fill in the outline gutter and row gap.
+                // The card border still identifies the keyboard selection.
+                .background {
+                    Look.background.padding(.horizontal, -32).padding(.bottom, -gap)
+                        .allowsHitTesting(false)
+                }
                 .tag(task.id)
                 .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 0, leading: 0,
-                                         bottom: task.id == group.tasks.last?.id ? 18 : 6, trailing: 2))
+                .listRowBackground(Look.background)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: gap, trailing: 2))
         }
     }
 
@@ -357,7 +363,7 @@ struct TasksView: View {
                 detail(expanded)
             }
         }
-        .panel(Look.surface, line: opened ? Look.border : selection == task.id ? Look.primary :
+        .panel(Look.surface, line: selection == task.id && listFocused ? Look.primary :
                hovered == task.id ? Look.muted.opacity(0.3) : Look.border, radius: 8)
         .onHover { inside in
             if inside { hovered = task.id }
