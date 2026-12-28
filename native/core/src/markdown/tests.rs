@@ -146,7 +146,10 @@ fn preview_keeps_text_after_carriage_returns() {
     assert!(matches!(parts[0], NotePart::Heading { level: 1 }));
     let expected = note_blocks("# Title\n\n    code\n\nAfter".into()).unwrap();
     assert_eq!(description(&parts), description(&expected));
-    assert!(description(&parts)["text"].as_str().unwrap().contains("After"));
+    assert!(description(&parts)["text"]
+        .as_str()
+        .unwrap()
+        .contains("After"));
 }
 
 #[test]
