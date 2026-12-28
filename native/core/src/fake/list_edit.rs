@@ -37,8 +37,10 @@ impl FakeAccount {
             .map(|(key, item)| (key, item.revision))
             .collect();
         let can_edit = self.can_write(id);
-        let delete_block = if !can_edit {
+        let delete_block = if self.require_access().is_err() {
             Some(ListBlock::ReadOnly)
+        } else if !can_edit {
+            Some(ListBlock::NotAdmin)
         } else if size < 2 {
             Some(ListBlock::LastOne)
         } else if !self.changes.is_empty() {
