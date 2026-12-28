@@ -110,9 +110,12 @@ class CollectionLifecycleContractTest {
         assertTrue(guard.contains("check(item.writable)"))
         assertTrue(guard.contains("transfers.current() && SystemSyncPolicy(context).read"))
         assertTrue(fileImport.contains("if (identity == null || !identity.validate(context))"))
-        val fileGuard = "val current = WebTransfers.importGuard(context, identity, profile)"
-        assertTrue(fileImport.contains(fileGuard))
-        val guardedFile = fileImport.substringAfter(fileGuard)
+        val fileGuard = "val guard = WebTransfers.importGuard(context, identity, profile)"
+        val entries = File(imports, "FileImport.kt").readText()
+        assertTrue(fileImport.contains("importFileEntries(context, identity, profile"))
+        assertTrue(entries.contains(fileGuard))
+        assertTrue(entries.contains("val current = { guard() && admitted() }"))
+        val guardedFile = entries.substringAfter(fileGuard)
         assertEquals(3, guardedFile.split("if (!current())").size - 1)
         assertEquals(3, guardedFile.split("stillCurrent = current").size - 1)
         val batch = File(imports, "ImportBatch.kt").readText().substringAfter("rows.forEachIndexed")

@@ -16,6 +16,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebGuideImportTest {
+    @Test fun collectionReviewCannotBecomeAGuideOrSwitchDestinations() {
+        val ticket = Review(Type.TASKS, "work")
+        assertThrows(IllegalStateException::class.java) { ticket.consume(Type.TASKS, ticket.id) }
+        assertThrows(IllegalStateException::class.java) { ticket.consume(Type.TASKS, ticket.id, "personal") }
+        ticket.consume(Type.TASKS, ticket.id, "work")
+        assertThrows(IllegalStateException::class.java) { ticket.consume(Type.TASKS, ticket.id, "work") }
+    }
+
     @Test fun onlyTheReviewedDomainCanConsumeTheTicketOnce() {
         val ticket = Review(Type.CALENDAR)
         val newer = Review(Type.CALENDAR)

@@ -16,7 +16,7 @@ import { reviewDeviceSignOut } from '@/app/lib/android-device-sign-out'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { androidNotesSettingsHref } from '@/app/lib/android-bundle'
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow, TextButton } from './rows'
-import { AndroidImportGuide } from './android-import-guide'
+import { AndroidImportGuide, CollectionImport } from './android-import-guide'
 import { takeGuideOffer } from '@/app/lib/android-guide-offer'
 import type { AndroidSettingsTopic } from './settings-list'
 import {
@@ -96,6 +96,8 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
   const transfer = useTranslations('AndroidTransfers')
+  const importHelp = useTranslations('AndroidImportGuide')
+  const [destination, setDestination] = useState<AndroidSettingsResult<'readTransfers'>['collections'][number]>()
   const [transfers, setTransfers] = useState<(AndroidSettingsResult<'readTransfers'> & { offset: number }) | null>(null)
   const notes = useTranslations('AndroidNotes')
   const [busy, setBusy] = useState(false)
@@ -118,7 +120,7 @@ export function AndroidSettingsControls({ topic, plan }: {
     // Earlier versions linked the Notes choice here.
     if (experimental && window.location.hash === '#notes') router.replace(androidNotesSettingsHref)
   }, [experimental, router])
-  useEffect(() => { setError('') }, [topic])
+  useEffect(() => { setError(''); setDestination(undefined) }, [topic])
 
   useEffect(() => {
     const client = connectAndroidSettings()
@@ -204,7 +206,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         if (stillCurrent()) setTransfers({ ...page, offset: command.args.offset })
         return
       }
-      if (command.operation === 'importCollection' || command.operation === 'exportData') {
+      if (command.operation === 'exportData') {
         // Android reports completion. A picker launch alone says nothing about the result.
         await client.request(command)
         return
@@ -486,6 +488,8 @@ export function AndroidSettingsControls({ topic, plan }: {
   function transferRows() {
     if (!account) return null
     if (!account.useWebHome) return <p className="px-4 text-sm text-[rgb(var(--muted))]">{t('unavailable')}</p>
+    if (guide && destination) return <CollectionImport client={guide.client} destination={destination}
+      close={() => { setDestination(undefined); retry() }} />
     if (!transfers) return busy || !error ? null : <TextButton onClick={retry}>{t('retryRead')}</TextButton>
     const missing = integrationTypes.filter(type => !transfers.ready.includes(type))
     const page = (offset: number) => open({ operation: 'readTransfers', args: { offset } })
@@ -500,13 +504,17 @@ export function AndroidSettingsControls({ topic, plan }: {
             ))}
           </Group>
           {missing.length > 0 && <p className="px-4 text-xs text-[rgb(var(--muted))]">{transfer('missing', { types: missing.map(type => integrationLabels[type]).join(', ') })}</p>}
+          {missing.length > 0 && <Row label={importHelp('settings')} href="/settings/android/#system-sync" />}
           <p className="px-4 text-xs text-[rgb(var(--muted))]">{transfer('warning')}</p>
         </div>
         <Group label={transfer('collections')}>
           {transfers.collections.map(({ uid, name, type, writable }) => (
             <div key={uid} role="group" aria-label={name || transfer('unnamed')}>
               <NoticeRow action={<>
-                {writable && <TextButton onClick={open({ operation: 'importCollection', args: { type, uid } })}>{transfer('import')}</TextButton>}
+                {writable && <TextButton onClick={() => {
+                  if (window.location.hash !== '#transfers') window.history.replaceState(window.history.state, '', '#transfers')
+                  setDestination({ type, uid, name, writable })
+                }}>{transfer('import')}</TextButton>}
                 <TextButton onClick={open({ operation: 'exportData', args: { type, uid } })}>{transfer('export')}</TextButton>
               </>}>
                 <span className="block text-[rgb(var(--foreground))] [overflow-wrap:anywhere]">{name || transfer('unnamed')}</span>
@@ -636,7 +644,7 @@ export function AndroidSettingsControls({ topic, plan }: {
 
   return (
     <div className="space-y-4">
-      {topic === 'transfers' && account?.useWebHome && guide && (
+      {topic === 'transfers' && account?.useWebHome && guide && !destination && (
         <AndroidImportGuide key={String(guide.autoStart)} client={guide.client} autoStart={guide.autoStart} />
       )}
       {!snapshot && !loading && (
@@ -652,7 +660,7 @@ export function AndroidSettingsControls({ topic, plan }: {
           <Row label={t('source')} href="https://github.com/silentsuite-io/silentsuite" />
         </Group>
       )}
-      {topic === 'transfers' && <ConnectedCalendarsSetting />}
+      {topic === 'transfers' && !destination && <ConnectedCalendarsSetting />}
       <fieldset disabled={!snapshot || busy} className="min-w-0 space-y-4" aria-label={experimental ? t('experimentalControls') : t('controls')}>
         {rows()}
       </fieldset>

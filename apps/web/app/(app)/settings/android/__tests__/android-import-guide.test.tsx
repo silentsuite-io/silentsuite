@@ -3,7 +3,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getMessagesForLocale } from '@/i18n/messages'
 import type { AndroidSettingsClient, AndroidSettingsResult } from '@/app/lib/android-settings-channel'
-import { AndroidImportGuide } from '../android-import-guide'
+import { AndroidImportGuide, CollectionImport } from '../android-import-guide'
 
 const id = 'a525d941-3a65-45df-9298-6285e807c280'
 const page = {
@@ -129,5 +129,55 @@ describe('Android import guide', () => {
     await screen.findByText(/too large/)
     await act(async () => { reply(page) })
     expect(screen.queryByText('Work')).toBeNull()
+  })
+})
+
+describe('Android collection import', () => {
+  function collection(type: 'calendar' | 'tasks' | 'contacts') {
+    const request = vi.fn().mockResolvedValueOnce(idle)
+    render(
+      <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
+        <CollectionImport destination={{ type, name: 'Personal', uid: 'mine', writable: true }}
+          client={{ request, close: vi.fn() }} close={vi.fn()} />
+      </NextIntlClientProvider>,
+    )
+    return request
+  }
+
+  it.each([['tasks', 'ICS'], ['calendar', 'ICS'], ['contacts', 'VCF']] as const)(
+    'reviews the destination and never relaunches the %s picker after a lost reply', async (type, format) => {
+      const request = collection(type).mockResolvedValueOnce({ ...page, free: false, sources: [] })
+        .mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ state: 'cancelled' })
+      const label = 'From a file (' + format + ')'
+      const button = await screen.findByRole('button', { name: label })
+      if (type === 'tasks') expect(screen.queryByText('From an account on this phone')).toBeNull()
+      fireEvent.click(button)
+      await screen.findByRole('button', { name: label })
+      expect(request.mock.calls.map(([command]) => command)).toEqual([
+        { operation: 'readGuideStatus', args: { type, uid: 'mine' } },
+        { operation: 'importCollection', args: { type, uid: 'mine', file: true, offset: 0, id: '' } },
+        { operation: 'startGuide', args: { type, uid: 'mine', id, target: 0, sources: 'file' } },
+        { operation: 'readGuideStatus', args: { type, uid: 'mine' } },
+      ])
+    },
+  )
+
+  it('sends only an index from the reviewed page and keeps duplicate decisions on that batch', async () => {
+    const request = collection('contacts').mockResolvedValueOnce({ ...page, free: false, more: true, phoneOnly: 3 })
+      .mockResolvedValueOnce({ ...page, free: false, sources: [{ label: 'Other', checked: false }] })
+      .mockResolvedValueOnce({ ...running, state: 'choice' }).mockResolvedValueOnce(finished)
+    fireEvent.click(await screen.findByText('From an account on this phone'))
+    await screen.findByText(/Contacts saved only on this phone/)
+    click('Next')
+    fireEvent.click(await screen.findByText('Other'))
+    await screen.findByText('Add copies')
+    expect(request).toHaveBeenLastCalledWith({
+      operation: 'startGuide', args: { type: 'contacts', uid: 'mine', id, target: 0, sources: '6' },
+    })
+    click('Add copies')
+    await screen.findByText(/Added 2 · Changed 1 · Skipped 1 · Failed 1/)
+    expect(request).toHaveBeenLastCalledWith({
+      operation: 'decideGuide', args: { type: 'contacts', uid: 'mine', id, choice: 'copy' },
+    })
   })
 })

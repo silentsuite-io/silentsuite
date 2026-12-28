@@ -7,35 +7,25 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.os.Bundle
-import android.provider.CalendarContract
-import android.provider.ContactsContract
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.commit
-import at.bitfire.ical4android.*
-import at.bitfire.vcard4android.Contact
-import at.bitfire.vcard4android.ContactsStorageException
-import ezvcard.io.CannotParseException
 import io.silentsuite.sync.Constants.ETEBASE_TYPE_ADDRESS_BOOK
 import io.silentsuite.sync.Constants.ETEBASE_TYPE_CALENDAR
 import io.silentsuite.sync.Constants.ETEBASE_TYPE_TASKS
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
-import io.silentsuite.sync.resource.*
-import io.silentsuite.sync.syncadapter.ContactsSyncManager
 import io.silentsuite.sync.ui.Refreshable
-import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.webapp.WebTransfers
+import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.importlocal.ResultFragment.ImportResult
 import io.silentsuite.sync.utils.ProgressDialogHelper
-import io.silentsuite.sync.utils.TaskProviderHandling
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
-import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
@@ -43,7 +33,6 @@ import java.nio.charset.StandardCharsets
 
 class ImportFragment : DialogFragment() {
     private lateinit var account: Account
-    private lateinit var uid: String
     private lateinit var enumType: CollectionInfo.Type
 
     private var inputStream: InputStream? = null
@@ -64,7 +53,6 @@ class ImportFragment : DialogFragment() {
             return
         }
         account = identity.account
-        uid = identity.collectionUid
         enumType = type
         isCancelable = false
         retainInstance = true
@@ -258,217 +246,23 @@ class ImportFragment : DialogFragment() {
         }
 
         suspend fun loadInBackground(): ImportResult {
-            val result = ImportResult()
-
-            try {
-                val context = requireContext()
-                val identity = CollectionLifecycleIdentity.from(arguments)
-                if (identity == null || !identity.validate(context)) {
-                    closeSelectedInput()
-                    return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
-                }
-                val importReader = InputStreamReader(
-                        inputStream ?: throw FileNotFoundException("Failed to open selected file."),
-                        StandardCharsets.UTF_8
-                )
-
-                try {
-                    val current = WebTransfers.importGuard(context, identity, profile)
-                    val missingUid = { entry: String ->
-                        DeviceImport.fileUid(identity.creationId, uid, identity.collectionType, entry)
-                    }
-                    val progress = { _: Int, _: Int -> entryProcessed() }
-                    if (enumType == CollectionInfo.Type.CALENDAR) {
-                        val events = Event.eventsFromReader(importReader, missingUid = missingUid)
-
-                        if (events.isEmpty()) {
-                            Logger.log.warning("No calendar events found in selected file.")
-                            result.e = Exception("No calendar events found in the selected file.")
-                            return result
-                        }
-
-                        result.total = events.size.toLong()
-
-                        finishParsingFile(events.size)
-
-                        if (!current())
-                            return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
-                        val provider = context.contentResolver.acquireContentProviderClient(CalendarContract.CONTENT_URI)
-                        if (provider == null) {
-                            result.e = Exception("Failed to acquire calendar content provider.")
-                            return result
-                        }
-
-                        try {
-                            fun destination() = DeviceImporter.destinationCalendar(account, provider, uid)
-                            val ready = destination()
-                            if (ready !is DeviceImporter.Destination.Ready) throw FileNotFoundException()
-                            val calendar = ready.collection
-                            importBatch(events, result, { requireNotNull(it.uid) }, calendar::importMatches,
-                                choose = {
-                                    val choice = chooseDuplicates()
-                                    val checked = destination()
-                                    if (checked !is DeviceImporter.Destination.Ready || checked.collection.id != calendar.id)
-                                        throw DeviceImporter.StaleRoute()
-                                    choice
-                                }, stillCurrent = current, progress = progress) { event, target, existing ->
-                                event.uid = target
-                                if (existing != null) existing.updateAsDirty(event)
-                                else LocalEvent(calendar, event, target, null).addAsDirty()
-                            }
-                        } finally {
-                            provider.release()
-                        }
-                    } else if (enumType == CollectionInfo.Type.TASKS) {
-                        val tasks = Task.tasksFromReader(importReader, missingUid)
-
-                        if (tasks.isEmpty()) {
-                            Logger.log.warning("No tasks found in selected file.")
-                            result.e = Exception("No tasks found in the selected file.")
-                            return result
-                        }
-
-                        result.total = tasks.size.toLong()
-
-                        finishParsingFile(tasks.size)
-
-                        if (!current())
-                            return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
-                        val providerName = TaskProviderHandling.getWantedTaskSyncProvider(context)
-                        if (providerName == null) {
-                            result.e = Exception("Failed to acquire tasks content provider.")
-                            return result
-                        }
-
-                        val provider = TaskProvider.acquire(context, providerName)
-                        if (provider == null) {
-                            result.e = Exception("Failed to acquire tasks content provider.")
-                            return result
-                        }
-
-                        try {
-                            fun destination() = LocalTaskList.findByName(account, provider, LocalTaskList.Factory, uid)
-                            val list = destination() ?: throw FileNotFoundException()
-                            importBatch(tasks, result, { requireNotNull(it.uid) }, list::importMatches,
-                                choose = {
-                                    val choice = chooseDuplicates()
-                                    if (TaskProviderHandling.getWantedTaskSyncProvider(context) != providerName ||
-                                        destination()?.id != list.id) throw DeviceImporter.StaleRoute()
-                                    choice
-                                }, stillCurrent = current, progress = progress,
-                                prepare = { it.remapTaskLinks(tasks) }) { task, target, existing ->
-                                task.uid = target
-                                if (existing != null) existing.updateAsDirty(task)
-                                else LocalTask(list, task, target, null).addAsDirty()
-                            }
-                        } finally {
-                            provider.close()
-                        }
-                    } else if (enumType == CollectionInfo.Type.ADDRESS_BOOK) {
-                        val uidToLocalId = HashMap<String?, Long>()
-                        val downloader = ContactsSyncManager.ResourceDownloader(context)
-                        val parseResult = Contact.fromReaderLenient(importReader, downloader, missingUid)
-                        val contacts = parseResult.contacts
-                        result.failed = parseResult.failed.toLong()
-
-                        if (contacts.isEmpty() && parseResult.failed == 0) {
-                            Logger.log.warning("No contacts found in selected file.")
-                            result.e = Exception("No contacts found in the selected file.")
-                            return result
-                        }
-
-                        result.total = (contacts.size + parseResult.failed).toLong()
-
-                        finishParsingFile(contacts.size)
-
-                        if (!current())
-                            return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
-                        val provider = context.contentResolver.acquireContentProviderClient(ContactsContract.RawContacts.CONTENT_URI)
-                        if (provider == null) {
-                            result.e = Exception("Failed to acquire contacts content provider.")
-                            return result
-                        }
-
-                        try {
-                            fun destination() = DeviceImporter.destinationAddressBook(context, account, provider, uid)
-                            val ready = destination()
-                            if (ready !is DeviceImporter.Destination.Ready) throw FileNotFoundException()
-                            val book = ready.collection
-                            val generation = book.importGeneration(context)
-                            // Groups refer to source UIDs even when a member was copied under a new UID.
-                            val ordered = contacts.sortedBy { it.group }
-                            val memberCounts = contacts.filterNot { it.group }.groupingBy { it.uid }.eachCount()
-                            importBatch(ordered, result, { requireNotNull(it.uid) }, book::importMatches,
-                                choose = {
-                                    val choice = chooseDuplicates()
-                                    val checked = destination()
-                                    if (checked !is DeviceImporter.Destination.Ready || checked.collection.account != book.account ||
-                                        checked.collection.importGeneration(context) != generation)
-                                        throw DeviceImporter.StaleRoute()
-                                    choice
-                                }, stillCurrent = current, progress = progress,
-                                skipped = { card, existing ->
-                                    if (!card.group && existing is LocalContact)
-                                        uidToLocalId[card.uid] = checkNotNull(existing.id)
-                                }) { card, target, existing ->
-                                val original = card.uid
-                                card.uid = target
-                                if (card.group) {
-                                    // Never partially replace a group's membership after a failed or ambiguous match.
-                                    val members = card.members.map { member ->
-                                        when (memberCounts[member]) {
-                                            null -> checkNotNull((book.importMatches(member).singleOrNull() as? LocalContact)?.id)
-                                            1 -> checkNotNull(uidToLocalId[member])
-                                            else -> error("Ambiguous group member")
-                                        }
-                                    }
-                                    if (existing != null) (existing as LocalGroup).updateAsDirty(card, members)
-                                    else LocalGroup(book, card, target, null).createAsDirty(members)
-                                } else {
-                                    val row = if (existing != null) {
-                                        (existing as LocalContact).apply { updateAsDirty(card) }
-                                    } else {
-                                        LocalContact(book, card, target, null).apply { createAsDirty() }
-                                    }
-                                    uidToLocalId[original] = checkNotNull(row.id)
-                                }
-                            }
-                        } finally {
-                            provider.release()
-                        }
-                    }
-                } finally {
-                    importReader.close()
-                    inputStream = null
-                }
-
-                return result
-            } catch (e: DeviceImporter.StaleRoute) {
-                result.e = e
-                return result
-            } catch (e: FileNotFoundException) {
-                result.e = e
-                result.failureMessage = this@ImportFragment.context?.getString(R.string.import_dialog_failed_generic)
-                return result
-            } catch (e: CannotParseException) {
-                Logger.log.warning("Contact import parse failed: ${e.javaClass.name}")
-                result.e = e
-                result.failureMessage = this@ImportFragment.context?.getString(R.string.import_dialog_contacts_parse_failed)
-                return result
-            } catch (e: InvalidCalendarException) {
-                result.e = e
-                result.failureMessage = this@ImportFragment.context?.getString(R.string.import_dialog_failed_generic)
-                return result
-            } catch (e: IOException) {
-                result.e = e
-                result.failureMessage = this@ImportFragment.context?.getString(R.string.import_dialog_failed_generic)
-                return result
-            } catch (e: ContactsStorageException) {
-                result.e = e
-                result.failureMessage = this@ImportFragment.context?.getString(R.string.import_dialog_failed_generic)
-                return result
+            val context = requireContext()
+            val identity = CollectionLifecycleIdentity.from(arguments)
+            if (identity == null || !identity.validate(context)) {
+                closeSelectedInput()
+                return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
             }
-
+            try {
+                return InputStreamReader(
+                    inputStream ?: throw FileNotFoundException("Failed to open selected file."),
+                    StandardCharsets.UTF_8
+                ).use { reader ->
+                    importFileEntries(context, identity, profile, reader, ImportResult(), { chooseDuplicates() },
+                        { done, total -> if (done == 0) finishParsingFile(total) else entryProcessed() })
+                }
+            } finally {
+                inputStream = null
+            }
         }
     }
 

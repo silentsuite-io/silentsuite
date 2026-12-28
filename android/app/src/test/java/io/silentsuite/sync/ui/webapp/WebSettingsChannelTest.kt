@@ -6,6 +6,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebSettingsChannelTest {
+    @Test fun collectionImportAcceptsOnlyAFileOrOneDeviceSourceAndNoRawUri() {
+        val review = WebSettingsProtocol.Operation.importCollection
+        val args = mapOf("type" to "tasks", "uid" to "work", "offset" to 0L, "id" to "", "file" to true)
+        assertTrue(review.accepts(args))
+        assertFalse(review.accepts(args + ("file" to false)))
+        assertFalse(review.accepts(args + ("uri" to "content://other")))
+        assertFalse(review.accepts(args + ("uid" to "../other")))
+        val id = "1cbdac1d-b7c7-4665-89d7-6aa745cbcdb0"
+        val device = args + mapOf("type" to "contacts", "id" to id, "file" to false, "offset" to 6L)
+        assertTrue(review.accepts(device))
+        assertFalse(review.accepts(device + ("offset" to 1L)))
+        val start = WebSettingsProtocol.Operation.startGuide
+        val pick = mapOf("type" to "tasks", "uid" to "work", "target" to 0L, "id" to id, "sources" to "file")
+        assertTrue(start.accepts(pick))
+        assertFalse(start.accepts(pick + ("sources" to "0")))
+        assertTrue(start.accepts(pick + mapOf("type" to "calendar", "sources" to "6")))
+        assertFalse(start.accepts(pick + mapOf("type" to "contacts", "sources" to "0,1")))
+    }
+
     @Test
     fun guideRequiresTransferFragmentAndBoundedSelections() {
         val page = "https://example.org/settings/android/"
