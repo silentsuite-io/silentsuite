@@ -486,6 +486,7 @@
   },
   "AndroidNotes": {
     "nativeOwns": "Su questo dispositivo le note si aprono nell’editor Android. Per usare Note qui, cambia l’editor delle note.",
+    "sendingFirst": "Le modifiche dell’editor Android vengono inviate per prime. Poi Note si apre qui.",
     "checking": "Verifica delle modifiche alle note non sincronizzate…",
     "nativeBlocked": "Sincronizza o controlla le note in Android prima di cambiare editor.",
     "syncNow": "Sincronizza ora",

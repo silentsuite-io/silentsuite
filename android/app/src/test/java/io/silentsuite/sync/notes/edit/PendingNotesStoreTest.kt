@@ -1695,6 +1695,18 @@ class PendingNotesStoreTest {
         assertEquals(PendingNotesStore.NoteDiscard.Done, store.discard("n2", held.version, PendingNotesStore.digestOf(held.blob)))
     }
 
+    @Test fun `a per-note discard takes a waiting change of a store no run serves, checked against the text shown`() {
+        store.saveLocal("n1", "b1", "r1", blob("waiting"), isCreate = false)
+        val shown = entry("n1")
+        val before = filesOf(dir)
+        assertEquals(PendingNotesStore.NoteDiscard.Changed(store.read("n1")),
+            store.discard("n1", shown.version, PendingNotesStore.digestOf(blob("other text")), unserved = true))
+        assertEquals("nothing was deleted", before, filesOf(dir))
+        assertEquals(PendingNotesStore.NoteDiscard.Done,
+            store.discard("n1", shown.version, PendingNotesStore.digestOf(shown.blob), unserved = true))
+        assertEquals(PendingNotesStore.Read.Missing, store.read("n1"))
+    }
+
     @Test fun `a per-note discard takes text the permit names or holds back, which no run sends, and says when it cannot be read`() {
         store.saveLocal("n1", "b1", "r1", blob("a"), isCreate = false)
         store.saveLocal("n2", "b1", "r1", blob("b"), isCreate = false)
@@ -4937,6 +4949,32 @@ class PendingNotesStoreTest {
 
     // ---- what a removal of the account would lose, in one step, for a removal guard ----
 
+    @Test fun `only readable held text lets Notes move to the web editor`() {
+        val s = identityStore(tmp.newFolder("no_backup_held"))
+        fun onlyHeld(): Boolean {
+            val hold = PendingNotesStore.RemovalHold()
+            return try {
+                s.onlyHeldText(s.removalCheck(hold))
+            } finally {
+                hold.release()
+            }
+        }
+        assertFalse("an empty store is clean, not held", onlyHeld())
+        saved(s.saveLocal("n1", "b1", "r1", blob("a"), isCreate = false))
+        assertFalse("a waiting change is sent first", onlyHeld())
+        assertEquals(PendingNotesStore.HoldOutcome.HELD, s.hold("n1", HeldReason.READ_ONLY, now = 1))
+        val before = filesOf(s.dir)
+        assertTrue(onlyHeld())
+        assertEquals("the held text stays as it is", before, filesOf(s.dir))
+        assertFalse("only under a hold", s.onlyHeldText(s.removalCheck()))
+        saved(s.saveLocal("n2", "b1", "r1", blob("b"), isCreate = false))
+        assertFalse("one waiting change among held text", onlyHeld())
+        assertEquals(PendingNotesStore.HoldOutcome.HELD, s.hold("n2", HeldReason.READ_ONLY, now = 2))
+        assertTrue(onlyHeld())
+        File(s.dir, "n2.note").writeBytes(blob("damaged"))
+        assertFalse("a file that cannot be read", onlyHeld())
+    }
+
     @Test fun `a removal hold a check took refuses every save into the store and writes nothing until each hold is released`() {
         val noBackup = tmp.newFolder("no_backup")
         val s = identityStore(noBackup)
@@ -6946,7 +6984,9 @@ class PendingNotesStoreTest {
         // The Notes screens ask too, to show the cached notes, not close, while a stopped discard keeps the store closed.
         val heldScreen = "io/silentsuite/sync/ui/notes/HeldTextFragment.kt"
         val loader = "io/silentsuite/sync/ui/notes/NotesLoader.kt"
-        assertEquals("only these ask whether a discard stopped", listOf(settings, notebook, heldScreen, loader), callersOf("clearStopped"))
+        val stored = "io/silentsuite/sync/ui/notes/StoredNotes.kt"
+        assertEquals("only these ask whether a discard stopped", listOf(settings, notebook, heldScreen, loader, stored),
+            callersOf("clearStopped"))
         // The removal guard also reads from memory which stores stopped.
         val guard = "io/silentsuite/sync/ui/PendingNotesRemovalGuard.kt"
         assertEquals(listOf(guard, settings, notebook), callersOf("stoppedIn"))
@@ -6966,7 +7006,7 @@ class PendingNotesStoreTest {
         val main = File("src/main/java")
         val call = Regex("\\.\\s*(?:release|discard)\\s*\\(\\s*[^)\\s]|::\\s*(?:release|discard)\\b")
         val others = listOf("NotebookLeaveOrDelete.discard(", "LoginFlowOwnerRegistry.release(", "UnsyncedNotesStores.discard(",
-            "hold::release")
+            "hold::release", "StoredNotes.release(", "StoredNotes.discard(", "model.discard(row)")
         val found = main.walk().filter { it.isFile && it.extension in setOf("kt", "java") }
             .map { file ->
                 file.relativeTo(main).invariantSeparatorsPath to file.readText().replace("\r\n", "\n")
@@ -6981,10 +7021,15 @@ class PendingNotesStoreTest {
                 }.filter { (_, line) -> others.none { line.contains(it) } }
             }.toList()
         val held = "io/silentsuite/sync/ui/notes/HeldTextFragment.kt"
-        assertEquals(listOf(held, held), found.map { it.first })
-        assertEquals("one Try again", 1, found.count { it.second.contains("store.release(uid)") })
+        val stored = "io/silentsuite/sync/ui/notes/StoredNotes.kt"
+        assertEquals(mapOf(held to 2, stored to 3), found.groupingBy { it.first }.eachCount())
+        assertEquals("one Try again each", setOf(held, stored),
+            found.filter { it.second.contains("store.release(uid)") }.map { it.first }.toSet())
         assertEquals("one discard, checked against the version and the text shown", 1,
             found.count { it.second.contains("it.discard(uid, shown, digest)") })
+        // The recovery screen's discard, and the one that ends a move, are checked the same way.
+        assertEquals(1, found.count { it.second.contains("it.store.discard(uid, shown, digest, unserved = it.unserved)") })
+        assertEquals(1, found.count { it.second.contains("opened.store.discard(uid, row.version, row.digest, unserved = opened.unserved)") })
     }
 
     @Test fun `outside the store's package only the note editor saves text and opens or closes an editor handle`() {

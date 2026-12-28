@@ -85,6 +85,20 @@ export function useAndroidNotesVisible() {
   return useSyncExternalStore(subscribe, () => isAndroidBundle && !!androidNotesFingerprint(), () => false)
 }
 
+let unsyncedNotesEpoch = -1
+
+/** Text from the old Android editor still waits on this device, to be sent or reviewed. */
+export function publishAndroidUnsyncedNotes(value: boolean) {
+  const next = value ? getAccountEpoch() : -1
+  if (next === unsyncedNotesEpoch) return
+  unsyncedNotesEpoch = next
+  for (const listener of listeners) listener()
+}
+
+export function useAndroidUnsyncedNotes() {
+  return useSyncExternalStore(subscribe, () => isAndroidBundle && isCurrentAccountEpoch(unsyncedNotesEpoch), () => false)
+}
+
 export function captureAndroidNotesAccess(type: string, fingerprint?: string) {
   if (!isAndroidBundle || type !== 'notes') return () => true
   const proof = notesOwner

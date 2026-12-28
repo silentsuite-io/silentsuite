@@ -486,6 +486,7 @@
   },
   "AndroidNotes": {
     "nativeOwns": "Notizen werden auf diesem Gerät im Android-Editor geöffnet. Ändere den Notizen-Editor, um Notizen hier zu verwenden.",
+    "sendingFirst": "Änderungen aus dem Android-Editor werden zuerst gesendet. Danach öffnen sich Notizen hier.",
     "checking": "Notizen werden auf nicht synchronisierte Änderungen geprüft …",
     "nativeBlocked": "Synchronisiere oder überprüfe deine Android-Notizen, bevor du den Editor wechselst.",
     "syncNow": "Jetzt synchronisieren",

@@ -1,12 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package io.silentsuite.sync.widgets
 
+import android.accounts.Account
+import android.accounts.AccountManager
 import android.content.Intent
 import android.content.ContentUris
 import android.view.WindowManager
 import android.widget.EditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import io.silentsuite.sync.notes.NativeNotesCustody
+import io.silentsuite.sync.ui.AppRoutes
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.notes.NotesActivity
+import io.silentsuite.sync.ui.webapp.WebHome
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.dmfs.tasks.contract.TaskContract.Tasks
 import kotlin.coroutines.resume
@@ -65,6 +71,22 @@ class SuiteActionActivity : BaseActivity() {
                         WidgetRefresh.refresh(applicationContext)
                         return@launch
                     }
+                    (row.note != null || row.create == "note") && inWebNotes(account) -> {
+                        val generation = checkNotNull(WidgetOptions.generation(applicationContext, account))
+                        // The web editor picks its usual notebook. Ask only when the widget is limited to some.
+                        val books = if (row.note != null || options.choices.isEmpty() ||
+                            WidgetKind.placed(applicationContext, binding.id) != WidgetKind.RECENT) emptyList()
+                        else withContext(Dispatchers.IO) {
+                            WidgetNotes.read(applicationContext, options, books = true)
+                                .filter { opaqueKey(it.book) in options.choices }
+                        }
+                        val book = if (books.isEmpty()) null
+                            else books[choose(R.string.widget_book, books.map { it.name }) ?: return@launch].book
+                        check(binding.options(applicationContext) == options && WidgetNotes.enabled(applicationContext, options))
+                        AppRoutes.note(applicationContext, ExactAccountIdentity(account.type, account.name, generation),
+                            row.note?.uid, book)
+                    }
+                    // Only for an account the web app cannot open yet.
                     row.note != null || row.create == "note" -> {
                         val note = row.note ?: run {
                             val books = withContext(Dispatchers.IO) {
@@ -112,6 +134,13 @@ class SuiteActionActivity : BaseActivity() {
                 finish()
             }
         }
+    }
+
+    /** Also while Android still owns Notes: the web app takes them over as it opens. */
+    private fun inWebNotes(account: Account): Boolean {
+        val generation = WidgetOptions.generation(applicationContext, account) ?: return false
+        return NativeNotesCustody.webOwns(AccountManager.get(applicationContext), account, generation) ||
+            WebHome.canOpen(applicationContext, ExactAccountIdentity(account.type, account.name, generation))
     }
 
     private suspend fun choose(title: Int, names: List<String>): Int? {

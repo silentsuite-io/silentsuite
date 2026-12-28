@@ -837,6 +837,13 @@
     <string name="notes_held_discard_unsure">Dieser Text wurde möglicherweise gelöscht, möglicherweise aber auch nicht. Wenn er noch aufgeführt ist, verwirf ihn erneut.</string>
     <string name="notes_held_store_discarded">Alle nicht synchronisierten Notizen dieses Kontos wurden verworfen, daher ist dieser Text weg.</string>
     <string name="notes_held_discard_failed">Das Verwerfen wurde nicht abgeschlossen. Der Text ist noch auf diesem Gerät.</string>
+    <string name="notes_stored_sign_in">Melde dich wieder bei diesem Konto an, um diesen Text zu lesen.</string>
+    <string name="notes_stored_discard_all">Alle verwerfen</string>
+    <string name="notes_stored_move">Verschieben</string>
+    <string name="notes_stored_moved">In das Notizbuch verschoben.</string>
+    <string name="notes_stored_copied">In das Notizbuch kopiert. Der Text ist noch hier.</string>
+    <string name="notes_stored_move_failed">Deine Notizbücher sind nicht erreichbar. Der Text wurde behalten.</string>
+    <string name="notes_stored_no_notebook">Kein Notizbuch kann diesen Text aufnehmen. Erstelle zuerst eines.</string>
     <string name="notes_delete_note">Notiz löschen</string>
     <string name="notes_delete_title">Diese Notiz löschen?</string>
     <string name="notes_delete_text">Die Notiz verschwindet jetzt aus dieser Liste und wird bei der nächsten Synchronisierung der Notizen vom Server gelöscht. Wenn ein anderes Gerät sie vorher ändert, wird sie nicht gelöscht und erscheint wieder.</string>

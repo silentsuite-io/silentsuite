@@ -4,6 +4,7 @@
     android:id="@+id/held_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/semantic_background"
     android:fillViewport="true">
 
     <LinearLayout
@@ -35,6 +36,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/spacing_8"
+            android:layout_marginBottom="@dimen/spacing_16"
             android:textAppearance="@style/TextAppearance.Material3.BodyMedium"
             android:textColor="@color/semantic_on_surface"
             android:visibility="gone" />
@@ -54,6 +56,16 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical" />
+        <!-- Only where the whole store can be discarded from: Settings, Unsynced Notes. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/held_discard_all"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:layout_marginTop="@dimen/spacing_16"
+            android:text="@string/notes_stored_discard_all"
+            android:visibility="gone" />
 
     </LinearLayout>
 </ScrollView>

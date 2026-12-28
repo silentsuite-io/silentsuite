@@ -29,7 +29,6 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.ui.DebugInfoActivity
-import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.wake.EXTRA_CALENDAR_WAKE

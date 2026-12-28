@@ -9,6 +9,7 @@ import androidx.annotation.VisibleForTesting
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.widgets.WidgetNotes
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
@@ -68,9 +69,14 @@ object NotesSyncCoordinator {
         forceRefresh: Boolean = false,
     ): NotesSyncPolicy.Decision {
         require(creationId.isNotBlank()) { "Notes sync needs the exact account generation" }
-        val admission = NativeNotesCustody.acquire(context, account, creationId) ?: return NotesSyncPolicy.Decision.DROPPED
+        val admission = admission(context, account, creationId) ?: return NotesSyncPolicy.Decision.DROPPED
         return admission.use { enqueue(context, account, creationId, trigger, requestId, forceRefresh) }
     }
+
+    /** While the web editor owns Notes, a run only fetches, and only for a placed note widget ([NotesSyncRunner]). */
+    private fun admission(context: Context, account: Account, creationId: String): AutoCloseable? =
+        NativeNotesCustody.acquire(context, account, creationId)
+            ?: AutoCloseable {}.takeIf { WidgetNotes.needsCopy(context, account, creationId) }
 
     private fun enqueue(
         context: Context, account: Account, creationId: String, trigger: NotesSyncPolicy.Trigger,
@@ -88,9 +94,10 @@ object NotesSyncCoordinator {
         return decision
     }
 
-    /** Called by the adapters after an uncorrelated sync; only runs when Notes is enabled. */
+    /** Called by the adapters after an uncorrelated sync; only runs when Notes is enabled or a note widget reads it. */
     fun piggybackAfterAdapterSync(context: Context, account: Account, creationId: String) {
-        if (!AccountSettings.notesEnabled(AccountManager.get(context), account)) return
+        if (!AccountSettings.notesEnabled(AccountManager.get(context), account) &&
+            !WidgetNotes.needsCopy(context, account, creationId)) return
         request(context, account, creationId, NotesSyncPolicy.Trigger.PIGGYBACK, null)
     }
 
@@ -179,7 +186,7 @@ object NotesSyncCoordinator {
         notify(identity)
         var listedCollections = false
         try {
-            val admission = NativeNotesCustody.acquire(appContext, account, identity.creationId) ?: return
+            val admission = admission(appContext, account, identity.creationId) ?: return
             admission.use {
                 val override = runnerOverride
                 listedCollections = if (override != null) {

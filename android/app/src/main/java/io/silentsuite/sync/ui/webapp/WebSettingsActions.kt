@@ -52,13 +52,13 @@ import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.account.SystemAppActions
-import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.ClientCertificateSelection
 import io.silentsuite.sync.ui.NativeSyncSettings
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
+import io.silentsuite.sync.ui.UnsyncedNotesActivity
 import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.SchedulingDiagnostics
 import io.silentsuite.sync.ui.etebase.CollectionActivity
@@ -140,16 +140,41 @@ internal class WebSettingsActions(
     private val startingNotes = Mutex()
 
     /**
-     * Web home shows Notes without a switch. An account with native Notes off has nothing to confirm.
-     * One that uses the Android editor keeps it, because choosing that editor turns native Notes on,
-     * and unsynced native text blocks the move.
+     * Web home shows Notes without a switch. Changes that still wait in the Android editor's store are sent first,
+     * so the move happens when that run is done. Held text stays in Unsynced Notes.
      */
     private suspend fun startNotesInWebHome(row: ExactAccountIdentity, canSwitch: () -> Boolean): Unit = startingNotes.withLock {
-        fun unused() = !switchingToWeb && canSwitch() && notesEditor(row) == "native" &&
-            !AccountSettings.notesEnabled(manager, Account(row.name, row.type))
-        if (activity.hasBundledNotes() && unused() && moveNotesToWeb(row, ::unused))
-            io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(activity)
+        fun native() = !switchingToWeb && canSwitch() && notesEditor(row) == "native"
+        if (!activity.hasBundledNotes() || !native()) return@withLock
+        if (moveNotesToWeb(row, ::native)) io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(activity)
+        else if (native()) sendWaitingNotes(row)
     }
+
+    private var waitingNotes: NotesSyncCoordinator.Listener? = null
+
+    /** One automatic run each time the app comes forward. Whichever run ends has the page read its state again. */
+    private fun sendWaitingNotes(row: ExactAccountIdentity) {
+        if (waitingNotes != null) return
+        val listener = object : NotesSyncCoordinator.Listener {
+            override fun onNotesSyncStateChanged(identity: ExactAccountIdentity) {
+                if (identity == row && !NotesSyncCoordinator.isActive(row) && !NotesSyncCoordinator.isPending(row))
+                    activity.presentationChanged()
+            }
+        }
+        waitingNotes = listener
+        NotesSyncCoordinator.addListener(listener)
+        NotesSyncCoordinator.request(activity, Account(row.name, row.type), row.creationId, NotesSyncPolicy.Trigger.SCREEN_OPEN)
+    }
+
+    fun stopWaitingForNotes() {
+        waitingNotes?.let(NotesSyncCoordinator::removeListener)
+        waitingNotes = null
+    }
+
+    /** Whether text from the Android editor still needs a look. A store that cannot be read does too. */
+    private fun hasUnsyncedNotes(row: ExactAccountIdentity) = runCatching {
+        PendingNotesStore.forIdentity(activity, row.type, row.name, row.creationId).unsynced().anything
+    }.getOrDefault(true)
 
     private val manager get() = AccountManager.get(activity)
     private val reports = WebReports(activity)
@@ -352,7 +377,7 @@ internal class WebSettingsActions(
                     }
                 }
                 WebSettingsProtocol.Operation.readPresentation -> {
-                    fun respond(binding: String?) {
+                    fun respond(binding: String?, unsyncedNotes: Boolean = false) {
                         if (!allowed()) return
                         // Read the current modes after any disk work, never before it.
                         val result = runCatching {
@@ -360,6 +385,7 @@ internal class WebSettingsActions(
                             JSONObject().apply {
                                 state.types.keys.forEach { put(it.name.lowercase(), state.visible(it)) }
                                 put("notesEditor", notesEditor(row))
+                                if (unsyncedNotes) put("unsyncedNotes", true)
                                 if (binding != null) put("offlineBinding", binding)
                                 if (activity.hasDestination) put("destination", true)
                             }
@@ -373,9 +399,10 @@ internal class WebSettingsActions(
                     else activity.lifecycleScope.launch {
                         val binding = withContext(Dispatchers.IO) { WebOfflineBinding.read(activity, home) }
                         startNotesInWebHome(row) { canSwitchNotes() && WebHome.canOpen(activity, row) }
+                        val unsynced = withContext(Dispatchers.IO) { hasUnsyncedNotes(row) }
                         respond(binding?.takeIf {
                             WebHome.canOpen(activity, row) && WebCalendar.get().enabledProfile(row) == home
-                        })
+                        }, unsynced)
                     }
                 }
                 WebSettingsProtocol.Operation.takeDestination ->
@@ -670,6 +697,10 @@ internal class WebSettingsActions(
                 WebSettingsProtocol.Operation.setNotesAutomaticNetwork,
                 WebSettingsProtocol.Operation.setNotesSyncNowNetwork -> {
                     val admission = NativeNotesCustody.acquire(activity, account, row.creationId)
+                        // The note widgets keep their own network choice under the web editor.
+                        ?: AutoCloseable {}.takeIf {
+                            request.operation == Operation.setNotesAutomaticNetwork && notesEditor(row) == "web"
+                        }
                     if (admission == null) {
                         complete(null, if (notesEditor(row) == "web") WebSettingsProtocol.Error.WEB_NOTES
                             else WebSettingsProtocol.Error.UNAVAILABLE)
@@ -860,9 +891,7 @@ internal class WebSettingsActions(
                     feedback(R.string.app_settings_reset_hints_success)
                     done()
                 }
-                WebSettingsProtocol.Operation.recoverDeletedContacts ->
-                    done(open(AppSettingsActivity.newRecoverContactsIntent(activity, account, row.creationId)))
-                WebSettingsProtocol.Operation.openUnsyncedNotes -> done(open(AppSettingsActivity.newUnsyncedNotesIntent(activity)))
+                WebSettingsProtocol.Operation.openUnsyncedNotes -> done(open(UnsyncedNotesActivity.newIntent(activity)))
                 Operation.readCredits, Operation.readLicense -> activity.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {

@@ -284,6 +284,12 @@
             android:theme="@style/AppTheme.Material3" />
 
         <activity
+            android:name=".ui.UnsyncedNotesActivity"
+            android:theme="@style/AppTheme.Material3"
+            android:exported="false"
+            android:label="@string/settings_unsynced_notes" />
+
+        <activity
             android:name=".ui.AppSettingsActivity"
             android:exported="false"
             android:label="@string/app_settings"

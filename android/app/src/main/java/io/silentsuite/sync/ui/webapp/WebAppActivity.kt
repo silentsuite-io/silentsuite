@@ -110,6 +110,8 @@ class WebAppActivity : BaseActivity() {
         settingsChannel?.destinationChanged()
     }
 
+    internal fun presentationChanged() { settingsChannel?.presentationChanged() }
+
     internal fun takeDestination(): String? = destination.also { destination = null }
 
     private val upgrading get() = isInternalEntry && !isHome && !isSetup && intent.getBooleanExtra(EXTRA_UPGRADE, false)

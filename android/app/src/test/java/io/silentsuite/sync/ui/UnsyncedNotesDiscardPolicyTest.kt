@@ -347,8 +347,8 @@ class UnsyncedNotesDiscardPolicyTest {
             "val stopped = UnsyncedNotesDiscardPolicy.notFinished(row.directory, model.result.value)"))
         assertTrue(rows.contains(
             "summary = if (stopped) {\n                getString(R.string.notes_discard_not_finished)"))
-        assertTrue(rows.contains("isEnabled = answer != null && !stopped"))
-        val click = rows.substringAfter("setOnPreferenceClickListener {", "")
+        assertTrue(rows.contains("actionable = answer != null && !stopped"))
+        val click = rows.substringAfter("card.setOnClickListener {", "")
         val asks = click.indexOf("rowOpens(row.directory, model.result.value, model.answering)")
         assertTrue(click, asks >= 0 && asks < click.indexOf("ask(row.directory, row.owner?.name, answer)"))
         assertEquals("no other row asks", 1, Regex("\\bask\\(row\\.").findAll(fragment).count())
@@ -373,12 +373,14 @@ class UnsyncedNotesDiscardPolicyTest {
         assertEquals(stringText("notes_discard_not_finished") + " Tap to try again.",
             stringText("notes_discard_not_finished_row"))
         // Its tap, asked again at the tap and only while a row opens anything: the Retry, never ask().
-        val click = rows.substringAfter("setOnPreferenceClickListener {", "")
+        val click = rows.substringAfter("card.setOnClickListener {", "")
         val opens = click.indexOf(
             "if (UnsyncedNotesDiscardPolicy.rowOpens(row.directory, model.result.value, model.answering)) {")
-        val retries = click.indexOf("if (row.stopped) model.retryStopped(row.directory, row.owner?.name)\n" +
+        val retries = click.indexOf("if (row.stopped) model.retryStopped(row.directory, row.owner?.name)\n")
+        // Then the store's texts, and the confirmation only for a store that cannot be listed.
+        val texts = click.indexOf("else if (answer.listed) showTexts(row.directory)\n" +
             "                    else ask(row.directory, row.owner?.name, answer)")
-        assertTrue(click, opens >= 0 && retries > opens)
+        assertTrue(click, opens >= 0 && retries > opens && texts > retries)
         val model = body(fragment, "internal class UnsyncedNotesViewModel", "")
         assertTrue("an answer of nothing, as a Retry", model.contains(
             "fun retryStopped(directory: String, label: String?) =\n" +

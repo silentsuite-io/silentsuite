@@ -31,6 +31,12 @@ it('accepts a waiting destination only as an explicit true value', () => {
   expect(androidSettingsReadResults.readPresentation.safeParse({ ...snapshot, destination: '/settings/' }).success).toBe(false)
 })
 
+it('accepts waiting Android notes only as an explicit true value', () => {
+  const snapshot = { calendar: true, contacts: true, tasks: true, notesEditor: 'native' }
+  expect(androidSettingsReadResults.readPresentation.parse({ ...snapshot, unsyncedNotes: true }).unsyncedNotes).toBe(true)
+  expect(androidSettingsReadResults.readPresentation.safeParse({ ...snapshot, unsyncedNotes: 1 }).success).toBe(false)
+})
+
 it('bounds phone reviews and rejects raw provider details and incomplete progress', () => {
   const id = '1cbdac1d-b7c7-4665-89d7-6aa745cbcdb0'
   const source = { label: 'Work', checked: true }

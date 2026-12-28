@@ -10,7 +10,8 @@ import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
 import { androidDomainCanWrite, androidDomainVisible, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { clearAll, enqueue, getAll } from '@/app/lib/offline-queue'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { registerNoteEditor } from '@/app/stores/use-note-store'
+import { registerNoteEditor, useNoteStore, type StoredNote } from '@/app/stores/use-note-store'
+import { useNotebookStore, type Notebook } from '@/app/stores/use-notebook-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -31,6 +32,7 @@ const account = { getCollectionManager: () => ({ fetch: fetchCollection }) }
 const item = { uid: 'note', getContent: vi.fn(async () => 'example note'), getMeta: () => ({}) }
 let guideOffer: boolean
 let destination: string | null
+let unsyncedNotes: boolean
 let offerReads: number
 let presentationFailed: boolean
 let owner: 'native' | 'web' | 'transition'
@@ -39,6 +41,23 @@ let attempt = 0
 
 function bundle() {
   renderWithIntl(<AndroidHomePolicy><BrowserExperiments /><NotesPage /></AndroidHomePolicy>)
+}
+
+/** What the data provider would have loaded, and a create that lists its note. */
+function notesInStore() {
+  const note = (id: string, title: string): StoredNote => ({ id, uid: id, title, content: '', notebookId: 'notebook',
+    created_at: new Date(0), updated_at: new Date(0), revision: null })
+  const before = [useNoteStore.getState(), useNotebookStore.getState()] as const
+  onTestFinished(() => { useNoteStore.setState(before[0], true); useNotebookStore.setState(before[1], true) })
+  const createNote = vi.fn(async () => {
+    const created = note('new-note', '')
+    useNoteStore.setState(state => ({ notes: [...state.notes, created] }))
+    return created
+  })
+  useNoteStore.setState({ notes: [note('note', 'Shopping')], createNote })
+  useNotebookStore.setState({ activeListId: 'notebook', narrowedListIds: [],
+    lists: [{ id: 'notebook', name: 'Personal', color: '#047857', visible: true, accessLevel: 1 }] as Notebook[] })
+  return createNote
 }
 
 async function changeOwner(next: typeof owner) {
@@ -60,6 +79,7 @@ beforeEach(async () => {
   presentationFailed = false
   guideOffer = false
   destination = null
+  unsyncedNotes = false
   offerReads = 0
   router.replace.mockReset()
   router.push.mockReset()
@@ -76,7 +96,7 @@ beforeEach(async () => {
       }
       expect(operation).toBe('readPresentation')
       if (guideOffer) offerReads++
-      const result = { calendar: true, tasks: true, contacts: true, notesEditor: owner, ...(guideOffer ? { guideOffer: true } : {}), ...(destination ? { destination: true } : {}) }
+      const result = { calendar: true, tasks: true, contacts: true, notesEditor: owner, ...(guideOffer ? { guideOffer: true } : {}), ...(destination ? { destination: true } : {}), ...(unsyncedNotes ? { unsyncedNotes: true } : {}) }
       queueMicrotask(() => port.dispatchEvent(new MessageEvent('message', {
         data: JSON.stringify(presentationFailed
           ? { version: 1, id, ok: false, error: 'failed' }
@@ -130,6 +150,35 @@ describe('Notes in the Android bundle', () => {
     await changeOwner('web')
     await waitFor(() => expect(destination).toBeNull())
     expect(router.push).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens the note a widget names, without its ID in the address', async () => {
+    const createNote = notesInStore()
+    destination = '/notes/#note/note'
+    bundle()
+    expect(await screen.findByRole('textbox', { name: 'Note title' })).toHaveValue('Shopping')
+    expect(router.push).toHaveBeenCalledWith('/notes/')
+    expect(createNote).not.toHaveBeenCalled()
+  })
+
+  it('starts one new note for a widget once Notes has moved here', async () => {
+    const createNote = notesInStore()
+    owner = 'native'
+    unsyncedNotes = true
+    destination = '/notes/#new/notebook'
+    bundle()
+    expect(await screen.findByText('Changes from the Android editor are sent first. Then Notes opens here.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Unsynced Notes' })).toHaveAttribute('href', expect.stringMatching(/^\/settings\/android\/?#notes$/))
+    expect(createNote).not.toHaveBeenCalled()
+    await changeOwner('web')
+    await waitFor(() => expect(createNote).toHaveBeenCalledExactlyOnceWith({ notebookId: 'notebook' }))
+    expect(await screen.findByRole('textbox', { name: 'Note title' })).toHaveValue('')
+    await changeOwner('web')
+    expect(createNote).toHaveBeenCalledOnce()
+    // Held text stays on the device after the move, so the way to it stays too.
+    unsyncedNotes = false
+    await changeOwner('web')
+    await waitFor(() => expect(screen.queryByRole('link', { name: 'Unsynced Notes' })).toBeNull())
   })
 
   it('keeps an open editor when Android asks for another place', async () => {

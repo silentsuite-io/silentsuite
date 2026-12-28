@@ -12,9 +12,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
- * The overflow item that opens Settings, Unsynced Notes from the sign-in and setup screens, so the way out for
- * unsynced Notes is there also when no account can reach its dashboard. It opens the screen as the root of Settings
- * with no account ([AppSettingsActivity.newUnsyncedNotesIntent]), with no hub, so Back returns to the screen it came
+ * The overflow item that opens Unsynced Notes from the sign-in and setup screens, so the way out for
+ * unsynced Notes is there also when no account can reach its dashboard. It opens the device screen
+ * with no account ([UnsyncedNotesActivity.newIntent]), with no hub, so Back returns to the screen it came
  * from.
  *
  * The item is hidden only while the last read found certainly nothing to show there, by the rule that hides the
@@ -60,7 +60,7 @@ internal class UnsyncedNotesEntry(private val activity: AppCompatActivity) {
     /** Opens Unsynced Notes for this item and answers true; false for any other item. */
     fun opens(item: MenuItem): Boolean {
         if (item.itemId != ITEM_ID) return false
-        activity.startActivity(AppSettingsActivity.newUnsyncedNotesIntent(activity))
+        activity.startActivity(UnsyncedNotesActivity.newIntent(activity))
         return true
     }
 

@@ -197,6 +197,7 @@ internal class WebSettingsChannel(
         if (guide?.survivesPause != true) invalidateGuide()
         actions.invalidateReminders()
         resumed = false
+        actions.stopWaitingForNotes()
         actions.invalidateNotesAttempt()
         actions.dismissConfirmation()
     }
@@ -204,12 +205,16 @@ internal class WebSettingsChannel(
     fun close() {
         closed = true
         contactsWriterObserver?.cancel()
+        actions.stopWaitingForNotes()
         navigationRefused()
         runCatching { WebViewCompat.removeWebMessageListener(view, WebSettingsProtocol.BRIDGE) }
     }
 
     /** The page reads its presentation again and finds the waiting destination. */
     fun destinationChanged() = refresh()
+
+    /** Android's part of the page state changed without the app leaving the screen. */
+    fun presentationChanged() = refresh()
 
     fun systemSyncChanged() {
         val document = committed ?: return

@@ -281,6 +281,11 @@ class NotesOverlayTest {
         assertFalse("a change in a read-only notebook, until a run holds it", heldRow(held = null).canDiscard)
         assertTrue("a change the permit names", heldRow(held = null, confirmed = true).canDiscard)
         assertTrue("a change the permit holds back while it cannot be read", heldRow(held = null, unchecked = true).canDiscard)
+        assertTrue("a change of a store no run serves", heldRow(held = null).copy(unserved = true).canDiscard)
+        assertFalse("which has nothing to try again", heldRow().copy(unserved = true).canTryAgain)
+        assertTrue("a move ends with a discard", heldRow().canMove)
+        assertFalse("so text a run may send stays", heldRow(held = null, mayStillSync = true).canMove)
+        assertFalse("and so does text that cannot be shown", heldRow(body = null).copy(unserved = true).canMove)
         assertFalse("a file that is not the note's own", heldRow(file = "a.note.conflict").canDiscard)
         assertFalse("a note uid this store does not keep", heldRow(file = "a b.note", noteUid = "a b").canDiscard)
         assertTrue("a damaged file", unreadableRow(damaged = true).canDiscard)
@@ -292,6 +297,8 @@ class NotesOverlayTest {
         val r = io.silentsuite.sync.R.string::class.java
         fun name(id: Int?) = id?.let { wanted -> r.fields.first { it.getInt(null) == wanted }.name }
         assertEquals("notes_held_reason_rejected", name(HeldTextWording.reason(heldRow())))
+        assertEquals("no run comes for it, so nothing is promised", null,
+            name(HeldTextWording.reason(heldRow(held = null).copy(unserved = true))))
         assertEquals("notes_held_unavailable_title", name(HeldTextWording.title(heldRow(body = null))))
         assertEquals("notes_held_unavailable_reason", name(HeldTextWording.reason(heldRow(body = null))))
         assertEquals("notes_held_may_still_sync", name(HeldTextWording.reason(heldRow(held = null, mayStillSync = true))))

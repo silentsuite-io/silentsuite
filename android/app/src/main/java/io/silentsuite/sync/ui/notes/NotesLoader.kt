@@ -129,7 +129,8 @@ data class NewNoteOffer(val writable: Boolean, val discardUnfinished: Boolean, v
  * it ([PendingNotesStore.Snapshot.permitUnreadable]). [mayStillSync]: a Notes run can still send this text
  * ([NotesOverlay.mayStillSync]). [digest] names the text shown ([PendingNotesStore.digestOf]), for a discard to
  * check. [damaged]: for a file that cannot be read, its whole-file checksum fails
- * ([PendingNotesStore.Read.Unreadable.damaged]).
+ * ([PendingNotesStore.Read.Unreadable.damaged]). [unserved]: no Notes run can send from this store, because its
+ * account is gone or uses the web editor ([StoredNotes]).
  */
 internal data class HeldTextRow(
     val file: String,
@@ -145,6 +146,7 @@ internal data class HeldTextRow(
     val digest: String? = null,
     val damaged: Boolean = false,
     val permitUnchecked: Boolean = false,
+    val unserved: Boolean = false,
 ) {
     /** Copy needs the text, decrypted here. */
     val canCopy: Boolean get() = body != null
@@ -153,7 +155,7 @@ internal data class HeldTextRow(
      * Try again ([PendingNotesStore.release]) applies only to held text the user can see, that no unfinished discard
      * covers, and that the permit does not hold back.
      */
-    val canTryAgain: Boolean get() = held != null && version != null && body != null && !discardConfirmed && !permitUnchecked
+    val canTryAgain: Boolean get() = !unserved && held != null && version != null && body != null && !discardConfirmed && !permitUnchecked
 
     /**
      * One note's own file goes on its own only when the user can see what goes and no run will ever send it, the rule
@@ -165,8 +167,11 @@ internal data class HeldTextRow(
     val canDiscard: Boolean get() {
         val uid = noteUid ?: return false
         if (file != "$uid.note" || !PendingNotesStore.isNoteUid(uid)) return false
-        return if (version == null) damaged else body != null && digest != null && (held != null || discardConfirmed || permitUnchecked)
+        return if (version == null) damaged else body != null && digest != null && (held != null || discardConfirmed || permitUnchecked || unserved)
     }
+
+    /** A move ends with this text's discard, so it needs both the text and the right to discard it. */
+    val canMove: Boolean get() = canCopy && canDiscard
 }
 
 /**

@@ -79,6 +79,14 @@ internal object AppRoutes {
         }
     }.getOrNull()
 
+    /** Opens note [uid], or a new note in [notebook] or the usual one. The Notes page takes the fragment away again. */
+    fun note(context: Context, row: ExactAccountIdentity, uid: String?, notebook: String? = null): Intent =
+        web(context, row, "/notes/#" + when {
+            uid != null -> "note/${Uri.encode(uid)}"
+            notebook != null -> "new/${Uri.encode(notebook)}"
+            else -> "new"
+        })
+
     /** The native sign-out question. It removes nothing by itself. */
     fun signOut(context: Context, row: ExactAccountIdentity): Intent =
         intent(context, account(row), row.creationId, SIGN_OUT)

@@ -1050,14 +1050,15 @@ internal class PendingNotesStore private constructor(
      * A present entry goes only when no run will ever send it, decided here under the lock that [startSend] takes:
      * held text, or text the store's discard permit names, or every note while the permit cannot be read. A change a
      * run may send, even one whose notebook the screen saw as read-only, is refused ([NoteDiscard.MaySync]): a run
-     * that finds the notebook writable again would send it, so a discard of it could race the upload.
+     * that finds the notebook writable again would send it, so a discard of it could race the upload. [unserved] is the
+     * caller's word that no run serves this store: its account is gone, or its Notes are the web editor's.
      *
      * An earlier removal that unlinked a file but could not sync the directory left that removal unfinished: an
      * answer of [NoteDiscard.Missing] syncs the directory first, so the text a confirmation was for cannot come back
      * after a power loss. A removal whose unlink went through but whose directory sync failed throws
      * [RemovalNotSynced].
      */
-    fun discard(noteUid: String, shownVersion: Long?, shownDigest: String? = null): NoteDiscard = locked {
+    fun discard(noteUid: String, shownVersion: Long?, shownDigest: String? = null, unserved: Boolean = false): NoteDiscard = locked {
         val now = readEntry(noteUid)
         when (now) {
             Read.Missing -> {
@@ -1074,7 +1075,7 @@ internal class PendingNotesStore private constructor(
             is Read.Present -> when {
                 shownVersion == null || now.entry.version != shownVersion -> NoteDiscard.Changed(now)
                 shownDigest != null && digestOf(now.entry.blob) != shownDigest -> NoteDiscard.Changed(now)
-                !neverSent(now.entry) -> NoteDiscard.MaySync(now)
+                !unserved && !neverSent(now.entry) -> NoteDiscard.MaySync(now)
                 else -> {
                     removeReplacedOriginal(now.entry)
                     discarded(noteUid, now.entry.version)
@@ -2400,6 +2401,18 @@ internal class PendingNotesStore private constructor(
             permits.read(dir.name)?.covers(answer) == true -> RemovalCheck.Covered
             else -> RemovalCheck.Blocks(answer)
         }
+    }
+
+    /**
+     * Whether everything [check] counted under a hold is held text that reads fine. A waiting change or delete, a file
+     * that cannot be read and an unfinished discard are not.
+     */
+    fun onlyHeldText(check: RemovalCheck): Boolean = synchronized(lock) {
+        val counted = (check as? RemovalCheck.Blocks)?.answer ?: return false
+        if (!heldForRemoval() || counted.unreadable || !counted.listed) return false
+        val now = snapshot { false }
+        now.unreadable.isEmpty() && now.discardConfirmed.isEmpty() && now.headers.size == counted.count &&
+            now.headers.all { it.state == PendingEntry.State.HELD }
     }
 
     /** A clean count alone does not read the discard permit or detect interrupted recovery. */

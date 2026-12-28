@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { setImportTarget, takeImportTarget } from '@/app/lib/collection-link'
 import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AndroidSettingsControls } from '../settings-controls'
 import { androidSettingsTopic } from '../settings-list'
 import { acceptGuideOffer, takeGuideOffer } from '@/app/lib/android-guide-offer'
@@ -943,9 +943,24 @@ describe('Android Settings', () => {
     expect(enabled).toBe(true)
   })
 
+  it('opens device recovery without a store or account argument even when this account is clear', async () => {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, hasUnsyncedNotes: false } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('notes')
+    const entry = screen.getByRole('button', { name: 'Unsynced Notes' })
+    await waitFor(() => expect(entry).toBeEnabled())
+    fireEvent.click(entry)
+    await waitFor(() => expect(bridge.commands).toContainEqual(
+      expect.objectContaining({ operation: 'openUnsyncedNotes', args: {} })))
+  })
+
   it('keeps the Notes editor choice off until Android has confirmed the owner', async () => {
     const view = renderSettings('notes')
-    expect(screen.getByRole('button', { name: 'Notes editor' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Notes editor' })).toBeNull()
     view.unmount()
     const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
       result: command.operation === 'readDeviceSettings' ? device : { ...account, notesEditor: 'transition' } }))
@@ -990,6 +1005,36 @@ describe('Android Settings', () => {
     view.unmount()
     renderSettings('sync')
     expect(screen.queryByRole('button', { name: 'Language' })).toBeNull()
+  })
+
+  it('offers no Notes editor choice in the web home, and only sending while changes wait', async () => {
+    let settings = { ...account, useWebHome: true, notesEditor: 'native', notesEnabled: true, widgetsEnabled: true }
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? settings : null }))
+    install(bridge)
+    window.history.replaceState(null, '', '/settings/android/#notes')
+    onTestFinished(() => {
+      act(() => publishAndroidNotesOwner('native', () => null))
+      window.history.replaceState(null, '', '/')
+    })
+    replace.mockClear()
+    renderSettings('notes')
+    expect(await screen.findByText('Changes from the Android editor are sent first. Then Notes opens here.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Notes editor' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }))
+    await waitFor(() => expect(bridge.commands).toContainEqual(expect.objectContaining({ operation: 'syncNativeNotesForHandoff' })))
+
+    settings = { ...settings, notesEditor: 'web' }
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Android notes' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
+    // The note widgets keep the network choice for their own copy.
+    expect(screen.getByRole('button', { name: 'Automatic sync' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Manual sync' })).toBeNull()
+    expect(replace).not.toHaveBeenCalled()
+    act(() => publishAndroidNotesOwner('web', () => 'verified'))
+    expect(replace).toHaveBeenCalledWith('/notes/')
   })
 
   it('sets the theme of the app and of Android with one choice, and of the app alone without Android', async () => {
@@ -1072,7 +1117,7 @@ describe('Android Settings', () => {
     ['', '/settings/'], ['#unknown', '/settings/'], ['#account', '/settings/account/'],
     ['#collection/contacts/b_-1', '/settings/collection/#contacts/b_-1'],
     ['#date-time', 'Time format'], ['#calendar', 'First day of week'],
-    ['#system-sync', 'Calendar'], ['#contacts-sync', 'Contacts'], ['#notes', 'Notes editor'],
+    ['#system-sync', 'Calendar'], ['#contacts-sync', 'Contacts'], ['#notes', 'Unsynced Notes'],
   ])('opens the right place for the earlier link %s', async (hash, target) => {
     window.history.replaceState(null, '', '/settings/android/' + hash)
     replace.mockClear()
@@ -1110,7 +1155,7 @@ describe('Android Settings', () => {
       )
       expect(screen.getByRole('button', { name: 'Calendar' })).toBeInTheDocument()
       push('/settings/android/#notes')
-      expect(screen.getByRole('button', { name: 'Notes editor' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Unsynced Notes' })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Calendar' })).toBeNull()
       push('/calendar/')
       expect(replace).not.toHaveBeenCalled()
@@ -1144,7 +1189,7 @@ describe('Android Settings', () => {
     install(bridge)
     try {
       renderSettings('notes')
-      const editor = screen.getByRole('button', { name: 'Notes editor' })
+      const editor = await screen.findByRole('button', { name: 'Notes editor' })
       await waitFor(() => expect(editor).toHaveAccessibleDescription('Android'))
       choose(editor, 'This app')
       await waitFor(() => expect(editor).toHaveAccessibleDescription('This app'))

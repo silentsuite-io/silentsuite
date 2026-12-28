@@ -1,13 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package io.silentsuite.sync.widgets
 
+import android.accounts.Account
 import android.accounts.AccountManager
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.R
 import io.silentsuite.sync.notes.NativeNotesCustody
+import io.silentsuite.sync.notes.NotesSyncCoordinator
+import io.silentsuite.sync.notes.NotesSyncPolicy
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.notes.NotesLoad
 import io.silentsuite.sync.ui.notes.NotesLoader
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal object WidgetNotes {
     data class Entry(val book: String, val name: String, val uid: String?, val title: String, val edited: Long?) {
@@ -18,7 +26,44 @@ internal object WidgetNotes {
         val account = options.account(context) ?: return false
         val generation = WidgetOptions.generation(context, account) ?: return false
         val manager = AccountManager.get(context)
-        return AccountSettings.notesEnabled(manager, account) && NativeNotesCustody.canWrite(manager, account, generation)
+        return NativeNotesCustody.webOwns(manager, account, generation) ||
+            AccountSettings.notesEnabled(manager, account) && NativeNotesCustody.canWrite(manager, account, generation)
+    }
+
+    /**
+     * Whether a placed note widget reads the Android copy of this row while the web editor owns Notes. Nothing else
+     * reads it then, so without such a widget no copy is fetched. An unsaved placement counts while it is set up.
+     */
+    fun needsCopy(context: Context, account: Account, creationId: String): Boolean {
+        if (!NativeNotesCustody.webOwns(AccountManager.get(context), account, creationId) ||
+            account !in WidgetSettings.optedIn(context)) return false
+        val key = WidgetOptions.identity(context, account) ?: return false
+        val manager = AppWidgetManager.getInstance(context) ?: return false
+        return listOf(WidgetKind.PINNED, WidgetKind.RECENT).any { kind ->
+            manager.getAppWidgetIds(ComponentName(context, kind.provider)).any { id ->
+                WidgetOptions.load(context, id).let { it.accountKey == key || it.token.isEmpty() }
+            }
+        }
+    }
+
+    /** Asks for new notes for the placed note widgets of the rows whose Notes the web editor owns. */
+    fun requestCopies(context: Context) {
+        for (account in WidgetSettings.optedIn(context)) {
+            val generation = WidgetOptions.generation(context, account) ?: continue
+            if (needsCopy(context, account, generation))
+                NotesSyncCoordinator.request(context, account, generation, NotesSyncPolicy.Trigger.SCREEN_OPEN)
+        }
+    }
+
+    /** Fetches the notes to choose from while a note widget is set up. Without a connection the last copy stays. */
+    suspend fun fetchCopy(context: Context, account: Account) {
+        val generation = WidgetOptions.generation(context, account) ?: return
+        if (!needsCopy(context, account, generation) || NotesSyncCoordinator.request(context, account, generation,
+                NotesSyncPolicy.Trigger.SCREEN) == NotesSyncPolicy.Decision.DROPPED) return
+        val row = ExactAccountIdentity(account.type, account.name, generation)
+        withTimeoutOrNull(20_000) {
+            while (NotesSyncCoordinator.isPending(row) || NotesSyncCoordinator.isActive(row)) delay(100)
+        }
     }
 
     fun read(context: Context, options: WidgetOptions, books: Boolean = false): List<Entry> {

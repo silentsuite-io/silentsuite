@@ -38,6 +38,7 @@ import io.silentsuite.sync.ui.DiagnosticsPreview
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.PermissionsActivity
+import io.silentsuite.sync.ui.UnsyncedNotesActivity
 import io.silentsuite.sync.ui.UnsyncedNotesStores
 import io.silentsuite.sync.ui.account.AccountDashboardAction
 import io.silentsuite.sync.ui.account.AccountDashboardInput
@@ -164,14 +165,20 @@ class WebRecoveryActivity : BaseActivity() {
             if (offer == null) it.visibility = View.GONE
             else startActivity(HomeActivity.newKeptDataIntent(this, row, offer))
         }
-        findViewById<View>(R.id.web_recovery_sign_out).setOnClickListener { signOut() }
-        lifecycleScope.launch {
-            // Web edits waiting in the WebView's storage cannot be read without it; they are kept, not counted.
-            val unsent = withContext(Dispatchers.IO) {
-                runCatching { UnsyncedNotesStores.read(applicationContext).rows.any { it.owner == row } }.getOrDefault(false)
-            }
-            findViewById<View>(R.id.web_recovery_unsent).visibility = if (unsent) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.web_recovery_notes).setOnClickListener {
+            startActivity(UnsyncedNotesActivity.newIntent(this))
         }
+        findViewById<View>(R.id.web_recovery_sign_out).setOnClickListener { signOut() }
+    }
+
+    private fun refreshUnsent() = lifecycleScope.launch {
+        // Web edits waiting in the WebView's storage cannot be read without it; they are kept, not counted.
+        val unsent = withContext(Dispatchers.IO) {
+            runCatching { UnsyncedNotesStores.read(applicationContext).rows.any { it.owner == row } }.getOrDefault(false)
+        }
+        val visibility = if (unsent) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.web_recovery_unsent).visibility = visibility
+        findViewById<View>(R.id.web_recovery_notes).visibility = visibility
     }
 
     private fun signOut() {
@@ -204,7 +211,10 @@ class WebRecoveryActivity : BaseActivity() {
         retry.isEnabled = true
         findViewById<View>(R.id.web_recovery_add).isEnabled = true
         revalidate()
-        if (!isFinishing) refreshSync(resume = true)
+        if (!isFinishing) {
+            refreshSync(resume = true)
+            refreshUnsent()
+        }
     }
 
     override fun onPause() {

@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui
 
+import io.silentsuite.sync.ui.webapp.WebSettingsProtocol
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,7 +25,7 @@ class UnsyncedNotesContractTest {
 
     @Test fun `the Unsynced Notes files name no network, session or sync start`() {
         assertTrue(files.map { it.name }.containsAll(listOf("UnsyncedNotesStores.kt", "UnsyncedNotesDiscardPolicy.kt",
-            "UnsyncedNotesFragment.kt", "UnsyncedNotesEntry.kt")))
+            "UnsyncedNotesActivity.kt", "UnsyncedNotesFragment.kt", "UnsyncedNotesEntry.kt")))
         val forbidden = listOf("HttpClient", "EtebaseLocalCache", "getEtebase", "etebaseSession", "KEY_ETEBASE_SESSION",
             "okhttp", "java.net", "NotesSyncRunner", "requestSync", ".request(", "clearAll")
         for (file in files) {
@@ -72,7 +73,7 @@ class UnsyncedNotesContractTest {
         assertFalse("no account read in the screen", fragment.contains("AccountManager"))
 
         val others = listOf("UnsyncedNotesDiscardPolicy.kt", "AppSettingsActivity.kt", "UnsyncedNotesEntry.kt",
-            "setup/LoginActivity.kt", "setup/PostLoginSetupActivity.kt")
+            "UnsyncedNotesActivity.kt", "setup/LoginActivity.kt", "setup/PostLoginSetupActivity.kt")
         for (name in others) {
             assertEquals(name, emptyList<String>(), storeCall.findAll(code(File(ui, name))).map { it.value }.toList())
         }
@@ -101,22 +102,43 @@ class UnsyncedNotesContractTest {
         assertTrue(entry.contains(
             "menu.add(Menu.NONE, ITEM_ID, Menu.NONE, R.string.settings_unsynced_notes).apply {\n" +
             "            setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)\n            isVisible = shown\n        }"))
-        assertTrue(entry.contains("activity.startActivity(AppSettingsActivity.newUnsyncedNotesIntent(activity))"))
+        assertTrue(entry.contains("activity.startActivity(UnsyncedNotesActivity.newIntent(activity))"))
         // Help's item has no id, so 0; resource ids and android.R.id.home are 0x01000000 and above.
         assertTrue(UnsyncedNotesEntry.ITEM_ID in 1 until 0x01000000)
 
-        // Settings with no account at all, and the screen itself as the root: no hub, so the sign-in screen reaches
-        // neither Recover deleted contacts nor any account's categories, and Back returns to it.
-        val settings = File(ui, "AppSettingsActivity.kt").readText().replace("\r\n", "\n")
-        val intent = settings.substringAfter("fun newUnsyncedNotesIntent(context: Context): Intent =", "")
-            .substringBefore("\n\n")
-        assertTrue(intent, intent.contains("newIntent(context).putExtra(EXTRA_UNSYNCED_NOTES, true)"))
-        assertFalse(intent.contains("EXTRA_ACCOUNT") || intent.contains("EXTRA_CREATION_ID"))
-        assertTrue(settings.contains(
-            "if (intent.getBooleanExtra(EXTRA_UNSYNCED_NOTES, false)) showUnsyncedNotesAsRoot()"))
-        val root = body(settings, "private fun showUnsyncedNotesAsRoot() {")
-        assertTrue(root.contains("replace(android.R.id.content, UnsyncedNotesFragment()).commitNow()") &&
-            !root.contains("addToBackStack"))
+        val activity = code(File(ui, "UnsyncedNotesActivity.kt"))
+        assertTrue(activity.contains("fun newIntent(context: Context) = Intent(context, UnsyncedNotesActivity::class.java)"))
+        assertTrue(activity.contains("replace(android.R.id.content, UnsyncedNotesFragment()).commitNow()"))
+        for (word in listOf("putExtra", "addToBackStack", "WebView", "AppSettingsActivity", "AccountManager")) {
+            assertFalse(word, activity.contains(word))
+        }
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.substringAfter("android:name=\".ui.UnsyncedNotesActivity\"", "")
+            .substringBefore("/>").contains("android:exported=\"false\""))
+    }
+
+    @Test fun `the device list is native and web settings can only launch it`() {
+        val fragment = code(File(ui, "UnsyncedNotesFragment.kt"))
+        assertTrue(fragment.contains("class UnsyncedNotesFragment : Fragment(R.layout.fragment_unsynced_notes)"))
+        assertFalse(fragment.contains("PreferenceFragmentCompat"))
+        assertFalse(fragment.contains("WebView"))
+        val operation = WebSettingsProtocol.Operation.openUnsyncedNotes
+        assertTrue(operation.accepts(emptyMap()))
+        for (key in listOf("directory", "account", "discard")) {
+            assertFalse(operation.accepts(mapOf(key to "value")))
+        }
+        val request = WebSettingsProtocol.Request("id", operation, emptyMap())
+        assertTrue(request.allowedOn("/settings/android/", settings = true))
+        assertFalse(request.allowedOn("/notes/", settings = false))
+        val actions = code(File(ui, "webapp/WebSettingsActions.kt"))
+        assertTrue(actions.contains("Operation.openUnsyncedNotes -> done(open(UnsyncedNotesActivity.newIntent(activity)))"))
+        for (word in listOf("UnsyncedNotesStores", "UnsyncedNotesListing", "NotesRemovalSection", "forDirectory(")) {
+            assertFalse(word, actions.contains(word))
+        }
+        val settings = code(File(ui, "AppSettingsActivity.kt"))
+        assertTrue(settings.contains("startActivity(UnsyncedNotesActivity.newIntent(activity))"))
+        assertTrue(settings.contains("if (intent.getBooleanExtra(EXTRA_UNSYNCED_NOTES, false)) {\n" +
+            "            startActivity(UnsyncedNotesActivity.newIntent(this))\n            finish()"))
     }
 
     @Test fun `the setup screen offers the item outside render and below onCreate`() {

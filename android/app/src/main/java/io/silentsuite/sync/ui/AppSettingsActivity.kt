@@ -66,9 +66,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
 
-/** An address book offered by Settings → Recover deleted contacts; identifiers and name only. */
-internal data class RecoveryAddressBook(val uid: String, val name: String)
-
 internal const val RECOVERY_NONE_KEY = "recover_deleted_contacts_none"
 
 internal fun recoveryAddressBookKey(account: Account, addressBookUid: String) =
@@ -94,30 +91,11 @@ class AppSettingsActivity : BaseActivity() {
         private const val STATE_EXPLICIT_ACCOUNT = "state_explicit_account"
         private const val STATE_CATEGORY = "state_category"
 
-        /**
-         * No-network instrumentation seam for the address books the recovery picker lists for one
-         * exact account generation. Production reads the account's local collection cache.
-         */
-        @VisibleForTesting
-        @JvmField internal var recoveryAddressBooksOverride: ((Context, Account, String) -> List<RecoveryAddressBook>)? = null
-
         /** Global settings have no account identity and intentionally carry no account extra. */
         fun newIntent(context: Context): Intent = Intent(context, AppSettingsActivity::class.java)
 
-        /** Opens Unsynced Notes as the root of Settings, with no hub ([newUnsyncedNotesIntent]). */
-        internal const val EXTRA_UNSYNCED_NOTES = "unsynced_notes"
-        private const val EXTRA_RECOVER_CONTACTS = "recover_contacts"
-
-        /**
-         * Settings, Unsynced Notes, for the sign-in and setup screens: no account extra, as global Settings, and the
-         * screen itself as the root, so neither Recover deleted contacts nor any account's categories are one tap away,
-         * and Back returns to the screen that opened it.
-         */
-        internal fun newUnsyncedNotesIntent(context: Context): Intent =
-            newIntent(context).putExtra(EXTRA_UNSYNCED_NOTES, true)
-
-        internal fun newRecoverContactsIntent(context: Context, account: Account, creationId: String): Intent =
-            newIntent(context, account, creationId).putExtra(EXTRA_RECOVER_CONTACTS, true)
+        // Older removal notifications still target Settings with this extra.
+        private const val EXTRA_UNSYNCED_NOTES = "unsynced_notes"
 
         internal fun newIntent(context: Context, category: SettingsCategory): Intent =
             newIntent(context).putExtra(EXTRA_CATEGORY, category.route)
@@ -146,6 +124,11 @@ class AppSettingsActivity : BaseActivity() {
         selectedCreationId = accountRoute.creationId
         hasExplicitAccountRoute = accountRoute.explicit
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra(EXTRA_UNSYNCED_NOTES, false)) {
+            startActivity(UnsyncedNotesActivity.newIntent(this))
+            finish()
+            return
+        }
         currentCategory = savedInstanceState?.getString(STATE_CATEGORY)?.let(SettingsCategory::fromRoute)
             ?: SettingsCategory.fromRoute(intent.getStringExtra(EXTRA_CATEGORY))
 
@@ -158,27 +141,9 @@ class AppSettingsActivity : BaseActivity() {
             updateTitle()
         }
         if (savedInstanceState == null) {
-            if (intent.getBooleanExtra(EXTRA_UNSYNCED_NOTES, false)) showUnsyncedNotesAsRoot()
-            else if (intent.getBooleanExtra(EXTRA_RECOVER_CONTACTS, false)) {
-                if (!hasExplicitAccountRoute || exactSelectedAccount() == null) {
-                    finish()
-                    return
-                }
-                supportFragmentManager.beginTransaction()
-                    .replace(android.R.id.content, RecoverContactsFragment()).commitNow()
-                updateTitle()
-            } else showCategory(currentCategory, addToBackStack = false)
+            showCategory(currentCategory, addToBackStack = false)
         } else
             updateTitle()
-    }
-
-    /**
-     * The menu route of the sign-in and setup screens: Unsynced Notes in place of the hub, with an empty back stack.
-     * Committed at once, since the back-stack listener that sets the title runs only on a change of the back stack.
-     */
-    private fun showUnsyncedNotesAsRoot() {
-        supportFragmentManager.beginTransaction().replace(android.R.id.content, UnsyncedNotesFragment()).commitNow()
-        updateTitle()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -242,12 +207,6 @@ class AppSettingsActivity : BaseActivity() {
     internal fun showRecoverContacts() {
         supportFragmentManager.beginTransaction().replace(android.R.id.content, RecoverContactsFragment())
             .addToBackStack(RecoverContactsFragment::class.java.name).commit()
-    }
-
-    /** Settings → Unsynced Notes, on the back stack of the hub. */
-    internal fun showUnsyncedNotes() {
-        supportFragmentManager.beginTransaction().replace(android.R.id.content, UnsyncedNotesFragment())
-            .addToBackStack(UnsyncedNotesFragment::class.java.name).commit()
     }
 
     internal fun showCategory(category: SettingsCategory, addToBackStack: Boolean = true) {
@@ -316,7 +275,7 @@ class AppSettingsActivity : BaseActivity() {
             findPreference<Preference>(UNSYNCED_NOTES_KEY)?.apply {
                 isVisible = false
                 setOnPreferenceClickListener {
-                    activity.showUnsyncedNotes()
+                    startActivity(UnsyncedNotesActivity.newIntent(activity))
                     true
                 }
             }
@@ -345,7 +304,7 @@ class AppSettingsActivity : BaseActivity() {
             val appContext = requireContext().applicationContext
             lifecycleScope.launch {
                 val loaded = withContext(Dispatchers.IO) {
-                    targets.map { (account, creationId) -> Triple(account, creationId, loadAddressBooks(appContext, account, creationId)) }
+                    targets.map { (account, creationId) -> Triple(account, creationId, RecoveryAddressBooks.load(appContext, account, creationId)) }
                 }
                 if (!isAdded) return@launch
                 // Publish only generations that are still current; a replaced account shows nothing.
@@ -383,28 +342,6 @@ class AppSettingsActivity : BaseActivity() {
             }
             startActivity(io.silentsuite.sync.ui.etebase.CollectionActivity.newRecoveryIntent(context, account, creationId, addressBookUid))
             return true
-        }
-
-        private fun loadAddressBooks(context: Context, account: Account, creationId: String): List<RecoveryAddressBook>? {
-            if (ExactAccountRouting.validate(account, creationId, App.accountType, AccountManager.get(context)) == null)
-                return null
-            if (BuildConfig.DEBUG) recoveryAddressBooksOverride?.let { return it(context, account, creationId) }
-            return try {
-                val settings = AccountSettings(context, account)
-                val cache = io.silentsuite.sync.EtebaseLocalCache.getInstance(context, account.name)
-                io.silentsuite.sync.HttpClient.Builder(context).setForeground(true).build().use { httpClient ->
-                    val colMgr = io.silentsuite.sync.EtebaseLocalCache.getEtebase(context, httpClient.okHttpClient, settings).collectionManager
-                    synchronized(cache) {
-                        cache.decodableCollectionList(colMgr, io.silentsuite.sync.Constants.ETEBASE_TYPE_ADDRESS_BOOK) { _, error ->
-                            // The binding's message can quote a decrypted value; log only the exception class.
-                            io.silentsuite.sync.log.Logger.log.warning("Skipping an address book that could not be decoded: ${error.javaClass.name}")
-                        }
-                    }.map { RecoveryAddressBook(it.col.uid, it.meta.name.orEmpty()) }
-                }
-            } catch (e: Exception) {
-                io.silentsuite.sync.log.Logger.log.warning("Could not list address books for recovery: ${e.javaClass.name}")
-                null
-            }
         }
     }
 

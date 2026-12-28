@@ -17,7 +17,7 @@ class HttpClientClosedContractTest {
     private val callers = listOf(
             "ui/setup/BaseConfigurationFinder.kt",
             "ui/etebase/CollectionActivity.kt",
-            "ui/AppSettingsActivity.kt",
+            "ui/RecoveryAddressBooks.kt",
             "ui/ChangeEncryptionPasswordActivity.kt",
             "ui/account/AccountActivity.kt",
             "ui/AccountInfoViewModel.kt"
@@ -31,7 +31,7 @@ class HttpClientClosedContractTest {
 
     @Test
     fun shortLivedCallersCloseTheClientWhenTheirWorkEnds() {
-        for (path in listOf("ui/setup/BaseConfigurationFinder.kt", "ui/AppSettingsActivity.kt",
+        for (path in listOf("ui/setup/BaseConfigurationFinder.kt", "ui/RecoveryAddressBooks.kt",
                 "ui/ChangeEncryptionPasswordActivity.kt"))
             assertTrue(path, Regex("""HttpClient\.Builder\([^\n]*\)(\.setForeground\(true\))?\.build\(\)\.use \{ httpClient ->""")
                     .containsMatchIn(source(path)))

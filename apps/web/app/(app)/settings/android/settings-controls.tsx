@@ -129,6 +129,7 @@ export function AndroidSettingsControls({ topic, plan }: {
   const router = useRouter()
   const notesVisible = useAndroidNotesVisible()
   const [openAfterSwitch, setOpenAfterSwitch] = useState(false)
+  const waitingForNotes = useRef(false)
   useEffect(() => {
     // The Notes tab links here for consent. Wait for the shell to verify the new owner and session.
     if (openAfterSwitch && notesVisible && window.location.hash === '#notes') router.replace('/notes/')
@@ -209,6 +210,14 @@ export function AndroidSettingsControls({ topic, plan }: {
           if (topic === 'transfers' && next.account.useWebHome) {
             const autoStart = takeGuideOffer(epoch)
             setGuide(previous => previous?.client === client && !autoStart ? previous : { client, autoStart })
+          }
+          // The Notes tab leads here while the last Android changes are sent. Go on to Notes after that.
+          if (topic === 'notes' && next.account.useWebHome) {
+            if (next.account.notesEditor === 'native') waitingForNotes.current = true
+            else if (next.account.notesEditor === 'web' && waitingForNotes.current) {
+              waitingForNotes.current = false
+              setOpenAfterSwitch(true)
+            }
           }
           setSnapshot(next)
         }
@@ -539,13 +548,15 @@ export function AndroidSettingsControls({ topic, plan }: {
     return (
       <>
         <Group>
-          <ChoiceRow label={notes('editor')} value={editor === 'transition' ? undefined : editor} disabled={editor === 'transition'} placeholder={placeholder}
+          {/* The web home moves Notes over by itself once every change is sent. */}
+          {account && !account.useWebHome && <ChoiceRow label={notes('editor')} value={editor === 'transition' ? undefined : editor} disabled={editor === 'transition'} placeholder={placeholder}
             options={notesEditors} labels={{ web: notes('editorWeb'), native: notes('editorAndroid') }}
-            onChange={owner => void run({ operation: 'beginNotesHandoff', args: { owner } })} />
+            onChange={owner => void run({ operation: 'beginNotesHandoff', args: { owner } })} />}
+          {account?.useWebHome && editor === 'native' && <div role="status"><NoticeRow>{notes('sendingFirst')}</NoticeRow></div>}
           {checkingNotes ? <div role="status"><NoticeRow>{notes('checking')}</NoticeRow></div>
             : editor === 'transition' && <div role="status"><NoticeRow>{notes('checkFailed')}</NoticeRow></div>}
           {blockedNotes && <div role="alert"><NoticeRow>{notes(blockedNotes === 'native' ? 'nativeBlocked' : 'webBlocked')}</NoticeRow></div>}
-          {blockedNotes === 'native' && account?.notesEnabled &&
+          {(blockedNotes === 'native' || (account?.useWebHome && editor === 'native')) && account?.notesEnabled &&
             <Row label={notes('syncNow')} onClick={open({ operation: 'syncNativeNotesForHandoff', args: {} })} />}
         </Group>
         {/* Android refuses these while the web editor owns Notes. */}
@@ -560,9 +571,15 @@ export function AndroidSettingsControls({ topic, plan }: {
             </>}
           </Group>
         )}
-        {account?.hasUnsyncedNotes && (
-          <Group><Row label={notes('unsyncedNotes')} onClick={open({ operation: 'openUnsyncedNotes', args: {} })} /></Group>
+        {/* The note widgets still fetch their own copy of the notes. */}
+        {editor === 'web' && account?.widgetsEnabled && (
+          <Group label={t('widgets')}>
+            <ChoiceRow label={t('notesAutomaticNetwork')} value={account.notesAutomaticNetwork} options={notesNetworkPolicies} labels={networkLabels}
+              onChange={policy => void run({ operation: 'setNotesAutomaticNetwork', args: { policy } })} />
+          </Group>
         )}
+        {/* The device may hold unmatched changes even when this account is clear. */}
+        <Group><Row label={notes('unsyncedNotes')} onClick={open({ operation: 'openUnsyncedNotes', args: {} })} /></Group>
       </>
     )
   }

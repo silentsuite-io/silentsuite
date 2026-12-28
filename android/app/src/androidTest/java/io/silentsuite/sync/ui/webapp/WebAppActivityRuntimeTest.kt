@@ -94,6 +94,7 @@ import io.silentsuite.sync.dataexport.AndroidDataExporter
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.notes.NotesSyncCoordinator
+import io.silentsuite.sync.notes.edit.HeldReason
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.resource.LocalCalendar
@@ -120,7 +121,6 @@ import io.silentsuite.sync.ui.CurrentAccountSignOutViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.PermissionsActivity
-import io.silentsuite.sync.ui.RecoveryAddressBook
 import io.silentsuite.sync.ui.UnsyncedNotesDialogFragment
 import io.silentsuite.sync.ui.UnsyncedNotesSignOutPolicy
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
@@ -3362,15 +3362,23 @@ class WebAppActivityRuntimeTest {
             val row = identity(unused)
             assertEquals("web", homeNotesOwner(unused))
             assertFalse(AccountSettings.notesEnabled(manager, unused))
-            // The same write as confirming the Android editor in Settings: it stays chosen.
+            // An account that still used the Android editor moves over as well.
             assertTrue(AccountSettings.writeNotesEditor(manager, unused, row.creationId,
                 checkNotNull(WebCalendar.get().ownProfile(row)).name, AccountSettings.Companion.NotesEditor.NATIVE,
                 enableNative = true))
-            assertEquals("native", homeNotesOwner(unused))
+            assertEquals("web", homeNotesOwner(unused))
 
-            val native = homeAccount("home-notes-native")
-            assertTrue(AccountSettings.writeNotesEnabled(manager, native, true))
-            assertEquals("native", homeNotesOwner(native))
+            // Held text is never sent by itself. It stays in its store, and the page links to it.
+            val held = homeAccount("home-notes-held")
+            val heldRow = identity(held)
+            val heldStore = PendingNotesStore.forIdentity(context, heldRow.type, heldRow.name, heldRow.creationId)
+            assertTrue(heldStore.saveLocal("fixture-home-held", "fixture-notebook", "r1", byteArrayOf(1), isCreate = false)
+                is PendingNotesStore.SaveOutcome.Saved)
+            assertEquals(PendingNotesStore.HoldOutcome.HELD,
+                heldStore.hold("fixture-home-held", HeldReason.READ_ONLY, now = 1L))
+            assertEquals("web", homeNotesOwner(held))
+            assertEquals(1, heldStore.unsynced().count)
+            heldStore.discard("fixture-home-held")
 
             val pending = homeAccount("home-notes-pending")
             val pendingRow = identity(pending)
@@ -4090,31 +4098,10 @@ class WebAppActivityRuntimeTest {
         val account = addHostedAccount("channel-removal")
         val sibling = addHostedAccount("channel-removal-sibling")
         val activeBefore = ActiveAccountManager.getActiveIdentity(context)
-        val recoveryRows = CopyOnWriteArrayList<ExactAccountIdentity>()
-        AppSettingsActivity.recoveryAddressBooksOverride = { _, row, creationId ->
-            recoveryRows.add(ExactAccountIdentity(row.type, row.name, creationId))
-            listOf(RecoveryAddressBook("test-book", "Fixture address book"))
-        }
         try {
             launch(account).use { scenario ->
                 awaitPage(scenario, START_TITLE)
                 loadSettings(scenario)
-                postSettings(scenario, "recoverDeletedContacts")
-                val recovery = await("the native recovery picker") {
-                    onMain {
-                        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                            .filterIsInstance<AppSettingsActivity>().singleOrNull()
-                    }
-                }
-                try {
-                    await("the recovery picker loads its exact account") { recoveryRows.firstOrNull() }
-                    assertEquals(listOf(identity(account)), recoveryRows.toList())
-                } finally {
-                    onMain { recovery.finish() }
-                }
-                await("the WebView resumes after recovery") {
-                    true.takeIf { scenario.state == Lifecycle.State.RESUMED }
-                }
                 awaitSettings(scenario)
                 val preview = settingsCommand(scenario, "readSignOutCount").getJSONObject("result")
                 assertEquals(1, preview.length())
@@ -4169,7 +4156,6 @@ class WebAppActivityRuntimeTest {
                 }
             }
         } finally {
-            AppSettingsActivity.recoveryAddressBooksOverride = null
             if (activeBefore != null) onMain { ActiveAccountManager.setActiveAccount(context, activeBefore) }
         }
 

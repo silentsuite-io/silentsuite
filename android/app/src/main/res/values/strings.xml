@@ -959,6 +959,13 @@
     <string name="notes_held_discard_unsure">This text may or may not have been deleted. If it is still listed, discard it again.</string>
     <string name="notes_held_store_discarded">All of this account\'s unsynced Notes were discarded, so this text is gone.</string>
     <string name="notes_held_discard_failed">The discard did not finish. The text is still on this device.</string>
+    <string name="notes_stored_sign_in">Sign in to this account again to read this text.</string>
+    <string name="notes_stored_discard_all">Discard all</string>
+    <string name="notes_stored_move">Move</string>
+    <string name="notes_stored_moved">Moved to the notebook.</string>
+    <string name="notes_stored_copied">Copied to the notebook. The text is still here.</string>
+    <string name="notes_stored_move_failed">Couldn\'t reach your notebooks. The text was kept.</string>
+    <string name="notes_stored_no_notebook">No notebook can take this text. Create one first.</string>
     <!-- Deleting a note from the note screen: the toolbar item, the confirmation, the separate discard of unsynced text, what the screen says after each answer, and the notebook list's notice that a delete was not done. -->
     <string name="notes_delete_note">Delete note</string>
     <string name="notes_delete_title">Delete this note?</string>

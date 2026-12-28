@@ -19,8 +19,9 @@ internal object HeldTextWording {
         row.permitUnchecked -> R.string.notes_held_permit_unchecked
         row.discardConfirmed -> R.string.notes_held_discard_confirmed
         row.mayStillSync -> if (row.body != null) R.string.notes_held_may_still_sync else R.string.notes_held_may_still_sync_unreadable
-        row.body == null -> R.string.notes_held_unavailable_reason
-        row.held == null -> R.string.notes_held_not_writable
+        // The recovery screen says once, above the rows, what opens them.
+        row.body == null -> if (row.unserved) null else R.string.notes_held_unavailable_reason
+        row.held == null -> if (row.unserved) null else R.string.notes_held_not_writable
         else -> heldReason(row.held)
     }
 

@@ -100,7 +100,6 @@ export interface AndroidSettingsArgs {
   setTheme: { mode: Theme }
   setAppLanguage: { language: typeof androidAppLanguages[number] }
   resetHints: NoArgs
-  recoverDeletedContacts: NoArgs
   openUnsyncedNotes: NoArgs
   saveReportDraft: { owner: string; text: string }
   readReportDraft: { owner: string; offset: number }
@@ -225,6 +224,7 @@ export const androidSettingsReadResults = {
   readPresentation: z.object({
     guideOffer: z.literal(true).optional(),
     destination: z.literal(true).optional(),
+    unsyncedNotes: z.literal(true).optional(),
     connectedCalendarsEnabled: z.boolean().optional(),
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
     offlineBinding: z.string().regex(/^[0-9a-f]{64}$/).optional(),

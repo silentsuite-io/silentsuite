@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.thread
 
 class WidgetOptionsActivity : BaseActivity() {
     private val id by lazy { intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1) }
@@ -81,6 +82,8 @@ class WidgetOptionsActivity : BaseActivity() {
         loading = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
+                    if (kind == WidgetKind.PINNED || kind == WidgetKind.RECENT)
+                        WidgetNotes.fetchCopy(applicationContext, account)
                     when {
                         kind == WidgetKind.QUICK -> WidgetBinding.quickActions(applicationContext, options)
                         kind == WidgetKind.TASKS || kind == WidgetKind.TODAY ->
@@ -184,6 +187,7 @@ class WidgetOptionsActivity : BaseActivity() {
                 WidgetSettings.clearViews(applicationContext)
                 WidgetRefresh.refresh(applicationContext)
                 WidgetRefresh.schedule(applicationContext, replaceContentJob = true)
+                thread { WidgetNotes.requestCopies(applicationContext) }
                 finish()
             }
         }

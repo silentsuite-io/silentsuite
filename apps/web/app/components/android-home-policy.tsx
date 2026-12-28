@@ -8,9 +8,10 @@ import { AndroidOfflineAccount } from './protected-route'
 import { AndroidSystemSync } from './system-sync-page'
 import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, publishAndroidNotesOwner, publishAndroidOfflineBinding, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
+import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, publishAndroidNotesOwner, publishAndroidOfflineBinding, publishAndroidPresentation, publishAndroidUnsyncedNotes, setAndroidNotesUnverified, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession, isAndroidAppPage } from '@/app/lib/android-bundle'
 import { hasOpenEditor } from '@/app/lib/open-editor'
+import { offerNoteTarget } from '@/app/lib/android-note-target'
 import { showWarningToast } from '@/app/stores/use-toast-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -78,7 +79,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       if (!path || !allowed() || !isAndroidAppPage(path.split('#')[0])) return
       // Leave an open editor and its draft alone.
       if (hasOpenEditor()) showWarningToast(t('finishEditing'))
-      else router.push(path)
+      else router.push(offerNoteTarget(path) ? '/notes/' : path)
     }
     const refresh = async () => {
       const reading = ++read
@@ -123,6 +124,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
         if (!currentRead()) return
         publishAndroidOfflineBinding(presentation.offlineBinding, readFingerprint)
         publishAndroidPresentation(presentation, revision)
+        publishAndroidUnsyncedNotes(!!presentation.unsyncedNotes)
         setReady(true)
         setFailed(false)
         if (presentation.destination) await openDestination()

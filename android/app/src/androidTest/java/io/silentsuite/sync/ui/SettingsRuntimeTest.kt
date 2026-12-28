@@ -20,6 +20,7 @@ import android.service.notification.StatusBarNotification
 import android.system.Os
 import android.system.OsConstants
 import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
@@ -31,7 +32,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.preference.ListPreference
 import androidx.preference.Preference
-import androidx.preference.PreferenceCategory
+import androidx.core.view.children
 import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ActivityScenario
@@ -565,7 +566,7 @@ class SettingsRuntimeTest {
         }
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val listed = java.util.Collections.synchronizedList(mutableListOf<Pair<Account, String>>())
-        AppSettingsActivity.recoveryAddressBooksOverride = { _, account, creationId ->
+        RecoveryAddressBooks.loadOverride = { _, account, creationId ->
             listed += account to creationId
             listOf(RecoveryAddressBook("recovery-book-a", "Recovery book A"),
                 RecoveryAddressBook("recovery-book-b", "Recovery book B"))
@@ -709,7 +710,7 @@ class SettingsRuntimeTest {
             }
         } finally {
             instrumentation.removeMonitor(launches)
-            AppSettingsActivity.recoveryAddressBooksOverride = null
+            RecoveryAddressBooks.loadOverride = null
             listOf(active, selected).forEach { account ->
                 if (manager.getAccountsByType(account.type).any { it == account })
                     removeAccountAndWait(manager, account)
@@ -1083,7 +1084,7 @@ class SettingsRuntimeTest {
         val b = notes.orphanFolder()
         val c = notes.orphanFolder()
         notes.assertClean(a, b, c)
-        val monitor = android.app.Instrumentation.ActivityMonitor(AppSettingsActivity::class.java.name, null, false)
+        val monitor = android.app.Instrumentation.ActivityMonitor(UnsyncedNotesActivity::class.java.name, null, false)
         val unmatched = context.getString(R.string.notes_store_unmatched)
         val one = context.resources.getQuantityString(R.plurals.notes_store_unsynced, 1, 1)
         val unlisted = context.getString(R.string.notes_store_unlisted)
@@ -1107,7 +1108,7 @@ class SettingsRuntimeTest {
             instrumentation.addMonitor(monitor)
             ActivityScenario.launch<LoginActivity>(Intent(context, LoginActivity::class.java)).use { login ->
                 try {
-                    // 1. The sign-in menu opens Settings with no account, and the screen as its root.
+                    // 1. The sign-in menu opens the device screen with no account or Settings hub.
                     login.onActivity { activity ->
                         val menu = MenuBuilder(activity)
                         assertTrue(activity.onCreateOptionsMenu(menu))
@@ -1115,8 +1116,8 @@ class SettingsRuntimeTest {
                         assertEquals(context.getString(R.string.settings_unsynced_notes), item.title.toString())
                         assertTrue(activity.onOptionsItemSelected(item))
                     }
-                    val opened = monitor.waitForActivityWithTimeout(10_000) as AppSettingsActivity
-                    assertTrue(opened.intent.getBooleanExtra(AppSettingsActivity.EXTRA_UNSYNCED_NOTES, false))
+                    val opened = monitor.waitForActivityWithTimeout(10_000) as UnsyncedNotesActivity
+                    assertTrue(opened.intent.extras?.isEmpty != false)
                     assertFalse(opened.intent.hasExtra(AppSettingsActivity.EXTRA_ACCOUNT))
                     assertFalse(opened.intent.hasExtra(AppSettingsActivity.EXTRA_CREATION_ID))
                     var settings = notes.resumedSettings(null)
@@ -1251,7 +1252,7 @@ class SettingsRuntimeTest {
                     }
                     notes.assertFiles("C's folder, back", c, heldAside)
 
-                    // 8. Back once leaves Settings for the sign-in screen.
+                    // 8. Back once leaves Unsynced Notes for the sign-in screen.
                     val last = settings
                     instrumentation.runOnMainSync { last.onBackPressedDispatcher.onBackPressed() }
                     notes.await("Settings closed") { last.isDestroyed }
@@ -1333,7 +1334,7 @@ class SettingsRuntimeTest {
                     home.findPreference<Preference>(AppSettingsActivity.HomeFragment.UNSYNCED_NOTES_KEY)!!
                         .performClick()
                 }
-                val settings = notes.resumedSettings(null)
+                var settings = notes.resumedSettings(null)
                 notes.awaitRows(settings, listOf(UnsyncedNotesOnDevice.Row(row, account.name, two), others))
 
                 // 4. Discard: every file goes, but the folder cannot be shown gone, so the discard is not finished.
@@ -1372,7 +1373,7 @@ class SettingsRuntimeTest {
                 // 6. Leaving the screen takes its result and the bar away, yet the store's state keeps the row: it says
                 // the discard did not finish and is the Retry. Tapped while notes-pending still cannot be listed, it is
                 // not finished again, and is never an acknowledgement.
-                notes.leaveAndReopen(settings, uncounted)
+                settings = notes.leaveAndReopen(settings, uncounted)
                 notes.awaitRows(settings, listOf(retryRow, others))
                 assertEquals("a new screen holds no result", false to null, notes.confirmationOf(settings))
                 notes.tapRow(settings, folder)
@@ -1391,7 +1392,7 @@ class SettingsRuntimeTest {
                 val closed = PendingNotesStore.forIdentity(context, account.type, account.name, generation)
                 assertEquals(UnsyncedNotes.NOTHING, closed.unsynced())
                 assertTrue(closed.clearStopped())
-                notes.leaveAndReopen(settings, uncounted)
+                settings = notes.leaveAndReopen(settings, uncounted)
                 notes.awaitRows(settings, listOf(retryRow))
                 notes.tapRow(settings, folder)
                 notes.awaitSnackbar(settings, context.getString(R.string.notes_discard_done))
@@ -1407,6 +1408,7 @@ class SettingsRuntimeTest {
             assertEquals("no Notes run", 0, notes.runs.get())
             notes.probe.assertNoneOnMain()
         } finally {
+            notes.finishSettings()
             notes.restore(folder)
             if (added) removeAccountAndWait(manager, account)
             ActiveAccountManager.clearActiveAccount(context)
@@ -1684,7 +1686,7 @@ class SettingsRuntimeTest {
         try {
             notes.isolate()
             addIdLess(context, notes, manager, account)
-            ActivityScenario.launch<AppSettingsActivity>(AppSettingsActivity.newUnsyncedNotesIntent(context)).use {
+            ActivityScenario.launch<UnsyncedNotesActivity>(UnsyncedNotesActivity.newIntent(context)).use {
                 // 1. The section lists the account, and its tap opens the confirmation.
                 val settings = notes.resumedSettings(null)
                 notes.awaitSection(settings, listOf(row))
@@ -2145,9 +2147,12 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
             .filterIsInstance<AppSettingsActivity>().singleOrNull()
 
-    /** The one resumed Settings screen, once it is not [other]. */
-    fun resumedSettings(other: AppSettingsActivity?): AppSettingsActivity =
-        awaitValue("a resumed Settings screen") { resumedSettingsNow()?.takeIf { it !== other } }
+    /** The resumed device screen, once it is not [other]. */
+    fun resumedSettings(other: UnsyncedNotesActivity?): UnsyncedNotesActivity =
+        awaitValue("a resumed Unsynced Notes screen") {
+            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<UnsyncedNotesActivity>().singleOrNull()?.takeIf { it !== other }
+        }
 
     /** The Settings hub row reads [text], and shows. */
     fun awaitHubSummary(text: String) = await("the hub row to read \"$text\"") {
@@ -2157,20 +2162,25 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         row != null && row.isVisible && row.summary?.toString() == text
     }
 
-    private fun screenOf(settings: AppSettingsActivity): UnsyncedNotesFragment? {
+    private fun screenOf(settings: UnsyncedNotesActivity): UnsyncedNotesFragment? {
         settings.supportFragmentManager.executePendingTransactions()
         return settings.supportFragmentManager.findFragmentById(android.R.id.content) as? UnsyncedNotesFragment
     }
 
-    private fun rowsOf(settings: AppSettingsActivity): List<Row>? {
-        val screen = screenOf(settings)?.preferenceScreen ?: return null
-        return (0 until screen.preferenceCount).map { screen.getPreference(it) }
-            .filter { it.key != UnsyncedNotesFragment.KEY_REMOVAL }
-            .map { Row(it.key, it.title?.toString(), it.summary?.toString(), it.isEnabled && it.isSelectable) }
-    }
+    private fun ViewGroup.rows() = children.map { card ->
+        val summary = card.findViewById<TextView>(R.id.unsynced_summary)
+        val enabled = card.isEnabled && card.isClickable
+        assertEquals(enabled, card.isFocusable)
+        assertEquals(enabled, card.findViewById<View>(R.id.unsynced_next).visibility == View.VISIBLE)
+        Row(card.tag as String, card.findViewById<TextView>(R.id.unsynced_title).text.toString(),
+            summary.text.toString().takeIf { summary.visibility == View.VISIBLE }, enabled)
+    }.toList()
+
+    private fun rowsOf(settings: UnsyncedNotesActivity): List<Row>? =
+        screenOf(settings)?.view?.findViewById<ViewGroup>(R.id.unsynced_stores)?.rows()
 
     /** The screen shows exactly [expected], in order. */
-    fun awaitRows(settings: AppSettingsActivity, expected: List<Row>) {
+    fun awaitRows(settings: UnsyncedNotesActivity, expected: List<Row>) {
         var shown: List<Row>? = null
         try {
             awaitValue("rows") { rowsOf(settings).also { shown = it }?.takeIf { it == expected } }
@@ -2179,15 +2189,19 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         }
     }
 
-    fun tapRow(settings: AppSettingsActivity, folder: String) {
+    /** Taps the row of [folder]; when that opens the store's texts, goes on to their Discard all. */
+    fun tapRow(settings: UnsyncedNotesActivity, folder: String) {
         instrumentation.runOnMainSync {
-            screenOf(settings)!!.findPreference<Preference>(UnsyncedNotesFragment.rowKey(folder))!!.performClick()
+            screenOf(settings)!!.requireView().findViewWithTag<View>(UnsyncedNotesFragment.rowKey(folder))!!.performClick()
+            settings.supportFragmentManager.executePendingTransactions()
+            settings.findViewById<View>(R.id.held_discard_all)?.performClick()
+            settings.supportFragmentManager.executePendingTransactions()
         }
         instrumentation.waitForIdleSync()
     }
 
     /** The dialog of [step] for the store in [folder], while it shows. */
-    fun dialogOf(settings: AppSettingsActivity, step: Step, folder: String): AlertDialog? {
+    fun dialogOf(settings: UnsyncedNotesActivity, step: Step, folder: String): AlertDialog? {
         val screen = screenOf(settings) ?: return null
         screen.childFragmentManager.executePendingTransactions()
         val shown = screen.childFragmentManager.findFragmentByTag(UnsyncedNotesDiscardDialogFragment.tag(step, folder))
@@ -2195,14 +2209,14 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
     }
 
     /** Whether the dialog of [step] for the store in [folder] shows now, read on the main thread. */
-    fun shows(settings: AppSettingsActivity, step: Step, folder: String): Boolean {
+    fun shows(settings: UnsyncedNotesActivity, step: Step, folder: String): Boolean {
         var shown = false
         instrumentation.runOnMainSync { shown = dialogOf(settings, step, folder) != null }
         return shown
     }
 
     /** What the dialog of [step] for the store in [folder] says, once it shows. */
-    fun texts(settings: AppSettingsActivity, step: Step, folder: String): Texts =
+    fun texts(settings: UnsyncedNotesActivity, step: Step, folder: String): Texts =
         awaitValue("the ${step.name} dialog") {
             dialogOf(settings, step, folder)?.let { dialog ->
                 Texts(dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.text?.toString(),
@@ -2213,21 +2227,21 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         }
 
     /** Taps [button] of that dialog once it shows. The dialog posts its listener, so this waits for idle. */
-    fun tap(settings: AppSettingsActivity, step: Step, folder: String, button: Int) {
+    fun tap(settings: UnsyncedNotesActivity, step: Step, folder: String, button: Int) {
         texts(settings, step, folder)
         instrumentation.runOnMainSync { dialogOf(settings, step, folder)!!.getButton(button).performClick() }
         instrumentation.waitForIdleSync()
     }
 
     /** Back on that dialog once it shows: the dialog's own handling, which cancels it. */
-    fun back(settings: AppSettingsActivity, step: Step, folder: String) {
+    fun back(settings: UnsyncedNotesActivity, step: Step, folder: String) {
         texts(settings, step, folder)
         instrumentation.runOnMainSync { dialogOf(settings, step, folder)!!.onBackPressed() }
         instrumentation.waitForIdleSync()
     }
 
     /** The screen shows no dialog, for any store. */
-    fun awaitNoDialog(settings: AppSettingsActivity) = await("no dialog") {
+    fun awaitNoDialog(settings: UnsyncedNotesActivity) = await("no dialog") {
         val screen = screenOf(settings)
         screen?.childFragmentManager?.executePendingTransactions()
         screen != null && screen.childFragmentManager.fragments
@@ -2235,7 +2249,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
     }
 
     /** The dialogs of [step] for the store in [folder] the screen holds, ended ones included; on the main thread. */
-    private fun dialogsOf(settings: AppSettingsActivity, step: Step, folder: String):
+    private fun dialogsOf(settings: UnsyncedNotesActivity, step: Step, folder: String):
         List<UnsyncedNotesDiscardDialogFragment> {
         val screen = screenOf(settings) ?: return emptyList()
         screen.childFragmentManager.executePendingTransactions()
@@ -2249,8 +2263,8 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * screen is created again, so the dialog comes back from them. Gives the token the dialog had, and the new screen.
      * Read and edited on the main thread, and checked here.
      */
-    fun restoredFromAnotherProcess(settings: AppSettingsActivity, step: Step, folder: String, token: String?):
-        Pair<String?, AppSettingsActivity> {
+    fun restoredFromAnotherProcess(settings: UnsyncedNotesActivity, step: Step, folder: String, token: String?):
+        Pair<String?, UnsyncedNotesActivity> {
         var open = 0
         var had: String? = null
         instrumentation.runOnMainSync {
@@ -2271,7 +2285,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * Waits until the screen holds exactly one dialog of [step] for the store in [folder], ended ones included: one
      * that shows, has not ended, and was made in this process.
      */
-    fun awaitOneFromThisProcess(settings: AppSettingsActivity, step: Step, folder: String) =
+    fun awaitOneFromThisProcess(settings: UnsyncedNotesActivity, step: Step, folder: String) =
         await("one $step dialog, made in this process") {
             val dialogs = dialogsOf(settings, step, folder)
             val one = dialogs.singleOrNull()
@@ -2283,13 +2297,13 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * Back from the screen to the Settings hub, which clears the screen's view model and the result it holds; then,
      * once the hub row reads [hub], its tap opens the screen again.
      */
-    fun leaveAndReopen(settings: AppSettingsActivity, hub: String) {
+    fun leaveAndReopen(settings: UnsyncedNotesActivity, hub: String): UnsyncedNotesActivity {
         instrumentation.runOnMainSync { settings.onBackPressedDispatcher.onBackPressed() }
-        await("the screen closed") { screenOf(settings) == null }
+        await("the screen closed") { settings.isDestroyed }
         awaitHubSummary(hub)
         var tapped = false
         instrumentation.runOnMainSync {
-            val home = settings.supportFragmentManager.findFragmentById(android.R.id.content)
+            val home = resumedSettingsNow()?.supportFragmentManager?.findFragmentById(android.R.id.content)
                 as? AppSettingsActivity.HomeFragment
             home?.findPreference<Preference>(AppSettingsActivity.HomeFragment.UNSYNCED_NOTES_KEY)?.let {
                 it.performClick()
@@ -2297,7 +2311,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
             }
         }
         assertTrue("the hub row was tapped", tapped)
-        await("the screen") { screenOf(settings) != null }
+        return resumedSettings(settings)
     }
 
     /**
@@ -2305,7 +2319,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * sets both as it starts. Read right after a tap, so it shows whether that tap started one, before a confirmation
      * on the IO thread could change any file.
      */
-    fun confirmationOf(settings: AppSettingsActivity): Pair<Boolean, UnsyncedNotesDiscardPolicy.Result?> {
+    fun confirmationOf(settings: UnsyncedNotesActivity): Pair<Boolean, UnsyncedNotesDiscardPolicy.Result?> {
         var state: Pair<Boolean, UnsyncedNotesDiscardPolicy.Result?>? = null
         instrumentation.runOnMainSync {
             state = screenOf(settings)?.let { screen ->
@@ -2316,12 +2330,12 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         return requireNotNull(state) { "no Unsynced Notes screen" }
     }
 
-    fun awaitSnackbar(settings: AppSettingsActivity, text: String) = await("the Snackbar \"$text\"") {
+    fun awaitSnackbar(settings: UnsyncedNotesActivity, text: String) = await("the Snackbar \"$text\"") {
         settings.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == text
     }
 
     /** The screen's Snackbar with Retry, once it is not [previous]: indefinite, with the words of a discard. */
-    fun awaitRetryBar(settings: AppSettingsActivity, previous: Snackbar?): Snackbar = awaitValue("a Retry") {
+    fun awaitRetryBar(settings: UnsyncedNotesActivity, previous: Snackbar?): Snackbar = awaitValue("a Retry") {
         val bar = screenOf(settings)?.let { retryBar.get(it) as Snackbar? }
         bar?.takeIf {
             it !== previous && it.isShown && it.duration == Snackbar.LENGTH_INDEFINITE &&
@@ -2332,7 +2346,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         }
     }
 
-    fun tapRetry(settings: AppSettingsActivity) {
+    fun tapRetry(settings: UnsyncedNotesActivity) {
         instrumentation.runOnMainSync {
             settings.findViewById<TextView>(com.google.android.material.R.id.snackbar_action)!!.performClick()
         }
@@ -2340,15 +2354,14 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
     }
 
     /** The rows of the removal section, or null while it does not show. */
-    private fun sectionOf(settings: AppSettingsActivity): List<Row>? {
-        val section = screenOf(settings)?.findPreference<PreferenceCategory>(UnsyncedNotesFragment.KEY_REMOVAL)
-            ?: return null
-        return (0 until section.preferenceCount).map { section.getPreference(it) }
-            .map { Row(it.key, it.title?.toString(), it.summary?.toString(), it.isEnabled && it.isSelectable) }
+    private fun sectionOf(settings: UnsyncedNotesActivity): List<Row>? {
+        val screen = screenOf(settings)?.view ?: return null
+        if (screen.findViewById<View>(R.id.unsynced_heading).visibility != View.VISIBLE) return null
+        return screen.findViewById<ViewGroup>(R.id.unsynced_removal).rows()
     }
 
     /** The removal section shows exactly [expected], in order; null: it does not show. */
-    fun awaitSection(settings: AppSettingsActivity, expected: List<Row>?) {
+    fun awaitSection(settings: UnsyncedNotesActivity, expected: List<Row>?) {
         var shown: List<Row>? = null
         try {
             await("the removal section") { sectionOf(settings).also { shown = it } == expected }
@@ -2361,16 +2374,16 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * The removal section's check of [name], through the screen's model, as a tap on its row or on the button of a
      * confirmation restored in another process runs it ([NotesRemovalViewModel.open]).
      */
-    fun checkRemoval(settings: AppSettingsActivity, type: String, name: String) {
+    fun checkRemoval(settings: UnsyncedNotesActivity, type: String, name: String) {
         instrumentation.runOnMainSync {
             ViewModelProvider(screenOf(settings)!!)[NotesRemovalViewModel::class.java].open(type, name)
         }
         instrumentation.waitForIdleSync()
     }
 
-    fun tapSectionRow(settings: AppSettingsActivity, name: String) {
+    fun tapSectionRow(settings: UnsyncedNotesActivity, name: String) {
         instrumentation.runOnMainSync {
-            screenOf(settings)!!.findPreference<Preference>(UnsyncedNotesFragment.removalKey(name))!!.performClick()
+            screenOf(settings)!!.requireView().findViewWithTag<View>(UnsyncedNotesFragment.removalKey(name))!!.performClick()
         }
         instrumentation.waitForIdleSync()
     }
@@ -2379,7 +2392,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * The one removal confirmation that shows, once it has [title] and the token of the process that made it passes
      * [process].
      */
-    fun awaitRemovalDialog(settings: AppSettingsActivity, title: String, process: (String?) -> Boolean):
+    fun awaitRemovalDialog(settings: UnsyncedNotesActivity, title: String, process: (String?) -> Boolean):
         NotesRemovalDialogFragment = awaitValue("the removal confirmation \"$title\"") {
         val screen = screenOf(settings)
         screen?.childFragmentManager?.executePendingTransactions()
@@ -2404,7 +2417,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * The open removal confirmation as Android restores it in a new app process: its token is another process's, set
      * in its arguments before the screen is created again. Gives the new screen.
      */
-    fun removalRestoredFromAnotherProcess(settings: AppSettingsActivity): AppSettingsActivity {
+    fun removalRestoredFromAnotherProcess(settings: UnsyncedNotesActivity): UnsyncedNotesActivity {
         var open = 0
         instrumentation.runOnMainSync {
             val dialogs = screenOf(settings)!!.childFragmentManager.fragments
@@ -2418,13 +2431,13 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         return resumedSettings(settings)
     }
 
-    /** Finishes every Settings screen still open, and waits until each is destroyed, at most 5 s. */
+    /** Finishes every Unsynced Notes screen still open, and waits until each is destroyed, at most 5 s. */
     fun finishSettings() {
-        val open = ArrayList<AppSettingsActivity>()
+        val open = ArrayList<UnsyncedNotesActivity>()
         instrumentation.runOnMainSync {
             for (stage in Stage.values()) {
                 ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stage)
-                    .filterIsInstance<AppSettingsActivity>().forEach { open += it }
+                    .filterIsInstance<UnsyncedNotesActivity>().forEach { open += it }
             }
             open.forEach { it.finish() }
         }
