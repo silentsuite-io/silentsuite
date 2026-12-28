@@ -63,6 +63,7 @@ interface CalendarImportProps {
   onImportComplete: (count: number) => void
   heading?: string
   guided?: boolean
+  source?: 'file' | 'account'
 }
 
 interface CalendarImportGroup {
@@ -201,7 +202,7 @@ function GuidedImport(props: CalendarImportProps) {
     destinationName={calendars.find(calendar => calendar.id === destination)?.name} />
 }
 
-function ImportForm({ onImportComplete, heading, guided, owner, fixedId, destinationName, t }: CalendarImportProps & {
+function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId, destinationName, t }: CalendarImportProps & {
   owner?: string
   t?: ReturnType<typeof useTranslations<'GuideChoice'>>
   fixedId?: string
@@ -604,11 +605,11 @@ function ImportForm({ onImportComplete, heading, guided, owner, fixedId, destina
         />
       )}
 
-      <FileDropZone accept=".ics" onFiles={handleFiles} disabled={isImporting} />
+      {source !== 'account' && <FileDropZone accept=".ics" onFiles={handleFiles} disabled={isImporting} />}
 
-      {!isIOSStore && <GoogleImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Google', result)} onError={setError} />}
+      {source !== 'file' && !isIOSStore && <GoogleImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Google', result)} onError={setError} />}
 
-      {!isIOSStore && <MicrosoftImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Microsoft', result)} onError={setError} />}
+      {source !== 'file' && !isIOSStore && <MicrosoftImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Microsoft', result)} onError={setError} />}
 
       {providerNotice && (
         <p className="rounded-md bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--muted))]">{providerNotice}</p>

@@ -89,15 +89,21 @@ const settings = [
 export const signedIn = [
   // Right after signing in: with the user's own server, the web app forgets the address on a reload.
   { name: 'calendar-week', what: 'Week' },
-  { name: 'calendar-picker', path: '/calendar', what: 'Month and year picker in Week',
+  { name: 'calendar-picker', what: 'Month and year picker in Week',
     open: async page => {
       await main(page).locator('button[aria-haspopup=dialog]:visible').filter({ hasText: '2026' }).click()
       await dialog(page).getByRole('combobox').waitFor()
-    } },
+    }, after: page => page.keyboard.press('Escape') },
   { name: 'shell-sync', pointer: true, what: 'Pointer on the sync state', open: page => button(page, 'Sync now').hover() },
   { name: 'shell-theme-menu', what: 'Menu for light and dark', open: page => button(page, 'Toggle theme').click(),
     after: page => page.keyboard.press('Escape') },
-  { name: 'shell-account-menu', what: 'Account menu', open: page => button(page, 'User menu').click(),
+  { name: 'shell-account-menu', what: 'Account menu', open: async page => {
+      const account = button(page, 'User menu')
+      if (page.viewportSize().width >= 1280 && !(await account.innerText()).includes('demo@example.com')) {
+        throw new Error('Capture the account menu before reloading the signed-in page')
+      }
+      await account.click()
+    },
     after: page => page.keyboard.press('Escape') },
   { name: 'settings-account', what: 'Settings, Account', whole: true,
     open: async page => {
@@ -413,12 +419,12 @@ export const signedIn = [
   // Dismissing the guide adds a resume link to the sidebar. Capture it last.
   ...[false, true].map(calendar => ({
     name: calendar ? 'settings-import-guide-calendar' : 'settings-import-guide',
-    path: '/settings/import', what: calendar ? 'Import a Google calendar from a file' : 'Choose an import source',
+    path: '/settings/import', what: calendar ? 'Import a calendar from a file' : 'Choose an import source',
     open: async page => {
       await button(page, 'Guide me through importing my data').click()
-      await page.getByRole('heading', { name: 'Where is your calendar now?' }).waitFor()
+      await page.getByRole('heading', { name: 'Bring your data' }).waitFor()
       if (calendar) {
-        await button(page, 'Google').click()
+        await button(page, 'From a file').click()
         await page.getByRole('heading', { name: 'Import your calendar', exact: true }).waitFor()
         await button(page, 'Skip to contacts').waitFor()
       }
