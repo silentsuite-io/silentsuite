@@ -17,6 +17,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import okio.Buffer
@@ -48,6 +49,7 @@ class OwnServerRequestsTest {
     @Volatile private var grant = "G".repeat(43)
     @Volatile private var redirect: String? = null
     @Volatile private var refuseLogin = false
+    @Volatile private var closesIdle = false
     /** Holds every refused call back until this many arrived, so they all start their renewal together. */
     @Volatile private var together = CountDownLatch(0)
 
@@ -74,7 +76,9 @@ class OwnServerRequestsTest {
         seen += listOfNotNull(path.removePrefix("/work/one/api/v1/authentication/"), authorization).joinToString(" ")
         redirect?.let { if (path.endsWith(it)) return MockResponse().setResponseCode(307).setHeader("Location", web.url("/elsewhere/")) }
         return when (path) {
-            "/work/one/api/v1/authentication/whoami/" -> if (authorization == "Token $token") MockResponse() else {
+            "/work/one/api/v1/authentication/whoami/" -> if (authorization == "Token $token") MockResponse().apply {
+                if (closesIdle) socketPolicy = SocketPolicy.DISCONNECT_AT_END
+            } else {
                 together.countDown()
                 together.await(10, TimeUnit.SECONDS)
                 MockResponse().setResponseCode(401)
@@ -128,6 +132,18 @@ class OwnServerRequestsTest {
         assertTrue("nothing is sent before both are right", seen.isEmpty())
         assertEquals(200, whoami(home(store()), store()))
         assertEquals("/work/one/api/v1/authentication/whoami/", web.takeRequest().path)
+    }
+
+    /** The page asks every 30 seconds; many servers close an idle connection after 5. */
+    @Test fun aConnectionTheServerClosedWhileIdleIsNotUsedAgain() {
+        closesIdle = true
+        val store = store()
+        val http = home(store)
+        repeat(3) {
+            assertEquals(200, whoami(http, store))
+            Thread.sleep(1_500)
+        }
+        assertEquals("nothing was sent twice", 3, seen.size)
     }
 
     @Test fun callsRefusedTogetherShareOneRenewal() {

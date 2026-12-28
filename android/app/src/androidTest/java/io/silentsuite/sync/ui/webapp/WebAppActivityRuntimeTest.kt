@@ -4053,6 +4053,11 @@ class WebAppActivityRuntimeTest {
 
     @Test
     fun settingsChannelDoesNotReplyFromDestroyedThemeViewAndRefreshesOnResume() {
+        // Android 12 and later send a second change with the first one, for the new system colours.
+        val assetsPaths = 1 shl 31
+        for (screen in listOf(WebAppActivity::class.java, WebSignInActivity::class.java))
+            assertTrue(screen.simpleName, context.packageManager
+                .getActivityInfo(android.content.ComponentName(context, screen), 0).configChanges and assetsPaths != 0)
         if (refusedByAWebViewWithoutSettingsChannel()) return
         val account = addHostedAccount("channel-theme")
         val prefs = AppPreferences(context)

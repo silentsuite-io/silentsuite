@@ -28,7 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
-import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -452,7 +451,6 @@ internal class CustomServerTransport(
                 AccountSessionStore(context, Account(row.name, row.type), row.creationId))
             return server.restrict(certified).newBuilder()
                 .callTimeout(CALL_SECONDS, TimeUnit.SECONDS)
-                .connectionPool(ConnectionPool(5, 1, TimeUnit.MINUTES))
                 .apply { interceptors().add(0, renewal) }
                 .build()
         }
