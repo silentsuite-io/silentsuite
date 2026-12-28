@@ -116,14 +116,20 @@ class Change(BaseModel):
     keep: t.Optional[Keep] = None
 
 
-def proof_digest(target: WebDavTarget) -> bytes:
-    """What the client signs. The same as cloudBackupTargetDigest in packages/core, with shared test vectors in
-    contracts/cloud-backup. Taken from the values as sent, before the address is interpreted."""
-    digest = hashlib.sha256()
+def proof_message(target: WebDavTarget) -> bytes:
+    """Canonical request bytes, matching packages/core's cloudBackupTargetDigest before hashing."""
+    message = bytearray()
     for field in (target.kind, target.url, target.username, target.password, "1" if target.nextcloud else "0"):
         encoded = field.encode()
-        digest.update(len(encoded).to_bytes(4, "big") + encoded)
-    return digest.digest()
+        message.extend(len(encoded).to_bytes(4, "big"))
+        message.extend(encoded)
+    return bytes(message)
+
+
+def proof_digest(target: WebDavTarget) -> bytes:
+    # The login key signs a commitment to the entire request destination. This transient
+    # value must never be stored as a password verifier or used as the folder identifier.
+    return hashlib.sha256(proof_message(target)).digest()
 
 
 @router.get("/")
@@ -142,12 +148,12 @@ def connect(data: Connect, request: Request, user: UserType = Depends(backup_use
     except ValidationError:
         raise HttpError("invalid_request", "Invalid request.") from None
     proof = data.response_data
-    if not hmac.compare_digest(proof.target, proof_digest(target)):
-        raise HttpError("wrong_target", "The signature is for another folder.")
 
     # From here in the same order as change_password, which explains it.
     host = request.headers.get("Host")
     validate_login_request(proof, data, user, ACTION, host)
+    if not hmac.compare_digest(proof.target, proof_digest(target)):
+        raise HttpError("wrong_target", "The signature is for another folder.")
     # Refuse what cannot work before a one-time code is used up.
     try:
         address = WebDav(

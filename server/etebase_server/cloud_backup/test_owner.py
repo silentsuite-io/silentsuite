@@ -212,6 +212,9 @@ def test_connect_stores_a_login_that_only_the_worker_can_open(account, enabled):
     ring = read_keyring(enabled.ETEBASE_CLOUD_BACKUP_KEYRING)
     assert sealing.open_sealed(ring, row.key_version, account.user.pk, row.generation, row.sealed) == TARGET
     stored = BackupConfig.objects.values().get()
+    proof = owner.proof_digest(owner.WebDavTarget(**TARGET))
+    assert row.target_digest != proof.hex()
+    assert all(value != proof for value in stored.values())
     assert not any(word.encode() in bytes(row.sealed) for word in PRIVATE)
     assert not any(word in str(value) for name, value in stored.items() if name != "sealed" for word in PRIVATE)
     assert before <= row.next_run_at <= timezone.now()
@@ -236,6 +239,7 @@ def test_connect_with_own_schedule(account):
 
 @pytest.mark.parametrize("proof,status,code", [
     ({"key": nacl.signing.SigningKey(b"k" * 32)}, 401, "login_bad_signature"),
+    ({"key": nacl.signing.SigningKey(b"k" * 32), "target": b"short"}, 401, "login_bad_signature"),
     ({"action": "changePassword"}, 400, "wrong_action"),
     ({"action": "login"}, 400, "wrong_action"),
     ({"action": "unknown"}, 400, "invalid_response"),
