@@ -87,6 +87,7 @@ final class WindowState {
     var area = WindowArea.calendar {
         didSet {
             if area != oldValue {
+                if listEditing.field?.list == nil { listEditing.field = nil }
                 settingsTopic = nil
                 search = ""
                 notebook = nil

@@ -436,6 +436,10 @@ final class PictureTests: AppTestCase {
         let listName = app.textFields["list-name"]
         XCTAssertTrue(listName.waitForExistence(timeout: 5), app.debugDescription)
         type("Sport", into: listName)
+        app.buttons["Emerald"].click()
+        XCTAssertTrue(app.buttons["create-list"].isHittable)
+        XCTAssertTrue(app.buttons["cancel-list"].isHittable)
+        listName.click()
         take("calendar-add")
         app.typeKey(.escape, modifierFlags: [])
         app.buttons["Open Work actions"].click()

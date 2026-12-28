@@ -229,11 +229,9 @@ private struct ListPanel: View {
                             }))
                 }
                 if let field = state.listEditing.field, field.area == state.area, field.list == nil {
-                    HStack(spacing: 4) {
-                        RoundedRectangle(cornerRadius: 2).fill(Color(hex: field.color)).frame(width: 12, height: 12)
-                        ListNameField(model: model, editing: state.listEditing)
-                    }
-                    .padding(4)
+                    NewListForm(model: model, editing: state.listEditing)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 8)
                 }
             }
         }

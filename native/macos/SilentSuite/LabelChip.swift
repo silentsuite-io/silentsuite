@@ -35,7 +35,7 @@ struct LabelChip: View {
                     .help("Change color for \(label)")
                     // Present the owner and initial color together, even on the first click.
                     .popover(item: $selection) { item in
-                        LabelColorPicker(current: item.current) { color in
+                        ColorChoicePanel(current: item.current) { color in
                             selection = nil
                             guard let color, item.owner === model.listChoices,
                                   item.owner.canColorLabels(model) else { return }
@@ -60,13 +60,18 @@ struct LabelChip: View {
     }
 }
 
-private struct LabelColorPicker: View {
+struct ColorChoicePanel: View {
+    let title: LocalizedStringResource
+    let prefix: String
     let current: String
     @State private var proposed: String
     @FocusState private var hexFocused: Bool
     let finish: (String?) -> Void
 
-    init(current: String, finish: @escaping (String?) -> Void) {
+    init(current: String, title: LocalizedStringResource = "Label color", prefix: String = "label-color",
+         finish: @escaping (String?) -> Void) {
+        self.title = title
+        self.prefix = prefix
         self.current = current
         _proposed = State(initialValue: current)
         self.finish = finish
@@ -74,23 +79,23 @@ private struct LabelColorPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Label color").line(.sm, .semibold)
+            Text(title).line(.sm, .semibold)
             HStack {
                 ColorPicker("Custom color", selection: $proposed.rgb(fallback: current), supportsOpacity: false)
                 TextField("Hex color", text: $proposed)
                     .frame(width: 88)
                     .focused($hexFocused)
-                    .accessibilityIdentifier("label-color-hex")
+                    .accessibilityIdentifier(prefix + "-hex")
             }
             HStack {
                 Spacer()
                 Button("Cancel") { finish(nil) }
                     .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("label-color-cancel")
+                    .accessibilityIdentifier(prefix + "-cancel")
                 Button("Apply") { finish(proposed) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!ListChoices.validColor(proposed) || proposed.lowercased() == current)
-                    .accessibilityIdentifier("label-color-apply")
+                    .accessibilityIdentifier(prefix + "-apply")
             }
         }
         .padding(14)

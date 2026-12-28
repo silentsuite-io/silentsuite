@@ -39,11 +39,12 @@ extension WindowArea {
 @MainActor @Observable
 final class ListEditing {
     struct Field {
+        let id = UUID()
         let area: WindowArea
         let account: AppModel.Account
         let list: ItemList?
         let revision: String?
-        let color: String
+        var color: String
         var name: String
     }
 
@@ -141,26 +142,129 @@ struct ListNameField: View {
     var body: some View {
         if let field = editing.field {
             // AppKit can read the binding while removing the cancelled field.
-            let name = Binding(get: { editing.field?.name ?? field.name }, set: { editing.field?.name = $0 })
+            let name = Binding(
+                get: { editing.field?.id == field.id ? (editing.field?.name ?? field.name) : field.name },
+                set: { if editing.field?.id == field.id { editing.field?.name = $0 } }
+            )
             TextField(String(localized: field.area.listPlaceholder), text: name)
                 .textFieldStyle(.plain)
                 .inter(.xs)
-                .padding(4)
-                .focusMark()
+                .padding(.horizontal, field.list == nil ? 8 : 4)
+                .padding(.vertical, field.list == nil ? 6 : 4)
+                .background {
+                    if field.list == nil {
+                        RoundedRectangle(cornerRadius: 6).fill(Look.background)
+                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(focused ? Look.focusRing : Look.border) }
+                    }
+                }
+                .focusMark(focused: focused)
                 .accessibilityIdentifier("list-name")
                 .focused($focused)
                 .onAppear {
                     focused = true
                     if field.list != nil {
                         DispatchQueue.main.async {
-                            guard focused else { return }
+                            guard focused, editing.field?.id == field.id else { return }
                             NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
                         }
                     }
                 }
-                .onSubmit { editing.finish(model) }
-                .onExitCommand { editing.field = nil }
-                .onChange(of: focused) { _, value in if !value { editing.finish(model) } }
+                .onSubmit {
+                    guard editing.field?.id == field.id else { return }
+                    if field.list != nil || !field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        editing.finish(model)
+                    }
+                }
+                .onExitCommand { if editing.field?.id == field.id { editing.field = nil } }
+                .onChange(of: focused) { _, value in
+                    // Only a rename saves on blur. Moving to a color must leave a new list unsaved.
+                    if !value && field.list != nil && editing.field?.id == field.id {
+                        editing.finish(model)
+                    }
+                }
+        }
+    }
+}
+
+struct NewListForm: View {
+    let model: AppModel
+    @Bindable var editing: ListEditing
+    @State private var choosing = false
+    private let colors = WindowArea.calendar.palette
+
+    var body: some View {
+        if let field = editing.field, field.list == nil {
+            VStack(alignment: .leading, spacing: 8) {
+                ListNameField(model: model, editing: editing)
+                Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 4) {
+                    GridRow {
+                        ForEach(0..<6) { index in swatch(index, field) }
+                    }
+                    GridRow {
+                        ForEach(6..<8) { index in swatch(index, field) }
+                        customColor(field)
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button { if editing.field?.id == field.id { editing.finish(model) } } label: {
+                        Text("Create").line(.xs, .medium).foregroundStyle(.white)
+                            .padding(.horizontal, 12).frame(height: 28)
+                            .background(Look.primaryStrong, in: .rect(cornerRadius: 6))
+                    }
+                    .focusMark(gap: 2)
+                    .disabled(field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !editing.allowed(model))
+                    .accessibilityIdentifier("create-list")
+                    Button { if editing.field?.id == field.id { editing.field = nil } } label: {
+                        Text("Cancel").line(.xs).foregroundStyle(Look.muted)
+                            .padding(.horizontal, 4).frame(height: 28).contentShape(.rect)
+                    }
+                    .focusMark(gap: 2)
+                    .accessibilityIdentifier("cancel-list")
+                }
+                .buttonStyle(Bare())
+                Text("Edit name and color later via ⋯").line(.xs).foregroundStyle(Look.muted)
+            }
+            .onExitCommand { if !choosing && editing.field?.id == field.id { editing.field = nil } }
+        }
+    }
+
+    private func swatch(_ index: Int, _ field: ListEditing.Field) -> some View {
+        let color = colors[index]
+        let selected = color.hex == field.color.lowercased()
+        return Button { if editing.field?.id == field.id { editing.field?.color = color.hex } } label: {
+            Circle().fill(Color(hex: color.hex)).frame(width: 20, height: 20)
+                .frame(width: 28, height: 28)
+                .overlay { if selected { Circle().strokeBorder(Look.accentLine500, lineWidth: 2) } }
+                .contentShape(.rect)
+        }
+        .buttonStyle(Bare())
+        .focusMark()
+        .accessibilityLabel(Text(color.name))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func customColor(_ field: ListEditing.Field) -> some View {
+        let selected = !colors.contains { $0.hex == field.color.lowercased() }
+        return Button { choosing = true } label: {
+            Icon(.plus, 14, label: "Custom color")
+                .frame(width: 20, height: 20)
+                .background(selected ? Color(hex: field.color) : Color.clear, in: Circle())
+                .overlay { Circle().strokeBorder(Look.foreground) }
+                .frame(width: 28, height: 28)
+                .overlay { if selected { Circle().strokeBorder(Look.accentLine500, lineWidth: 2) } }
+                .contentShape(.rect)
+        }
+        .buttonStyle(Bare())
+        .focusMark()
+        .accessibilityIdentifier("new-list-color")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .popover(isPresented: $choosing) {
+            ColorChoicePanel(current: field.color, title: "Custom color", prefix: "list-color") { value in
+                choosing = false
+                if let value, editing.field?.id == field.id {
+                    editing.field?.color = value
+                }
+            }
         }
     }
 }
