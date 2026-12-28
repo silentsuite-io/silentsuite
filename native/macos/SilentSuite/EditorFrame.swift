@@ -10,6 +10,7 @@ final class EditorState {
     let window: WindowState
     var canWrite = true
     var choosingLabelColor = false
+    var choosingEventZone = false
     private(set) var isBusy = false
     var problem: SaveProblem?
     /// The change this editor was opened for. The core keeps it until this editor has saved, so
@@ -103,6 +104,9 @@ final class EditorState {
             } catch CoreError.NotFound where keptID != nil && revision == nil {
                 // The kept change is gone, because the server has the new item after all.
                 problem = .conflict
+            } catch CoreError.InvalidInput("unknown time zone"), CoreError.Unsupported("unknown time zone") {
+                // The picker list omits valid fixed offsets. Only the core can reject a zone.
+                problem = .other(String(localized: "Unknown time zone. You can only edit text for the whole event or series. Keep the original schedule and reminders."))
             } catch CoreError.Unsupported where splitting, CoreError.InvalidInput where splitting {
                 problem = .other(String(localized: "This series can’t be split safely. Review the schedule or choose another option."))
             } catch {
@@ -191,7 +195,9 @@ struct EditorFrame<Fields: View>: View {
     private var canSend: Bool { editor.canEdit && !editor.model.hasEnded && !isCovered }
 
     /// While something is on top of the editor, Escape and Return must not reach its buttons.
-    private var isCovered: Bool { isSigningIn || editor.choosingLabelColor || editor.window.isAskingToQuit }
+    private var isCovered: Bool {
+        isSigningIn || editor.choosingLabelColor || editor.choosingEventZone || editor.window.isAskingToQuit
+    }
 
     private func eventHeader(_ summary: String) -> some View {
         HStack(spacing: 8) {

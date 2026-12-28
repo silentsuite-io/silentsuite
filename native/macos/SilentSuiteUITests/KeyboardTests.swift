@@ -190,6 +190,36 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(pageTitle(app), title)
     }
 
+    func testZoneKeyboardNeverSavesOrClosesTheEvent() {
+        let app = launchDemo(zone: "Europe/Helsinki", arguments: ["--narrow-window"])
+        create("Travel meeting", in: app)
+        let zone = app.buttons["event-zone"]
+        XCTAssertEqual(zone.value as? String, "Europe/Helsinki")
+        for _ in 0..<45 {
+            app.typeKey(.tab, modifierFlags: [])
+            if controls().contains(where: { $0.hasFocus && $0.text.contains("event-zone") }) { break }
+        }
+        app.typeKey(.space, modifierFlags: [])
+        let search = app.textFields["event-zone-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.typeText("Tokyo")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(zone.value as? String, "Europe/Helsinki")
+        XCTAssertTrue(controls().contains { $0.hasFocus && $0.text.contains("event-zone") })
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.typeText("Berlin")
+        XCTAssertTrue(app.buttons["Europe/Berlin"].waitForExistence(timeout: 5))
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(zone.value as? String, "Europe/Berlin")
+        XCTAssertEqual(titleField(app).value as? String, "Travel meeting")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertFalse(event("Travel meeting", in: app).exists)
+    }
+
     func testReminderKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         create("Concert", in: app)

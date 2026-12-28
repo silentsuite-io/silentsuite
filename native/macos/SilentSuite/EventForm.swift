@@ -73,7 +73,7 @@ struct EventForm {
         lastDay = start
     }
 
-    init(_ draft: EventDraft) {
+    init(_ draft: EventDraft, displayZone: String) {
         title = draft.title
         location = draft.location
         notes = draft.description
@@ -86,7 +86,7 @@ struct EventForm {
             // The hours the event gets if the user turns All Day off.
             start = firstDay.gmtDate(hour: 9)
             end = lastDay.gmtDate(hour: 10)
-            zone = deviceZone()
+            zone = displayZone
         case .timed(let start, let end, let zone):
             isAllDay = false
             self.start = start.gmtDate

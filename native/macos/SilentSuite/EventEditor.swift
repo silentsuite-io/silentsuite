@@ -124,7 +124,7 @@ struct EventEditor: View {
             } else {
                 warnings.append(String(localized: "Only the first event in the series remains. All later dates and all individual edits are deleted."))
             }
-        } else if let form, let details, form.isAllDay != EventForm(details.draft).isAllDay {
+        } else if let form, let details, form.isAllDay != EventForm(details.draft, displayZone: editor.model.display.zone).isAllDay {
             warnings.append(String(localized: "Choosing All Events removes changes you made to individual dates."))
         } else {
             warnings.append(String(localized: "Events changed on their own stay as they are."))
@@ -164,7 +164,7 @@ struct EventEditor: View {
         // Only Occurrence carries the pending flag. A reminder can open a date outside the grid.
         outsideGridRevision = nil
         if details.futureChanges != nil, visibleOccurrence(details) == nil {
-            let start = EventForm(details.draft).start
+            let start = EventForm(details.draft, displayZone: editor.model.display.zone).start
             let before = CivilDate(gmt: start.addingTimeInterval(-86400))
             let days = try? await client.days(firstDay: before, dayCount: 3, displayZone: editor.window.display.zone)
             if let item = days?.flatMap(\.occurrences).first(where: { $0.id == details.occurrenceId }), !item.waiting {
@@ -172,7 +172,7 @@ struct EventEditor: View {
             }
         }
         use(details)
-        fill(EventForm(details.draft))
+        fill(EventForm(details.draft, displayZone: editor.model.display.zone))
         isScheduleReset = false
     }
 
@@ -231,7 +231,7 @@ struct EventEditor: View {
                 draft.calendarId = calendar.id
             }
         }
-        fill(EventForm(draft))
+        fill(EventForm(draft, displayZone: editor.model.display.zone))
         editor.problem = problem
         isTitleFocused = true
     }
@@ -249,7 +249,7 @@ struct EventEditor: View {
         for event in (days ?? []).flatMap(\.occurrences)
         where event.calendarId == saved.calendarId && event.title == saved.title {
             guard let now = try? await client.eventDetails(occurrenceId: event.id), now.canWrite,
-                  EventForm(now.draft).draft == saved else { continue }
+                  EventForm(now.draft, displayZone: editor.model.display.zone).draft == saved else { continue }
             use(now)
             // The core cannot move it to the one the user may have chosen.
             form?.calendarID = saved.calendarId
@@ -393,20 +393,8 @@ private struct EventFields: View {
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
                 .panel(Look.background, radius: 12)
             }
-            HStack {
-                Icon(.calendar, 16).foregroundStyle(Look.primaryText)
-                if let fixedCalendar {
-                    LabeledContent("Calendar", value: fixedCalendar)
-                } else {
-                    Picker("Calendar", selection: $form.calendarID) {
-                        ForEach(calendars, id: \.id) { Text($0.name).tag($0.id) }
-                    }
-                    .accessibilityIdentifier("calendar")
-                }
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 90, alignment: .leading)
-            .panel(Look.background, radius: 12)
+            EventCalendar(calendars: fixedCalendar == nil ? calendars : model.calendars,
+                          selected: $form.calendarID, fixed: fixedCalendar)
         }
         .eventCard()
     }
@@ -434,10 +422,10 @@ private struct EventFields: View {
                 .eventRow()
             DatePicker("Ends", selection: $form.end, in: form.start..., displayedComponents: components)
                 .eventRow()
-            if !form.isAllDay && form.zone != deviceZone() {
-                LabeledContent("Time zone", value: form.zone ?? String(localized: "Floating"))
-            }
             RepeatFields(form: $form).eventRow()
+            if !form.isAllDay {
+                EventTimeZone(zone: $form.zone).eventRow()
+            }
         }
         .eventCard()
     }

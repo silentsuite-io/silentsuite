@@ -118,6 +118,38 @@ final class SettingsPageTests: AppTestCase {
         screenshot(app, "settings-week-applied")
     }
 
+    func testNewEventUsesDisplayZoneAndChosenCalendar() {
+        let app = launchDemo(zone: "Europe/Berlin")
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-region"].click()
+        let field = app.buttons["default-zone"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.click()
+        let search = app.textFields["Search time zones"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        type("Tokyo", into: search)
+        let tokyo = app.buttons["Asia/Tokyo"]
+        XCTAssertTrue(tokyo.waitForExistence(timeout: 10))
+        tokyo.click()
+        XCTAssertTrue(text("Saved on this Mac", in: app).waitForExistence(timeout: 5))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        create("Tokyo visit", in: app)
+        let zone = app.buttons["event-zone"]
+        XCTAssertEqual(zone.value as? String, "Asia/Tokyo")
+        XCTAssertFalse(app.staticTexts["event-zone-display"].exists)
+        app.buttons["event-calendar-work"].click()
+        XCTAssertTrue(app.buttons["event-calendar-work"].isSelected)
+        save(in: app)
+        let visit = event("Tokyo visit", in: app)
+        XCTAssertTrue(visit.waitForExistence(timeout: 10))
+        XCTAssertTrue(visit.label.contains("Work"))
+        visit.click()
+        XCTAssertTrue(zone.waitForExistence(timeout: 5))
+        XCTAssertEqual(zone.value as? String, "Asia/Tokyo")
+        XCTAssertFalse(app.buttons["event-calendar-personal"].exists)
+        XCTAssertFalse(app.popUpButtons["calendar"].exists)
+    }
+
     func testDefaultReminderCanBeRemovedAndUnsentChangesBlockSignOut() {
         let app = launchDemo()
         app.typeKey(",", modifierFlags: .command)
@@ -133,7 +165,7 @@ final class SettingsPageTests: AppTestCase {
         app.typeKey("1", modifierFlags: [.command, .option])
         create("No reminder", in: app)
         XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "1 day before")
-        app.buttons["remove-reminder-1"].click()
+        clickEditorControl(app.buttons["remove-reminder-1"], in: app)
         XCTAssertTrue(text("No reminders", in: app).waitForExistence(timeout: 5))
         save(in: app)
         let stored = event("No reminder", in: app)

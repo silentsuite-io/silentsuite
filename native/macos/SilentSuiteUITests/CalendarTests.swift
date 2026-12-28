@@ -143,10 +143,10 @@ final class CalendarTests: AppTestCase {
         let grip = meeting.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
         grip.click(forDuration: 0.2, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -48)))
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.staticTexts["Europe/Berlin"].exists)
+        XCTAssertEqual(app.buttons["event-zone"].value as? String, "Europe/Berlin")
         screenshot(app, "drag-in-event-zone")
         replaceTitle("Moved meeting", in: app)
-        app.buttons["add-reminder"].click()
+        clickEditorControl(app.buttons["add-reminder"], in: app)
         pick("30 minutes before", from: "event-reminder", in: app)
         typeEditorLabel("Follow up", in: app)
         app.buttons["Save"].click()
@@ -272,7 +272,11 @@ final class CalendarTests: AppTestCase {
         let planning = event("Planning", in: app)
         XCTAssertTrue(planning.label.contains("3:00"), planning.label)
         planning.click()
-        XCTAssertTrue(app.staticTexts["Europe/Berlin"].waitForExistence(timeout: 5), app.debugDescription)
+        let zone = app.buttons["event-zone"]
+        XCTAssertTrue(zone.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(zone.value as? String, "Europe/Berlin")
+        XCTAssertTrue(text("Event time: Europe/Berlin. Calendar display: Europe/Helsinki.", in: app).exists)
+        revealEditorControl(zone, in: app)
         // The fields show 2:00, the time in the event's own zone.
         screenshot(app, "editor-other-zone")
         // Saving another field must not move the event.
@@ -305,11 +309,11 @@ final class CalendarTests: AppTestCase {
         let allDay = app.descendants(matching: .any)["eventAllDay"].firstMatch
         XCTAssertEqual(first.value as? String, "15 minutes before")
         addCustomReminder(in: app)
-        allDay.click()
+        clickEditorControl(allDay, in: app)
         XCTAssertEqual(first.value as? String, "On the day")
         XCTAssertEqual(second.value as? String, "On the day")
         pick("1 day before", from: "event-reminder", in: app)
-        allDay.click()
+        clickEditorControl(allDay, in: app)
         XCTAssertEqual(first.value as? String, "1 day before")
         XCTAssertEqual(app.textFields["reminder-minutes-2"].value as? String, "45")
         save(in: app)
@@ -320,10 +324,10 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
         XCTAssertEqual(first.value as? String, "1 day before")
         XCTAssertEqual(app.textFields["reminder-minutes-2"].value as? String, "45")
-        app.buttons["remove-reminder-1"].click()
+        clickEditorControl(app.buttons["remove-reminder-1"], in: app)
         XCTAssertEqual(app.textFields["reminder-minutes-1"].value as? String, "45")
-        allDay.click()
-        app.buttons["add-reminder"].click()
+        clickEditorControl(allDay, in: app)
+        clickEditorControl(app.buttons["add-reminder"], in: app)
         XCTAssertEqual(second.value as? String, "On the day")
         pick("2 days before", from: "event-reminder-2", in: app)
         let clock = app.datePickers["reminder-time-2"]
@@ -341,8 +345,8 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(first.value as? String, "On the day")
         XCTAssertEqual(second.value as? String, "2 days before")
         XCTAssertEqual(String(describing: clock.value), edited)
-        app.buttons["remove-reminder-2"].click()
-        app.buttons["remove-reminder-1"].click()
+        clickEditorControl(app.buttons["remove-reminder-2"], in: app)
+        clickEditorControl(app.buttons["remove-reminder-1"], in: app)
         save(in: app)
         XCTAssertTrue(concert.waitForExistence(timeout: 5))
         concert.click()
@@ -365,14 +369,14 @@ final class CalendarTests: AppTestCase {
             XCTAssertTrue(save.isEnabled)
         }
         let allDay = app.descendants(matching: .any)["eventAllDay"].firstMatch
-        allDay.click()
+        clickEditorControl(allDay, in: app)
         XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "365 days before")
-        allDay.click()
+        clickEditorControl(allDay, in: app)
         XCTAssertEqual(minutes.value as? String, "525600")
         let add = app.buttons["add-reminder"]
         for _ in 1..<16 { add.click() }
         XCTAssertFalse(add.isEnabled)
-        app.buttons["remove-reminder-1"].click()
+        clickEditorControl(app.buttons["remove-reminder-1"], in: app)
         XCTAssertTrue(add.isEnabled)
     }
 
@@ -552,7 +556,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
         replaceTitle("unconfirmed conflict", in: app)
         XCTAssertTrue(text("No reminders", in: app).exists)
-        app.buttons["add-reminder"].click()
+        clickEditorControl(app.buttons["add-reminder"], in: app)
         pick("30 minutes before", from: "event-reminder", in: app)
         typeEditorLabel("Follow up", in: app)
         app.buttons["Save"].click()
@@ -587,6 +591,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
         // The core cannot move an event to another calendar yet.
         XCTAssertFalse(app.popUpButtons["calendar"].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["event-calendar-work"].exists)
         replaceTitle("conflict", in: app)
         app.buttons["Save"].click()
         let reload = app.buttons["Discard and Reload"]
@@ -793,7 +798,7 @@ final class CalendarTests: AppTestCase {
         let app = launchDemo()
         create("Short", in: app)
         // This one a new event does have.
-        XCTAssertTrue(app.popUpButtons["calendar"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["event-calendar-personal"].isSelected, app.debugDescription)
         pick("Daily", from: "repeat", in: app)
         expandRepeat(in: app)
         app.radioButtons["On"].click()

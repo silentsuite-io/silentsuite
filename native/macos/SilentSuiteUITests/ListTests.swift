@@ -51,12 +51,34 @@ final class ListTests: AppTestCase {
         app.buttons["Calendar"].click()
         XCTAssertEqual(app.checkBoxes["Personal"].value as? Int, 0)
         create("New meeting", in: app)
-        XCTAssertEqual(app.popUpButtons["calendar"].value as? String, "Work")
+        XCTAssertTrue(app.buttons["event-calendar-work"].isSelected)
+        XCTAssertFalse(app.buttons["event-calendar-holidays"].exists)
+        app.buttons["event-calendar-family"].click()
+        XCTAssertTrue(app.buttons["event-calendar-family"].isSelected)
+        XCTAssertFalse(app.buttons["event-calendar-work"].isSelected)
         app.buttons["Cancel"].firstMatch.click()
         changeAccount(to: "another-person", in: app)
         XCTAssertEqual(app.checkBoxes["Personal"].value as? Int, 1)
         create("Another meeting", in: app)
-        XCTAssertEqual(app.popUpButtons["calendar"].value as? String, "Personal")
+        XCTAssertTrue(app.buttons["event-calendar-personal"].isSelected)
+    }
+
+    func testManyCalendarsUseNamedPicker() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        for name in ["Travel", "Lessons"] {
+            app.buttons["Add calendar"].click()
+            let field = app.textFields["list-name"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.typeText(name)
+            app.typeKey(.return, modifierFlags: [])
+            XCTAssertTrue(app.checkBoxes[name].waitForExistence(timeout: 5))
+        }
+        create("Appointment", in: app)
+        let picker = app.popUpButtons["calendar"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.sheets.firstMatch.frame.contains(picker.frame))
+        pick("Travel", from: "calendar", in: app)
+        XCTAssertEqual(picker.value as? String, "Travel")
     }
 
     func testSharedListActionsAreDisabled() {

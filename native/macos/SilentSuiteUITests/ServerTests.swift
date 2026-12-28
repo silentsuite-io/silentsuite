@@ -66,6 +66,71 @@ final class ServerTests: AppTestCase {
         open.click()
     }
 
+    // The second client checks both wall times, both TZIDs and the untouched floating format.
+    func testVerifyEventTimeZones() throws {
+        _ = try setting("ZONE_USER")
+        let app = launch()
+        try signIn(app, user: "ZONE_USER")
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 30))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        app.typeKey("2", modifierFlags: .command)
+        let zone = app.buttons["event-zone"]
+        let title = titleField(app)
+        func open(_ name: String, expected: String) {
+            let item = event(name, in: app)
+            XCTAssertTrue(item.waitForExistence(timeout: 30))
+            item.click()
+            XCTAssertTrue(zone.waitForExistence(timeout: 10))
+            XCTAssertEqual(zone.value as? String, expected)
+        }
+        func close(_ button: String) {
+            app.buttons[button].firstMatch.click()
+            XCTAssertTrue(title.waitForNonExistence(timeout: 30))
+        }
+
+        open("Anchored", expected: "Europe/Berlin")
+        chooseEventZone("Asia/Tokyo", in: app)
+        close("Cancel")
+        open("Anchored", expected: "Europe/Berlin")
+        chooseEventZone("America/New_York", in: app)
+        let allDay = app.descendants(matching: .any)["eventAllDay"].firstMatch
+        clickEditorControl(allDay, in: app)
+        XCTAssertTrue(zone.waitForNonExistence(timeout: 5))
+        clickEditorControl(allDay, in: app)
+        XCTAssertTrue(zone.waitForExistence(timeout: 5))
+        XCTAssertEqual(zone.value as? String, "America/New_York")
+        close("Save")
+        open("Anchored", expected: "America/New_York")
+        close("Cancel")
+
+        open("Floating clock", expected: "Floating")
+        replaceTitle("Local clock", in: app)
+        close("Save")
+        open("Local clock", expected: "Floating")
+        close("Cancel")
+
+        open("Studio", expected: "Custom/Studio")
+        chooseEventZone("Europe/Berlin", in: app)
+        app.buttons["Save"].click()
+        waitForProblem(containing: "Unknown time zone", in: app)
+        XCTAssertEqual(title.value as? String, "Studio")
+        close("Cancel")
+        open("Studio", expected: "Custom/Studio")
+        replaceTitle("Studio visit", in: app)
+        close("Save")
+        open("Studio visit", expected: "Custom/Studio")
+        close("Cancel")
+
+        app.typeKey("1", modifierFlags: .command)
+        create("New zone", in: app)
+        chooseEventZone("Africa/Abidjan", in: app)
+        close("Save")
+        open("New zone", expected: "Africa/Abidjan")
+        close("Cancel")
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testVerifySeriesSplit() throws {
         _ = try setting("SPLIT_USER")
         let app = launch()
@@ -817,9 +882,9 @@ final class ServerTests: AppTestCase {
         XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "30 minutes before")
         XCTAssertEqual(app.textFields["reminder-minutes-2"].value as? String, "45")
         // The surviving row still points to the second stored alarm.
-        app.buttons["remove-reminder-1"].click()
+        clickEditorControl(app.buttons["remove-reminder-1"], in: app)
         XCTAssertEqual(app.textFields["reminder-minutes-1"].value as? String, "45")
-        app.buttons["add-reminder"].click()
+        clickEditorControl(app.buttons["add-reminder"], in: app)
         pick("30 minutes before", from: "event-reminder-2", in: app)
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30))

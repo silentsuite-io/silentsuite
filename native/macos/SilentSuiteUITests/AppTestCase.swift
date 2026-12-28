@@ -91,6 +91,31 @@ class AppTestCase: XCTestCase {
         XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
+    func clickEditorControl(_ control: XCUIElement, in app: XCUIApplication) {
+        revealEditorControl(control, in: app)
+        control.click()
+    }
+
+    @discardableResult
+    func openEventZone(_ app: XCUIApplication) -> XCUIElement {
+        let field = app.buttons["event-zone"]
+        XCTAssertTrue(field.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        clickEditorControl(field, in: app)
+        let search = app.textFields["event-zone-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        return search
+    }
+
+    func chooseEventZone(_ name: String, in app: XCUIApplication) {
+        let search = openEventZone(app)
+        type(name, into: search)
+        let result = app.buttons[name].firstMatch
+        XCTAssertTrue(result.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        result.click()
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["event-zone"].value as? String, name)
+    }
+
     func typeEditorLabel(_ label: String, in app: XCUIApplication) {
         let field = app.textFields["label"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
@@ -217,6 +242,7 @@ class AppTestCase: XCTestCase {
     }
 
     func pick(_ choice: String, from picker: String, in app: XCUIApplication) {
+        if picker.hasPrefix("event-reminder") { revealEditorControl(app.popUpButtons[picker], in: app) }
         app.popUpButtons[picker].click()
         app.popUpButtons[picker].menuItems[choice].click()
     }
@@ -243,7 +269,7 @@ class AppTestCase: XCTestCase {
     }
 
     func addCustomReminder(in app: XCUIApplication) {
-        app.buttons["add-reminder"].click()
+        clickEditorControl(app.buttons["add-reminder"], in: app)
         let second = app.popUpButtons["event-reminder-2"]
         XCTAssertTrue(second.waitForExistence(timeout: 5))
         XCTAssertEqual(second.value as? String, "15 minutes before")

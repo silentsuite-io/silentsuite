@@ -23,6 +23,7 @@ const settings = {
   SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
   SS_FIXTURE_WELCOME_USER: 'macos-welcome@example.test',
+  SS_FIXTURE_ZONE_USER: 'macos-zone@example.test',
   SS_FIXTURE_SPLIT_USER: 'macos-split@example.test',
   SS_FIXTURE_PATTERN_USER: 'macos-pattern@example.test',
   SS_FIXTURE_MANAGE_USER: 'macos-manage@example.test',
@@ -84,6 +85,14 @@ try {
   const patterns = (command, input) => otherClient(command, input, settings.SS_FIXTURE_PATTERN_USER)
   patterns('signup')
   const today = new Date()
+  const zoneClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_ZONE_USER)
+  zoneClient('signup')
+  const zoneDay = today.toISOString().slice(0, 10).replaceAll('-', '')
+  const wallTimes = (title, hour, zone) => event(title, hour, today)
+    .replace(/^(DTSTART|DTEND):(\d{8}T\d{6})Z$/gm, '$1' + (zone ? ';TZID=' + zone : '') + ':$2')
+  zoneClient('add', wallTimes('Anchored', 12, 'Europe/Berlin'))
+  zoneClient('add', wallTimes('Floating clock', 14, null))
+  zoneClient('add', wallTimes('Studio', 15, 'Custom/Studio'))
   // Keep the five occurrences in the same week, including across month boundaries.
   const split = (command, input) => otherClient(command, input, settings.SS_FIXTURE_SPLIT_USER)
   split('signup')
@@ -166,6 +175,18 @@ try {
     const brought = JSON.parse(welcome('tasks show'))
     const expected = ['Family picnic', ...Array.from({ length: 60 }, (_, i) => 'Welcome task ' + (i + 1))]
     assert.deepEqual(brought.map(({ content }) => content.match(/^SUMMARY:(.*)$/m)?.[1]).sort(), expected.sort())
+    const zoned = JSON.parse(zoneClient('show')).map(({ content }) => content.replaceAll('\r\n ', ''))
+    assert.equal(zoned.length, 4)
+    const times = title => zoned.find(text => text.includes('SUMMARY:' + title + '\r\n'))?.match(/^DT(?:START|END).*$/gm)
+    assert.deepEqual(times('Anchored'), [
+      'DTSTART;TZID=America/New_York:' + zoneDay + 'T120000', 'DTEND;TZID=America/New_York:' + zoneDay + 'T123000',
+    ])
+    assert.deepEqual(times('Local clock'), ['DTSTART:' + zoneDay + 'T140000', 'DTEND:' + zoneDay + 'T143000'])
+    assert.deepEqual(times('Studio visit'), [
+      'DTSTART;TZID=Custom/Studio:' + zoneDay + 'T150000', 'DTEND;TZID=Custom/Studio:' + zoneDay + 'T153000',
+    ])
+    assert.match(times('New zone')[0], /^DTSTART;TZID=Africa\/Abidjan:\d{8}T\d{6}$/)
+    assert.match(times('New zone')[1], /^DTEND;TZID=Africa\/Abidjan:\d{8}T\d{6}$/)
     const halves = JSON.parse(split('show')).map(({ content }) => content.replaceAll('\r\n ', ''))
     assert.equal(halves.length, 3)
     const verifyHalf = (title, start, limit) => {
