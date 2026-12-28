@@ -139,10 +139,15 @@ struct TasksView: View {
     let state: WindowState
     @State private var selection: String?
     @State private var hovered: String?
+    @State private var expanded: ExpandedTask?
+    @FocusState private var listFocused: Bool
+    @FocusState private var input: Input?
+    private enum Input { case description, label }
     private var opened: Set<TaskGroup> {
         var groups = Set<TaskGroup>()
         if model.preferences.value?.tasksCompletedExpanded == true { groups.insert(.completed) }
         if model.preferences.value?.tasksCancelledExpanded == true { groups.insert(.cancelled) }
+        if let expanded, expanded.editing { groups.insert(expanded.row.group) }
         return groups
     }
 
@@ -171,6 +176,7 @@ struct TasksView: View {
             }
         }
         .listStyle(.plain)
+        .focused($listFocused)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         // The outline reserves space for the Completed and Cancelled disclosure triangles.
@@ -179,20 +185,27 @@ struct TasksView: View {
         .contextMenu(forSelectionType: String.self) { ids in
             Button("Open") { open(ids.first) }
         } primaryAction: { ids in
-            open(ids.first)
+            if input == nil { open(ids.first) }
         }
         .onKeyPress(.return) {
-            guard let task = selected(in: groups) else { return .ignored }
+            guard input == nil, state.editor == nil, let task = selected(in: groups) else { return .ignored }
             open(task.id)
             return .handled
         }
         .onKeyPress(.space) {
-            guard let task = selected(in: groups), editable(task) else { return .ignored }
+            guard input == nil, state.editor == nil, let task = selected(in: groups), editable(task) else { return .ignored }
             setDone(task, task.progress != .completed)
             return .handled
         }
         .overlay {
-            if groups.isEmpty {
+            if model.isLocked, let expanded, expanded.editing {
+                VStack {
+                    Text("Connect to the internet to see your data.")
+                    Button("Try Again") { Task { try? await model.client.syncNow() } }
+                    actions(expanded)
+                }
+                .padding()
+            } else if groups.isEmpty && !model.isLocked {
                 if state.search.isEmpty {
                     EmptyPage(.squareCheckBig, "No Tasks")
                 } else {
@@ -202,6 +215,20 @@ struct TasksView: View {
                 }
             }
         }
+        .task(id: expanded?.token) { await expanded?.load() }
+        .onChange(of: expanded?.editor.isClosed) {
+            if expanded?.editor.isClosed == true { collapse() }
+        }
+        .onChange(of: expanded?.current) {
+            if expanded?.current == false && !state.editingTaskRow { collapse() }
+        }
+        .onChange(of: model.account) { collapse() }
+        .onDisappear {
+            if !state.editingTaskRow { collapse() }
+        }
+        .onChange(of: state.editor) {
+            if state.sheetEditor != nil { collapse() }
+        }
         // The headings depend on the day.
         .task(id: state.today) { await model.readTasks() }
         .onChange(of: state.display.zone) { Task { await model.readTasks() } }
@@ -209,7 +236,16 @@ struct TasksView: View {
     }
 
     private var groups: [Heading] {
-        let shown = model.tasks.filter { model.listChoices.hidden[.tasks]?.contains($0.listId) != true }
+        guard !model.isLocked else { return [] }
+        var shown = model.tasks.filter { model.listChoices.hidden[.tasks]?.contains($0.listId) != true }
+        // Keep the original row visible during a remote move, deletion or list reload.
+        if let expanded, expanded.editing {
+            if let index = shown.firstIndex(where: { $0.id == expanded.row.id }) {
+                shown[index] = expanded.row
+            } else {
+                shown.append(expanded.row)
+            }
+        }
         let byGroup = Dictionary(grouping: shown, by: \.group)
         return TaskGroup.inOrder.compactMap { id in byGroup[id].map { Heading(id: id, tasks: $0) } }
     }
@@ -222,14 +258,35 @@ struct TasksView: View {
 
     private func isOpen(_ group: TaskGroup) -> Binding<Bool> {
         Binding(get: { opened.contains(group) }, set: { expanded in
+            guard !state.editingTaskRow else { return }
             let key = group == .completed ? "tasksCompletedExpanded" : "tasksCancelledExpanded"
             model.preferences.change(key, String(expanded), model: model)
         })
     }
 
+    private func toggle(_ task: TaskEntry) {
+        guard state.editor == nil, !model.isLocked, let account = model.account else { return }
+        let alreadyOpen = expanded?.row.id == task.id
+        collapse()
+        selection = task.id
+        listFocused = true
+        if !alreadyOpen { expanded = ExpandedTask(task, account: account, model: model, state: state) }
+    }
+
+    private func collapse() {
+        if expanded?.editing == true {
+            state.editorHasChanges = false
+            state.editor = nil
+        }
+        expanded?.editor.close()
+        expanded = nil
+        input = nil
+    }
+
     private func open(_ id: String?) {
-        guard let id, !state.changing.contains(id),
+        guard state.editor == nil, !model.preferences.signingOut, !model.isLocked, let id, !state.changing.contains(id),
               let task = model.tasks.first(where: { $0.id == id }) else { return }
+        collapse()
         state.editor = .task(id: id, readOnly: task.waiting)
     }
 
@@ -244,7 +301,7 @@ struct TasksView: View {
     }
 
     private func editable(_ task: TaskEntry) -> Bool {
-        model.canChangeTasks && task.canWrite && !task.waiting && !state.changing.contains(task.id)
+        state.editor == nil && model.canChangeTasks && task.canWrite && !task.waiting && !state.changing.contains(task.id)
     }
 
     private func stillEditable(_ task: TaskEntry) -> Bool {
@@ -292,9 +349,26 @@ struct TasksView: View {
     }
 
     private func row(_ task: TaskEntry) -> some View {
+        let opened = expanded?.row.id == task.id
+        return VStack(spacing: 0) {
+            summary(task, opened: opened)
+            if let expanded, opened {
+                Look.border.frame(height: 1)
+                detail(expanded)
+            }
+        }
+        .panel(Look.surface, line: opened ? Look.border : selection == task.id ? Look.primary :
+               hovered == task.id ? Look.muted.opacity(0.3) : Look.border, radius: 8)
+        .onHover { inside in
+            if inside { hovered = task.id }
+            else if hovered == task.id { hovered = nil }
+        }
+    }
+
+    private func summary(_ task: TaskEntry, opened: Bool) -> some View {
         let closed = task.group == .completed || task.group == .cancelled
         let title = task.title.isEmpty ? String(localized: "Untitled") : task.title
-        let active = hovered == task.id || (hovered == nil && selection == task.id)
+        let active = !state.editingTaskRow && (hovered == task.id || (!opened && hovered == nil && selection == task.id))
         return HStack(spacing: 12) {
             Toggle(title, isOn: Binding(get: { task.progress == .completed }, set: { setDone(task, $0) }))
                 .toggleStyle(TaskCheck())
@@ -306,7 +380,7 @@ struct TasksView: View {
                     if task.repeats { Icon(.repeat2, 12, label: "Repeats").foregroundStyle(Look.muted) }
                     if task.waiting { ColorDot(color: Look.primary, isWaiting: true, size: 10) }
                 }
-                if !task.labels.isEmpty {
+                if !opened && !task.labels.isEmpty {
                     HStack(spacing: 4) {
                         ForEach(task.labels, id: \.self) { label in
                             HStack(spacing: 4) {
@@ -322,15 +396,19 @@ struct TasksView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            .onTapGesture(count: 2) { open(task.id) }
+            .onTapGesture { toggle(task) }
+            .accessibilityAction(named: Text(opened ? "Collapse task" : "Expand task")) { toggle(task) }
             HStack(spacing: 8) {
-                if let due = task.due {
+                if !opened, let due = task.due {
                     Text(due.summary(in: state.display, language: state.language, closed: closed))
                         .accessibilityIdentifier("task-due")
                         .line(.xs)
                         .foregroundStyle(task.group == .overdue ? Look.dangerText :
                                          task.group == .today ? Color(light: 0xb45309, dark: 0xfbbf24) : Look.muted)
                 }
-                if let priority = task.priority {
+                if !opened, let priority = task.priority {
                     Text(priority.name).line(.xs, .medium)
                         .foregroundStyle(priority.color)
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -351,11 +429,145 @@ struct TasksView: View {
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 11)
-        .panel(Look.surface, line: selection == task.id ? Look.primary :
-               active ? Look.muted.opacity(0.3) : Look.border, radius: 8)
-        .onHover { inside in
-            if inside { hovered = task.id }
-            else if hovered == task.id { hovered = nil }
+    }
+
+    private func detail(_ task: ExpandedTask) -> some View {
+        let form = task.fields
+        return VStack(alignment: .leading, spacing: 12) {
+            if task.details != nil {
+                Group {
+                    HStack(spacing: 16) {
+                        TaskDueButton(due: form.due, display: state.display)
+                            .disabled(!task.canChangeDueDay)
+                        priority(form.priority)
+                        Spacer(minLength: 0)
+                    }
+                    if !task.canChangeDueDay {
+                        Text("This task needs a due time because its start has a time.")
+                            .paragraph(.xs).foregroundStyle(Look.muted)
+                    } else if task.details?.draft.due != nil && !form.wrappedValue.due.isSet {
+                        Text("Removing the due date may also remove reminders tied to it.")
+                            .paragraph(.xs).foregroundStyle(Look.muted)
+                    }
+                    TextEditor(text: form.notes)
+                        .focused($input, equals: .description)
+                        .accessibilityLabel("Description")
+                        .accessibilityIdentifier("task-description")
+                        .scrollContentBackground(.hidden)
+                        .inter(.sm)
+                        .padding(8)
+                        .frame(height: 78)
+                        .panel(Look.background, line: input == .description ? Look.primary : Look.border, radius: 6)
+                    labels(form.labels)
+                }
+                .disabled(!task.canEdit)
+            } else if task.editor.isBusy {
+                ProgressView().controlSize(.small)
+            }
+            if let problem = task.editor.problem {
+                Group {
+                    switch problem {
+                    case .conflict: Text("This was changed elsewhere. Your change is not saved.")
+                    case .refused(let reason): Text(message(for: reason))
+                    case .other(let text): Text(text)
+                    }
+                }
+                .foregroundStyle(Look.dangerText)
+                .accessibilityIdentifier("problem")
+            } else if task.editing && !task.canEdit && !task.editor.isBusy && !model.hasEnded && !task.covered {
+                Text("This task is no longer available for editing. Your changes have not been saved.")
+                    .foregroundStyle(Look.dangerText)
+            }
+            if task.editing { actions(task) }
+        }
+        .padding(12)
+    }
+
+    private func actions(_ task: ExpandedTask) -> some View {
+        HStack {
+            if model.hasEnded {
+                Button("Sign In") { state.isSigningInAgain = true }
+            }
+            Spacer()
+            if task.editor.isBusy { ProgressView().controlSize(.small) }
+            Button("Discard") {
+                guard expanded === task, !task.editor.isBusy, !task.covered else { return }
+                collapse()
+            }
+            .buttonStyle(WebButton(kind: .quiet, isSmall: true))
+            .accessibilityIdentifier("discard-task-changes")
+            Button("Save") { task.save() }
+                .buttonStyle(WebButton(kind: .main, isSmall: true))
+                .keyboardShortcut("s", modifiers: .command)
+                .accessibilityIdentifier("save-task-changes")
+                .disabled(!task.canEdit)
+        }
+        .disabled(task.editor.isBusy || task.covered)
+    }
+
+    private func priority(_ choice: Binding<TaskPriority?>) -> some View {
+        let value = choice.wrappedValue
+        let color = value?.color ?? Look.muted
+        return MenuButton(name: "Priority", width: 128, isSmall: true) {
+            [TaskPriority.urgent, .high, .medium, .low].map { item in
+                WebMenu.Item(title: item.name, isChecked: value == item) { choice.wrappedValue = item }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Icon(.flag, 12)
+                Text(value?.name ?? "Priority").line(.xs, .medium)
+                Icon(.chevronDown, 12)
+            }
+            .foregroundStyle(color)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(color.opacity(0.13), in: .rect(cornerRadius: 6))
+            .focusMark()
+        }
+        .buttonStyle(Bare())
+        .accessibilityLabel("Priority")
+        .accessibilityValue(Text(value?.name ?? "None"))
+        .accessibilityIdentifier("task-priority")
+    }
+
+    private func labels(_ form: Binding<LabelsForm>) -> some View {
+        HStack(spacing: 8) {
+            Icon(.tag, 14).foregroundStyle(Look.muted)
+            HStack(spacing: 6) {
+                if !form.wrappedValue.labels.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 6) {
+                            ForEach(form.wrappedValue.labels, id: \.self) { label in
+                                HStack(spacing: 4) {
+                                    Icon(.tag, 12)
+                                    Text(label).line(.xs, .medium)
+                                    Button {
+                                        form.wrappedValue.labels.removeAll { $0 == label }
+                                    } label: {
+                                        Icon(.x, 12, label: "Remove \(label)").frame(width: 16, height: 20).focusMark()
+                                    }
+                                    .buttonStyle(Bare())
+                                    .accessibilityLabel("Remove \(label)")
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(labelColor(label), in: .capsule)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(height: 24)
+                }
+                TextField("Add Label", text: form.typed, prompt: Text(verbatim: ""))
+                    .textFieldStyle(.plain)
+                    .accessibilityLabel("Add Label")
+                    .accessibilityIdentifier("task-label")
+                    .focused($input, equals: .label)
+                    .onSubmit { form.wrappedValue.add() }
+                    .frame(minWidth: 100)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 38)
+            .panel(Look.surface, line: input == .label ? Look.primary : Look.border, radius: 6)
         }
     }
 
@@ -365,6 +577,75 @@ struct TasksView: View {
         let hash = key.utf16.reduce(Int32(0)) { ($0 &* 31) &+ Int32($1) }
         let palette = WindowArea.calendar.palette
         return Color(hex: palette[Int(hash.magnitude) % palette.count].hex)
+    }
+}
+
+private struct TaskDueButton: View {
+    @Binding var due: TaskForm.Day
+    let display: CalendarDisplay
+    @State private var choosing = false
+    @State private var proposed = Date()
+
+    private var value: String {
+        guard let day = due.date?.day else { return String(localized: "Due date") }
+        let date = String(format: "%04d-%02d-%02d", day.year, day.month, day.day)
+        return [date, due.timeText(in: display)].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private func apply(_ date: Date) {
+        var changed = due
+        changed.day = date
+        changed.isSet = true
+        due = changed
+        choosing = false
+    }
+
+    var body: some View {
+        Button {
+            proposed = due.isSet ? due.day : CivilDate(display.today).gmtDate()
+            choosing = true
+        } label: {
+            HStack(spacing: 8) {
+                Text(verbatim: value).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                Icon(.calendar, 16).foregroundStyle(Look.muted)
+                    .frame(width: 34, height: 30).panel(Look.surface, radius: 6)
+            }
+            .inter(.xs)
+            .padding(.leading, 8)
+            .frame(minWidth: 152, maxWidth: due.timeText(in: display) == nil ? 152 : 260)
+            .contentShape(.rect)
+            .focusMark()
+        }
+        .buttonStyle(Bare())
+        .accessibilityLabel("Due date")
+        .accessibilityValue(Text(verbatim: value))
+        .accessibilityIdentifier("task-date")
+        .popover(isPresented: $choosing) {
+            VStack(spacing: 12) {
+                DatePicker("Due date", selection: $proposed, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .environment(\.timeZone, .gmt)
+                    .environment(\.calendar, .pickerInGMT)
+                HStack {
+                    if due.isSet {
+                        Button("Clear due date") {
+                            due.isSet = false
+                            choosing = false
+                        }
+                    }
+                    Button("Tomorrow") {
+                        let today = CivilDate(display.today).gmtDate()
+                        if let tomorrow = SystemCalendar.gmt.date(byAdding: .day, value: 1, to: today) { apply(tomorrow) }
+                    }
+                    Button("Apply") { apply(proposed) }
+                        .buttonStyle(WebButton(kind: .main, isSmall: true))
+                }
+            }
+            .fixedSize()
+            .padding(12)
+        }
     }
 }
 
@@ -440,6 +721,101 @@ extension TaskPriority {
         case .medium: Color(light: 0xb45309, dark: 0xfbbf24)
         case .high: Color(light: 0xc2410c, dark: 0xfb923c)
         case .urgent: Look.dangerText
+        }
+    }
+}
+
+/// The list can recreate a cell or remove it during sync. Keep the draft with the page,
+/// and reserve the window's editor slot as soon as the user actually changes a field.
+@MainActor @Observable
+private final class ExpandedTask {
+    let token = UUID()
+    let row: TaskEntry
+    let account: AppModel.Account
+    let editor: EditorState
+    private(set) var details: TaskDetails?
+    private var form: TaskForm
+    private var model: AppModel { editor.model }
+    private var state: WindowState { editor.window }
+
+    init(_ row: TaskEntry, account: AppModel.Account, model: AppModel, state: WindowState) {
+        self.row = row
+        self.account = account
+        editor = EditorState(model, state)
+        form = TaskForm(listID: row.listId)
+    }
+
+    var editing: Bool { state.editor == .taskInRow(token) }
+    var covered: Bool { state.isAskingToQuit || state.isSigningInAgain }
+    var current: Bool {
+        account == model.account && model.tasks.contains {
+            $0.id == row.id && $0.revision == row.revision && $0.listId == row.listId &&
+            $0.canWrite == row.canWrite && $0.waiting == row.waiting
+        }
+    }
+
+    // A date-only picker cannot supply a missing time without changing the start.
+    var canChangeDueDay: Bool {
+        guard case .timed? = details?.draft.start else { return true }
+        if case .timed? = details?.draft.due { return true }
+        return false
+    }
+
+    private var writable: Bool {
+        guard current, model.canChangeTasks, row.canWrite, !row.waiting, details?.canWrite == true,
+              state.area == .tasks, !state.changing.contains(row.id), !state.isChecking,
+              model.taskLists.contains(where: { $0.id == row.listId && $0.canWrite }) else { return false }
+        return !model.waiting.contains { change in
+            if case .forTask(let id, _, _) = change.content { return id == row.id }
+            return false
+        }
+    }
+
+    var canEdit: Bool {
+        !editor.isClosed && !editor.isBusy && !covered && (state.editor == nil || editing) &&
+            editor.problem != .conflict && writable
+    }
+
+    func load() async {
+        guard details == nil, !editor.isBusy, current else { return }
+        await editor.load {
+            let item = try await model.client.taskDetails(taskId: row.id)
+            guard !Task.isCancelled, !editor.isClosed, current, item.taskId == row.id,
+                  item.revision == row.revision, item.draft.listId == row.listId else {
+                editor.problem = .conflict
+                return
+            }
+            details = item
+            editor.revision = item.revision
+            form = TaskForm(item.draft)
+        }
+    }
+
+    var fields: Binding<TaskForm> {
+        Binding(get: { self.form }, set: { next in
+            guard self.canEdit, next.draft != self.form.draft || next.labels != self.form.labels else { return }
+            if !self.editing {
+                self.state.editor = .taskInRow(self.token)
+                self.state.editorHasChanges = true
+            }
+            self.form = next
+            self.editor.problem = nil
+        })
+    }
+
+    func save() {
+        guard editing, canEdit, let details else { return }
+        let draft = form.draft
+        guard draft != details.draft else { return editor.close() }
+        editor.run {
+            guard self.editing, self.writable else { return .conflict }
+            let result = try await self.model.client.updateTask(
+                taskId: details.taskId, revision: details.revision, draft: draft, replaces: nil)
+            switch result {
+            case .saved, .waiting: await self.model.readTasks()
+            case .conflict, .refused: break
+            }
+            return result
         }
     }
 }

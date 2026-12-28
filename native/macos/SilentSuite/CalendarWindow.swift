@@ -10,7 +10,7 @@ struct CalendarWindow: View {
     @FocusState private var contentFocused: Bool
 
     var body: some View {
-        let editingNote = state.noteInPane != nil
+        let editingInPlace = state.editingInPlace
         HStack(spacing: 0) {
             Button("Skip to content", action: skipToContent)
                 .buttonStyle(WebButton(kind: .main))
@@ -26,25 +26,26 @@ struct CalendarWindow: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .offset(x: 8, y: 8)
                 .zIndex(1)
-                .disabled(editingNote)
+                .disabled(editingInPlace)
             Sidebar(model: model, state: state)
                 .focusSection()
-                .disabled(editingNote)
-                .allowsHitTesting(!editingNote)
+                .disabled(editingInPlace)
+                .allowsHitTesting(!editingInPlace)
             VStack(spacing: 0) {
                 PageBar(model: model, state: state)
                     .focusSection()
-                    .disabled(editingNote)
-                if !editingNote { AccessBar(model: model, state: state) }
+                    .disabled(editingInPlace)
+                if !editingInPlace { AccessBar(model: model, state: state) }
                 PageTools(model: model, state: state, contentFocused: $contentFocused)
+                    .disabled(state.editingTaskRow)
                 page
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay {
-                        if model.isLocked && !editingNote {
+                        if model.isLocked && !editingInPlace {
                             EmptyPage(.wifiOff, "No Connection", "Connect to the internet to see your data.") {
                                 Button("Try Again") { Task { try? await model.client.syncNow() } }
                             }
-                        } else if hasFailed {
+                        } else if hasFailed && !state.editingTaskRow {
                             EmptyPage(.triangleAlert, "Could Not Load Your Data")
                         }
                     }
@@ -66,7 +67,7 @@ struct CalendarWindow: View {
         }
         .sheet(item: $state.sheetEditor) { target in editor(target) }
         .sheet(isPresented: $state.isSigningInAgain) {
-            SignInView(client: model.client, session: model.session, editing: model.preferences.value?.unsent == true,
+            SignInView(client: model.client, session: model.session, editing: state.editingTaskRow || model.preferences.value?.unsent == true,
                        isCovered: state.isAskingToQuit) {
                 state.isSigningInAgain = false
             }
@@ -131,6 +132,7 @@ struct CalendarWindow: View {
         switch target {
         case .new, .existing, .reschedule: EventEditor(model: model, state: state, target: target)
         case .newNote, .note: NoteEditor(model: model, state: state, target: target)
+        case .taskInRow: EmptyView() // Owned by TasksView, never a sheet.
         case .newTask, .task: TaskEditor(model: model, state: state, target: target)
         case .newContact, .contact: ContactEditor(model: model, state: state, target: target)
         case .kept(let change, _):

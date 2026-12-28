@@ -3,8 +3,7 @@ import Foundation
 
 /// The task editor's fields. A draft that goes in comes out unchanged unless the user changed it.
 struct TaskForm {
-    /// A start or due date. The editor only changes the day: the same day keeps its time and zone,
-    /// another one has none.
+    /// A change of day keeps the original wall clock, seconds and zone.
     struct Day {
         private let stored: TaskDate?
         var isSet: Bool
@@ -20,7 +19,11 @@ struct TaskForm {
         var date: TaskDate? {
             guard isSet else { return nil }
             let day = CivilDate(gmt: day)
-            return stored?.day == day ? stored : .day(on: day)
+            if case .timed(var at, let zone)? = stored {
+                at.date = day
+                return .timed(at: at, zone: zone)
+            }
+            return .day(on: day)
         }
 
         /// The time it keeps.

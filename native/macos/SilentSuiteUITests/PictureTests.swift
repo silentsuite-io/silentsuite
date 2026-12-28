@@ -136,6 +136,14 @@ final class PictureTests: AppTestCase {
                 text("Tax return", in: app).hover()
                 XCTAssertTrue(app.buttons["Edit task"].firstMatch.waitForExistence(timeout: 5))
                 take("tasks-hover", keepsPointer: true)
+                let tax = text("Tax return", in: app)
+                tax.click()
+                let description = app.textViews["task-description"]
+                XCTAssertTrue(description.waitForExistence(timeout: 5))
+                take("tasks-open")
+                menu("tasks-priority", "task-priority", "Urgent")
+                tax.click()
+                XCTAssertTrue(description.waitForNonExistence(timeout: 5))
                 let search = app.textFields["search"]
                 type("plan", into: search)
                 XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))

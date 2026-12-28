@@ -10,6 +10,103 @@ final class TaskTests: AppTestCase {
         return app
     }
 
+    private func expand(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        let row = text(title, in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.click()
+        let field = app.textViews["task-description"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(titleField(app).exists)
+        return field
+    }
+
+    private func saveRow(in app: XCUIApplication) {
+        let save = app.buttons["save-task-changes"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.click()
+        XCTAssertTrue(app.textViews["task-description"].waitForNonExistence(timeout: 10), app.debugDescription)
+    }
+
+    func testExpandedTaskSavesOnlyEditedFields() {
+        let app = launchTasks()
+        let description = expand("Tax return", in: app)
+        XCTAssertEqual(description.value as? String, "The papers are in the blue folder.")
+        let priority = app.buttons["task-priority"]
+        XCTAssertEqual(priority.value as? String, "High")
+        priority.click()
+        app.buttons["Urgent"].click()
+        type("Check receipts", into: description)
+        app.buttons["Remove Money"].click()
+        type("Receipts", into: app.textFields["task-label"])
+        saveRow(in: app)
+        let updated = expand("Tax return", in: app)
+        XCTAssertEqual(updated.value as? String, "Check receipts")
+        XCTAssertEqual(priority.value as? String, "Urgent")
+        XCTAssertTrue(app.buttons["Remove Receipts"].exists)
+        XCTAssertTrue(app.buttons["Remove Zuhause"].exists)
+        XCTAssertFalse(app.buttons["Remove Money"].exists)
+
+        // Return still opens the full editor and the untouched start and progress survive.
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(app.popUpButtons["status"].value as? String, "In Progress")
+        XCTAssertEqual(app.datePickers.count, 2)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    func testDraftBlocksNavigationAndQuitUntilDiscard() {
+        let app = launchTasks()
+        let description = expand("Tax return", in: app)
+        type("Unsaved work", into: description)
+        XCTAssertFalse(app.buttons["Calendar"].isEnabled)
+        XCTAssertFalse(app.textFields["search"].isEnabled)
+        XCTAssertFalse(app.checkBoxes["Tax return"].isEnabled)
+        app.typeKey("n", modifierFlags: .command)
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertFalse(titleField(app).exists)
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(text("Quit and delete changes?", in: app).waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(description.value as? String, "Unsaved work")
+        app.buttons["discard-task-changes"].click()
+        XCTAssertTrue(description.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(expand("Tax return", in: app).value as? String, "The papers are in the blue folder.")
+    }
+
+    func testExpandedTimedAndRepeatingTasks() {
+        let app = launchTasks()
+        let search = app.textFields["search"]
+        type("Send the offer", into: search)
+        XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))
+        _ = expand("Send the offer", in: app)
+        let due = app.buttons["task-date"]
+        let before = due.value as? String ?? ""
+        XCTAssertTrue(before.contains("4:00 PM") || before.contains("16:00"), before)
+        due.click()
+        app.buttons["Tomorrow"].click()
+        saveRow(in: app)
+        _ = expand("Send the offer", in: app)
+        let after = due.value as? String ?? ""
+        XCTAssertNotEqual(before.prefix(10), after.prefix(10))
+        XCTAssertEqual(before.dropFirst(10), after.dropFirst(10))
+        type("Water the plants", into: search)
+        XCTAssertTrue(app.textViews["task-description"].waitForNonExistence(timeout: 5))
+        type("Every morning", into: expand("Water the plants", in: app))
+        saveRow(in: app)
+        openTask("Water the plants", in: app)
+        XCTAssertTrue(app.sheets.firstMatch.descendants(matching: .any).matching(
+            NSPredicate(format: "label == 'Repeats' OR value == 'Repeats'")).firstMatch.exists)
+    }
+
+    func testExpandedReadOnlyTaskCannotChange() {
+        let app = launchTasks()
+        XCTAssertFalse(expand("Order coffee", in: app).isEnabled)
+        XCTAssertFalse(app.buttons["task-date"].isEnabled)
+        XCTAssertFalse(app.buttons["task-priority"].isEnabled)
+        XCTAssertFalse(app.textFields["task-label"].isEnabled)
+        XCTAssertFalse(app.buttons["save-task-changes"].exists)
+    }
+
     func testQuickAddAndRowActions() {
         let app = launchTasks()
         let input = app.textFields["quick-task"]
@@ -55,6 +152,11 @@ final class TaskTests: AppTestCase {
         // The new task is below the fold on shorter screens.
         type("unconfirmed refused", into: app.textFields["search"])
         XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))
+        let description = expand("unconfirmed refused", in: app)
+        XCTAssertFalse(description.isEnabled)
+        XCTAssertFalse(app.buttons["task-priority"].isEnabled)
+        text("unconfirmed refused", in: app).click()
+        XCTAssertTrue(description.waitForNonExistence(timeout: 5))
         openTask("unconfirmed refused", in: app)
         XCTAssertFalse(titleField(app).isEnabled)
         XCTAssertFalse(app.buttons["Save"].exists)

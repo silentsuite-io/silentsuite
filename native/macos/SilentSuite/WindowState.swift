@@ -67,6 +67,7 @@ enum EditorTarget: Hashable, Identifiable {
     case newNote
     case note(NoteDetails)
     case newTask
+    case taskInRow(UUID)
     case task(id: String, readOnly: Bool = false)
     case newContact
     case contact(id: String)
@@ -113,9 +114,16 @@ final class WindowState {
         return nil
     }
 
+    var editingTaskRow: Bool {
+        if case .taskInRow = editor { return true }
+        return false
+    }
+
+    var editingInPlace: Bool { noteInPane != nil || editingTaskRow }
+
     var sheetEditor: EditorTarget? {
-        get { noteInPane == nil ? editor : nil }
-        set { if noteInPane == nil { editor = newValue } }
+        get { editingInPlace ? nil : editor }
+        set { if !editingInPlace { editor = newValue } }
     }
 
     /// Whether closing the editor now loses what was typed, or the result of a save.
@@ -243,7 +251,9 @@ final class WindowState {
     func createNew() {
         switch area {
         case .calendar: editor = .new(dayForNewEvent, minutes: nil)
-        case .tasks: editor = .newTask
+        case .tasks:
+            guard editor == nil else { return }
+            editor = .newTask
         case .contacts: editor = .newContact
         case .notes:
             guard editor == nil else { return }
@@ -383,7 +393,7 @@ final class WindowState {
 
     func signOut(_ model: AppModel) async {
         let preferences = model.preferences
-        guard !preferences.signingOut, noteInPane == nil else { return }
+        guard !preferences.signingOut, !editingInPlace else { return }
         preferences.signingOut = true
         defer { preferences.signingOut = false }
         await preferences.pending?.value
