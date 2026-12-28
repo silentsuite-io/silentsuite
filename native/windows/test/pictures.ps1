@@ -621,6 +621,10 @@ foreach ($theme in 'light', 'dark') {
         Click-On 'Add calendar'
         Wait-Id 'ListName' | Out-Null
         Set-Text 'ListName' 'Sport'
+        Invoke-Element (Wait-Name 'Select color #10b981' $types::Button)
+        Wait-For 'emerald selected before creation' { (Find-Name 'Select color #10b981').Current.ItemStatus -eq 'Selected' } | Out-Null
+        Assert ((Get-Text 'ListName') -eq 'Sport') 'choosing a color preserves the new name'
+        (Wait-Id 'ListName').SetFocus()
         Take 'calendar-add'
         Send '{ESC}'
         Invoke-Element (Wait-Name 'Open Work actions' $types::Button)

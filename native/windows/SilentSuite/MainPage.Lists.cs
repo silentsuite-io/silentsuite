@@ -22,7 +22,16 @@ public sealed partial class MainPage
             return;
         }
         var colors = section.Collections.Select(c => c.Hex).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var color = palette.FirstOrDefault(c => !colors.Contains(c)) ?? palette[section.Collections.Length % palette.Length];
+        // The preferred starting color varies by section, but the palette stays in the same order.
+        int[] order = section.Kind switch
+        {
+            ListKind.Task => [1, 0, 2, 3, 4, 5, 6, 7],
+            ListKind.Contact => [4, 0, 1, 2, 3, 5, 6, 7],
+            ListKind.Note => [2, 1, 0, 3, 4, 5, 6, 7],
+            _ => [0, 1, 2, 3, 4, 5, 6, 7],
+        };
+        var color = order.Select(i => palette[i]).FirstOrDefault(c => !colors.Contains(c))
+            ?? palette[order[section.Collections.Length % order.Length]];
         AskListName(section, color, "");
     }
 

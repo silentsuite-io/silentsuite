@@ -141,6 +141,8 @@ public sealed partial class Sidebar : UserControl
             var form = new StackPanel { Spacing = 8, Margin = new Thickness(4, 8, 4, 8) };
             editor.Children.Add(form);
             field.MinHeight = 30;
+            field.Padding = new Thickness(8, 4, 8, 4);
+            field.VerticalContentAlignment = VerticalAlignment.Center;
             form.Children.Add(field);
             var swatches = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
             swatches.RowDefinitions.Add(new RowDefinition());
@@ -148,13 +150,21 @@ public sealed partial class Sidebar : UserControl
             for (var i = 0; i < 6; i++) swatches.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(28) });
             form.Children.Add(swatches);
             var choices = new List<Button>();
-            var custom = new Button { Content = "+" };
+            var ink = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["foreground"];
+            var custom = new Button();
             void SelectColor(string hex)
             {
                 color = hex;
                 var preset = palette.Contains(hex, StringComparer.OrdinalIgnoreCase);
                 custom.Tag = preset ? null : hex;
-                custom.Content = preset ? "+" : new Border { Background = Collection.BrushFor(hex), Width = 20, Height = 20, CornerRadius = new CornerRadius(10) };
+                custom.Content = new Border
+                {
+                    Width = 20, Height = 20, CornerRadius = new CornerRadius(10),
+                    BorderBrush = ink, BorderThickness = new Thickness(1),
+                    Background = preset ? null : Collection.BrushFor(hex),
+                    Child = preset ? new TextBlock { Text = "+", FontSize = 14, Foreground = ink,
+                        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } : null,
+                };
                 foreach (var choice in choices)
                 {
                     var selected = string.Equals(choice.Tag as string, hex, StringComparison.OrdinalIgnoreCase);
@@ -192,9 +202,9 @@ public sealed partial class Sidebar : UserControl
             SelectColor(color);
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             var create = new Button { Content = "Create", Style = (Style)Application.Current.Resources["MainButton"],
-                IsEnabled = !string.IsNullOrWhiteSpace(initial), MinHeight = 28, FontSize = 12 };
+                IsEnabled = !string.IsNullOrWhiteSpace(initial), MinHeight = 28, MinWidth = 0, Padding = new Thickness(12, 4, 12, 4), FontSize = 12 };
             var cancel = new Button { Content = "Cancel", Style = (Style)Application.Current.Resources["QuietButton"],
-                MinHeight = 28, FontSize = 12 };
+                MinHeight = 28, MinWidth = 0, Padding = new Thickness(4), FontSize = 12 };
             field.TextChanged += (_, _) => create.IsEnabled = !string.IsNullOrWhiteSpace(field.Text);
             create.Click += (_, _) => Finish(true, true);
             cancel.Click += (_, _) => Finish(false, true);
