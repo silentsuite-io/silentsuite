@@ -224,6 +224,11 @@ foreach ($theme in 'light', 'dark') {
         Log-Out
         Wait-Id 'PasswordField' | Out-Null
         Take 'signin-form'
+        Toggle-Element (Wait-Id 'OwnServer')
+        Wait-Id 'ServerField' | Out-Null
+        Take 'signin-server'
+        Toggle-Element (Wait-Id 'OwnServer')
+        Wait-For 'hosted sign-in' { -not (Find-Id 'ServerField') } | Out-Null
         (Wait-Id 'PasswordField').SetFocus()
         Send 'Sample only'
         Toggle-Element (Wait-Id 'RevealPassword')
