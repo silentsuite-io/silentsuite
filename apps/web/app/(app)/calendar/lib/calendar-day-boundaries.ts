@@ -76,6 +76,36 @@ export function toScheduleXDayBoundariesInternal(
   }
 }
 
+/**
+ * Week rows a month grid needs for the given first day of week
+ * (Schedule-X numbering: Monday = 1, Sunday = 7). August 2026 needs six
+ * rows from a Monday start; February 2027 needs four.
+ */
+export function getMonthWeekCount(date: Date, firstDayOfWeek = 1): number {
+  const year = date.getFullYear()
+  const month = date.getMonth()
+  const firstWeekday = new Date(year, month, 1).getDay() // 0 = Sunday
+  const firstDay = firstDayOfWeek === 7 ? 0 : 1
+  const leadingDays = (firstWeekday - firstDay + 7) % 7
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  return Math.ceil((leadingDays + daysInMonth) / 7)
+}
+
+/**
+ * Month chips shown per day, from the height each week row actually gets.
+ * A six-week month on a 1280x720 laptop leaves roughly 580px for the grid,
+ * about 97px per row: three compact chips fit under the date header, four
+ * would clip. Five- and four-week months get taller rows in the same pane
+ * and keep four. The "+n more" affordance overlays the cell corner, so it
+ * never needs a row of its own. An unmeasured pane keeps four.
+ */
+export function getMonthEventsPerDay(availableHeight = 0, weekCount = 6, maxEvents = 4): number {
+  if (availableHeight <= 0 || weekCount <= 0) return maxEvents
+  const rowHeight = availableHeight / weekCount
+  const fits = rowHeight >= 108 ? 4 : rowHeight >= 88 ? 3 : rowHeight >= 68 ? 2 : 1
+  return Math.min(fits, maxEvents)
+}
+
 export function getScheduleXWeekLayout(
   startHour: number,
   endHour: number,

@@ -34,22 +34,40 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
     [currentYear],
   )
 
+  // Leaving the normal view (for example switching to a saved custom view)
+  // disables the picker. Close it then, so returning to the normal view does
+  // not reopen a picker the user already left behind.
+  useEffect(() => {
+    if (disabled) setOpen(false)
+  }, [disabled])
+
   useEffect(() => {
     if (!open) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false)
-        buttonRef.current?.focus()
-      }
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      // Only take focus back when it was inside the picker; Escape pressed
+      // while working elsewhere must not steal focus.
+      if (containerRef.current?.contains(document.activeElement)) buttonRef.current?.focus()
     }
     const onPointerDown = (event: MouseEvent) => {
+      if (event.button !== 0) return
       if (!containerRef.current?.contains(event.target as Node)) setOpen(false)
     }
+    const onFocusOut = (event: FocusEvent) => {
+      // Tabbing past the dialog (for example to the custom view selector)
+      // leaves the picker behind, so close it instead of leaving it open
+      // over the toolbar.
+      if (!containerRef.current?.contains(event.relatedTarget as Node | null)) setOpen(false)
+    }
+    const container = containerRef.current
     document.addEventListener('keydown', onKeyDown)
     document.addEventListener('mousedown', onPointerDown)
+    container?.addEventListener('focusout', onFocusOut)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('mousedown', onPointerDown)
+      container?.removeEventListener('focusout', onFocusOut)
     }
   }, [open])
 
@@ -59,17 +77,21 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
 
   return (
     <div ref={containerRef} className="min-w-0 max-w-full">
-      <button
-        ref={buttonRef}
-        type="button"
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => setOpen((value) => !value)}
-        className="no-min-size inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-lg font-semibold text-[rgb(var(--foreground))] transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+      {/* The date is the page heading and the picker trigger: screen readers
+          find it by heading navigation and can still activate the button. */}
+      <h2 className="min-w-0">
+        <button
+          ref={buttonRef}
+          type="button"
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          onClick={() => setOpen((value) => !value)}
+          className="no-min-size inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-lg font-semibold text-[rgb(var(--foreground))] transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
       >
-        <span className="truncate">{label}</span>
-        <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[rgb(var(--muted))] transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} />
-      </button>
+          <span className="truncate">{label}</span>
+          <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[rgb(var(--muted))] transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} />
+        </button>
+      </h2>
 
       {open && (
         <div
@@ -96,7 +118,8 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
                 <button
                   key={index}
                   type="button"
-                  aria-pressed={selected}
+                  aria-label={`${name} ${currentYear}`}
+                  aria-current={selected ? 'date' : undefined}
                   onClick={() => {
                     onSelectDate(new Date(currentYear, index, 1))
                     setOpen(false)

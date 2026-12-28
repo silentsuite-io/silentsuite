@@ -37,6 +37,8 @@ import {
   type VisibleDateRange,
 } from '../lib/calendar-grid-events'
 import {
+  getMonthEventsPerDay,
+  getMonthWeekCount,
   getScheduleXWeekLayout,
   toScheduleXDayBoundariesExternal,
   toScheduleXDayBoundariesInternal,
@@ -538,6 +540,18 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     [displayEvents, setSelectedEvent, onEventClick],
   )
 
+  // Month density follows the height each week row gets: six-week months
+  // in a short pane show fewer chips instead of clipping or scrolling.
+  // The mobile month grid keeps three, its rows scroll instead.
+  const monthWeekCount = getMonthWeekCount(currentDateForSx, sxFirstDayOfWeek)
+  const monthEventsPerDay = getMonthEventsPerDay(
+    calendarPaneHeight,
+    monthWeekCount,
+    displayView === 'month' ? 3 : 4,
+  )
+  const monthDensity =
+    calendarPaneHeight > 0 && calendarPaneHeight / monthWeekCount < 153 ? 'compact' : undefined
+
   const calendar = useNextCalendarApp({
     views,
     events: [],
@@ -563,6 +577,9 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       // Schedule-X's default axis format plus the 12/24-hour preference (changes pushed below).
       timeAxisFormatOptions: { hour: 'numeric', hour12: initialUse12hRef.current },
     },
+    // Chips per day follow the week-row height; live changes are pushed
+    // via signal below.
+    monthGridOptions: { nEventsPerDay: monthEventsPerDay },
     plugins: [eventsPlugin, currentTimePlugin],
     callbacks: {
       onEventClick: handleEventClick,
@@ -670,6 +687,22 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       // Schedule-X internals may not be ready
     }
   }, [calendar, effectiveWeekDays, weekLayout.gridHeight, use12h])
+
+  // Push the month chips-per-day count through Schedule-X as the pane height
+  // or the month's week count changes, so six-week months fit short panes
+  // without scrolling and taller rows keep four chips.
+  useEffect(() => {
+    if (!calendar) return
+    try {
+      const monthGridOptionsSignal = (calendar as any).$app?.config?.monthGridOptions
+      const nEventsPerDay = monthEventsPerDay
+      if (monthGridOptionsSignal?.value && monthGridOptionsSignal.value.nEventsPerDay !== nEventsPerDay) {
+        monthGridOptionsSignal.value = { ...monthGridOptionsSignal.value, nEventsPerDay }
+      }
+    } catch {
+      // Schedule-X internals may not be ready
+    }
+  }, [calendar, monthEventsPerDay])
 
   // Push adaptive day boundaries into Schedule-X and our drag/select math.
   useEffect(() => {
@@ -1748,6 +1781,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
           '--sx-week-grid-hour-height': `${weekLayout.gridHeight / (displayDayEndHour - displayDayStartHour)}px`,
         } as React.CSSProperties}
         data-mobile-days={displayView && displayView !== 'month' ? effectiveWeekDays : undefined}
+        data-month-density={monthDensity}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
