@@ -898,8 +898,10 @@ mod tests {
             draft.title = "Old draft".into();
             draft.repeat = RepeatRule::Custom;
         });
-        let Ok(Edited::Content(content, _)) = edited else { panic!("legacy edit failed") };
-        assert!(content.contains("SUMMARY:Old draft"));
+        let Ok(Edited::Content(content, Some(detached))) = edited else { panic!("legacy edit failed") };
+        assert!(detached.contains("SUMMARY:Old draft"));
+        assert!(!detached.contains("RRULE:"));
+        assert!(content.contains("SUMMARY:Daily"));
         assert!(content.contains("RRULE:FREQ=MONTHLY;BYDAY=1MO"));
         for prefix in ["RRULE;X-KEEP=1:", "RRULE:FREQ=WEEKLY\nRRULE:"] {
             let original = item(&series.replace("RRULE:", prefix));
