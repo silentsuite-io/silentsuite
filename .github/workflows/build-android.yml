@@ -1797,7 +1797,7 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
-          emulator-options: -no-window -no-audio -no-boot-anim -camera-back none -gpu swiftshader_indirect
+          emulator-options: -no-window -no-audio -no-boot-anim -camera-back none -gpu swiftshader_indirect -feature -Vulkan
           disable-animations: true
           script: bash android/scripts/run-mtls-runtime.sh "${{ runner.temp }}/mtls" android/app/build/outputs/mtls-web web
 
