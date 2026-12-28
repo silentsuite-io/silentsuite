@@ -232,8 +232,11 @@ struct ImportForm: View {
             model.importID = nil
             return
         }
-        guard available, chosen[area] == destination.id,
-              lists[area]?.contains(where: { $0.id == destination.id }) == true else {
+        // Keep the selection through a sync. The preview checks the exact
+        // destination again, and cannot start until sync is idle.
+        guard model.canContinueImport, !model.listChoices.savingMarkdown,
+              chosen[area] == destination.id,
+              model.sync?.phase == .syncing || lists[area]?.contains(where: { $0.id == destination.id }) == true else {
             model.importID = nil
             await NSAlert.say("Couldn’t check the destination.", "Wait for sync to finish and choose the files again.")
             return

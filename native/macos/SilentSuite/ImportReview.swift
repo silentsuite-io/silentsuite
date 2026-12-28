@@ -46,6 +46,11 @@ struct ImportReview: View {
                 } else {
                     ProgressView("Checking files and comparing items…")
                 }
+            } else if model.preferences === selection.scope && model.account == selection.account {
+                // Keep only totals visible while locked. The destination and file titles stay hidden.
+                Text("Check the destination after signing in again.")
+                    .paragraph(.sm).accessibilityIdentifier("import-result")
+                if progress != nil { counts }
             }
             HStack {
                 Spacer()
@@ -55,7 +60,7 @@ struct ImportReview: View {
                         .disabled(stopping)
                         .accessibilityIdentifier("import-stop")
                 } else if outcome != nil {
-                    if retry {
+                    if retry && current {
                         Button("Review again") {
                             outcome = nil
                             retry = false
@@ -172,6 +177,11 @@ struct ImportReview: View {
         stopping = false
         progress = nil
         do {
+            if current && model.canContinueImport && model.sync?.phase == .syncing {
+                outcome = "Sync in progress. Review again when it finishes."
+                retry = true
+                return
+            }
             let picked = try await PickedFile.read(selection.urls, extensions: selection.extensions)
             try Task.checkCancellation()
             try await verify()
