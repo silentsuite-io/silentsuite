@@ -81,7 +81,10 @@ try {
         throw 'The Windows machine root store already contains a different certificate with the same thumbprint.'
     }
 
-    $exitCode = Invoke-BoundedFixtureProcess $command.Source $commandArgs 480 'Windows fixture suite'
+    # The native UI suite runs multiple account restarts, imports and timed reminders.
+    # Leave the shorter limit for the other clients and retain time for store cleanup.
+    $limit = if ($env:GITHUB_WORKFLOW -ceq 'Native Windows app' -and $env:GITHUB_JOB -ceq 'app') { 900 } else { 480 }
+    $exitCode = Invoke-BoundedFixtureProcess $command.Source $commandArgs $limit 'Windows fixture suite'
 } finally {
     try {
         if ($addAttempted) {
