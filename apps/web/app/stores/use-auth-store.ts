@@ -1,5 +1,6 @@
 'use client'
 
+import { readErasure } from '@/app/lib/erasure-receipt'
 import { create } from 'zustand'
 import { parseHostedPlan, type HostedPlan } from '@/app/lib/hosted-plan'
 import { cancelMfaSignIns, captureMfaAttempt, mfaErrorFromSdk, mfaErrorMessage } from '@/app/lib/mfa'
@@ -200,6 +201,7 @@ export interface TrialExpiryRefreshClaim {
 const ACCOUNT_NOTICE_MAX_AGE_MS = 15 * 60 * 1000
 
 interface AuthState {
+  deletionAccepted?: boolean
   user: User | null
   isAuthenticated: boolean
   isLoading: boolean
@@ -4699,6 +4701,8 @@ export function watchSignedOutElsewhere(): () => void {
 // A 2FA code step still waiting then (an unlock, for example) closes without sending its code.
 useAuthStore.subscribe((state, previous) => {
   if (previous.user && !state.user) cancelMfaSignIns()
+  if (state.user && state.user.id !== previous.user?.id) void readErasure(state.user.id)
+  if (state.user && state.deletionAccepted) useAuthStore.setState({ deletionAccepted: false })
 })
 
 useAuthStore.subscribe((state, previous) => {

@@ -1,5 +1,6 @@
 'use client'
 
+import { hostedErasureEnabled } from './erasure-enabled'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
@@ -444,12 +445,14 @@ export default function SecurityPage() {
 function IOSSecurityPage() {
   const user = useAuthStore((s) => s.user)
   const accountMode = useAccountMode(user)
-  const checkingDeletion = useRef(false)
+  const t = useTranslations('Erasure')
+  const checkingDeletion = useRef<ReturnType<typeof captureAccountOwner> | null>(null)
   useEffect(() => {
     if (accountMode !== 'hosted') return
     const check = () => {
       if (!checkingDeletion.current || document.visibilityState !== 'visible') return
-      checkingDeletion.current = false
+      if (!isAccountOwner(checkingDeletion.current)) return
+      checkingDeletion.current = null
       void useAuthStore.getState().checkDesktopAccount()
     }
     document.addEventListener('visibilitychange', check)
@@ -462,11 +465,16 @@ function IOSSecurityPage() {
       {accountMode === 'local' && <DeleteAccountSection mode="local" />}
       {accountMode === 'hosted' && (
         <section className="space-y-2 rounded-lg border border-red-500/30 p-4 text-sm">
-          <p>Deletion opens in your browser. Check which account is signed in before confirming.</p>
+          <p>{hostedErasureEnabled ? t('browser') : 'Deletion opens in your browser. Check which account is signed in before confirming.'}</p>
+          {hostedErasureEnabled && <p className="break-all">{user?.email}</p>}
           <a className="inline-block py-3 text-red-600 underline dark:text-red-400"
-            onClick={() => { checkingDeletion.current = true }}
+            onClick={event => {
+              const owner = captureAccountOwner()
+              if (owner.user !== user || !isAccountOwner(owner) || classifyAccountMode(user) !== 'hosted') event.preventDefault()
+              else checkingDeletion.current = owner
+            }}
             href="https://app.silentsuite.io/settings/security" rel="noreferrer">
-            Delete my account
+            {hostedErasureEnabled ? t('open') : 'Delete my account'}
           </a>
         </section>
       )}
@@ -487,7 +495,7 @@ function WebSecurityPage() {
       <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />
       {!isAndroidBundle && accountMode !== 'unresolved' && (
         // Remount on a mode or account change so an open dialog never carries over.
-        <DeleteAccountSection key={`${accountMode}:${user?.id ?? 'none'}`} mode={accountMode} />
+        <DeleteAccountSection key={`${accountMode}:${user?.id ?? 'none'}`} mode={accountMode} mfaEnabled={mfa.check === 'known' && mfa.status?.enabled} />
       )}
     </div>
   )

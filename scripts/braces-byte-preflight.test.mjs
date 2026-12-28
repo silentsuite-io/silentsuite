@@ -30,7 +30,7 @@ const walkerGuard = [
 // The pinned etebase SDK patch, the only patch allowed beside braces.
 const etebaseKey = 'etebase@0.43.1'
 const etebasePatch = 'patches/etebase@0.43.1.patch'
-const etebaseDigest = '3c912fff642675f6979afc32637bf6ad16ddffaf5337d8f372f1c5519e41b115'
+const etebaseDigest = 'f2bd6e66c32895fa5a4c611681afd51a198dfdb34acf10693e9b941192320cc1'
 const etebaseLockEntry = `  ${etebaseKey}:\n    hash: ${etebaseDigest}\n    path: ${etebasePatch}\n`
 
 const temps = []

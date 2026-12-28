@@ -470,7 +470,10 @@ def before_removal(grant):
 
     stale_covering(grant)
     _cancel(grant)
-    holds = Reservation.objects.filter(grant=grant)
+    detach_holds(Reservation.objects.filter(grant=grant))
+
+
+def detach_holds(holds):
     holds.filter(Q(uncertain=False) | Q(end__lte=timezone.now())).delete()
     holds.update(provider_id=None, revision=None, fence=None, mapping=None, grant=None)
 

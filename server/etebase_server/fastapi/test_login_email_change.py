@@ -49,7 +49,7 @@ def client(settings, tmp_path, monkeypatch):
     return make_app_client(settings, tmp_path, monkeypatch)
 
 
-def make_app_client(settings, tmp_path, monkeypatch):
+def make_app_client(settings, tmp_path, monkeypatch, *, raise_server_exceptions=False):
     """The real application with its production exception handlers."""
     monkeypatch.setenv("ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY", MACHINE_KEY)
     settings.DEBUG = False
@@ -59,7 +59,7 @@ def make_app_client(settings, tmp_path, monkeypatch):
     settings.MEDIA_ROOT = str(tmp_path / "media")
     from etebase_server.fastapi.main import create_application
 
-    return TestClient(create_application(), raise_server_exceptions=False)
+    return TestClient(create_application(), raise_server_exceptions=raise_server_exceptions)
 
 
 def token_for(user) -> str:

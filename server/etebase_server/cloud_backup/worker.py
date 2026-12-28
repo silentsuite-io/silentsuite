@@ -79,7 +79,7 @@ def claim(checks_only=False):
         due = due.filter(checked=False)
     with transaction.atomic():
         row = due.select_for_update(skip_locked=True, of=("self",)).order_by("checked", "next_run_at").first()
-        if row is None:
+        if row is None or not User.objects.select_for_update(skip_locked=True).filter(pk=row.pk, is_active=True).exists():
             return None
         ticket = Ticket(row.pk, row.generation, uuid4(), row.next_run_at, not row.checked)
         BackupConfig.objects.filter(pk=row.pk).update(lease_id=ticket.lease_id, lease_until=Now() + LEASE)
@@ -88,7 +88,8 @@ def claim(checks_only=False):
 
 def _mine(ticket):
     return BackupConfig.objects.filter(
-        pk=ticket.user_id, generation=ticket.generation, lease_id=ticket.lease_id, lease_until__gt=Now()
+        pk=ticket.user_id, generation=ticket.generation, lease_id=ticket.lease_id, lease_until__gt=Now(),
+        user__is_active=True,
     )
 
 
@@ -100,7 +101,7 @@ def held(ticket):
 def _locked(ticket):
     """The connection's row for a write, locked so that it cannot be replaced or removed meanwhile."""
     with transaction.atomic():
-        row = _mine(ticket).select_for_update().first()
+        row = _mine(ticket).select_for_update(of=("self",)).first()
         if row is None:
             raise Fenced
         yield row

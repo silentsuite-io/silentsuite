@@ -88,10 +88,21 @@ def _coalesced(principal):
     return current.result()
 
 
+def require_active(*principals):
+    if enabled() and models.HostedAccount.objects.filter(pk__in=principals, user__is_active=True).count() != len(set(principals)):
+        raise unavailable()
+
+
+def require_not_erasing(*principals):
+    # Share cleanup remains available for accounts suspended for other reasons.
+    if enabled() and models.DeletionOperation.objects.filter(principal__in=principals).exclude(state="pending").exists():
+        raise unavailable()
+
+
 def locked(principal, expected):
     if not enabled():
         return None
-    marker = models.HostedAccount.objects.select_for_update().filter(pk=principal).first()
+    marker = models.HostedAccount.objects.select_for_update(of=("self",)).filter(pk=principal, user__is_active=True).first()
     cache = _request.get()
     if marker is None or marker.legacy != (expected == "legacy"):
         raise unavailable()
@@ -166,7 +177,7 @@ def live(owner_id):
 def selections(user_id):
     # The server can compare opaque identifiers only. Never infer which type is a notebook or calendar.
     rows = models.CollectionMember.objects.filter(
-        user_id=user_id, collection__main_item__revisions__current=True, collection__main_item__revisions__deleted=False
+        user_id=user_id, collection__owner__is_active=True, collection__main_item__revisions__current=True, collection__main_item__revisions__deleted=False
     ).order_by("collection__uid").values_list(
         "collection__uid", "collection__owner_id", "collectionType_id", "preferred", "paused"
     )
@@ -197,6 +208,7 @@ def incoming_choice(user_id):
 def accessible(queryset, user_id):
     if not enabled():
         return queryset
+    queryset = queryset.filter(owner__is_active=True)
     # Pausing a share must never create a removal tombstone. Owners keep export access.
     incoming = queryset.exclude(owner_id=user_id)
     owners = set(incoming.values_list("owner_id", flat=True))
@@ -292,6 +304,8 @@ def write(user_id, uid, *, items=(), creating=False, upload=None):
         with models.stoken_write_transaction():
             for pk in sorted(plans):
                 locked(pk, plans[pk])
+            if deleting:
+                require_active(owner_id)
             claim(owner_id, names)
             if collection:
                 member = collection.members.filter(user_id=user_id, collection__owner_id=owner_id).first()

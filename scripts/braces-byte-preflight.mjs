@@ -60,7 +60,7 @@ export function packageRootOf(entry, name) {
 // The only patch allowed beside braces: the pinned etebase SDK patch, bound by the same lock-hash rule.
 const etebaseKey = 'etebase@0.43.1'
 const etebasePatchPath = 'patches/etebase@0.43.1.patch'
-const etebasePatchDigest = '3c912fff642675f6979afc32637bf6ad16ddffaf5337d8f372f1c5519e41b115'
+const etebasePatchDigest = 'f2bd6e66c32895fa5a4c611681afd51a198dfdb34acf10693e9b941192320cc1'
 const lockBinding = (key, path, digest) => `  ${key}:\n    hash: ${digest}\n    path: ${path}\n`
 
 function checkBinding(root, failures) {

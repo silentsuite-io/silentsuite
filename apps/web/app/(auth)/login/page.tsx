@@ -1,5 +1,6 @@
 'use client'
 
+import { ErasureStatus } from '@/app/components/erasure-status'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
@@ -251,6 +252,7 @@ const loginSchema = z.object({
 
   return (
     <div className="max-w-md mx-auto space-y-6">
+      {!isAuthenticated && !isLoading && <ErasureStatus />}
       <div className="space-y-2 text-center">
         <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
           {isUnlock ? t('unlock') : t('welcome')}

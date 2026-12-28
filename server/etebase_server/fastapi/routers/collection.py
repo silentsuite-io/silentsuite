@@ -338,12 +338,35 @@ def collection_list_common(
     limit: int,
     prefetch: Prefetch,
 ) -> CollectionListResponse:
+    stoken_obj = get_stoken_obj(stoken)
+    removed = []
+    if stoken_obj is not None:
+        # Keep the existing collection page size. Bound the independent erasure stream too.
+        # If it fills first, hold back any newer collection changes for the next page.
+        events = models.DeletionRemoval.objects.filter(user=user, stoken_id__gt=stoken_obj.pk)
+        # Read removals first. Advancing to an event committed after the
+        # collection query could skip an intervening ordinary collection write.
+        cap = clamp_list_limit(limit)
+        quiet_end = events.order_by("-stoken_id").values_list("stoken_id", flat=True).first()
     result, new_stoken_obj, done = filter_by_stoken_and_limit(
         stoken,
         clamp_list_limit(limit),
         queryset.filter(items__revisions__current=True),
         models.Collection.stoken_annotation,
     )
+    if stoken_obj is not None:
+        # A removal and then a later collection write may have committed between
+        # reads. Re-read through the actual cursor before advancing past either.
+        end = max(new_stoken_obj.pk, quiet_end) if done and quiet_end else new_stoken_obj.pk
+        page = list(events.filter(stoken_id__lte=end).select_related("stoken").order_by("stoken_id")[:cap + 1])
+        if len(page) > cap:
+            page.pop()
+            new_stoken_obj = page[-1].stoken
+            result = [item for item in result if item.max_stoken <= new_stoken_obj.pk]
+            done = False
+        elif page and page[-1].stoken_id > new_stoken_obj.pk:
+            new_stoken_obj = page[-1].stoken
+
     context = Context(user, prefetch, inline_mode="page")
     prefetch_related_objects(
         result,
@@ -362,18 +385,18 @@ def collection_list_common(
 
     ret = CollectionListResponse(data=data, stoken=new_stoken, done=done)
 
-    stoken_obj = get_stoken_obj(stoken)
     if stoken_obj is not None:
-        # FIXME: honour limit? (the limit should be combined for data and this because of stoken)
-        remed_qs = models.CollectionMemberRemoved.objects.filter(user=user, stoken__id__gt=stoken_obj.id)
-        if not done and new_stoken_obj is not None:
-            # We only filter by the new_stoken if we are not done. This is because if we are done, the new stoken
-            # can point to the most recent collection change rather than most recent removed membership.
-            remed_qs = remed_qs.filter(stoken__id__lte=new_stoken_obj.id)
+        # Inline budgets can shorten the page again after we merge the two streams.
+        existing = models.CollectionMemberRemoved.objects.filter(user=user, stoken_id__gt=stoken_obj.pk)
+        if not done:
+            existing = existing.filter(stoken_id__lte=new_stoken_obj.pk)
+        removed.extend(existing.values_list("collection__uid", flat=True))
+        # A rejoin between the two reads supersedes its earlier removal.
+        visible = {collection.item.uid for collection in data}
+        removed.extend(event.uid for event in page if event.stoken_id <= new_stoken_obj.pk and event.uid not in visible)
 
-        remed = remed_qs.values_list("collection__uid", flat=True)
-        if len(remed) > 0:
-            ret.removedMemberships = [RemovedMembershipOut(uid=x) for x in remed]
+    if removed:
+        ret.removedMemberships = [RemovedMembershipOut(uid=x) for x in removed]
 
     return ret
 
@@ -559,6 +582,7 @@ def _create(data: CollectionIn, user: UserType):
         except IntegrityError:
             raise ValidationError("bad_collection_type", "collectionType is null")
 
+        models.DeletionRemoval.objects.filter(user=user, uid=instance.uid).delete()
         models.CollectionMember(
             collection=instance,
             stoken=models.Stoken.objects.create(),
@@ -920,6 +944,7 @@ def item_purge(
     with transaction.atomic():
         # Every item write and chunk upload takes this lock.
         collection = get_object_or_404(queryset.select_for_update(), uid=collection_uid)
+        hosted.require_active(user.pk)
         if collection.content.deleted:
             raise HttpError("does_not_exist", "The collection is deleted.", status_code=status.HTTP_404_NOT_FOUND)
 
