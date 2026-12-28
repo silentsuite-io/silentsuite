@@ -243,7 +243,7 @@ final class TaskTests: AppTestCase {
         XCTAssertFalse(add.isEnabled)
         type(" Buy flowers ", into: input)
         app.buttons["quick-due"].click()
-        app.buttons["Choose date..."].click()
+        app.buttons["Choose date…"].click()
         XCTAssertTrue(app.datePickers.firstMatch.waitForExistence(timeout: 5))
         app.buttons["Apply"].click()
         app.buttons["Clear due date"].click()

@@ -167,7 +167,7 @@ private struct MenuView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .bottom) { Look.border.frame(height: 1) }
+                Look.border.frame(height: 1)
             }
             ForEach(menu.items.indices, id: \.self) { index in
                 Button { choose(index) } label: { row(menu.items[index]) }

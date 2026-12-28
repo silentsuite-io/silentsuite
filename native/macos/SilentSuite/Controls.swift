@@ -190,6 +190,17 @@ private struct FieldFace: ViewModifier {
 }
 
 extension View {
+    // AppKit dims a native placeholder even when given a foreground color.
+    // Keep its own placeholder while editing, including during input composition.
+    func idlePrompt(_ prompt: LocalizedStringResource, show: Bool) -> some View {
+        overlay(alignment: .leading) {
+            if show {
+                Text(prompt).line(.sm).foregroundStyle(Look.muted)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+    }
+
     func field(isFocused: Bool) -> some View { modifier(FieldFace(isFocused: isFocused)) }
 }
 
@@ -203,7 +214,8 @@ struct SearchField: View {
     var body: some View {
         HStack(spacing: 8) {
             Icon(.search, 16).foregroundStyle(Look.muted)
-            TextField("Search", text: $text, prompt: Text(prompt).foregroundStyle(Look.muted))
+            TextField("Search", text: $text, prompt: isFocused ? Text(prompt) : Text(""))
+                .idlePrompt(prompt, show: text.isEmpty && !isFocused)
                 .focused($isFocused)
                 .accessibilityLabel(Text(prompt))
                 .accessibilityIdentifier("search")

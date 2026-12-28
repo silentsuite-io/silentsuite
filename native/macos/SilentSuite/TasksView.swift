@@ -25,8 +25,9 @@ struct TaskTools: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField("Add a task", text: $title,
-                      prompt: Text(destination == nil ? "Read-only" : "Add a task...").foregroundStyle(Look.muted))
+            let prompt: LocalizedStringResource = destination == nil ? "Read-only" : "Add a task..."
+            TextField("Add a task", text: $title, prompt: adding ? Text(prompt) : Text(""))
+                .idlePrompt(prompt, show: title.isEmpty && !adding)
                 .focused($adding)
                 .field(isFocused: adding)
                 .accessibilityLabel("Add a task")
@@ -46,7 +47,8 @@ struct TaskTools: View {
             due.isSet = false
             choosing = false
         }
-        TextField("Search tasks", text: $state.search, prompt: Text("Search tasks").foregroundStyle(Look.muted))
+        TextField("Search tasks", text: $state.search, prompt: searching ? Text("Search tasks") : Text(""))
+            .idlePrompt("Search tasks", show: state.search.isEmpty && !searching)
             .focused($searching)
             .field(isFocused: searching)
             .accessibilityLabel("Search tasks")
@@ -63,14 +65,14 @@ struct TaskTools: View {
                 .init(title: "Tomorrow") {
                     if let tomorrow = SystemCalendar.gmt.date(byAdding: .day, value: 1, to: today) { setDue(tomorrow) }
                 },
-                .init(title: "Choose date...") {
+                .init(title: "Choose date…") {
                     selectedDay = due.isSet ? due.day : today
                     choosing = true
                 }
             ]
         } label: {
             HStack(spacing: 6) {
-                Icon(.calendar, 16)
+                Icon(.calendar, 16).foregroundStyle(Look.muted)
                 if due.isSet {
                     let date = due.day.formatted(Date.FormatStyle(locale: state.language.locale, timeZone: .gmt).weekday(.abbreviated).month(.abbreviated).day())
                     Text("Due \(date)")
@@ -78,8 +80,10 @@ struct TaskTools: View {
                     Text("Due")
                 }
             }
+            .padding(.horizontal, -3)
         }
         .buttonStyle(WebButton())
+        .background(Look.surface, in: .rect(cornerRadius: Look.Radius.lg))
         .accessibilityIdentifier("quick-due")
         .popover(isPresented: $choosing) {
             VStack(spacing: 12) {
