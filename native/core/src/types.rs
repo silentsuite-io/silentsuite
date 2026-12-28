@@ -314,7 +314,7 @@ pub enum WaitingContent {
     /// the one from `event_details`, and read `waiting_changes` again after a `Conflict`. `None` if the
     /// event is new, gone, not read yet or cannot be changed; `event_details` says which.
     ///
-    /// `schedule_replaced`: the user had chosen another time or rule than the one in the draft, or the
+    /// `schedule_replaced`: the user had chosen different times, reminders or repeat rule, or the
     /// draft of a new event lacks days that were deleted or changed on their own. Say so in the editor.
     ForEvent {
         occurrence_id: Option<String>,

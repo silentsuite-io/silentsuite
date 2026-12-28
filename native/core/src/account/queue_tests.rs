@@ -1008,19 +1008,101 @@ fn a_kept_change_of_a_series_has_one_of_the_two_schedules() {
     }
 }
 
+fn with_two_alarms(text: &str) -> String {
+    text.replace(
+        "END:VEVENT",
+        "CATEGORIES:Work\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n\
+         BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\nX-KEEP:hour\r\nEND:VALARM\r\nEND:VEVENT",
+    )
+}
+
+#[test]
+fn waiting_reminders_address_the_queued_revision() {
+    let device = Device::new(false);
+    device
+        .other
+        .add(&device.calendar, &with_two_alarms(&event("Lunch")));
+    device.sync_once();
+    let mut account = device.start_offline();
+    let lunch = shown(&account, "Lunch");
+    waits(edit(&mut account, &lunch, ALL, None, |draft| {
+        draft.reminders.as_mut().unwrap().remove(0);
+    }));
+    let waiting = entry(&account);
+    let revision = waiting.revision.as_deref().unwrap();
+    let mut draft = waiting.draft;
+    draft.title = "Dinner".into();
+    waits(account.update_event(&lunch.id, revision, &draft, ALL, None));
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let events = device.other.contents(&device.calendar);
+    let saved = events.values().next().unwrap();
+    assert!(saved.contains("X-KEEP:hour"));
+    assert!(!saved.contains("-PT15M"));
+}
+
+#[test]
+fn a_reminder_conflict_still_allows_saving_the_other_edits() {
+    for (mine, theirs, expected, reset) in [
+        (Some(30), 15, 30, false),
+        (Some(30), 45, 45, true),
+        (None, 45, 45, false),
+    ] {
+        let device = Device::new(false);
+        let original = with_two_alarms(&event("Lunch"));
+        let uid = device.other.add(&device.calendar, &original);
+        device.sync_once();
+        let mut account = device.start_offline();
+        let lunch = shown(&account, "Lunch");
+        waits(edit(&mut account, &lunch, ALL, None, |draft| {
+            let rows = draft.reminders.as_mut().unwrap();
+            if let Some(value) = mine {
+                rows[0].minutes = Some(value);
+            } else {
+                rows.remove(0);
+            }
+        }));
+        waits(rename(&mut account, "Lunch", "Dinner"));
+        let changed = original
+            .replace("-PT15M", &format!("-PT{theirs}M"))
+            .replace("END:VEVENT", "LOCATION:Office\r\nEND:VEVENT");
+        device.other.edit(&device.calendar, &uid, &changed);
+        device.line.loses.set(Loses::Nothing);
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        let kept = entry(&account);
+        assert_eq!(kept.is_replaced, reset);
+        let revision = kept.revision.as_deref().unwrap();
+        let save = account.update_event(&lunch.id, revision, &kept.draft, ALL, Some(&kept.change));
+        assert_eq!(save, SAVED);
+        let events = device.other.contents(&device.calendar);
+        let saved = &events[&uid];
+        assert!(saved.contains("SUMMARY:Dinner"));
+        assert!(saved.contains("LOCATION:Office"));
+        assert!(saved.contains("X-KEEP:hour"));
+        assert!(saved.contains(&format!("TRIGGER:-PT{expected}M")));
+        assert_eq!(saved.matches("BEGIN:VALARM").count(), 2);
+    }
+}
+
 #[test]
 fn a_kept_change_of_one_occurrence_follows_the_rule() {
     let device = Device::new(false);
-    let series = device.other.add(&device.calendar, &weekly("Weekly", 10));
+    let labeled = with_two_alarms(&weekly("Weekly", 10));
+    let series = device.other.add(&device.calendar, &labeled);
     device.sync_once();
     let mut account = device.start_offline();
     let second = occurrences(&account).remove(1);
-    let mine = |draft: &mut EventDraft| draft.title = "Mine".to_owned();
+    let mine = |draft: &mut EventDraft| {
+        assert_eq!(draft.labels.as_ref().unwrap(), &["Work"]);
+        draft.title = "Mine".to_owned();
+        draft.labels = None;
+        draft.reminders.as_mut().unwrap().remove(0);
+    };
     waits(edit(&mut account, &second, ONE, None, mine));
     // It is an event of its own now.
     let id = entry(&account).occurrence_id.unwrap();
     assert_eq!(details(&account, &id).unwrap().draft.title, "Mine");
-    let ended = weekly("Weekly", 10).replace("BYDAY=TU", "BYDAY=TU;COUNT=3");
+    let ended = labeled.replace("BYDAY=TU", "BYDAY=TU;COUNT=3");
     device.other.edit(&device.calendar, &series, &ended);
     device.line.loses.set(Loses::Nothing);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
@@ -1034,18 +1116,29 @@ fn a_kept_change_of_one_occurrence_follows_the_rule() {
         account.update_event(&second.id, revision, &kept.draft, ONE, replaces)
     };
     // Its day is deleted meanwhile.
-    let shorter = weekly("Weekly", 10).replace("BYDAY=TU", "BYDAY=TU;COUNT=1");
+    let shorter = labeled.replace("BYDAY=TU", "BYDAY=TU;COUNT=1");
     device.other.edit(&device.calendar, &series, &shorter);
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     assert_eq!(save(&mut account, &kept), Err(CoreError::NotFound));
     let gone = entry(&account);
     assert_eq!((gone.revision, gone.draft.title.as_str()), (None, "Mine"));
+    assert_eq!(gone.draft.labels.as_ref().unwrap(), &["Work"]);
+    let rows = gone.draft.reminders.as_ref().unwrap();
+    assert_eq!(
+        (rows.len(), rows[0].stored_row, rows[0].minutes),
+        (1, Some(0), Some(60))
+    );
     let draft = EventDraft {
         repeat: RepeatRule::Never,
         ..gone.draft
     };
     assert_eq!(account.create_event(&draft, Some(&gone.change)), SAVED);
     assert_eq!(on_server(&device), ["Mine", "Weekly"]);
+    let events = device.other.contents(&device.calendar);
+    assert!(events.values().all(|text| text.contains("CATEGORIES:Work")));
+    assert!(events.values().all(|text| text.contains("X-KEEP:hour")));
+    let quarters = events.values().filter(|text| text.contains("-PT15M"));
+    assert_eq!(quarters.count(), 1);
 }
 
 #[test]

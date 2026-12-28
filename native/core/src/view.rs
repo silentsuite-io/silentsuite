@@ -558,12 +558,24 @@ impl View {
     }
 
     fn kept_event(&self, change: &Change, host: &TimeZone) -> WaitingContent {
-        let as_typed = |id: Option<String>| WaitingContent::ForEvent {
-            occurrence_id: id,
-            revision: None,
-            scope: change.scope,
-            draft: change.draft.clone(),
-            schedule_replaced: false,
+        let as_typed = |id: Option<String>| {
+            let mut draft = change.draft.clone();
+            // The occurrence can disappear before an offline edit is accepted.
+            // Its detached copy still has the unchanged labels and alarm rows.
+            if let (Some(draft), Some(item)) = (&mut draft, change.items.get(1)) {
+                if let Some(event) = item.text.as_deref().and_then(Event::read) {
+                    let stored = event.import_draft(&draft.calendar_id, host);
+                    draft.labels = draft.labels.take().or(stored.labels);
+                    draft.reminders = stored.reminders;
+                }
+            }
+            WaitingContent::ForEvent {
+                occurrence_id: id,
+                revision: None,
+                scope: change.scope,
+                draft,
+                schedule_replaced: false,
+            }
         };
         let left = change.left();
         // The user has nothing to choose from any more but to make it a new event.
@@ -600,6 +612,7 @@ impl View {
         let revision = Some(stored.revision.clone());
         if change.is_waiting() {
             // Its ID leads to what is shown of it.
+            let mut draft = change.draft.clone();
             let made = change.made_id();
             let id = made
                 .as_deref()
@@ -607,13 +620,18 @@ impl View {
                 .and_then(|(calendar, uid, key)| {
                     let (_, stored, now) = self.event(calendar, uid).ok()?;
                     let shown = now.shown_near(key, host)?;
+                    // Even entries written by earlier versions must address the
+                    // rows of the revision we return, not the pre-edit alarm list.
+                    if let Some(draft) = &mut draft {
+                        draft.reminders = shown.draft(calendar, host).reminders;
+                    }
                     Some((occurrence_id(calendar, uid, shown.key), stored))
                 });
             return WaitingContent::ForEvent {
                 revision: id.as_ref().map(|(_, stored)| stored.revision.clone()),
                 occurrence_id: id.map(|(id, _)| id).or(change.opened.clone()),
                 scope: change.scope,
-                draft: change.draft.clone(),
+                draft,
                 schedule_replaced: false,
             };
         }
@@ -621,7 +639,10 @@ impl View {
         let can_write = !now.has_hidden_dates() && self.can_change(shown_calendar, stored);
         let base = change.base().and_then(Event::read);
         if !is_whole {
-            let exists = now.occurrence(key, host).is_some();
+            let Some(shown) = now.occurrence(key, host) else {
+                return as_typed(change.opened.clone());
+            };
+            let mut schedule_replaced = false;
             let mut draft = change.draft.as_ref().map(|typed| {
                 kept::fit_one(base.as_ref(), now, key, typed, host).unwrap_or_else(|| typed.clone())
             });
@@ -631,16 +652,17 @@ impl View {
                         kept::fit_one_reminders(base.as_ref(), &detached, now, key, host, draft)
                     });
                     if fitted.is_none() {
-                        return as_typed(change.opened.clone());
+                        draft.reminders = shown.draft(calendar, host).reminders;
+                        schedule_replaced = true;
                     }
                 }
             }
             return WaitingContent::ForEvent {
                 occurrence_id: change.opened.clone(),
-                revision: revision.filter(|_| exists && can_write),
+                revision: revision.filter(|_| can_write),
                 scope: change.scope,
                 draft,
-                schedule_replaced: false,
+                schedule_replaced,
             };
         }
         let near = now.shown_near(key, host).map(|shown| shown.key);

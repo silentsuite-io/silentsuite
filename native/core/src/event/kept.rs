@@ -71,7 +71,7 @@ pub(crate) fn fit(
                 description: texts.description,
                 ..typed.clone()
             };
-            fit_reminders(base, left, now, shown.event, &mut draft)?;
+            let reset = fit_reminders(base, left, now, shown.event, &mut draft);
             // Edits that were put together, or that began with an older one, can mean something else
             // when only the last one is made. So it is tried first.
             let tried = edit::update(content, key, &draft, EditScope::AllOccurrences, stamp);
@@ -81,7 +81,7 @@ pub(crate) fn fit(
                 return Some(Fitted {
                     key,
                     draft,
-                    is_replaced: false,
+                    is_replaced: reset,
                 });
             }
         }
@@ -89,11 +89,11 @@ pub(crate) fn fit(
     let shown = now.shown_near(key, host)?;
     let is_same = |other: &Event| has_same_times(left, other, host);
     let mut draft = texts_of(&shown);
-    fit_reminders(base, left, now, shown.event, &mut draft)?;
+    let reset = fit_reminders(base, left, now, shown.event, &mut draft);
     Some(Fitted {
         key: shown.key,
         draft,
-        is_replaced: !is_same(now) && !(is_same(base) && is_same(edited)),
+        is_replaced: reset || (!is_same(now) && !(is_same(base) && is_same(edited))),
     })
 }
 
@@ -103,16 +103,18 @@ fn fit_reminders(
     now: &Event,
     shown: &Event,
     draft: &mut EventDraft,
-) -> Option<()> {
+) -> bool {
+    // When alarms conflict the event still exists. Keep its revision usable
+    // and ask the user to check the current rows before saving.
     if shown.replaces.is_some() {
-        // Never reinterpret the changed occurrence's row numbers as series positions.
-        if base.stored_alarms != left.stored_alarms {
-            return None;
-        }
         draft.reminders = super::reminders::rows(&shown.stored_alarms, shown.all_day);
-        return Some(());
+        return base.stored_alarms != left.stored_alarms;
     }
-    super::reminders::rebase(base, left, now, draft)
+    if super::reminders::rebase(base, left, now, draft).is_some() {
+        return false;
+    }
+    draft.reminders = super::reminders::rows(&now.stored_alarms, now.all_day);
+    true
 }
 
 /// The detached event is stored as the second item of a queued single edit.

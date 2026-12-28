@@ -99,10 +99,10 @@ pub(super) fn apply(event: &mut Component, was_all_day: bool, draft: &EventDraft
             (Some(_), None) => {}
             (Some(_), Some(None)) => return Err(invalid("missing reminder time")),
             (Some(before), Some(Some(value))) => {
+                check_minutes(all_day, value)?;
                 if before == value {
                     result.push(old.clone());
                 } else {
-                    check_minutes(all_day, value)?;
                     result.push(display(&draft.title, all_day, value));
                 }
             }
@@ -152,7 +152,14 @@ pub(super) fn rebase(
             continue;
         }
         let mut matches = current.iter().enumerate().filter(|(_, a)| *a == alarm);
-        let (index, _) = matches.next()?;
+        let Some((index, _)) = matches.next() else {
+            // Both sides removed this alarm. A concurrent replacement on
+            // each side is ambiguous, so let the editor show the server rows.
+            if desired.iter().any(|a| !original.contains(a)) {
+                return None;
+            }
+            continue;
+        };
         if matches.next().is_some() || minutes(alarm, base.all_day).is_none() {
             return None;
         }
@@ -160,15 +167,14 @@ pub(super) fn rebase(
     }
     for alarm in desired.iter().filter(|a| !original.contains(a)) {
         let value = minutes(alarm, left.all_day)?;
+        check_minutes(matches!(draft.span, EventSpan::AllDay { .. }), value).ok()?;
         // A new local alarm must be one the editor can reproduce without loss.
-        if *alarm
-            != display(
-                left.title.as_deref().unwrap_or_default(),
-                left.all_day,
-                value,
-            )
-            || current.contains(alarm)
-        {
+        // A later rename may have left the earlier event title in DESCRIPTION.
+        let title = alarm
+            .property("DESCRIPTION")
+            .map(|p| p.text())
+            .unwrap_or_default();
+        if *alarm != display(&title, left.all_day, value) || current.contains(alarm) {
             return None;
         }
         result.push(ReminderRow {

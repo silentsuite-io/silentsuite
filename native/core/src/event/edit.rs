@@ -341,6 +341,9 @@ pub(crate) fn create_with_reminder(
             .property("DTSTART")
             .is_some_and(|p| p.value.len() == 8);
         event.copy_from(source.main(), &[], "VALARM");
+        if draft.labels.is_none() {
+            event.copy_properties(source.main(), &["CATEGORIES"]);
+        }
     }
     if let Some(minutes) = minutes {
         check_reminder(&draft.span, minutes)?;
@@ -906,7 +909,7 @@ mod tests {
         let saved = change_all(&inserted, 1, |draft| *draft = fitted);
         assert!(saved.contains("TRIGGER:-PT60M"));
         assert!(!saved.contains("TRIGGER:-PT15M"));
-        assert!(fit(&item(&format!("{DAILY}\n{b}"))).is_none());
+        assert!(fit(&item(&format!("{DAILY}\n{b}"))).is_some());
         assert!(fit(&item(&format!("{DAILY}\n{a}\n{a}"))).is_none());
     }
 
