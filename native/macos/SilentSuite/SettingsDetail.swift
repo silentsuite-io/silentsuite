@@ -7,6 +7,7 @@ struct SettingsDetail: View {
     let topic: SettingsTopic
     let details: DesktopAccount?
     let loading: Bool
+    @State private var guiding = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: topic == .appearance || topic == .experimental ? 16 : 24) {
@@ -83,24 +84,17 @@ struct SettingsDetail: View {
                 heading("Sharing", "Manage invitations and members in the web app.")
                 webLink()
             case .import:
-                VStack(alignment: .leading, spacing: 0) {
-                    if let account = model.account, case .signedIn(_, _, _, let access, _) = model.session,
-                       access != .unconfirmed, !model.isLocked, ConnectedCalendars.supportsOrigin(account.server) {
-                        ConnectedCalendars(model: model, state: state, account: account, access: access)
-                            .id(ObjectIdentifier(model.preferences))
-                    }
-                    if model.isHosted {
-                        heading("Import Data", "Use the web app to import calendar events, tasks, and contacts.")
-                    } else {
-                        heading("Import Data", "Choose files on this Mac to review before importing into one list.")
-                    }
-                }
-                if let account = model.account, !account.hosted {
-                    ImportForm(model: model, state: state, account: account)
+                if guiding, let account = model.account, canGuide {
+                    ImportGuide(model: model, state: state, account: account, showing: $guiding)
                         .id(ObjectIdentifier(model.preferences))
                 } else {
-                    importFormats()
-                    webLink()
+                    if canGuide {
+                        Button("Guide me through importing my data") { guiding = true }
+                            .buttonStyle(WebButton())
+                            .accessibilityIdentifier("import-guide")
+                            .disabled(model.importID != nil)
+                    }
+                    importContent
                 }
             case .export:
                 heading("Export Data", "Download your data in standard formats (ICS, VCF, Markdown). Your data is always yours.")
@@ -145,6 +139,33 @@ struct SettingsDetail: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var canGuide: Bool {
+        guard case .signedIn(_, _, false, .readWrite, _) = model.session else { return false }
+        return !model.isLocked
+    }
+
+    @ViewBuilder private var importContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let account = model.account, case .signedIn(_, _, _, let access, _) = model.session,
+               access != .unconfirmed, !model.isLocked, ConnectedCalendars.supportsOrigin(account.server) {
+                ConnectedCalendars(model: model, state: state, account: account, access: access)
+                    .id(ObjectIdentifier(model.preferences))
+            }
+            if model.isHosted {
+                heading("Import Data", "Use the web app to import calendar events, tasks, and contacts.")
+            } else {
+                heading("Import Data", "Choose files on this Mac to review before importing into one list.")
+            }
+        }
+        if let account = model.account, !account.hosted {
+            ImportForm(model: model, state: state, account: account)
+                .id(ObjectIdentifier(model.preferences))
+        } else {
+            importFormats()
+            webLink()
+        }
     }
 
     @ViewBuilder private var appearance: some View {

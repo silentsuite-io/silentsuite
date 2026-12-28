@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+/// The manual guide shares the file picker, review and write path with Settings.
+struct ImportGuide: View {
+    let model: AppModel
+    let state: WindowState
+    let account: AppModel.Account
+    @Binding var showing: Bool
+    @State private var step = Step.source
+    @State private var source = Source.file
+    @State private var saved = false
+    @AccessibilityFocusState private var atHeading: Bool
+
+    private enum Source: String, CaseIterable {
+        case google = "Google", apple = "Apple", outlook = "Outlook", file = "I have a file"
+
+        var events: String {
+            switch self {
+            case .google: "In Google Calendar, open Settings → Import & export → Export. Unzip the download and select the .ics files below."
+            case .apple: "On your Mac, select a calendar in Calendar, choose File → Export → Export and select the .ics file below."
+            case .outlook: "Save your Outlook calendar as an .ics file and choose it below."
+            case .file: "Select the .ics files from your old calendar app."
+            }
+        }
+
+        var contacts: String {
+            switch self {
+            case .google: "In Google Contacts, export as vCard and choose the .vcf file below."
+            case .apple: "In Contacts on your Mac, select contacts and choose File → Export → Export vCard. Choose the .vcf file below."
+            case .outlook: "Choose a vCard (.vcf). Outlook CSV files won’t work here."
+            case .file: "Choose a vCard (.vcf) from your contacts app."
+            }
+        }
+    }
+
+    private enum Step: String {
+        case source = "Where is your calendar now?", android = "Continue on Android"
+        case calendar = "Import your calendar", contacts = "Import your contacts"
+        case tasks = "Import your tasks", apps = "Your apps"
+    }
+
+    private func show(_ next: Step) {
+        saved = false
+        step = next
+        atHeading = true
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Get started").line(.sm, .medium).foregroundStyle(Look.primaryText)
+                Spacer()
+                Button("Not now") { showing = false }.accessibilityIdentifier("guide-later")
+            }
+            Text(verbatim: step.rawValue).line(.xl, .semibold)
+                .accessibilityAddTraits(.isHeader).accessibilityFocused($atHeading)
+            switch step {
+            case .source:
+                Text("Start with your events. Contacts and tasks come next.").paragraph(.sm)
+                VStack(spacing: 8) {
+                    choice("On my Android phone") { show(.android) }
+                    ForEach(Source.allCases, id: \.self) { item in
+                        choice(item.rawValue) { source = item; show(.calendar) }
+                    }
+                }
+                Button("Start empty") { show(.apps) }
+            case .android:
+                Text("Install SilentSuite and sign in with the same account. Open Settings → Import and export. Tap Import beside your calendar or address book, then From an account on this phone.")
+                    .paragraph(.sm)
+                appLink("Android installation options", "android").accessibilityIdentifier("guide-install")
+                Button("Back") { show(.source) }.accessibilityIdentifier("guide-back")
+            case .calendar:
+                files(.calendar, source.events, "Events imported. Open your calendar and check the original dates.",
+                      .contacts, saved ? "Continue to contacts" : "Skip to contacts")
+            case .contacts:
+                files(.contacts, source.contacts, "Contacts imported.",
+                      .tasks, saved ? "Continue to tasks" : "Skip to tasks")
+            case .tasks:
+                files(.tasks, "Choose an .ics file containing tasks (VTODO) or a Todoist CSV export. Google Tasks JSON files aren’t supported.",
+                      "Tasks imported.", .apps, saved ? "Set up your apps" : "Skip to apps")
+            case .apps:
+                Text("Use the same account on each device. Save new entries in SilentSuite to sync them.").paragraph(.sm)
+                appLink("Android · Use your calendar and contacts apps", "android")
+                appLink("Tasks on Android · Set up Tasks.org", "tasks-org")
+                appLink("On your computer · Connect Thunderbird or Apple Calendar with SilentSuite Bridge", "dav-bridge")
+                Button("Finish") { showing = false }.buttonStyle(WebButton(kind: .main))
+            }
+        }
+        .buttonStyle(WebButton(kind: .quiet))
+        .disabled(model.importID != nil)
+        .padding(24)
+        .frame(maxWidth: 576, alignment: .leading)
+        .panel(Look.surface, radius: 12)
+        .frame(maxWidth: .infinity)
+        .onAppear { atHeading = true }
+    }
+
+    private func choice(_ label: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Text(verbatim: label).frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+        }
+        .buttonStyle(WebButton())
+    }
+
+    private func appLink(_ title: String, _ path: String) -> some View {
+        Link(destination: URL(string: "https://docs.silentsuite.io/user-guide/apps/" + path)!) {
+            Text(verbatim: title).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(WebButton())
+    }
+
+    @ViewBuilder private func files(_ area: WindowArea, _ help: String, _ message: String,
+                                    _ next: Step, _ action: String) -> some View {
+        if saved {
+            Text(verbatim: message).paragraph(.sm)
+            if area == .calendar {
+                Button("Open calendar") { showing = false; state.area = .calendar }
+            }
+        } else {
+            Text(verbatim: help).paragraph(.sm)
+            Text("This is a one-time copy. Your originals stay where they are.").paragraph(.sm).foregroundStyle(Look.muted)
+            ImportForm(model: model, state: state, account: account, guided: area, completed: {
+                saved = true
+                atHeading = true
+            })
+            .id(area)
+        }
+        HStack {
+            if !saved { Button("Back") { show(.source) } }
+            Spacer()
+            Button(action: { show(next) }) { Text(verbatim: action) }
+                .buttonStyle(WebButton(kind: .main))
+        }
+    }
+}

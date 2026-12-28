@@ -57,6 +57,14 @@ final class PictureTests: AppTestCase {
             XCTAssertTrue(window.frame.contains(app.buttons["import-files-calendar"].frame))
             take("settings-import-files", width: width)
             showImportTop(app)
+            app.buttons["import-guide"].click()
+            XCTAssertTrue(app.buttons["Google"].waitForExistence(timeout: 5))
+            take("settings-import-guide", width: width)
+            app.buttons["Google"].click()
+            XCTAssertTrue(app.buttons["import-files-calendar"].waitForExistence(timeout: 10))
+            take("settings-import-guide-calendar", width: width)
+            app.buttons["guide-later"].click()
+            assertImportHeading(app)
         }
         func takePicker(width: Int) {
             app.buttons["page-title"].click()

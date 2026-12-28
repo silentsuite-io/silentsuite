@@ -33,12 +33,16 @@ struct ImportSelection: Identifiable {
     let urls: [URL]
     let extensions: [String]
     let restore: Bool
+    let completed: (@MainActor () -> Void)?
 }
 
 struct ImportForm: View {
     let model: AppModel
     let state: WindowState
     let account: AppModel.Account
+
+    var guided: WindowArea? = nil
+    var completed: (@MainActor () -> Void)? = nil
 
     private final class Owner { weak var window: NSWindow? }
     @State private var owner = Owner()
@@ -51,7 +55,8 @@ struct ImportForm: View {
     @State private var problem = false
 
     private var areas: [WindowArea] {
-        model.listChoices.markdownImport ? [.calendar, .tasks, .contacts, .notes] : [.calendar, .tasks, .contacts]
+        if let guided { return [guided] }
+        return model.listChoices.markdownImport ? [.calendar, .tasks, .contacts, .notes] : [.calendar, .tasks, .contacts]
     }
 
     private struct Request: Equatable {
@@ -76,7 +81,7 @@ struct ImportForm: View {
                     Text("Some lists couldn’t be checked. Sync and try again.").paragraph(.sm)
                     Button("Check lists again") { Task { await load() } }.buttonStyle(WebButton())
                 }
-                if !managed.isEmpty {
+                if guided == nil && !managed.isEmpty {
                     ImportedData(rows: managed, waiting: model.sync?.waitingChanges != 0) { row, deleting in
                         guard available, !state.isAskingToQuit, model.importID == nil,
                               model.sync?.waitingChanges == 0 else { return }
@@ -87,13 +92,13 @@ struct ImportForm: View {
                     }
                 }
                 ForEach(areas, id: \.self) { area in
-                    if area != .calendar { Divider() }
+                    if guided == nil && area != .calendar { Divider() }
                     section(area)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Choose up to 10,000 files, 64 MB total. Only writable lists on this server can receive imports.")
                         .paragraph(.xs)
-                    if !model.listChoices.markdownImport {
+                    if guided == nil && !model.listChoices.markdownImport {
                         Text("To import Markdown notes, turn on Import Markdown notes in Settings › Experimental.")
                             .paragraph(.xs)
                     }
@@ -242,6 +247,6 @@ struct ImportForm: View {
         }
         state.importSelection = ImportSelection(id: id, account: account, scope: scope, kind: kind,
                                                 destination: destination, urls: picker.urls, extensions: formats,
-                                                restore: area == .notes && restore)
+                                                restore: area == .notes && restore, completed: completed)
     }
 }

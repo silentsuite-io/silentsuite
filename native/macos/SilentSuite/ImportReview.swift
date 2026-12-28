@@ -236,6 +236,7 @@ struct ImportReview: View {
                         outcome = "Import stopped. Sync and check the destination before importing again."
                     } else {
                         outcome = "Import complete."
+                        if current && step.saved > 0 { selection.completed?() }
                     }
                     return
                 }

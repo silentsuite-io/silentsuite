@@ -280,6 +280,33 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(text("3 events", in: app).waitForExistence(timeout: 10))
     }
 
+    func testGuideUsesTheExistingPickerAndSkipsWithoutWriting() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        openImport(app)
+        app.buttons["import-guide"].click()
+        app.buttons["On my Android phone"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["guide-install"].waitForExistence(timeout: 5))
+        app.buttons["guide-back"].click()
+        app.buttons["Google"].click()
+        let files = app.buttons["import-files-calendar"]
+        XCTAssertTrue(files.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["manage-clear-calendar"].firstMatch.exists)
+        files.click()
+        XCTAssertTrue(app.sheets.firstMatch.waitForExistence(timeout: 10))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+        app.buttons["Skip to contacts"].click()
+        XCTAssertTrue(app.buttons["import-files-contacts"].waitForExistence(timeout: 10))
+        app.buttons["Skip to tasks"].click()
+        XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
+        app.buttons["Skip to apps"].click()
+        app.buttons["Finish"].click()
+        assertImportHeading(app)
+        app.buttons["import-guide"].click()
+        app.buttons["guide-later"].click()
+        assertImportHeading(app)
+    }
+
     func testImportDestinationsAndMarkdownOptIn() {
         let app = launchDemo()
         openImport(app)
