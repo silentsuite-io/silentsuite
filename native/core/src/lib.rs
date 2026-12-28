@@ -132,6 +132,7 @@ impl CoreClient {
     /// name `two-factor` needs the code `123456`. These names are such accounts on the hosted service:
     /// - `no-access`, `read-only`, `unconfirmed`
     /// - `offline`: every change waits.
+    /// - `connected`: a connected calendar with two pending updates.
     /// - `kept`: there is an entry of each kind in `waiting_changes`.
     /// - `locked`: `OfflineCopy::Locked` until `sync_now`.
     /// - `full-disk`: `OfflineCopy::Failed`.
@@ -384,17 +385,7 @@ impl CoreClient {
     pub async fn calendar_connections(&self) -> Result<Option<CalendarConnections>> {
         self.save(|account| match account {
             Account::Real(account) => account.calendar_connections(),
-            Account::Fake(account) => {
-                match account.require_access() {
-                    Ok(()) | Err(CoreError::ReadOnly) => {}
-                    Err(error) => return Err(error),
-                }
-                Ok(Some(CalendarConnections {
-                    enabled: true,
-                    premium_required: false,
-                    sources: Vec::new(),
-                }))
-            }
+            Account::Fake(account) => account.calendar_connections(),
         })
         .await
     }
