@@ -178,7 +178,7 @@ public sealed partial class MainWindow : Window
         {
             main = null;
             Dates.Settings = null;
-            Body.Content = new SignInView(core, isUnreadable: stored?.IsUnreadable == true);
+            Body.Content = new SignInView(core, choices, isUnreadable: stored?.IsUnreadable == true);
             ShowTitle();
             // The next account starts without them.
             if (reminders.IsOn) await reminders.Turn(false);
@@ -214,7 +214,7 @@ public sealed partial class MainWindow : Window
     private void SignInAgain()
     {
         if (session is not SessionState.Ended ended || main is null) return;
-        Body.Content = new SignInView(core, ended, () => Body.Content = main, editorOpen: main.IsEditing);
+        Body.Content = new SignInView(core, choices, ended, () => Body.Content = main, editorOpen: main.IsEditing);
     }
 
     private void OpenReminder(ReminderTarget target)

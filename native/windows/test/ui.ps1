@@ -1541,7 +1541,7 @@ Check 'the same for notes, questions and signing in' {
     Invoke-Element (Wait-Name 'Log out anyway' $types::Button)
     Toggle-Element (Wait-Id 'OwnServer')
     Wait-Id 'ServerField' | Out-Null
-    Test-View 'Sign-in' 'NameField', 'PasswordField', 'RevealPassword', 'ForgotPassword', 'RememberBox', 'OwnServer', 'ServerField', 'SignInButton', 'SignUpLink'
+    Test-View 'Sign-in' 'SignInTheme', 'NameField', 'PasswordField', 'RevealPassword', 'ForgotPassword', 'RememberBox', 'OwnServer', 'ServerField', 'SignInButton', 'SignUpLink'
     Toggle-Element (Wait-Id 'OwnServer')
     Send-Name 'two-factor'
     Wait-Id 'CodeField' | Out-Null

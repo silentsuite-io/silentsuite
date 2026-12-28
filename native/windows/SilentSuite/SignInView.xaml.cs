@@ -19,13 +19,25 @@ public sealed partial class SignInView : UserControl
     // With `ended`, signs in again to a session that ended. `cancel` goes back to its calendar, where
     // an editor may still have text.
     internal SignInView(
-        CoreClient core, SessionState.Ended? ended = null, Action? cancel = null, bool editorOpen = false,
+        CoreClient core, WindowChoices choices, SessionState.Ended? ended = null, Action? cancel = null, bool editorOpen = false,
         bool isUnreadable = false)
     {
         this.core = core;
         editorSession = editorOpen ? ended : null;
         this.cancel = cancel;
         InitializeComponent();
+        void ShowTheme()
+        {
+            var dark = ActualTheme == ElementTheme.Dark;
+            SignInTheme.Tag = dark ? "sun" : "moon";
+            var label = dark ? "Switch to light mode" : "Switch to dark mode";
+            AutomationProperties.SetName(SignInTheme, label);
+            ToolTipService.SetToolTip(SignInTheme, label);
+        }
+        ActualThemeChanged += (_, _) => ShowTheme();
+        ShowTheme();
+        SignInTheme.Click += (_, _) =>
+            choices.Theme = ActualTheme == ElementTheme.Dark ? ElementTheme.Light : ElementTheme.Dark;
         CancelButton.Visibility = VisibleIf(cancel is not null);
         Problem.Message = "Your session could not be read. Sign in again.";
         Problem.IsOpen = isUnreadable;
