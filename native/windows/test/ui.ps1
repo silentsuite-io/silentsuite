@@ -1303,14 +1303,15 @@ Check 'export from Settings shows counts and cancelling the save picker writes n
     }
     Select-Item 'ExportEventList' 'Personal'
     Invoke-Element (Wait-Id 'ExportEvent')
-    # Windows disables the owner before the picker is ready to receive Escape.
-    Wait-For 'the native save dialog to focus the Personal calendar filename' {
-        $focus = $auto::FocusedElement
-        $focus -and -not $script:window.Current.IsEnabled -and
-            $focus.Current.ProcessId -eq $script:process.Id -and
-            $focus.GetCurrentPropertyValue([Windows.Automation.ValuePattern]::ValueProperty) -match '^silentsuite-calendar-personal(\.ics)?$'
+    # The system picker can keep focus on its window instead of the filename field.
+    Wait-For 'the native save dialog for the Personal calendar' {
+        $filename = Find-Id '1001'
+        -not $script:window.Current.IsEnabled -and $filename -and
+            $filename.Current.Name -match '^silentsuite-calendar-personal(\.ics)?$'
     } | Out-Null
-    Send '{ESC}'
+    $cancel = Wait-Name 'Cancel' $types::Button
+    Assert ($cancel.Current.AutomationId -eq '2') 'the native picker Cancel button'
+    Invoke-Element $cancel
     Wait-Name 'Export cancelled.' | Out-Null
     Wait-For 'export available again' {
         $script:window.Current.IsEnabled -and (Find-Id 'ExportEvent').Current.IsEnabled
@@ -1386,6 +1387,7 @@ Check 'accent updates live in both themes and contrast is optional' {
     Wait-Accent 'Dark' '#7458b4'
     Save-Screenshot 'settings-contrast-dark'
     Choose-Page 'System'
+    Wait-Accent 'Default' '#7458b4'
 }
 
 Check 'appearance preferences survive a restart and reset to the original colours' {

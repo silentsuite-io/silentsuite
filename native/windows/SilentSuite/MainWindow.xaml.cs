@@ -83,6 +83,8 @@ public sealed partial class MainWindow : Window
     // Windows draws these itself, in the colors of its own theme.
     private void ColorButtons()
     {
+        // A final theme change can arrive while Windows tears down the title bar.
+        if (mayClose || isClosed) return;
         var bar = AppWindow.TitleBar;
         bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Color.FromArgb(0, 0, 0, 0);
         bar.ButtonForegroundColor = bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = ColorOf("foreground");
