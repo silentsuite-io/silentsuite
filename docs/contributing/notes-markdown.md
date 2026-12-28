@@ -136,6 +136,18 @@ Android parses with commonmark-java. It has no worker and no time budget. Each b
 - **Styles and links in a row of text.** A row keeps its first 1,000 and shows the rest of that row plain.
 - **Why that cap.** Android applies a row's styles and links to a view on the main thread, at a cost that grows with the square of their number. 50,000 in one row held the main thread for about a second on an API 36 emulator.
 
+### How the native desktop clients keep to these limits
+
+Mac and Windows parse previews on a worker thread. The editor retains the original
+source. Only the preview skips an initial byte order mark, converts CR and CRLF to
+LF and replaces NUL with U+FFFD.
+
+The shared parser returns plain text fallback for inputs over 1 MiB, excessive
+nesting, more than 10,000 padded table cells or a parser failure. Its output
+budget is 65,536 parts, 256 open containers and 2 MiB of text and link targets.
+Link targets longer than 8,192 bytes are inactive. Both clients can show dense
+content as plain text to keep the reader responsive.
+
 ## Decisions made for 1.0
 
 Each can be reopened with the maintainer.

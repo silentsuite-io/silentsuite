@@ -136,11 +136,22 @@ fn too_deep(line: &str) -> bool {
 /// Call off the UI thread. None means show the source as plain text.
 #[uniffi::export]
 pub fn note_blocks(text: String) -> Option<Vec<NotePart>> {
+    crate::contained(|| parse(&text)).flatten()
+}
+
+fn parse(text: &str) -> Option<Vec<NotePart>> {
     use NotePart::*;
     if text.len() > 1024 * 1024 || text.split(['\r', '\n']).any(too_deep) {
         return None;
     }
+    // Normalize only the preview. The editor keeps the exact source, including line endings.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let text = text.replace('\0', "\u{fffd}");
+    let text = if text.contains('\r') {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text
+    };
     let options =
         Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS | Options::ENABLE_STRIKETHROUGH;
     let mut parts = Vec::new();
