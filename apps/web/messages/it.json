@@ -302,6 +302,11 @@
     "serverHint": "Lascia vuoto per usare il server predefinito silentsuite.io. Se gestisci un server, inserisci il suo URL.",
     "ownServer": "Server personale",
     "invalidServer": "Inserisci un URL del server valido.",
+    "username": "Nome utente",
+    "certificateRequired": "Questo server richiede un certificato client.",
+    "certificateRejected": "Il server ha rifiutato il certificato client.",
+    "chooseCertificate": "Scegli il certificato client",
+    "removeCertificate": "Rimuovi il certificato client",
     "next": "Continua",
     "back": "Indietro",
     "signupFailed": "Impossibile aprire la registrazione. Riprova.",
@@ -419,6 +424,7 @@
     "contactPrefix": "Se il problema persiste, contattaci all'indirizzo"
   },
   "SettingsSecurity": {
+    "changePassword": "Cambia password",
     "AccountFingerprint": {
       "title": "Impronta digitale dell'account (Fingerprint)",
       "description": "Confronta questa impronta digitale con Android e il bridge per confermare che siano connessi allo stesso account crittografato. Non si tratta di un segreto di ripristino. Le persone con cui condividi i contenuti dovrebbero confrontare questa impronta con te tramite un canale separato, ad esempio di persona o durante una chiamata.",

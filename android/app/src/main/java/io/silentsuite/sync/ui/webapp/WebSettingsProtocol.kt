@@ -57,7 +57,7 @@ internal object WebSettingsProtocol {
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         reviewRemoveAccount, adoptSession,
         readSignOutCount, reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
-        readCalendarWake, setCalendarWake(Shape.ENABLED), openClientCertificate,
+        readCalendarWake, setCalendarWake(Shape.ENABLED), openClientCertificate, openPasswordChange,
         readLinkedCalendar(Shape.LINKED_PAGE), settleLinkedCalendar(Shape.LINKED_CHOICE), readRemovedCalendars,
         emailEventGuests(Shape.ENTRY_ITEM),
         // Only the setup channel admits it; see WebSettingsChannel.

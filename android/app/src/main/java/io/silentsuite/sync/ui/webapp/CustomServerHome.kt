@@ -28,15 +28,19 @@ internal object CustomServerHome {
 
     /**
      * The row's own server, or null for the hosted service and for every address the app and the
-     * bundle could read differently. Android's sync joins `api/v1/` to the stored address, which drops
-     * a last path segment without a slash; such a row syncs with another address than its text says.
+     * bundle could read differently. It is the address Android's sync really uses for this row.
      */
     fun server(stored: String?, bundle: WebAppBundle? = null): CustomSyncServer? {
         if (!enabled() || stored == null) return null
-        val hosted = setOfNotNull(WebAppRequestPolicy.Origin.of(Constants.etebaseServiceUrl)) +
-            bundle?.let { it.connectOrigins + it.origin + it.syncServerOrigin }.orEmpty()
-        return CustomSyncServer.fromAccount(stored, hosted)?.takeIf { SessionRenewal.apiBase(stored) == it.api }
+        return CustomSyncServer.fromAccount(stored, hosted(bundle))?.takeIf { SessionRenewal.apiBase(stored) == it.api }
     }
+
+    /** The server a person typed on the sign-in page, under the same rules. */
+    fun typed(input: String, bundle: WebAppBundle): CustomSyncServer? =
+        if (enabled()) CustomSyncServer.fromInput(input, hosted(bundle)) else null
+
+    private fun hosted(bundle: WebAppBundle?) = setOfNotNull(WebAppRequestPolicy.Origin.of(Constants.etebaseServiceUrl)) +
+        bundle?.let { it.connectOrigins + it.origin + it.syncServerOrigin }.orEmpty()
 
     /** What one exact row may use now. Read again for every request, never kept as authority. */
     class Admission(val server: CustomSyncServer, val username: String, val pubkey: ByteArray, val session: SessionPair) {
@@ -71,9 +75,11 @@ internal object CustomServerHome {
     /**
      * The session copy that seeds an empty web profile: the account's keys, without its access token.
      * Every request is authorized by Android, so the page neither needs nor receives a usable token.
+     * It names the server as Android does, because the two SDKs read a missing last slash differently.
      */
     fun seed(admission: Admission): String? =
         SessionBlob.withToken(admission.session.session, admission.session.token, PAGE_TOKEN)
+            ?.let { SessionBlob.withServer(it, admission.server.base.toString()) }
 
     const val PAGE_TOKEN = "0000000000000000000000000000000000000000"
 }

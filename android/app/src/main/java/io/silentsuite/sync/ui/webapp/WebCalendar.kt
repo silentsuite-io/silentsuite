@@ -198,6 +198,7 @@ internal class WebCalendar private constructor(private val context: Context) {
      * Restores the web-home profile of an account made by the web sign-in when consent was
      * interrupted, following [io.silentsuite.sync.ui.setup.SharedSessionRows.profileAction].
      * Kept data of another row with the same name is left for the user to review.
+     * A row on the user's own server has no marker; there only a sign-in that has not finished setup is repaired.
      */
     @MainThread
     fun repairShared(row: ExactAccountIdentity) {
@@ -223,6 +224,11 @@ internal class WebCalendar private constructor(private val context: Context) {
                     io.silentsuite.sync.ui.setup.SharedSessionRows.ProfileAction.ENABLE -> enable(row)
                     else -> Unit
                 }
+            } else if (marker == null && WebHome.setupPending(context, row) == true && profiles.enabledProfile(row) == null &&
+                bundle()?.let { customServer(row, it) } != null) {
+                val kept = profiles.records().filter { it.state == WebCalendarProfileState.KEPT && it.sameAccount(row) }
+                if (kept.isEmpty()) enable(row)
+                else kept.singleOrNull()?.takeIf { it.owner == row }?.let { recover(it.offer(), row) }
             }
         }
     }

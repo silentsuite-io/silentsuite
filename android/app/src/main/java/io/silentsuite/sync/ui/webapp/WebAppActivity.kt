@@ -221,8 +221,8 @@ class WebAppActivity : BaseActivity() {
         }
         val profile = calendar.enabledProfile(row, bundle) ?: return if (isHome)
             leaveForChoice(row) else refuse(null)
-        // An account on the user's own server has only the web home, which the user chose for it.
-        if (profile.server != null && !isHome) return refuse(null)
+        // An account on the user's own server has only the web home, which the user chose for it, and its setup.
+        if (profile.server != null && !isHome && !isSetup) return refuse(null)
         if (isInternalEntry && !calendar.claimView(profile.name, this)) return refuse(null)
         boundRow = row
         boundProfile = profile.name

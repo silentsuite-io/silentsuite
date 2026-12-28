@@ -18,6 +18,7 @@ import { withSessionLock } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { DeleteAccountSection } from '@/app/(app)/settings/security/delete-account-section'
 import { TwoFactorSection, useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
 import { MfaCodeField, mfaFactor, useMfaErrorText, useReauthFailureText } from '@/app/components/mfa-code-field'
@@ -433,6 +434,33 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
   )
 }
 
+/** Opens Android's own password screen for exactly this account. */
+function AndroidPasswordSection() {
+  const t = useTranslations('SettingsSecurity')
+  const mfa = useTranslations('TwoFactor')
+  const [failed, setFailed] = useState(false)
+  const open = async () => {
+    setFailed(false)
+    const client = connectAndroidSettings()
+    try {
+      if (!client) throw new Error('unavailable')
+      await client.request({ operation: 'openPasswordChange', args: {} })
+    } catch {
+      setFailed(true)
+    } finally {
+      client?.close()
+    }
+  }
+  return (
+    <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-2">
+      <Button type="button" variant="outline" size="sm" className="max-md:min-h-[44px]" onClick={() => { void open() }}>
+        {t('changePassword')}
+      </Button>
+      {failed && <p role="alert" className="text-xs text-red-400">{mfa('errFailed')}</p>}
+    </section>
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Security Page
 // ---------------------------------------------------------------------------
@@ -494,7 +522,8 @@ function WebSecurityPage() {
       <RestoreDiagnosticsSection />
       {/* A status that is not confirmed counts as unknown: the server asks for a code if needed. */}
       {/* On the user's own server Android holds the session, which a change made here would replace. */}
-      {!isAndroidOwnServer() && <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />}
+      {isAndroidOwnServer() ? <AndroidPasswordSection />
+        : <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />}
       {!isAndroidBundle && accountMode !== 'unresolved' && (
         // Remount on a mode or account change so an open dialog never carries over.
         <DeleteAccountSection key={`${accountMode}:${user?.id ?? 'none'}`} mode={accountMode} mfaEnabled={mfa.check === 'known' && mfa.status?.enabled} />

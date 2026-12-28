@@ -10,6 +10,8 @@ import { adoptAndroidServerSession, currentAndroidServer, isAndroidOwnServer } f
  */
 const SETUP_BRIDGE = 'silentSuiteAndroidSetup'
 const TIMEOUT_MS = 60_000
+/** Android may be waiting for the person: a certificate to choose or trust, or a second factor. */
+const PERSON_TIMEOUT_MS = 10 * 60_000
 
 interface SetupBridge {
   postMessage(message: string): void
@@ -25,7 +27,7 @@ export function androidSetupBridge(): SetupBridge | null {
   return bridge && typeof bridge.postMessage === 'function' ? bridge : null
 }
 
-function request(bridge: SetupBridge, message: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+function request(bridge: SetupBridge, message: Record<string, unknown>, timeout = TIMEOUT_MS): Promise<Record<string, unknown> | null> {
   return new Promise((resolve) => {
     const done = (value: Record<string, unknown> | null) => {
       clearTimeout(timer)
@@ -40,7 +42,7 @@ function request(bridge: SetupBridge, message: Record<string, unknown>): Promise
         done(null)
       }
     }
-    const timer = setTimeout(() => done(null), TIMEOUT_MS)
+    const timer = setTimeout(() => done(null), timeout)
     bridge.addEventListener('message', listener)
     bridge.postMessage(JSON.stringify({ v: 1, ...message }))
   })
@@ -77,15 +79,48 @@ export async function handOffSession(
 }
 
 /**
- * Leaves this screen for one Android opens instead: sign-up in the browser, or the form for another
- * server. True once Android has taken it over and is closing this page.
+ * Leaves this screen for one Android opens instead: sign-up in the browser.
+ * True once Android has taken it over and is closing this page.
  */
 export async function leaveSetup(
   bridge: SetupBridge,
-  target: { op: 'signup' } | { op: 'server'; server: string },
+  target: { op: 'signup' },
 ): Promise<boolean> {
   const reply = await request(bridge, target)
   return reply !== null && reply.error === undefined
+}
+
+/** The user's own server as Android checked and keeps it, and whether a client certificate is chosen for it. */
+export interface OwnServer { server: string; certificate: boolean }
+
+function ownServer(reply: Record<string, unknown> | null): OwnServer | null {
+  return typeof reply?.server === 'string' && typeof reply.certificate === 'boolean'
+    ? { server: reply.server, certificate: reply.certificate } : null
+}
+
+/** `left`: Android's own form signs in there and is closing this page. */
+export async function chooseOwnServer(bridge: SetupBridge, server: string): Promise<OwnServer | 'left' | 'invalid' | 'failed'> {
+  const reply = await request(bridge, { op: 'server', server })
+  if (reply?.error === 'invalid') return 'invalid'
+  if (!reply || reply.error !== undefined) return 'failed'
+  return ownServer(reply) ?? 'left'
+}
+
+/** Opens Android's certificate list, or clears the choice. Null when nothing is known to have changed. */
+export async function changeOwnServerCertificate(bridge: SetupBridge, { server }: OwnServer, clear: boolean): Promise<OwnServer | null> {
+  return ownServer(await request(bridge, { op: clear ? 'clearCertificate' : 'certificate', server }, PERSON_TIMEOUT_MS))
+}
+
+/**
+ * Signs in at the user's own server. Android does it, so this page never holds a session or token
+ * for it. The answer is `committed`, `unknown`, or the reason Android created nothing.
+ */
+export async function signInAtOwnServer(
+  bridge: SetupBridge, { server }: OwnServer, username: string, password: string,
+): Promise<string> {
+  const reply = await request(bridge, { op: 'signIn', server, username, password }, PERSON_TIMEOUT_MS)
+  if (reply?.outcome === 'committed' || reply?.outcome === 'unknown') return reply.outcome
+  return typeof reply?.reason === 'string' ? reply.reason : 'failed'
 }
 
 async function endSession(savedSession: string): Promise<void> {

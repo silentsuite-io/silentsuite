@@ -49,6 +49,14 @@ internal class CustomSyncServer private constructor(val base: HttpUrl) {
         fun fromAccount(server: String, bundle: WebAppBundle): CustomSyncServer? =
             fromAccount(server, bundle.connectOrigins + bundle.origin + bundle.syncServerOrigin)
 
+        /** An address the user typed: its whole path is the server's, with or without a last slash. */
+        fun fromInput(server: String, hosted: Set<WebAppRequestPolicy.Origin>): CustomSyncServer? =
+            server.trim().let { fromAccount(if (it.endsWith('/')) it else "$it/", hosted) }
+
+        /**
+         * The address stored with an Android account. The SDK joins `api/v1/` to it, which drops a last
+         * segment without a slash, so an account stored as `/sync` has always used the server above it.
+         */
         internal fun fromAccount(server: String, hosted: Set<WebAppRequestPolicy.Origin>): CustomSyncServer? {
             val base = parse(server) ?: return null
             // A different port or prefix on a hosted name does not make it a customer server.
@@ -67,7 +75,7 @@ internal class CustomSyncServer private constructor(val base: HttpUrl) {
             val base = SessionDestinationGuard.canonicalBase(server) ?: return null
             if (base.host.endsWith('.') || base.encodedPath != path.trimEnd('/') + "/")
                 return null
-            return base
+            return if (path.isEmpty() || path.endsWith('/')) base else base.resolve("../")
         }
     }
 }

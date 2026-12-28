@@ -52,10 +52,20 @@ internal object SessionBlob {
         val opened = open(session)
         val range = MsgpackRange.mapValue(opened.plain, "authToken") ?: return null
         if (MsgpackRange.string(opened.plain, range) != expected) return null
-        val plain = splice(opened.plain, range, MsgpackRange.str(token))
-        val outer = splice(opened.outer, opened.data, MsgpackRange.bin(seal(plain, opened.version)))
-        Base64.getUrlEncoder().withoutPadding().encodeToString(outer)
+        resealed(opened, range, token)
     }.getOrNull()
+
+    /** [session] with its server address spelled as [server]. The caller has checked that both name the same one. */
+    fun withServer(session: String, server: String): String? = runCatching {
+        val opened = open(session)
+        resealed(opened, MsgpackRange.mapValue(opened.plain, "serverUrl") ?: return null, server)
+    }.getOrNull()
+
+    private fun resealed(opened: Opened, range: IntRange, value: String): String {
+        val plain = splice(opened.plain, range, MsgpackRange.str(value))
+        val outer = splice(opened.outer, opened.data, MsgpackRange.bin(seal(plain, opened.version)))
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(outer)
+    }
 
     private class Opened(val outer: ByteArray, val version: Byte, val data: IntRange, val plain: ByteArray)
 

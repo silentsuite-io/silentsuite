@@ -3,6 +3,8 @@ package io.silentsuite.sync.mtls
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.Application
+import android.app.Dialog
 import android.app.admin.DevicePolicyManager
 import android.content.ContentResolver
 import android.content.Context
@@ -16,6 +18,8 @@ import android.util.Base64
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -37,17 +41,25 @@ import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.SessionBlob
+import io.silentsuite.sync.notes.edit.UnsyncedNotes
 import io.silentsuite.sync.syncadapter.SyncNotification
+import io.silentsuite.sync.ui.ChangeEncryptionPasswordActivity
 import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.ClientCertificateSelection
+import io.silentsuite.sync.ui.CurrentAccountSignOutState
+import io.silentsuite.sync.ui.CurrentAccountSignOutViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.BaseConfigurationFinder
 import io.silentsuite.sync.ui.setup.LoginCredentials
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy.Message
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import io.silentsuite.sync.ui.setup.WebSessionAdmission
 import io.silentsuite.sync.ui.webapp.CustomServerHome
+import io.silentsuite.sync.ui.webapp.DeviceSignOut
 import io.silentsuite.sync.ui.webapp.WebAppActivity
+import io.silentsuite.sync.ui.webapp.WebCalendar
+import io.silentsuite.sync.ui.webapp.WebCalendarProfile
 import io.silentsuite.sync.ui.webapp.WebHome
 import io.silentsuite.sync.ui.webapp.WebHomeGateOverride
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -174,6 +186,8 @@ class MtlsRuntimeTest {
             restored.collectionManager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
         }
 
+        ownServerSignInAndOut(selected) { EtebaseClientCertificates.setAlias(context, origin, it) }
+
         val manager = AccountManager.get(context)
         val account = Account(config.userName, App.accountType)
         val creationId = "mtls-" + UUID.randomUUID()
@@ -251,6 +265,120 @@ class MtlsRuntimeTest {
             EtebaseClientCertificates.setAlias(context, origin, null)
             manager.removeAccountExplicitly(account)
         }
+    }
+
+    /**
+     * What the sign-in page asks Android to do for the user's own server, up to the finished row, and the
+     * sign-out that ends its session. The page itself never takes part: it only gets the outcome.
+     */
+    private fun ownServerSignInAndOut(selected: CustomSyncServer, choose: (String?) -> Unit) {
+        val name = "own" + UUID.randomUUID().toString().replace("-", "").take(10)
+        val password = UUID.randomUUID().toString()
+        val base = selected.base.toString()
+        fun <T> online(block: (okhttp3.OkHttpClient) -> T): T =
+            HttpClient.Builder(context, networkLogging = false).build().use { http ->
+                block(EtebaseClientCertificates.httpClient(context, http.okHttpClient, base))
+            }
+        choose("Allowed device")
+        online { http ->
+            com.etebase.client.Account.signup(Client.create(http, base), User(name, "$name@example.invalid"), password).logout()
+        }
+        fun signIn(secret: String = password, wanted: Boolean = true) = WebSessionAdmission(context)
+            .signIn(selected, name, secret, { _, _, _ -> null }) { wanted }
+        fun works(session: String): Boolean = online { http ->
+            runCatching {
+                com.etebase.client.Account.restore(Client.create(http, base), session, null)
+                    .collectionManager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
+            }.isSuccess
+        }
+
+        choose(null)
+        assertEquals(WebSessionAdmission.Outcome.Rejected("certificateRequired"), signIn())
+        choose("Allowed device")
+        assertEquals(WebSessionAdmission.Outcome.Rejected("credentials"), signIn(secret = "wrong"))
+        assertEquals(WebSessionAdmission.Outcome.Rejected("cancelled"), signIn(wanted = false))
+        val manager = AccountManager.get(context)
+        val account = Account(name, App.accountType)
+        assertFalse("nothing is written before", account in manager.getAccountsByType(account.type))
+        try {
+            val made = signIn()
+            assertTrue("$made", made is WebSessionAdmission.Outcome.Committed)
+            val row = ExactAccountIdentity(account.type, name, (made as WebSessionAdmission.Outcome.Committed).creationId)
+            assertEquals(base, manager.getUserData(account, AccountSettings.KEY_URI))
+            assertNull("Android's own session", manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED))
+            assertNull("no renewal", manager.getUserData(account, AccountSettings.KEY_ETEBASE_REFRESH))
+            val session = requireNotNull(manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION))
+            assertEquals(name, SessionBlob.identity(session)?.username)
+            assertEquals(WebSessionAdmission.Outcome.Rejected("exists"), signIn())
+            assertTrue("a refused second sign-in ends only its own session", works(session))
+
+            // Interrupted before the web home was enabled: opening setup repairs exactly this row.
+            WebAppActivity.assetsOverride = instrumentation.context.assets
+            assertTrue("the old overview stays while this is off", WebHome.needsOldOverview(context, row))
+            WebHomeGateOverride.customServers = true
+            assertFalse("no old overview once it is on", WebHome.needsOldOverview(context, row))
+            var profile: WebCalendarProfile? = null
+            instrumentation.runOnMainSync {
+                WebCalendar.get().repairShared(row)
+                profile = WebCalendar.get().enabledProfile(row)
+            }
+            assertEquals(base, requireNotNull(profile) { "no web home" }.server)
+
+            val changed = changePassword(account, row.creationId, password, UUID.randomUUID().toString())
+            assertEquals("still the same account", name, SessionBlob.identity(changed)?.username)
+            assertTrue("the new session works", works(changed))
+            assertFalse("the server ended the earlier session", works(session))
+            assertEquals("the old password is refused", WebSessionAdmission.Outcome.Rejected("credentials"), signIn())
+
+            val store = ViewModelStore()
+            lateinit var model: CurrentAccountSignOutViewModel
+            try {
+                instrumentation.runOnMainSync {
+                    model = ViewModelProvider(store, ViewModelProvider.AndroidViewModelFactory(
+                        context.applicationContext as Application))[CurrentAccountSignOutViewModel::class.java]
+                    val bound = requireNotNull(profile)
+                    model.initialize(account, row.creationId, DeviceSignOut.Seams(context, row, bound.name, bound.generation))
+                    model.confirmDevice(UnsyncedNotes(0, 0, unreadable = false), emptySet())
+                    model.begin()
+                }
+                val deadline = SystemClock.uptimeMillis() + 30_000
+                while (model.state.value !is CurrentAccountSignOutState.Complete && SystemClock.uptimeMillis() < deadline)
+                    SystemClock.sleep(100)
+                val done = model.state.value
+                assertTrue("$done", done is CurrentAccountSignOutState.Complete)
+                assertFalse((done as CurrentAccountSignOutState.Complete).sessionsUnverified)
+            } finally {
+                instrumentation.runOnMainSync { store.clear() }
+            }
+            assertFalse(account in manager.getAccountsByType(account.type))
+            assertFalse("the server ended the session", works(changed))
+        } finally {
+            WebHomeGateOverride.customServers = false
+            WebAppActivity.assetsOverride = null
+            manager.removeAccountExplicitly(account)
+        }
+    }
+
+    /** Android's own password screen, as the web settings and recovery open it. Returns the row's new session. */
+    private fun changePassword(account: Account, creationId: String, old: String, new: String): String {
+        val manager = AccountManager.get(context)
+        fun session() = manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
+        val before = session()
+        ChangeEncryptionPasswordActivity.syncRequestOverride = { _, _ -> }
+        try {
+            ActivityScenario.launch<ChangeEncryptionPasswordActivity>(
+                ChangeEncryptionPasswordActivity.newIntent(context, account, creationId)).use { scenario ->
+                scenario.onActivity {
+                    it.progress = Dialog(it)
+                    it.changePasswordDo(old, new)
+                }
+                val deadline = SystemClock.uptimeMillis() + 60_000
+                while (session() == before && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(200)
+            }
+        } finally {
+            ChangeEncryptionPasswordActivity.syncRequestOverride = null
+        }
+        return requireNotNull(session()).also { assertFalse("the password did not change", it == before) }
     }
 
     /**

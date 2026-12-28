@@ -123,36 +123,15 @@ class CustomServerProtocolTest {
         assertEquals(values.size, values.toSet().size)
     }
 
-    private fun save(token: String, vararg extra: String): String {
-        val plain = MessagePack.newDefaultBufferPacker().apply {
-            packMapHeader(4 + extra.size)
-            packString("version"); packInt(1)
-            packString("user"); packMapHeader(3)
-            packString("pubkey"); packBinaryHeader(32); writePayload(ByteArray(32) { 5 })
-            packString("email"); packString("other@example.test")
-            packString("username"); packString("Some One")
-            packString("serverUrl"); packString("https://sync.example.test:8443/work/one/")
-            packString("authToken"); packString(token)
-            extra.forEach { packString(it); packString("value") }
-        }.toByteArray()
-        val sealed = SessionBlob.seal(plain, 1)
-        val outer = MessagePack.newDefaultBufferPacker().apply {
-            packMapHeader(2)
-            packString("version"); packInt(1)
-            packString("encryptedData"); packBinaryHeader(sealed.size); writePayload(sealed)
-        }.toByteArray()
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(outer)
-    }
-
     @Test fun aSaveStatesItsExactUserServerAndGrantAndTheSeedHasNoUsableToken() {
         val token = "a".repeat(40)
-        val saved = save(token)
+        val saved = ownServerSave(token)
         val identity = requireNotNull(SessionBlob.identity(saved))
         assertEquals("Some One", identity.username)
         assertArrayEquals(ByteArray(32) { 5 }, identity.pubkey)
         assertTrue(server.matches(identity.server))
         assertFalse(identity.renewable)
-        assertTrue(requireNotNull(SessionBlob.identity(save(token, "refreshToken"))).renewable)
+        assertTrue(requireNotNull(SessionBlob.identity(ownServerSave(token, "refreshToken"))).renewable)
         assertNull(SessionBlob.identity("not a save"))
         val seed = requireNotNull(CustomServerHome.seed(
             CustomServerHome.Admission(server, identity.username, identity.pubkey, SessionPair(saved, token, null))))
@@ -160,15 +139,21 @@ class CustomServerProtocolTest {
         assertEquals("Some One", SessionBlob.identity(seed)?.username)
     }
 
-    private class Store(var session: String, var grant: String?) : SessionStore {
-        override val lockKey = "custom-" + java.util.UUID.randomUUID()
-        override fun read() = SessionBlob.token(session)?.let { SessionPair(session, it, grant) }
-        override fun writeGrant(value: String?) = true.also { grant = value }
-        override fun writeSession(value: String) = true.also { session = value }
+    @Test fun theSeedNamesTheServerWithTheSlashThePageNeeds() {
+        val token = "a".repeat(40)
+        val saved = requireNotNull(SessionBlob.withServer(ownServerSave(token), "https://sync.example.test:8443/work/one"))
+        val stored = requireNotNull(CustomSyncServer.fromAccount("https://sync.example.test:8443/work/one", emptySet()))
+        val identity = requireNotNull(SessionBlob.identity(saved))
+        assertTrue(stored.matches(identity.server))
+        val seed = requireNotNull(CustomServerHome.seed(
+            CustomServerHome.Admission(stored, identity.username, identity.pubkey, SessionPair(saved, token, null))))
+        assertEquals("https://sync.example.test:8443/work/", SessionBlob.identity(seed)?.server)
+        assertEquals(CustomServerHome.PAGE_TOKEN, SessionBlob.token(seed))
+        assertArrayEquals(identity.pubkey, SessionBlob.identity(seed)?.pubkey)
     }
 
     /** The order [CustomServerTransport.client] builds, with a stand-in for the network. */
-    private fun client(store: Store, answer: (Request) -> Pair<Int, ByteArray>, seen: MutableList<String>) =
+    private fun client(store: OwnServerStore, answer: (Request) -> Pair<Int, ByteArray>, seen: MutableList<String>) =
         server.restrict(OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             seen += "${request.url.encodedPath.removePrefix("/work/one/api/v1/")} ${request.header("Authorization")}"
@@ -185,7 +170,7 @@ class CustomServerProtocolTest {
     @Test fun androidRenewsOnceBelowTheSameDestinationCheck() {
         val old = "a".repeat(40)
         val new = "b".repeat(40)
-        val store = Store(save(old), io.silentsuite.sync.SessionGrant.encode(old, "G".repeat(43)))
+        val store = OwnServerStore(ownServerSave(old), io.silentsuite.sync.SessionGrant.encode(old, "G".repeat(43)))
         val seen = mutableListOf<String>()
         val renewed = MessagePack.newDefaultBufferPacker().apply {
             packMapHeader(2); packString("token"); packString(new); packString("refreshToken"); packString("H".repeat(43))
@@ -206,7 +191,7 @@ class CustomServerProtocolTest {
     @Test fun aRedirectedRenewalIsRefusedAndKeepsTheSession() {
         val old = "a".repeat(40)
         val stored = io.silentsuite.sync.SessionGrant.encode(old, "G".repeat(43))
-        val store = Store(save(old), stored)
+        val store = OwnServerStore(ownServerSave(old), stored)
         val seen = mutableListOf<String>()
         val http = client(store, { (if (it.url.encodedPath.endsWith("/refresh_session/")) 307 else 401) to ByteArray(0) }, seen)
         assertThrows(IOException::class.java) { get(http, old) }
@@ -231,4 +216,33 @@ class CustomServerProtocolTest {
         assertTrue(client.indexOf("EtebaseClientCertificates.httpClient(") in 0 until client.indexOf("server.restrict(certified)"))
         assertTrue(client.contains("interceptors().add(0, renewal)"))
     }
+}
+
+/** A saved session as the SDK writes it, for a server at [server]. */
+internal fun ownServerSave(token: String, vararg extra: String, server: String = "https://sync.example.test:8443/work/one/"): String {
+    val plain = MessagePack.newDefaultBufferPacker().apply {
+        packMapHeader(4 + extra.size)
+        packString("version"); packInt(1)
+        packString("user"); packMapHeader(3)
+        packString("pubkey"); packBinaryHeader(32); writePayload(ByteArray(32) { 5 })
+        packString("email"); packString("other@example.test")
+        packString("username"); packString("Some One")
+        packString("serverUrl"); packString(server)
+        packString("authToken"); packString(token)
+        extra.forEach { packString(it); packString("value") }
+    }.toByteArray()
+    val sealed = SessionBlob.seal(plain, 1)
+    val outer = MessagePack.newDefaultBufferPacker().apply {
+        packMapHeader(2)
+        packString("version"); packInt(1)
+        packString("encryptedData"); packBinaryHeader(sealed.size); writePayload(sealed)
+    }.toByteArray()
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(outer)
+}
+
+internal class OwnServerStore(var session: String, var grant: String?) : SessionStore {
+    override val lockKey = "custom-" + java.util.UUID.randomUUID()
+    override fun read() = SessionBlob.token(session)?.let { SessionPair(session, it, grant) }
+    override fun writeGrant(value: String?) = true.also { grant = value }
+    override fun writeSession(value: String) = true.also { session = value }
 }

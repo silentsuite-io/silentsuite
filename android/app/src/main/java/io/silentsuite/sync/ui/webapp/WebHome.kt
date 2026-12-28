@@ -158,18 +158,22 @@ internal object WebHome {
             choice(context, row) == true && !SystemSyncPolicy(context).hasManagedModes(account(row))
     }.getOrNull()
 
-    /** Accounts the web app cannot open at all in this build. Only these still use the old overview. */
+    /**
+     * Accounts the web app cannot open at all in this build. Only these still use the old overview.
+     * With web homes for the user's own server on, none are left: recovery is there for every account.
+     */
     fun needsOldOverview(context: Context, row: ExactAccountIdentity): Boolean =
-        !WebHomeBuildFlag.allowsEntry() || !serverSupported(context, row)
+        !WebHomeBuildFlag.allowsEntry() || (!CustomServerHome.enabled() && !serverSupported(context, row))
 
-    /** The web app accepts this server now, or it is the hosted one and only this device stands in the way. */
+    /** The web app accepts this server, and at most this device stands in the way. */
     fun serverSupported(context: Context, row: ExactAccountIdentity): Boolean = runCatching {
         val calendar = WebCalendar.get()
         if (calendar.availability(row) == WebCalendar.Availability.AVAILABLE) return@runCatching true
         val origin = calendar.bundle()?.syncServerOrigin
             ?: checkNotNull(WebAppRequestPolicy.Origin.of(Constants.etebaseServiceUrl))
-        WebAppAccountBinding.isHostedAccount(AccountManager.get(context).getUserData(account(row), AccountSettings.KEY_URI),
-            Constants.etebaseServiceUrl, origin)
+        val server = AccountManager.get(context).getUserData(account(row), AccountSettings.KEY_URI)
+        WebAppAccountBinding.isHostedAccount(server, Constants.etebaseServiceUrl, origin) ||
+            CustomServerHome.server(server, calendar.bundle()) != null
     }.getOrDefault(false)
 
     /** Earlier web data of this row that must be reviewed before a new home can start, or null. */

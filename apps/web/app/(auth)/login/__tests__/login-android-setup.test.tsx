@@ -1,7 +1,9 @@
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
-import { adoptAndroidSession, handOffSession, leaveSetup } from '@/app/lib/android-setup'
+import {
+  adoptAndroidSession, changeOwnServerCertificate, chooseOwnServer, handOffSession, leaveSetup, signInAtOwnServer,
+} from '@/app/lib/android-setup'
 import { installOwnServer, ownServerNative } from '@/app/lib/__tests__/own-server-native'
 
 const bridge = vi.hoisted(() => ({ present: false }))
@@ -42,6 +44,9 @@ vi.mock('@/app/lib/android-setup', () => ({
   adoptAndroidSession: vi.fn(async () => null),
   handOffSession: vi.fn(async () => 'committed'),
   leaveSetup: vi.fn(async () => true),
+  chooseOwnServer: vi.fn(async () => 'left'),
+  signInAtOwnServer: vi.fn(async () => 'committed'),
+  changeOwnServerCertificate: vi.fn(async () => null),
 }))
 
 import LoginPage from '../page'
@@ -54,6 +59,9 @@ beforeEach(() => {
   window.history.replaceState(null, '')
   vi.mocked(handOffSession).mockClear()
   vi.mocked(leaveSetup).mockReset()
+  vi.mocked(chooseOwnServer).mockReset()
+  vi.mocked(signInAtOwnServer).mockReset()
+  vi.mocked(changeOwnServerCertificate).mockReset()
   vi.mocked(adoptAndroidSession).mockReset().mockResolvedValue(null)
   authState.login.mockClear()
 })
@@ -81,7 +89,7 @@ describe('Android sign-in screen', () => {
 
   it('hands another server to Android and never signs in there against the hosted one', async () => {
     bridge.present = true
-    vi.mocked(leaveSetup).mockResolvedValue(true)
+    vi.mocked(chooseOwnServer).mockResolvedValue('left')
     const { container } = renderWithIntl(<LoginPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Own server' }))
     expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument()
@@ -89,11 +97,62 @@ describe('Android sign-in screen', () => {
     const submit = () => act(async () => { fireEvent.submit(container.querySelector('form')!) })
     await submit()
     expect(screen.getByRole('alert').textContent).toBe('Enter a valid server URL.')
-    expect(leaveSetup).not.toHaveBeenCalled()
+    expect(chooseOwnServer).not.toHaveBeenCalled()
     fireEvent.change(field, { target: { value: 'sync.example.com/?bootstrap_token=x' } })
     await submit()
-    expect(vi.mocked(leaveSetup).mock.calls[0][1]).toEqual({ op: 'server', server: 'https://sync.example.com/' })
+    expect(vi.mocked(chooseOwnServer).mock.calls[0][1]).toBe('https://sync.example.com/')
     expect(handOffSession).not.toHaveBeenCalled()
+  })
+
+  it('lets Android sign in at the server it kept, and never touches a session itself', async () => {
+    bridge.present = true
+    const own = { server: 'https://sync.example.com/work/', certificate: false }
+    vi.mocked(chooseOwnServer).mockResolvedValueOnce('invalid').mockResolvedValue(own)
+    vi.mocked(etebaseLogIn).mockClear()
+    const { container } = renderWithIntl(<LoginPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Own server' }))
+    fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'sync.example.com/work' } })
+    const submit = () => act(async () => { fireEvent.submit(container.querySelector('form')!) })
+    await submit()
+    expect(screen.getByRole('alert').textContent).toBe('Enter a valid server URL.')
+    await submit()
+    expect(screen.getByText(own.server)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: ' First.User ' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: ' secret ' } })
+    const answers: [string, string | null][] = [
+      ['credentials', 'Sign-in failed.'],
+      ['cancelled', null],
+      ['certificateRequired', 'This server requires a client certificate.'],
+      ['exists', 'This account is already on this phone.'],
+    ]
+    for (const [reason, text] of answers) {
+      vi.mocked(signInAtOwnServer).mockResolvedValueOnce(reason)
+      await submit()
+      expect(screen.queryByRole('alert')?.textContent ?? null).toBe(text)
+    }
+    expect(vi.mocked(signInAtOwnServer).mock.calls[0].slice(1)).toEqual([own, 'First.User', ' secret '])
+
+    vi.mocked(changeOwnServerCertificate).mockResolvedValueOnce({ ...own, certificate: true })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Choose client certificate' })) })
+    expect(screen.getByRole('button', { name: 'Remove client certificate' })).toBeInTheDocument()
+
+    vi.mocked(signInAtOwnServer).mockResolvedValueOnce('committed')
+    await submit()
+    expect(screen.getByRole('button', { name: 'Logging in...' })).toBeDisabled()
+    expect(handOffSession).not.toHaveBeenCalled()
+    expect(etebaseLogIn).not.toHaveBeenCalled()
+  })
+
+  it('returns from the own-server sign-in to the server with Back', async () => {
+    bridge.present = true
+    vi.mocked(chooseOwnServer).mockResolvedValue({ server: 'https://sync.example.com/', certificate: false })
+    const { container } = renderWithIntl(<LoginPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Own server' }))
+    fireEvent.change(screen.getByLabelText('Server URL'), { target: { value: 'sync.example.com' } })
+    await act(async () => { fireEvent.submit(container.querySelector('form')!) })
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByLabelText('Server URL')).toHaveValue('sync.example.com')
   })
 
   it('shows an error for a refused sign-in, but not for leaving the 2FA step', async () => {
