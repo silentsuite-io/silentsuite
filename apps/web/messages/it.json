@@ -852,6 +852,7 @@
     "collections": "Raccolte"
   },
   "AndroidSettings": {
+    "finishEditing": "Completa o chiudi ciò che stai modificando, poi riprova.",
     "dateTime": "Data e ora",
     "displayAlerts": "Schermo e notifiche",
     "network": "Rete",

@@ -208,6 +208,9 @@ internal class WebSettingsChannel(
         runCatching { WebViewCompat.removeWebMessageListener(view, WebSettingsProtocol.BRIDGE) }
     }
 
+    /** The page reads its presentation again and finds the waiting destination. */
+    fun destinationChanged() = refresh()
+
     fun systemSyncChanged() {
         val document = committed ?: return
         if (admitted(document))

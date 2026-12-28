@@ -206,8 +206,9 @@ internal object WebCalendarPrompts {
             }
     }
 
+    /** Every way to open the web copy is an explicit tap, so it also becomes this account's home. */
     fun open(activity: AppCompatActivity, row: ExactAccountIdentity) {
-        if (!WebCalendar.get().open(activity, row)) changed(activity)
+        if (!WebHome.enter(activity, row)) changed(activity)
     }
 
     fun changed(activity: AppCompatActivity) {

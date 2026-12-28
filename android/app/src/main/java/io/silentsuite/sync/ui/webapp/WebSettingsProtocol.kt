@@ -40,7 +40,7 @@ internal object WebSettingsProtocol {
         readGuideStatus(Shape.GUIDE_STATUS), reviewGuide(Shape.GUIDE_PAGE),
         startGuide(Shape.GUIDE_START), decideGuide(Shape.GUIDE_DECIDE),
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
-        readPresentation(Shape.PRESENTATION), readNavigation, readDeviceSettings, readAccountSettings, readBirthdaysState,
+        readPresentation(Shape.PRESENTATION), takeDestination, readNavigation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         openSignInAgain,
         readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE), createCollection(Shape.TYPE),
         refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
@@ -205,7 +205,7 @@ internal object WebSettingsProtocol {
         }
 
         fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
-            Operation.readPresentation, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
+            Operation.readPresentation, Operation.takeDestination, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
             Operation.readSignOutCount, Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
             Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp, Operation.createCollection -> path == "/${args["type"]}/"

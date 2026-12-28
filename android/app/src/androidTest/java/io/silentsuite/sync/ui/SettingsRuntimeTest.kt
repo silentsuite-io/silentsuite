@@ -376,7 +376,13 @@ class SettingsRuntimeTest {
                 }
             }
 
-            listOf(directIntent, notificationIntent, legacyIntent).forEach { staleIntent ->
+            // Both open Sync in the app and keep the generation they captured for the check at the tap.
+            for (route in listOf(notificationIntent, legacyIntent)) {
+                assertEquals(HomeActivity::class.java.name, route.component?.className)
+                assertEquals(AppRoutes.Page.SYNC.path, AppRoutes.destination(route))
+                assertEquals(oldGeneration, route.getStringExtra(AppSettingsActivity.EXTRA_CREATION_ID))
+            }
+            listOf(directIntent).forEach { staleIntent ->
                 ActivityScenario.launch<AppSettingsActivity>(Intent(staleIntent)).use { scenario ->
                     scenario.onActivity { activity ->
                         assertEquals(null, activity.selectedAccount)

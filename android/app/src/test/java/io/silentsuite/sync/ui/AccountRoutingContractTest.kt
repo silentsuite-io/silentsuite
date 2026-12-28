@@ -34,7 +34,7 @@ class AccountRoutingContractTest {
         assertTrue(appSettings.contains("outState.putString(STATE_CREATION_ID, selectedCreationId)"))
         assertFalse(appSettings.contains("account = accounts[0]"))
         assertTrue(legacySettings.contains("SettingsCategory.SYNC"))
-        assertTrue(legacySettings.contains("AppSettingsActivity.newIntent("))
+        assertTrue(legacySettings.contains("AppRoutes.exact(context, "))
         assertTrue(legacySettings.contains("AppSettingsActivity.EXTRA_CREATION_ID"))
         assertTrue(notification.contains("detailsIntent.putExtras(extras)"))
         assertTrue("setup opens home for the exact generation it validated", Regex(
@@ -99,5 +99,14 @@ class AccountRoutingContractTest {
         assertTrue(exporter.contains("fun writeCollectionExport("))
         assertTrue(syncManager.contains("setAccount(account, accountCreationId)"))
         assertTrue(syncAdapter.contains("setAccount(account, accountCreationId)"))
+        // Entries from outside go through the one checked route, never straight to an old screen.
+        for (path in listOf("syncadapter/SyncManager.kt", "syncadapter/SyncAdapterService.kt", "syncadapter/SyncNotification.kt",
+            "ui/AccountSettingsActivity.kt", "ui/AccountsActivity.kt", "widgets/WidgetActionActivity.kt",
+            "ui/webapp/WebAppActivity.kt", "ui/webapp/WebRecoveryActivity.kt", "ui/webapp/ReminderDelivery.kt")) {
+            val source = File(sourceRoot, path).readText()
+            for (old in listOf("ui.account.AccountActivity", "AppSettingsActivity.newIntent(", "CollectionActivity.newIntent(",
+                "AppSettingsActivity::class", "CollectionActivity::class"))
+                assertFalse("$path must not open $old", source.contains(old))
+        }
     }
 }

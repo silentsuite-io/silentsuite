@@ -18,7 +18,7 @@ export function AndroidSettingsTopicPage() {
     if (!window.location.pathname.startsWith('/settings/android')) return
     const current = window.location.hash
     if (!androidSettingsTopic(current)) router.replace(current === '#account' ? '/settings/account/' : '/settings/')
-    else if (current === '#contacts-sync') document.getElementById('contacts-sync')?.scrollIntoView?.({ block: 'center' })
+    else if (/^#(calendar|contacts|tasks)-sync$/.test(current)) document.getElementById(current.slice(1))?.scrollIntoView?.({ block: 'center' })
   }, [hash, router])
   if (!topic) return null
   if (topic === 'calendar') return <CalendarSettings />

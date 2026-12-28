@@ -26,6 +26,7 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.utils.NotificationUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -368,7 +369,9 @@ internal object ReminderDelivery {
                 owner.row
             }.getOrNull()
             withContext(Dispatchers.Main) {
-                if (row != null && !activity.isDestroyed) WebHome.open(activity, row)
+                // A reminder must open something even while this home cannot: recovery or the way in.
+                if (row != null && !activity.isDestroyed && !WebHome.open(activity, row))
+                    activity.startActivity(HomeActivity.newIntent(activity, row))
                 activity.finish()
             }
         }

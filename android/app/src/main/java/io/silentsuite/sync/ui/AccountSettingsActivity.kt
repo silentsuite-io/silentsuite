@@ -17,7 +17,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.ui.settings.SettingsCategory
 
 /**
- * Legacy AccountSettingsActivity — now redirects to the consolidated AppSettingsActivity.
+ * Legacy AccountSettingsActivity — redirects to the same place in the app.
  * Kept for backward compatibility with notification intents and manifest declarations.
  */
 class AccountSettingsActivity : BaseActivity() {
@@ -46,21 +46,12 @@ class AccountSettingsActivity : BaseActivity() {
             val category = SettingsCategory.fromRoute(
                 source.getStringExtra(AppSettingsActivity.EXTRA_CATEGORY)
             ).takeUnless { it == SettingsCategory.HOME } ?: SettingsCategory.SYNC
+            // Malformed explicit extras stay explicit, so nothing falls back to a mutable active account.
             return if (source.hasExtra(AppSettingsActivity.EXTRA_ACCOUNT) ||
-                source.hasExtra(AppSettingsActivity.EXTRA_CREATION_ID)) {
-                val account = source.getParcelableExtra<Account>(AppSettingsActivity.EXTRA_ACCOUNT)
-                val creationId = source.getStringExtra(AppSettingsActivity.EXTRA_CREATION_ID)
-                if (account != null && !creationId.isNullOrBlank())
-                    AppSettingsActivity.newIntent(context, account, creationId, category)
-                else Intent(context, AppSettingsActivity::class.java).apply {
-                    // Preserve malformed explicitness so AppSettings fails closed instead of
-                    // redirecting to a mutable active account.
-                    account?.let { putExtra(AppSettingsActivity.EXTRA_ACCOUNT, it) }
-                    putExtra(AppSettingsActivity.EXTRA_CREATION_ID, creationId)
-                    putExtra(AppSettingsActivity.EXTRA_CATEGORY, category.route)
-                }
-            }
-            else AppSettingsActivity.newIntent(context, category)
+                source.hasExtra(AppSettingsActivity.EXTRA_CREATION_ID))
+                AppRoutes.exact(context, source.getParcelableExtra<Account>(AppSettingsActivity.EXTRA_ACCOUNT),
+                    source.getStringExtra(AppSettingsActivity.EXTRA_CREATION_ID), AppRoutes.page(category))
+            else AppRoutes.active(context, AppRoutes.page(category))
         }
     }
 }

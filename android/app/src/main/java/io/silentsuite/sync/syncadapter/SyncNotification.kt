@@ -18,6 +18,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
@@ -158,15 +159,16 @@ class SyncNotification(internal val context: Context, internal val notificationT
             }
             val detailsIntent: Intent
             if (e is UnauthorizedException || e is PermissionDeniedException) {
-                detailsIntent = settingsIntent(this, extras)
+                // Signing in again is part of the account page. A refused collection is repaired in Sync.
+                detailsIntent = settingsIntent(this, extras,
+                    if (e is UnauthorizedException) SettingsCategory.ACCOUNT else SettingsCategory.SYNC)
             } else if (e is AccountSettings.AccountMigrationException) {
                 WebViewActivity.openUrl(this, Constants.faqUri.buildUpon().encodedFragment("account-migration-error").build())
                 return
             } else {
                 detailsIntent = DebugInfoActivity.newIntent(this)
-            }
-            if (detailsIntent.component?.className != AppSettingsActivity::class.java.name)
                 detailsIntent.putExtras(extras)
+            }
             startActivity(detailsIntent)
         }
 
@@ -179,29 +181,25 @@ class SyncNotification(internal val context: Context, internal val notificationT
     companion object {
         internal const val EXTRA_SESSION_ENDED = "io.silentsuite.sync.session_ended"
 
-        /** The full sign-out for the exact row. Without its home profile the usual settings route is used. */
+        /** The full sign-out for the exact row. Malformed extras use the settings route, which refuses them. */
         private fun openDeviceSignOut(context: Context, extras: Bundle): Boolean {
             val account = extras.getParcelable<Account>(Constants.KEY_ACCOUNT) ?: return false
             val creationId = extras.getString(AppSettingsActivity.EXTRA_CREATION_ID)?.takeIf { it.isNotBlank() } ?: return false
             val row = ExactAccountIdentity(account.type, account.name, creationId)
-            val profile = WebCalendar.get().enabledProfile(row)?.name ?: return false
+            val profile = WebCalendar.get().enabledProfile(row)?.name ?: run {
+                // Without a live web copy the entry decides: kept data first, then the same sign-out question.
+                context.startActivity(AppRoutes.signOut(context, row))
+                return true
+            }
             // A native sync knows neither the web page's count nor its token.
             return DeviceSignOut.open(context, DeviceSignOut.Review(row, profile, webCount = null, webToken = null))
         }
 
         internal fun settingsIntent(context: Context, extras: Bundle,
-            category: SettingsCategory = SettingsCategory.SYNC): Intent {
-            val account = extras.getParcelable<Account>(Constants.KEY_ACCOUNT)
-            val creationId = extras.getString(AppSettingsActivity.EXTRA_CREATION_ID)
-            if (account != null && !creationId.isNullOrBlank())
-                return AppSettingsActivity.newIntent(context, account, creationId, category)
-            return Intent(context, AppSettingsActivity::class.java).apply {
-                // Notification routes are explicit even when malformed, and must fail closed.
-                account?.let { putExtra(AppSettingsActivity.EXTRA_ACCOUNT, it) }
-                putExtra(AppSettingsActivity.EXTRA_CREATION_ID, creationId)
-                putExtra(AppSettingsActivity.EXTRA_CATEGORY, category.route)
-            }
-        }
+            category: SettingsCategory = SettingsCategory.SYNC): Intent =
+            // Notification routes are explicit even when malformed, and must fail closed.
+            AppRoutes.exact(context, extras.getParcelable<Account>(Constants.KEY_ACCOUNT),
+                extras.getString(AppSettingsActivity.EXTRA_CREATION_ID), AppRoutes.page(category))
 
         private fun clientCertificateTag(account: Account) = "client-certificate:${account.type}:${account.name}"
 

@@ -13,6 +13,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.HostedPlan
+import io.silentsuite.sync.Constants
 import io.silentsuite.sync.ui.setup.ConnectivityPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ActiveAccountManager
@@ -46,9 +47,12 @@ internal object WebHome {
     /**
      * Why we opened [WebRecoveryActivity]. SIGN_IN also offers account actions while offline.
      * WEB_SIGN_IN_UNSUPPORTED: the page cannot derive a password on this 32-bit device.
+     * CHOICE: the account never chose this home, turned it off, or its session could not move over.
+     * SYNC: Android sync repair over an open page, which stays as it is underneath.
      */
     enum class RecoveryReason {
-        BUNDLE, WEBVIEW_MISSING, WEBVIEW_OUTDATED, RENDERER_CRASHED, START_FAILED, SIGN_IN, WEB_SIGN_IN_UNSUPPORTED
+        BUNDLE, WEBVIEW_MISSING, WEBVIEW_OUTDATED, RENDERER_CRASHED, START_FAILED, SIGN_IN, WEB_SIGN_IN_UNSUPPORTED,
+        CHOICE, SYNC,
     }
 
     fun choice(context: Context, row: ExactAccountIdentity): Boolean? =
@@ -155,6 +159,20 @@ internal object WebHome {
             choice(context, row) == true && !SystemSyncPolicy(context).hasManagedModes(account(row))
     }.getOrNull()
 
+    /** Accounts the web app cannot open at all in this build. Only these still use the old overview. */
+    fun needsOldOverview(context: Context, row: ExactAccountIdentity): Boolean =
+        !WebHomeBuildFlag.allowsEntry() || !serverSupported(context, row)
+
+    /** The web app accepts this server now, or it is the hosted one and only this device stands in the way. */
+    fun serverSupported(context: Context, row: ExactAccountIdentity): Boolean = runCatching {
+        val calendar = WebCalendar.get()
+        if (calendar.availability(row) == WebCalendar.Availability.AVAILABLE) return@runCatching true
+        val origin = calendar.bundle()?.syncServerOrigin
+            ?: checkNotNull(WebAppRequestPolicy.Origin.of(Constants.etebaseServiceUrl))
+        WebAppAccountBinding.isHostedAccount(AccountManager.get(context).getUserData(account(row), AccountSettings.KEY_URI),
+            Constants.etebaseServiceUrl, origin)
+    }.getOrDefault(false)
+
     /** Earlier web data of this row that must be reviewed before a new home can start, or null. */
     fun keptOffer(row: ExactAccountIdentity): WebCalendarOffer? {
         val calendar = WebCalendar.get()
@@ -162,6 +180,10 @@ internal object WebHome {
             .sortedByDescending { it.owner == row }.map { it.offer() }
             .firstOrNull { calendar.canReviewKept(row, it) }
     }
+
+    /** The person's own tap on the way in. It keeps Android sync, web storage and queued changes as they are. */
+    fun enter(context: Context, row: ExactAccountIdentity, path: String? = null): Boolean =
+        (canOpen(context, row) || setChoice(context, row, enabled = true)) && open(context, row, path = path)
 
     /** Whether the bundled setup page can run for this row now. */
     fun canOpenSetup(row: ExactAccountIdentity): Boolean = runCatching {
@@ -176,14 +198,15 @@ internal object WebHome {
         return DeviceSignOut.readMarker(activity)?.row != row && open(activity, row)
     }
 
-    fun open(context: Context, row: ExactAccountIdentity, launcher: Boolean = false): Boolean {
+    /** [path]: a page from [io.silentsuite.sync.ui.AppRoutes], shown once the page restored its session. */
+    fun open(context: Context, row: ExactAccountIdentity, launcher: Boolean = false, path: String? = null): Boolean {
         val calendar = WebCalendar.get()
         calendar.repairShared(row)
-        if (canOpen(context, row)) return calendar.open(context, row, home = true)
+        if (canOpen(context, row)) return calendar.open(context, row, home = true, path = path)
         // Try only an already consented profile. Never enable a profile or copy a native session.
         return launcher && canUpgrade(context, row) &&
             runCatching { ConnectivityPolicy.isConnected(context) }.getOrDefault(false) &&
-            calendar.open(context, row, upgrade = true)
+            calendar.open(context, row, upgrade = true, path = path)
     }
 
     fun canUpgrade(context: Context, row: ExactAccountIdentity): Boolean = runCatching {

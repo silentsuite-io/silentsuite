@@ -8,20 +8,27 @@
 
 package io.silentsuite.sync.ui
 
+import android.accounts.Account
 import android.content.Intent
 import android.os.Bundle
+import io.silentsuite.sync.Constants
 
 /**
- * Legacy launcher activity — redirects to HomeActivity which is now the main screen.
- * Kept as a safety net for existing deep links and shortcuts.
+ * What Android's own account settings and "Add account" for address books open. Redirects into the app.
  */
 class AccountsActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val intent = Intent(this, HomeActivity::class.java)
-        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(intent)
+        startActivity(target())
         finish()
+    }
+
+    private fun target(): Intent {
+        // Android's account settings put the account on screen into every row's intent (res/xml/sync_prefs.xml).
+        val shown = runCatching { intent.getParcelableExtra<Account>(Constants.KEY_ACCOUNT) }.getOrNull()
+        shown?.let { AppRoutes.owner(this, it) }?.let { return AppRoutes.page(this, it, AppRoutes.Page.SYNC) }
+        return Intent(this, HomeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 }

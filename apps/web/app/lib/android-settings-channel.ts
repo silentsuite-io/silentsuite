@@ -50,6 +50,7 @@ export interface AndroidSettingsArgs {
   importCollection: { type: Integration; uid: string; file: boolean; id: string; offset: number }
   exportData: { type: Integration; uid?: string } | { type: 'zip' }
   readPresentation: { restored?: true }
+  takeDestination: NoArgs
   readNavigation: NoArgs
   readSystemSync: { type: Integration; offset: number; revision: number }
   syncSystemType: { type: Integration }
@@ -189,6 +190,7 @@ export const androidSettingsReadResults = {
   }).strict(),
   readPresentation: z.object({
     guideOffer: z.literal(true).optional(),
+    destination: z.literal(true).optional(),
     connectedCalendarsEnabled: z.boolean().optional(),
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
     offlineBinding: z.string().regex(/^[0-9a-f]{64}$/).optional(),
@@ -274,6 +276,8 @@ const androidSettingsResults = {
     field: z.enum(['SUMMARY', 'DESCRIPTION', 'CONTACT_EMAIL', 'BODY']).optional(),
   }).strict(),
   useDebugInfo: z.object({ status: z.enum(['copied', 'opened']) }).strict(),
+  // One place Android was asked to open, for example from a notification.
+  takeDestination: z.object({ path: z.string().max(256).nullable() }).strict(),
   startGuide: guideStatus,
   decideGuide: guideStatus,
   readReminders: z.object({

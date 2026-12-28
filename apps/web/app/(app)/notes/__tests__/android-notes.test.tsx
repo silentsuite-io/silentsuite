@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import NotesPage from '../page'
 import { BrowserExperiments } from '../../settings/experimental/browser-experiments'
 import { AndroidHomePolicy } from '@/app/components/android-home-policy'
@@ -14,6 +14,7 @@ import { registerNoteEditor } from '@/app/stores/use-note-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
+import { useToastStore } from '@/app/stores/use-toast-store'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 const sdk = vi.hoisted(() => ({ createCollection: vi.fn(), deleteItem: vi.fn(), listCollections: vi.fn() }))
@@ -29,6 +30,7 @@ const fetchCollection = vi.fn()
 const account = { getCollectionManager: () => ({ fetch: fetchCollection }) }
 const item = { uid: 'note', getContent: vi.fn(async () => 'example note'), getMeta: () => ({}) }
 let guideOffer: boolean
+let destination: string | null
 let offerReads: number
 let presentationFailed: boolean
 let owner: 'native' | 'web' | 'transition'
@@ -57,15 +59,24 @@ beforeEach(async () => {
   owner = 'web'
   presentationFailed = false
   guideOffer = false
+  destination = null
   offerReads = 0
   router.replace.mockReset()
   router.push.mockReset()
   const port = Object.assign(new EventTarget(), {
     postMessage(raw: string) {
       const { id, operation } = JSON.parse(raw)
+      if (operation === 'takeDestination') {
+        const path = destination
+        destination = null
+        queueMicrotask(() => port.dispatchEvent(new MessageEvent('message', {
+          data: JSON.stringify({ version: 1, id, ok: true, result: { path } }),
+        })))
+        return
+      }
       expect(operation).toBe('readPresentation')
       if (guideOffer) offerReads++
-      const result = { calendar: true, tasks: true, contacts: true, notesEditor: owner, ...(guideOffer ? { guideOffer: true } : {}) }
+      const result = { calendar: true, tasks: true, contacts: true, notesEditor: owner, ...(guideOffer ? { guideOffer: true } : {}), ...(destination ? { destination: true } : {}) }
       queueMicrotask(() => port.dispatchEvent(new MessageEvent('message', {
         data: JSON.stringify(presentationFailed
           ? { version: 1, id, ok: false, error: 'failed' }
@@ -107,6 +118,33 @@ describe('Notes in the Android bundle', () => {
     await changeOwner('web')
     expect(offerReads).toBeGreaterThanOrEqual(2)
     expect(router.push).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens a place Android asked for once, and only inside the app', async () => {
+    destination = '/settings/android/#tasks-sync'
+    bundle()
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/settings/android/#tasks-sync'))
+    await changeOwner('web')
+    expect(router.push).toHaveBeenCalledTimes(1)
+    destination = 'https://example.test/'
+    await changeOwner('web')
+    await waitFor(() => expect(destination).toBeNull())
+    expect(router.push).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps an open editor when Android asks for another place', async () => {
+    bundle()
+    await screen.findByRole('button', { name: 'New note' })
+    const editor = document.body.appendChild(document.createElement('textarea'))
+    onTestFinished(() => editor.remove())
+    editor.value = 'unsaved'
+    editor.focus()
+    destination = '/settings/'
+    await changeOwner('web')
+    await waitFor(() => expect(useToastStore.getState().toasts.map(toast => toast.message))
+      .toContain('Finish or close what you are editing, then try again.'))
+    expect(router.push).not.toHaveBeenCalled()
+    expect(editor.value).toBe('unsaved')
   })
 
   it('uses the verified owner instead of the browser rule and gates item download, mutations and replay', async () => {

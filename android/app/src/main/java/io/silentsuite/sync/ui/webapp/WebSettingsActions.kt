@@ -46,7 +46,6 @@ import io.silentsuite.sync.syncadapter.requestSystemSync
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
 import io.silentsuite.sync.syncadapter.requestSync
-import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.account.SystemAppActions
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.NativeSyncSettings
@@ -347,6 +346,7 @@ internal class WebSettingsActions(
                                 state.types.keys.forEach { put(it.name.lowercase(), state.visible(it)) }
                                 put("notesEditor", notesEditor(row))
                                 if (binding != null) put("offlineBinding", binding)
+                                if (activity.hasDestination) put("destination", true)
                             }
                         }.getOrNull() ?: return unavailable()
                         complete(result, null)
@@ -363,6 +363,8 @@ internal class WebSettingsActions(
                         })
                     }
                 }
+                WebSettingsProtocol.Operation.takeDestination ->
+                    complete(JSONObject().put("path", activity.takeDestination() ?: JSONObject.NULL), null)
                 WebSettingsProtocol.Operation.readNavigation -> {
                     val current = sync()
                     if (!current.readable) return unavailable()
@@ -473,7 +475,7 @@ internal class WebSettingsActions(
                     else confirm(R.string.web_home_preference, activity.getString(R.string.web_settings_account_scope, row.name) +
                         "\n\n" + activity.getString(if (request.enabled) R.string.web_home_preference_summary else R.string.web_home_keep_android)) {
                         val saved = WebHome.setChoice(activity, row, request.enabled)
-                        if (saved && !request.enabled && allowed()) activity.openNativeDashboard(row, leaveWeb = true)
+                        if (saved && !request.enabled && allowed()) activity.leaveForChoice(row)
                         saved
                     }
                 }

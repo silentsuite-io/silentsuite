@@ -241,12 +241,17 @@ internal class WebCalendar private constructor(private val context: Context) {
         }
 
     @MainThread
-    fun open(context: Context, row: ExactAccountIdentity, home: Boolean = false, upgrade: Boolean = false): Boolean {
+    fun open(context: Context, row: ExactAccountIdentity, home: Boolean = false, upgrade: Boolean = false,
+        path: String? = null): Boolean {
         val profile = enabledProfile(row) ?: return false
         val existing = views[profile.name]?.firstOrNull { it.isInternalView() }
         if (existing != null) {
-            if (upgrade) return false // Leave an existing Calendar window and its navigation alone.
-            if (existing === context) return true
+            // Leave an existing Calendar window and its navigation alone.
+            if (upgrade && !existing.isUpgrading) return false
+            if (existing === context) {
+                path?.let(existing::openDestination)
+                return true
+            }
             // Reordering matches the activity class, ignoring account extras. With several homes
             // in one task, reopen just the requested writer from its retained profile instead.
             val shared = views.values.any { group ->
@@ -256,6 +261,8 @@ internal class WebCalendar private constructor(private val context: Context) {
                 if (existing.isSetup) return false
                 existing.closeProfile()
             } else {
+                // The live page takes it when it resumes. An open editor there keeps its draft.
+                path?.let(existing::openDestination)
                 val reopen = Intent(existing.intent).apply { flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT }
                 if (context is Activity && context.taskId == existing.taskId) {
                     context.startActivity(reopen)
@@ -272,6 +279,7 @@ internal class WebCalendar private constructor(private val context: Context) {
         val intent = if (home || existing?.isHome == true) WebAppActivity.homeIntent(context, row.account(), row.creationId)
             else WebAppActivity.newIntent(context, row.account(), row.creationId)
         if (upgrade) intent.putExtra(WebAppActivity.EXTRA_UPGRADE, true)
+        if (path != null) intent.putExtra(WebAppActivity.EXTRA_DESTINATION, path)
         // Keep the launcher and web home together in Recents. claimView still owns writer exclusion.
         context.startActivity(intent)
         return true

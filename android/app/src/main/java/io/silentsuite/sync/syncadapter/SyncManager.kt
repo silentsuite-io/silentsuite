@@ -10,7 +10,6 @@ package io.silentsuite.sync.syncadapter
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
-import android.content.Intent
 import android.content.SyncResult
 import android.os.Bundle
 import at.bitfire.ical4android.CalendarStorageException
@@ -27,9 +26,9 @@ import io.silentsuite.sync.model.*
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.resource.*
-import io.silentsuite.sync.ui.AccountsActivity
+import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.ui.DebugInfoActivity
-import io.silentsuite.sync.ui.etebase.CollectionActivity
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.settings.AppPreferences
 import java.io.Closeable
@@ -453,7 +452,8 @@ constructor(protected val context: Context, protected val account: Account, prot
                 System.currentTimeMillis().toString(), notificationId())
         val resources = context.resources
         val creationId = accountCreationId ?: return
-        val intent = CollectionActivity.newIntent(context, account, creationId, cachedCollection.col.uid)
+        val intent = AppRoutes.collection(context, ExactAccountIdentity(account.type, account.name, creationId),
+                serviceType, cachedCollection.col.uid)
         notificationHelper.notify(syncSuccessfullyTitle,
                 String.format(context.getString(R.string.sync_successfully_modified),
                         resources.getQuantityString(R.plurals.sync_successfully,
@@ -830,7 +830,8 @@ constructor(protected val context: Context, protected val account: Account, prot
         val notification = SyncNotification(context, "discarded_${cachedCollection.col.uid}", notificationId())
         val meta = cachedCollection.meta
         val displayName = meta.name ?: cachedCollection.col.uid
-        val intent = Intent(context, AccountsActivity::class.java)
+        val intent = AppRoutes.collection(context, ExactAccountIdentity(account.type, account.name, accountCreationId.orEmpty()),
+                serviceType, cachedCollection.col.uid)
         notification.notify(context.getString(R.string.sync_journal_readonly, displayName), context.getString(R.string.sync_journal_readonly_message, numDiscarded), null, intent, R.drawable.ic_error_light)
     }
 

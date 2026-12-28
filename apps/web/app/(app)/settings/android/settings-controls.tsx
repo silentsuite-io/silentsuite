@@ -415,7 +415,7 @@ export function AndroidSettingsControls({ topic, plan }: {
             const status = current?.status
             const onAndroid = !!current && current.mode !== 'webOnly'
             return (
-              <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined}>
+              <div key={type} id={`${type}-sync`}>
                 <ChoiceRow title={t('useWhere', { type: integrationLabels[type] })} label={type === 'tasks' && taskApp ? integrationLabels[type] + ' · ' + taskApp : integrationLabels[type]}
                   value={current?.mode} placeholder={placeholder}
                   // Existing dual-mode selections must always show their real saved value.
@@ -648,7 +648,6 @@ export function AndroidSettingsControls({ topic, plan }: {
     return (
       <>
         <Group>
-          <SwitchRow label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
           {account?.useWebHome && account.backgroundRefresh !== undefined && (
             <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
           )}

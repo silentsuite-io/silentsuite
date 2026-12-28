@@ -9,7 +9,9 @@ import { AndroidSystemSync } from './system-sync-page'
 import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, publishAndroidNotesOwner, publishAndroidOfflineBinding, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
-import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession } from '@/app/lib/android-bundle'
+import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession, isAndroidAppPage } from '@/app/lib/android-bundle'
+import { hasOpenEditor } from '@/app/lib/open-editor'
+import { showWarningToast } from '@/app/stores/use-toast-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -65,6 +67,19 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
     }
     let active = true
     let read = 0
+    // A notification, widget or Android settings asked for a page of exactly this account.
+    const openDestination = async () => {
+      const allowed = () => {
+        readFingerprint()
+        return active && !profileChanged
+      }
+      if (!allowed()) return
+      const { path } = await client.request({ operation: 'takeDestination', args: {} }).catch(() => ({ path: null }))
+      if (!path || !allowed() || !isAndroidAppPage(path.split('#')[0])) return
+      // Leave an open editor and its draft alone.
+      if (hasOpenEditor()) showWarningToast(t('finishEditing'))
+      else router.push(path)
+    }
     const refresh = async () => {
       const reading = ++read
       const revision = androidPresentationRevision()
@@ -110,6 +125,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
         publishAndroidPresentation(presentation, revision)
         setReady(true)
         setFailed(false)
+        if (presentation.destination) await openDestination()
       } catch {
         if (!currentRead()) return
         publishAndroidOfflineBinding(undefined, readFingerprint)

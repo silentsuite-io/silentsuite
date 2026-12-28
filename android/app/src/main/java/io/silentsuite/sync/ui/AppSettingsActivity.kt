@@ -7,7 +7,6 @@
  */
 package io.silentsuite.sync.ui
 
-import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.accounts.AccountManager
@@ -525,7 +524,8 @@ class AppSettingsActivity : BaseActivity() {
                     val exact = exactSelectedAccount() ?: return@setOnPreferenceClickListener false
                     // Opened from this account's dashboard: go back to it rather than open a second one.
                     if (host.openedFromDashboard) host.finish()
-                    else startActivity(AccountActivity.newIntent(requireContext(), exact, host.selectedCreationId!!))
+                    else startActivity(HomeActivity.newIntent(requireContext(),
+                        ExactAccountIdentity(exact.type, exact.name, host.selectedCreationId!!)))
                     true
                 }
             }

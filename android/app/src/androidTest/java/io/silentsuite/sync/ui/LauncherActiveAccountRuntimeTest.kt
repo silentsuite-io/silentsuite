@@ -170,6 +170,24 @@ class LauncherActiveAccountRuntimeTest {
             assertEquals(1, login.hits)
             assertEquals(0, setup.hits)
         }
+        // A notification or widget posted for the removed account.
+        val gone = ExactAccountIdentity(saved.account.type, saved.account.name, requireNotNull(saved.generation))
+        val overview = instrumentation.addMonitor(AccountActivity::class.java.name, null, true)
+        try {
+            withMonitors { login, setup ->
+                for (route in listOf(AppRoutes.page(context, gone, AppRoutes.Page.ACCOUNT), AppRoutes.signOut(context, gone),
+                    AppRoutes.exact(context, saved.account, null, AppRoutes.Page.SYNC))) {
+                    ActivityScenario.launch<HomeActivity>(route).use { entry ->
+                        instrumentation.waitForIdleSync()
+                        assertEquals(Lifecycle.State.DESTROYED, entry.state)
+                    }
+                }
+                assertEquals("A stale route opens nothing while another account exists", 0,
+                    login.hits + setup.hits + overview.hits)
+            }
+        } finally {
+            instrumentation.removeMonitor(overview)
+        }
         assertSaved("A stale explicit route must leave the saved identity unchanged", saved.account.name, saved.generation)
     }
 

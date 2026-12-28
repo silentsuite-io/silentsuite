@@ -60,21 +60,27 @@ def test_drawer_uses_modern_local_icons_and_exact_generation_row_routing():
     entry = source(JAVA / "ui/HomeActivity.kt")
     assert "ExactAccountRouting.validate(Account(it.name, it.type), it.creationId, App.accountType, manager)" in entry
     assert "ActiveAccountManager.getActiveIdentity(this)" in entry
-    assert "val selectedHome = intent.component?.className == HomeActivity::class.java.name && intent.action == ACTION_OPEN_HOME" in entry
+    # The exported launcher alias resolves to the same class, so internal actions also need this exact component.
+    assert "val internal = intent.component?.className == HomeActivity::class.java.name" in entry
+    assert "val selectedHome = internal && intent.action == ACTION_OPEN_HOME" in entry
+    assert "val routed = internal && intent.action == AppRoutes.ACTION_OPEN_ROUTE" in entry
     assert "val explicit = selectedHome || intent.hasExtra(EXTRA_ACCOUNT) || intent.hasExtra(EXTRA_CREATION_ID)" in entry
     assert ".putExtra(EXTRA_ACCOUNT, Account(row.name, row.type))" in entry
     assert ".putExtra(EXTRA_CREATION_ID, row.creationId)" in entry
     assert entry.index("PostLoginSetupActivity.newIntent(") < entry.index("ActiveAccountManager.setActiveAccount(this, row)")
-    assert re.search(
-        r"DeviceSignOut\.readMarker\(this\)\?\.takeIf \{ it\.row == row \}\?\.let \{ marker ->\s*"
-        r"startActivity\(DeviceSignOutActivity\.newIntent\(this, marker\)\)\s*return\s*\}\s*"
-        r"if \(!explicit \|\| selectedHome\)\s*\{\s*"
-        r"val launcher = !explicit && intent\.action == Intent\.ACTION_MAIN && intent\.hasCategory\(Intent\.CATEGORY_LAUNCHER\) &&\s*"
-        r"intent\.data == null\s*if \(WebHome\.open\(this, row, launcher\)\) return\s*"
-        r"WebHome\.recoveryReason\(this, row\)\?\.let\s*\{ reason ->\s*"
-        r"startActivity\(WebRecoveryActivity\.newIntent\(this, row, reason\)\)\s*return\s*\}\s*\}",
-        entry,
-    )
+    # An interrupted sign-out comes before every destination. The old overview is left only for accounts
+    # the web app cannot open; everyone else gets home, or the renderer-free way in.
+    routed = entry.split("private fun route()", 1)[1].split("private fun reviewSignOut(", 1)[0]
+    order = [routed.index(step) for step in (
+        "DeviceSignOut.readMarker(this)?.takeIf { it.row == row }",
+        "if (destination == AppRoutes.SIGN_OUT) return reviewSignOut(row)",
+        "if (WebHome.open(this, row, launcher || explicit || routed, path)) return",
+        "if (WebHome.needsOldOverview(this, row))",
+        "openOldOverview(row)",
+        "WebHome.recoveryReason(this, row) ?: WebHome.RecoveryReason.CHOICE, path",
+    )]
+    assert order == sorted(order)
+    assert entry.count("AccountActivity.newIntent(") == 1
     launch = activity.split("override fun onCreate(", 1)[1].split("setContentView(R.layout.activity_account)", 1)[0]
     assert re.search(
         r"ExactAccountRouting\.validate\(\s*account, creationId, App\.accountType, accountManager\) == null\)"
@@ -99,8 +105,7 @@ def test_drawer_uses_modern_local_icons_and_exact_generation_row_routing():
         launch,
     )
     web = source(JAVA / "ui/webapp/WebAppActivity.kt")
-    fallback = web.split("internal fun openNativeDashboard(", 1)[1].split("internal fun matchesBoundRow", 1)[0]
-    assert "AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId)" in fallback
+    assert "AccountActivity" not in web
     assert "fun setActiveAccount(context: Context, identity: ExactAccountIdentity)" in active
     assert "afterExactSetCommitForTest?.invoke()" in active
     assert "clearIfActive(context, identity.name, identity.creationId)" in active

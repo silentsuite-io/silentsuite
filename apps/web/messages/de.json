@@ -852,6 +852,7 @@
     "collections": "Sammlungen"
   },
   "AndroidSettings": {
+    "finishEditing": "Schließe zuerst ab, was du gerade bearbeitest, und versuche es dann erneut.",
     "dateTime": "Datum und Uhrzeit",
     "displayAlerts": "Anzeige und Benachrichtigungen",
     "network": "Netzwerk",

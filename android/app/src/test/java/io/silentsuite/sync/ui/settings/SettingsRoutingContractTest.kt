@@ -105,8 +105,8 @@ class SettingsRoutingContractTest {
         val row = File(sourceRoot, "ui/AppSettingsActivity.kt").readText()
             .substringAfter("\"manage_account\"").substringBefore("requirePreference")
         assertTrue("opened from the dashboard, the row finishes Settings", row.contains("if (host.openedFromDashboard) host.finish()"))
-        assertTrue("other routes still open the exact account's dashboard",
-            row.contains("else startActivity(AccountActivity.newIntent(requireContext(), exact, host.selectedCreationId!!))"))
+        assertTrue("other routes open the exact account's home", row.contains("else startActivity(HomeActivity.newIntent(") &&
+            row.contains("ExactAccountIdentity(exact.type, exact.name, host.selectedCreationId!!)"))
     }
 
     @Test

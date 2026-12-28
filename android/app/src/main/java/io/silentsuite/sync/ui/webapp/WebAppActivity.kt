@@ -60,7 +60,6 @@ import io.silentsuite.sync.ui.account.AccountDashboardAction
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
-import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.NotificationPermissionFlow
@@ -100,6 +99,19 @@ class WebAppActivity : BaseActivity() {
     internal val isHome get() = isInternalEntry && intent.getBooleanExtra(EXTRA_HOME, false)
     /** The first-open sync choice of a row still in setup. Every exit reports a [SetupOutcome]. */
     internal val isSetup get() = isInternalEntry && !isHome && intent.getBooleanExtra(EXTRA_SETUP, false)
+    internal val isUpgrading get() = upgrading
+    /** A place asked for from outside. The restored page takes it once; see [io.silentsuite.sync.ui.AppRoutes]. */
+    private var destination: String? = null
+    // A session still moving over must finish first; onUpgradeSession announces the place then.
+    internal val hasDestination get() = destination != null && !upgrading
+
+    internal fun openDestination(path: String) {
+        destination = path
+        settingsChannel?.destinationChanged()
+    }
+
+    internal fun takeDestination(): String? = destination.also { destination = null }
+
     private val upgrading get() = isInternalEntry && !isHome && !isSetup && intent.getBooleanExtra(EXTRA_UPGRADE, false)
     internal val signInAgain = SignInAgain()
     private var upgradeDialog: androidx.appcompat.app.AlertDialog? = null
@@ -165,6 +177,9 @@ class WebAppActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         EngineHost.webActivityCreated()
+        // Recents and process restore replay the original intent. Only the saved value is still wanted then.
+        if (isInternalEntry) destination = if (savedInstanceState == null) intent.getStringExtra(EXTRA_DESTINATION)
+            else savedInstanceState.getString(STATE_DESTINATION)
 
         val calendar = WebCalendar.get()
         val name = intent.getStringExtra(EXTRA_ACCOUNT)
@@ -187,10 +202,10 @@ class WebAppActivity : BaseActivity() {
         // account choice, scoped to this creation ID, decides whether it became home.
         if (upgrading && WebHome.choice(this, row) == true) intent.putExtra(EXTRA_HOME, true)
         if (!isHome && !calendar.canOpenInBuild()) return refuse(R.string.web_calendar_missing_bundle)
-        if (upgrading && !WebHome.canUpgrade(this, row)) return openNativeDashboard(row, leaveWeb = true)
+        if (upgrading && !WebHome.canUpgrade(this, row)) return leaveForChoice(row)
         if (isHome) WebHome.recoveryReason(this, row)?.let { return openRecovery(row, it) }
-        if (isHome && !WebHome.canOpen(this, row)) return openNativeDashboard(row, leaveWeb = true)
-        val bundle = calendar.bundle() ?: return if (isHome) openNativeDashboard(row, leaveWeb = true)
+        if (isHome && !WebHome.canOpen(this, row)) return leaveForChoice(row)
+        val bundle = calendar.bundle() ?: return if (isHome) leaveForChoice(row)
             else refuse(R.string.web_calendar_missing_bundle)
         when (calendar.availability(row, bundle)) {
             WebCalendar.Availability.AVAILABLE -> Unit
@@ -201,7 +216,7 @@ class WebAppActivity : BaseActivity() {
             WebCalendar.Availability.UNAVAILABLE -> return refuse(null)
         }
         val profile = calendar.enabledProfile(row, bundle) ?: return if (isHome)
-            openNativeDashboard(row, leaveWeb = true) else refuse(null)
+            leaveForChoice(row) else refuse(null)
         if (isInternalEntry && !calendar.claimView(profile.name, this)) return refuse(null)
         boundRow = row
         boundProfile = profile.name
@@ -262,8 +277,7 @@ class WebAppActivity : BaseActivity() {
             if (!isHome) return closeProfile()
             // A device sign-out in progress for this row closes the home; its own screen continues.
             if (DeviceSignOut.readMarker(this)?.row == row) return closeProfile()
-            WebHome.recoveryReason(this, row)?.let { return openRecovery(row, it) }
-            openNativeDashboard(row, leaveWeb = true)
+            leaveForChoice(row)
         }
     }
 
@@ -289,6 +303,7 @@ class WebAppActivity : BaseActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_NOTIFICATION_PENDING, permissionFlow?.notificationRequestPending == true)
         outState.putBoolean(STATE_RUNTIME_STARTED, permissionFlow?.runtimePermissionFlowStarted == true)
+        outState.putString(STATE_DESTINATION, destination)
         val view = webView ?: return
         outState.putBoolean(STATE_TASK_REMINDER_HIDDEN, taskReminderHidden)
         // The draft belongs only to this restored activity and exact profile, never to browser storage.
@@ -368,7 +383,7 @@ class WebAppActivity : BaseActivity() {
         }
         if (upgrading && channel == null) {
             view.destroy()
-            return openNativeDashboard(row, leaveWeb = true)
+            return leaveForChoice(row)
         }
         if ((isHome || isSetup) && channel == null) {
             view.destroy()
@@ -473,7 +488,7 @@ class WebAppActivity : BaseActivity() {
                 // Setup reports to the screen that opened it rather than reopening the account.
                 if (isSetup) endSetup(SetupOutcome.FAILED)
                 else if (isHome) leaveHome(row, WebHome.RecoveryReason.RENDERER_CRASHED)
-                else if (isInternalEntry) openNativeDashboard(row, leaveWeb = true) else closeProfile()
+                else if (isInternalEntry) openRecovery(row, WebHome.RecoveryReason.RENDERER_CRASHED) else closeProfile()
                 return true
             }
         }
@@ -516,7 +531,7 @@ class WebAppActivity : BaseActivity() {
                     if (view.canGoBack()) view.goBack()
                     else if (settingsChannel?.onAppPage() != true || !moveTaskToBack(true)) endSetup(SetupOutcome.CANCELLED)
                 } else if (upgrading) {
-                    openNativeDashboard(row, leaveWeb = true)
+                    leaveForChoice(row)
                 } else if (view.canGoBack()) {
                     view.goBack()
                 } else if (isHome && (pageFailed || atLogin) && matchesBoundRow(row)) {
@@ -598,7 +613,7 @@ class WebAppActivity : BaseActivity() {
 
     /** A screen that cannot be shown: setup reports a failure, other entries explain or close. */
     private fun refuse(message: Int?) {
-        if (upgrading && boundRow != null) openNativeDashboard(checkNotNull(boundRow), leaveWeb = true)
+        if (upgrading && boundRow != null) leaveForChoice(checkNotNull(boundRow))
         else if (isSetup) endSetup(SetupOutcome.FAILED)
         else if (message == null) finish()
         else showMessage(message)
@@ -621,16 +636,18 @@ class WebAppActivity : BaseActivity() {
     }
 
     /**
-     * Web home failed on this device. A row that still chose it gets the recovery screen, with the
-     * device check's reason when there is one; any other row goes to the native overview as before.
+     * Web home failed on this device. The recovery screen needs no renderer and shows the device
+     * check's reason when there is one.
      */
     private fun leaveHome(row: ExactAccountIdentity, reason: WebHome.RecoveryReason) {
-        if (WebHome.optedIn(this, row)) openRecovery(row, WebHome.capabilityFailure(this, row) ?: reason)
-        else openNativeDashboard(row, leaveWeb = true)
+        openRecovery(row, WebHome.capabilityFailure(this, row) ?: reason)
     }
 
+    /** This home cannot continue for the row. Nothing is deleted or opted out; the person chooses what to do. */
+    internal fun leaveForChoice(row: ExactAccountIdentity) = leaveHome(row, WebHome.RecoveryReason.CHOICE)
+
     private fun openRecovery(row: ExactAccountIdentity, reason: WebHome.RecoveryReason) {
-        startActivity(WebRecoveryActivity.newIntent(this, row, reason))
+        startActivity(WebRecoveryActivity.newIntent(this, row, reason, destination))
         closeProfile()
     }
 
@@ -639,7 +656,7 @@ class WebAppActivity : BaseActivity() {
     private fun onUpgradeSession(row: ExactAccountIdentity, restored: Boolean) {
         if (!upgrading || !matchesBoundRow(row) ||
             !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
-        if (!restored || settingsChannel?.onAppPage() != true || !WebHome.finishUpgrade(this, row)) return openNativeDashboard(row, leaveWeb = true)
+        if (!restored || settingsChannel?.onAppPage() != true || !WebHome.finishUpgrade(this, row)) return leaveForChoice(row)
         intent.putExtra(EXTRA_HOME, true)
         val view = checkNotNull(webView)
         val container = view.parent as LinearLayout
@@ -652,6 +669,7 @@ class WebAppActivity : BaseActivity() {
         view.alpha = 1f
         ReminderDelivery.rebuild(this)
         BackgroundRefresh.schedule(applicationContext)
+        if (hasDestination) settingsChannel?.destinationChanged()
         upgradeDialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.overview_upgrade_title)
             .setMessage(R.string.overview_upgrade_message)
@@ -687,13 +705,13 @@ class WebAppActivity : BaseActivity() {
             if (!subscription) {
                 val enable = action == AccountDashboardAction.ENABLE_SYNC
                 if (action == null || (!enable && action != AccountDashboardAction.RETRY_SYNC &&
-                        action != AccountDashboardAction.SYNC_NOW)) return openNativeDashboard(row, leaveWeb = false)
+                        action != AccountDashboardAction.SYNC_NOW)) return openSyncRepair(row)
                 fun offered() = current() && homeStatus?.offers(action) == true &&
                     (!enable || channel.canEnableMasterSync())
                 if (!offered()) {
                     // Manual schedules don't benefit from a device-wide change.
                     if (enable && current() && homeStatus?.offers(action) == true)
-                        openNativeDashboard(row, leaveWeb = false)
+                        openSyncRepair(row)
                     return
                 }
                 statusPrompt = WebCalendarPrompts.dialogBuilder(this)
@@ -739,10 +757,9 @@ class WebAppActivity : BaseActivity() {
         }
     }
 
-    internal fun openNativeDashboard(row: ExactAccountIdentity, leaveWeb: Boolean) {
-        startActivity(AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
-        if (leaveWeb) closeProfile()
-    }
+    /** Android sync state and repair over the open page, which keeps its draft underneath. */
+    private fun openSyncRepair(row: ExactAccountIdentity) =
+        startActivity(WebRecoveryActivity.newIntent(this, row, WebHome.RecoveryReason.SYNC))
 
     internal fun hasBundledNotes(): Boolean =
         WebCalendar.get().bundle()?.file("/notes/")?.contentType == "text/html"
@@ -803,6 +820,8 @@ class WebAppActivity : BaseActivity() {
         private const val STATE_REPORT_DRAFT = "webapp.report_draft"
         private const val STATE_PROFILE = "webapp.profile"
         internal const val EXTRA_UPGRADE = "webapp.upgrade"
+        internal const val EXTRA_DESTINATION = "webapp.destination"
+        private const val STATE_DESTINATION = "webapp.destination"
         private const val EXTRA_HOME = "webapp.home"
         private const val EXTRA_SETUP = "webapp.setup"
         private const val STATE_NOTIFICATION_PENDING = "webapp.notification_pending"

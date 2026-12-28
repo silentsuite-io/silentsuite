@@ -69,6 +69,7 @@ class WebRecoveryActivity : BaseActivity() {
     private var accountPicker: AlertDialog? = null
     private val diagnostics = DiagnosticsPreview(this, ::canRetry)
     private val signInAgain = SignInAgain()
+    private val overPage get() = reason == WebHome.RecoveryReason.SIGN_IN || reason == WebHome.RecoveryReason.SYNC
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,19 +80,19 @@ class WebRecoveryActivity : BaseActivity() {
         retry = findViewById(R.id.web_recovery_retry)
         retry.setOnClickListener {
             if (!canRetry()) return@setOnClickListener
-            // Sign-in options sit over the live form. Reopening its writer in a shared task
+            // Sign-in options and sync repair sit over the live form. Reopening its writer in a shared task
             // would discard unfinished input. After process death there may be no form to resume.
-            if (reason == WebHome.RecoveryReason.SIGN_IN && WebCalendar.get().hasLiveHome(row, taskId)) {
+            if (overPage && WebCalendar.get().hasLiveHome(row, taskId)) {
                 finish()
                 return@setOnClickListener
             }
             retry.isEnabled = false
-            val opened = if (WebHome.optedIn(this, row)) WebHome.open(this, row)
-            // Without an earlier choice of web home, the launcher's own routing offers it.
-            else (WebHome.deviceFailure(this, row) == null).also {
-                if (it) startActivity(HomeActivity.newIntent(this, row))
-            }
-            if (opened) {
+            // An account without an earlier choice of this home gets in with this tap.
+            if (WebHome.enter(this, row, intent.getStringExtra(EXTRA_DESTINATION))) {
+                finish()
+            } else if (WebHome.keptOffer(row)?.let {
+                    startActivity(HomeActivity.newKeptDataIntent(this, row, it, returnHome = true)) } != null) {
+                // Earlier web data can hold unsent changes. It is reviewed before anything new starts.
                 finish()
             } else {
                 // Nothing was launched, so the next tap is still a single attempt.
@@ -311,20 +312,28 @@ class WebRecoveryActivity : BaseActivity() {
         // A device check that passes keeps the reason a running web view reported.
         WebHome.deviceFailure(this, row)?.let { reason = it }
         val signingIn = reason == WebHome.RecoveryReason.SIGN_IN
+        val choosing = reason == WebHome.RecoveryReason.CHOICE
         findViewById<TextView>(R.id.web_recovery_message).text =
-            if (signingIn) row.name else getString(R.string.web_recovery_failed)
+            if (overPage) row.name else getString(if (choosing) R.string.web_home_enter_title else R.string.web_recovery_failed)
         findViewById<TextView>(R.id.web_recovery_account).apply {
             text = row.name
-            visibility = if (signingIn) View.GONE else View.VISIBLE
+            visibility = if (overPage) View.GONE else View.VISIBLE
         }
-        findViewById<View>(R.id.web_recovery_retained).visibility =
-            if (signingIn || WebCalendar.get().ownProfile(row) == null) View.GONE else View.VISIBLE
+        findViewById<TextView>(R.id.web_recovery_retained).apply {
+            setText(if (choosing) R.string.web_home_enter_kept else R.string.web_recovery_retained)
+            visibility = if (overPage || (!choosing && WebCalendar.get().ownProfile(row) == null)) View.GONE else View.VISIBLE
+        }
         findViewById<View>(R.id.web_recovery_data).visibility = if (WebHome.keptOffer(row) == null) View.GONE else View.VISIBLE
         findViewById<View>(R.id.web_recovery_certificate).visibility =
             if (ClientCertificateSelection.read(this, row) == null) View.GONE else View.VISIBLE
         // On this device another attempt cannot succeed; every other action still works.
         retry.visibility = if (reason == WebHome.RecoveryReason.WEB_SIGN_IN_UNSUPPORTED) View.GONE else View.VISIBLE
-        retry.setText(if (signingIn) R.string.account_choice_sign_in else R.string.retry)
+        retry.setText(when {
+            signingIn -> R.string.account_choice_sign_in
+            choosing -> R.string.web_home_enter
+            reason == WebHome.RecoveryReason.SYNC -> R.string.startup_report_close
+            else -> R.string.retry
+        })
         val webView = reason == WebHome.RecoveryReason.WEBVIEW_MISSING || reason == WebHome.RecoveryReason.WEBVIEW_OUTDATED
         findViewById<TextView>(R.id.web_recovery_detail).apply {
             visibility = if (webView) View.VISIBLE else View.GONE
@@ -357,14 +366,17 @@ class WebRecoveryActivity : BaseActivity() {
         private const val EXTRA_ACCOUNT_TYPE = "accountType"
         private const val EXTRA_CREATION_ID = "creationId"
         private const val EXTRA_REASON = "reason"
+        private const val EXTRA_DESTINATION = "destination"
         private const val DEFAULT_WEBVIEW_PACKAGE = "com.google.android.webview"
 
-        internal fun newIntent(context: Context, row: ExactAccountIdentity, reason: WebHome.RecoveryReason): Intent =
+        internal fun newIntent(context: Context, row: ExactAccountIdentity, reason: WebHome.RecoveryReason,
+            destination: String? = null): Intent =
             Intent(context, WebRecoveryActivity::class.java)
                 .putExtra(EXTRA_ACCOUNT, row.name)
                 .putExtra(EXTRA_ACCOUNT_TYPE, row.type)
                 .putExtra(EXTRA_CREATION_ID, row.creationId)
                 .putExtra(EXTRA_REASON, reason.name)
+                .putExtra(EXTRA_DESTINATION, destination)
 
         private fun parse(intent: Intent): Pair<ExactAccountIdentity, WebHome.RecoveryReason>? {
             val name = intent.getStringExtra(EXTRA_ACCOUNT)

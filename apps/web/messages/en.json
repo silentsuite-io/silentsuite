@@ -852,6 +852,7 @@
     "collections": "Collections"
   },
   "AndroidSettings": {
+    "finishEditing": "Finish or close what you are editing, then try again.",
     "dateTime": "Date and time",
     "displayAlerts": "Display and alerts",
     "network": "Network",

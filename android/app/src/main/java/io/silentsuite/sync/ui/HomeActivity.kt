@@ -13,8 +13,10 @@ import android.accounts.AccountManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
+import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import io.silentsuite.sync.ui.setup.LoginActivity
@@ -60,13 +62,21 @@ class HomeActivity : BaseActivity() {
                 AccountSettings.setupState(AccountManager.get(this), account, PostLoginSetupMigration.isBootstrapped(this)) ==
                     PostLoginSetupState.COMPLETE
         }.getOrDefault(false)
-        WebCalendarPrompts.kept(this, offer, row, onClose = ::finish, current = ::current)
+        val returnHome = intent.getBooleanExtra(EXTRA_RETURN_HOME, false)
+        WebCalendarPrompts.kept(this, offer, row, current = ::current, onClose = {
+            // Opened from the way in, which has closed. Keeping or deleting the copy leads back there.
+            if (returnHome && !isFinishing && !WebHome.canOpen(this, row)) startActivity(newIntent(this, row))
+            finish()
+        })
     }
 
     private fun route() {
         val manager = AccountManager.get(this)
         // Old shortcuts can name a row. A malformed or stale one must never select a sibling.
-        val selectedHome = intent.component?.className == HomeActivity::class.java.name && intent.action == ACTION_OPEN_HOME
+        val internal = intent.component?.className == HomeActivity::class.java.name
+        val selectedHome = internal && intent.action == ACTION_OPEN_HOME
+        val routed = internal && intent.action == AppRoutes.ACTION_OPEN_ROUTE
+        val destination = if (routed) AppRoutes.destination(intent) else null
         val explicit = selectedHome || intent.hasExtra(EXTRA_ACCOUNT) || intent.hasExtra(EXTRA_CREATION_ID)
         val row = if (explicit) {
             val account = runCatching { intent.getParcelableExtra<Account>(EXTRA_ACCOUNT) }.getOrNull()
@@ -77,6 +87,11 @@ class HomeActivity : BaseActivity() {
             ExactAccountRouting.validate(Account(it.name, it.type), it.creationId, App.accountType, manager)
         }
         if (row == null || account == null) {
+            if (routed && explicit && manager.getAccountsByType(App.accountType).isNotEmpty()) {
+                // An old notification for an account that is gone. Nothing else opens for it.
+                Toast.makeText(this, R.string.app_route_account_gone, Toast.LENGTH_LONG).show()
+                return
+            }
             startActivity(Intent(this, LoginActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return
         }
@@ -90,26 +105,43 @@ class HomeActivity : BaseActivity() {
             startActivity(DeviceSignOutActivity.newIntent(this, marker))
             return
         }
-        if (!explicit || selectedHome) {
-            val launcher = !explicit && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
-                intent.data == null
-            if (WebHome.open(this, row, launcher)) return
-            WebHome.recoveryReason(this, row)?.let { reason ->
-                startActivity(WebRecoveryActivity.newIntent(this, row, reason))
-                return
-            }
+        if (destination == AppRoutes.SIGN_OUT) return reviewSignOut(row)
+        destination?.let(AppRoutes::recoveryReason)?.let { reason ->
+            startActivity(WebRecoveryActivity.newIntent(this, row, reason))
+            return
         }
-        // Legacy shortcuts target Sync directly. Self-hosted and unconsented rows still need
-        // this overview until web home supports them without changing server or consent.
-        val overview = AccountActivity.newIntent(this, account, row.creationId)
+        // Shortcuts of earlier versions opened the sync overview.
+        val path = destination?.takeIf { it.startsWith("/") }
+            ?: AppRoutes.Page.SYNC.path.takeIf { explicit && !selectedHome && !routed }
+        val launcher = !explicit && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
+            intent.data == null
+        if (WebHome.open(this, row, launcher || explicit || routed, path)) return
+        if (WebHome.needsOldOverview(this, row)) {
+            // The only way left to the old overview: an account on its own server, or a build without the web app.
+            // Remove it together with AccountActivity once the web app opens those accounts.
+            openOldOverview(row)
+            return
+        }
+        // A device problem, or an account that never chose this home or turned it off.
+        startActivity(WebRecoveryActivity.newIntent(this, row,
+            WebHome.recoveryReason(this, row) ?: WebHome.RecoveryReason.CHOICE, path))
+    }
+
+    private fun openOldOverview(row: ExactAccountIdentity) {
+        val overview = AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId)
         if (intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP != 0) overview.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
         startActivity(overview)
     }
 
+    private fun reviewSignOut(row: ExactAccountIdentity) {
+        // Also for kept web data and for accounts without any. A native screen knows neither the page's count nor its token.
+        if (!DeviceSignOut.start(this, row)) Toast.makeText(this, R.string.account_sign_out_failed, Toast.LENGTH_LONG).show()
+    }
+
     companion object {
         // Keep the installed shortcut keys stable. Only the internal component requests home.
-        private const val EXTRA_ACCOUNT = "account"
-        private const val EXTRA_CREATION_ID = "account_creation_id"
+        internal const val EXTRA_ACCOUNT = "account"
+        internal const val EXTRA_CREATION_ID = "account_creation_id"
         private const val ACTION_OPEN_HOME = "io.silentsuite.sync.action.OPEN_HOME"
 
         private const val ACTION_REVIEW_KEPT = "io.silentsuite.sync.action.REVIEW_KEPT"
@@ -117,11 +149,15 @@ class HomeActivity : BaseActivity() {
         private const val EXTRA_GENERATION = "keptGeneration"
         private const val EXTRA_KEPT_COUNT = "keptCount"
 
-        internal fun newKeptDataIntent(context: Context, row: ExactAccountIdentity, offer: WebCalendarOffer): Intent =
+        private const val EXTRA_RETURN_HOME = "keptReturnHome"
+
+        internal fun newKeptDataIntent(context: Context, row: ExactAccountIdentity, offer: WebCalendarOffer,
+            returnHome: Boolean = false): Intent =
             newIntent(context, row).setAction(ACTION_REVIEW_KEPT)
                 .putExtra(EXTRA_PROFILE, offer.profileName)
                 .putExtra(EXTRA_GENERATION, offer.generation)
                 .putExtra(EXTRA_KEPT_COUNT, offer.keptCount)
+                .putExtra(EXTRA_RETURN_HOME, returnHome)
 
         internal fun newIntent(context: Context, row: ExactAccountIdentity): Intent {
             require(row.creationId.isNotBlank())
