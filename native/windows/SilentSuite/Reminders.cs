@@ -139,7 +139,7 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         using var entry = Registry.CurrentUser.CreateSubKey(key);
         if (on) entry.DeleteValue(HidesTitles, throwOnMissingValue: false);
         else entry.SetValue(HidesTitles, 1);
-        if (!on) Clear(); // They have titles.
+        if (!on) ClearVisible(); // A snooze reads the new title preference when it fires.
     });
 
     // At the start of the app. Its folder may have moved, and a click on a notification of an earlier run
@@ -167,6 +167,11 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         generation++;
         foreach (var timer in snoozed) timer.Stop();
         snoozed.Clear();
+        ClearVisible();
+    }
+
+    private void ClearVisible()
+    {
         shown.Clear();
         try
         {
@@ -274,7 +279,15 @@ internal sealed class Reminders(CoreClient core, string id, string arguments)
         timer.Interval = TimeSpan.FromMinutes(SnoozeMinutes);
         timer.Tick += (_, _) =>
         {
-            if (snoozed.Remove(timer) && IsOn && !isStopped && !IsBlocked) Show(reminder);
+            if (!snoozed.Contains(timer)) return;
+            if (IsOn && !isStopped && IsBlocked)
+            {
+                timer.Interval = TimeSpan.FromMinutes(1);
+                timer.Start();
+                return;
+            }
+            snoozed.Remove(timer);
+            if (IsOn && !isStopped) Show(reminder);
         };
         snoozed.Add(timer);
         timer.Start();
