@@ -78,7 +78,7 @@ class BirthdayOptInTest {
         val callers = sources.filter { it.name != "BirthdayMaintenance.kt" }
             .filter { it.readText().let { text -> text.contains("BirthdayMaintenance.turn(") || text.contains("BirthdayMaintenance.check(") } }
             .map { it.name }
-        assertEquals(listOf("AppSettingsActivity.kt"), callers)
+        assertEquals(listOf("NativeSyncSettings.kt"), callers)
         val maintenance = File(main, "java/io/silentsuite/sync/birthdays/BirthdayMaintenance.kt").readText()
         val turn = maintenance.substringAfter("fun turn(").substringBefore("fun check(")
         assertFalse("an explicit turn is not gated by the cached state", turn.contains("optedIn("))

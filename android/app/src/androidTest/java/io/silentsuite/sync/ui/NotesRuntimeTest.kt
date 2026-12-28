@@ -122,7 +122,7 @@ class NotesRuntimeTest {
             assertEquals(UnsyncedNotesDiscardPolicy.Result.WebOwned,
                 UnsyncedNotesStores.discard(context, store.dir.name, account.name, shown, retry = true))
             assertEquals(shown, store.unsynced())
-            assertFalse(AppSettingsActivity.setNativeNotesEnabled(context, account, generation, false))
+            assertFalse(NativeSyncSettings.setNativeNotesEnabled(context, account, generation, false))
             assertTrue(AccountSettings.notesEnabled(manager, account))
             ActivityScenario.launch<NotesActivity>(route).use { scenario ->
                 onView(withText(R.string.notes_uses_web_editor)).inRoot(isDialog()).check(matches(isDisplayed()))
@@ -196,7 +196,7 @@ class NotesRuntimeTest {
             check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "notes-settings-$index"))
         }
         val effects = mutableListOf<Triple<Account, String, Boolean>>()
-        AppSettingsActivity.notesToggleEffectOverride = { _, account, creationId, enabled -> effects += Triple(account, creationId, enabled) }
+        NativeSyncSettings.notesToggleEffectOverride = { _, account, creationId, enabled -> effects += Triple(account, creationId, enabled) }
         fun open(category: SettingsCategory) = ActivityScenario.launch<AppSettingsActivity>(
             AppSettingsActivity.newIntent(context, second, "notes-settings-1", category))
         try {
@@ -294,7 +294,7 @@ class NotesRuntimeTest {
                 }
             }
         } finally {
-            AppSettingsActivity.notesToggleEffectOverride = null
+            NativeSyncSettings.notesToggleEffectOverride = null
             removeAccountAndWait(manager, first)
             removeAccountAndWait(manager, second)
             ActiveAccountManager.clearActiveAccount(context)
@@ -605,7 +605,18 @@ class NotesRuntimeTest {
                     assertEquals("Team notes", sharedRow.findViewById<TextView>(R.id.title).text.toString())
                     assertEquals(View.VISIBLE, sharedRow.findViewById<View>(R.id.read_only).visibility)
                     assertEquals(View.VISIBLE, sharedRow.findViewById<View>(R.id.shared).visibility)
+                    assertTrue(sharedRow.contentDescription.toString().contains(
+                        activity.getString(R.string.account_collection_read_only_indicator)))
+                    assertTrue(sharedRow.contentDescription.toString().contains(
+                        activity.getString(R.string.account_collection_shared_indicator)))
                     assertTrue(list.onItemLongClickListener.onItemLongClick(list, sharedRow, 1, 1))
+
+                    // A plain notebook reusing a shared row must not inherit its description or markers.
+                    val recycled = list.adapter.getView(2, sharedRow, list)
+                    assertEquals("Filler 0", recycled.contentDescription.toString())
+                    for (id in listOf(R.id.description, R.id.read_only, R.id.shared)) {
+                        assertEquals(View.GONE, recycled.findViewById<View>(id).visibility)
+                    }
                 }
                 assertEquals(1, routes.size)
                 assertEquals(account, routes.single().getParcelableExtra<Account>(CollectionActivity.EXTRA_ACCOUNT))

@@ -105,6 +105,7 @@ import io.silentsuite.sync.ui.CollectionListItemInfo
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.AndroidCurrentAccountSignOut
 import io.silentsuite.sync.ui.AppSettingsActivity
+import io.silentsuite.sync.ui.NativeSyncSettings
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
 import io.silentsuite.sync.ui.CurrentAccountSignOutViewModel
@@ -179,14 +180,14 @@ class WebAppActivityRuntimeTest {
 
     @Before
     fun setUp() {
-        previousNotesToggleEffect = AppSettingsActivity.notesToggleEffectOverride
-        AppSettingsActivity.notesToggleEffectOverride = { _, _, _, _ -> }
+        previousNotesToggleEffect = NativeSyncSettings.notesToggleEffectOverride
+        NativeSyncSettings.notesToggleEffectOverride = { _, _, _, _ -> }
         WebAppActivity.assetsOverride = instrumentation.context.assets
     }
 
     @After
     fun tearDown() {
-        AppSettingsActivity.notesToggleEffectOverride = previousNotesToggleEffect
+        NativeSyncSettings.notesToggleEffectOverride = previousNotesToggleEffect
         WebHomeGateOverride.forceOff = false
         WebAppActivity.requestObserverForTesting = null
         WebSettingsActions.beforeAccountReadForTesting = null

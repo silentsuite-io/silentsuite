@@ -50,10 +50,7 @@ import io.silentsuite.sync.birthdays.BirthdayMaintenance
 import io.silentsuite.sync.birthdays.BirthdayReconciler
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NativeNotesCustody
-import io.silentsuite.sync.notes.NotesSyncCoordinator
-import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.syncadapter.NewSync
-import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
@@ -77,7 +74,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
-import java.util.UUID
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -110,13 +106,6 @@ class AppSettingsActivity : BaseActivity() {
         private const val STATE_CATEGORY = "state_category"
 
         /**
-         * No-network instrumentation seam for the Notes toggle's side effect: the immediate sync
-         * after enabling, or the job cancellation after disabling. Production leaves this null.
-         */
-        @VisibleForTesting
-        @JvmField internal var notesToggleEffectOverride: ((Context, Account, String, Boolean) -> Unit)? = null
-
-        /**
          * No-network instrumentation seam for the address books the recovery picker lists for one
          * exact account generation. Production reads the account's local collection cache.
          */
@@ -140,36 +129,6 @@ class AppSettingsActivity : BaseActivity() {
 
         internal fun newRecoverContactsIntent(context: Context, account: Account, creationId: String): Intent =
             newIntent(context, account, creationId).putExtra(EXTRA_RECOVER_CONTACTS, true)
-
-        internal fun readNativeBirthdays(context: Context, account: Account, creationId: String, stillWanted: () -> Boolean) =
-            BirthdayMaintenance.check(context, account, creationId, stillWanted)
-
-        internal fun setNativeBirthdaysEnabled(context: Context, account: Account, creationId: String, enabled: Boolean,
-            stillWanted: () -> Boolean) = BirthdayMaintenance.turn(context, account, creationId, enabled, stillWanted)
-
-        internal fun setNativeNotesEnabled(context: Context, account: Account, creationId: String, enabled: Boolean): Boolean {
-            val appContext = context.applicationContext
-            val manager = AccountManager.get(appContext)
-            fun current() = ExactAccountRouting.validate(account, creationId, App.accountType, manager) != null
-            val admission = NativeNotesCustody.acquire(appContext, account, creationId) ?: return false
-            admission.use {
-                if (AccountSettings.notesEnabled(manager, account) == enabled) return true
-                if (!AccountSettings.writeNotesEnabled(manager, account, enabled) || !current()) return false
-                io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(appContext)
-                notesToggleEffectOverride?.invoke(appContext, account, creationId, enabled) ?: run {
-                    if (enabled) {
-                        // The initial run uses the account's Sync now network policy.
-                        val requestId = UUID.randomUUID().toString()
-                        SyncStatusStore(appContext).recordRequested(account, setOf(SyncStatusStore.Service.NOTES),
-                            requestId, System.currentTimeMillis())
-                        NotesSyncCoordinator.request(appContext, account, creationId, NotesSyncPolicy.Trigger.TOGGLE, requestId)
-                    } else {
-                        NotesSyncCoordinator.cancel(ExactAccountIdentity(account.type, account.name, creationId))
-                    }
-                }
-                return true
-            }
-        }
 
         internal fun newIntent(context: Context, category: SettingsCategory): Intent =
             newIntent(context).putExtra(EXTRA_CATEGORY, category.route)
@@ -676,7 +635,7 @@ class AppSettingsActivity : BaseActivity() {
                     val exact = exactSelectedAccount() ?: return@setOnPreferenceChangeListener false
                     val creationId = host.selectedCreationId ?: return@setOnPreferenceChangeListener false
                     if (showNotesWebRefusal(exact, creationId)) return@setOnPreferenceChangeListener false
-                    setNativeNotesEnabled(requireContext(), exact, creationId, value as Boolean)
+                    NativeSyncSettings.setNativeNotesEnabled(requireContext(), exact, creationId, value as Boolean)
                 }
             }
             requirePreference<SwitchPreferenceCompat>("widgets_enabled").apply {
@@ -726,11 +685,11 @@ class AppSettingsActivity : BaseActivity() {
             switch.isEnabled = false
             birthdaysWork = lifecycleScope.launch {
                 val (status, state, block) = withContext(Dispatchers.IO) {
-                    val turned = asked?.let { setNativeBirthdaysEnabled(appContext, exact, creationId, it, stillWanted) }
+                    val turned = asked?.let { NativeSyncSettings.setNativeBirthdaysEnabled(appContext, exact, creationId, it, stillWanted) }
                     val refusal = (turned as? ContactsWrite.Refused)?.block
                     if (refusal == ContactsWriterBlock.PAUSED || refusal == ContactsWriterBlock.ENABLING)
                         return@withContext Triple(null, null, refusal)
-                    val state = readNativeBirthdays(appContext, exact, creationId, stillWanted)
+                    val state = NativeSyncSettings.readNativeBirthdays(appContext, exact, creationId, stillWanted)
                     Triple((turned as? ContactsWrite.Admitted)?.result?.status, state,
                         SystemSyncPolicy(appContext).contactsWriterBlock(exact, creationId))
                 }

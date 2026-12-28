@@ -121,9 +121,6 @@ TRANSPARENT_ALLOWLIST = frozenset({
     ("drawable/web_account_check.xml", "item", "{http://schemas.android.com/apk/res/android}drawable"),
     ("drawable/nav_account_row_background.xml", "item", "{http://schemas.android.com/apk/res/android}drawable"),
     ("values/styles.xml", "item", "text"),
-    ("layout/account_list.xml", "ListView", "{http://schemas.android.com/apk/res/android}divider"),
-    ("layout/account_list.xml", "ListView", "{http://schemas.android.com/apk/res/android}background"),
-    ("layout/account_list.xml", "ListView", "{http://schemas.android.com/apk/res/android}cacheColorHint"),
 })
 DISABLED_CONTRAST_EXCEPTIONS = {
     "semantic_disabled_content": "disabled text is intentionally exempt from active-text contrast",
@@ -166,7 +163,7 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 232, f"expected 232 Android resource XML files, found {len(files)}"
+    assert len(files) == 229, f"expected 229 Android resource XML files, found {len(files)}"
     assert {
         "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
         # The Notes reading view adds 4 XML files; all remain subject to the color rules below.
@@ -1004,11 +1001,6 @@ def test_context_aware_vector_roles_and_tint_consumers_are_exact():
 
     account_vector = ET.parse(RES / "drawable/ic_account_circle_white.xml").getroot()
     assert {path.attrib.get("{http://schemas.android.com/apk/res/android}fillColor") for path in account_vector.findall("path")} == {"@color/semantic_on_surface"}
-    account_item = source("android/app/src/main/res/layout/account_list_item.xml")
-    assert 'android:background="@drawable/ic_account_circle_white"' in account_item
-    assert 'android:backgroundTint="@color/semantic_on_primary"' in account_item
-    assert 'card_view:cardBackgroundColor="@color/semantic_primary"' in account_item
-    assert 'android:textColor="@color/semantic_on_primary"' in account_item
 
     import_item = source("android/app/src/main/res/layout/import_actions_list_item.xml")
     assert 'android:id="@+id/action_icon"' in import_item

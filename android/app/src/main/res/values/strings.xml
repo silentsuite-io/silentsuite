@@ -77,7 +77,6 @@
     <string name="signup_returned_from_web">You’re back in SilentSuite. Sign in to finish setup.</string>
     <string name="signup_open_failed">Couldn’t open the signup page. Please try again.</string>
 
-    <string name="account_list_empty">Welcome to SilentSuite!</string>
     <string name="accounts_global_sync_disabled">System-wide automatic synchronization is disabled</string>
     <string name="accounts_global_sync_enable">Enable</string>
 
