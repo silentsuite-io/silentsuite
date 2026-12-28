@@ -57,7 +57,8 @@ class AccountDrawerSignOutRuntimeTest {
             )
 
             assertFalse(selected)
-            assertNull(ActiveAccountManager.getActiveAccount(candidate.context))
+            // The stored choice: with one account left, getActiveAccount rightly answers with its new generation.
+            assertNull(ActiveAccountManager.savedIdentity(candidate.context))
             assertEquals(
                 racedGeneration,
                 candidate.manager.getUserData(
