@@ -146,6 +146,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(app.staticTexts["Europe/Berlin"].exists)
         screenshot(app, "drag-in-event-zone")
         replaceTitle("Moved meeting", in: app)
+        type("Follow up", into: app.textFields["label"])
         app.buttons["Save"].click()
         choose("Only This Event", in: app)
         let moved = event("Moved meeting", in: app)
@@ -155,9 +156,14 @@ final class CalendarTests: AppTestCase {
         let edge = moved.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96))
         edge.click(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: 0, dy: -24)))
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Remove Follow up"].exists)
         app.buttons["Save"].click()
         choose("Only This Event", in: app)
         XCTAssertEqual(moved.frame.height, 48, accuracy: 2)
+        moved.click()
+        XCTAssertTrue(app.buttons["Remove Follow up"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
         app.typeKey(.rightArrow, modifierFlags: .command)
         app.typeKey(.rightArrow, modifierFlags: .command)
         XCTAssertTrue(meeting.waitForExistence(timeout: 5))
@@ -171,6 +177,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(description.contains("Room 2"), description)
         XCTAssertTrue(description.contains("Europe/Berlin"), description)
         XCTAssertTrue(description.contains("Repeats"), description)
+        XCTAssertFalse(description.contains("Follow up"), description)
     }
 
     func testCalendarSearch() {
@@ -383,6 +390,7 @@ final class CalendarTests: AppTestCase {
         let app = launchDemo()
         failToSave("Zahnarzt Müller", in: app)
         editAgain(app)
+        XCTAssertTrue(app.buttons["Remove Follow up"].exists)
         XCTAssertTrue(app.buttons["Discard and Reload"].exists, app.debugDescription)
         screenshot(app, "edit-again")
         replaceTitle("Rescued", in: app)
@@ -417,6 +425,7 @@ final class CalendarTests: AppTestCase {
         event(title, in: app).click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
         replaceTitle("unconfirmed conflict", in: app)
+        type("Follow up", into: app.textFields["label"])
         app.buttons["Save"].click()
         if let scope {
             let button = app.windows.buttons[scope].firstMatch

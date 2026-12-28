@@ -240,8 +240,11 @@ struct LabelsForm: Equatable {
     var typed = ""
 
     var all: [String] {
-        let new = typed.trimmingCharacters(in: .whitespaces)
-        return new.isEmpty || labels.contains(new) ? labels : labels + [new]
+        let new = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.isEmpty else { return labels }
+        let key = labelStyle(label: new, custom: nil).key
+        guard !key.isEmpty, !labels.contains(where: { labelStyle(label: $0, custom: nil).key == key }) else { return labels }
+        return labels + [new]
     }
 
     mutating func add() {
@@ -250,18 +253,34 @@ struct LabelsForm: Equatable {
     }
 }
 
-struct LabelsFields: View {
+struct EditableLabels: View {
+    let model: AppModel
     @Binding var form: LabelsForm
 
     var body: some View {
-        ForEach(form.labels, id: \.self) { label in
-            LabeledContent(label) {
-                Button("Remove \(label)", systemImage: "minus.circle") {
-                    form.labels.removeAll { $0 == label }
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(Array(form.labels.enumerated()), id: \.offset) { index, label in
+                    LabelChip(model: model, label: label) {
+                        guard form.labels.indices.contains(index), form.labels[index] == label else { return }
+                        form.labels.remove(at: index)
+                    }
+                    .id(label)
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
             }
+        }
+        .scrollIndicators(.hidden)
+        .frame(height: 24)
+    }
+}
+
+struct LabelsFields: View {
+    let model: AppModel
+    @Binding var form: LabelsForm
+
+    var body: some View {
+        if !form.labels.isEmpty {
+            EditableLabels(model: model, form: $form)
         }
         TextField("Add Label", text: $form.typed)
             .onSubmit { form.add() }

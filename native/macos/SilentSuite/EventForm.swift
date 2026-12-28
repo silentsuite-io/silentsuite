@@ -15,6 +15,8 @@ struct EventForm {
     var title: String
     var location: String
     var notes: String
+    var labels = LabelsForm(labels: [])
+    private var originalLabels: [String]?
     var calendarID: String
     var isAllDay: Bool
     /// Clock times in the event's own zone, as dates in GMT. See `SystemCalendar.gmt`.
@@ -50,6 +52,8 @@ struct EventForm {
         title = draft.title
         location = draft.location
         notes = draft.description
+        originalLabels = draft.labels
+        labels = LabelsForm(labels: draft.labels ?? [])
         calendarID = draft.calendarId
         switch draft.span {
         case .allDay(let firstDay, let lastDay):
@@ -85,8 +89,9 @@ struct EventForm {
     }
 
     var draft: EventDraft {
-        EventDraft(calendarId: calendarID, title: title, location: location, description: notes,
-                   span: span, repeat: rule)
+        let all = labels.all
+        return EventDraft(calendarId: calendarID, title: title, location: location, description: notes,
+                          span: span, repeat: rule, labels: all == (originalLabels ?? []) ? originalLabels : all)
     }
 
     private var span: EventSpan {

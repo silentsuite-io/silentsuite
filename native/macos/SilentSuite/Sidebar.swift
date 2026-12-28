@@ -374,22 +374,13 @@ private struct ListRow: View {
                     }
                 }
                 HStack {
-                    ColorPicker("Custom color", selection: customSelection, supportsOpacity: false)
+                    ColorPicker("Custom color", selection: $customColor.rgb(fallback: list.color), supportsOpacity: false)
                     Button("Apply") { chooseColor(customColor) }
                         .disabled(customColor == list.color.lowercased())
                 }
             }
             .padding(10)
         }
-    }
-
-    // The system picker sends intermediate colours while dragging. Commit only on Apply.
-    private var customSelection: Binding<Color> {
-        Binding(get: { Color(hex: customColor) }, set: { color in
-            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
-            customColor = String(format: "#%02x%02x%02x", Int((rgb.redComponent * 255).rounded()),
-                                 Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
-        })
     }
 
     private func chooseColor(_ hex: String) {

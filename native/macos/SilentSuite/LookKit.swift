@@ -275,3 +275,15 @@ struct LocalColours: View {
         }
     }
 }
+
+@MainActor
+extension Binding where Value == String {
+    // The system picker sends intermediate colours while dragging. Commit only on Apply.
+    func rgb(fallback: String) -> Binding<Color> {
+        Binding<Color>(get: { Color(hex: ListChoices.validColor(wrappedValue) ? wrappedValue : fallback) }, set: { color in
+            guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+            wrappedValue = String(format: "#%02x%02x%02x", Int((rgb.redComponent * 255).rounded()),
+                                 Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded()))
+        })
+    }
+}

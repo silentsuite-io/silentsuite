@@ -81,6 +81,26 @@ class AppTestCase: XCTestCase {
         field.typeText(text)
     }
 
+    func setLabelColor(_ hex: String, for label: String, in app: XCUIApplication, cancel: Bool = false) {
+        let button = app.buttons["Change color for " + label]
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        button.click()
+        let field = app.textFields["label-color-hex"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        type(hex, into: field)
+        let apply = app.buttons["label-color-apply"]
+        XCTAssertTrue(apply.isEnabled)
+        app.buttons[cancel ? "label-color-cancel" : "label-color-apply"].click()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+    }
+
+    func checkLabelColor(_ background: String, text: String, for label: String, in app: XCUIApplication) {
+        let button = app.buttons["Change color for " + label]
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        let matches = NSPredicate(format: "value == %@", background + ", text " + text)
+        wait(for: [expectation(for: matches, evaluatedWith: button)], timeout: 10)
+    }
+
     func openTask(_ title: String, in app: XCUIApplication) {
         text(title, in: app).doubleClick()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)

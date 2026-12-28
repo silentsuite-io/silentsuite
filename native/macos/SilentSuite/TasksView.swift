@@ -394,16 +394,9 @@ struct TasksView: View {
                     if task.waiting { ColorDot(color: Look.primary, isWaiting: true, size: 10) }
                 }
                 if !opened && !task.labels.isEmpty {
-                    HStack(spacing: 4) {
-                        ForEach(task.labels, id: \.self) { label in
-                            HStack(spacing: 4) {
-                                Icon(.tag, 12)
-                                Text(label).line(.xs, .medium)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.vertical, 2)
-                            .padding(.horizontal, 8)
-                            .background(labelColor(label), in: .capsule)
+                    HStack(spacing: 6) {
+                        ForEach(Array(task.labels.enumerated()), id: \.offset) { _, label in
+                            LabelChip(model: model, label: label)
                         }
                     }
                 }
@@ -547,28 +540,7 @@ struct TasksView: View {
             Icon(.tag, 14).foregroundStyle(Look.muted)
             HStack(spacing: 6) {
                 if !form.wrappedValue.labels.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 6) {
-                            ForEach(form.wrappedValue.labels, id: \.self) { label in
-                                HStack(spacing: 4) {
-                                    Icon(.tag, 12)
-                                    Text(label).line(.xs, .medium)
-                                    Button {
-                                        form.wrappedValue.labels.removeAll { $0 == label }
-                                    } label: {
-                                        Icon(.x, 12, label: "Remove \(label)").frame(width: 16, height: 20).focusMark()
-                                    }
-                                    .buttonStyle(Bare())
-                                    .accessibilityLabel("Remove \(label)")
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8).padding(.vertical, 2)
-                                .background(labelColor(label), in: .capsule)
-                            }
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                    .frame(height: 24)
+                    EditableLabels(model: model, form: form)
                 }
                 TextField("Add Label", text: form.typed, prompt: Text(verbatim: ""))
                     .textFieldStyle(.plain)
@@ -578,18 +550,17 @@ struct TasksView: View {
                     .onSubmit { form.wrappedValue.add() }
                     .frame(minWidth: 100)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 9)
             .frame(height: 38)
             .panel(Look.surface, line: input == .label ? Look.primary : Look.border, radius: 6)
+            .overlay {
+                if input == .label {
+                    RoundedRectangle(cornerRadius: 7).stroke(Look.primary, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
         }
-    }
-
-    // Match the web default for labels without a user-assigned colour.
-    private func labelColor(_ label: String) -> Color {
-        let key = label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let hash = key.utf16.reduce(Int32(0)) { ($0 &* 31) &+ Int32($1) }
-        let palette = WindowArea.calendar.palette
-        return Color(hex: palette[Int(hash.magnitude) % palette.count].hex)
+        .padding(.top, 5)
     }
 }
 

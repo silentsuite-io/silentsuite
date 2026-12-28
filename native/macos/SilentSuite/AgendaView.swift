@@ -18,7 +18,7 @@ struct AgendaView: View {
         ScrollViewReader { proxy in
             List(selection: $selection) {
                 ForEach(cards) { event in
-                    AgendaCard(event: event)
+                    AgendaCard(model: model, event: event)
                         .tag(event.id)
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
@@ -61,6 +61,7 @@ struct AgendaView: View {
 
 private struct AgendaCard: View {
     @Environment(\.locale) private var locale
+    let model: AppModel
     let event: DayEvent
     @State private var hovered = false
 
@@ -125,11 +126,9 @@ private struct AgendaCard: View {
                     Text(item.notesStart).paragraph(.xs).lineLimit(2)
                 }
                 if !item.labels.isEmpty {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 6) {
                         ForEach(item.labels.indices, id: \.self) { index in
-                            Text(item.labels[index]).line(.xs)
-                                .padding(.horizontal, 6)
-                                .background(Look.primary.opacity(0.1), in: .capsule)
+                            LabelChip(model: model, label: item.labels[index])
                         }
                     }
                 }

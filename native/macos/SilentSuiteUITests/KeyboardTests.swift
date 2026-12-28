@@ -122,6 +122,32 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(pageTitle(app), title)
     }
 
+    func testLabelColorPickerKeyboard() {
+        let app = launchDemo()
+        app.typeKey("2", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
+        openTask("Tax return", in: app)
+        XCTAssertTrue(app.buttons["Change color for Money"].waitForExistence(timeout: 5))
+        for _ in 0..<40 {
+            app.typeKey(.tab, modifierFlags: [])
+            if app.debugDescription.split(separator: "\n").contains(where: {
+                $0.contains("Change color for Money") && $0.contains("Keyboard Focused")
+            }) {
+                app.typeKey(.space, modifierFlags: [])
+                let hex = app.textFields["label-color-hex"]
+                XCTAssertTrue(hex.waitForExistence(timeout: 5))
+                type("#bad", into: hex)
+                XCTAssertFalse(app.buttons["label-color-apply"].isEnabled)
+                app.typeKey(.escape, modifierFlags: [])
+                XCTAssertTrue(hex.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(titleField(app).exists)
+                checkLabelColor("#10b981", text: "#ffffff", for: "Money", in: app)
+                return
+            }
+        }
+        XCTFail("Could not reach the label color picker with Tab")
+    }
+
     func testEditors() throws {
         let app = launchDemo()
         var problems: [String] = []

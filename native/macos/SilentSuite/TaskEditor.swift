@@ -106,7 +106,7 @@ struct TaskEditor: View {
                     .accessibilityIdentifier("list")
                 }
             }
-            Section { LabelsFields(form: form.labels) }
+            Section { LabelsFields(model: editor.model, form: form.labels) }
             Section {
                 TextField("Notes", text: form.notes, axis: .vertical)
                     .lineLimit(3...8)

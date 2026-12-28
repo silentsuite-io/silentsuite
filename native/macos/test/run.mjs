@@ -83,7 +83,7 @@ try {
   management('tasks make')
   for (let i = 0; i < 20; i++) management('tasks add', task('Clear ' + i))
   otherClient('signup')
-  otherClient('add', event('First', 10))
+  otherClient('add', event('First', 10).replace('END:VEVENT', 'CATEGORIES:Money,Quarterly\r\nEND:VEVENT'))
   const before = requests().length
   const tests = spawn(command, commandArguments, {
     stdio: 'inherit',
@@ -129,12 +129,17 @@ try {
     const events = JSON.parse(otherClient('show'))
     const titles = events.map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
     assert.deepEqual(titles, ['Changed', 'Picnic', 'Third'], 'the changes of the app are not on the server')
+    const categories = title => events.find(({ content }) => content.includes('SUMMARY:' + title + '\r\n'))
+      .content.match(/^CATEGORIES:.*$/gm)
+    assert.deepEqual(categories('Changed'), ['CATEGORIES:Money,Quarterly'], 'a rename preserves label order and case')
+    assert.deepEqual(categories('Third'), ['CATEGORIES:money'])
+    assert.ok(events.every(({ content }) => !/fef08a/i.test(content)), 'label colors must stay on the device')
 
     const alarms = title => events.find(({ content }) => content.includes('SUMMARY:' + title + '\r\n'))
-      .content.match(/^TRIGGER:.*$/gm) ?? []
+      .content.match(/^TRIGGER[;:].*$/gm) ?? []
     assert.deepEqual(alarms('Changed'), [], 'editing an event must not add an alarm')
     assert.deepEqual(alarms('Third'), ['TRIGGER:-PT30M'], 'the new event has its chosen alarm')
-    assert.deepEqual(alarms('Picnic'), ['TRIGGER:PT9H'], 'the queued all-day event has one alarm at 09:00')
+    assert.deepEqual(alarms('Picnic'), ['TRIGGER;X-SILENTSUITE-LOCAL=TRUE:PT9H'], 'the queued all-day event has one alarm at 09:00')
 
     const tasks = items('tasks', 'SUMMARY')
     const batch = Array.from({ length: 20 }, (_, i) => 'Zz batch ' + i).sort()

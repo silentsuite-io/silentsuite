@@ -34,7 +34,7 @@ struct EventEditor: View {
                     isStored: details != nil, save: askOrSave, delete: { isAskingToDelete = true }, reload: reload,
                     adopt: findSaved) {
             if let form = Binding($form) {
-                EventFields(form: form, reminder: $reminder, calendars: calendars, fixedCalendar: fixedCalendar,
+                EventFields(model: editor.model, form: form, reminder: $reminder, calendars: calendars, fixedCalendar: fixedCalendar,
                             isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
             }
         }
@@ -145,6 +145,8 @@ struct EventEditor: View {
             // In a calendar that became read-only it is as good as gone.
             guard now.canWrite || calendars.isEmpty else { throw CoreError.NotFound }
             use(now)
+            // Older kept drafts have no label field. Show the current values without claiming an edit.
+            if draft.labels == nil { draft.labels = now.draft.labels }
             // The date and the rule of the draft belong to this version, which can be older.
             if let revision { editor.revision = revision }
         } catch CoreError.NotFound {
@@ -198,9 +200,12 @@ struct EventEditor: View {
     }
 
     private func save(_ scope: EditScope) {
-        guard let draft = form?.draft else { return }
+        guard var draft = form?.draft else { return }
+        // nil preserves the stored categories, including occurrence overrides.
+        // An explicit empty array removes the last label.
+        if let details, details.draft.labels == draft.labels { draft.labels = nil }
         let selection = reminder
-        editor.run {
+        editor.run { [draft] in
             if let details {
                 return try await client.updateEvent(
                     occurrenceId: details.occurrenceId, revision: editor.revision ?? details.revision, draft: draft,
@@ -211,8 +216,7 @@ struct EventEditor: View {
             }
             var minutes = Int32(selection)
             if case .allDay = draft.span, let offset = minutes {
-                // All-day dates start at midnight. A negative offset means after the start.
-                minutes = offset / 1440 * 1440 - 540
+                minutes = try switchReminder(minutes: offset, toAllDay: true)
             }
             return try await client.createEventWithReminder(draft: draft, replaces: nil, minutes: minutes)
         }
@@ -229,6 +233,7 @@ struct EventEditor: View {
 }
 
 private struct EventFields: View {
+    let model: AppModel
     @Binding var form: EventForm
     @Binding var reminder: String?
     let calendars: [Calendar]
@@ -292,6 +297,7 @@ private struct EventFields: View {
                 }
             }
             Section { repeatFields }
+            Section { LabelsFields(model: model, form: $form.labels) }
             Section {
                 TextField("Notes", text: $form.notes, axis: .vertical)
                     .lineLimit(3...8)

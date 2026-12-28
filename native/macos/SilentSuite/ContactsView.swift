@@ -37,7 +37,7 @@ struct ContactsView: View {
             Look.border.frame(width: 1)
             Group {
                 if let contact = shown.first(where: { $0.id == selection }) {
-                    ContactCard(client: model.client, contact: contact, edit: { open(contact) },
+                    ContactCard(model: model, contact: contact, edit: { open(contact) },
                                 toggleFavorite: { toggleFavorite(contact) })
                         .id(contact.id)
                 } else {
@@ -100,7 +100,8 @@ struct ContactsView: View {
 }
 
 private struct ContactCard: View {
-    let client: CoreClient
+    let model: AppModel
+    private var client: CoreClient { model.client }
     let contact: ContactEntry
     let edit: () -> Void
     let toggleFavorite: () -> Void
@@ -188,7 +189,11 @@ private struct ContactCard: View {
             Section { Text(draft.notes) }
         }
         if !draft.labels.isEmpty {
-            Section { LabeledContent("Labels", value: draft.labels.formatted()) }
+            Section("Labels") {
+                ForEach(Array(draft.labels.enumerated()), id: \.offset) { _, label in
+                    LabelChip(model: model, label: label)
+                }
+            }
         }
     }
 

@@ -10,6 +10,8 @@ final class ListChoices {
     ]
     private(set) var defaults: [WindowArea: String] = [:]
     private(set) var hidden: [WindowArea: Set<String>] = [:]
+    // nil means unavailable. An unreadable table must never be replaced with an empty one.
+    private var labelColors: [String: String]?
     private(set) var markdownImport = false
     private(set) var savingMarkdown = false
     private(set) var ready = false
@@ -38,11 +40,64 @@ final class ListChoices {
                 markdownImport = (try? await model.client.deviceValue(name: "import.markdown")) == "true"
                 guard model.listChoices === self, model.account == owner else { return }
             }
+            let colors = try? await readLabelColors(model)
+            guard model.listChoices === self, model.account == owner, !model.isLocked, !model.hasEnded else { return }
+            labelColors = colors
             defaults = storedDefaults
             hidden = storedHidden
             ready = true
         } catch {
             failed = true
+        }
+    }
+
+    private func readLabelColors(_ model: AppModel) async throws -> [String: String] {
+        guard let json = try await model.client.deviceValue(name: "label.colors") else { return [:] }
+        let colors = try JSONDecoder().decode([String: String].self, from: Data(json.utf8))
+        for (key, hex) in colors {
+            guard !key.isEmpty, labelStyle(label: key, custom: nil).key == key, Self.validColor(hex) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+        return colors
+    }
+
+    nonisolated static func validColor(_ hex: String) -> Bool {
+        hex.utf8.count == 7 && hex.first == "#" && hex.dropFirst().allSatisfy { $0.isASCII && $0.isHexDigit }
+    }
+
+    func style(for label: String) -> LabelStyle {
+        let base = labelStyle(label: label, custom: nil)
+        guard let custom = labelColors?[base.key] else { return base }
+        return labelStyle(label: label, custom: custom)
+    }
+
+    func canColorLabels(_ model: AppModel) -> Bool {
+        guard case .signedIn(_, _, _, .readWrite, _) = model.session else { return false }
+        return labelColors != nil && model.listChoices === self && !model.isLocked && !model.preferences.signingOut
+    }
+
+    func setLabelColor(_ hex: String, for label: String, model: AppModel) {
+        let base = labelStyle(label: label, custom: nil)
+        guard canColorLabels(model), !base.key.isEmpty, Self.validColor(hex), let session = model.session else { return }
+        let earlier = lastWrite
+        lastWrite = Task {
+            await earlier?.value
+            guard canColorLabels(model), model.session == session, var colors = labelColors else { return }
+            colors[base.key] = hex.lowercased() == base.background ? nil : hex.lowercased()
+            do {
+                let data = try JSONEncoder().encode(colors)
+                guard try await model.client.sessionState() == session, model.session == session,
+                      canColorLabels(model) else { return }
+                // The core keeps device values in memory for temporary sessions.
+                try await model.client.setDeviceValue(name: "label.colors", value: String(decoding: data, as: UTF8.self))
+                guard model.listChoices === self, model.session == session else { return }
+                labelColors = colors
+            } catch {
+                if model.listChoices === self, model.session == session {
+                    await NSAlert.say(String(localized: "Couldn’t save the label color on this Mac."), message(for: error))
+                }
+            }
         }
     }
 

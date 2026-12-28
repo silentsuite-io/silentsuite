@@ -147,7 +147,7 @@ struct ContactEditor: View {
                 TextField("Notes", text: form.notes, axis: .vertical)
                     .lineLimit(3...8)
             }
-            Section { LabelsFields(form: form.labels) }
+            Section { LabelsFields(model: editor.model, form: form.labels) }
         }
         .formStyle(.grouped)
     }

@@ -27,6 +27,20 @@ final class PictureTests: AppTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             screenshot(app, "\(name)-\(theme)-\(width)")
         }
+        func takeLabelColor(width: Int) {
+            let money = app.buttons["Change color for Money"]
+            checkLabelColor("#10b981", text: "#ffffff", for: "Money", in: app)
+            XCTAssertTrue(window.frame.contains(money.frame))
+            XCTAssertLessThan(money.frame.midX, app.buttons["Remove Money"].frame.midX)
+            take("tasks-open", width: width)
+            setLabelColor("#fef08a", for: "Money", in: app)
+            checkLabelColor("#fef08a", text: "#0f172a", for: "Money", in: app)
+            app.textFields["task-label"].click()
+            take("tasks-label-color", width: width)
+            setLabelColor("#10b981", for: "Money", in: app)
+            checkLabelColor("#10b981", text: "#ffffff", for: "Money", in: app)
+            XCTAssertFalse(app.buttons["save-task-changes"].exists)
+        }
         func takeManagement(width: Int) {
             let clear = app.buttons["manage-clear-calendar"].firstMatch
             XCTAssertTrue(clear.waitForExistence(timeout: 10))
@@ -202,7 +216,7 @@ final class PictureTests: AppTestCase {
                 tax.click()
                 let description = app.textViews["task-description"]
                 XCTAssertTrue(description.waitForExistence(timeout: 5))
-                take("tasks-open")
+                takeLabelColor(width: 1280)
                 menu("tasks-priority", "task-priority", "Urgent")
                 tax.click()
                 XCTAssertTrue(description.waitForNonExistence(timeout: 5))
@@ -360,6 +374,11 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(window.frame.contains(app.buttons["Add"].frame))
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "tasks-list-\(theme)-768")
+        text("Tax return", in: app).click()
+        XCTAssertTrue(app.textViews["task-description"].waitForExistence(timeout: 5))
+        takeLabelColor(width: 768)
+        text("Tax return", in: app).click()
+        XCTAssertTrue(app.textViews["task-description"].waitForNonExistence(timeout: 5))
         app.buttons["Settings"].firstMatch.click()
         let back = app.buttons["settings-back"]
         for name in ["account", "calendar", "region", "appearance", "import", "experimental"] {
