@@ -228,6 +228,15 @@ export const signedIn = [
     } },
   { name: 'tasks-open', path: '/tasks', what: 'A task opened in the list',
     open: async page => { await task(page, 'Tax return').getByText('Tax return').click() } },
+  { name: 'tasks-label-suggestions', path: '/tasks', what: 'Suggest a contact label while editing a task',
+    open: async page => {
+      const row = task(page, 'Tax return')
+      await row.getByText('Tax return').click()
+      await row.getByRole('textbox', { name: 'Task labels' }).focus()
+      const list = row.getByRole('listbox', { name: 'Label suggestions' })
+      await list.getByRole('option', { name: 'Friends', exact: true }).waitFor()
+      if (await list.getByRole('option', { name: /^(Money|Zuhause)$/ }).count()) throw new Error('Already selected label')
+    } },
   { name: 'tasks-label-color', path: '/tasks', what: 'Light custom color and dark text on the Money label',
     open: async page => {
       await task(page, 'Tax return').getByText('Tax return').click()
