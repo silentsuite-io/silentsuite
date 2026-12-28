@@ -21,6 +21,14 @@ public sealed partial class SettingsPage
         }
     }
 
+    private async Task<ItemList[]> FileLists(ListKind kind) => kind switch
+    {
+        ListKind.Event => [.. (await core.Calendars()).Select(c => new ItemList(c.Id, c.Name, c.Color, c.CanWrite))],
+        ListKind.Task => await core.TaskLists(),
+        ListKind.Contact => await core.AddressBooks(),
+        _ => await core.Notebooks(),
+    };
+
     private async Task ShowExport(int request)
     {
         ExportRows.Children.Clear();
@@ -28,13 +36,7 @@ public sealed partial class SettingsPage
         foreach (var kind in Enum.GetValues<ListKind>())
         {
             if (request != detailRequest) return;
-            ItemList[] lists = kind switch
-            {
-                ListKind.Event => [.. (await core.Calendars()).Select(c => new ItemList(c.Id, c.Name, c.Color, c.CanWrite))],
-                ListKind.Task => await core.TaskLists(),
-                ListKind.Contact => await core.AddressBooks(),
-                _ => await core.Notebooks(),
-            };
+            var lists = await FileLists(kind);
             var counts = new List<long>();
             foreach (var list in lists)
             {

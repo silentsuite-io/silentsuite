@@ -10,6 +10,49 @@ public sealed partial class MainPage
     internal WindowChoices WindowPreferences => choices;
     internal bool HasDayBounds { get; private set; }
 
+    internal bool Importing { get; private set; }
+    internal bool HoldingSettings => ChangingOfflineCopy || Importing;
+
+    internal string? ImportRestriction => session switch
+    {
+        SessionState.SignedIn { Hosted: true } => "Use the web app to import files for this account.",
+        SessionState.SignedIn { Access: AccountAccess.ReadOnly } => "This account is read-only.",
+        SessionState.SignedIn { Access: AccountAccess.Unconfirmed } => "Sync to confirm write access before importing.",
+        _ when IsLocked => "Connect and sync before importing files.",
+        not SessionState.SignedIn => "Sign in again before importing files.",
+        SessionState.SignedIn { Remembered: false } => "Choose “Keep me signed in on this device” when signing in to import files.",
+        _ when !isStored || copyState == OfflineCopy.Failed => "Windows could not store your data. Check device storage and sign in again.",
+        _ when CopyStatus?.Phase == SyncPhase.Offline => "Reconnect and sync before importing files.",
+        _ when CopyStatus is not { Phase: SyncPhase.Idle, LastSynced: not null } => "Finish syncing before importing files.",
+        _ => null,
+    };
+
+    internal SessionState.SignedIn? ImportOwner => session as SessionState.SignedIn;
+
+    internal bool BeginImport(SettingsPage source)
+    {
+        if (IsSaving || ImportRestriction is not null || !ReferenceEquals(SectionArea.Content, source)) return false;
+        Importing = true;
+        Top.IsEnabled = Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = false;
+        source.SettingsBusy(true);
+        return true;
+    }
+
+    internal void EndImport(SettingsPage source, SessionState.SignedIn owner)
+    {
+        Importing = false;
+        Top.IsEnabled = Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = true;
+        if (ReferenceEquals(SectionArea.Content, source)) source.SettingsBusy(false);
+        var target = deferredReminder;
+        deferredReminder = null;
+        if (target is not null && IsLoaded && !IsLocked && ReferenceEquals(session, owner)) Open(target);
+    }
+
+    internal void StopImport()
+    {
+        if (Importing && SectionArea.Content is SettingsPage settings) settings.StopImport();
+    }
+
     internal bool ChangingOfflineCopy { get; private set; }
     private ReminderTarget? deferredReminder;
     private bool deferredSync;
@@ -43,7 +86,7 @@ public sealed partial class MainPage
         Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = false;
         try
         {
-            source.CopyBusy(true);
+            source.SettingsBusy(true);
             // The core applies this operation to its current account. Keep navigation
             // closed from the identity check until the new storage state is known.
             var state = await core.SessionState();
@@ -71,7 +114,7 @@ public sealed partial class MainPage
             Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = true;
             var reminder = deferredReminder;
             deferredReminder = null;
-            if (ReferenceEquals(SectionArea.Content, source)) source.CopyBusy(false);
+            if (ReferenceEquals(SectionArea.Content, source)) source.SettingsBusy(false);
             if (Current() && reminder is not null && !IsLocked) Open(reminder);
             else if (Current() && restoreFocus) source.RestoreCopyFocus();
             if (deferredSync)

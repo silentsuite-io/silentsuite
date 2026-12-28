@@ -593,6 +593,7 @@ Check 'data that is locked until there is a connection' {
     Open-Preferences 'Import'
     Wait-Name 'Connect and sync to see connected calendars.' | Out-Null
     Assert (-not (Find-Id 'RefreshConnections')) 'no provider details while locked'
+    Assert (-not (Find-Id 'ImportEvent')) 'no import destinations while locked'
     Show-SettingsSection 'Experimental'
     Wait-Name 'Connect to the internet to change the offline copy.' | Out-Null
     Wait-Name 'Offline copy setting unavailable' | Out-Null
@@ -1539,6 +1540,33 @@ Check 'changing language updates navigation and keeps a local choice' {
     Wait-Name 'Calendar' $types::RadioButton | Out-Null
 }
 
+Check 'file import requires synced writable destinations and explicit Markdown opt-in' {
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'synced demo lists' { (Get-Sync) -like 'Synced *' } | Out-Null
+    Open-Preferences 'Import'
+    foreach ($kind in 'Event', 'Task', 'Contact') {
+        Wait-For "writable destination for $kind" { (Find-Id "Import${kind}List").Current.IsEnabled } | Out-Null
+    }
+    Assert (-not (Find-Id 'ImportNote')) 'Markdown off by default'
+    (Wait-Id 'ImportEvent').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'the native open picker' {
+        -not $script:window.Current.IsEnabled -and [Native]::Foreground() -eq $script:process.Id -and (Find-Id '2')
+    } | Out-Null
+    Send '{ESC}'
+    Wait-Name 'Import cancelled.' | Out-Null
+    Show-SettingsSection 'Experimental'
+    Switch-To 'MarkdownImport' $true
+    Wait-For 'setting saved' { (Find-Id 'MarkdownImport').Current.IsEnabled } | Out-Null
+    Show-SettingsSection 'Import'
+    Wait-Id 'ImportNote' | Out-Null
+    Wait-For 'note import ready' { (Find-Id 'ImportNote').Current.IsEnabled } | Out-Null
+    Assert (-not (Test-On 'RestoreHeaders')) 'keep the whole body by default'
+    Show-SettingsSection 'Experimental'
+    Switch-To 'MarkdownImport' $false
+    Wait-For 'setting saved' { (Find-Id 'MarkdownImport').Current.IsEnabled } | Out-Null
+}
+
 Check 'export from Settings shows counts and cancelling the save picker writes nothing' {
     Choose-Page 'Settings'
     Invoke-Element (Wait-Id 'SettingsExport')
@@ -1605,6 +1633,8 @@ Check 'connected calendars use the current account and support keyboard refresh'
     Wait-Event 'Stand-up' | Out-Null
     Open-Preferences 'Import'
     Wait-Name 'Studio' | Out-Null
+    Wait-Name 'Use the web app to import files for this account.' | Out-Null
+    Assert (-not (Find-Id 'ImportEvent')) 'no local file import for hosted accounts'
     Assert ((Wait-Id 'ConnectionDetail0').Current.Name -like 'Out of date · Last synced * · 2 pending') 'status, last sync and pending count'
     (Wait-Id 'RefreshConnections').SetFocus()
     Send '{ENTER}'

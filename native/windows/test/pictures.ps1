@@ -138,6 +138,14 @@ function Assert-CalendarFields {
         $reminder.Top -gt $end.Bottom -and $reminder.Bottom -le $corner.Top + $strip + $height) 'reminder spans both columns and fits'
 }
 
+function Wait-Import {
+    Wait-Name 'No connected calendars.' | Out-Null
+    if ((Get-Sync) -notlike 'Synced *') { Invoke-Element (Wait-Id 'SyncButton') }
+    Wait-For 'writable import destinations' { (Find-Id 'ImportContact').Current.IsEnabled } | Out-Null
+    $button = (Wait-Id 'ImportEvent').Current.BoundingRectangle
+    Assert ($button.Width -gt 0 -and $button.Right -le $corner.Left + $width) 'file picker fits'
+}
+
 function Take-SignIn {
     Log-Out
     Wait-Id 'PasswordField' | Out-Null
@@ -335,7 +343,7 @@ foreach ($theme in 'light', 'dark') {
                 ('Mobileapp', 'mobile'), ('Desktopbridge', 'desktop'), ('Experimental', 'experimental'),
                 ('Reportaproblem', 'report')) {
             Show-SettingsSection $route[0]
-            if ($route[0] -eq 'Import') { Wait-Name 'No connected calendars.' | Out-Null }
+            if ($route[0] -eq 'Import') { Wait-Import }
             if ($route[0] -eq 'Experimental') { Wait-OfflineCopy $false }
             Take "settings-$($route[1])"
         }
@@ -446,7 +454,7 @@ foreach ($theme in 'light', 'dark') {
         Wait-OfflineCopy $false
         Take 'settings-experimental'
         Show-SettingsSection 'Import'
-        Wait-Name 'No connected calendars.' | Out-Null
+        Wait-Import
         Take 'settings-import'
         Click-On 'Expand sidebar'
         Take-SignIn

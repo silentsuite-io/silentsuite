@@ -671,6 +671,118 @@ Check 'a task and a contact that another client changed at the same time keep bo
 Remove-Item $lose -ErrorAction Ignore
 
 $ready = { Wait-Event 'Kept' | Out-Null; Wait-Synced }
+# Use a native file dialog, not a path passed directly to the app. Keep the dialog
+# and preview out of failure logs. Only synthetic fixture data is used here.
+function Review-File([string] $Kind, [string] $File, [int] $MatchCount) {
+    $button = Wait-For 'an available destination' {
+        $element = Find-Id "Import$Kind"
+        if ($element -and $element.Current.IsEnabled) { $element }
+    } 70
+    Invoke-Element $button
+    Wait-For 'the native open dialog' {
+        -not $script:window.Current.IsEnabled -and [Native]::Foreground() -eq $script:process.Id -and (Find-Id '2')
+    } | Out-Null
+    Send '%n'
+    $edit = $auto::FocusedElement.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    $edit.SetValue($File)
+    Send '{ENTER}'
+    $expected = if ($MatchCount -eq 1) { '1 match' } else { "$MatchCount matches" }
+    Wait-For 'the duplicate decision and expected count' {
+        (Find-Id 'ContinueImport').Current.IsEnabled -and (Find-Id 'ImportStatus').Current.Name -like "*· $expected ·*"
+    } 70 | Out-Null
+    $skip = Get-Pattern (Wait-Id 'ImportSkip') ([Windows.Automation.SelectionItemPattern]::Pattern)
+    Assert $skip.Current.IsSelected 'each selection starts at Skip'
+    Assert (-not (Wait-Id 'SettingsAccount').Current.IsEnabled) 'navigation locked during review'
+    Assert (-not (Wait-Id 'AccountButton').Current.IsEnabled) 'account locked during review'
+}
+
+function Finish-Import([int] $Saved, [int] $Skipped) {
+    Invoke-Element (Wait-Id 'ContinueImport')
+    Wait-For 'final import counts and unlocked navigation' {
+        (Find-Id 'ImportStatus').Current.Name -eq "Import finished. $Saved saved · $Skipped skipped · 0 pending · 0 refused" -and
+            (Find-Id 'AccountButton').Current.IsEnabled
+    } 70 | Out-Null
+}
+
+$script:privateView = $true
+Check 'review each local import and verify cancellation, copies and replacement from another client' {
+    $source = Join-Path $env:SS_FIXTURE_WORK 'selection.vcf'
+    $card = New-ContactText 'Imported' 'Sample'
+    [IO.File]::WriteAllText($source, $card)
+    Open-Preferences 'Import'
+    Wait-Id 'ImportContact' | Out-Null
+    Assert (-not (Find-Id 'ImportNote')) 'Markdown requires opt-in'
+    Review-File 'Contact' $source 0
+    Invoke-Element (Wait-Id 'CancelImport')
+    Wait-For 'cancelled without submitting a batch' { (Find-Id 'ImportStatus').Current.Name -like 'Import cancelled.*' } | Out-Null
+    Assert (-not (Get-Stored 'FN:Imported Sample' 'contacts')) 'cancel wrote nothing'
+
+    Review-File 'Contact' $source 0
+    Finish-Import 1 0
+    $first = @(Get-Stored 'FN:Imported Sample' 'contacts')
+    Assert ($first.Count -eq 1) 'one new card'
+    [IO.File]::WriteAllText($source, $card.Replace('Imported Sample', 'Updated Sample'))
+    Review-File 'Contact' $source 1
+    Save-Screenshot 'real-import-duplicates'
+    Finish-Import 0 1
+    Assert (-not (Get-Stored 'FN:Updated Sample' 'contacts')) 'Skip left the stored card unchanged'
+    Review-File 'Contact' $source 1
+    Choose-Page 'Update'
+    Finish-Import 1 0
+    $updated = @(Get-Stored 'FN:Updated Sample' 'contacts')
+    Assert ($updated.Count -eq 1 -and $first[0].uid -eq $updated[0].uid) 'Update preserved item identity'
+    Review-File 'Contact' $source 1
+    Choose-Page 'Add copies'
+    Finish-Import 1 0
+    $copies = @(Get-Stored 'FN:Updated Sample' 'contacts')
+    Assert ($copies.Count -eq 2) 'one additional copy'
+    $ids = @($copies | ForEach-Object { ($_.content -split "\r?\n") -match '^UID:' } | Sort-Object -Unique)
+    Assert ($ids.Count -eq 2) 'copy has a different vCard UID'
+}
+
+Check 'the other client reads calendar, task and restored Markdown imports' {
+    $eventFile = Join-Path $env:SS_FIXTURE_WORK 'event.ics'
+    $tasks = Join-Path $env:SS_FIXTURE_WORK 'tasks.csv'
+    $note = Join-Path $env:SS_FIXTURE_WORK 'short.md'
+    [IO.File]::WriteAllText($eventFile, (New-Text 'From file' ([DateTime]::Today.AddDays(40))))
+    # Cross the 20-item boundary so only the first step can carry the decision.
+    $lines = @('TYPE,CONTENT') + @(1..21 | ForEach-Object { "task,From CSV $_" })
+    [IO.File]::WriteAllLines($tasks, [string[]]$lines)
+    [IO.File]::WriteAllText($note, "---`ntitle: `"Restored`"`n---`nMarkdown example")
+    Open-Preferences 'Experimental'
+    Switch-To 'MarkdownImport' $true
+    Wait-For 'the saved device preference' { (Find-Id 'MarkdownImport').Current.IsEnabled -and (Test-On 'MarkdownImport') } | Out-Null
+    Show-SettingsSection 'Import'
+    Wait-For 'note import ready' { (Find-Id 'ImportNote').Current.IsEnabled } | Out-Null
+    Toggle-Element (Wait-Id 'RestoreHeaders')
+    Review-File 'Note' $note 0
+    Finish-Import 1 0
+    $notes = @(Get-Stored 'Markdown example' 'notes')
+    Assert ($notes.Count -eq 1 -and $notes[0].meta.name -ceq 'Restored' -and $notes[0].content -ceq 'Markdown example') 'restored title and body'
+    Review-File 'Task' $tasks 0
+    # Hold the first reply until Stop is requested. Only the current batch can finish.
+    try {
+        Set-Content $lose 'hold'
+        Invoke-Element (Wait-Id 'ContinueImport')
+        Wait-For 'the first task transaction' { Get-Stored 'SUMMARY:From CSV' 'tasks' } 70 | Out-Null
+        Invoke-Element (Wait-Id 'CancelImport')
+    } finally { Remove-Item $lose -ErrorAction Ignore }
+    Wait-For 'stopped after the first batch' {
+        (Find-Id 'ImportStatus').Current.Name -like 'Import stopped.*20 saved · 0 skipped · 0 pending · 0 refused'
+    } 70 | Out-Null
+    Assert (@(Get-Stored 'SUMMARY:From CSV' 'tasks').Count -eq 20) 'no second batch after Stop'
+    Review-File 'Task' $tasks 20
+    Finish-Import 1 20
+    Assert (@(Get-Stored 'SUMMARY:From CSV' 'tasks').Count -eq 21) 'mixed reimport skipped duplicates'
+    Review-File 'Event' $eventFile 0
+    Finish-Import 1 0
+    Assert (@(Get-Stored 'SUMMARY:From file').Count -eq 1) 'event on the server'
+    Show-SettingsSection 'Experimental'
+    Switch-To 'MarkdownImport' $false
+    Wait-For 'Markdown disabled' { (Find-Id 'MarkdownImport').Current.IsEnabled -and -not (Test-On 'MarkdownImport') } | Out-Null
+}
+$script:privateView = $false
+
 Check 'closing the window while a change is being saved' {
     Open-Event 'Kept'
     Set-Text 'LocationBox' 'Room 6'
@@ -772,6 +884,9 @@ Check 'signing in for this time only' {
     Send-Password $env:SS_FIXTURE_PASSWORD
     Send-RecoveryCode $script:codes[3]
     Wait-Event 'Kept' | Out-Null
+    Open-Preferences 'Import'
+    Wait-Name 'Choose “Keep me signed in on this device” when signing in to import files.' | Out-Null
+    Assert (-not (Find-Id 'ImportContact').Current.IsEnabled) 'temporary session cannot import'
     Assert-Disk
 }
 

@@ -236,6 +236,13 @@
                   Text="Save an encrypted copy on this device. Anyone who can open the app can read it. Offline data may be out of date. Signing out removes the copy. With this off, you need a connection to load your data when you reopen the app. Queued changes stay on this device until they sync." />
               <TextBlock x:Name="CopyMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
             </StackPanel>
+            <StackPanel x:Name="MarkdownCard" Style="{StaticResource Card}" Background="{ThemeResource surface}" Visibility="Collapsed">
+              <ToggleSwitch x:Name="MarkdownImport" Header="Import Markdown notes" Toggled="OnMarkdownImport" IsEnabled="False"
+                  AutomationProperties.Name="Import Markdown notes" />
+              <TextBlock Text="Choose Markdown files in Settings › Import. This setting applies to this account on this device."
+                  Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              <TextBlock x:Name="MarkdownStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+            </StackPanel>
           </StackPanel>
           <StackPanel x:Name="ImportFields" Spacing="24" Visibility="Collapsed">
             <StackPanel x:Name="ConnectionsCard" Style="{StaticResource Card}" Visibility="Collapsed">
@@ -254,9 +261,32 @@
             </StackPanel>
             <StackPanel Spacing="4">
               <TextBlock Text="Import Data" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
-              <TextBlock Text="Open Settings › Import in the web app to import calendar events, tasks and contacts."
-                  Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              <TextBlock x:Name="ImportIntro" Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              <TextBlock x:Name="ImportRestrictionText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
             </StackPanel>
+            <StackPanel x:Name="ImportActivity" KeyDown="OnImportKey" Spacing="12" Visibility="Collapsed">
+              <TextBlock x:Name="ImportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+              <StackPanel x:Name="ImportReview" Style="{StaticResource Card}" Visibility="Collapsed">
+                <ListView x:Name="ImportTitles" MaxHeight="112" SelectionMode="None" AutomationProperties.Name="Items to import" />
+                <TextBlock Text="What should happen to the matches?" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level3" />
+                <RadioButton x:Name="ImportSkip" GroupName="Duplicates" Content="Skip" AutomationProperties.Name="Skip"
+                    AutomationProperties.HelpText="Keep the existing items and import only new ones." />
+                <TextBlock Text="Keep the existing items and import only new ones." Style="{StaticResource Label}" />
+                <RadioButton x:Name="ImportAddCopies" GroupName="Duplicates" Content="Add copies" AutomationProperties.Name="Add copies"
+                    AutomationProperties.HelpText="Keep both versions of each match." />
+                <TextBlock Text="Keep both versions of each match." Style="{StaticResource Label}" />
+                <RadioButton x:Name="ImportUpdate" Checked="ImportActionChanged" Unchecked="ImportActionChanged" GroupName="Duplicates" Content="Update" AutomationProperties.Name="Update"
+                    AutomationProperties.HelpText="Replace matching items. Changes you made in SilentSuite will be lost." />
+                <TextBlock Text="Replace matching items. Changes you made in SilentSuite will be lost. Ambiguous matches are skipped." Style="{StaticResource Label}" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="12">
+                <Button x:Name="CancelImport" Content="Cancel" Click="OnCancelImport" Visibility="Collapsed" Style="{StaticResource OutlineButton}" />
+                <Button x:Name="ContinueImport" Content="Continue" Click="OnContinueImport" Visibility="Collapsed" Style="{StaticResource MainButton}" />
+              </StackPanel>
+            </StackPanel>
+            <ContentControl x:Name="ImportOptions" IsTabStop="False" HorizontalContentAlignment="Stretch">
+              <StackPanel x:Name="ImportRows" Spacing="24" />
+            </ContentControl>
           </StackPanel>
           <StackPanel x:Name="Other" Style="{StaticResource Card}" Visibility="Collapsed">
             <TextBlock x:Name="SectionTitle" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />

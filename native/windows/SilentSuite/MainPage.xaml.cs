@@ -140,7 +140,7 @@ public sealed partial class MainPage : UserControl
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
     internal bool WritingExport { get; set; }
-    internal bool IsSaving => WritingExport || ChangingOfflineCopy || savingSettings || Editor?.IsSaving == true;
+    internal bool IsSaving => WritingExport || HoldingSettings || savingSettings || Editor?.IsSaving == true;
     internal Task<bool> FlushNote() => Editor?.FlushNote() ?? Task.FromResult(true);
 
     internal string? TextIsLost() => HasUnsavedText ? $"The open {Editor!.Kind} is not saved." : null;
@@ -279,7 +279,11 @@ public sealed partial class MainPage : UserControl
         else
         {
             ShowSectionAvailability();
-            if (SectionArea.Content is SettingsPage current) current.ShowOfflineCopy();
+            if (SectionArea.Content is SettingsPage current)
+            {
+                current.ShowOfflineCopy();
+                current.ShowImportAccess();
+            }
         }
         var changes = await core.WaitingChanges();
         if (request != syncRequest) return;
@@ -351,6 +355,7 @@ public sealed partial class MainPage : UserControl
 
     private void SignOut() => Try(async () =>
     {
+        if (Importing) { Tell("Finish or cancel the import before logging out."); return; }
         if (WritingExport) { Tell("Wait for the export to finish before logging out."); return; }
         if (savingSettings || ChangingOfflineCopy) { Tell("Wait for settings to finish saving before logging out."); return; }
         if (!Tasks.LeaveRow() || !await LeaveNote()) return;
@@ -417,7 +422,7 @@ public sealed partial class MainPage : UserControl
     internal void Open(ReminderTarget target) => Try(async () =>
     {
         if (IsEditing) return;
-        if (ChangingOfflineCopy)
+        if (HoldingSettings)
         {
             // Resume the most recent reminder click only in this same session.
             deferredReminder = target;
@@ -432,7 +437,7 @@ public sealed partial class MainPage : UserControl
         Side.Choose(page);
         // After a start without a window they may not be there yet.
         await sections[page].LoadCollections();
-        if (ChangingOfflineCopy) deferredReminder ??= target;
+        if (HoldingSettings) deferredReminder ??= target;
         else if (place == page && !IsEditing) await sections[page].Open(id);
     });
 
@@ -446,10 +451,10 @@ public sealed partial class MainPage : UserControl
     // Shows what was typed on top of what is there now.
     private void OpenWaiting(WaitingChange change) => Try(async () =>
     {
-        if (IsEditing || ChangingOfflineCopy) return;
+        if (IsEditing || HoldingSettings) return;
         // The note may be older than the last sync, and the change saved or on its way again.
         waiting = await core.WaitingChanges();
-        if (ChangingOfflineCopy || waiting.FirstOrDefault(entry => entry.ChangeId == change.ChangeId)
+        if (HoldingSettings || waiting.FirstOrDefault(entry => entry.ChangeId == change.ChangeId)
             is not { State: not WaitingState.Waiting } entry) return;
         var page = entry.Content switch
         {
@@ -462,7 +467,7 @@ public sealed partial class MainPage : UserControl
         var section = sections[page];
         await section.LoadCollections();
         var form = await section.FormFor(entry);
-        if (form is not null && !IsEditing && !ChangingOfflineCopy) Edit(form, entry.ChangeId);
+        if (form is not null && !IsEditing && !HoldingSettings) Edit(form, entry.ChangeId);
     });
 
     // A change made in a list. False if it was not saved, and then a note says so.
@@ -522,7 +527,7 @@ public sealed partial class MainPage : UserControl
 
     private async void Navigate(Place chosen)
     {
-        if (ChangingOfflineCopy)
+        if (HoldingSettings)
         {
             if (chosen != place) Side.Choose(place);
             return;

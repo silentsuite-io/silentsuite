@@ -281,10 +281,12 @@ public sealed partial class SettingsPage : UserControl
         page.ChangeOfflineCopy(this, KeepOfflineCopy.IsOn);
     }
 
-    internal void CopyBusy(bool saving)
+    internal void SettingsBusy(bool saving)
     {
         foreach (var link in links.Values) link.IsEnabled = !saving;
         Back.IsEnabled = !saving;
+        RefreshConnections.IsEnabled = ManageConnections.IsEnabled = !saving;
+        ShowImportAccess();
         ShowOfflineCopy();
     }
 
@@ -409,6 +411,7 @@ public sealed partial class SettingsPage : UserControl
     {
         detailRequest++;
         ClearConnections();
+        ClearImport();
         if (hostedSession) status.Text = "Hosted";
         AccountDetails.Children.Clear();
         ExportRows.Children.Clear();
@@ -423,9 +426,10 @@ public sealed partial class SettingsPage : UserControl
         if (administration is not null)
             administration.Visibility = narrow && signedIn && !page.IsLocked ? Visibility.Visible : Visibility.Collapsed;
         if (!IsLoaded || overview) return;
-        if (selected == "Import")
+        if (selected is "Import" or "Experimental")
         {
-            ShowConnections();
+            if (selected == "Import") ShowConnections();
+            LoadImport(detailRequest);
             return;
         }
         if (selected == "Export")
@@ -542,7 +546,7 @@ public sealed partial class SettingsPage : UserControl
         var compact = XamlRoot is { } root && root.Size.Width < 1024;
         if (narrow == compact) return;
         narrow = compact;
-        overview = narrow && !page.ChangingOfflineCopy;
+        overview = narrow && !page.HoldingSettings;
         Show();
     }
 
@@ -624,6 +628,7 @@ public sealed partial class SettingsPage : UserControl
             SectionTitle.Text = page.Translate(selected);
             Description.Text = $"{links[selected].Tag}. Open Settings in the web app to use this section.";
         }
+        if (page.Importing) return;
         Scroll.ChangeView(null, 0, null, true);
         ShowDetails();
     }

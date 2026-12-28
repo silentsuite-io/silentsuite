@@ -364,6 +364,54 @@ await Check("the session file keeps a session that only Windows can read", () =>
     return Task.CompletedTask;
 });
 
+await Check("import reads basenames and timestamps and enforces limits before preview", async () =>
+{
+    var folder = Directory.CreateTempSubdirectory("imports-").FullName;
+    try
+    {
+        var path = Path.Combine(folder, "Grüße.MD");
+        var csv = Path.Combine(folder, "tasks.csv");
+        var ics = Path.Combine(folder, "tasks.ics");
+        File.WriteAllBytes(path, [65, 66]);
+        var file = (await SilentSuite.ImportReader.Read(ListKind.Note, [path], default)).Single();
+        Equal("Grüße.MD", file.Name);
+        True(file.Bytes.SequenceEqual(new byte[] { 65, 66 }), "unchanged bytes");
+        Equal((long?)new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds(), file.ModifiedMs);
+        File.WriteAllText(csv, "TYPE,CONTENT");
+        File.WriteAllText(ics, "BEGIN:VCALENDAR");
+        var tasks = await SilentSuite.ImportReader.Read(ListKind.Task, [csv, ics], default);
+        Equal("tasks.csv", tasks[0].Name);
+        Equal("tasks.ics", tasks[1].Name);
+
+        async Task Reject(ListKind kind, string[] paths)
+        {
+            try
+            {
+                await SilentSuite.ImportReader.Read(kind, paths, default);
+                throw new Exception("accepted invalid import");
+            }
+            catch (InvalidDataException) { }
+        }
+        await Reject(ListKind.Event, [csv]);
+        await Reject(ListKind.Contact, [ics]);
+        await Reject(ListKind.Note, Enumerable.Repeat(path, 10_001).ToArray());
+        using (var stream = File.OpenWrite(path)) stream.SetLength(512 * 1024 + 1);
+        await Reject(ListKind.Note, [path]);
+        using (var stream = File.OpenWrite(ics)) stream.SetLength(10 * 1024 * 1024 + 1);
+        await Reject(ListKind.Task, [ics]);
+        var vcf = Path.Combine(folder, "contacts.vcf");
+        using (var stream = File.OpenWrite(vcf)) stream.SetLength(50 * 1024 * 1024 + 1);
+        await Reject(ListKind.Contact, [vcf]);
+        try
+        {
+            await SilentSuite.ImportReader.Read(ListKind.Task, [csv], new CancellationToken(true));
+            throw new Exception("continued a cancelled import");
+        }
+        catch (OperationCanceledException) { }
+    }
+    finally { Directory.Delete(folder, recursive: true); }
+});
+
 await Check("export includes every demo list and uses flat Markdown names", async () =>
 {
     using var core = CoreClient.Fake(today);

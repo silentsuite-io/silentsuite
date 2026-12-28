@@ -255,6 +255,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         var (wasSaving, before) = (main?.IsSaving == true, Reasons);
+        main?.StopImport();
         main?.NotifyCopyClosing();
         while (main?.IsSaving == true) await Task.Delay(100);
         // An editor that is still open says what went wrong, and that must be seen.
@@ -274,8 +275,9 @@ public sealed partial class MainWindow : Window
     {
         if (isClosed) return;
         // Let the writer finish or remove its temporary file before disposing the core.
+        main?.StopImport();
         main?.NotifyCopyClosing();
-        while (main?.WritingExport == true || main?.ChangingOfflineCopy == true) await Task.Delay(100);
+        while (main?.WritingExport == true || main?.HoldingSettings == true) await Task.Delay(100);
         if (isClosed) return;
         if (main is { } page && !await page.FlushNote())
         {
