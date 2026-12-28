@@ -240,7 +240,12 @@ function Select-SecondReminder([string] $Option) {
 }
 
 function Take-EventReminders {
+    # The browser opens Week 52. Month also contains the earlier December 8 occurrence.
+    Send '^2'
+    Wait-Name 'Week 52' | Out-Null
     Open-Event 'Planning'
+    $start = [DateTime]::Parse(((Get-Text 'StartDate') -replace '\u200e'))
+    Assert ($start.Date -eq [datetime]::new(2026, 12, 22)) 'the same Planning occurrence as the web app'
     Show-RepeatOptions
     Assert ((Get-Number 'IntervalBox') -eq 2) 'Planning repeats every two weeks'
     Select-RepeatEnd 'After'
@@ -263,6 +268,8 @@ function Take-EventReminders {
     Invoke-Element (Wait-Id 'CloseButton')
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Closed
+    Send '^1'
+    Wait-Name 'Show week of Thursday, December 24, 2026' $types::Button | Out-Null
     Open-Event 'Zahnarzt Müller'
     Wait-Name 'No reminders' | Out-Null
     Take 'calendar-edit'

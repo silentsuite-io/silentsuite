@@ -147,22 +147,26 @@
           Text="The schedule changed. Review the date, repeat and reminders before saving."
           TextWrapping="Wrap"
           Visibility="Collapsed" />
-      <StackPanel Spacing="8">
+      <StackPanel Spacing="8" Padding="12" CornerRadius="12" BorderThickness="1"
+          BorderBrush="{ThemeResource border}" Background="{ThemeResource background}">
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="20" />
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
-          <ComboBox x:Name="RepeatBox" Header="Repeat" AutomationProperties.Name="Repeat frequency"
+          <local:Icon Symbol="repeat-2" FontSize="14" VerticalAlignment="Center"
+              Foreground="{ThemeResource primary-text}" />
+          <ComboBox x:Name="RepeatBox" Grid.Column="1" FontSize="12" AutomationProperties.Name="Repeat frequency"
               HorizontalAlignment="Stretch" Background="{ThemeResource surface}" />
-          <Button x:Name="RepeatToggle" Grid.Column="1" Content="Custom" VerticalAlignment="Bottom"
+          <Button x:Name="RepeatToggle" Grid.Column="2" Content="Custom" VerticalAlignment="Center"
               Style="{StaticResource QuietButton}" Foreground="{ThemeResource primary-text}" FontSize="12"
               Padding="8,4" Click="OnRepeatToggle" Visibility="Collapsed" />
         </Grid>
-        <TextBlock x:Name="PatternNote" Margin="24,0,0,0" TextWrapping="Wrap" Visibility="Collapsed"
+        <TextBlock x:Name="PatternNote" Margin="52,0,0,0" TextWrapping="Wrap" Visibility="Collapsed"
             FontSize="12" Foreground="{ThemeResource muted}" AutomationProperties.LiveSetting="Polite"
             Text="The original repeat days are kept. Changing the frequency replaces them." />
-        <StackPanel x:Name="RepeatFields" Spacing="8" Margin="24,0,0,0" Padding="8" CornerRadius="6"
+        <StackPanel x:Name="RepeatFields" Spacing="4" Margin="52,0,0,0" Padding="8" CornerRadius="6"
             BorderThickness="1" BorderBrush="{ThemeResource border}" Background="{ThemeResource surface}"
             Visibility="Collapsed">
           <StackPanel Orientation="Horizontal" Spacing="8">
@@ -226,7 +230,10 @@
             FontSize="12" Padding="12,4" MinHeight="30" CornerRadius="16" Foreground="{ThemeResource primary-text}"
             BorderBrush="{ThemeResource primary-text}" AutomationProperties.Name="Add reminder" />
       </Grid>
-      <TextBlock x:Name="NoReminders" Text="No reminders" Foreground="{ThemeResource muted}" />
+      <Border x:Name="NoReminders" Padding="12" CornerRadius="12" BorderThickness="1"
+          BorderBrush="{ThemeResource border}" Background="{ThemeResource background}">
+        <TextBlock Text="No reminders" Foreground="{ThemeResource muted}" />
+      </Border>
       <StackPanel x:Name="ReminderRows" Spacing="12" />
       <TextBlock x:Name="ReminderLimit" Text="You can add up to 16 reminders, including imported reminders."
           Visibility="Collapsed" TextWrapping="Wrap" Foreground="{ThemeResource muted}" AutomationProperties.LiveSetting="Polite" />
