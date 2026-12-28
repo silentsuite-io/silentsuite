@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import logging
+import re
 import typing as t
 
 import msgpack
@@ -88,6 +89,16 @@ class WebDavTarget(BaseModel):
     nextcloud: bool
 
 
+class GoogleTarget(BaseModel):
+    """What Google gave the browser. The worker exchanges it for the permission, which this server never sees."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: t.Literal["gdrive"]
+    code: str
+    codeVerifier: str
+
+
 class ConnectResponse(LoginResponse, MfaStepUpFields):
     target: bytes
 
@@ -116,20 +127,38 @@ class Change(BaseModel):
     keep: t.Optional[Keep] = None
 
 
-def proof_message(target: WebDavTarget) -> bytes:
+def proof_message(target: t.Union[WebDavTarget, GoogleTarget]) -> bytes:
     """Canonical request bytes, matching packages/core's cloudBackupTargetDigest before hashing."""
+    if isinstance(target, GoogleTarget):
+        fields = (target.kind, target.code, target.codeVerifier)
+    else:
+        fields = (target.kind, target.url, target.username, target.password, "1" if target.nextcloud else "0")
     message = bytearray()
-    for field in (target.kind, target.url, target.username, target.password, "1" if target.nextcloud else "0"):
+    for field in fields:
         encoded = field.encode()
         message.extend(len(encoded).to_bytes(4, "big"))
         message.extend(encoded)
     return bytes(message)
 
 
-def proof_digest(target: WebDavTarget) -> bytes:
+def proof_digest(target: t.Union[WebDavTarget, GoogleTarget]) -> bytes:
     # The login key signs a commitment to the entire request destination. This transient
     # value must never be stored as a password verifier or used as the folder identifier.
     return hashlib.sha256(proof_message(target)).digest()
+
+
+def _address(target: t.Union[WebDavTarget, GoogleTarget]):
+    """Refuse what cannot work. Returns the folder's address, which Google Drive does not have."""
+    if isinstance(target, GoogleTarget):
+        # The limits are Google's for codes, with room to spare, and those of RFC 7636 for the verifier.
+        if not (re.fullmatch(r"[\x21-\x7e]{1,512}", target.code)
+                and re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", target.codeVerifier)):
+            raise CloudError("invalid")
+        return None
+    return WebDav(
+        target.url, target.username, target.password, nextcloud=target.nextcloud,
+        allow_private=settings.ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE,
+    ).address
 
 
 @router.get("/")
@@ -141,10 +170,11 @@ def status(user: UserType = Depends(backup_user)):
 def connect(data: Connect, request: Request, user: UserType = Depends(backup_user)):
     """Connect a folder. This hands the account's wrapped key to that folder, so like a password change it needs
     the password and the second factor. A stolen session must not be enough."""
-    if data.target.get("kind") != "webdav":
+    kind = data.target.get("kind")
+    if kind != "webdav" and not (kind == "gdrive" and control.google()):
         raise HttpError("unsupported_kind", "This kind of cloud is not supported.")
     try:
-        target = WebDavTarget(**data.target)
+        target = (WebDavTarget if kind == "webdav" else GoogleTarget)(**data.target)
     except ValidationError:
         raise HttpError("invalid_request", "Invalid request.") from None
     proof = data.response_data
@@ -156,10 +186,7 @@ def connect(data: Connect, request: Request, user: UserType = Depends(backup_use
         raise HttpError("wrong_target", "The signature is for another folder.")
     # Refuse what cannot work before a one-time code is used up.
     try:
-        address = WebDav(
-            target.url, target.username, target.password, nextcloud=target.nextcloud,
-            allow_private=settings.ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE,
-        ).address
+        address = _address(target)
     except CloudError as error:
         raise HttpError(error.code, "This address or login cannot be used.") from None
     if not control.allowed(user):

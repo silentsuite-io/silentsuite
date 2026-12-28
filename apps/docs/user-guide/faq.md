@@ -55,6 +55,12 @@ No. Your encryption keys are derived from your password, and the server never ha
 
 Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so the import and export tools do not send plaintext to the server. Your browser also encrypts [Markdown notes you import](./import-notes.md) and decrypts notes you export.
 
+### Can SilentSuite back up my data automatically?
+
+Automatic backups are experimental and off by default. They are not available yet on the hosted service. When available, they will require Premium. Self-hosted server operators can choose whether to offer them. The server saves encrypted copies to your own Nextcloud or another WebDAV server. You open a copy on your computer with your password, without a SilentSuite server. The server keeps a login to your cloud for this, and anyone who gets a backup file can try to guess your password. See [Automatic backups](./automatic-backups.md) before you turn it on.
+
+You can also save a copy yourself at any time under **Settings → Export**. Those files are not encrypted.
+
 ## Apps & Devices
 
 ### How do I install the Android app?

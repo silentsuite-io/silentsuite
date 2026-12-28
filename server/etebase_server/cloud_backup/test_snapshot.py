@@ -260,6 +260,35 @@ def test_hosted_access_limits_what_is_included(alice, bob, user_factory, monkeyp
     chosen.members.filter(user=alice).update(preferred=True)
     assert uids(backup(alice)[0]) == [own.uid, chosen.uid]
 
+    original_choice = hosted.incoming_choice
+
+    def snapshot_choice(pk):
+        assert connection.in_atomic_block
+        return original_choice(pk)
+
+    monkeypatch.setattr(hosted, "incoming_choice", snapshot_choice)
+    chosen.members.filter(user=alice).update(preferred=False)
+    other.members.filter(user=alice).update(preferred=True)
+    assert uids(backup(alice)[0]) == [own.uid, other.uid]
+
+
+def test_new_share_owner_after_plan_lookup_requires_a_fresh_snapshot(alice, bob, user_factory, monkeypatch):
+    carol = user_factory("carol-login", "carol@example.com")
+    _add_member(_add_collection(bob), alice, models.AccessLevels.READ_WRITE)
+    new_share = _add_collection(carol)
+
+    def lookup(pk):
+        assert not connection.in_atomic_block
+        if pk == bob.pk:
+            _add_member(new_share, alice, models.AccessLevels.READ_WRITE)
+        return "premium"
+
+    monkeypatch.setattr(hosted, "enabled", lambda: True)
+    monkeypatch.setattr(hosted, "plan", lookup)
+    with pytest.raises(hosted.HttpError) as error:
+        backup(alice)
+    assert error.value.status_code == 503
+
 
 def test_a_missing_chunk_file_is_reported_and_the_rest_is_kept(alice):
     collection = _add_collection(alice)
@@ -318,15 +347,38 @@ def test_no_record_passes_the_format_limit(alice, sizes, repeats, written):
     assert len(data) < snapshot.RECORD_MAX
 
 
+def test_encoded_record_limit_includes_metadata(monkeypatch):
+    stream = BytesIO()
+    out = snapshot._Records(stream, 4096)
+    record = {"meta": b"a" * 80, "chunks": [b"b" * 440]}
+    length = len(snapshot.msgpack_encode(record))
+    monkeypatch.setattr(snapshot, "RECORD_MAX", length - 1)
+    with pytest.raises(snapshot.TooLarge):
+        out.add(record)
+    assert not stream.getvalue()
+    monkeypatch.setattr(snapshot, "RECORD_MAX", length)
+    out.add(record)
+    assert len(stream.getvalue()) == length + 4
+
+
+def test_short_write_cannot_report_success(alice):
+    class ShortWrite(BytesIO):
+        def write(self, data):
+            return super().write(data[:-1])
+
+    with pytest.raises(OSError, match="Incomplete backup write"):
+        raw_backup(alice, ShortWrite())
+
+
 def test_a_file_may_be_exactly_the_allowed_size(alice):
     add_item(_add_collection(alice), b"one")
     data, _ = raw_backup(alice)
     assert raw_backup(alice, max_bytes=len(data))[0] == data
-    for max_bytes in (len(data) - 1, len(data) // 2, 0):
+    for max_bytes in (len(data) - 1, len(data) // 2, len(snapshot.MAGIC) - 1, 0):
         stream = BytesIO()
         with pytest.raises(snapshot.TooLarge):
             snapshot.write_backup(alice, stream, max_bytes)
-        assert len(stream.getvalue()) <= max(max_bytes, len(snapshot.MAGIC))
+        assert len(stream.getvalue()) <= max_bytes
 
 
 def test_a_chunk_that_passes_the_allowed_size_is_not_read(alice):

@@ -206,6 +206,24 @@ if failures:
 print("effective configuration matches the self-host compatibility contract")
 PY
 
+echo "== The backup profile adds one worker and changes nothing else =="
+(
+  cd "$WORKDIR"
+  docker compose --profile cloud-backup config --format json > backup.json
+  python3 - <<'PY'
+import json
+
+base = json.load(open("effective.json"))
+full = json.load(open("backup.json"))
+worker = full["services"].pop("cloud-backup")
+assert full["volumes"].pop("cloud_backup_key")
+assert full == base, "the backup profile changed another service"
+assert "ports" not in worker and set(worker["networks"]) == {"silentsuite"}
+assert {(v["target"], v.get("read_only", False)) for v in worker["volumes"]} == {
+    ("/backup-key", False), ("/data", True), ("/etc/etebase-server/etebase-server.ini", True)}
+PY
+)
+
 echo "== The web app option adds one isolated service =="
 mkdir "$WORKDIR/web"
 cp "$WORKDIR/docker-compose.yml" "$WORKDIR/.env" "$WORKDIR/success.html" "$WORKDIR/etebase-server.ini" "$WORKDIR/web/"

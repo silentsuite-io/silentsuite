@@ -48,7 +48,9 @@ class _Records:
         self.size = 0
 
     def write(self, data: bytes):
-        self.stream.write(data)
+        self.check_room(len(data))
+        if self.stream.write(data) != len(data):
+            raise OSError("Incomplete backup write")
         self.sha256.update(data)
         self.size += len(data)
 
@@ -58,6 +60,8 @@ class _Records:
 
     def add(self, record: t.Dict[str, t.Any]):
         body = msgpack_encode(record)
+        if len(body) > RECORD_MAX:
+            raise TooLarge
         self.check_room(4 + len(body))
         self.write(struct.pack(">I", len(body)))
         self.write(body)
@@ -93,10 +97,15 @@ def write_backup(user: UserType, stream: t.BinaryIO, max_bytes: int) -> t.Tuple[
     """Write the backup and return the file's size, its hex SHA-256 and the counts of its end record.
 
     Must not be called inside a transaction. `damaged` counts the chunks written without content.
-    Raises TooLarge, leaving an unfinished file, when the file would be larger than `max_bytes`.
+    Raises TooLarge, leaving an unfinished file, if the file or a record exceeds its limit.
     """
-    # On a hosted server this asks for plans over the network, so it comes before the transaction.
-    accessible = hosted.accessible(models.Collection.objects.filter(members__user=user), user.pk)
+    # Resolve remote plans first, but read membership and preferred shares in the snapshot.
+    memberships = models.Collection.objects.filter(members__user=user)
+    plans = {}
+    if hosted.enabled():
+        owners = hosted.incoming_owners(memberships, user.pk)
+        if owners:
+            plans = {pk: hosted.plan(pk) for pk in owners | {user.pk}}
     # "medium" leaves chunk contents out: the sync API's own reading fails on a missing file and
     # omits repeated chunks above a budget.
     context = Context(user, "medium")
@@ -114,6 +123,7 @@ def write_backup(user: UserType, stream: t.BinaryIO, max_bytes: int) -> t.Tuple[
                 cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
 
         info = models.UserInfo.objects.get(owner=user)
+        accessible = hosted.accessible(memberships, user.pk, plans=plans)
         out.write(MAGIC)
         out.add(
             {

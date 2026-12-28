@@ -22,6 +22,8 @@ This re-pulls the image already pinned in `.env`, recreates the containers, and 
 
 ## Upgrading to a New Version
 
+If you use the optional backup worker, stop it before upgrading with `docker compose stop cloud-backup`. After a successful upgrade, restart it with `docker compose --profile cloud-backup up -d`.
+
 The updater supports standard Compose installations from `v0.5.21-beta.2`,
 `v0.5.22-beta`, `v0.5.23-beta`, and later compatible releases. It requires
 Docker Compose v2, `jq`, and `flock`. The two named volumes and the installer’s
@@ -41,7 +43,7 @@ An installed updater only accepts the server settings it knows. It refuses a
 release that adds others, with “The target changes the installed Compose
 services or resource bindings.” It stops before taking sync offline. Use the
 staged steps below for that upgrade. They are needed when you move from
-`v0.6.0-beta` or earlier to a later release.
+`v0.6.0-beta` or earlier to a later release. Also use them when upgrading from `v0.6.1-beta` to a release that adds the optional backup worker.
 
 Stage the published target with your installed installer, then run the updater
 from the staged release. The sibling directory must be new.

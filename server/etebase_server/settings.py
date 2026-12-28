@@ -101,6 +101,14 @@ ETEBASE_CLOUD_BACKUP_SPOOL_DIR = os.environ.get("ETEBASE_CLOUD_BACKUP_SPOOL_DIR"
 ETEBASE_CLOUD_BACKUP_MAX_BYTES = env_byte_limit("ETEBASE_CLOUD_BACKUP_MAX_BYTES", 268435456, 1048576, 424673280)
 # A comma-separated list of login names. When set, everyone else sees a server without this feature.
 ETEBASE_CLOUD_BACKUP_ONLY = os.environ.get("ETEBASE_CLOUD_BACKUP_ONLY", "")
+# Google Drive as a place for backups. Not offered without these. The operator registers a web client in an own
+# Google project that only uses the drive.file permission. The address is <web app>/google-drive-callback, exactly
+# as registered there. The server and the worker need both.
+ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_ID = os.environ.get("ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_ID", "")
+ETEBASE_CLOUD_BACKUP_GOOGLE_REDIRECT_URI = os.environ.get("ETEBASE_CLOUD_BACKUP_GOOGLE_REDIRECT_URI", "")
+# For the worker only: a file with the client secret and nothing else, readable only by its owner. The server
+# that answers requests must not be able to read it.
+ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_SECRET_FILE = os.environ.get("ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_SECRET_FILE", "")
 # Only trust X-Forwarded-For when an operator explicitly says the server is
 # behind a proxy that overwrites the header.
 ETEBASE_BEHIND_PROXY = env_flag("ETEBASE_BEHIND_PROXY")
