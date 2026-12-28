@@ -1,8 +1,14 @@
 import type { ReactNode } from 'react'
-import { render } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { fireEvent, render } from '@testing-library/react'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import AuthenticatedShell from '@/app/(app)/authenticated-shell'
 
+const platform = vi.hoisted(() => ({ android: false }))
+vi.mock('@/app/lib/android-bundle', async (original) => ({
+  ...await original<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return platform.android },
+}))
+vi.mock('@/app/providers/android-reminder-provider', () => ({ AndroidReminderProvider: ({ children }: { children: ReactNode }) => <>{children}</> }))
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 vi.mock('@/app/stores/use-auth-store', () => ({
   useAuthStore: (selector: (state: unknown) => unknown) => selector({ user: { id: 'user-a' }, isDegraded: () => false, isReadOnly: () => false }),
@@ -44,4 +50,23 @@ it('gives way to an open note that is fitted above an iPhone keyboard (notes/vis
   expect(shell).toHaveClass('max-h-[var(--note-fit-height,none)]')
   // The room kept for the bottom nav goes while the nav is behind the keyboard.
   expect(container.querySelector('#main-content')).toHaveClass('pb-[max(5rem,var(--bottom-nav-height,0px))]', '[[data-note-fit=on]_&]:pb-2')
+})
+
+it('keeps the active Android dialog field in view when the keyboard resizes the window', () => {
+  platform.android = true
+  onTestFinished(() => { platform.android = false })
+  const { unmount } = render(<AuthenticatedShell><div /></AuthenticatedShell>)
+  const { getByRole } = render(<div role="dialog"><textarea defaultValue="Draft" /></div>)
+  const field = getByRole('textbox') as HTMLTextAreaElement
+  const scroll = vi.fn()
+  field.scrollIntoView = scroll
+  field.focus()
+  field.setSelectionRange(1, 3)
+  fireEvent.resize(window)
+  expect(scroll).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+  expect(field).toHaveFocus()
+  expect([field.value, field.selectionStart, field.selectionEnd]).toEqual(['Draft', 1, 3])
+  unmount()
+  fireEvent.resize(window)
+  expect(scroll).toHaveBeenCalledTimes(1)
 })
