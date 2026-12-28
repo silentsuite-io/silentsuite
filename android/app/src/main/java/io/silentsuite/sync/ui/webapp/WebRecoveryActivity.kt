@@ -54,6 +54,12 @@ class WebRecoveryActivity : BaseActivity() {
         retry = findViewById(R.id.web_recovery_retry)
         retry.setOnClickListener {
             if (!canRetry()) return@setOnClickListener
+            // Sign-in options sit over the live form. Reopening its writer in a shared task
+            // would discard unfinished input. After process death there may be no form to resume.
+            if (reason == WebHome.RecoveryReason.SIGN_IN && WebCalendar.get().hasLiveHome(row, taskId)) {
+                finish()
+                return@setOnClickListener
+            }
             retry.isEnabled = false
             if (WebHome.open(this, row)) {
                 finish()

@@ -217,6 +217,12 @@ internal class WebCalendar private constructor(private val context: Context) {
     }
 
     @MainThread
+    internal fun hasLiveHome(row: ExactAccountIdentity, taskId: Int): Boolean =
+        views.values.any { group ->
+            group.any { it.isHome && it.taskId == taskId && it.matchesBoundRow(row) }
+        }
+
+    @MainThread
     fun open(context: Context, row: ExactAccountIdentity, home: Boolean = false, upgrade: Boolean = false): Boolean {
         val profile = enabledProfile(row) ?: return false
         val existing = views[profile.name]?.firstOrNull { it.isInternalView() }

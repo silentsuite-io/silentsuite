@@ -761,6 +761,16 @@ class WebAppActivityRuntimeTest {
                 awaitPage(scenario, START_TITLE)
                 assertEquals(true, evaluateOrNull(scenario, "window.unfinishedInput"))
                 UiDevice.getInstance(instrumentation).pressBack()
+                val beforeCancel = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
+                onMain { assertTrue(beforeCancel.findViewById<View>(R.id.web_recovery_sign_out).performClick()) }
+                awaitSignOutReview(account)
+                onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
+                awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
+                UiDevice.getInstance(instrumentation).pressBack()
+                await("Back after Cancel restores sign-in") { true.takeIf { scenario.state == Lifecycle.State.RESUMED } }
+                assertEquals(true, evaluateOrNull(scenario, "window.unfinishedInput"))
+                assertNull(DeviceSignOut.readMarker(context))
+                UiDevice.getInstance(instrumentation).pressBack()
                 val signIn = awaitRecovery(row, WebHome.RecoveryReason.SIGN_IN)
                 onMain { assertTrue(signIn.findViewById<View>(R.id.web_recovery_retry).performClick()) }
                 await("Sign in returns to the existing form") { true.takeIf { scenario.state == Lifecycle.State.RESUMED } }
@@ -2273,6 +2283,13 @@ class WebAppActivityRuntimeTest {
             switchFrom(returned)
             val second = resumed(sibling).also { opened.add(it) }
             assertEquals(taskId, second.taskId)
+            await("the sibling sign-in form") {
+                onMain { second.webViewForTesting?.takeIf { it.title == START_TITLE } }
+            }
+            onMain { second.onBackPressedDispatcher.onBackPressed() }
+            val options = awaitRecovery(sibling, WebHome.RecoveryReason.SIGN_IN)
+            onMain { assertTrue(options.findViewById<View>(R.id.web_recovery_retry).performClick()) }
+            assertTrue("Sign in must preserve the sibling form in a shared task", resumed(sibling) === second)
             onMain { second.openNativeDashboard(sibling, leaveWeb = false) }
             val dashboard = awaitNativeDashboard(other)
             onMain {
