@@ -81,8 +81,20 @@
       </TextBox.KeyboardAccelerators>
     </TextBox>
 
-    <ListView x:Name="List" Grid.Row="3" AutomationProperties.Name="Tasks" IsItemClickEnabled="True"
+    <ListView x:Name="List" Grid.Row="3" Margin="0,-12,0,0" AutomationProperties.Name="Tasks" IsItemClickEnabled="True"
         ItemClick="OnOpen" PreviewKeyDown="OnListKey" SelectionMode="None">
+      <ListView.Resources>
+        <Style TargetType="ListViewHeaderItem">
+          <Setter Property="Template">
+            <Setter.Value>
+              <ControlTemplate TargetType="ListViewHeaderItem">
+                <ContentPresenter Height="36" Padding="0,10,0,0" Content="{TemplateBinding Content}"
+                    ContentTemplate="{TemplateBinding ContentTemplate}" VerticalContentAlignment="Center" />
+              </ControlTemplate>
+            </Setter.Value>
+          </Setter>
+        </Style>
+      </ListView.Resources>
       <ListView.ItemContainerStyle>
         <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
           <Setter Property="HorizontalContentAlignment" Value="Stretch" />
@@ -106,7 +118,7 @@
       </ListView.GroupStyle>
       <ListView.ItemTemplate>
         <DataTemplate x:DataType="local:TaskLine">
-          <Grid MinHeight="42" ColumnSpacing="12" Padding="12,8" BorderThickness="1" CornerRadius="8"
+          <Grid MinHeight="46" ColumnSpacing="12" Padding="12,10" BorderThickness="1" CornerRadius="8"
               BorderBrush="{ThemeResource border}" Background="{ThemeResource surface}"
               PointerEntered="OnRowEntered" PointerExited="OnRowExited">
             <Grid.ColumnDefinitions>
@@ -118,7 +130,7 @@
                 AutomationProperties.Name="{x:Bind Title}" Click="OnDone" IsChecked="{x:Bind IsDone}"
                 IsEnabled="{x:Bind CanWrite}" Tag="{x:Bind}" />
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-              <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+              <TextBlock Text="{x:Bind Title}" FontSize="15" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                   TextDecorations="{x:Bind Decoration}" />
               <ItemsControl ItemsSource="{x:Bind Chips}" Visibility="{x:Bind HasLabels}">
                 <ItemsControl.ItemsPanel>
