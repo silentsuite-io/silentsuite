@@ -298,7 +298,11 @@ class MtlsRuntimeTest {
                 val first = await("first run", "window.own")
                 assertEquals("$first", "$url $username", first.optString("bound"))
                 val seed = first.optString("seed")
-                assertEquals("$first", CustomServerHome.PAGE_TOKEN, SessionBlob.token(seed))
+                // Android hands the keys only to its start page, and only while the home is in front.
+                val place = "$first; page ${evaluate("location.pathname + ' ' + document.visibilityState")}, " +
+                    "home ${scenario.state}, in front: " +
+                    String(shell("dumpsys activity activities")).lineSequence().filter { "ResumedActivity" in it }.joinToString { it.trim() }
+                assertEquals(place, CustomServerHome.PAGE_TOKEN, SessionBlob.token(seed))
                 assertEquals(username, SessionBlob.identity(seed)?.username)
                 assertEquals("handed over once", "refused", first.optString("again"))
                 assertTrue("$first", first.optString("whoami").let { it.startsWith("200 ") && username in it })

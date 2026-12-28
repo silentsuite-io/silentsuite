@@ -102,6 +102,7 @@ const STUBBED_MODULES = [
   'app/(app)/settings/experimental/appearance-setting',
   'app/(app)/settings/experimental/browser-experiments',
   'app/(app)/settings/security/delete-account-section',
+  'app/components/import/NoteImport',
   'app/lib/outbound-caldav/mount',
   'app/lib/outbound-caldav/settings-entry',
   'app/lib/outbound-caldav/sharing-page',
@@ -204,6 +205,7 @@ test('every runtime export app code imports from a stubbed module is exported by
   const webDir = fileURLToPath(new URL('..', import.meta.url))
   const stubSource = readFileSync(join(webDir, 'android-bundle', 'hidden-settings.tsx'), 'utf8')
   const stubbed = new Set([...stubSource.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|class)\s+(\w+)/gm)].map(match => match[1]))
+  if (/^export default /m.test(stubSource)) stubbed.add('default')
   const sourceFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const path = join(dir, entry.name)
     if (entry.isDirectory()) return entry.name === 'node_modules' || entry.name === '__tests__' ? [] : sourceFiles(path)
