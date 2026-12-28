@@ -122,7 +122,16 @@ export async function changePassword(
   await account.changePassword(newPassword, mfa);
 }
 
-/** The signed request the server's login email change route expects. */
+/** Always derive a fresh signing key from the supplied password, including on restored sessions. */
+export function signAccountDeletion(
+  account: Etebase.Account,
+  password: string,
+  operationId: string,
+  mfa?: MfaFactor,
+): Promise<LoginEmailChangeSignature> {
+  return account.signAccountDeletion(password, operationId, mfa);
+}
+
 export interface LoginEmailChangeSignature {
   response: Uint8Array;
   signature: Uint8Array;

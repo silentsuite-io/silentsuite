@@ -12,6 +12,10 @@ Yes. A hosted **Free** account needs no card and has no time limit. It includes 
 
 Self-hosting is free too, with every feature unlocked. See [Self-Hosting](/self-hosting/) for details.
 
+### What happens to my backups if I delete my account?
+
+Files you exported or backed up to your own cloud storage stay there. Remove those copies yourself if you no longer want them. For hosted backups, see the [privacy policy](https://silentsuite.io/privacy). A deletion request marked **accepted** is still pending. If Settings asks you to type DELETE, that action only closes the billing account. Contact info@silentsuite.io to remove your hosted sync data too.
+
 ### What does Premium cost?
 
 **Premium** costs **€36 a year** at the Early Adopter price. The future Standard price is €48 a year. Premium adds more collections and notes, encrypted sharing with others, [External sharing](./external-sharing.md), [connected calendars](./connected-calendars.md) and the [Birthdays calendar](./calendar.md#birthdays-calendar).

@@ -602,15 +602,22 @@ def refresh_session(request: Request, authorization: str = Depends(token_scheme)
     sessions = _refreshable_sessions(authorization, user_queryset)
     access_token = generate_key()
     refresh_token = secrets.token_urlsafe(REFRESH_TOKEN_BYTES)
-    # A single conditional update consumes the grant and keeps the row's
-    # identity stable for logout and administrative revocation.
-    if not sessions.update(
-        key=access_token,
-        expiry=get_default_expiry(),
-        refresh_digest=sha256_hex(refresh_token),
-        generation=F("generation") + 1,
-    ):
-        raise AuthenticationFailed(detail="Invalid refresh token.")
+    with transaction.atomic():
+        if hosted.enabled():
+            # A refresh waiting behind a reservation must recheck the account
+            # in a fresh statement, even if it already matched the old grant.
+            principal = sessions.values_list("user_id", flat=True).first()
+            if not principal or not UserInfo.objects.select_for_update().filter(pk=principal).exists():
+                raise AuthenticationFailed(detail="Invalid refresh token.")
+        # A single conditional update consumes the grant and keeps the row's
+        # identity stable for logout and administrative revocation.
+        if not sessions.update(
+            key=access_token,
+            expiry=get_default_expiry(),
+            refresh_digest=sha256_hex(refresh_token),
+            generation=F("generation") + 1,
+        ):
+            raise AuthenticationFailed(detail="Invalid refresh token.")
     return MsgpackResponse(RefreshOut(token=access_token, refreshToken=refresh_token), headers=SESSION_RESPONSE_HEADERS)
 
 
@@ -648,6 +655,8 @@ def change_password(data: ChangePassword, request: Request, auth_data: AuthData 
         )
     with transaction.atomic():
         user.userinfo = UserInfo.objects.select_for_update().get(owner=user)
+        if not User.objects.filter(pk=user.pk, is_active=True).exists():
+            raise AuthenticationFailed(detail="User inactive or deleted.")
         validate_login_request(data.response_data, data, user, "changePassword", host)
         # Enabling MFA takes the same lock. If it committed after the check
         # above, this request carried no factor: fail closed.

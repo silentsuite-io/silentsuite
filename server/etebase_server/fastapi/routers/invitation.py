@@ -94,10 +94,14 @@ class InvitationListResponse(BaseModel):
 
 
 def get_incoming_queryset(user: UserType = Depends(get_authenticated_user)):
+    if hosted.enabled():
+        return default_queryset.filter(user=user, fromMember__collection__owner__is_active=True, fromMember__user__is_active=True)
     return default_queryset.filter(user=user)
 
 
 def get_outgoing_queryset(user: UserType = Depends(get_authenticated_user)):
+    if hosted.enabled():
+        return default_queryset.filter(fromMember__user=user, fromMember__collection__owner__is_active=True, user__is_active=True)
     return default_queryset.filter(fromMember__user=user)
 
 
@@ -194,6 +198,7 @@ def incoming_accept(
             uid=data.collectionType,
             defaults={"owner": user},
         )
+        hosted.require_active(collection_type_obj.owner_id)
 
         models.CollectionMember.objects.create(
             collection=invitation.collection,
@@ -206,6 +211,7 @@ def incoming_accept(
 
         if hosted.enabled():
             models.HostedAccount.objects.filter(pk=user.pk).update(revision=F("revision") + 1)
+        models.DeletionRemoval.objects.filter(user=user, uid=invitation.collection.uid).delete()
         models.CollectionMemberRemoved.objects.filter(user=invitation.user, collection=invitation.collection).delete()
 
         models.CollectionInvitation.objects.filter(user=user, fromMember__collection=invitation.collection).delete()
@@ -235,6 +241,7 @@ def outgoing_create(
         raise PermissionDenied("admin_access_required", "User is not an admin of this collection")
 
     with hosted.sharing_write(user.pk, collection.owner_id):
+        hosted.require_not_erasing(to_user.pk)
         collection = get_object_or_404(models.Collection.objects.select_for_update(), pk=collection.pk)
         member = collection.members.filter(user=user).first()
         if member is None or member.accessLevel != models.AccessLevels.ADMIN:

@@ -32,6 +32,7 @@ from etebase_server.django.models import (
     Collection,
     CollectionItemRevision,
     CollectionMember,
+    DeletionOperation,
     Stoken,
 )
 from etebase_server.django.utils import CallbackContext, get_user_queryset
@@ -111,6 +112,8 @@ def _lock_user(user_id):
     These are writes rather than SELECT FOR UPDATE because SQLite has no row locks: a write takes
     its lock before anything is read.
     """
+    if hosted.enabled() and not User.objects.select_for_update().filter(pk=user_id, is_active=True).exists():
+        raise hosted.unavailable()
     CalendarWakeUser.objects.bulk_create([CalendarWakeUser(user_id=user_id)], ignore_conflicts=True)
     CalendarWakeUser.objects.filter(pk=user_id).update(verify_count=F("verify_count"))
 
@@ -139,7 +142,7 @@ def register(auth, enrollment_id, endpoint, p256dh, auth_secret, collection_uids
         if row and (row.endpoint, bytes(row.p256dh), bytes(row.auth)) != (endpoint, p256dh, auth_secret):
             raise HttpError("registration_conflict", "Use a new registration ID.", status_code=409)
         calendars = set(
-            CollectionMember.objects.filter(user_id=user_id, collection__uid__in=collection_uids).values_list(
+            CollectionMember.objects.filter(user_id=user_id, collection__uid__in=collection_uids, collection__owner__is_active=True).values_list(
                 "collection_id", flat=True
             )
         )
@@ -216,7 +219,10 @@ def remove(auth, enrollment_id):
 
 def cleanup():
     """Delete every registration that can no longer be used, and rows left behind by an older image."""
-    registrations = CalendarWakeRegistration.objects.all()
+    # A reversible reservation suspends delivery but must preserve registrations.
+    registrations = CalendarWakeRegistration.objects.exclude(
+        user_id__in=DeletionOperation.objects.filter(state="reserved").values("principal")
+    )
     if origin() is not None:
         registrations = registrations.exclude(pk__in=_live(timezone.now()).values("pk"))
     registrations.delete()
@@ -285,6 +291,7 @@ def _with_changes(rows, lowest, newest):
                 stoken_id__lte=newest,
                 item__collection__calendar_wakes__registration=OuterRef("pk"),
                 item__collection__members__user=OuterRef("user"),
+                item__collection__owner__is_active=True,
             ).filter(stoken_id__gt=OuterRef("checked_stoken"))
         )
     )

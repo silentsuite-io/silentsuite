@@ -518,14 +518,15 @@ class LoginEmailChange(models.Model):
 
 
 class HeldUsername(models.Model):
-    """A login name a user renamed away from, reserved for good.
+    """A login name a user renamed away from, reserved by default.
 
     Nobody else can sign up with, rename to or be found by a held name. Renaming back to your own
     held name ends the hold; a later departure from the same name reuses (upserts) the one row.
-    Deleting the user keeps the hold with user null: then the name is held for everyone. Only an
-    operator can release a hold (`manage.py release_held_username`).
+    Ordinary deletion leaves a hold with user null. Only an operator can release it.
+    Explicit hosted erasure reserves names until Billing acknowledges completion.
     """
 
+    operation = models.ForeignKey("DeletionOperation", null=True, on_delete=models.PROTECT)
     name = models.CharField(max_length=150, unique=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
 
@@ -602,3 +603,41 @@ class CalendarWakeCollection(models.Model):
 
     class Meta:
         unique_together = ("registration", "collection")
+
+
+class DeletionOperation(models.Model):
+    """Machine-bound hosted work. Outlives the principal until Billing acknowledges completion."""
+
+    operation_id = models.UUIDField(primary_key=True)
+    billing_id = models.UUIDField()
+    epoch = models.PositiveBigIntegerField()
+    principal = models.PositiveBigIntegerField(db_index=True)
+    login_version = models.PositiveIntegerField()
+    fingerprint = models.CharField(max_length=64)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    challenge_hash = models.CharField(max_length=64, unique=True, null=True)
+    proof_hash = models.CharField(max_length=64, null=True)
+    state = models.CharField(max_length=12, default="pending")
+    files_after = models.DateTimeField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=[field], condition=~models.Q(state="pending"), name="deletion_" + field)
+            for field in ("principal", "billing_id")
+        ]
+
+
+class DeletionFile(models.Model):
+    operation = models.ForeignKey(DeletionOperation, on_delete=models.PROTECT)
+    name = models.CharField(max_length=150, unique=True)
+
+
+class DeletionRemoval(models.Model):
+    """A surviving recipient must see removals even after the collection row disappears."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    uid = models.CharField(max_length=43)
+    stoken = models.OneToOneField(Stoken, on_delete=models.PROTECT)
+
+    class Meta:
+        unique_together = ("user", "uid")

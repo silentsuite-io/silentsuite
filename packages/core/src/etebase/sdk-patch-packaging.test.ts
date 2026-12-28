@@ -71,8 +71,10 @@ describe('etebase SDK patch packaging contract', () => {
       expect(source.match(/"mfa_required"/g)?.length, build).toBe(1);
       expect(source.match(/\.onMfaRequired\(/g)?.length, build).toBe(1);
       expect(source.match(/signMfaAction\(/g)?.length, build).toBe(1);
+      expect(source, build).toContain('signAccountDeletion(');
+      expect(source, build).toContain('"deleteAccount"');
       expect(source.includes("mfaWebauthnRemove") && source.includes("keyId"), build).toBe(true);
-      expect(source.match(/mfaCode: ?\$?m(fa)?\.code/g)?.length, build).toBe(4);
+      expect(source.match(/mfaCode: ?\$?m(fa)?\.code/g)?.length, build).toBe(5);
     }
     for (const build of ['dist/lib/OnlineManagers.js', 'dist/lib-cjs/OnlineManagers.js', 'dist/umd/Etebase.js']) {
       const source = readFileSync(resolve(sdkRoot, build), 'utf8');

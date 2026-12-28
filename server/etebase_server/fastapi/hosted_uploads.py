@@ -1,11 +1,13 @@
 """Reserve hosted storage under the sync lock. Write and reclaim files outside it."""
 
+import os
 import secrets
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 
 from django.core.files.base import ContentFile
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -33,8 +35,8 @@ def expire():
     # Only pending rows and never-linked standalone uploads qualify. Retained
     # historical revisions still own their data, even when no longer current.
     with models.stoken_write_transaction():
-        pending = list(models.HostedUpload.objects.filter(expires__lte=now).values_list("name", flat=True)[:500])
-        expired = models.CollectionItemChunk.objects.filter(staged_until__lte=now, revisions_relation__isnull=True)
+        pending = list(models.HostedUpload.objects.filter(expires__lte=now, owner__is_active=True).values_list("name", flat=True)[:500])
+        expired = models.CollectionItemChunk.objects.filter(staged_until__lte=now, collection__owner__is_active=True, revisions_relation__isnull=True)
         files = list(expired.values_list("chunkFile", flat=True)[:500])
         if pending:
             models.HostedUpload.objects.filter(name__in=pending).delete()
@@ -47,6 +49,7 @@ def expire():
 def reserve(owner_id, payloads, free):
     expire()
     with models.stoken_write_transaction():
+        hosted.require_active(owner_id)
         existing = models.HostedUpload.objects.all()
         staged = models.CollectionItemChunk.objects.filter(staged_until__isnull=False)
         incoming = sum(len(content) for content in payloads.values())
@@ -87,6 +90,12 @@ def prepare(owner_id, payloads, *, free=False):
     if not payloads:
         yield {}
         return
+    with upload_guard(owner_id, shared=True), media_guard(owner_id, shared=True), _prepare(owner_id, payloads, free) as names:
+        yield names
+
+
+@contextmanager
+def _prepare(owner_id, payloads, free):
     names = reserve(owner_id, payloads, free)
     rows = models.HostedUpload.objects.filter(name__in=names.values())
     try:
@@ -104,3 +113,51 @@ def prepare(owner_id, payloads, *, free=False):
         for name in set(names.values()) - retained:
             storage.delete(name)
         rows.delete()
+
+
+@contextmanager
+def upload_guard(owner_id, *, shared):
+    """Cover storage I/O outside transactions. A dead worker releases its PostgreSQL session lock."""
+    if connection.vendor != "postgresql":
+        yield
+        return
+    suffix = "_shared" if shared else ""
+    key = [0x45524153, owner_id]
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT pg_try_advisory_lock{suffix}(%s, %s)", key)
+        if not cursor.fetchone()[0]:
+            raise hosted.unavailable()
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute(f"SELECT pg_advisory_unlock{suffix}(%s, %s)", key)
+
+
+@contextmanager
+def media_guard(owner_id, *, shared):
+    """A PostgreSQL disconnect can release the advisory lock during storage.save."""
+    if connection.vendor != "postgresql":
+        yield
+        return
+    import fcntl
+
+    directory = Path(storage.path(f"user_{owner_id}"))
+    if shared:
+        hosted.require_active(owner_id)
+        directory.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        if shared:
+            raise hosted.unavailable() from None
+        yield
+        return
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_NB | (fcntl.LOCK_SH if shared else fcntl.LOCK_EX))
+        except BlockingIOError:
+            raise hosted.unavailable() from None
+        yield
+    finally:
+        os.close(fd)

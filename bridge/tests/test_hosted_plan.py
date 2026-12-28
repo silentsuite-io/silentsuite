@@ -11,6 +11,7 @@ from silentsuite_bridge.local_cache import StorageException, models
 from silentsuite_bridge.radicale import etesync_cache, storage
 from silentsuite_bridge.radicale.creds import Credentials
 from tests.dav_fixtures import SdkItem, dav_world  # noqa: F401
+from tests.mock_etebase import RemovedCollection
 from tests.test_carddav_remote_delete_convergence import _vcard
 from tests.test_collection_sync_isolation import BROKEN, HEALTHY, PermissionDenied, _World
 from tests.test_dav_collection_paths import PATCH, PROPS, _calendar, _home_listing, create
@@ -245,6 +246,59 @@ def test_free_dav_enforces_selection_and_preserves_export_and_deletion(dav_world
     monkeypatch.setattr(session, "list", Mock(return_value=[]))
     session.sync()
     assert create(world, "second", "MKCALENDAR").status == 201
+
+
+@pytest.mark.parametrize("plan", [hosted_plan.Plan("free"), hosted_plan.Plan("premium")])
+def test_offline_denied_share_stays_hidden_until_removal_page(dav_world, monkeypatch, plan):
+    session = _hosted_session()
+    monkeypatch.setattr(hosted_plan, "for_service", Mock(side_effect=[FREE, plan, plan]))
+    session.sync()
+    share = dav_world.add_collection("extra")
+    item = dav_world.add_item(share)
+    path = f"/{USERNAME}/extra/contact-1.vcf"
+    assert dav_world.request("GET", path).status == 403
+
+    listing = dav_world.remote.col_mgr.list
+    listing.side_effect = [
+        SimpleNamespace(data=[], done=False, stoken="partial", removed_memberships=[RemovedCollection("other")]),
+        ConnectionError(),
+    ]
+    with pytest.raises(ConnectionError):
+        session.sync()
+    dav_world.database.close()
+    assert models.User.get_by_id(session.user.id).stoken == "partial"
+    assert models.ItemEntity.get_by_id(item.id).collection_id == share.id
+    assert dav_world.request("GET", path).status == 403
+
+    listing.side_effect = [
+        SimpleNamespace(data=[], done=True, stoken="complete", removed_memberships=[RemovedCollection("extra")]),
+    ]
+    session.sync()
+    assert models.User.get_by_id(session.user.id).stoken == "complete"
+    assert models.CollectionEntity.get_by_id(share.id).deleted
+    assert models.ItemEntity.get_or_none(models.ItemEntity.id == item.id) is None
+    assert dav_world.request("GET", path).status == 404
+
+
+def test_upgrade_does_not_reopen_removed_share_with_denied_pending_edit(tmp_path, monkeypatch):
+    world = _World(tmp_path)
+    world.service.remote_url = SERVER
+    pending = world.pending_edit(BROKEN)
+    denied = hosted_plan.Plan("free", owned=frozenset({HEALTHY}), incoming=frozenset({BROKEN}))
+    monkeypatch.setattr(hosted_plan, "for_service", Mock(side_effect=[denied, hosted_plan.Plan("premium")]))
+    with pytest.raises(StorageException, match="Shared collection paused"):
+        world.service.sync()
+
+    world.collection_pages.append(SimpleNamespace(
+        data=[], done=True, stoken="removed", removed_memberships=[RemovedCollection(BROKEN)],
+    ))
+    world.item_mgrs[BROKEN].transaction.side_effect = PermissionDenied("synthetic")
+    with pytest.raises(PermissionDenied):
+        world.service.sync()
+    assert hosted_plan.dav_access(world.service).paused(BROKEN)
+    assert not hosted_plan.dav_access(world.service).paused(HEALTHY)
+    assert models.ItemEntity.get_by_id(pending.id).dirty
+    assert models.User.get_by_id(world.user.id).stoken == "removed"
 
 
 def test_downgrade_outage_and_server_refusal_retain_exact_pending_change(tmp_path, monkeypatch):

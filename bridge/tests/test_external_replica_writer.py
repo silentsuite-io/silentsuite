@@ -14,6 +14,7 @@ from etebase import CollectionAccessLevel
 from silentsuite_bridge.external_caldav_wire import ReplicaRecord, decode_replica_header, decode_replica_record
 from silentsuite_bridge.external_caldav_write import header_bytes, record_bytes, source_key
 from silentsuite_bridge.external_replica import LinkedReplica, ReplicaUnavailable
+from tests.mock_etebase import RemovedCollection
 
 from .dav_fixtures import SdkItem, SnapshotStore
 from .test_external_caldav_wire import COLLECTION, VECTORS, _body_bytes, _frame
@@ -85,6 +86,31 @@ def sdk(monkeypatch):
     replica, = LinkedReplica.discover(account, "owner", current=current)
     return SimpleNamespace(replica=replica, records=records, items=items, control=control, event=event,
                            members=members, invites=invites, root=root, manager=manager, current=current, page=page)
+
+
+def test_replica_survives_unrelated_removal_only_continuation(sdk):
+    sdk.manager.list.side_effect = [
+        SimpleNamespace(data=[sdk.root], done=False, stoken="first"),
+        SimpleNamespace(data=[], done=False, stoken="second", removed_memberships=[RemovedCollection("contacts")]),
+        SimpleNamespace(data=[], done=True, removed_memberships=[RemovedCollection("other")]),
+    ]
+    assert sdk.replica.snapshot().control == sdk.control
+    sdk.manager.list.call_args.args[1].stoken.assert_called_once_with("second")
+
+
+@pytest.mark.parametrize("removed", ["root", "", None])
+def test_replica_refuses_revoked_root_or_invalid_removal_before_access(sdk, removed):
+    sdk.manager.get_member_manager.reset_mock()
+    sdk.items.reset_mock()
+    sdk.manager.list.side_effect = [
+        SimpleNamespace(data=[sdk.root], done=False, stoken="first"),
+        SimpleNamespace(data=[], done=True, removed_memberships=[RemovedCollection(removed)]),
+    ]
+    with pytest.raises(ReplicaUnavailable, match="membership_changed"):
+        sdk.replica.snapshot_for_display()
+    sdk.manager.get_member_manager.assert_not_called()
+    sdk.items.fetch.assert_not_called()
+    sdk.items.list.assert_not_called()
 
 
 def test_prepared_create_replays_after_ack_without_second_transaction(sdk):

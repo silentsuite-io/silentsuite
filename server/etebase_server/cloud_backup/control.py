@@ -76,7 +76,13 @@ def _too_many(wait):
     return error
 
 
+def _lock_active(user):
+    if not type(user).objects.select_for_update().filter(pk=user.pk, is_active=True).exists():
+        raise HttpError("account_unavailable", "Account unavailable.", 403)
+
+
 def _limits(user):
+    _lock_active(user)
     BackupUser.objects.get_or_create(pk=user.pk)
     return BackupUser.objects.select_for_update().get(pk=user.pk)
 
@@ -154,6 +160,7 @@ def connect(user, login, address, interval_days, keep):
 
 @transaction.atomic
 def change(user, interval_days, keep):
+    _lock_active(user)
     row = _connected(user)
     if keep is not None:
         row.keep = keep
@@ -181,6 +188,7 @@ def request_run(user):
 
 @transaction.atomic
 def disconnect(user):
+    _lock_active(user)
     row = _config(user)
     if row is not None:
         row.delete()

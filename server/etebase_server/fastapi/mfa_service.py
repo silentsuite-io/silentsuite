@@ -99,7 +99,10 @@ def lock_account(user: UserType) -> UserInfo:
     revoked.  Lock order is always: this lock, then the MFA state, then pending
     logins (as :func:`lock_mfa_state` and ``mfa_verify`` take them).
     """
-    return UserInfo.objects.select_for_update().get(owner=user)
+    info = UserInfo.objects.select_for_update().get(owner=user)
+    if not type(user).objects.filter(pk=user.pk, is_active=True).exists():
+        raise MfaUnavailable()
+    return info
 
 
 def is_mfa_enabled(user: UserType) -> bool:
