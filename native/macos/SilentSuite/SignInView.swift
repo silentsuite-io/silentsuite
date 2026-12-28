@@ -79,10 +79,12 @@ struct SignInView: View {
                             Text("Log in to your encrypted workspace").line(.sm).foregroundStyle(Look.muted)
                         }
                         VStack(spacing: 16) {
-                            errorMessage
                             if needsCode {
+                                // Keep the field above the error, clear of the system's code suggestions.
                                 Form { codeFields }.disabled(isBusy)
+                                errorMessage
                             } else {
+                                errorMessage
                                 credentials.disabled(isBusy)
                             }
                             actions
@@ -162,7 +164,7 @@ struct SignInView: View {
     private var credentials: some View {
         VStack(alignment: .leading, spacing: 40) {
             VStack(alignment: .leading, spacing: 8) {
-                Text(isOwnServer ? "Email or username" : "Email address").line(.sm, .medium)
+                usernameLabel.line(.sm, .medium)
                 usernameInput.field(isFocused: focus == .username)
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -274,12 +276,19 @@ struct SignInView: View {
     private var serverInput: some View {
         TextField("Address", text: $server, prompt: Text(verbatim: "https://"))
             .focused($focus, equals: .server)
+            .accessibilityLabel("Own server URL")
             .accessibilityIdentifier("server")
     }
 
+    private var usernameLabel: Text {
+        isOwnServer || close != nil ? Text("Email or username") : Text("Email address")
+    }
+
     private var usernameInput: some View {
-        TextField("Email or username", text: $username, prompt: close == nil ? Text(verbatim: "") : nil)
+        TextField(text: $username, prompt: close == nil ? Text(verbatim: "") : nil) { usernameLabel }
             .focused($focus, equals: .username)
+            .accessibilityLabel(usernameLabel)
+            .accessibilityHint("Enter the account you want to sign in to.")
             .accessibilityIdentifier("username")
     }
 
@@ -293,6 +302,8 @@ struct SignInView: View {
         }
         .labelsHidden()
         .focused($focus, equals: .password)
+        .accessibilityLabel("Password")
+        .accessibilityHint("Enter the password for your account.")
         .accessibilityIdentifier("password")
     }
 
@@ -314,6 +325,7 @@ struct SignInView: View {
         TextField("Code", text: $code)
             // Otherwise macOS offers saved passwords here, and Return opens them.
             .textContentType(.oneTimeCode)
+            .autocorrectionDisabled()
             .focused($focus, equals: .code)
             .accessibilityIdentifier("code")
     }
@@ -335,6 +347,7 @@ struct SignInView: View {
         defer { isBusy = false }
         do {
             if needsCode {
+                focus = nil
                 try await client.confirmTwoFactor(method: method, code: code)
                 await finish()
             } else {
@@ -349,6 +362,10 @@ struct SignInView: View {
                     focus = .code
                 }
             }
+        } catch CoreError.WrongTwoFactorCode {
+            code = ""
+            problem = message(for: CoreError.WrongTwoFactorCode)
+            focus = .code
         } catch CoreError.NoSignInWaiting {
             startOver()
             problem = message(for: CoreError.NoSignInWaiting)

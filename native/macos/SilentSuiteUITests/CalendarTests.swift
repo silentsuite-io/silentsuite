@@ -688,8 +688,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertFalse(event("Stand-up", in: app).exists)
         screenshot(app, "sign-in")
 
-        app.descendants(matching: .any)["Own server"].firstMatch.click()
-        type("http://example.com", into: app.textFields["server"])
+        enterOwnServer("http://example.com", in: app)
         type("two-factor", into: username)
         type("wrong", into: app.secureTextFields["password"])
         app.buttons["Show password"].click()
@@ -711,7 +710,12 @@ final class CalendarTests: AppTestCase {
         type("000000", into: code)
         app.buttons["Sign In"].click()
         waitForProblem(containing: "Wrong code", in: app)
-        type("123456", into: code)
+        XCTAssertTrue(code.wait(for: \.isHittable, to: true, timeout: 5))
+        XCTAssertEqual(code.value as? String, "")
+        XCTAssertFalse(app.buttons["submit"].isEnabled)
+        // The retry must accept typing without a click through the system's suggestions.
+        app.typeText("123456")
+        XCTAssertEqual(code.value as? String, "123456")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(event("unconfirmed", in: app).exists)

@@ -18,8 +18,7 @@ final class ServerTests: AppTestCase {
     private func signIn(_ app: XCUIApplication) throws {
         let username = app.textFields["username"]
         XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
-        app.descendants(matching: .any)["Own server"].firstMatch.click()
-        type(try setting("SERVER"), into: app.textFields["server"])
+        enterOwnServer(try setting("SERVER"), in: app)
         type(try setting("USER"), into: username)
         type(try setting("PASSWORD"), into: app.secureTextFields["password"])
         app.buttons["Sign In"].click()
@@ -197,8 +196,7 @@ final class ServerTests: AppTestCase {
         let app = launch()
         let username = app.textFields["username"]
         XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
-        app.descendants(matching: .any)["Own server"].firstMatch.click()
-        type(server, into: app.textFields["server"])
+        enterOwnServer(server, in: app)
         type(user, into: username)
         type("not-the-password", into: app.secureTextFields["password"])
         app.buttons["Sign In"].click()
@@ -268,8 +266,7 @@ final class ServerTests: AppTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
-        app.descendants(matching: .any)["Own server"].firstMatch.click()
-        type(server, into: app.textFields["server"])
+        enterOwnServer(server, in: app)
         type(user, into: username)
         type(password, into: app.secureTextFields["password"])
         app.descendants(matching: .any)["Keep me signed in"].firstMatch.click()

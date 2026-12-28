@@ -10,6 +10,9 @@ final class SettingsPageTests: AppTestCase {
         app.buttons["Calendar"].click()
         changeAccount(to: "offline", server: "https://sync.example.com/Team/", in: app)
         app.buttons["Admin"].click()
+        let panel = app.buttons["Open admin panel"]
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        XCTAssertEqual(panel.value as? String, "https://sync.example.com/Team/admin/")
         XCTAssertTrue(text("Server unreachable", in: app).waitForExistence(timeout: 5))
         app.buttons["Re-check"].click()
         XCTAssertTrue(text("Server unreachable", in: app).waitForExistence(timeout: 5))

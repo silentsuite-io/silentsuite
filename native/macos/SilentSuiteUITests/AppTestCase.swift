@@ -142,15 +142,22 @@ class AppTestCase: XCTestCase {
         XCTAssertEqual(titleField(app).value as? String, "ended")
     }
 
+    /// The full sign-in page has a disclosure. Editor recovery uses a segmented control instead.
+    func enterOwnServer(_ address: String, in app: XCUIApplication) {
+        app.buttons["Own server"].click()
+        let field = app.textFields["server"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["use-hosted"].exists)
+        type(address, into: field)
+        XCTAssertEqual(field.value as? String, address)
+    }
+
     func changeAccount(to username: String, server: String? = nil, remember: Bool = true, shows title: String? = "Stand-up",
                                in app: XCUIApplication) {
         signOut(app)
         let field = app.textFields["username"]
         XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
-        if let server {
-            app.descendants(matching: .any)["Own server"].firstMatch.click()
-            type(server, into: app.textFields["server"])
-        }
+        if let server { enterOwnServer(server, in: app) }
         type(username, into: field)
         type("made-up", into: app.secureTextFields["password"])
         if !remember { app.descendants(matching: .any)["Keep me signed in"].firstMatch.click() }
