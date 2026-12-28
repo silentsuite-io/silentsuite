@@ -5,7 +5,7 @@
 	auto_https off
 }
 
-https://:8443 {
+(device) {
 	tls /etc/caddy/server.pem /etc/caddy/server-key.pem {
 		client_auth {
 			mode require_and_verify
@@ -15,5 +15,20 @@ https://:8443 {
 			}
 		}
 	}
+}
+
+https://:8443 {
+	import device
 	reverse_proxy 127.0.0.1:8000
+}
+
+# The same server below a base path, and nothing beside it: a client that drops the path gets a 404.
+https://:8444 {
+	import device
+	handle_path /sync/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle {
+		respond 404
+	}
 }
