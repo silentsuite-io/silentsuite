@@ -497,13 +497,10 @@
     "openContactFailed": "Dieser verknüpfte Kontakt ist nicht verfügbar."
   },
   "AndroidNotes": {
-    "nativeOwns": "Notizen werden auf diesem Gerät im Android-Editor geöffnet. Ändere den Notizen-Editor, um Notizen hier zu verwenden.",
+    "nativeOwns": "Notizen werden noch aus dem Android-Editor übernommen.",
     "sendingFirst": "Änderungen aus dem Android-Editor werden zuerst gesendet. Danach öffnen sich Notizen hier.",
-    "checking": "Notizen werden auf nicht synchronisierte Änderungen geprüft …",
-    "nativeBlocked": "Synchronisiere oder überprüfe deine Android-Notizen, bevor du den Editor wechselst.",
     "syncNow": "Jetzt synchronisieren",
     "unsyncedNotes": "Nicht synchronisierte Notizen",
-    "webBlocked": "Öffne den Web-Editor, um deine Änderungen zu synchronisieren oder zu überprüfen. Versuche es dann erneut.",
     "checkFailed": "Notizen konnten nicht auf nicht synchronisierte Änderungen geprüft werden. Versuche es erneut.",
     "nativeRefusal": "Notizen verwenden auf diesem Gerät den Web-Editor.",
     "setupOffline": "Stelle eine Verbindung her, um dein erstes Notizbuch zu erstellen.",
@@ -511,10 +508,7 @@
     "setupReadOnly": "Dein Konto ist derzeit schreibgeschützt, daher kann dein erstes Notizbuch noch nicht erstellt werden. Es wird erstellt, sobald der Schreibzugriff wiederhergestellt ist.",
     "setupListFailed": "Dein erstes Notizbuch wurde nicht erstellt: Die Liste deiner Notizbücher konnte nicht vom Server geladen werden, und ein Notizbuch wird erst erstellt, wenn geprüft ist, dass du noch keines hast.",
     "setupNotConfirmed": "Der Server hat dein erstes Notizbuch nicht bestätigt. Bevor ein weiteres erstellt wird, wird auf dem Server geprüft, ob es schon existiert.",
-    "retry": "Erneut versuchen",
-    "editor": "Notizen-Editor",
-    "editorWeb": "Diese App",
-    "editorAndroid": "Android"
+    "retry": "Erneut versuchen"
   },
   "Notes": {
     "title": "Notizen",

@@ -353,7 +353,7 @@ internal object NotesLoader {
     }
 
     /**
-     * What the note list and a new note's editor decide New note on ([NoteEditing.offersNewNote]): whether the notebook
+     * What New note depends on: whether the notebook
      * accepts writes, and whether a discard of the whole pending store is unfinished, read from headers only.
      */
     fun newNote(context: Context, account: Account, creationId: String, notebookUid: String): NotesLoad<NewNoteOffer> {

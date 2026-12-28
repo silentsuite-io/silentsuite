@@ -16,7 +16,6 @@
     <dimen name="spacing_16">16dp</dimen>
     <dimen name="spacing_24">24dp</dimen>
     <dimen name="spacing_32">32dp</dimen>
-    <dimen name="spacing_40">40dp</dimen>
     <dimen name="spacing_48">48dp</dimen>
     <dimen name="shape_radius_standard">12dp</dimen>
     <dimen name="touch_target_min">48dp</dimen>
@@ -24,8 +23,6 @@
     <dimen name="elevation_raised">2dp</dimen>
 
     <dimen name="activity_margin">16dp</dimen>
-
-    <dimen name="fab_margin">16dp</dimen>
 
     <dimen name="nav_header_vertical_spacing">16dp</dimen>
 </resources>

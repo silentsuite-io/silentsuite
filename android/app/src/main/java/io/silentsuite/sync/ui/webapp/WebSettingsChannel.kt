@@ -109,7 +109,6 @@ internal class WebSettingsChannel(
         actions.invalidateReminders()
         navigation++
         committed = null
-        actions.invalidateNotesAttempt()
         actions.dismissConfirmation()
     }
 
@@ -132,7 +131,6 @@ internal class WebSettingsChannel(
         if (hadPath) {
             actions.invalidateReminders()
             routeRevision++
-            actions.invalidateNotesAttempt()
             actions.dismissConfirmation()
         }
     }
@@ -201,7 +199,6 @@ internal class WebSettingsChannel(
         actions.invalidateReminders()
         resumed = false
         actions.stopWaitingForNotes()
-        actions.invalidateNotesAttempt()
         actions.dismissConfirmation()
     }
 
@@ -331,7 +328,7 @@ internal class WebSettingsChannel(
             (request.operation.reporting || request.operation == Operation.readAccountSettings)
         val reportUrl = if (request.operation.reporting || syncReport) view.url else null
         val pinned = accountPrompt || request.operation.reporting || systemType != null || request.operation.transfer || request.operation.syncRepair ||
-            request.operation == Operation.beginNotesHandoff || request.operation == Operation.openIntegrationPermissions ||
+            request.operation == Operation.openIntegrationPermissions ||
             request.operation == Operation.readAccountSettings || request.operation == Operation.openAccountPicker ||
             request.operation == Operation.setCalendarWake || request.operation == Operation.openSystemApp
         val revision = routeRevision

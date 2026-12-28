@@ -20,7 +20,6 @@ import android.view.View
 import androidx.annotation.IdRes
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
-import at.bitfire.ical4android.TaskProvider.Companion.TASK_PROVIDERS
 import at.bitfire.ical4android.TaskProvider.ProviderName
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.Constants
@@ -132,22 +131,6 @@ class PermissionsActivity : BaseActivity() {
     companion object {
         private val REQUEST_CODE_ASK_MULTIPLE_PERMISSIONS = 124
         private const val STATE_SETTINGS_NEEDED = "permissionsSettingsNeeded"
-
-        fun requestAllPermissions(activity: Activity) {
-            val taskPermissions = TASK_PROVIDERS
-                .filter { LocalTaskList.tasksProviderAvailable(activity, it) }
-                .flatMap { it.permissions.toList() }
-            ActivityCompat.requestPermissions(
-                activity,
-                arrayOf(
-                    Manifest.permission.READ_CALENDAR,
-                    Manifest.permission.WRITE_CALENDAR,
-                    Manifest.permission.READ_CONTACTS,
-                    Manifest.permission.WRITE_CONTACTS
-                ) + taskPermissions,
-                REQUEST_CODE_ASK_MULTIPLE_PERMISSIONS
-            )
-        }
 
         @Volatile
         internal var accountPermissionRequestForTesting: ((Activity, List<String>) -> Unit)? = null

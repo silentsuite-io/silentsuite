@@ -102,23 +102,20 @@ internal class WebHomeSetupChoice(private val activity: PostLoginSetupActivity) 
 
     private fun ask(row: ExactAccountIdentity) {
         asking = true
-        // A build without web home cannot recover; Keep Android home is the way on.
-        val webHome = WebCalendar.get().canOpenInBuild()
-        val notice = activity.getString(
-            if (webHome) R.string.web_home_setup_recommended_notice else R.string.web_home_setup_keep_android_notice)
+        val notice = activity.getString(R.string.web_home_setup_recommended_notice)
         val builder = MaterialAlertDialogBuilder(activity)
             .setMessage(if (failed) activity.getString(R.string.web_home_setup_page_failed) + "\n\n" + notice else notice)
-            .setNegativeButton(if (webHome) R.string.web_home_setup_recommended else R.string.web_home_keep_android) { _, _ ->
-                if (if (webHome) saveRecommended(row) else WebHome.setChoice(activity, row, enabled = false)) {
+            .setNegativeButton(R.string.web_home_setup_recommended) { _, _ ->
+                if (saveRecommended(row)) {
                     asking = false
                     failed = false
                 } else Toast.makeText(activity, R.string.web_home_choice_failed, Toast.LENGTH_LONG).show()
             }
+            .setPositiveButton(R.string.dashboard_retry_sync) { _, _ ->
+                repair(row)
+                if (WebHome.canOpenSetup(row)) open(row) else failed = true
+            }
             .setCancelable(false)
-        if (webHome) builder.setPositiveButton(R.string.dashboard_retry_sync) { _, _ ->
-            repair(row)
-            if (WebHome.canOpenSetup(row)) open(row) else failed = true
-        }
         dialog = builder.show().also { shown ->
             shown.setOnDismissListener {
                 if (dialog === shown) dialog = null

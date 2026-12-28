@@ -17,7 +17,6 @@ import android.widget.Toast
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
-import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.ui.setup.PostLoginSetupActivity
@@ -41,7 +40,8 @@ class HomeActivity : BaseActivity() {
             reviewKeptData()
             return
         }
-        route()
+        val earlier = AppRoutes.earlier(this, intent)
+        if (earlier != null) startActivity(earlier) else route()
         finish()
     }
 
@@ -116,21 +116,9 @@ class HomeActivity : BaseActivity() {
         val launcher = !explicit && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
             intent.data == null
         if (WebHome.open(this, row, launcher || explicit || routed, path)) return
-        if (WebHome.needsOldOverview(this, row)) {
-            // The only way left to the old overview: an account on its own server, or a build without the web app.
-            // Remove it together with AccountActivity once CustomServerHome is on for everyone.
-            openOldOverview(row)
-            return
-        }
         // A device problem, or an account that never chose this home or turned it off.
         startActivity(WebRecoveryActivity.newIntent(this, row,
             WebHome.recoveryReason(this, row) ?: WebHome.RecoveryReason.CHOICE, path))
-    }
-
-    private fun openOldOverview(row: ExactAccountIdentity) {
-        val overview = AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId)
-        if (intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TOP != 0) overview.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        startActivity(overview)
     }
 
     private fun reviewSignOut(row: ExactAccountIdentity) {

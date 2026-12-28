@@ -237,12 +237,6 @@
             android:theme="@style/AppTheme.NoActionBar"/>
 
         <activity
-            android:name=".ui.account.AccountActivity"
-            android:label="@string/app_name"
-            android:exported="false"
-            android:theme="@style/AppTheme.Material3.NoActionBar" />
-
-        <activity
             android:name=".ui.HomeActivity"
             android:exported="false"
             android:theme="@style/AppTheme.Material3.NoActionBar" />
@@ -259,12 +253,15 @@
             </intent-filter>
         </activity-alias>
 
-        <activity
-            android:name=".ui.AboutActivity"
-            android:exported="false"
-            android:label="@string/app_name"
-            android:theme="@style/AppTheme.Material3.NoActionBar"
-            android:parentActivityName=".ui.HomeActivity"/>
+        <!-- Notifications of earlier versions can still name these removed screens. HomeActivity opens their page instead. -->
+        <activity-alias
+            android:name=".ui.AppSettingsActivity"
+            android:targetActivity=".ui.HomeActivity"
+            android:exported="false" />
+        <activity-alias
+            android:name=".ui.etebase.CollectionActivity"
+            android:targetActivity=".ui.HomeActivity"
+            android:exported="false" />
 
         <activity
             android:name=".syncadapter.SyncNotification$NotificationHandlerActivity"
@@ -288,18 +285,6 @@
             android:theme="@style/AppTheme.Material3"
             android:exported="false"
             android:label="@string/settings_unsynced_notes" />
-
-        <activity
-            android:name=".ui.AppSettingsActivity"
-            android:exported="false"
-            android:label="@string/app_settings"
-            android:parentActivityName=".ui.HomeActivity"/>
-
-        <activity
-            android:name=".ui.report.ReportProblemActivity"
-            android:exported="false"
-            android:label="@string/report_problem_title"
-            android:parentActivityName=".ui.AppSettingsActivity"/>
 
         <activity android:name=".ui.PermissionsActivity"
             android:exported="false"
@@ -331,34 +316,11 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".externalcaldav.ReplicaStatusActivity" android:exported="false" />
-
-        <activity
-            android:name=".ui.etebase.CollectionActivity"
-            android:exported="false"
-            android:theme="@style/AppTheme.Material3"
-            />
-        <activity
-            android:name=".ui.notes.NotesActivity"
-            android:exported="false"
-            android:label="@string/notes_title"
-            android:theme="@style/AppTheme.Material3"
-            />
         <activity
             android:name=".ui.setup.PostLoginSetupActivity"
             android:exported="false"
             android:label="@string/post_login_setup_title"
             android:theme="@style/AppTheme.Material3.FirstRun" />
-        <activity
-            android:name=".ui.etebase.InvitationsActivity"
-            android:exported="false"
-            android:theme="@style/AppTheme.Material3"
-            />
-        <activity
-            android:name=".ui.importlocal.ImportActivity"
-            android:exported="false"
-            android:theme="@style/AppTheme.Material3"
-            />
         <activity
             android:name=".ui.ChangeEncryptionPasswordActivity"
             android:exported="false"

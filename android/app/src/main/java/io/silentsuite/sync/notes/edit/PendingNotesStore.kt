@@ -173,8 +173,7 @@ internal class PendingNotesStore private constructor(
     inner class EditorHandle internal constructor(noteUid: String, base: Long?) {
         /**
          * The note this handle was opened on. The note screen opens a handle for each load, and for a new note at its
-         * first save, and pins the item it showed or made, so an editor has a pinned item of this note only
-         * ([NoteEditorViewModel.attempt]).
+         * first save, and pins the item it showed or made, so an editor has a pinned item of this note only.
          */
         internal val openedOn = noteUid
 
@@ -525,8 +524,8 @@ internal class PendingNotesStore private constructor(
      * [SaveOutcome.HeldChanged]. Each version it writes becomes the handle's base.
      *
      * With no entry, the note's landed record counts as ours ([PendingEntry.sent]) only when this editor owns its
-     * version ([EditorHandle.owns]): an upload of its own text, which the editor builds on unless its pin is as new
-     * ([NoteEditorViewModel.attempt]). Another editor's save that landed is not this one's text, so the push that meets
+     * version ([EditorHandle.owns]): an upload of its own text, which the editor builds on unless its pin is as new.
+     * Another editor's save that landed is not this one's text, so the push that meets
      * it on the server is decided as against a copy from another device ([NotePushPolicy.decide]): an edit keeps both.
      * An editor with no pinned item of the note, on a conflict copy it followed, builds on such a save instead, and its
      * push goes over it. A save over an entry checks no owner: two editors on one entry replace each other's text.
@@ -1955,7 +1954,7 @@ internal class PendingNotesStore private constructor(
      * Removes [noteUid]'s landed record once a conflict copy took the text of its entry, unless an editor stays open on
      * the note ([moveEditors]) and the record is the server's copy the conflict met ([met], [metLanded]). Such a record
      * still describes the note on the server: a staying editor that owns it saves over it as its own, and any other
-     * builds on its pin ([NoteEditorViewModel.attempt]). A follower, which has no pin there, stays only for its own
+     * builds on its pin. A follower, which has no pin there, stays only for its own
      * upload. A record that is not the server's copy, does not decode or cannot be read goes, and only editors with a
      * pin stay then.
      */
@@ -2029,7 +2028,7 @@ internal class PendingNotesStore private constructor(
     /**
      * The item a delete on this device of [noteUid] replaced, kept for [editor] since it followed its text to that note
      * ([EditorHandle.replaced]), or null: none was kept, or the handle is on another note now. For an editor with no entry,
-     * no landed record and no pinned item of the note ([NoteEditorViewModel.attempt]). A save builds on it whoever's text it
+     * no landed record and no pinned item of the note. A save builds on it whoever's text it
      * holds, since the save carries the editor's own text; a delete or a move builds on it only when it holds the editor's
      * own ([owns] of [Replaced.version]), as for a landed record.
      */
@@ -2064,7 +2063,7 @@ internal class PendingNotesStore private constructor(
      * at [to], open or closed: the text they edit lives in [to] now, and [toVersion], the copy's, becomes their base.
      *
      * A handle that came to [from] by following its text from another note ([EditorHandle.openedOn]) pinned no item
-     * of [from] ([NoteEditorViewModel.attempt]). It stays only when it is open and owns [met], the landed record of
+     * of [from]. It stays only when it is open and owns [met], the landed record of
      * [from] that is the server's copy the conflict met: that record stays for it ([removeReplacedLanded]) and it
      * saves on from its own upload. Otherwise it goes to [to] with its text: a closed handle's record goes when the
      * last open editor on the note closes, a record that is not the server's copy goes, and another editor's upload

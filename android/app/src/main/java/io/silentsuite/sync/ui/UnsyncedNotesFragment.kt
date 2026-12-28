@@ -16,15 +16,12 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
-import androidx.preference.Preference
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import io.silentsuite.sync.R
 import io.silentsuite.sync.notes.edit.UnsyncedNotes
 import io.silentsuite.sync.ui.notes.StoredTextsFragment
-import io.silentsuite.sync.ui.UnsyncedNotesDiscardPolicy.HubRemoval
 import io.silentsuite.sync.ui.UnsyncedNotesDiscardPolicy.Result
 import io.silentsuite.sync.ui.UnsyncedNotesDiscardPolicy.Step
 import io.silentsuite.sync.ui.UnsyncedNotesSignOutPolicy.Text
@@ -273,14 +270,13 @@ class UnsyncedNotesFragment : Fragment(R.layout.fragment_unsynced_notes) {
 
         internal fun removalKey(name: String) = KEY_REMOVAL_ROW + name
 
-        /** The stores and the removal section, read off the main thread, for the hub row and the sign-in item. */
+        /** The stores and the removal section, read off the main thread, for the entries that lead here. */
         private suspend fun readHub(app: Context) = withContext(Dispatchers.IO) {
             UnsyncedNotesStores.read(app) to NotesRemovalSection.read(app)
         }
 
         /**
-         * Whether the screen has anything to show: the rule that shows the Settings hub row ([refreshHubRow]), so
-         * false only when no store holds anything, can't be read or has a discard that did not finish, no other Notes
+         * Whether the screen has anything to show: false only when no store holds anything, can't be read or has a discard that did not finish, no other Notes
          * file was left unread, and no account is refused removal or the accounts can't be read
          * ([UnsyncedNotesEntry]).
          */
@@ -288,34 +284,6 @@ class UnsyncedNotesFragment : Fragment(R.layout.fragment_unsynced_notes) {
             val (listing, removal) = readHub(app)
             val summary = UnsyncedNotesDiscardPolicy.hubSummary(listing)
             return summary != null || UnsyncedNotesDiscardPolicy.hubRemoval(summary, removal) != null
-        }
-
-        /**
-         * Reads the stores and the removal section off the main thread and shows the Settings hub's [row] only while
-         * some store holds anything, cannot be read, or has a discard that did not finish, with how many changes there
-         * are, or that not all of them could be counted; or, with no such store, while Android settings can't remove
-         * an account now or the accounts can't be read ([UnsyncedNotesDiscardPolicy.hubRemoval]), saying which.
-         * [fragment] calls it whenever it resumes, so a return from the screen shows what is there now.
-         */
-        internal fun refreshHubRow(fragment: Fragment, row: Preference) {
-            val app = fragment.requireContext().applicationContext
-            fragment.viewLifecycleOwner.lifecycleScope.launch {
-                val (listing, removal) = readHub(app)
-                if (!fragment.isAdded) return@launch
-                val summary = UnsyncedNotesDiscardPolicy.hubSummary(listing)
-                val removalOnly = UnsyncedNotesDiscardPolicy.hubRemoval(summary, removal)
-                row.isVisible = summary != null || removalOnly != null
-                row.summary = when (summary) {
-                    null -> when (removalOnly) {
-                        HubRemoval.REFUSED -> fragment.getString(R.string.settings_unsynced_notes_removal)
-                        HubRemoval.ACCOUNTS_UNREAD -> fragment.getString(R.string.settings_unsynced_notes_accounts)
-                        null -> null
-                    }
-                    is Text.Counted -> fragment.resources
-                        .getQuantityString(R.plurals.settings_unsynced_notes_summary, summary.count, summary.count)
-                    else -> fragment.getString(R.string.settings_unsynced_notes_uncounted)
-                }
-            }
         }
     }
 }

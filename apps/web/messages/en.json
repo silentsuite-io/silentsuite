@@ -497,13 +497,10 @@
     "openContactFailed": "This linked contact is unavailable."
   },
   "AndroidNotes": {
-    "nativeOwns": "Notes opens in the Android editor on this device. To use Notes here, change the Notes editor.",
+    "nativeOwns": "Notes is still moving here from the Android editor.",
     "sendingFirst": "Changes from the Android editor are sent first. Then Notes opens here.",
-    "checking": "Checking for unsynced Notes changes…",
-    "nativeBlocked": "Sync or review your Android Notes changes before switching editors.",
     "syncNow": "Sync now",
     "unsyncedNotes": "Unsynced Notes",
-    "webBlocked": "Open the web editor to finish syncing or review your Notes changes, then try again.",
     "checkFailed": "Couldn’t check for unsynced Notes changes. Try again.",
     "nativeRefusal": "Notes uses the web editor on this device.",
     "setupOffline": "Connect to create your first notebook.",
@@ -511,10 +508,7 @@
     "setupReadOnly": "Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored.",
     "setupListFailed": "Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none.",
     "setupNotConfirmed": "The server did not confirm your first notebook. Notes checks the server for it before it creates another one.",
-    "retry": "Retry",
-    "editor": "Notes editor",
-    "editorWeb": "This app",
-    "editorAndroid": "Android"
+    "retry": "Retry"
   },
   "Notes": {
     "title": "Notes",

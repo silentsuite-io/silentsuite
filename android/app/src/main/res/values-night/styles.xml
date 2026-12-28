@@ -39,19 +39,9 @@
         <item name="android:paddingBottom">8dp</item>
     </style>
 
-    <style name="toolbar_style" parent="Widget.AppCompat.Toolbar">
-        <item name="android:background">@color/semantic_system_bar</item>
-        <item name="titleTextColor">@color/semantic_on_system_bar</item>
-    </style>
-
-    <style name="tablayout" parent="Base.Widget.Design.TabLayout">
-        <item name="android:background">@color/semantic_system_bar</item>
-    </style>
-
     <!-- Dark mode heading uses brighter teal -->
     <style name="TextView.Heading" parent="AppTheme">
         <item name="android:textSize">22sp</item>
         <item name="android:textColor">@color/semantic_primary</item>
     </style>
-
 </resources>
