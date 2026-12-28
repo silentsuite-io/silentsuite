@@ -175,6 +175,48 @@ impl FakeAccount {
         Ok(())
     }
 
+    pub(crate) fn calendar_connections(&self) -> Result<Option<CalendarConnections>> {
+        match self.require_access() {
+            Ok(()) | Err(CoreError::ReadOnly) => {}
+            Err(error) => return Err(error),
+        }
+        if !self.is_online {
+            return Err(CoreError::ServerUnreachable {
+                detail: "could not load connected calendars".into(),
+            });
+        }
+        let mut sources = Vec::new();
+        let connected = matches!(
+            &self.session,
+            SessionState::SignedIn { hosted: true, username, .. } if username == "connected"
+        );
+        if connected {
+            sources.push(CalendarConnection {
+                source_id: "00000000-0000-4000-8000-000000000001".into(),
+                epoch: 1,
+                revision: 3,
+                state: "active".into(),
+                label: Some("Studio".into()),
+                stale: true,
+                pending: 2,
+                at_capacity: false,
+                last_success: Some("2026-06-02T10:00:00Z".into()),
+                valid_until: None,
+                next_poll: None,
+                capabilities: vec!["read".into()],
+                rights: vec!["read".into()],
+                progress: None,
+                sync_issue: None,
+                overflow: None,
+            });
+        }
+        Ok(Some(CalendarConnections {
+            enabled: true,
+            premium_required: false,
+            sources,
+        }))
+    }
+
     pub(crate) fn check_server(&self) -> Result<bool> {
         self.require_session()?;
         Ok(self.is_online)
