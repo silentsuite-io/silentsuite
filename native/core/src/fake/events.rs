@@ -220,6 +220,32 @@ impl FakeAccount {
         self.write(edit, replaces)
     }
 
+    pub(crate) fn move_event(
+        &mut self,
+        id: &str,
+        revision: &str,
+        draft: EventDraft,
+    ) -> Result<MoveResult> {
+        self.require_access()?;
+        let (item, _) = read_id(id)?;
+        if !self.is_online || self.last_waiting(item).is_some() {
+            return Err(invalid("sync before moving"));
+        }
+        let current = self.event_details(id)?;
+        if current.draft.calendar_id == draft.calendar_id {
+            return Err(invalid("choose another calendar"));
+        }
+        let day = start_day(&draft.span)?;
+        let item_id = occurrence_id(item, day);
+        let all = EditScope::AllOccurrences;
+        Ok(match self.update_event(id, revision, draft, all, None)? {
+            SaveResult::Saved => MoveResult::Saved { item_id },
+            SaveResult::Waiting { .. } => MoveResult::CopyPending { item_id },
+            SaveResult::Conflict => MoveResult::Conflict,
+            SaveResult::Refused { reason, .. } => MoveResult::Refused { reason },
+        })
+    }
+
     pub(crate) fn update_event(
         &mut self,
         occurrence_id: &str,
@@ -273,6 +299,9 @@ impl FakeAccount {
                 });
             };
             event = moved;
+            for changed in event.changed.values_mut().flatten() {
+                changed.calendar_id.clone_from(&typed.calendar_id);
+            }
         }
         let edit = Edit {
             item: id,

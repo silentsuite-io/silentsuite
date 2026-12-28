@@ -118,7 +118,7 @@ impl RealAccount {
         }
     }
 
-    fn import_index(&self, kind: ListKind, id: &str) -> Result<Index> {
+    pub(super) fn import_index(&self, kind: ListKind, id: &str) -> Result<Index> {
         let open = self.opened()?;
         let synced = open.collections.get(id).ok_or(CoreError::NotFound)?;
         let mut index = Index::new();

@@ -330,6 +330,21 @@ impl CoreClient {
         .await
     }
 
+    /// Move the entire event or series to another calendar on this server.
+    /// This needs a connection, no pending edits and the revision originally opened.
+    pub async fn move_event(
+        &self,
+        occurrence_id: String,
+        revision: String,
+        draft: EventDraft,
+    ) -> Result<MoveResult> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.move_event(&occurrence_id, &revision, draft),
+            Account::Real(account) => account.move_event(&occurrence_id, &revision, draft),
+        })
+        .await
+    }
+
     /// Saves the draft over the revision the editor read. What the user did not change stays as it
     /// is stored.
     ///
