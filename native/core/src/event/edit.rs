@@ -238,6 +238,19 @@ pub(crate) fn set_stamp(component: &mut Component, name: &str, now: i64) {
     component.set(name, Form::Utc.line(name, &[now]));
 }
 
+fn set_labels(component: &mut Component, labels: &[String]) {
+    let labels: Vec<_> = labels
+        .iter()
+        .map(|s| crate::ical::escape(s.trim()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if labels.is_empty() {
+        component.remove("CATEGORIES");
+    } else {
+        component.set("CATEGORIES", format!("CATEGORIES:{}", labels.join(",")));
+    }
+}
+
 fn new_event(draft: &EventDraft, form: &Form, stamp: &Stamp) -> Result<Component> {
     let mut event = Component::new("VEVENT");
     event.add(format!("UID:{}", stamp.uid));
@@ -249,6 +262,9 @@ fn new_event(draft: &EventDraft, form: &Form, stamp: &Stamp) -> Result<Component
     event.set_text("SUMMARY", &draft.title);
     event.set_text("LOCATION", &draft.location);
     event.set_text("DESCRIPTION", &draft.description);
+    if let Some(labels) = &draft.labels {
+        set_labels(&mut event, labels);
+    }
     Ok(event)
 }
 
@@ -340,7 +356,11 @@ pub(crate) fn update(
                 return Err(invalid("one occurrence cannot change its repeat rule"));
             }
             let form = form.after(&before.span, &draft.span)?;
-            separate(&event, document, key, &form, draft, stamp)
+            let mut one = draft.clone();
+            if draft.labels == before.labels {
+                one.labels = None;
+            }
+            separate(&event, document, key, &form, &one, stamp)
         }
         _ if draft.span != before.span && form != Form::of(&event) => Err(unsupported(
             "an occurrence with another time zone than its series cannot move the series",
@@ -471,11 +491,15 @@ fn separate(
         // It was a plain instant, and the user did not choose UTC now.
         own.remove(CHOSEN_ZONE);
     }
-    own.copy_from(
-        &source,
-        &["STATUS", "TRANSP", "CLASS", "CATEGORIES"],
-        "VALARM",
-    );
+    own.copy_from(&source, &["STATUS", "TRANSP", "CLASS"], "VALARM");
+    if draft.labels.is_none() {
+        let labels = if source.property("CATEGORIES").is_some() {
+            &source
+        } else {
+            document.main()
+        };
+        own.copy_properties(labels, &["CATEGORIES"]);
+    }
     let mut separated = Document::new(own);
     separated.copy_time_zones(&document);
     take_out(event, &mut document, key, stamp);
@@ -506,6 +530,13 @@ fn update_all(
         }
     }
 
+    // A changed occurrence can have its own labels. Editing another field
+    // must not copy those labels onto the series.
+    if draft.labels != before.labels {
+        if let Some(labels) = &draft.labels {
+            set_labels(document.main_mut(), labels);
+        }
+    }
     let old_form = Form::of(event);
     let mut form = old_form.clone();
     let mut repeat = draft.repeat.clone();
@@ -767,6 +798,44 @@ mod tests {
     }
 
     #[test]
+    fn older_drafts_without_labels_do_not_remove_categories() {
+        let original = item(&format!("{DAILY}\nCATEGORIES:Work"));
+        let mut stored = serde_json::to_value(&shown(&original)[0].2).unwrap();
+        stored.as_object_mut().unwrap().remove("labels");
+        let draft: EventDraft = serde_json::from_value(stored).unwrap();
+        assert_eq!(draft.labels, None);
+        let renamed = change_all(&original, 1, |now| {
+            now.labels = draft.labels;
+            now.title = "Renamed".to_owned();
+        });
+        assert!(renamed.contains("CATEGORIES:Work"));
+    }
+
+    #[test]
+    fn event_labels_preserve_untouched_lines_and_stay_with_the_chosen_scope() {
+        let categories = "CATEGORIES;LANGUAGE=en:Work,Side\\, project";
+        let original = item(&format!("{DAILY}\n{categories}"));
+        let renamed = change_all(&original, 1, |draft| {
+            assert_eq!(draft.labels.as_ref().unwrap(), &["Work", "Side, project"]);
+            draft.title = "Renamed".to_owned();
+        });
+        assert!(renamed.contains(categories));
+        let (series, single) = separate_one(&renamed, 2);
+        assert!(series.contains(categories) && single.contains(categories));
+        let changed = change(&original, 3, EditScope::ThisOccurrence, |draft| {
+            draft.labels = Some(vec!["A,B".into(), "C;D".into()]);
+        });
+        let Ok(Edited::Content(series, Some(one))) = changed else {
+            panic!("expected a separate labeled occurrence");
+        };
+        assert!(series.contains(categories));
+        assert!(one.contains("CATEGORIES:A\\,B,C\\;D"));
+        assert!(!one.contains(categories));
+        let cleared = change_all(&renamed, 1, |draft| draft.labels = Some(Vec::new()));
+        assert!(!cleared.contains("CATEGORIES"));
+    }
+
+    #[test]
     fn renaming_one_date_keeps_its_end_when_midnight_is_skipped() {
         let host = TimeZone::get("America/Santiago").unwrap();
         let stamp = Stamp {
@@ -821,6 +890,7 @@ mod tests {
                 },
             ] {
                 let draft = EventDraft {
+                    labels: None,
                     calendar_id: "home".to_owned(),
                     title: "Müller; 日本, \\n".to_owned(),
                     location: String::new(),
@@ -981,6 +1051,7 @@ mod tests {
         };
         let new = |last_day: i32| {
             let draft = EventDraft {
+                labels: None,
                 calendar_id: "home".to_owned(),
                 title: "New".to_owned(),
                 location: String::new(),

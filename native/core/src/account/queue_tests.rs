@@ -100,6 +100,7 @@ pub(super) fn draft(calendar: &str, title: &str) -> EventDraft {
         second: 0,
     };
     EventDraft {
+        labels: None,
         calendar_id: calendar.to_owned(),
         title: title.to_owned(),
         location: String::new(),
@@ -168,6 +169,32 @@ fn with_lunch() -> (Device, String) {
     let device = Device::new(false);
     let lunch = device.other.add(&device.calendar, &event("Lunch"));
     (device, lunch)
+}
+
+#[test]
+fn labels_survive_folded_legacy_edits_and_an_offline_restart() {
+    let (device, _) = with_lunch();
+    device.sync_once();
+    let mut account = device.start_offline();
+    let lunch = shown(&account, "Lunch");
+    waits(edit(&mut account, &lunch, ALL, None, |draft| {
+        draft.labels = Some(vec!["Family".to_owned()]);
+    }));
+    for title in ["Dinner", "Supper"] {
+        let meal = occurrences(&account).remove(0);
+        waits(edit(&mut account, &meal, ALL, None, |draft| {
+            draft.title = title.into();
+            draft.labels = None;
+        }));
+    }
+    drop(account);
+    let mut account = device.start_offline();
+    assert_eq!(shown(&account, "Supper").labels, ["Family"]);
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let saved = device.other.contents(&device.calendar);
+    assert_eq!(saved.len(), 1);
+    assert!(saved.values().next().unwrap().contains("CATEGORIES:Family"));
 }
 
 #[test]

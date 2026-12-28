@@ -99,6 +99,9 @@ pub struct EventDraft {
     /// In the event's own zone, not the display zone.
     pub span: EventSpan,
     pub repeat: RepeatRule,
+    /// Absent in older drafts. None preserves stored labels, Some([]) clears them.
+    #[serde(default)]
+    pub labels: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]

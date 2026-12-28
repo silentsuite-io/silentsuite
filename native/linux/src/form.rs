@@ -36,6 +36,7 @@ pub struct EventForm {
     pub title: String,
     pub location: String,
     pub notes: String,
+    labels: Option<Vec<String>>,
     pub calendar_id: String,
     pub all_day: bool,
     /// Clock times in the event's own zone, see `dates::seconds`.
@@ -57,6 +58,7 @@ impl EventForm {
             title: String::new(),
             location: String::new(),
             notes: String::new(),
+            labels: None,
             calendar_id,
             all_day: false,
             start,
@@ -92,6 +94,7 @@ impl EventForm {
             title: draft.title.clone(),
             location: draft.location.clone(),
             notes: draft.description.clone(),
+            labels: draft.labels.clone(),
             calendar_id: draft.calendar_id.clone(),
             all_day,
             start,
@@ -134,6 +137,7 @@ impl EventForm {
 
     pub fn draft(&self) -> EventDraft {
         EventDraft {
+            labels: self.labels.clone(),
             calendar_id: self.calendar_id.clone(),
             title: self.title.clone(),
             location: self.location.clone(),
@@ -263,6 +267,7 @@ mod tests {
 
     fn draft(span: EventSpan, repeat: RepeatRule) -> EventDraft {
         EventDraft {
+            labels: None,
             calendar_id: "work".to_owned(),
             title: "Title".to_owned(),
             location: "Room 2".to_owned(),

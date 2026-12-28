@@ -365,6 +365,7 @@ fn sample(
     repeat: RepeatRule,
 ) -> EventDraft {
     EventDraft {
+        labels: None,
         calendar_id: calendar_id.to_owned(),
         title: title.to_owned(),
         location: location.to_owned(),

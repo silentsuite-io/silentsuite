@@ -617,6 +617,7 @@ impl Shown<'_> {
         };
         let (event, series) = (self.event, self.series);
         EventDraft {
+            labels: (!event.labels.is_empty() || !series.labels.is_empty()).then(|| self.labels()),
             calendar_id: calendar_id.to_owned(),
             title: text(&event.title, &series.title),
             location: text(&event.location, &series.location),
