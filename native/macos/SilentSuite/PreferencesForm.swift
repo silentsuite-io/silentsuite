@@ -232,6 +232,7 @@ private struct PreferenceMenu: ViewModifier {
                     .accessibilityHidden(true)
             }
             .focusMark(focused: focused)
+            .compositingGroup()
             .opacity(enabled ? 1 : 0.5)
             .accessibilityIdentifier(identifier)
     }

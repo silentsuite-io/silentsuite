@@ -67,6 +67,11 @@ struct CalendarWindow: View {
                         ProgressView("Loading your data…")
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Look.background)
+                    } else if waiting && model.sync?.phase == .failed {
+                        EmptyPage(.triangleAlert, "Could Not Load Your Data") {
+                            Button("Try Again") { Task { try? await model.client.syncNow() } }
+                                .focused($retryFocused)
+                        }
                     } else if waiting {
                         EmptyPage(.wifiOff, "You’re offline", "Reconnect to load your data.") {
                             Button("Try Again") { Task { try? await model.client.syncNow() } }
@@ -119,7 +124,7 @@ struct CalendarWindow: View {
     }
 
     private var waitingForData: Bool {
-        guard let sync = model.sync, sync.lastSynced == nil, sync.phase == .offline || sync.phase == .syncing,
+        guard let sync = model.sync, sync.lastSynced == nil, sync.phase != .idle,
               !model.isLocked, !model.hasEnded, !state.editingInPlace else { return false }
         // A copy enabled before the first sync can also be incomplete. Never
         // cover collections already available from a partial sync.

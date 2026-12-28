@@ -10,6 +10,7 @@ struct ConnectedCalendars: View {
 
     @Environment(\.openURL) private var openURL
     @State private var list: CalendarConnections?
+    @State private var confirmed = false
     @State private var problem: String?
     @State private var request = 0
     @State private var loading = true
@@ -32,7 +33,7 @@ struct ConnectedCalendars: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Self-hosted servers must confirm support before the section appears.
-            if current && (account.hosted || list != nil) {
+            if current && (account.hosted || confirmed) {
                 section.padding(.bottom, 32)
             }
         }
@@ -139,6 +140,8 @@ struct ConnectedCalendars: View {
             failure = message(for: error)
         }
         guard !Task.isCancelled, current, model.preferences === scope, ticket == request else { return }
+        // Keep Refresh available after a temporary failure, without stale labels.
+        if result != nil { confirmed = true }
         list = result
         problem = failure
         loading = false
