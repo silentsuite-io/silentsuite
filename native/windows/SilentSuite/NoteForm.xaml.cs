@@ -99,12 +99,16 @@ public sealed partial class NoteForm : EditorForm
         Notebook.OnChoice(() => MoveNoteButton.Visibility = VisibleIf(Destination is not null));
     }
 
+    private bool movesEnabled;
+
+    internal void PauseMoves() => movesEnabled = Notebook.IsEnabled = MoveNoteButton.IsEnabled = false;
+
     internal void ShowDestinations(Collection[] choices)
     {
         var selected = Destination;
         var id = choices.Any(c => c.Id == selected) ? selected! : safe.NotebookId;
         Notebook.SetDestinations(choices, id, choices.Length > 1);
-        Notebook.IsEnabled = choices.Length > 1;
+        movesEnabled = Notebook.IsEnabled = MoveNoteButton.IsEnabled = choices.Length > 1;
         MoveNoteButton.Visibility = VisibleIf(Destination is not null);
     }
 
@@ -164,7 +168,10 @@ public sealed partial class NoteForm : EditorForm
         }
         finally
         {
-            Notebook.IsEnabled = MoveNoteButton.IsEnabled = true;
+            // A successful creation leaves the original new-note choices in the box
+            // until eligibility is known. A later autosave cannot re-enable them.
+            Notebook.IsEnabled = IsNew || NeedsCopy || movesEnabled;
+            MoveNoteButton.IsEnabled = movesEnabled;
         }
         if (answer.Result is not (SaveResult.Saved or SaveResult.Waiting)) return answer.Result;
         // Only the submitted snapshot is safe. A later keystroke still belongs to the next save.
@@ -174,7 +181,7 @@ public sealed partial class NoteForm : EditorForm
         if (copy) TitleBox.Text = draft.Title;
         if (answer.Current is { } current)
         {
-            if (opened is null || copy) Notebook.IsEnabled = false;
+            if (opened is null || copy) PauseMoves();
             opened = current;
         }
         else

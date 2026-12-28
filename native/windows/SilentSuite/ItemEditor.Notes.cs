@@ -11,6 +11,7 @@ public sealed partial class ItemEditor
     private Task<bool>? savingNote;
 
     private MenuFlyout? noteActions;
+    private bool BlockingNoteResult => Result.IsOpen && !moveNotice;
 
     private void ShowNoteActions(NoteForm note)
     {
@@ -41,7 +42,7 @@ public sealed partial class ItemEditor
             if (await FlushNote() && IsLoaded && !sessionEnded && !note.NeedsCopy
                 && !note.MissingRevision && note.Revision is not null)
                 note.Delete(DeleteButton, Submit);
-            else if (IsLoaded && !Result.IsOpen)
+            else if (IsLoaded && !BlockingNoteResult)
                 Tell(InfoBarSeverity.Warning, "The note could not be deleted. Review your edits and try again.");
         };
         menu.Items.Add(save);
@@ -67,7 +68,7 @@ public sealed partial class ItemEditor
         if (savingNote is { } pending && !await pending) return false;
         if (isBusy) return false;
         if (!HasUnsavedText) return true;
-        if (note.NeedsCopy || note.MissingRevision || sessionEnded || Result.IsOpen) return false;
+        if (note.NeedsCopy || note.MissingRevision || sessionEnded || BlockingNoteResult) return false;
         return await SaveNote(note, automatic: false) && !HasUnsavedText;
     }
 

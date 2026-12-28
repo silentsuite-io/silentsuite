@@ -22,10 +22,10 @@ public sealed partial class ItemEditor
         Loaded += (_, _) => RefreshNoteMoves();
     }
 
-    private bool CanMoveNote(NoteForm note) =>
+    private bool CanMoveNote(NoteForm note, bool allowSyncing = false) =>
         IsLoaded && !sessionEnded && replaces is null && !note.NeedsCopy && !note.MissingRevision
         && note.QueuedId is null && note.Stored is { } stored && noteOwner is not null
-        && notePage is not null && notePage.CanMoveNote(noteOwner, stored) && notePage.Notes.InlineEditor == this;
+        && notePage is not null && notePage.CanMoveNote(noteOwner, stored, allowSyncing) && notePage.Notes.InlineEditor == this;
 
     private async Task<bool> OwnsNotebook(string id)
     {
@@ -38,13 +38,22 @@ public sealed partial class ItemEditor
         if (isBusy || !IsLoaded || notePage is null || form is not NoteForm note
             || note.NeedsCopy || note.Stored is not { } stored) return;
         var books = CanMoveNote(note) ? notePage.Notes.Collections : null;
-        if (ReferenceEquals(checkedBooks, books)) return;
+        if (books is not null && ReferenceEquals(checkedBooks, books)) return;
         var request = ++bookRequest;
         checkedBooks = books;
         var source = stored.Draft.NotebookId;
         var sourceBook = notePage.Notes.Collections.FirstOrDefault(b => b.Id == source);
         var choices = new List<Collection>();
         if (sourceBook is not null) choices.Add(sourceBook);
+        // Preserve the proposed destination through a routine sync, but recheck
+        // ownership on both notebooks before enabling the command again.
+        if (books is null && CanMoveNote(note, allowSyncing: true) && note.Destination is { } target
+            && sourceBook is { CanWrite: true }
+            && notePage.Notes.Collections.Any(b => b.Id == target && b.CanWrite))
+        {
+            note.PauseMoves();
+            return;
+        }
         if (books is not null && sourceBook is { CanWrite: true })
         {
             try
@@ -68,10 +77,18 @@ public sealed partial class ItemEditor
         if (isBusy || (books is not null && !CanMoveNote(note)))
         {
             checkedBooks = null;
-            if (isBusy) return;
-            choices = sourceBook is null ? [] : [sourceBook];
+            if (!isBusy) RefreshNoteMoves();
+            return;
         }
         note.ShowDestinations([.. choices]);
+    }
+
+    // A move failure says nothing about saving text in the original notebook.
+    private bool moveNotice;
+    private void TellMove(InfoBarSeverity severity, string text)
+    {
+        Tell(severity, text);
+        moveNotice = true;
     }
 
     private async void MoveNote(NoteForm note, MainPage page, string target)
@@ -84,7 +101,7 @@ public sealed partial class ItemEditor
         bool Ready() => CanMoveNote(note) && note.Destination == target && source != target;
         if (!Ready() || !names.ContainsKey(source) || !names.ContainsKey(target))
         {
-            Tell(InfoBarSeverity.Warning, "The move is unavailable. " + review);
+            TellMove(InfoBarSeverity.Warning, "The move is unavailable. " + review);
             RefreshNoteMoves();
             note.FocusMove();
             return;
@@ -100,7 +117,7 @@ public sealed partial class ItemEditor
                 return;
             if (!Ready() || note.Stored != original)
             {
-                Tell(InfoBarSeverity.Warning, "The note or destination changed. " + review);
+                TellMove(InfoBarSeverity.Warning, "The note or destination changed. " + review);
                 return;
             }
             attemptedSave = HasUnsavedText;
@@ -109,7 +126,7 @@ public sealed partial class ItemEditor
             if (HasUnsavedText || !Ready() || note.Stored is not { } current || current.NoteId != original.NoteId
                 || current.Draft.NotebookId != source)
             {
-                Tell(InfoBarSeverity.Warning, "The note was not moved. " + review);
+                TellMove(InfoBarSeverity.Warning, "The note was not moved. " + review);
                 return;
             }
             var live = await core.Notebooks();
@@ -119,7 +136,7 @@ public sealed partial class ItemEditor
                 if (!live.Any(b => b.Id == id && b.CanWrite && b.Name == before.Name && b.Color == before.Color)
                     || !await OwnsNotebook(id))
                 {
-                    Tell(InfoBarSeverity.Warning, "A notebook changed. " + review);
+                    TellMove(InfoBarSeverity.Warning, "A notebook changed. " + review);
                     return;
                 }
             }
@@ -127,7 +144,7 @@ public sealed partial class ItemEditor
                     CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) }
                 || await core.SessionState() != noteOwner || !Ready() || note.Stored != current || HasUnsavedText)
             {
-                Tell(InfoBarSeverity.Warning, "The note was not moved. " + review);
+                TellMove(InfoBarSeverity.Warning, "The note was not moved. " + review);
                 return;
             }
 
@@ -151,7 +168,7 @@ public sealed partial class ItemEditor
                 Closed?.Invoke();
                 return;
             }
-            Tell(InfoBarSeverity.Warning, (result is MoveResult.Conflict
+            TellMove(InfoBarSeverity.Warning, (result is MoveResult.Conflict
                 ? "The note or destination changed. " : "The move was refused. ") + review);
         }
         catch (CoreException.SessionEnded)
@@ -162,7 +179,7 @@ public sealed partial class ItemEditor
         }
         catch (CoreException error)
         {
-            Tell(InfoBarSeverity.Error, Messages.For(error) + " " + review);
+            TellMove(InfoBarSeverity.Error, Messages.For(error) + " " + review);
         }
         finally
         {

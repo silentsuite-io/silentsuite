@@ -879,6 +879,16 @@ Check 'a temporary account warns before closing with an unconfirmed change' {
     Open-Preferences 'Experimental'
     Wait-Name 'Choose “Keep me signed in on this device” when signing in to use an offline copy.' | Out-Null
     Assert (-not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'a temporary account cannot keep a copy'
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Temporary note'
+    Wait-Name 'Saved' | Out-Null
+    Set-Text 'BodyBox' 'Second save'
+    Wait-Name 'Saved' | Out-Null
+    Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'a later autosave cannot unlock moves'
+    Send '{ESC}'
+    Wait-Closed
     Choose-Page 'Calendar'
     New-Event 'unconfirmed'
     Wait-Closed

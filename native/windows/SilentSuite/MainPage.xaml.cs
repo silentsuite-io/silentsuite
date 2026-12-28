@@ -279,6 +279,7 @@ public sealed partial class MainPage : UserControl
         var previous = CopyStatus;
         CopyStatus = status;
         var syncing = status.Phase == SyncPhase.Syncing;
+        if (syncing) Notes.InlineEditor?.RefreshNoteMoves();
         // Keep the explanation visible during automatic retries. Turning on a
         // copy while offline also cannot populate it until the first sync.
         awaitingFirstSync = status.Phase != SyncPhase.Idle && status.LastSynced is null;
@@ -335,16 +336,17 @@ public sealed partial class MainPage : UserControl
         CanMoveBetweenLists(owner) && CanChangeOccurrence(item)
         && Current is CalendarSection calendar && !unconfirmedLists.ContainsKey(calendar);
 
-    internal bool CanMoveNote(SessionState owner, NoteDetails note) =>
-        CanMoveBetweenLists(owner) && Current == Notes && !unconfirmedLists.ContainsKey(Notes)
+    internal bool CanMoveNote(SessionState owner, NoteDetails note, bool allowSyncing = false) =>
+        CanMoveBetweenLists(owner, allowSyncing) && Current == Notes && !unconfirmedLists.ContainsKey(Notes)
         && note.CanWrite && !Notes.IsPending(note) && !waiting.Any(change => change.Content is WaitingContent.ForNote pending
             && (pending.NoteId == note.NoteId || pending.Revision == note.Revision));
 
-    private bool CanMoveBetweenLists(SessionState owner) =>
+    private bool CanMoveBetweenLists(SessionState owner, bool allowSyncing = false) =>
         ReferenceEquals(owner, session) && CanManageLists && owner is SessionState.SignedIn { Remembered: true }
         && isStored && !writingList && !HoldingSettings && !IsLocked
-        && CopyStatus is { LastSynced: not null, Phase: SyncPhase.Idle, WaitingChanges: 0,
-            CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) };
+        && CopyStatus is { LastSynced: not null, WaitingChanges: 0,
+            CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) } status
+        && (status.Phase == SyncPhase.Idle || (allowSyncing && status.Phase == SyncPhase.Syncing));
 
     internal void ShowMoveWarning(string message)
     {

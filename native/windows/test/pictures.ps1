@@ -96,6 +96,20 @@ function Take-Notes {
     Invoke-Element (Wait-Name 'Cancel' $types::Button)
     Wait-For 'delete cancelled' { -not (Find-Name 'Cancel' $types::Button) } | Out-Null
     Wait-For 'actions button refocused' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
+    Select-NoteDestination 'Personal Notes'
+    Wait-For 'move and all other note commands fit' {
+        $body = (Find-Id 'BodyBox').Current.BoundingRectangle
+        foreach ($id in 'CollectionBox', 'MoveNoteButton', 'PreviewButton', 'DeleteButton', 'SaveButton', 'CloseButton') {
+            $command = Find-Id $id
+            if (-not $command -or $command.Current.IsOffscreen -or -not $command.Current.IsEnabled) { return $false }
+            $rect = $command.Current.BoundingRectangle
+            if ($rect.Width -lt 36 -or $rect.Left -lt $body.Left - 1 -or $rect.Right -gt $body.Right + 1) { return $false }
+        }
+        return $true
+    } | Out-Null
+    Take 'notes-move'
+    Select-NoteDestination 'Work'
+    (Wait-Id 'DeleteButton').SetFocus()
     Send '{ESC}'
     Wait-Closed
     Invoke-Element (Wait-Name 'Close note preview' $types::Button)

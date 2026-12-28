@@ -342,6 +342,7 @@ public sealed partial class ItemEditor : UserControl
 
     private void Tell(InfoBarSeverity severity, string text, string? action = null, Action? run = null)
     {
+        moveNotice = false;
         Result.Severity = severity;
         Result.Message = text;
         Result.ActionButton = null;
@@ -381,7 +382,7 @@ public sealed partial class ItemEditor : UserControl
 
     private async void Close()
     {
-        if (form is NoteForm note && !note.NeedsCopy && !note.MissingRevision && !Result.IsOpen)
+        if (form is NoteForm note && !note.NeedsCopy && !note.MissingRevision && !BlockingNoteResult)
         {
             if (await FlushNote()) Closed?.Invoke();
             return;

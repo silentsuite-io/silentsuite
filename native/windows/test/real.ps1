@@ -1292,6 +1292,10 @@ Check 'a stale note stays in its original notebook on the isolated server' {
     Wait-Name 'The note or destination changed. Sync and review both notebooks before trying again.' | Out-Null
     Assert ((Get-Text 'BodyBox') -eq '- Oats') 'stale editor retained its original revision'
     Wait-Stored 'Changed elsewhere' 'notes'
+    Set-Text 'BodyBox' 'Keep my local edit'
+    Send '{ESC}'
+    Wait-Name 'Save as a copy' $types::Button | Out-Null
+    Assert ((Get-Text 'BodyBox') -eq 'Keep my local edit') 'move warning did not block the conflict check'
 }
 
 Check 'move a note with pending text on the isolated server' {
@@ -1300,6 +1304,20 @@ Check 'move a note with pending text on the isolated server' {
     Invoke-Element (Wait-Name 'Edit note' $types::Button)
     Select-NoteDestination 'Archive notes'
     Assert ((Get-Stored 'Changed elsewhere' 'notes').meta.name -eq 'Shopping') 'selection left the source alone'
+    Remove-Item "$env:SS_FIXTURE_WORK/sync-held" -ErrorAction Ignore
+    Set-Content $lose 'hold-sync'
+    try {
+        Invoke-Element (Wait-Id 'SyncButton')
+        Wait-For 'sync held with notebook selected' { Test-Path "$env:SS_FIXTURE_WORK/sync-held" } | Out-Null
+        Wait-For 'sync disables move' {
+            $move = Find-Id 'MoveNoteButton'
+            $move -and -not $move.Current.IsEnabled
+        } | Out-Null
+        Assert ((Get-Choice 'Notebook') -eq 'Archive notes') 'sync retained the choice'
+    } finally { Remove-Item $lose -ErrorAction Ignore }
+    Wait-Synced
+    Wait-For 'move enabled again' { (Find-Id 'MoveNoteButton').Current.IsEnabled } | Out-Null
+    Assert ((Get-Choice 'Notebook') -eq 'Archive notes') 'sync restored move for the chosen notebook'
     Set-Text 'BodyBox' '## Packed oats'
     Invoke-Element (Wait-Id 'MoveNoteButton')
     Invoke-Element (Wait-Name 'Move note' $types::Button)
