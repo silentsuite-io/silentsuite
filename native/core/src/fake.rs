@@ -281,6 +281,41 @@ impl FakeAccount {
         self.copy_state = OfflineCopy::NotKept;
     }
 
+    pub(crate) fn first_import(&self) -> bool {
+        self.items.is_empty()
+            && self.changes.is_empty()
+            && !self.device.contains_key("import.welcome")
+            && !self.import_destinations().is_empty()
+    }
+
+    pub(crate) fn import_destinations(&self) -> Vec<String> {
+        if !matches!(
+            self.session,
+            SessionState::SignedIn {
+                remembered: true,
+                hosted: false,
+                ..
+            }
+        ) || self.phase != SyncPhase::Idle
+            || self.is_locked()
+            || self.require_access().is_err()
+        {
+            return Vec::new();
+        }
+        self.calendars
+            .iter()
+            .filter(|row| row.can_write)
+            .map(|row| row.id.clone())
+            .chain(
+                self.task_lists
+                    .iter()
+                    .chain(&self.address_books)
+                    .filter(|row| row.can_write)
+                    .map(|row| row.id.clone()),
+            )
+            .collect()
+    }
+
     pub(crate) fn sync_status(&self) -> SyncStatus {
         SyncStatus {
             phase: self.phase,
@@ -550,7 +585,12 @@ impl FakeAccount {
         }
         self.forget();
         self.fill()?;
-        if self.gives_reminders {
+        if matches!(&self.session, SessionState::SignedIn { hosted: false, username, .. } if username == "welcome") {
+            self.items.clear();
+            self.calendars.truncate(1);
+            self.task_lists.truncate(1);
+            self.address_books.truncate(1);
+        } else if self.gives_reminders {
             self.ring_later();
         }
         match kind.as_str() {

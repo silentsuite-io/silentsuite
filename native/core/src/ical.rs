@@ -189,6 +189,39 @@ impl Component {
         }
     }
 
+    /// Partition comma-separated dates without changing their parameters or
+    /// timezone spelling. Never touch properties inside alarms.
+    pub(crate) fn retain_dates(
+        &mut self,
+        mut keep: impl FnMut(&Property, &str) -> Option<bool>,
+    ) -> Option<()> {
+        let mut lines = Vec::new();
+        for index in self
+            .lines_of("EXDATE")
+            .into_iter()
+            .chain(self.lines_of("RDATE"))
+        {
+            let line = &self.0[index];
+            let property = Property::read(line);
+            let mut kept = Vec::new();
+            for date in property.value.split(',') {
+                if keep(&property, date)? {
+                    kept.push(date);
+                }
+            }
+            if !kept.is_empty() {
+                let prefix = line.strip_suffix(property.value)?;
+                lines.push(format!("{prefix}{}", kept.join(",")));
+            }
+        }
+        self.remove("EXDATE");
+        self.remove("RDATE");
+        for line in lines {
+            self.add(line);
+        }
+        Some(())
+    }
+
     /// Leaves out some of its own properties.
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Property) -> bool) {
         let mut depth = 0;
@@ -326,6 +359,7 @@ pub(crate) fn escape(text: &str) -> String {
 
 /// A whole stored item, for changing it. Everything in it is kept: each line comes out as it went
 /// in, unless a change is about it.
+#[derive(Clone)]
 pub(crate) struct Document {
     /// VERSION and the like.
     properties: Vec<String>,
@@ -391,6 +425,16 @@ impl Document {
             components,
             main,
         })
+    }
+
+    /// A split must not duplicate another master or an unrelated item.
+    pub(crate) fn splittable(&self) -> bool {
+        self.main().property("RECURRENCE-ID").is_none()
+            && self.components.iter().enumerate().all(|(at, component)| {
+                at == self.main
+                    || component.is_a("VTIMEZONE")
+                    || (component.is_a("VEVENT") && component.property("RECURRENCE-ID").is_some())
+            })
     }
 
     pub(crate) fn main(&self) -> &Component {

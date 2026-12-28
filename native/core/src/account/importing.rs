@@ -73,10 +73,18 @@ impl RealAccount {
                 return Err(incomplete());
             }
         }
-        if open.kept.signed_in.borrow().server.hosted || !open.kept.is_saved.get() {
+        if !open.kept.is_saved.get() {
             return Err(CoreError::Unsupported {
-                detail: "import requires a remembered own-server account".to_owned(),
+                detail: "import requires a remembered account".to_owned(),
             });
+        }
+        let hosted = open.kept.signed_in.borrow().server.hosted;
+        if hosted && !self.import_destinations()?.iter().any(|uid| uid == id) {
+            return Err(CoreError::ReadOnly);
+        }
+        let open = self.opened()?;
+        if !open.kept.is_saved.get() {
+            return Err(CoreError::AccessUnconfirmed);
         }
         if kind == ListKind::Note
             && self.device_value("import.markdown")?.as_deref() != Some("true")

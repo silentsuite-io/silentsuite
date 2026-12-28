@@ -48,6 +48,7 @@ mod importing;
 mod list_edit;
 mod reminders;
 mod settings;
+mod welcome;
 
 use changes::unseal;
 

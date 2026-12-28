@@ -117,6 +117,8 @@ pub struct EventDraft {
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct EventDetails {
+    /// Number of changed slots from here, or None when a split is unavailable.
+    pub future_changes: Option<u32>,
     pub occurrence_id: String,
     pub revision: String,
     pub repeats: bool,
@@ -177,12 +179,13 @@ pub enum Weekday {
     Sunday,
 }
 
-/// Which occurrences of a repeating event an edit or a delete applies to. An event that does not
-/// repeat has one occurrence, so both mean the same.
+/// ThisAndFuture starts at an unchanged occurrence after the first.
+/// For the first occurrence use AllOccurrences.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum EditScope {
     ThisOccurrence,
     AllOccurrences,
+    ThisAndFuture,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]

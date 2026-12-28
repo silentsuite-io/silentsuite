@@ -525,6 +525,24 @@ impl CoreClient {
         .await
     }
 
+    /// Only after the first complete sync of an empty, remembered account.
+    pub async fn first_import(&self) -> Result<bool> {
+        self.save(|account| match account {
+            Account::Real(account) => account.first_import(),
+            Account::Fake(account) => Ok(account.first_import()),
+        })
+        .await
+    }
+
+    /// Writable calendar, task list and address book IDs for file imports.
+    pub async fn import_destinations(&self) -> Result<Vec<String>> {
+        self.save(|account| match account {
+            Account::Real(account) => account.import_destinations(),
+            Account::Fake(account) => Ok(account.import_destinations()),
+        })
+        .await
+    }
+
     pub async fn preview_import(
         &self,
         kind: ListKind,

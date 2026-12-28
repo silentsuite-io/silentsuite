@@ -973,6 +973,52 @@ fn weekly(title: &str, hour: u32) -> String {
     series.replace("T100000", &format!("T{hour:02}0000"))
 }
 
+#[test]
+fn a_split_waits_as_one_change_and_does_not_cut_a_conflicting_series() {
+    for conflict in [false, true] {
+        let device = Device::new(false);
+        let id = device.other.add(&device.calendar, &weekly("Old", 10));
+        device.sync_once();
+        let mut account = device.start_offline();
+        let third = occurrences(&account).remove(2);
+        waits(edit(
+            &mut account,
+            &third,
+            EditScope::ThisAndFuture,
+            None,
+            |draft| {
+                draft.title = "New".into();
+            },
+        ));
+        drop(account);
+        let mut account = device.start_offline();
+        assert_eq!(entries(&account).len(), 1);
+        let names: Vec<_> = occurrences(&account)
+            .into_iter()
+            .map(|one| one.title)
+            .collect();
+        assert_eq!(names, ["Old", "Old", "New", "New", "New"]);
+        if conflict {
+            waits(rename(&mut account, "New", "Edited"));
+            device
+                .other
+                .edit(&device.calendar, &id, &weekly("Theirs", 9));
+        }
+        device.line.loses.set(Loses::Nothing);
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        if conflict {
+            assert_eq!(on_server(&device), ["Theirs"]);
+            let kept = entry(&account);
+            assert!(kept.occurrence_id.is_none());
+            assert!(kept.revision.is_none());
+            assert_eq!(kept.draft.title, "Edited");
+        } else {
+            assert_eq!(on_server(&device), ["New", "Old"]);
+            assert!(entries(&account).is_empty());
+        }
+    }
+}
+
 /// The series is on Tuesdays from 2 June on.
 #[test]
 fn a_kept_change_of_a_series_has_one_of_the_two_schedules() {
