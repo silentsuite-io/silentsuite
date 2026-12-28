@@ -404,6 +404,8 @@ func message(for error: any Error) -> String {
     case .NotSignedIn, .SessionEnded: String(localized: "Your session has ended. Sign in again.")
     case .ReadOnly: String(localized: "This is read-only.")
     case .AccessUnconfirmed: String(localized: "This account is not confirmed yet.")
+    case .InvalidInput("edit the reminders on an unchanged occurrence"):
+        String(localized: "To change reminders for all events, open a date you haven’t edited separately.")
     case .Unsupported: String(localized: "This is not possible yet.")
     case .NotFound: String(localized: "This no longer exists.")
     // Only signing in as somebody else comes here, signOut has a question of its own.
