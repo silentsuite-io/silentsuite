@@ -1,6 +1,7 @@
 //! Changes to stored events. A change writes anew only the lines it is about; everything else in
 //! the item stays, known or not.
 
+mod monthly;
 mod split;
 
 use jiff::tz::TimeZone;
@@ -413,6 +414,20 @@ pub(crate) fn create_with_reminder(
     checked_series(Document::new(event), stamp.host)
 }
 
+fn has_unknown_zone(event: &Event) -> bool {
+    let unknown = |when: &When| {
+        when.zone
+            .as_deref()
+            .is_some_and(|name| resolve_time_zone(name).is_none())
+    };
+    std::iter::once(event).chain(&event.overrides).any(|part| {
+        unknown(&part.start)
+            || part.end.as_ref().is_some_and(unknown)
+            || part.replaces.as_ref().is_some_and(unknown)
+            || part.excluded.iter().any(unknown)
+    })
+}
+
 /// `key` names the occurrence that was opened.
 pub(crate) fn update(
     content: &str,
@@ -428,17 +443,7 @@ pub(crate) fn update(
     let before = shown.draft(&draft.calendar_id, stamp.host);
     // A custom TZID can have its own VTIMEZONE. Only allow edits that
     // leave the original clock fields, recurrence and alarms intact.
-    let unknown = |when: &When| {
-        when.zone
-            .as_deref()
-            .is_some_and(|name| resolve_time_zone(name).is_none())
-    };
-    if std::iter::once(&event).chain(&event.overrides).any(|part| {
-        unknown(&part.start)
-            || part.end.as_ref().is_some_and(unknown)
-            || part.replaces.as_ref().is_some_and(unknown)
-            || part.excluded.iter().any(unknown)
-    }) {
+    if has_unknown_zone(&event) {
         if scope != EditScope::AllOccurrences
             || draft.span != before.span
             || draft.repeat != before.repeat
@@ -500,6 +505,10 @@ pub(crate) fn truncate(content: &str, key: i64, stamp: &Stamp) -> Result<String>
 /// The content of a series without one occurrence.
 pub(crate) fn exclude(content: &str, key: i64, stamp: &Stamp) -> Result<String> {
     let (event, mut document) = open(content)?;
+    // A UTC EXDATE cannot identify a local slot in an unknown zone.
+    if has_unknown_zone(&event) {
+        return Err(invalid("unknown time zone"));
+    }
     event
         .occurrence(Some(key), stamp.host)
         .ok_or(CoreError::NotFound)?;
@@ -532,12 +541,18 @@ pub(crate) fn moved_key(
     let Some(key) = key else {
         return Some(after.key(after.start_at(host), host));
     };
-    // When just one weekday moved, the first slot can stay on its
-    // old day. The opened slot follows the date in the draft instead.
+    // With named days the anchor and the opened slot can shift by
+    // different distances. Follow the date the user actually chose.
     let rule = before.repeat_rule(host);
-    let civil = if matches!(&rule, RepeatRule::Every { weekdays, .. } if weekdays.len() > 1)
-        && rule == draft.repeat
-        && after.repeat_rule(host) != rule
+    let moved_selector = match &rule {
+        RepeatRule::Every { weekdays, .. } => weekdays.len() > 1 && after.repeat_rule(host) != rule,
+        RepeatRule::Pattern { .. } => before.rule != after.rule,
+        _ => false,
+    };
+    let kept_pattern =
+        draft.repeat == RepeatRule::Custom && matches!(rule, RepeatRule::Pattern { .. });
+    let civil = if moved_selector
+        && (rule == draft.repeat || kept_pattern)
         && before.occurrence(Some(key), host)?.event.replaces.is_none()
     {
         times(&draft.span).ok()?.0
@@ -722,11 +737,38 @@ fn update_all(
         let days = moved_first.div_euclid(DAY_MS) - first.div_euclid(DAY_MS);
         let opened_day = date(super::day_of(opened))?;
         let first_day = date(super::day_of(first))?;
-        let Some((rule, shift)) = move_rule(&before.repeat, &repeat, days, opened_day, first_day)?
+        let month = if days != 0
+            && matches!(
+                repeat,
+                RepeatRule::Pattern {
+                    frequency: RepeatFrequency::Monthly | RepeatFrequency::Yearly,
+                    ends: RepeatEnd::AfterCount { .. } | RepeatEnd::Forever,
+                    ..
+                }
+            )
+            && repeat == before.repeat
+            && !changed_slot
+            && form == old_form
+            && document.main().can_replace_value("RRULE")
+        {
+            let to = date(super::day_of(start))?;
+            monthly::prepare(event.rule.as_deref().ok_or_else(damaged)?, opened_day, to)
+        } else {
+            None
+        };
+        // A changed monthly selector supplies its own per-month day shift.
+        let delta = if month.is_some() { 0 } else { days };
+        let Some((rule, shift)) = move_rule(&before.repeat, &repeat, delta, opened_day, first_day)?
         else {
             return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         };
-        if shift.selective() {
+        if let Some(movement) = &month {
+            if movement.target(first_day).is_none() {
+                return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+            }
+            document.main_mut().set("RRULE", movement.line.clone());
+        }
+        if shift.selective() || month.is_some() {
             if changed_slot || form != old_form {
                 return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
             }
@@ -739,14 +781,24 @@ fn update_all(
                     return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
                 };
                 let civil = old_form.civil(event.key(at, host));
-                if shift.collides(date(super::day_of(civil))?) {
+                let day = date(super::day_of(civil))?;
+                if shift.collides(day) || month.as_ref().is_some_and(|m| m.target(day).is_none()) {
                     return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
                 }
             }
         }
         let target = |civil: i64| -> Result<i64> {
             let day = date(super::day_of(civil))?;
-            Ok(civil + moved_by + (shift.at(day) - days) * DAY_MS)
+            let distance = match &month {
+                Some(movement) => {
+                    let next = movement.target(day).ok_or_else(|| {
+                        unsupported("an exception is outside the monthly pattern")
+                    })?;
+                    i64::from(next.day() - day.day())
+                }
+                None => shift.at(day),
+            };
+            Ok(civil + moved_by + (distance - days) * DAY_MS)
         };
         repeat = rule;
         let anchor = target(first)?;
@@ -956,6 +1008,87 @@ mod tests {
     }
 
     #[test]
+    fn month_moves_use_the_position_in_each_month() {
+        for (old, new) in [
+            ("BYMONTHDAY=1", "BYMONTHDAY=10"),
+            ("BYDAY=1MO", "BYDAY=2WE"),
+            ("BYDAY=MO;BYSETPOS=1", "BYDAY=WE;BYSETPOS=2"),
+        ] {
+            let original = weekly(&format!("FREQ=MONTHLY;{old};COUNT=4"));
+            let moved = change_all(&original, 1, |d| d.span = timed(10, 10));
+            assert!(moved.contains(&format!("RRULE:FREQ=MONTHLY;{new};COUNT=4")));
+            assert!(moved.contains("DTSTART;TZID=Europe/Berlin:20260610T100000"));
+        }
+        let original = item(&format!(
+            "{}\nEXDATE;TZID=Europe/Berlin:20260706T100000",
+            DAILY.replace("FREQ=DAILY;COUNT=5", "FREQ=MONTHLY;BYDAY=1MO;COUNT=4")
+        ));
+        let moved = change_all(&original, 1, |d| d.span = timed(10, 10));
+        assert!(moved.contains("EXDATE;TZID=Europe/Berlin:20260708T100000"));
+        let last = change_all(&original, 1, |d| d.span = timed(30, 10));
+        assert!(last.contains("BYDAY=-1TU"));
+        assert!(last.contains("EXDATE;TZID=Europe/Berlin:20260728T100000"));
+    }
+
+    #[test]
+    fn year_positions_do_not_jump_between_months() {
+        let several = weekly("FREQ=YEARLY;BYMONTH=6,9;BYDAY=MO;BYSETPOS=1;COUNT=4");
+        let all = EditScope::AllOccurrences;
+        assert_eq!(
+            change(&several, 1, all, |d| d.span = timed(30, 10)),
+            Ok(Edited::Refused(RefusalReason::RepeatDaysFixed))
+        );
+        let single = several.replace("6,9", "6");
+        let moved = change_all(&single, 1, |d| d.span = timed(30, 10));
+        assert!(moved.contains("BYMONTH=6;BYDAY=TU;BYSETPOS=-1"));
+        let last = weekly("FREQ=MONTHLY;BYMONTHDAY=-1").replace("20260601", "20260630");
+        let moved = change_all(&last, 30, |d| d.span = timed(29, 10));
+        assert!(moved.contains("BYMONTHDAY=-2"));
+    }
+
+    #[test]
+    fn moving_from_july_tracks_the_selected_slot_and_changed_august_date() {
+        let host = berlin();
+        let rule = "FREQ=MONTHLY;BYDAY=1MO;COUNT=4";
+        let original = item(&format!(
+            "{}\nEND:VEVENT\nBEGIN:VEVENT\nUID:1\nRECURRENCE-ID;TZID=Europe/Berlin:20260803T100000\nDTSTART;TZID=Europe/Berlin:20260805T120000",
+            DAILY.replace("FREQ=DAILY;COUNT=5", rule)
+        ));
+        let before = Event::read(&original).unwrap();
+        let range = NOW - DAY_MS..NOW + 120 * DAY_MS;
+        let july = before
+            .shown_in(&range, &host)
+            .into_iter()
+            .find(|one| date_text(wall_time_in_zone(&host, one.start)) == "20260706")
+            .unwrap();
+        let mut draft = july.draft("home", &host);
+        draft.repeat = RepeatRule::Custom;
+        if let EventSpan::Timed { start, end, .. } = &mut draft.span {
+            start.date.day = 8;
+            end.date.day = 8;
+        }
+        let all = EditScope::AllOccurrences;
+        let edited = stamped(|stamp| update(&original, july.key, &draft, all, stamp));
+        let Ok(Edited::Content(text, None)) = edited else {
+            panic!("{edited:?}");
+        };
+        assert!(text.contains("RECURRENCE-ID;TZID=Europe/Berlin:20260812T100000"));
+        let after = Event::read(&text).unwrap();
+        let mut dates: Vec<_> = after
+            .shown_in(&range, &host)
+            .iter()
+            .map(|one| (date_text(wall_time_in_zone(&host, one.start)), one.key))
+            .collect();
+        dates.sort();
+        assert_eq!(
+            moved_key(&before, &after, july.key, &draft, &host),
+            dates[1].1
+        );
+        let days: Vec<_> = dates.iter().map(|one| one.0.as_str()).collect();
+        assert_eq!(days, ["20260610", "20260708", "20260805", "20260909"]);
+    }
+
+    #[test]
     fn stored_patterns_keep_their_days_and_unchanged_cutoff() {
         for days in [
             "MONTHLY;BYDAY=1MO",
@@ -1154,6 +1287,9 @@ mod tests {
         ));
         assert!(crate::days::check(&draft).is_err());
         assert!(stamped(|stamp| create(&draft, stamp)).is_err());
+        let second = shown(&original)[1].1.unwrap();
+        assert!(stamped(|stamp| exclude(&original, second, stamp)).is_err());
+        assert!(stamped(|stamp| truncate(&original, second, stamp)).is_err());
         let renamed = change_all(&original, 1, |d| d.title = "Renamed".to_owned());
         assert!(renamed.contains(definition));
         assert!(renamed.contains("SUMMARY:Renamed"));
@@ -1167,6 +1303,16 @@ mod tests {
             assert!(change(&original, 2, scope, |_| {}).is_err());
         }
         assert!(change(&item(DAILY), 1, all, |d| d.span = draft.span).is_err());
+    }
+
+    #[test]
+    fn known_series_with_an_unknown_exception_zone_cannot_be_cut() {
+        let series = item(&format!(
+            "{DAILY}\nEXDATE;TZID=Local/Studio:20260605T100000"
+        ));
+        let second = shown(&series)[1].1.unwrap();
+        assert!(stamped(|stamp| truncate(&series, second, stamp)).is_err());
+        assert!(stamped(|stamp| exclude(&series, second, stamp)).is_err());
     }
 
     fn separate_one(content: &str, day: i32) -> (String, String) {
@@ -1488,10 +1634,20 @@ mod tests {
             );
         }
         let monthly = weekly("FREQ=MONTHLY;BYDAY=1MO");
-        assert_eq!(
-            change(&monthly, 1, all, |draft| draft.span = timed(2, 10)),
-            refused
-        );
+        let edited = change_all(&monthly, 1, |draft| draft.span = timed(2, 10));
+        assert!(edited.contains("RRULE:FREQ=MONTHLY;BYDAY=1TU"));
+        assert_eq!(times_of(&edited), [(2, 10)]);
+        for parts in [
+            "BYDAY=1MO,2TU",
+            "BYDAY=MO,TU;BYSETPOS=1",
+            "BYDAY=1MO;UNTIL=20261201",
+        ] {
+            let rule = weekly(&format!("FREQ=MONTHLY;{parts}"));
+            assert_eq!(
+                change(&rule, 1, all, |draft| draft.span = timed(2, 10)),
+                refused
+            );
+        }
 
         // Another time, a whole week, or other weekdays are all possible.
         let edited = change_all(&content, 3, |draft| draft.span = timed(3, 15));

@@ -243,6 +243,31 @@ pub enum TwoFactorMethod {
     RecoveryCode,
 }
 
+/// A move involves two lists. A partial result must not be retried as
+/// another creation. Show both lists and let the next sync settle it.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MoveResult {
+    Saved {
+        item_id: String,
+    },
+    /// The original stays. The copy may still arrive.
+    CopyPending {
+        item_id: String,
+    },
+    /// The copy was confirmed and the guarded source deletion is queued.
+    RemovalPending {
+        item_id: String,
+    },
+    /// The copy was confirmed but removal could not be confirmed.
+    CheckBoth {
+        item_id: String,
+    },
+    Conflict,
+    Refused {
+        reason: RefusalReason,
+    },
+}
+
 /// What became of a change. Close the editor on `Saved` and `Waiting`, and keep it open with what the
 /// user typed on everything else.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]

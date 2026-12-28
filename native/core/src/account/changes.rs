@@ -10,9 +10,13 @@ use crate::queue::{read_name, ItemChange, Record, Version};
 mod clearing;
 mod importing;
 mod items;
+mod moving;
 
 /// The type of the local collection that seals a waiting change. It is never uploaded.
 const SEALED_CHANGE: &str = "silentsuite.native-change.v1";
+// Older apps must treat a guarded deletion as unreadable. Ignoring the
+// guard on downgrade would turn it into an unconditional deletion.
+const SEALED_MOVE: &str = "silentsuite.native-move.v1";
 /// After that many answers that cannot be used the user is told, as in the web app.
 const MOST_TRIES: u32 = 3;
 const MOST_REVISION_PAGES: usize = 1000;
@@ -309,6 +313,9 @@ impl RealAccount {
             return Ok(None);
         };
         let change = self.opened()?.queue.find(id).ok_or(CoreError::NotFound)?;
+        if change.moved_copy.is_some() {
+            return Err(invalid("review the source and copy before moving again"));
+        }
         if change.is_waiting() {
             return Err(invalid("this change is still waiting"));
         }
@@ -458,7 +465,9 @@ impl Open {
         let state = change.state;
         // A refused split needs fresh consent even when retrying a later
         // change that depends on it. Do not silently truncate the original.
-        if change.scope == EditScope::ThisAndFuture && !change.is_waiting() {
+        if (change.scope == EditScope::ThisAndFuture || change.moved_copy.is_some())
+            && !change.is_waiting()
+        {
             return Ok(SaveResult::Conflict);
         }
         if matches!(state, WaitingState::Conflict | WaitingState::Unreadable) {
@@ -709,8 +718,12 @@ impl Open {
             if let Some(sent) = &change.sent {
                 return manager.cache_load(&sent.0).ok();
             }
-            let mut item = manager.cache_load(&change.base.as_ref()?.record.0).ok()?;
+            let base = change.base.as_ref()?;
+            let mut item = manager.cache_load(&base.record.0).ok()?;
             match &change.text {
+                // A moved note starts with its exact source metadata. Reuse
+                // it even after an unsent attempt, unless a later edit folded in.
+                Some(text) if is_note && change.is_new() && text == &base.text => {}
                 Some(text) if is_note => crate::note::Pending::read(text)?.apply(&mut item)?,
                 Some(text) => item.set_content(text.as_bytes()).ok()?,
                 None => item.delete().ok()?,
@@ -739,6 +752,14 @@ impl Open {
         // the list revision we actually read, even for an offline creation.
         let known = self.collections.get(calendar).ok_or(Failure::Other)?;
         let root = known.collection.item().map_err(|_| Failure::Other)?;
+        if self.queue.get(id).is_some_and(|c| c.moved_copy.is_some()) {
+            // Never use the generic list-rename retry for a move: that
+            // would send another deletion without rechecking the copy.
+            if !self.copy_is_live(id)? {
+                return Ok(Sent::Conflict);
+            }
+            return self.transaction(calendar, items, &root);
+        }
         let sent = self.transaction(calendar, items, &root)?;
         if !matches!(sent, Sent::Conflict) {
             return Ok(sent);
@@ -1004,7 +1025,12 @@ impl Open {
 fn seal(account: &etebase::Account, change: &Change) -> Option<Vec<u8>> {
     let content = serde_json::to_vec(change).ok()?;
     let manager = account.collection_manager().ok()?;
-    let sealed = manager.create_raw(SEALED_CHANGE, &[], &content).ok()?;
+    let kind = if change.moved_copy.is_some() {
+        SEALED_MOVE
+    } else {
+        SEALED_CHANGE
+    };
+    let sealed = manager.create_raw(kind, &[], &content).ok()?;
     manager.cache_save_with_content(&sealed).ok()
 }
 
@@ -1014,11 +1040,12 @@ pub(super) fn unseal(account: &etebase::Account, sealed: &[u8]) -> Option<Change
         let manager = account.collection_manager().ok()?;
         let sealed = manager.cache_load(sealed).ok()?;
         let is_whole = matches!(sealed.verify(), Ok(true));
-        let is_change = sealed
-            .collection_type()
-            .is_ok_and(|kind| kind == SEALED_CHANGE);
-        let content = (is_whole && is_change).then(|| sealed.content().ok())??;
-        serde_json::from_slice(&content).ok()
+        let kind = sealed.collection_type().ok()?;
+        if !is_whole || (kind != SEALED_CHANGE && kind != SEALED_MOVE) {
+            return None;
+        }
+        let change: Change = serde_json::from_slice(&sealed.content().ok()?).ok()?;
+        ((kind == SEALED_MOVE) == change.moved_copy.is_some()).then_some(change)
     };
     contained(open).flatten()
 }

@@ -49,6 +49,15 @@ impl RealAccount {
     }
 
     pub(super) fn check_import(&mut self, kind: ListKind, id: &str) -> Result<()> {
+        if kind == ListKind::Note
+            && self.device_value("import.markdown")?.as_deref() != Some("true")
+        {
+            return Err(invalid("enable markdown import first"));
+        }
+        self.check_transfer(kind, id)
+    }
+
+    pub(super) fn check_transfer(&mut self, kind: ListKind, id: &str) -> Result<()> {
         let open = self.opened()?;
         let domain = match kind {
             ListKind::Note => Kind::Note,
@@ -77,11 +86,6 @@ impl RealAccount {
             return Err(CoreError::Unsupported {
                 detail: "import requires a remembered account".to_owned(),
             });
-        }
-        if kind == ListKind::Note
-            && self.device_value("import.markdown")?.as_deref() != Some("true")
-        {
-            return Err(invalid("enable markdown import first"));
         }
         if open.queue.has_unreadable()
             || open.copy.is_unread()
@@ -118,7 +122,7 @@ impl RealAccount {
         }
     }
 
-    fn import_index(&self, kind: ListKind, id: &str) -> Result<Index> {
+    pub(super) fn import_index(&self, kind: ListKind, id: &str) -> Result<Index> {
         let open = self.opened()?;
         let synced = open.collections.get(id).ok_or(CoreError::NotFound)?;
         let mut index = Index::new();
@@ -163,6 +167,7 @@ impl Open {
             || fresh.etag() != root.etag()
             || fresh.is_deleted()
             || fresh.access_level() == CollectionAccessLevel::ReadOnly
+            || fresh.access_level() != root.access_level()
             || !matches!(fresh.verify(), Ok(true))
         {
             return Ok(false);

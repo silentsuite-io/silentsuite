@@ -54,9 +54,7 @@ pub(super) fn cut(event: &Event, mut earlier: Document, key: i64, stamp: &Stamp)
         || !event.fewer_dates.is_empty()
         || !earlier.splittable()
         || !earlier.main().can_replace_value("RRULE")
-        || event
-            .zone()
-            .is_some_and(|zone| resolve_time_zone(zone).is_none())
+        || has_unknown_zone(event)
     {
         return Err(unsafe_split());
     }

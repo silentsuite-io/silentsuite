@@ -920,3 +920,105 @@ fn all_four_kinds_survive_a_restart_without_cached_lists() {
         assert_eq!(device.other.contents(id).len(), 1);
     }
 }
+
+#[test]
+fn moving_a_saved_note_keeps_its_metadata_and_body_across_restart() {
+    let device = Device::new(false);
+    let from = device.other.add_collection(Kind::Note, "Ideas");
+    let to = device.other.add_collection(Kind::Note, "Coffee");
+    let draft = markdown(&from);
+    let uid = device.other.add(&from, &draft.text);
+    let meta = rmp_serde::to_vec_named(&serde_json::json!({
+        "name": draft.title, "mtime": 1234, "extra": {"mode": 9, "values": [true, null]}
+    }))
+    .unwrap();
+    device
+        .other
+        .change(&from, &uid, |item| item.set_meta_raw(&meta).unwrap());
+    let mut account = started(&device);
+    let id = crate::view::items::item_id(&from, &uid);
+    let current = lock(&account.view).note_details(&id).unwrap();
+    assert_eq!(current.draft, draft);
+    assert_eq!(
+        account.move_note(&id, "stale", &to),
+        Ok(MoveResult::Conflict)
+    );
+    assert!(device.other.contents(&to).is_empty());
+    let answer = account.move_note(&id, &current.revision, &to).unwrap();
+    let MoveResult::Saved { item_id } = answer else {
+        panic!("{answer:?}");
+    };
+    assert!(device.other.contents(&from).is_empty());
+    drop(account);
+    let account = started(&device);
+    let copy = lock(&account.view).note_details(&item_id).unwrap();
+    assert_eq!(copy.draft.notebook_id, to);
+    assert_eq!(copy.draft.title, draft.title);
+    assert_eq!(copy.draft.text, draft.text);
+    let (_, key) = crate::view::items::read_item_id(&item_id).unwrap();
+    let saved = &account.opened().unwrap().collections[&to].items[key];
+    assert_eq!(saved.meta_raw().unwrap(), meta);
+    assert!(entries(&account).is_empty());
+}
+
+#[test]
+fn unanswered_notebook_copy_leaves_source_until_a_fresh_user_decision() {
+    let device = Device::new(false);
+    let from = device.other.add_collection(Kind::Note, "Ideas");
+    let to = device.other.add_collection(Kind::Note, "Coffee");
+    let uid = device.other.add(&from, "Keep this");
+    let mut account = started(&device);
+    let id = crate::view::items::item_id(&from, &uid);
+    let current = lock(&account.view).note_details(&id).unwrap();
+    device.line.loses.set(Loses::Answers);
+    assert!(matches!(
+        account.move_note(&id, &current.revision, &to),
+        Ok(MoveResult::CopyPending { .. })
+    ));
+    drop(account);
+    let account = started(&device);
+    assert!(entries(&account).is_empty());
+    for book in [from, to] {
+        let notes = device.other.contents(&book);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes.values().next().unwrap(), "Keep this");
+    }
+}
+
+#[test]
+fn retrying_an_unsent_move_keeps_the_raw_note_and_import_stays_opt_in() {
+    let device = Device::new(false);
+    let from = device.other.add_collection(Kind::Note, "Ideas");
+    let to = device.other.add_collection(Kind::Note, "Coffee");
+    let uid = device.other.add(&from, "Original");
+    let meta = rmp_serde::to_vec_named(&serde_json::json!({
+        "name": "", "mtime": 123.5, "extra": ["kept"]
+    }))
+    .unwrap();
+    device
+        .other
+        .change(&from, &uid, |item| item.set_meta_raw(&meta).unwrap());
+    let mut account = started(&device);
+    assert!(matches!(
+        account.check_import(ListKind::Note, &to),
+        Err(CoreError::InvalidInput { .. })
+    ));
+    let id = crate::view::items::item_id(&from, &uid);
+    let current = lock(&account.view).note_details(&id).unwrap();
+    let line = device.line.clone();
+    let go_offline = move || line.loses.set(Loses::Everything);
+    *device.line.before_save.borrow_mut() = Some(Box::new(go_offline));
+    let moved = account.move_note(&id, &current.revision, &to).unwrap();
+    let MoveResult::CopyPending { item_id } = moved else {
+        panic!("{moved:?}");
+    };
+    assert!(device.other.contents(&to).is_empty());
+    drop(account);
+    let account = started(&device);
+    let (_, key) = crate::view::items::read_item_id(&item_id).unwrap();
+    let saved = &account.opened().unwrap().collections[&to].items[key];
+    assert_eq!(saved.meta_raw().unwrap(), meta);
+    assert_eq!(device.other.contents(&from).len(), 1);
+    assert_eq!(device.other.contents(&to).len(), 1);
+    assert!(entries(&account).is_empty());
+}
