@@ -8,6 +8,8 @@ on:
       - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/fixtures/event-reminders.json
+      - packages/core/src/models/calendar-event*.ts
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
       - packages/core/fixtures/desktop-import-*.json
@@ -36,6 +38,8 @@ on:
       - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
       - packages/core/fixtures/recurrence-vectors.json
+      - packages/core/fixtures/event-reminders.json
+      - packages/core/src/models/calendar-event*.ts
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
       - packages/core/fixtures/desktop-import-*.json
@@ -171,9 +175,9 @@ jobs:
         run: cargo test --locked --test round_trip --no-run
       - name: Install the other client
         run: pnpm --filter @silentsuite/core install --frozen-lockfile
-      - name: Check the Markdown examples in the web library
+      - name: Check Markdown and reminder examples in the web library
         if: runner.os == 'Linux'
-        run: pnpm --filter @silentsuite/core exec vitest run src/models/note.test.ts
+        run: pnpm --filter @silentsuite/core exec vitest run src/models/note.test.ts src/models/calendar-event-alarms.test.ts
       - name: Check connected calendar pages and import files with the web client
         if: runner.os == 'Linux'
         run: |

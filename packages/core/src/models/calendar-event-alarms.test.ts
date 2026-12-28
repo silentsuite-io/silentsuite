@@ -1,3 +1,4 @@
+import examples from '../../fixtures/event-reminders.json';
 import { describe, expect, it } from 'vitest';
 import { deserializeCalendarEvent, serializeCalendarEvent, parseAlarmTriggerMinutes, buildAlarmTrigger } from './calendar-event.js';
 
@@ -29,4 +30,14 @@ describe('event reminders survive unrelated edits', () => {
     expect(buildAlarmTrigger(minutes)).toBe(trigger);
     expect(parseAlarmTriggerMinutes(trigger)).toBe(minutes);
   });
+});
+
+describe('shared reminder examples', () => {
+  for (const [raw, minutes, canonical, allDay] of examples) {
+    it(`reads and normalizes ${raw}`, () => {
+      expect(parseAlarmTriggerMinutes(String(raw))).toBe(minutes);
+      expect(buildAlarmTrigger(Number(minutes))).toBe(canonical);
+      expect(Number(minutes) < 0 ? null : Math.floor(Number(minutes) / 1440) * 1440 - 540).toBe(allDay);
+    });
+  }
 });

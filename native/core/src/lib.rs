@@ -44,6 +44,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use account::RealAccount;
+pub use event::edit::switch_reminder;
 use fake::FakeAccount;
 use futures_channel::oneshot;
 use jiff::tz::TimeZone;

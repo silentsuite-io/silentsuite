@@ -269,14 +269,27 @@ fn new_event(draft: &EventDraft, form: &Form, stamp: &Stamp) -> Result<Component
 }
 
 pub(crate) fn check_reminder(span: &EventSpan, minutes: i32) -> Result<()> {
-    let first = match span {
-        EventSpan::AllDay { .. } => -1439,
-        EventSpan::Timed { .. } => 0,
-    };
+    check_minutes(matches!(span, EventSpan::AllDay { .. }), minutes)
+}
+
+fn check_minutes(all_day: bool, minutes: i32) -> Result<()> {
+    let first = if all_day { -1439 } else { 0 };
     if !(first..=525_600).contains(&minutes) {
         return Err(invalid("the reminder is outside the allowed range"));
     }
     Ok(())
+}
+
+/// Switch a reminder to the other type of event, as in EventDialog.
+/// The editor retains the old choice for a switch back before the next edit.
+#[uniffi::export]
+pub fn switch_reminder(minutes: i32, to_all_day: bool) -> Result<i32> {
+    check_minutes(!to_all_day, minutes)?;
+    Ok(if to_all_day {
+        minutes / 1440 * 1440 - 540
+    } else {
+        (minutes + 1439) / 1440 * 1440
+    })
 }
 
 // As in buildAlarmTrigger in packages/core/src/models/calendar-event.ts.
@@ -635,6 +648,24 @@ fn update_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reminder_times_match_the_web_editor() {
+        let data = include_str!("../../../../packages/core/fixtures/event-reminders.json");
+        type Example = (&'static str, i32, &'static str, Option<i32>);
+        let cases: Vec<Example> = serde_json::from_str(data).unwrap();
+        for (raw, minutes, canonical, all_day) in cases {
+            let offset = super::super::alarms::read_offset(raw);
+            assert_eq!(offset, Some(-i64::from(minutes) * 60_000));
+            assert_eq!(trigger(minutes), canonical);
+            assert_eq!(switch_reminder(minutes, true).ok(), all_day);
+            let midnight = minutes.div_euclid(1440) * 1440;
+            let timed = switch_reminder(all_day.unwrap_or(minutes), false).unwrap();
+            assert_eq!(timed, midnight.max(0));
+        }
+        assert!(switch_reminder(-1440, false).is_err());
+        assert!(switch_reminder(525601, true).is_err());
+    }
 
     const BERLIN: &str = "Europe/Berlin";
     /// 1 June 2026, 12:00 in UTC. It is a Monday.
