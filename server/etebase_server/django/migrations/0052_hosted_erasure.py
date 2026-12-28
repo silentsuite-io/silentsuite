@@ -70,7 +70,8 @@ class Migration(migrations.Migration):
     dependencies = [
         ("outbound_caldav", "0007_calendar_colors"),
         ("hosted_caldav", "0002_access"),
-        migrations.swappable_dependency(settings.AUTH_USER_MODEL),
+        # SQLite rebuilds the user table in 0003, dropping attached triggers.
+        ("myauth", "0003_auto_20201119_0810"),
         ("django_etebase", "0051_invitation_recipient_uid"),
     ]
     operations = [

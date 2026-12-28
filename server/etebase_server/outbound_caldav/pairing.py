@@ -23,6 +23,7 @@ from .service import (
     grant_tokens,
     invalid,
     issue_secret,
+    lock_grants,
     lock_source_and_grant,
     missing,
     password_verifier,
@@ -232,14 +233,24 @@ def redeem(hint, secret, origin):
     with hosted.sharing_write(owner_id):
         active = control.User.objects.select_for_update().filter(pk=owner_id, is_active=True).exists()
         try:
-            _, grant = lock_source_and_grant(hint.grant_id, owner_id=owner_id)
+            if active:
+                _, grant = lock_source_and_grant(hint.grant_id, owner_id=owner_id)
+            else:
+                # An inactive account cannot open a source. Ordinary deactivation
+                # still cancels pickup, but a reversible reservation must survive.
+                if native.DeletionOperation.objects.filter(principal=owner_id).exclude(state="pending").exists():
+                    raise gone()
+                _, grants = lock_grants(owner_id)
+                grant = next((g for g in grants if g.pk == hint.grant_id and g.contract_version == 1), None)
+                if grant is None:
+                    raise gone()
         except ShareError:
             raise gone() from None
         rows = Pairing.objects.select_for_update().filter(pk=hint.pk, grant=grant, state="ready")
         row = verified(rows, "poll", secret)
         if not row:
             raise gone()
-        tokens, token = grant_tokens(grant)
+        tokens, token = grant_tokens(grant) if active else ([], None)
         if not active or not token or row.expires_at <= timezone.now():
             grant.delete()
         else:
