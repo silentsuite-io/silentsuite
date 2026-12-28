@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession } from '@/app/lib/android-bundle'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
+import { publishReminderProblems } from '@/app/lib/android-reminder-problem'
 import { publishReminders, reminderItemKey, type ReminderDomain, type ReminderItem } from '@/app/lib/android-reminders'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -48,6 +49,7 @@ export function AndroidReminderProvider({ children }: { children: ReactNode }) {
           if (!valid()) return
           const status = await client.request({ operation: 'readReminders', args: { takeRoute: true } })
           if (!current()) return
+          publishReminderProblems(status)
           if (status.destination) router.push(status.destination === 'tasks' ? '/tasks/' : '/calendar/')
           if (!valid()) return
           enabled = status.enabled
@@ -113,6 +115,7 @@ export function AndroidReminderProvider({ children }: { children: ReactNode }) {
     refresh()
     return () => {
       disposed = true
+      publishReminderProblems(null)
       stop.forEach(unsubscribe => unsubscribe())
       clearInterval(interval)
       document.removeEventListener('visibilitychange', onVisible)

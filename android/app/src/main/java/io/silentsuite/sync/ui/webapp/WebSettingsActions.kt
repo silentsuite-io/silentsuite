@@ -966,6 +966,35 @@ internal class WebSettingsActions(
                         else R.string.app_settings_log_to_external_storage_on)) {
                         storeBoolean(prefs, AppPreferences.KEY_LOG_TO_FILE, request.enabled)
                     }
+                Operation.removePhoneCopies -> {
+                    val type = SystemSyncPolicy.Type.valueOf(request.string("type").uppercase())
+                    val target = integration(request.string("type"))
+                    if (type == SystemSyncPolicy.Type.CONTACTS) return unavailable()
+                    if (target != null && target.permissions.any { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED })
+                        return done(openPermissions(target))
+                    fun finish(result: PhoneCopies.Result) {
+                        if (result == PhoneCopies.Result.UNSENT) feedback(R.string.web_settings_remove_copies_unsent)
+                        complete(null, when (result) {
+                            PhoneCopies.Result.REMOVED -> null
+                            // The message above has said it.
+                            PhoneCopies.Result.UNSENT -> WebSettingsProtocol.Error.CANCELLED
+                            PhoneCopies.Result.UNAVAILABLE -> WebSettingsProtocol.Error.UNAVAILABLE
+                        })
+                    }
+                    activity.lifecycleScope.launch {
+                        val blocked = withContext(Dispatchers.IO) { PhoneCopies.blocked(activity, row, type) }
+                        if (!allowed()) return@launch
+                        if (blocked != null) return@launch finish(blocked)
+                        confirmAction(R.string.web_settings_remove_copies, activity.getString(
+                            if (type == SystemSyncPolicy.Type.CALENDAR) R.string.web_settings_remove_calendar_copies
+                            else R.string.web_settings_remove_task_copies, row.name), R.string.web_settings_remove_copies_action) {
+                            activity.lifecycleScope.launch {
+                                val result = withContext(Dispatchers.IO) { PhoneCopies.remove(activity, row, type) }
+                                if (allowed()) finish(result)
+                            }
+                        }
+                    }
+                }
                 Operation.shareLog -> done(Logger.shareIntent(activity)?.let(::open) == true)
                 WebSettingsProtocol.Operation.setVerboseLogging ->
                     confirmDevice(R.string.app_settings_log_verbose, activity.getString(

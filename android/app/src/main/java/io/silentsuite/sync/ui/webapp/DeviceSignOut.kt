@@ -184,10 +184,10 @@ internal object DeviceSignOut {
      * deleted rows of every calendar, task list and address book the row owns in a [countedTypes] type, recurring
      * exceptions included. Null when any provider that exists cannot be read.
      */
-    fun nativeKeys(context: Context, row: ExactAccountIdentity): Set<String>? = runCatching {
+    fun nativeKeys(context: Context, row: ExactAccountIdentity, only: SystemSyncPolicy.Type? = null): Set<String>? = runCatching {
         val resolver = context.contentResolver
         val account = Account(row.name, row.type)
-        val counted = countedTypes(runCatching { SystemSyncPolicy(context).read(account, row.creationId) }.getOrNull())
+        val counted = if (only != null) setOf(only) else countedTypes(runCatching { SystemSyncPolicy(context).read(account, row.creationId) }.getOrNull())
         val keys = mutableSetOf<String>()
         fun collect(prefix: String, uri: Uri, selection: String, args: Array<String>?) {
             resolver.query(uri, arrayOf("_id"), selection, args, null)!!.use { cursor ->

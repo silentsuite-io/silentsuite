@@ -630,6 +630,11 @@
     <string name="web_settings_open_subscription">Die SilentSuite-Abonnementseite für %1$s im Browser öffnen?</string>
     <string name="web_settings_sync_both">Diesen Datentyp in der App anzeigen und mit Android synchronisieren?</string>
     <string name="web_settings_sync_android_only">Für diesen Datentyp „Nur mit Android synchronisieren“ auswählen?</string>
+    <string name="web_settings_remove_copies">Alte Kopien entfernen?</string>
+    <string name="web_settings_remove_copies_action">Entfernen</string>
+    <string name="web_settings_remove_calendar_copies">Die Kalender von %s verschwinden aus den Kalender-Apps von Android. In SilentSuite bleiben sie, und SilentSuite erinnert dich dann.</string>
+    <string name="web_settings_remove_task_copies">Die Aufgabenlisten von %s verschwinden aus den Aufgaben-Apps von Android. In SilentSuite bleiben sie, und SilentSuite erinnert dich dann.</string>
+    <string name="web_settings_remove_copies_unsent">In Android gibt es noch nicht synchronisierte Änderungen. Schalte zuerst die Android-Synchronisierung wieder ein.</string>
     <string name="web_settings_sync_web_only">Diesen Datentyp nicht mehr mit Android synchronisieren? Vorhandene Kopien in Android-Apps bleiben auf diesem Gerät und werden nicht mehr aktualisiert.</string>
     <string name="web_settings_sync_calendar_web_only">Kalender nicht mehr mit Android synchronisieren? Vorhandene Kopien bleiben auf diesem Gerät und werden nicht mehr aktualisiert. Bereits geplante Erinnerungen können weiterhin erscheinen. Die Widgets werden für dieses Konto nicht mehr aktualisiert.</string>
     <string name="web_settings_proxy_endpoint">%1$s (Port %2$d) für native Android-Verbindungen verwenden?</string>

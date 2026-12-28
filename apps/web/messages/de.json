@@ -938,9 +938,8 @@
     "reminders": "Erinnerungen",
     "disableReminders": "Erinnerungen ausschalten",
     "enableReminders": "In SilentSuite benachrichtigen",
-    "remindersBlocked": "Alte Kopien prüfen ({type})",
+    "remindersBlocked": "Alte Kopien entfernen, um erinnert zu werden ({type})",
     "remindersLimited": "Nur die nächsten 128 je Typ sind geplant",
-    "remindersBothBlocked": "Alte Systemkopien prüfen",
     "remindersRetrying": "Neuer Versuch für Erinnerungen",
     "remindersLate": "Kann später eintreffen",
     "exactAlarmSettings": "Alarme und Erinnerungen",
@@ -1269,6 +1268,10 @@
     "connectBeforeSaving": "Stelle eine Verbindung her und lass deinen Kalender synchronisieren, bevor du diese Änderung speicherst."
   },
   "CalendarEditorReminders": {
+    "silent": "Diese Erinnerung wird nicht ausgelöst.",
+    "silentCopies": "Diese Erinnerung wird nicht ausgelöst, solange alte Kopien in Android sind.",
+    "turnOn": "Einschalten",
+    "removeCopies": "Kopien entfernen",
     "title": "Erinnerungen",
     "add": "+ Hinzufügen",
     "none": "Keine Erinnerungen",

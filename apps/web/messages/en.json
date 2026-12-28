@@ -938,9 +938,8 @@
     "reminders": "Reminders",
     "disableReminders": "Turn off reminders",
     "enableReminders": "Notify me in SilentSuite",
-    "remindersBlocked": "Check old {type} copies first",
+    "remindersBlocked": "Remove old {type} copies to be reminded",
     "remindersLimited": "Only the next 128 per type are scheduled",
-    "remindersBothBlocked": "Check old system copies first",
     "remindersRetrying": "Retrying reminders",
     "remindersLate": "May arrive late",
     "exactAlarmSettings": "Alarms & reminders",
@@ -1269,6 +1268,10 @@
     "connectBeforeSaving": "Connect and let your calendar sync before saving this change."
   },
   "CalendarEditorReminders": {
+    "silent": "This reminder will not ring.",
+    "silentCopies": "This reminder will not ring while old copies are in Android.",
+    "turnOn": "Turn on",
+    "removeCopies": "Remove copies",
     "title": "Reminders",
     "add": "+ Add",
     "none": "No reminders",

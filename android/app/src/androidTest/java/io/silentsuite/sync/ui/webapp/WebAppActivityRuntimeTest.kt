@@ -3537,6 +3537,9 @@ class WebAppActivityRuntimeTest {
                 awaitPage(scenario, START_TITLE)
                 loadSettings(scenario)
                 fun read() = settingsCommand(scenario, "readReminders", """{"takeRoute":false}""").getJSONObject("result")
+                // A calendar kept only here rings without being asked for, until the person turns it off.
+                assertTrue(read().getBoolean("enabled"))
+                assertTrue(settingsCommand(scenario, "setReminders", """{"enabled":false}""").getBoolean("ok"))
                 assertFalse(read().getBoolean("enabled"))
                 assertTrue(settingsCommand(scenario, "setReminders", """{"enabled":true}""").getBoolean("ok"))
                 val id = checkNotNull(owner.installation(context))
@@ -3594,7 +3597,7 @@ class WebAppActivityRuntimeTest {
                     val pending = lease()
                     assertTrue(settingsCommand(scenario, "revokeReminders").getBoolean("ok"))
                     assertFalse(stage(pending).getBoolean("ok"))
-                    assertFalse(read().getBoolean("enabled"))
+                    assertNull(owner.installation(context))
                     assertFalse(file.exists())
                     assertFalse(java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                         .containsAlias("reminders-v1-$id"))

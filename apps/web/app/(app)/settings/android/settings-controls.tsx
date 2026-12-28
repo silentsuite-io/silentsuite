@@ -311,7 +311,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         await client.request(command)
         if (command.operation === 'confirmWebDataDeletion' && stillCurrent()) setWebData(null)
         if (command.operation === 'openSignInAgain') return
-        if (command.operation === 'setReminders' && stillCurrent()) {
+        if ((command.operation === 'setReminders' || command.operation === 'removePhoneCopies') && stillCurrent()) {
           const saved = await readReminders(client)
           if (!stillCurrent()) return
           setReminders(saved)
@@ -607,8 +607,6 @@ export function AndroidSettingsControls({ topic, plan }: {
     const reminderStatus = !reminders?.enabled ? null
       : reminders.retrying ? t('remindersRetrying')
       : !reminders.permitted ? t('notificationsOff')
-      : blocked.length === 2 ? t('remindersBothBlocked')
-      : blocked[0] ? t('remindersBlocked', { type: integrationLabels[blocked[0]] })
       : !reminders.exact ? t('remindersLate')
       : reminders.limited ? t('remindersLimited') : null
     return (
@@ -630,6 +628,9 @@ export function AndroidSettingsControls({ topic, plan }: {
           <Group>
             <SwitchRow label={t('enableReminders')} checked={reminders.enabled} onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
             {reminderStatus && <div role="status"><NoticeRow>{reminderStatus}</NoticeRow></div>}
+            {reminders.enabled && !reminders.retrying && blocked.map(type => (
+              <Row key={type} label={t('remindersBlocked', { type: integrationLabels[type] })} onClick={open({ operation: 'removePhoneCopies', args: { type } })} />
+            ))}
             {reminders.enabled && !reminders.exact && <Row label={t('exactAlarmSettings')} onClick={open({ operation: 'openExactAlarms', args: {} })} />}
           </Group>
         )}

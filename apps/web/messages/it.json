@@ -938,9 +938,8 @@
     "reminders": "Promemoria",
     "disableReminders": "Disattiva promemoria",
     "enableReminders": "Avvisami in SilentSuite",
-    "remindersBlocked": "Verifica le vecchie copie ({type})",
+    "remindersBlocked": "Rimuovi le vecchie copie per ricevere i promemoria ({type})",
     "remindersLimited": "Solo i prossimi 128 per tipo sono attivi",
-    "remindersBothBlocked": "Verifica le vecchie copie di sistema",
     "remindersRetrying": "Nuovo tentativo per i promemoria",
     "remindersLate": "Potrebbero arrivare in ritardo",
     "exactAlarmSettings": "Sveglie e promemoria",
@@ -1269,6 +1268,10 @@
     "connectBeforeSaving": "Connettiti e lascia sincronizzare il calendario prima di salvare questa modifica."
   },
   "CalendarEditorReminders": {
+    "silent": "Questo promemoria non suonerà.",
+    "silentCopies": "Questo promemoria non suonerà finché ci sono vecchie copie in Android.",
+    "turnOn": "Attiva",
+    "removeCopies": "Rimuovi copie",
     "title": "Promemoria",
     "add": "+ Aggiungi",
     "none": "Nessun promemoria",

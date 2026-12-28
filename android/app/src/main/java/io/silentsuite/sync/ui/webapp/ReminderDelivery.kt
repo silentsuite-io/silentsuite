@@ -126,6 +126,25 @@ internal object ReminderDelivery {
         }
     }
 
+    /** Only the choice of the person. A sign-out or a removed profile revokes without being one. */
+    private fun declined(app: Context) = app.getSharedPreferences("local-reminders-off", Context.MODE_PRIVATE)
+
+    fun choose(app: Context, owner: Owner, enabled: Boolean) {
+        check(declined(app).edit().apply { if (enabled) remove(owner.key) else putBoolean(owner.key, true) }.commit())
+        if (enabled) enable(app, owner) else revoke(app, owner.key)
+    }
+
+    /** On until the person turns it off: events kept only here would otherwise never ring, and nothing says so. */
+    fun enableByDefault(app: Context, owner: Owner) {
+        if (owner.installation(app) != null || declined(app).getBoolean(owner.key, false)) return
+        val policy = SystemSyncPolicy(app)
+        if (kept(policy, owner.row).isNotEmpty()) enable(app, owner)
+    }
+
+    /** The types whose Android copy is switched off, so only SilentSuite can ring for them. */
+    fun kept(policy: SystemSyncPolicy, row: ExactAccountIdentity): List<Type> =
+        types.filter { policy.reminderOwner(Account(row.name, row.type), row.creationId, it) != null }
+
     fun revoke(app: Context, key: String) {
         val id = prefs(app).getString(key, null) ?: return
         // Remove admission before cancelling OS work. Old broadcasts cannot address a new opt-in.
