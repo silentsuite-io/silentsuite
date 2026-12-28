@@ -69,6 +69,7 @@ struct SignInView: View {
 
     private func page(_ selectTheme: @escaping (Theme) -> Void) -> some View {
         GeometryReader { window in
+            let narrow = window.size.width <= 768
             ScrollView {
                 VStack(spacing: 24) {
                     header(selectTheme)
@@ -85,10 +86,10 @@ struct SignInView: View {
                                 errorMessage
                             } else {
                                 errorMessage
-                                credentials.disabled(isBusy)
+                                credentials(size: narrow ? .base : .sm).disabled(isBusy)
                             }
                             actions
-                            if !needsCode { serverChoice.disabled(isBusy) }
+                            if !needsCode { serverChoice(size: narrow ? .base : .xs).disabled(isBusy) }
                         }
                         if !needsCode {
                             HStack(spacing: 4) {
@@ -168,7 +169,7 @@ struct SignInView: View {
             Icon(icon, 14).foregroundStyle(Look.successText)
             Text(text).line(.xs)
                 .foregroundStyle(LocalPalette.shared.contrast ? Look.muted :
-                                 (scheme == .dark ? Look.Shade.navy400 : Look.Shade.gray500))
+                                 (scheme == .dark ? Look.Shade.navy300 : Look.Shade.gray500))
         }
     }
 
@@ -180,23 +181,31 @@ struct SignInView: View {
         Look.foreground.opacity(LocalPalette.shared.contrast ? 1 : 0.8)
     }
 
-    private func credential<Content: View>(_ field: Field, @ViewBuilder content: () -> Content) -> some View {
-        content()
+    private func credential<Content: View>(_ field: Field, size: TextSize, @ViewBuilder content: () -> Content) -> some View {
+        let focused = focus == field
+        return content()
             .textFieldStyle(.plain)
-            .inter(.base)
+            .inter(size)
             .foregroundStyle(Look.foreground)
             .padding(.horizontal, 12)
             .frame(height: 36)
-            .panel(Look.surface, line: focus == field ? Look.focusRing : Look.border, radius: 6,
+            .panel(Look.surface, line: Look.border, radius: focused ? Look.Radius.base : Look.Radius.md,
                    shadows: Look.Shadows.sm)
+            .overlay {
+                if focused {
+                    RoundedRectangle(cornerRadius: Look.Radius.base, style: .circular)
+                        .stroke(Look.focusRing, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
             .opacity(isBusy ? 0.5 : 1)
     }
 
-    private var credentials: some View {
+    private func credentials(size: TextSize) -> some View {
         VStack(alignment: .leading, spacing: 40) {
             VStack(alignment: .leading, spacing: 8) {
                 usernameLabel.line(.sm, .medium).foregroundStyle(credentialLabel)
-                credential(.username) { usernameInput }
+                credential(.username, size: size) { usernameInput }
             }
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
@@ -209,7 +218,7 @@ struct SignInView: View {
                     .accessibilityIdentifier("password-help")
                     .accessibilityValue(Text(verbatim: Self.recovery.absoluteString))
                 }
-                credential(.password) {
+                credential(.password, size: size) {
                     HStack(spacing: 4) {
                         passwordInput
                         reveal
@@ -226,7 +235,7 @@ struct SignInView: View {
         }
     }
 
-    @ViewBuilder private var serverChoice: some View {
+    @ViewBuilder private func serverChoice(size: TextSize) -> some View {
         Button {
             isOwnServer.toggle()
             focus = isOwnServer ? .server : .username
@@ -246,7 +255,7 @@ struct SignInView: View {
         if isOwnServer {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Own server URL").line(.xs, .medium).foregroundStyle(Look.muted)
-                credential(.server) { serverInput }
+                credential(.server, size: size) { serverInput }
             }
         }
     }
@@ -444,11 +453,12 @@ private struct SignInBackdrop: View {
                            endPoint: UnitPoint(x: 0.5 + x, y: 1.5 - x))
                 .background(dark ? Color(0x121212) : Color.white)
             grid
-            glow([Look.success.opacity(dark ? 0.06 : 0.08), Look.Shade.blue500.opacity(dark ? 0.03 : 0.04)], radius: 300)
+            glow(Look.success.opacity(dark ? 0.06 : 0.08), radius: 300,
+                 blue: Look.Shade.blue500.opacity(dark ? 0.03 : 0.04))
                 .position(x: w / 2, y: h / 2)
-            glow([Look.Shade.violet500.opacity(dark ? 0.05 : 0.06)], radius: 200)
+            glow(Look.Shade.violet500.opacity(dark ? 0.05 : 0.06), radius: 200)
                 .position(x: w - 72, y: 72)
-            glow([Look.Shade.blue500.opacity(dark ? 0.04 : 0.05)], radius: 200)
+            glow(Look.Shade.blue500.opacity(dark ? 0.04 : 0.05), radius: 200)
                 .position(x: 72, y: h - 72)
             Group {
                 Icon(.calendar, 32).foregroundStyle(dark ? Look.Shade.success500 : Look.Shade.success600)
@@ -491,8 +501,12 @@ private struct SignInBackdrop: View {
         .opacity(scheme == .dark ? 0.009 : 0.0045)
     }
 
-    private func glow(_ colors: [Color], radius: CGFloat) -> some View {
-        RadialGradient(colors: colors + [.clear], center: .center, startRadius: 0, endRadius: radius)
+    private func glow(_ color: Color, radius: CGFloat, blue: Color? = nil) -> some View {
+        // CSS measures the 50% blue and 70% transparent stops out to the square's corner.
+        var stops = [Gradient.Stop(color: color, location: 0)]
+        if let blue { stops.append(.init(color: blue, location: 0.5)) }
+        stops.append(.init(color: .clear, location: 0.7))
+        return RadialGradient(stops: stops, center: .center, startRadius: 0, endRadius: radius * CGFloat(2).squareRoot())
             .frame(width: radius * 2, height: radius * 2)
             .blur(radius: 64)
     }

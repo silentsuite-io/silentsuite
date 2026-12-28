@@ -244,13 +244,13 @@ final class PictureTests: AppTestCase {
             XCTAssertEqual(username.frame.midX, window.frame.midX, accuracy: 2)
             XCTAssertTrue(app.buttons["Show password"].isHittable)
             take("signin-form", width: width)
-            if width == 1280 {
-                app.buttons["Own server"].click()
-                XCTAssertTrue(app.textFields["server"].waitForExistence(timeout: 5))
-                take("signin-server")
-                app.buttons["use-hosted"].click()
-                XCTAssertTrue(app.textFields["server"].waitForNonExistence(timeout: 5))
-            }
+            app.buttons["Own server"].click()
+            let server = app.textFields["server"]
+            XCTAssertTrue(server.waitForExistence(timeout: 5))
+            XCTAssertTrue(server.isHittable)
+            take("signin-server", width: width)
+            app.buttons["use-hosted"].click()
+            XCTAssertTrue(server.waitForNonExistence(timeout: 5))
             type("Sample only", into: app.secureTextFields["password"])
             app.buttons["Show password"].click()
             XCTAssertTrue(app.buttons["Hide password"].waitForExistence(timeout: 5))
