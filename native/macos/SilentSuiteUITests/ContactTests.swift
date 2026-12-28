@@ -98,6 +98,35 @@ final class ContactTests: AppTestCase {
     }
 
     /// What the card says and the editor does not show stays as it is.
+    func testContactOffersAcceptedEventLabelsOnlyForTheirAccount() {
+        let app = launchDemo()
+        create("Team dinner", in: app)
+        let field = app.textFields["label"]
+        type("Supper club", into: field)
+        save(in: app)
+        XCTAssertTrue(event("Team dinner", in: app).waitForExistence(timeout: 5))
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Ada Lovelace", in: app).waitForExistence(timeout: 5))
+        edit("Ada Lovelace", in: app)
+        field.click()
+        let supper = app.buttons["label-suggestion-Supper club"]
+        XCTAssertTrue(supper.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["label-suggestion-Friends"].exists)
+        type("PER c", into: field)
+        XCTAssertTrue(supper.waitForExistence(timeout: 5))
+        supper.click()
+        XCTAssertTrue(app.buttons["Remove Supper club"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Remove PER c"].exists)
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "another-person", in: app)
+        create("Another meeting", in: app)
+        field.click()
+        XCTAssertTrue(app.buttons["label-suggestion-Friends"].waitForExistence(timeout: 5))
+        XCTAssertFalse(supper.exists)
+    }
+
     func testEditorKeepsTheRest() {
         let app = launchContacts()
         edit("Dr. Grace Hopper", in: app)

@@ -37,6 +37,67 @@ final class TaskTests: AppTestCase {
         XCTAssertEqual(app.checkBoxes["Bake bread"].value as? Int, 1)
     }
 
+    func testInlineLabelSuggestionsAndFullEditor() {
+        let app = launchTasks()
+        _ = expand("Tax return", in: app)
+        let field = app.textFields["task-label"]
+        let friends = app.buttons["label-suggestion-Friends"]
+        field.click()
+        XCTAssertTrue(friends.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["label-suggestion-Money"].exists)
+        XCTAssertFalse(app.buttons["label-suggestion-Zuhause"].exists)
+        XCTAssertFalse(app.buttons["save-task-changes"].exists)
+        type("RIe", into: field)
+        XCTAssertTrue(friends.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(friends.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "RIe")
+        XCTAssertFalse(app.buttons["Calendar"].isEnabled)
+        type("iEnD", into: field)
+        XCTAssertTrue(friends.waitForExistence(timeout: 5))
+        friends.click()
+        XCTAssertTrue(app.buttons["Remove Friends"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Remove iEnD"].exists)
+        XCTAssertEqual(field.value as? String, "")
+        saveRow(in: app)
+        openTask("Tax return", in: app)
+        XCTAssertTrue(app.buttons["Remove Friends"].exists)
+        app.buttons["Remove Money"].click()
+        type("one", into: app.textFields["label"])
+        let money = app.buttons["label-suggestion-Money"]
+        XCTAssertTrue(money.waitForExistence(timeout: 5))
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Remove Money"].waitForExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "Tax return")
+    }
+
+    func testSixSuggestionsAfterExcludingChosenLabels() {
+        let app = launchTasks()
+        create("Label sample", in: app)
+        let field = app.textFields["label"]
+        for index in 1...7 {
+            type("Group \(index)", into: field)
+            app.typeKey(.return, modifierFlags: [])
+            XCTAssertTrue(titleField(app).exists)
+        }
+        save(in: app)
+        XCTAssertTrue(text("Label sample", in: app).waitForExistence(timeout: 5))
+        create("Another sample", in: app)
+        type("roup", into: field)
+        let first = app.buttons["label-suggestion-Group 1"]
+        let last = app.buttons["label-suggestion-Group 7"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let choices = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'label-suggestion-'"))
+        XCTAssertEqual(choices.count, 6)
+        XCTAssertFalse(last.exists)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Remove Group 1"].waitForExistence(timeout: 5))
+        type("ROUP", into: field)
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertFalse(first.exists)
+        XCTAssertEqual(choices.count, 6)
+    }
+
     func testLabelColorAcrossTasksEventsAndAccounts() {
         let app = launchTasks()
         _ = expand("Tax return", in: app)
@@ -159,6 +220,7 @@ final class TaskTests: AppTestCase {
         XCTAssertFalse(app.buttons["task-date"].isEnabled)
         XCTAssertFalse(app.buttons["task-priority"].isEnabled)
         XCTAssertFalse(app.textFields["task-label"].isEnabled)
+        XCTAssertFalse(app.buttons["label-suggestion-Friends"].exists)
         XCTAssertFalse(app.buttons["save-task-changes"].exists)
     }
 

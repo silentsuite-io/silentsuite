@@ -385,6 +385,13 @@ final class ServerTests: AppTestCase {
         app.typeKey("1", modifierFlags: [.command, .option])
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 10))
         create("Picnic", in: app)
+        // The accepted calendar labels remain available without remote history.
+        app.textFields["label"].click()
+        let quarterly = app.buttons["label-suggestion-Quarterly"]
+        XCTAssertTrue(quarterly.waitForExistence(timeout: 10))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(quarterly.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "Picnic")
         app.descendants(matching: .any)["eventAllDay"].firstMatch.click()
         XCTAssertEqual(app.popUpButtons["event-reminder"].value as? String, "On the day")
         XCTAssertTrue(app.datePickers["reminder-time-1"].exists)

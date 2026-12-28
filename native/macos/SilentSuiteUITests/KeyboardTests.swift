@@ -169,6 +169,38 @@ final class KeyboardTests: AppTestCase {
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
     }
 
+    func testEventLabelSuggestionsUseArrowsWithoutSavingOrClosing() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        create("Label meeting", in: app)
+        let field = app.textFields["label"]
+        field.click()
+        let friends = app.buttons["label-suggestion-Friends"]
+        let money = app.buttons["label-suggestion-Money"]
+        let home = app.buttons["label-suggestion-Zuhause"]
+        XCTAssertTrue(friends.waitForExistence(timeout: 5))
+        XCTAssertTrue(friends.isSelected)
+        app.typeKey(.upArrow, modifierFlags: [])
+        XCTAssertTrue(home.isSelected)
+        app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(friends.isSelected)
+        app.typeKey(.downArrow, modifierFlags: [])
+        XCTAssertTrue(money.isSelected)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Remove Money"].waitForExistence(timeout: 5))
+        XCTAssertFalse(friends.exists)
+        type("rie", into: field)
+        XCTAssertTrue(friends.waitForExistence(timeout: 5))
+        XCTAssertFalse(money.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(friends.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "rie")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["Remove rie"].waitForExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "Label meeting")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+    }
+
     func testLabelColorPickerKeyboard() {
         let app = launchDemo()
         app.typeKey("2", modifierFlags: [.command, .option])

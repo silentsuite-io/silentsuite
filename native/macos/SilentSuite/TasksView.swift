@@ -141,8 +141,9 @@ struct TasksView: View {
     @State private var hovered: String?
     @State private var expanded: ExpandedTask?
     @FocusState private var listFocused: Bool
-    @FocusState private var input: Input?
-    private enum Input { case description, label }
+    @FocusState private var descriptionFocused: Bool
+    @FocusState private var labelFocused: Bool
+    private var typing: Bool { descriptionFocused || labelFocused }
     private var opened: Set<TaskGroup> {
         var groups = Set<TaskGroup>()
         if model.preferences.value?.tasksCompletedExpanded == true { groups.insert(.completed) }
@@ -186,15 +187,15 @@ struct TasksView: View {
         .contextMenu(forSelectionType: String.self) { ids in
             Button("Open") { open(ids.first) }
         } primaryAction: { ids in
-            if input == nil { open(ids.first) }
+            if !typing { open(ids.first) }
         }
         .onKeyPress(.return) {
-            guard input == nil, state.editor == nil, let task = selected(in: groups) else { return .ignored }
+            guard !typing, state.editor == nil, let task = selected(in: groups) else { return .ignored }
             open(task.id)
             return .handled
         }
         .onKeyPress(.space) {
-            guard input == nil, state.editor == nil, let task = selected(in: groups), editable(task) else { return .ignored }
+            guard !typing, state.editor == nil, let task = selected(in: groups), editable(task) else { return .ignored }
             setDone(task, task.progress != .completed)
             return .handled
         }
@@ -281,7 +282,8 @@ struct TasksView: View {
         }
         expanded?.editor.close()
         expanded = nil
-        input = nil
+        descriptionFocused = false
+        labelFocused = false
     }
 
     private func open(_ id: String?) {
@@ -457,15 +459,16 @@ struct TasksView: View {
                             .paragraph(.xs).foregroundStyle(Look.muted)
                     }
                     TextEditor(text: form.notes)
-                        .focused($input, equals: .description)
+                        .focused($descriptionFocused)
                         .accessibilityLabel("Description")
                         .accessibilityIdentifier("task-description")
                         .scrollContentBackground(.hidden)
                         .inter(.sm)
                         .padding(8)
                         .frame(height: 78)
-                        .panel(Look.background, line: input == .description ? Look.primary : Look.border, radius: 6)
-                    labels(form.labels)
+                        .panel(Look.background, line: descriptionFocused ? Look.primary : Look.border, radius: 6)
+                    LabelInput(model: model, form: form.labels, focused: $labelFocused, inline: true)
+                        .id(task.token)
                 }
                 .disabled(!task.canEdit)
             } else if task.editor.isBusy {
@@ -534,34 +537,6 @@ struct TasksView: View {
         .accessibilityLabel("Priority")
         .accessibilityValue(Text(value?.name ?? "None"))
         .accessibilityIdentifier("task-priority")
-    }
-
-    private func labels(_ form: Binding<LabelsForm>) -> some View {
-        HStack(spacing: 8) {
-            Icon(.tag, 14).foregroundStyle(Look.muted)
-            HStack(spacing: 6) {
-                if !form.wrappedValue.labels.isEmpty {
-                    EditableLabels(model: model, form: form)
-                }
-                TextField("Add Label", text: form.typed, prompt: Text(verbatim: ""))
-                    .textFieldStyle(.plain)
-                    .accessibilityLabel("Add Label")
-                    .accessibilityIdentifier("task-label")
-                    .focused($input, equals: .label)
-                    .onSubmit { form.wrappedValue.add() }
-                    .frame(minWidth: 100)
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 38)
-            .panel(Look.surface, line: input == .label ? Look.primary : Look.border, radius: 6)
-            .overlay {
-                if input == .label {
-                    RoundedRectangle(cornerRadius: 7).stroke(Look.primary, lineWidth: 2)
-                        .allowsHitTesting(false)
-                }
-            }
-        }
-        .padding(.top, 5)
     }
 }
 

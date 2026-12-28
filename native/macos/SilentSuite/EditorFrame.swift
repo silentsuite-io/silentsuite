@@ -278,13 +278,12 @@ struct EditableLabels: View {
 struct LabelsFields: View {
     let model: AppModel
     @Binding var form: LabelsForm
+    @FocusState private var focused: Bool
 
     var body: some View {
         if !form.labels.isEmpty {
             EditableLabels(model: model, form: $form)
         }
-        TextField("Add Label", text: $form.typed)
-            .onSubmit { form.add() }
-            .accessibilityIdentifier("label")
+        LabelInput(model: model, form: $form, focused: $focused)
     }
 }
