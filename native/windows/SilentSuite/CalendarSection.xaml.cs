@@ -270,6 +270,7 @@ public sealed partial class CalendarSection : Section
             : $"{start:MMMM d}–{end:d, yyyy}";
         AutomationProperties.SetName(PeriodTitle, PeriodLabel.Text);
         Badge.Visibility = VisibleIf(view == WeekItem);
+        Caption.ColumnSpacing = view == WeekItem ? 8 : 4;
         AgendaItem.Visibility = VisibleIf(view == AgendaItem);
         WeekNumber.Text = $"Week {(start.AddDays(3).DayOfYear - 1) / 7 + 1}";
         var zone = Dates.Zone;
@@ -304,6 +305,9 @@ public sealed partial class CalendarSection : Section
         var titleSpace = toolbarWidth - navigation - WidthOf(Badge) - 2 * Caption.ColumnSpacing;
         PeriodLabel.MaxWidth = Math.Max(100, titleSpace - PeriodTitle.Padding.Left - PeriodTitle.Padding.Right - 22);
         var wrap = navigation + WidthOf(Caption) + Toolbar.ColumnSpacing + WidthOf(Actions) > toolbarWidth;
+        // The extra views menu goes in the spare space beside the web controls.
+        Grid.SetColumn(ViewButton, wrap ? 1 : 0);
+        Grid.SetColumn(ViewActions, wrap ? 0 : 1);
         Grid.SetRow(Actions, wrap ? 1 : 0);
         Grid.SetColumn(Actions, wrap ? 0 : 4);
         Grid.SetColumnSpan(Actions, wrap ? 5 : 1);

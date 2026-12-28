@@ -13,6 +13,7 @@ public sealed partial class MonthView : UserControl
 {
     public const int DayCount = 42; // The sidebar always needs six weeks.
     private const int MaxRows = 4;
+    private const int RowStep = 30;
     private DateOnly month;
     private readonly Dictionary<DateOnly, Button> cells = [];
     private Button? stop;
@@ -84,7 +85,7 @@ public sealed partial class MonthView : UserControl
     private Grid Week(DayEvents[] days, bool first, EventButtons buttons)
     {
         var grid = new Grid { Style = (Style)Resources["WeekLine"], MinHeight = 104 };
-        var top = first ? 58 : 41;
+        var top = first ? 60 : 43;
         var hidden = new int[7];
         for (var column = 0; column < 7; column++)
         {
@@ -102,10 +103,11 @@ public sealed partial class MonthView : UserControl
             var caption = EventButtons.Caption(item);
             if (width == 1 && EventButtons.StartOn(item, date) is { } time) caption = $"{time} {caption}";
             var button = buttons.Block(item, date, EventButtons.Text(caption, 11.68), 22);
-            button.Margin = new Thickness(7, top + row * 28, 7, 0);
+            // Schedule-X scales the bar by the inner width of each day it spans.
+            button.Margin = new Thickness(7, top + row * RowStep, 3 + width * 13, 0);
             Grid.SetColumnSpan(button, width);
             Place(button, column);
-            grid.MinHeight = Math.Max(grid.MinHeight, top + (row + 1) * 28 + 2);
+            grid.MinHeight = Math.Max(grid.MinHeight, top + (row + 1) * RowStep + 2);
         }
 
         for (var i = 0; i < hidden.Length; i++)
@@ -121,12 +123,12 @@ public sealed partial class MonthView : UserControl
                 Padding = new Thickness(6, 2, 6, 2),
                 VerticalAlignment = VerticalAlignment.Top,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                Margin = new Thickness(4, top + MaxRows * 28, 4, 0),
+                Margin = new Thickness(4, top + MaxRows * RowStep, 4, 0),
             };
             AutomationProperties.SetName(more, $"{text}, {date:D}");
             more.Click += (_, _) => DayPicked?.Invoke(date);
             Place(more, i);
-            grid.MinHeight = top + MaxRows * 28 + 30;
+            grid.MinHeight = top + (MaxRows + 1) * RowStep;
         }
         return grid;
 
@@ -141,7 +143,7 @@ public sealed partial class MonthView : UserControl
     {
         var culture = CultureInfo.CurrentCulture;
         var today = date == Dates.Today;
-        var header = new StackPanel { Opacity = date.Month == month.Month ? 1 : 0.42 };
+        var header = new StackPanel();
         if (first)
         {
             header.Children.Add(new TextBlock

@@ -74,12 +74,41 @@ function Take([string] $Name, [switch] $KeepsPointer) {
 }
 
 function Take-WeekAndPicker {
+    foreach ($title in 'Lisbon', 'Office closed') {
+        $bar = (Wait-Event $title).Current.BoundingRectangle
+        Assert ($bar.Height -eq 20) "$title uses the Week all-day height"
+    }
+    $month = (Wait-Id 'MonthItem').Current.BoundingRectangle
+    $add = (Wait-Id 'NewButton').Current.BoundingRectangle
+    Assert ([Math]::Abs($add.Left - $month.Right - 9) -le 1) 'the view switcher and new event button stay together'
     Take 'calendar-week'
     Click-On 'December 21–27, 2026'
     Wait-Id 'PickerMonth12' | Out-Null
     Take 'calendar-picker'
     Send '{ESC}'
     Wait-For 'the picker to close' { -not (Find-Id 'PickerYear') } | Out-Null
+}
+
+function Take-Month {
+    Wait-Name 'Show week of Thursday, December 24, 2026' $types::Button | Out-Null
+    $trips = @(Get-Events 'Lisbon' | ForEach-Object { $_.Current.BoundingRectangle } | Sort-Object Top)
+    Assert ($trips.Count -eq 2) 'one bar per week of a long event'
+    $train = (Wait-Event 'Late train').Current.BoundingRectangle
+    Assert ($train.Top - $trips[0].Top -eq 30) 'stacked month bars start 30 pixels apart'
+    $visit = (Wait-Event 'Zahnarzt Müller').Current.BoundingRectangle
+    # Compare against the actual cells to allow for rounding in the seven columns.
+    foreach ($span in @(
+        @($visit, 'Thursday, December 10', 'Thursday, December 10', 23),
+        @($trips[1], 'Monday, December 21', 'Tuesday, December 22', 36),
+        @($trips[0], 'Friday, December 18', 'Sunday, December 20', 49)
+    )) {
+        $bar, $start, $end, $inset = $span
+        $first = (Wait-Name "Show week of $start, 2026" $types::Button).Current.BoundingRectangle
+        $last = (Wait-Name "Show week of $end, 2026" $types::Button).Current.BoundingRectangle
+        Assert ($bar.Height -eq 22) "month bar height on $start"
+        Assert ([Math]::Abs($last.Right - $first.Left - $bar.Width - $inset) -le 1) "month bar width on $start"
+    }
+    Take 'calendar-month'
 }
 
 function Close-Menu([string] $Item) {
@@ -137,12 +166,7 @@ foreach ($theme in 'light', 'dark') {
         Invoke-Element (Wait-Id 'TodayButton')
         Wait-Name 'Week 52' | Out-Null
         Send '^1'
-        Wait-Name 'Show week of Thursday, December 24, 2026' $types::Button | Out-Null
-        Assert (@(Get-Events 'Lisbon').Count -eq 2) 'one bar per week of a long event'
-        $spans = @(Get-Events 'Lisbon' | ForEach-Object { $_.Current.BoundingRectangle.Width } | Sort-Object)
-        $cell = (Wait-Name 'Show week of Thursday, December 24, 2026' $types::Button).Current.BoundingRectangle.Width
-        Assert ([Math]::Abs($spans[0] + 14 - 2 * $cell) -le 2 -and [Math]::Abs($spans[1] + 14 - 3 * $cell) -le 2) 'two and three day bars with one inset per end'
-        Take 'calendar-month'
+        Take-Month
         Send '^3'
         Wait-For 'one card for Lisbon' {
             $cards = @(Get-Events 'Lisbon')
@@ -352,8 +376,7 @@ foreach ($theme in 'light', 'dark') {
         Invoke-Element (Wait-Id 'TodayButton')
         Wait-Name 'Week 52' | Out-Null
         Send '^1'
-        Wait-Event 'Zahnarzt Müller' | Out-Null
-        Take 'calendar-month'
+        Take-Month
         Click-On 'Tasks' $types::RadioButton
         Wait-Line 'Tax return' | Out-Null
         Take 'tasks-list'

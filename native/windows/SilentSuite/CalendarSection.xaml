@@ -28,13 +28,13 @@
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="Button">
-              <Grid x:Name="Block" Background="{ThemeResource surface}" CornerRadius="6">
+              <Grid x:Name="Block" Background="Transparent" Opacity="0.92">
                 <VisualStateManager.VisualStateGroups>
                   <VisualStateGroup x:Name="CommonStates">
                     <VisualState x:Name="Normal" />
                     <VisualState x:Name="PointerOver">
                       <VisualState.Setters>
-                        <Setter Target="Tint.Opacity" Value="0.28" />
+                        <Setter Target="Block.Opacity" Value="1" />
                       </VisualState.Setters>
                     </VisualState>
                     <VisualState x:Name="Pressed">
@@ -44,8 +44,11 @@
                     </VisualState>
                   </VisualStateGroup>
                 </VisualStateManager.VisualStateGroups>
-                <Border x:Name="Tint" Background="{TemplateBinding Background}" Opacity="{ThemeResource EventTintOpacity}" />
-                <Border Width="3" HorizontalAlignment="Left" Background="{TemplateBinding Background}" />
+                <Grid Margin="{TemplateBinding BorderThickness}" Background="{ThemeResource surface}"
+                    CornerRadius="{TemplateBinding CornerRadius}">
+                  <Border Background="{TemplateBinding Background}" Opacity="{ThemeResource EventTintOpacity}" />
+                  <Border Width="3" HorizontalAlignment="Left" Background="{TemplateBinding Background}" />
+                </Grid>
                 <ContentPresenter Content="{TemplateBinding Content}" Foreground="{ThemeResource foreground}"
                     Padding="{TemplateBinding Padding}" HorizontalContentAlignment="Stretch"
                     VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
@@ -104,7 +107,7 @@
               </Style>
             </Flyout.FlyoutPresenterStyle>
             <StackPanel Width="230" Spacing="12" KeyDown="OnPickerKey">
-              <ComboBox x:Name="PickerYear" HorizontalAlignment="Stretch" MinHeight="40" CornerRadius="12"
+              <ComboBox x:Name="PickerYear" Padding="16,0,8,0" HorizontalAlignment="Stretch" MinHeight="40" CornerRadius="12"
                   Background="{ThemeResource background}" BorderBrush="{ThemeResource border}" FontWeight="Medium" />
               <Grid x:Name="PickerMonths" ColumnSpacing="6" RowSpacing="6">
                 <Grid.ColumnDefinitions>
@@ -142,14 +145,11 @@
         <TextBlock x:Name="Zone" Grid.Column="2" VerticalAlignment="Center" FontSize="12"
             Foreground="{ThemeResource muted}" TextTrimming="CharacterEllipsis" />
       </Grid>
-      <StackPanel x:Name="Actions" Grid.Column="4" Orientation="Horizontal" Spacing="8">
-        <Border VerticalAlignment="Center" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="12">
-          <StackPanel Orientation="Horizontal">
-            <RadioButton x:Name="WeekItem" Content="Week" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
-            <RadioButton x:Name="MonthItem" Content="Month" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
-            <RadioButton x:Name="AgendaItem" Visibility="Collapsed" Content="Agenda" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
-          </StackPanel>
-        </Border>
+      <Grid x:Name="Actions" Grid.Column="4" ColumnSpacing="8" HorizontalAlignment="Left">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
         <DropDownButton x:Name="ViewButton" Style="{StaticResource IconButton}" Tag="ellipsis" Width="40" Height="40" CornerRadius="12"
             AutomationProperties.Name="Calendar views" ToolTipService.ToolTip="Calendar views">
           <DropDownButton.Flyout>
@@ -160,24 +160,33 @@
             </MenuFlyout>
           </DropDownButton.Flyout>
         </DropDownButton>
-        <Button x:Name="NewButton" MinHeight="40" CornerRadius="12" Padding="14,0" AutomationProperties.Name="New event"
-            Click="OnNew" Style="{StaticResource MainButton}" ToolTipService.ToolTip="New event">
-          <Button.KeyboardAccelerators>
-            <KeyboardAccelerator Key="N" Modifiers="Control" />
-          </Button.KeyboardAccelerators>
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <local:Icon FontSize="16" Symbol="plus" Foreground="White" />
-            <TextBlock x:Name="NewLabel" Text="New event" />
-          </StackPanel>
-        </Button>
-      </StackPanel>
+        <StackPanel x:Name="ViewActions" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+          <Border VerticalAlignment="Center" BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="12">
+            <StackPanel Orientation="Horizontal">
+              <RadioButton x:Name="WeekItem" Content="Week" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
+              <RadioButton x:Name="MonthItem" Content="Month" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
+              <RadioButton x:Name="AgendaItem" Visibility="Collapsed" Content="Agenda" Style="{StaticResource Segment}" GroupName="CalendarPeriod" />
+            </StackPanel>
+          </Border>
+          <Button x:Name="NewButton" MinHeight="40" CornerRadius="12" Padding="13,0" AutomationProperties.Name="New event"
+              Click="OnNew" Style="{StaticResource MainButton}" ToolTipService.ToolTip="New event">
+            <Button.KeyboardAccelerators>
+              <KeyboardAccelerator Key="N" Modifiers="Control" />
+            </Button.KeyboardAccelerators>
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <local:Icon FontSize="16" Symbol="plus" Foreground="White" />
+              <TextBlock x:Name="NewLabel" Text="New event" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
     </Grid>
     <Grid Grid.Row="1" Margin="4,0">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" MaxWidth="448" />
       </Grid.ColumnDefinitions>
       <StackPanel>
-        <TextBox x:Name="SearchBox" AutomationProperties.Name="Search events" PlaceholderText="Search events..."
+        <TextBox x:Name="SearchBox" CornerRadius="12" AutomationProperties.Name="Search events" PlaceholderText="Search events..."
             Style="{StaticResource SearchField}" TextChanged="OnSearch" KeyDown="OnSearchInput">
           <TextBox.KeyboardAccelerators>
             <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />

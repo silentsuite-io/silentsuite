@@ -102,7 +102,7 @@ public sealed partial class WeekView : UserControl
         foreach (var (item, column, width, row) in DayLayout.Bars(allDay))
         {
             var button = AllDayButton(events, item, week[column].Date);
-            button.Margin = new Thickness(0, 88 + row * 26, 0, 2);
+            button.Margin = new Thickness(0, 86 + row * 22, 2, 0);
             Grid.SetColumnSpan(button, width);
             Place(Top, button, 0, column + 1);
         }
@@ -125,8 +125,20 @@ public sealed partial class WeekView : UserControl
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(before ? 10 : 0) });
         bar.ColumnDefinitions.Add(new ColumnDefinition());
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(after ? 10 : 0) });
-        var button = events.Block(item, day, bar, 22);
-        Place(bar, EventButtons.Text(EventButtons.Caption(item), 11.68, true), 0, 1);
+        var button = events.Block(item, day, bar, 20);
+        // Keep the continuation arrows in the hit target but outside the tinted area.
+        button.BorderThickness = new Thickness(before ? 10 : 4, 0, after ? 10 : 0, 0);
+        button.Padding = new Thickness(0);
+        button.CornerRadius = new CornerRadius(0, after ? 0 : 4, after ? 0 : 4, 0);
+        var label = new Border
+        {
+            Style = StyleFor("StartStripe"),
+            BorderThickness = new Thickness(before ? 0 : 4, 0, 0, 0),
+            CornerRadius = new CornerRadius(4, 0, 0, 4),
+            Padding = new Thickness(4, 0, 4, 0),
+            Child = EventButtons.Text(EventButtons.Caption(item), 12, true),
+        };
+        Place(bar, label, 0, 1);
         if (before) Place(bar, Continuation(left: true), 0, 0);
         if (after) Place(bar, Continuation(left: false), 0, 2);
         return button;
@@ -169,7 +181,7 @@ public sealed partial class WeekView : UserControl
         var day = events.Date.ToDate();
         var today = day == Dates.Today;
         var culture = CultureInfo.CurrentCulture;
-        var header = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Spacing = 2, VerticalAlignment = VerticalAlignment.Top };
+        var header = new StackPanel { Margin = new Thickness(0, 12, 0, 0), Spacing = 4, VerticalAlignment = VerticalAlignment.Top };
         var name = new TextBlock
         {
             Text = day.ToString("ddd", culture).ToUpper(culture),
@@ -179,7 +191,7 @@ public sealed partial class WeekView : UserControl
         header.Children.Add(name);
         var circle = new Border
         {
-            Width = 34, Height = 34, CornerRadius = new CornerRadius(17),
+            Width = 40, Height = 40, CornerRadius = new CornerRadius(20),
             Child = new TextBlock { Text = day.Day.ToString(culture), Style = StyleFor(today ? "TodayNumber" : "DayNumber") },
         };
         if (today) circle.Style = StyleFor("Today");
@@ -207,10 +219,11 @@ public sealed partial class WeekView : UserControl
                 button.VerticalContentAlignment = VerticalAlignment.Top;
                 button.Padding = new Thickness(9, 4, 8, 4);
             }
+            // Shift the event two pixels while keeping the lanes at 95% of the day width.
             var lanes = new Grid
             {
                 Height = height,
-                Margin = new Thickness(2, 1 + (start / 60d - firstHour) * hourHeight, 2, 0),
+                Margin = new Thickness(2, 1 + (start / 60d - firstHour) * hourHeight, -2, 0),
                 VerticalAlignment = VerticalAlignment.Top,
             };
             for (var lane = 0; lane < places[i].Lanes; lane++) lanes.ColumnDefinitions.Add(new ColumnDefinition());
@@ -221,7 +234,7 @@ public sealed partial class WeekView : UserControl
         }
     }
 
-    private static Grid Details(Occurrence item, CivilDate day, double height)
+    private Grid Details(Occurrence item, CivilDate day, double height)
     {
         var content = new Grid();
         var title = EventButtons.Text(EventButtons.Caption(item), height < 34 ? 10.88 : 11.68, true);
@@ -265,12 +278,12 @@ public sealed partial class WeekView : UserControl
         return content;
     }
 
-    private static Grid Detail(string icon, string text)
+    private Grid Detail(string icon, string text)
     {
         var line = new Grid { ColumnSpacing = 5 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition());
-        Place(line, new Icon { Symbol = icon, FontSize = 15 }, 0, 0);
+        Place(line, new Icon { Symbol = icon, Style = StyleFor("EventIcon") }, 0, 0);
         Place(line, EventButtons.Text(text, 11.68), 0, 1);
         return line;
     }

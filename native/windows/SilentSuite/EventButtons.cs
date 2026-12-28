@@ -41,6 +41,7 @@ internal sealed class EventButtons(
         var button = Create(item, day, content);
         button.Style = eventStyle;
         button.Height = height;
+        button.CornerRadius = new CornerRadius(6);
         button.Background = calendar.Brush;
         button.Padding = new Thickness(9, 0, 8, 0);
         return button;

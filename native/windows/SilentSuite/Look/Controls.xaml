@@ -297,6 +297,7 @@
 
   <!-- A field with a magnifying glass. -->
   <Style x:Key="SearchField" BasedOn="{StaticResource DefaultTextBoxStyle}" TargetType="TextBox">
+    <Setter Property="CornerRadius" Value="{StaticResource radius-lg}" />
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="TextBox">
@@ -324,7 +325,7 @@
                 Background="{ThemeResource surface}"
                 BorderBrush="{ThemeResource border}"
                 BorderThickness="1"
-                CornerRadius="{StaticResource radius-lg}" />
+                CornerRadius="{TemplateBinding CornerRadius}" />
             <local:Icon
                 Margin="12,0"
                 HorizontalAlignment="Left"

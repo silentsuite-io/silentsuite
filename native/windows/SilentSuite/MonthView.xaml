@@ -19,9 +19,9 @@
       <Setter Property="CornerRadius" Value="6" />
     </Style>
     <Style x:Key="Number" TargetType="Border">
-      <Setter Property="Width" Value="28" />
-      <Setter Property="Height" Value="28" />
-      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="CornerRadius" Value="12" />
     </Style>
     <Style x:Key="Today" BasedOn="{StaticResource Number}" TargetType="Border">
       <Setter Property="Background" Value="{ThemeResource primary-strong}" />
@@ -38,7 +38,7 @@
     <Style x:Key="Weekday" BasedOn="{StaticResource Date}" TargetType="TextBlock">
       <Setter Property="FontSize" Value="11" />
       <Setter Property="Height" Value="17" />
-      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Foreground" Value="#79747E" />
     </Style>
     <Style x:Key="WeekLine" TargetType="Grid">
       <Setter Property="BorderBrush" Value="{ThemeResource border}" />
