@@ -59,10 +59,10 @@
             <TextBlock x:Name="DueText" Text="Due" />
           </StackPanel>
           <Button.Flyout>
-            <MenuFlyout x:Name="DueMenu" Placement="Bottom">
-              <local:MenuItem Text="Today" Symbol="calendar" Click="OnToday" />
-              <local:MenuItem Text="Tomorrow" Symbol="calendar" Click="OnTomorrow" />
-              <local:MenuItem Text="Choose date" Symbol="calendar-days" Click="OnChooseDate" />
+            <MenuFlyout x:Name="DueMenu" Placement="BottomEdgeAlignedRight">
+              <local:MenuItem Text="Today" Width="158" Click="OnToday" />
+              <local:MenuItem Text="Tomorrow" Width="158" Click="OnTomorrow" />
+              <local:MenuItem Text="Choose date…" Width="158" Click="OnChooseDate" />
             </MenuFlyout>
           </Button.Flyout>
         </Button>

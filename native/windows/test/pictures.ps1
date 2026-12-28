@@ -538,7 +538,12 @@ foreach ($theme in 'light', 'dark') {
                 Wait-For 'task folded' { -not (Find-Id 'RowDescription') } | Out-Null
                 Set-Text 'QuickTitle' 'Buy flowers'
                 Click-On 'Due'
-                Wait-Name 'Tomorrow' $types::MenuItem | Out-Null
+                Wait-Name 'Choose date…' $types::MenuItem | Out-Null
+                Wait-For 'due menu aligned with the right edge of Due' {
+                    $button = (Find-Id 'DueButton').Current.BoundingRectangle
+                    $option = (Find-Name 'Tomorrow' $types::MenuItem).Current.BoundingRectangle
+                    $option.Width -gt 0 -and [Math]::Abs($option.Right - $button.Right) -le 3
+                } | Out-Null
                 Take 'tasks-quick-add'
                 Invoke-Element (Wait-Name 'Tomorrow' $types::MenuItem)
                 Wait-Id 'RemoveDue' | Out-Null
