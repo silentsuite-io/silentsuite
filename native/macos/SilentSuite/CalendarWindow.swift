@@ -224,9 +224,11 @@ private struct PageTools: View {
 
     @ViewBuilder private var dateLabel: some View {
         Text(state.title)
-            .lineLimit(wrapWeek ? 2 : 1)
+            // A week crossing New Year can need both years and a third line.
+            .lineLimit(wrapWeek ? nil : 1)
             .paragraph(.lg, .semibold)
-            .frame(width: wrapWeek ? 142 : nil, height: TextSize.lg.height * (wrapWeek ? 2 : 1), alignment: .leading)
+            .frame(width: wrapWeek ? 142 : nil, alignment: .leading)
+            .frame(minHeight: TextSize.lg.height * (wrapWeek ? 2 : 1), alignment: .leading)
             .foregroundStyle(Look.foreground)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("page-title")
