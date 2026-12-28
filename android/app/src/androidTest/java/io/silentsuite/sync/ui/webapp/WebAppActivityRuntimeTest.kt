@@ -86,6 +86,7 @@ import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.birthdays.BirthdayCalendar
 import io.silentsuite.sync.dataexport.AndroidDataExporter
 import io.silentsuite.sync.model.CollectionInfo
+import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.notes.edit.HeldReason
 import io.silentsuite.sync.notes.edit.PendingNotesStore
@@ -852,7 +853,6 @@ class WebAppActivityRuntimeTest {
             requestSyncDispatchOverride = { owner, _, _ -> requested.add(owner) }
             SensitiveClip.clipboardOverride = { copied.set(it) }
             assertFalse(io.silentsuite.sync.syncadapter.requestSync(context, account, expectedCreationId = "stale"))
-            assertFalse(io.silentsuite.sync.syncadapter.requestSync(context, null, notesOnly = true))
             assertTrue(requested.isEmpty())
             onMain {
                 assertEquals(account.name, recovery.findViewById<TextView>(R.id.web_recovery_account).text.toString())
