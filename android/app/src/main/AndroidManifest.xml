@@ -339,7 +339,7 @@
             />
         <activity
             android:name=".ui.webapp.WebSignInActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|fontScale|density|locale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|assetsPaths|fontScale|density|locale|layoutDirection"
             android:exported="false"
             android:label="@string/login_title"
             android:theme="@style/AppTheme.Material3.FirstRun"
@@ -347,7 +347,7 @@
         <activity
             android:name=".ui.webapp.WebAppActivity"
             android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|fontScale|density|locale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|assetsPaths|fontScale|density|locale|layoutDirection"
             android:theme="@style/AppTheme.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
         <activity

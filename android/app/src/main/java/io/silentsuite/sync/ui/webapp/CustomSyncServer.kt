@@ -4,6 +4,7 @@ package io.silentsuite.sync.ui.webapp
 
 import io.silentsuite.sync.ui.setup.SessionDestinationGuard
 import okhttp3.Authenticator
+import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -22,7 +23,10 @@ internal class CustomSyncServer private constructor(val base: HttpUrl) {
     fun restrict(client: OkHttpClient): OkHttpClient = client.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
+        // Nothing is sent twice by itself, so a connection the server has closed meanwhile would fail its next
+        // call. Many self-hosted servers close idle ones after 2 to 5 seconds: let go of them before that.
         .retryOnConnectionFailure(false)
+        .connectionPool(ConnectionPool(5, 1, TimeUnit.SECONDS))
         .cookieJar(CookieJar.NO_COOKIES)
         .authenticator(Authenticator.NONE)
         .cache(null)
