@@ -41,6 +41,7 @@ impl Open {
     // last remaining version after the user has left the editor.
     fn retract(
         &mut self,
+        kind: Kind,
         original: &MovedCopy,
         copy: &MovedCopy,
         view: &SharedView,
@@ -49,7 +50,7 @@ impl Open {
         let Some(mut item) = target.items.get(&copy.uid).cloned() else {
             return Ok(false);
         };
-        if item.etag() != copy.revision || !self.live_revision(Kind::Event, original)? {
+        if item.etag() != copy.revision || !self.live_revision(kind, original)? {
             return Ok(false);
         }
         let root = target.collection.item().map_err(|_| Failure::Other)?;
@@ -91,20 +92,9 @@ impl RealAccount {
     ) -> Result<MoveResult> {
         let (source, uid, key) = read_id(id).ok_or(CoreError::NotFound)?;
         let target = &draft.calendar_id;
-        if source == target || self.opened()?.kept.signed_in.borrow().server.hosted {
-            return Err(edit::unsupported("choose another local server calendar"));
-        }
-        for list in [source, target] {
-            if !self.list_controls(list)?.can_edit {
-                return Err(CoreError::ReadOnly);
-            }
-            self.check_import(ListKind::Event, list)?;
-        }
+        self.check_move(ListKind::Event, source, target)?;
         crate::days::check_fields(&draft)?;
         let open = self.opened()?;
-        if open.import.is_some() {
-            return Err(CoreError::AccessUnconfirmed);
-        }
         let Some(opened) = open.version_at(&self.view, source, uid, revision)? else {
             return Ok(MoveResult::Conflict);
         };
@@ -130,45 +120,124 @@ impl RealAccount {
         let item = open.new_item(target, content)?;
         let to = item.uid.clone();
         let item_id = crate::view::occurrence_id(target, &to, moved);
-        let title = draft.title.clone();
         let copy = Change {
             calendar: target.clone(),
-            title: title.clone(),
-            draft: Some(draft.clone()),
+            title: draft.title.clone(),
+            draft: Some(draft),
             items: vec![item],
             ..new_change()
         };
+        self.move_copy(source, uid, id, &opened, copy, item_id)
+    }
+
+    pub(crate) fn move_note(
+        &mut self,
+        id: &str,
+        revision: &str,
+        target: &str,
+    ) -> Result<MoveResult> {
+        let (source, uid) = crate::view::items::read_item_id(id).ok_or(CoreError::NotFound)?;
+        self.check_move(ListKind::Note, source, target)?;
+        let open = self.opened()?;
+        let Some(opened) = open.version_at(&self.view, source, uid, revision)? else {
+            return Ok(MoveResult::Conflict);
+        };
+        let note = crate::note::Pending::read(&opened.text).ok_or(CoreError::NotFound)?;
+        // Moving is not editing. Copy every metadata field from the same
+        // revision, including the original edit time and unknown extensions.
+        let current = open
+            .collections
+            .get(source)
+            .and_then(|list| list.items.get(uid));
+        let meta = current
+            .ok_or(CoreError::NotFound)?
+            .meta_raw()
+            .map_err(|_| invalid("unreadable note"))?;
+        let manager = open.items_of(target)?;
+        let mut item = open.new_item(target, note.text)?;
+        let base = item.base.as_mut().ok_or(CoreError::NotFound)?;
+        let cannot = |_| internal("this note cannot be copied");
+        let mut raw = manager.cache_load(&base.record.0).map_err(cannot)?;
+        raw.set_meta_raw(&meta).map_err(cannot)?;
+        base.record = Record(manager.cache_save_with_content(&raw).map_err(cannot)?);
+        item.sent = Some(base.record.clone());
+        item.text = Some(opened.text.clone());
+        let item_id = crate::view::items::item_id(target, &item.uid);
+        let copy = Change {
+            kind: Kind::Note,
+            calendar: target.to_owned(),
+            title: note.title,
+            items: vec![item],
+            ..new_change()
+        };
+        self.move_copy(source, uid, id, &opened, copy, item_id)
+    }
+
+    fn check_move(&mut self, kind: ListKind, source: &str, target: &str) -> Result<()> {
+        if source == target || self.opened()?.kept.signed_in.borrow().server.hosted {
+            return Err(edit::unsupported("choose another list on your own server"));
+        }
+        for list in [source, target] {
+            if !self.list_controls(list)?.can_edit {
+                return Err(CoreError::ReadOnly);
+            }
+            self.check_import(kind, list)?;
+        }
+        if self.opened()?.import.is_some() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        Ok(())
+    }
+
+    fn move_copy(
+        &mut self,
+        source: &str,
+        uid: &str,
+        id: &str,
+        opened: &Opened,
+        copy: Change,
+        item_id: String,
+    ) -> Result<MoveResult> {
+        let kind = copy.kind;
+        let target = copy.calendar.clone();
+        let title = copy.title.clone();
+        let to = copy.items.first().ok_or(CoreError::NotFound)?.uid.clone();
+        let revision = opened
+            .base
+            .as_ref()
+            .and_then(|base| base.revision.clone())
+            .ok_or(CoreError::AccessUnconfirmed)?;
         match self.save(copy)? {
             SaveResult::Saved => {}
             SaveResult::Waiting { .. } => return Ok(MoveResult::CopyPending { item_id }),
             SaveResult::Conflict => return Ok(MoveResult::Conflict),
             SaveResult::Refused { reason, .. } => return Ok(MoveResult::Refused { reason }),
         }
-        // A crash before this point can leave both copies. The destination
-        // UID lookup above prevents replay from creating a third one.
+        // A crash before this point can leave both copies. Never infer a deletion.
         let Some(saved) = self
             .opened()?
             .collections
-            .get(target)
+            .get(&target)
             .and_then(|list| list.items.get(&to))
         else {
             return Ok(MoveResult::CheckBoth { item_id });
         };
         let proof = MovedCopy {
-            list: target.clone(),
+            list: target,
             uid: to,
             revision: saved.etag().to_owned(),
         };
         let original = MovedCopy {
             list: source.to_owned(),
             uid: uid.to_owned(),
-            revision: revision.to_owned(),
+            revision,
         };
         let remove = Change {
+            kind,
             calendar: source.to_owned(),
             title,
             opened: Some(id.to_owned()),
-            items: vec![change_of(uid, &opened, None)],
+            items: vec![change_of(uid, opened, None)],
             moved_copy: Some(proof.clone()),
             ..new_change()
         };
@@ -179,9 +248,9 @@ impl RealAccount {
                 let Some(open) = self.open.as_mut() else {
                     return Ok(MoveResult::CheckBoth { item_id });
                 };
-                match open.retract(&original, &proof, &self.view) {
+                match open.retract(kind, &original, &proof, &self.view) {
                     Ok(true) => {
-                        self.tell(Kind::Event.changes());
+                        self.tell(kind.changes());
                         MoveResult::Refused { reason }
                     }
                     Err(error) => {
@@ -246,6 +315,30 @@ mod tests {
         assert_eq!(device.other.contents(&work).len(), 1);
         assert_eq!(move_lunch(&mut account, &work), Ok(MoveResult::Conflict));
         assert_eq!(device.other.contents(&work).len(), 1);
+    }
+
+    #[test]
+    fn definite_refusal_takes_back_only_the_untouched_copy() {
+        let device = Device::new(false);
+        device.other.add(&device.calendar, &event("Lunch"));
+        let work = device.other.add_calendar("Work");
+        let mut account = started(&device);
+        let line = device.line.clone();
+        let server = device.server.clone();
+        *device.line.before_save.borrow_mut() = Some(Box::new(move || {
+            let next = line.clone();
+            *line.before_save.borrow_mut() = Some(Box::new(move || {
+                server.refuses.set(Some((403, "no_write_access")));
+                *next.before_save.borrow_mut() = Some(Box::new(move || server.refuses.set(None)));
+            }));
+        }));
+        assert!(matches!(
+            move_lunch(&mut account, &work),
+            Ok(MoveResult::Refused { .. })
+        ));
+        assert_eq!(on_server(&device), ["Lunch"]);
+        assert!(device.other.contents(&work).is_empty());
+        assert!(entries(&account).is_empty());
     }
 
     #[test]

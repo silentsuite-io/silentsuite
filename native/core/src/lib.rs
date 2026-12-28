@@ -669,6 +669,20 @@ impl CoreClient {
         .await
     }
 
+    /// Finish saving the editor first. Move only the exact saved revision.
+    pub async fn move_note(
+        &self,
+        note_id: String,
+        revision: String,
+        notebook_id: String,
+    ) -> Result<MoveResult> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.move_note(&note_id, &revision, &notebook_id),
+            Account::Real(account) => account.move_note(&note_id, &revision, &notebook_id),
+        })
+        .await
+    }
+
     /// Provide a kept change ID only to save the draft as a separate copy.
     pub async fn create_note(
         &self,
