@@ -72,7 +72,9 @@ fn create_with_an_optional_reminder_and_edit_in_demo() {
         let (id, _) = super::events::read_id(&events[0].1.id).unwrap();
         let read = app.0.read(
             move |account| match &account.opened(id)?.content {
-                super::Content::Event(event) => Ok(event.reminder),
+                super::Content::Event(event) => {
+                    Ok(event.draft.reminders.as_ref().and_then(|r| r[0].minutes))
+                }
                 _ => unreachable!(),
             },
             |_| unreachable!(),
@@ -207,6 +209,7 @@ fn event(title: &str, day: i32) -> EventDraft {
     };
     EventDraft {
         labels: None,
+        reminders: None,
         calendar_id: "personal".to_owned(),
         title: title.to_owned(),
         location: String::new(),

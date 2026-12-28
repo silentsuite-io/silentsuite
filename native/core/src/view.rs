@@ -622,10 +622,19 @@ impl View {
         let base = change.base().and_then(Event::read);
         if !is_whole {
             let exists = now.occurrence(key, host).is_some();
-            let draft = change.draft.as_ref().map(|typed| {
-                let fitted = kept::fit_one(base.as_ref(), now, key, typed, host);
-                fitted.unwrap_or_else(|| typed.clone())
+            let mut draft = change.draft.as_ref().map(|typed| {
+                kept::fit_one(base.as_ref(), now, key, typed, host).unwrap_or_else(|| typed.clone())
             });
+            if let Some(draft) = &mut draft {
+                if let Some(text) = change.items.get(1).and_then(|item| item.text.as_deref()) {
+                    let fitted = Event::read(text).and_then(|detached| {
+                        kept::fit_one_reminders(base.as_ref(), &detached, now, key, host, draft)
+                    });
+                    if fitted.is_none() {
+                        return as_typed(change.opened.clone());
+                    }
+                }
+            }
             return WaitingContent::ForEvent {
                 occurrence_id: change.opened.clone(),
                 revision: revision.filter(|_| exists && can_write),

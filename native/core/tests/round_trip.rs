@@ -313,6 +313,7 @@ fn draft(calendar: &str, title: &str, day: i32) -> EventDraft {
     };
     EventDraft {
         labels: None,
+        reminders: None,
         calendar_id: calendar.to_owned(),
         title: title.to_owned(),
         location: String::new(),

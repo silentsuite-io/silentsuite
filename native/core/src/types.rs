@@ -89,6 +89,14 @@ pub struct DayEvents {
     pub occurrences: Vec<Occurrence>,
 }
 
+/// A stored row is indexed within the opened event. An alarm without a
+/// minute offset can be shown, but only its originating client can edit it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ReminderRow {
+    pub stored_row: Option<i32>,
+    pub minutes: Option<i32>,
+}
+
 /// What the event editor shows and saves.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct EventDraft {
@@ -102,6 +110,9 @@ pub struct EventDraft {
     /// Absent in older drafts. None preserves stored labels, Some([]) clears them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<Vec<String>>,
+    /// None preserves every alarm. An empty list clears editable reminders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminders: Option<Vec<ReminderRow>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]

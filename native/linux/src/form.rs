@@ -138,6 +138,7 @@ impl EventForm {
     pub fn draft(&self) -> EventDraft {
         EventDraft {
             labels: self.labels.clone(),
+            reminders: None,
             calendar_id: self.calendar_id.clone(),
             title: self.title.clone(),
             location: self.location.clone(),
@@ -267,6 +268,7 @@ mod tests {
 
     fn draft(span: EventSpan, repeat: RepeatRule) -> EventDraft {
         EventDraft {
+            reminders: None,
             labels: None,
             calendar_id: "work".to_owned(),
             title: "Title".to_owned(),

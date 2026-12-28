@@ -101,6 +101,7 @@ pub(super) fn draft(calendar: &str, title: &str) -> EventDraft {
     };
     EventDraft {
         labels: None,
+        reminders: None,
         calendar_id: calendar.to_owned(),
         title: title.to_owned(),
         location: String::new(),
@@ -179,12 +180,17 @@ fn labels_survive_folded_legacy_edits_and_an_offline_restart() {
     let lunch = shown(&account, "Lunch");
     waits(edit(&mut account, &lunch, ALL, None, |draft| {
         draft.labels = Some(vec!["Family".to_owned()]);
+        draft.reminders = Some(vec![ReminderRow {
+            stored_row: None,
+            minutes: Some(15),
+        }]);
     }));
     for title in ["Dinner", "Supper"] {
         let meal = occurrences(&account).remove(0);
         waits(edit(&mut account, &meal, ALL, None, |draft| {
             draft.title = title.into();
             draft.labels = None;
+            draft.reminders = None;
         }));
     }
     drop(account);
@@ -194,7 +200,9 @@ fn labels_survive_folded_legacy_edits_and_an_offline_restart() {
     assert_eq!(sync(&mut account), SyncPhase::Idle);
     let saved = device.other.contents(&device.calendar);
     assert_eq!(saved.len(), 1);
-    assert!(saved.values().next().unwrap().contains("CATEGORIES:Family"));
+    let saved = saved.values().next().unwrap();
+    assert!(saved.contains("CATEGORIES:Family"));
+    assert_eq!(saved.matches("TRIGGER:-PT15M").count(), 1);
 }
 
 #[test]
@@ -630,7 +638,9 @@ fn an_event_that_was_not_saved_is_made_from_its_entry() {
     assert!(entries(&account).is_empty());
     assert_eq!(on_server(&device), ["Swim"]);
     let events = device.other.contents(&device.calendar);
-    assert!(events.values().next().unwrap().contains("TRIGGER:PT0S"));
+    let stored = events.values().next().unwrap();
+    assert!(stored.contains("TRIGGER:PT0S"));
+    assert_eq!(stored.matches("BEGIN:VALARM").count(), 1);
 }
 
 #[test]
