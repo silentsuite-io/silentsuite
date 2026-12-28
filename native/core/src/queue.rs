@@ -706,7 +706,7 @@ mod tests {
             let moved = text.as_deref().filter(|_| scope == ALL).map(|text| {
                 let [before, after] =
                     [before.as_str(), text].map(|text| Event::read(text).unwrap());
-                name(uid, edit::moved_key(&before, &after, key, &UTC))
+                name(uid, edit::moved_key(&before, &after, key, &draft, &UTC))
             });
             let mut items = vec![ItemChange {
                 uid: uid.to_owned(),

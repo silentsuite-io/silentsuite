@@ -269,8 +269,8 @@ pub enum SaveResult {
 pub enum RefusalReason {
     /// The server answered no.
     Server,
-    /// An occurrence was moved to another day with `AllOccurrences`, but the series repeats on
-    /// several weekdays, or in a way the editor cannot show, so its days would not move along.
+    /// Moving this weekday would collide with another slot, change the order of the series,
+    /// or require editing a pattern the editor cannot show.
     /// The user can change the repeat days instead, or move only this occurrence.
     RepeatDaysFixed,
     /// The calendar or list was made read-only, or is gone.
@@ -302,7 +302,7 @@ pub enum WaitingState {
     /// It was changed on the server meanwhile. Open the current version with the kept draft and save
     /// it with `replaces`.
     Conflict,
-    /// `CoreClient::retry_change` sends it again.
+    /// `CoreClient::retry_change` sends it again, except for series splits.
     Refused { reason: RefusalReason },
     /// What is stored on this device cannot be read. It has no draft.
     Unreadable,

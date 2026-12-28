@@ -170,13 +170,12 @@ fn one_occurrence_or_all_can_be_changed() {
 }
 
 #[test]
-fn a_series_on_several_weekdays_does_not_move_to_another_day() {
+fn one_weekday_moves_without_colliding_with_its_neighbours() {
     let client = client();
     let before = days_of(&client, "Stand-up");
     let second = titled(&client, "Stand-up")[1].1.clone();
     let mut details = block_on(client.event_details(second.id.clone())).unwrap();
-    let thursday = draft("", day(2026, 6, 4)).span;
-    details.draft.span = thursday;
+    details.draft.span = draft("", day(2026, 6, 5)).span;
     let saved = block_on(client.update_event(
         second.id,
         details.revision,
@@ -189,6 +188,21 @@ fn a_series_on_several_weekdays_does_not_move_to_another_day() {
     };
     assert_eq!(reason, RefusalReason::RepeatDaysFixed);
     assert_eq!(days_of(&client, "Stand-up"), before);
+    let second = titled(&client, "Stand-up")[1].1.clone();
+    let mut details = block_on(client.event_details(second.id.clone())).unwrap();
+    details.draft.span = draft("", day(2026, 6, 4)).span;
+    let saved = block_on(client.update_event(
+        second.id,
+        details.revision,
+        details.draft,
+        EditScope::AllOccurrences,
+        None,
+    ));
+    assert_eq!(saved, Ok(SaveResult::Saved));
+    assert_eq!(
+        &days_of(&client, "Stand-up")[..4],
+        &[(6, 1), (6, 4), (6, 5), (6, 8)]
+    );
 }
 
 #[test]

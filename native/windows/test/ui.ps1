@@ -497,19 +497,40 @@ Check 'closing the window asks before something is lost' {
     Close-Losing 'The open event is not saved.'
 }
 
-Check 'a series on several weekdays does not move to another day' {
-    Open-Agenda
-    Open-Event 'Stand-up'
+function Pick-SeriesDay([int] $next) {
     $day = Get-Text 'StartDate'
     Invoke-Element (Wait-Id 'StartDate')
-    # The first of this month's events, so the next day is the first with its number.
-    $next = [DateTime]::Parse(($day -replace '\u200e')).AddDays(1).Day
-    $item = Wait-For 'the next day in the picker' {
+    $item = Wait-For 'the chosen date in the picker' {
         Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, "$next")) |
             Where-Object { $_.GetCurrentPropertyValue($auto::IsSelectionItemPatternAvailableProperty) } | Select-Object -First 1
     }
     (Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
-    Wait-For 'the next day' { (Get-Text 'StartDate') -ne $day } | Out-Null
+    Wait-For 'the chosen date' { (Get-Text 'StartDate') -ne $day } | Out-Null
+}
+
+Check 'moving one named weekday to a free day persists' {
+    Open-Agenda
+    Open-Event 'Stand-up'
+    $date = [DateTime]::Parse(((Get-Text 'StartDate') -replace '\u200e'))
+    Pick-SeriesDay ($date.AddDays(1).Day)
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'All events' $types::Button)
+    Wait-Closed
+    Open-Event 'Stand-up'
+    $saved = [DateTime]::Parse(((Get-Text 'StartDate') -replace '\u200e'))
+    Assert ($saved.Date -eq $date.AddDays(1).Date) 'the weekday moved forward one day'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+}
+
+Check 'a weekday move cannot overwrite another day in the same series' {
+    Open-Agenda
+    Open-Event 'Stand-up'
+    $day = Get-Text 'StartDate'
+    # Stand-up runs Monday, Wednesday and Friday.
+    $date = [DateTime]::Parse(($day -replace '\u200e'))
+    $offset = if ($date.DayOfWeek -eq 'Friday') { 3 } else { 2 }
+    Pick-SeriesDay ($date.AddDays($offset).Day)
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'All events' $types::Button)
     Wait-Name 'The change was not saved. Change the repeat days to move all events, or save only this event.' | Out-Null

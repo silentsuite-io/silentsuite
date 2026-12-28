@@ -6,7 +6,7 @@ mod split;
 use jiff::tz::TimeZone;
 
 use super::{Event, When};
-use crate::days::{invalid, move_rule};
+use crate::days::{date, invalid, move_rule};
 use crate::ical::{Component, Document};
 use crate::types::*;
 use crate::zones::{
@@ -458,7 +458,14 @@ pub(crate) fn update(
         (_, EditScope::ThisAndFuture) => {
             Err(unsupported("choose an unchanged occurrence in the series"))
         }
-        _ => update_all(&event, document, &before, draft, stamp),
+        _ => update_all(
+            &event,
+            document,
+            &before,
+            draft,
+            stamp,
+            shown.event.replaces.is_some(),
+        ),
     }
 }
 
@@ -493,6 +500,7 @@ pub(crate) fn moved_key(
     before: &Event,
     after: &Event,
     key: Option<i64>,
+    draft: &EventDraft,
     host: &TimeZone,
 ) -> Option<i64> {
     if !after.repeats() {
@@ -501,9 +509,19 @@ pub(crate) fn moved_key(
     let Some(key) = key else {
         return Some(after.key(after.start_at(host), host));
     };
-    // As `update_all` moves everything that names an occurrence.
-    let moved_by = after.first_times(host).0 - before.first_times(host).0;
-    let civil = Form::of(before).civil(key) + moved_by;
+    // When just one weekday moved, the first slot can stay on its
+    // old day. The opened slot follows the date in the draft instead.
+    let rule = before.repeat_rule(host);
+    let civil = if matches!(&rule, RepeatRule::Every { weekdays, .. } if weekdays.len() > 1)
+        && rule == draft.repeat
+        && after.repeat_rule(host) != rule
+        && before.occurrence(Some(key), host)?.event.replaces.is_none()
+    {
+        times(&draft.span).ok()?.0
+    } else {
+        let moved_by = after.first_times(host).0 - before.first_times(host).0;
+        Form::of(before).civil(key) + moved_by
+    };
     Some(match Form::of(after) {
         Form::Zone(_, zone) => wall_time_to_instant(&zone, civil),
         _ => civil,
@@ -617,6 +635,7 @@ fn update_all(
     before: &EventDraft,
     draft: &EventDraft,
     stamp: &Stamp,
+    changed_slot: bool,
 ) -> Result<Edited> {
     let host = stamp.host;
     // Older queued drafts used Custom for the patterns we now recognize.
@@ -678,31 +697,66 @@ fn update_all(
         }
         let moved_by = moved_first - first;
         let days = moved_first.div_euclid(DAY_MS) - first.div_euclid(DAY_MS);
-        let Some(rule) = move_rule(&before.repeat, &repeat, days)? else {
+        let opened_day = date(super::day_of(opened))?;
+        let first_day = date(super::day_of(first))?;
+        let Some((rule, shift)) = move_rule(&before.repeat, &repeat, days, opened_day, first_day)?
+        else {
             return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         };
+        if shift.selective() {
+            if changed_slot || form != old_form {
+                return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+            }
+            let changed = event.overrides.iter().filter_map(|one| one.replaces.as_ref());
+            for slot in event.excluded.iter().chain(changed) {
+                let Some(at) = slot.instant(event.zone(), host) else {
+                    return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+                };
+                let civil = old_form.civil(event.key(at, host));
+                if shift.collides(date(super::day_of(civil))?) {
+                    return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+                }
+            }
+        }
+        let target = |civil: i64| -> Result<i64> {
+            let day = date(super::day_of(civil))?;
+            Ok(civil + moved_by + (shift.at(day) - days) * DAY_MS)
+        };
         repeat = rule;
-        set_times(document.main_mut(), &form, moved_first, moved_end);
+        let anchor = target(first)?;
+        set_times(
+            document.main_mut(),
+            &form,
+            anchor,
+            anchor + moved_end - moved_first,
+        );
 
-        // What names an occurrence moves along.
-        let excluded: Vec<i64> = event
+        // A new clock applies to every slot, a weekday change only to that weekday.
+        let excluded = event
             .excluded(host)
             .into_iter()
-            .map(|at| old_form.civil(event.key(at, host)) + moved_by)
-            .collect();
+            .map(|at| target(old_form.civil(event.key(at, host))))
+            .collect::<Result<Vec<_>>>()?;
         if !excluded.is_empty() {
             let line = form.line("EXDATE", &excluded);
             document.main_mut().set("EXDATE", line);
         }
+        let mut bad_slot = false;
         document.retain_overrides(|changed| {
             let Some(key) = replaced_key(event, changed, host) else {
                 return true;
             };
-            let slot = old_form.civil(key) + moved_by;
+            let Ok(slot) = target(old_form.civil(key)) else {
+                bad_slot = true;
+                return true;
+            };
             changed.set("RECURRENCE-ID", form.line("RECURRENCE-ID", &[slot]));
             // Between days and times there is no matching occurrence. The web app does the same.
             same_kind
         });
+        if bad_slot {
+            return Err(damaged());
+        }
     }
 
     let ends_on_a_day = matches!(
@@ -1309,14 +1363,77 @@ mod tests {
     }
 
     #[test]
-    fn a_series_on_several_weekdays_does_not_move_to_another_day() {
+    fn moves_do_not_cross_an_unnamed_start_or_reuse_an_old_exception() {
+        let all = EditScope::AllOccurrences;
+        let refused = Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+        for (start, days, opened, destination) in [(2, "WE,FR", 3, 1), (4, "MO,WE", 10, 12)] {
+            let rule = format!("FREQ=WEEKLY;BYDAY={days};COUNT=5");
+            let content = weekly(&rule).replace("0601T", &format!("060{start}T"));
+            assert_eq!(
+                change(&content, opened, all, |draft| {
+                    draft.span = timed(destination, 10);
+                }),
+                refused
+            );
+        }
+        let series = DAILY.replace("FREQ=DAILY;COUNT=5", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6");
+        let exclusion = "EXDATE;TZID=Europe/Berlin:20260611T100000";
+        for changes in [exclusion, CHANGED] {
+            let content = item(&format!("{series}\n{changes}"));
+            assert_eq!(
+                change(&content, 3, all, |draft| draft.span = timed(4, 10)),
+                refused
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_moved_weekday_takes_its_exceptions_and_cutoff_along() {
+        let end = "FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20260610T080000Z";
+        let content = weekly(end);
+        let edited = change_all(&content, 3, |draft| draft.span = timed(4, 10));
+        assert_eq!(times_of(&edited), [(1, 10), (4, 10), (8, 10), (11, 10)]);
+        let content = weekly(&end.replace("0610", "0609"));
+        let edited = change_all(&content, 3, |draft| draft.span = timed(2, 10));
+        assert_eq!(times_of(&edited), [(1, 10), (2, 10), (8, 10)]);
+        let series = DAILY.replace("FREQ=DAILY;COUNT=5", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6");
+        let changes = CHANGED.replace("0602", "0610").replace("0604", "0608");
+        let content = item(&format!("{series}\n{changes}"));
+        let edited = change_all(&content, 3, |draft| draft.span = timed(4, 10));
+        assert!(edited.contains("EXDATE;TZID=Europe/Berlin:20260611T100000"));
+        assert!(edited.contains("RECURRENCE-ID;TZID=Europe/Berlin:20260608T100000"));
+        assert_eq!(
+            times_of(&edited),
+            [(1, 10), (4, 10), (8, 15), (15, 10), (18, 10)]
+        );
+    }
+
+    #[test]
+    fn changing_one_weekday_keeps_the_other_days_and_the_count() {
         let all = EditScope::AllOccurrences;
         let refused = Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         let content = weekly("FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=4");
-        assert_eq!(
-            change(&content, 3, all, |draft| draft.span = timed(4, 10)),
-            refused
+        let edited = change_all(&content, 3, |draft| draft.span = timed(4, 11));
+        assert_eq!(times_of(&edited), [(1, 11), (4, 11), (5, 11), (8, 11)]);
+        let (_, key, mut draft) = shown(&content).remove(1);
+        draft.span = timed(4, 11);
+        let at = moved_key(
+            &Event::read(&content).unwrap(),
+            &Event::read(&edited).unwrap(),
+            key,
+            &draft,
+            &berlin(),
         );
+        assert_eq!(at, shown(&edited)[1].1);
+        let edited = change_all(&content, 1, |draft| draft.span = timed(2, 10));
+        assert_eq!(times_of(&edited), [(2, 10), (3, 10), (5, 10), (9, 10)]);
+        // Do not collapse two slots or silently reorder a bounded rule.
+        for day in [5, 6, 9] {
+            assert_eq!(
+                change(&content, 3, all, |draft| draft.span = timed(day, 10)),
+                refused
+            );
+        }
         let monthly = weekly("FREQ=MONTHLY;BYDAY=1MO");
         assert_eq!(
             change(&monthly, 1, all, |draft| draft.span = timed(2, 10)),
