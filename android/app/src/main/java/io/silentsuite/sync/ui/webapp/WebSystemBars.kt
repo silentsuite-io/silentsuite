@@ -2,6 +2,7 @@
 
 package io.silentsuite.sync.ui.webapp
 
+import android.app.Activity
 import android.webkit.WebView
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
@@ -39,6 +40,31 @@ internal object WebSystemBars {
             if (document.documentElement?.dataset.androidInsets === '1') {
                 document.documentElement.style.setProperty('--android-bottom', ($pixels / window.devicePixelRatio) + 'px');
             }
+        """.trimIndent(), null)
+    }
+
+    /**
+     * Brings an open page up to Android's current theme, text size and language. The screen is kept for these
+     * changes, because a reload would lose the text of an open form.
+     */
+    fun configurationChanged(activity: Activity, view: WebView) {
+        // The view reads light or dark from the activity's theme, and only while it applies a changed setting.
+        activity.theme.rebase()
+        view.settings.apply {
+            val size = defaultFixedFontSize
+            defaultFixedFontSize = size + 1
+            defaultFixedFontSize = size
+            textZoom = (100 * activity.resources.configuration.fontScale).toInt()
+        }
+        // The same comment that names the language of a page as it loads (WebBundleResponses.languageMarker).
+        val marker = WebBundleResponses.LANGUAGE_MARKER
+        view.evaluateJavascript("""
+            (() => {
+                const marker = Array.from(document.childNodes).find(n => n.nodeType === 8 && n.data.startsWith('$marker'));
+                if (!marker) return;
+                marker.data = '$marker${WebBundleResponses.pageLanguage(activity)}';
+                window.dispatchEvent(new Event('androidlanguagechange'));
+            })();
         """.trimIndent(), null)
     }
 

@@ -17,6 +17,7 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -420,7 +421,7 @@ class WebAppActivity : BaseActivity() {
         }
         settingsChannel = channel
         serverTransport = transport
-        val languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
+        languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
 
         var pageFailed = false
         view.webViewClient = object : WebViewClient() {
@@ -540,6 +541,7 @@ class WebAppActivity : BaseActivity() {
         }
         setContentView(container)
         webView = view
+        shownConfiguration = Configuration(resources.configuration)
         // Until the page reports its own choice it follows Android's.
         applyPageTheme((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
         // A broken page or missing bridge must never strand an existing user at sign-in.
@@ -584,6 +586,25 @@ class WebAppActivity : BaseActivity() {
             if (isSetup) view.loadUrl(bundle.originUrl + WebSettingsChannel.SETUP_PATH)
             else view.loadUrl(bundle.originUrl + bundle.startPath + "#android-account=" + Uri.encode(row.name))
         }
+    }
+
+    // Written for every changed language, read by the view's request threads.
+    @Volatile private var languageMarker = ByteArray(0)
+    private var shownConfiguration: Configuration? = null
+
+    // The manifest keeps this screen for these changes, so an unsaved form survives them.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val view = webView ?: return
+        // AppCompat applies the app's own theme and language to the resources, not always to the argument.
+        val now = Configuration(resources.configuration)
+        val changed = shownConfiguration?.diff(now) ?: 0
+        shownConfiguration = now
+        if (changed and PAGE_CONFIGURATION == 0) return
+        languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
+        WebSystemBars.configurationChanged(this, view)
+        homeStatus?.configurationChanged()
+        webDarkTheme?.let(::applyPageTheme)
     }
 
     override fun onWebBottomInset(pixels: Int) {
@@ -845,6 +866,8 @@ class WebAppActivity : BaseActivity() {
     }
 
     companion object {
+        private const val PAGE_CONFIGURATION = ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_FONT_SCALE or
+            ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_LOCALE or ActivityInfo.CONFIG_LAYOUT_DIRECTION
         private const val EXTRA_ACCOUNT = "account"
         private const val EXTRA_ACCOUNT_TYPE = "accountType"
         private const val EXTRA_CREATION_ID = "creationId"

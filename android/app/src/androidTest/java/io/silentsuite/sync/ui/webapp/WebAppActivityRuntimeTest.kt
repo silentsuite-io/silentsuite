@@ -151,6 +151,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -4045,8 +4046,24 @@ class WebAppActivityRuntimeTest {
                 }
                 val heldId = postSettings(scenario, "readAccountSettings")
                 assertTrue(entered.await(15, TimeUnit.SECONDS))
-                postSettings(scenario, "setTheme", """{"mode":"${opposite.get()}"}""")
-                await("theme recreation destroys the previous WebView") {
+                evaluate(scenario, "window.unsavedForm = 'kept'; true")
+                assertTrue(settingsCommand(scenario, "setTheme", """{"mode":"${opposite.get()}"}""").getBoolean("ok"))
+                val dark = opposite.get() == "dark"
+                await("the open page follows the new theme without a reload") {
+                    true.takeIf { evaluateOrNull(scenario,
+                        "window.unsavedForm === 'kept' && matchMedia('(prefers-color-scheme: dark)').matches === $dark") == true }
+                }
+                scenario.onActivity { activity ->
+                    assertSame(oldView.get(), activity.webViewForTesting)
+                    val large = Configuration(activity.resources.configuration).apply { fontScale = 1.5f }
+                    @Suppress("DEPRECATION")
+                    activity.resources.updateConfiguration(large, activity.resources.displayMetrics)
+                    activity.onConfigurationChanged(large)
+                    assertEquals(150, oldView.get().settings.textZoom)
+                }
+                assertEquals("kept", evaluate(scenario, "window.unsavedForm"))
+                scenario.recreate()
+                await("recreation destroys the previous WebView") {
                     var replaced = false
                     scenario.onActivity { replaced = it.webViewForTesting?.let { view -> view !== oldView.get() } == true }
                     true.takeIf { replaced }
@@ -4085,10 +4102,10 @@ class WebAppActivityRuntimeTest {
             assertEquals("invalid", settingsCommand(scenario, "setAppLanguage", """{"language":"it"}""").getString("error"))
             assertEquals(original, onMain { AppCompatDelegate.getApplicationLocales() })
 
-            // The old document may disappear before it can receive a reply.
-            postSettings(scenario, "setAppLanguage", args)
-            await("the restored local page in the chosen language") {
-                true.takeIf { evaluateOrNull(scenario,
+            evaluate(scenario, "window.unsavedForm = 'kept'; addEventListener('androidlanguagechange', () => { window.languageTold = true }); true")
+            assertTrue(settingsCommand(scenario, "setAppLanguage", args).getBoolean("ok"))
+            await("the same open page in the chosen language") {
+                true.takeIf { evaluateOrNull(scenario, "window.unsavedForm === 'kept' && window.languageTold === true && " +
                     "Array.from(document.childNodes).some(n => n.nodeType === 8 && n.data === 'android-web-language:$language')") == true }
             }
             awaitPage(scenario, SETTINGS_TITLE)
