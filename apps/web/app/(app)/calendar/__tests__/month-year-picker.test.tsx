@@ -51,4 +51,21 @@ describe('MonthYearPicker', () => {
     expect(screen.getByRole('heading', { name: 'Custom view' })).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
+
+  it.each([
+    ['de', 'Jahr'],
+    ['it', 'Anno'],
+  ] as const)('translates the year selector label for %s', (locale, expectedLabel) => {
+    renderWithIntl(
+      <MonthYearPicker
+        label="December 2026"
+        currentDate={new Date(2026, 11, 15)}
+        locale={locale}
+        onSelectDate={vi.fn()}
+      />,
+      { locale },
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'December 2026' }))
+    expect(screen.getByLabelText(expectedLabel)).toBeInTheDocument()
+  })
 })
