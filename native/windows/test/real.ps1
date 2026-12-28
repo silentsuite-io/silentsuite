@@ -753,7 +753,7 @@ Check 'the next sign-in stores the session again' {
     $script:privateView = $false
     Show-SettingsSection 'CalendarPreferences'
     Wait-For 'server preferences loaded' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
-    Choose-Preference 'dayStartHour' 'Day starts' '{HOME}{DOWN 8}' '08:00'
+    Choose-Preference 'dayStartHour' 'Start' '{HOME}{DOWN 8}' '08:00'
     Wait-Name 'Changes saved on this device only.' | Out-Null
     Invoke-Element (Wait-Id 'SendSettings')
     Wait-For 'settings confirmed' { -not (Find-Name 'Changes saved on this device only.') } | Out-Null

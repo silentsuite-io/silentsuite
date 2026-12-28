@@ -5,11 +5,6 @@
     xmlns:local="using:SilentSuite"
     SizeChanged="OnSizeChanged">
   <UserControl.Resources>
-    <Style x:Key="ChoiceBorder" TargetType="Grid">
-      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="8" />
-    </Style>
     <Style x:Key="Card" TargetType="StackPanel">
       <Setter Property="BorderBrush" Value="{ThemeResource border}" />
       <Setter Property="BorderThickness" Value="1" />
@@ -22,6 +17,7 @@
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Margin" Value="12,0,0,4" />
+      <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
     </Style>
     <Style x:Key="Option" BasedOn="{StaticResource QuietButton}" TargetType="Button">
       <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -33,6 +29,19 @@
       <Setter Property="Foreground" Value="{ThemeResource muted}" />
       <Setter Property="CornerRadius" Value="6" />
     </Style>
+    <Style x:Key="OverviewOption" BasedOn="{StaticResource Option}" TargetType="Button">
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Padding" Value="16,12" />
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+      <Setter Property="Foreground" Value="{ThemeResource foreground}" />
+      <Setter Property="CornerRadius" Value="0" />
+    </Style>
+    <Style x:Key="OverviewGroup" TargetType="StackPanel">
+      <Setter Property="Background" Value="{ThemeResource surface}" />
+      <Setter Property="BorderBrush" Value="{ThemeResource border}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="16" />
+    </Style>
     <Style x:Key="Selected" BasedOn="{StaticResource Option}" TargetType="Button">
       <Setter Property="Background" Value="{ThemeResource primary-10}" />
       <Setter Property="BorderBrush" Value="{ThemeResource primary-text}" />
@@ -42,17 +51,41 @@
     <Style x:Key="Label" TargetType="TextBlock">
       <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{ThemeResource muted}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
+    <!-- Flag artwork from the web language picker. Windows does not render flag emoji. -->
+    <DataTemplate x:Key="Flag-en">
+      <Viewbox Width="20" Height="14" AutomationProperties.AccessibilityView="Raw">
+        <Canvas Width="60" Height="30" Background="#012169">
+          <Path Stroke="White" StrokeThickness="6" Data="M0 0 L60 30 M60 0 L0 30" />
+          <Path Fill="#C8102E" Data="M0 0 L30 15 H25.53 L0 2.24 Z M60 0 L30 15 V12.76 L55.53 0 Z M60 30 L30 15 H34.47 L60 27.76 Z M0 30 L30 15 V17.24 L4.47 30 Z" />
+          <Path Stroke="White" StrokeThickness="10" Data="M30 0 V30 M0 15 H60" />
+          <Path Stroke="#C8102E" StrokeThickness="6" Data="M30 0 V30 M0 15 H60" />
+        </Canvas>
+      </Viewbox>
+    </DataTemplate>
+    <DataTemplate x:Key="Flag-de">
+      <Canvas Width="20" Height="14" Background="#DD0000" AutomationProperties.AccessibilityView="Raw">
+        <Rectangle Width="20" Height="5" Fill="Black" />
+        <Rectangle Width="20" Height="5" Canvas.Top="9" Fill="#FFCE00" />
+      </Canvas>
+    </DataTemplate>
+    <DataTemplate x:Key="Flag-it">
+      <Canvas Width="20" Height="14" Background="White" AutomationProperties.AccessibilityView="Raw">
+        <Rectangle Width="7" Height="14" Fill="#009246" />
+        <Rectangle Width="7" Height="14" Canvas.Left="13" Fill="#CE2B37" />
+      </Canvas>
+    </DataTemplate>
   </UserControl.Resources>
   <ScrollViewer x:Name="Scroll" MaxWidth="906" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
     <StackPanel Margin="0,28,10,24" Spacing="24">
-      <TextBlock x:Name="Heading" Text="Settings" AutomationProperties.HeadingLevel="Level1" FontSize="18" FontWeight="SemiBold" Height="28" />
+      <TextBlock x:Name="Heading" Text="Settings" AutomationProperties.HeadingLevel="Level1" FontSize="18" FontWeight="SemiBold" MinHeight="28" />
       <Grid>
         <Grid.ColumnDefinitions>
           <ColumnDefinition x:Name="NavWidth" Width="232" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <StackPanel x:Name="Sections" Margin="0,0,32,0" Spacing="16" />
+        <StackPanel x:Name="Sections" AutomationProperties.Name="Settings" Margin="0,0,32,0" Spacing="16" />
         <StackPanel x:Name="Detail" Grid.Column="1" Spacing="24">
           <Button x:Name="Back" Visibility="Collapsed" Click="OnBack" Style="{StaticResource QuietButton}"
               MinHeight="44" AutomationProperties.Name="Back to Settings">
@@ -62,38 +95,12 @@
             </StackPanel>
           </Button>
           <StackPanel x:Name="Profile" Style="{StaticResource Card}">
-            <TextBlock Text="Profile" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+            <TextBlock x:Name="ProfileTitle" MinHeight="24" Text="Profile" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
           </StackPanel>
           <StackPanel x:Name="Preferences" Style="{StaticResource Card}" Spacing="16" Visibility="Collapsed">
             <TextBlock x:Name="PreferenceTitle" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
-            <StackPanel x:Name="RegionFields" Spacing="10" />
-            <StackPanel x:Name="CalendarFields" Spacing="10" />
-            <StackPanel x:Name="AppearanceFields" Spacing="8">
-              <StackPanel x:Name="ThemeFields" Spacing="8" />
-              <TextBlock Text="These choices apply on this device. Event and calendar colours stay the same."
-                  Style="{StaticResource Label}" TextWrapping="Wrap" />
-              <StackPanel BorderBrush="{ThemeResource border}" BorderThickness="0,1,0,1" Padding="0,8,0,10">
-                <ToggleSwitch x:Name="IncreaseContrast" Header="Increase contrast" Toggled="OnContrast"
-                    AutomationProperties.HelpText="Stronger text, borders and focus outlines." />
-                <TextBlock Text="Stronger text, borders and focus outlines." Style="{StaticResource Label}" TextWrapping="Wrap" />
-              </StackPanel>
-              <TextBlock Text="Accent colour" FontWeight="Medium" AutomationProperties.HeadingLevel="Level3" />
-              <Grid x:Name="AccentOptions" ColumnSpacing="8" BorderBrush="{ThemeResource border}"
-                  BorderThickness="0,0,0,1" Padding="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*" />
-                  <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-              </Grid>
-              <CheckBox x:Name="PlayReminderSound" Content="Play sound when reminders fire" Click="OnReminderSound" />
-              <ComboBox x:Name="SnoozeDuration" Header="Snooze duration" AutomationProperties.Name="Snooze duration"
-                  HorizontalAlignment="Stretch">
-                <ComboBoxItem Content="5 minutes" Tag="5" />
-                <ComboBoxItem Content="10 minutes" Tag="10" />
-                <ComboBoxItem Content="1 hour" Tag="60" />
-              </ComboBox>
-              <Button x:Name="RemindersButton" Content="Reminders" Click="OnReminders" Style="{StaticResource OutlineButton}" />
-            </StackPanel>
+            <StackPanel x:Name="RegionFields" Spacing="8" />
+            <StackPanel x:Name="CalendarFields" Spacing="8" />
             <StackPanel x:Name="ExtrasFields" Spacing="8">
               <TextBlock Text="Task list" FontWeight="Medium" />
               <CheckBox x:Name="ShowCompleted" Content="Expand completed tasks" Click="OnTaskPreference" />
@@ -101,8 +108,52 @@
             </StackPanel>
             <StackPanel x:Name="PreferenceSync" Spacing="8">
               <TextBlock x:Name="Notice" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-              <Button x:Name="SendSettings" Content="Send settings" Click="OnSendSettings" Style="{StaticResource OutlineButton}" />
+              <StackPanel x:Name="SyncCard" Style="{StaticResource Card}" Background="{ThemeResource surface}" Padding="12" Spacing="6">
+                <TextBlock Text="Account preference sync" FontWeight="Medium" FontSize="12" AutomationProperties.HeadingLevel="Level3" />
+                <TextBlock Text="Save your account preferences to your encrypted vault so your other SilentSuite sessions can use them. Notification sound stays local to this device."
+                    Style="{StaticResource Label}" />
+                <Button x:Name="SendSettings" Content="Sync account preferences" Click="OnSendSettings" Style="{StaticResource OutlineButton}"
+                    Margin="0,6,0,0" MinHeight="38" Foreground="{ThemeResource primary-text}" />
+              </StackPanel>
             </StackPanel>
+          </StackPanel>
+          <StackPanel x:Name="AppearanceFields" Spacing="16" Visibility="Collapsed">
+            <StackPanel Style="{StaticResource Card}" Background="{ThemeResource surface}">
+              <TextBlock x:Name="AppearanceTitle" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+              <TextBlock Text="Changes how the app looks on this device only. Your choices are not synced to your account or other devices, and they work with Light, Dark and System. Event and calendar colours and status colours such as synced, warning and error keep their meaning."
+                  Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              <StackPanel BorderBrush="{ThemeResource border}" BorderThickness="0,1,0,1" Padding="0,12" Spacing="4">
+                <ToggleSwitch x:Name="IncreaseContrast" Header="Increase contrast" Toggled="OnContrast"
+                    AutomationProperties.HelpText="Stronger text, borders and focus outlines." />
+                <TextBlock Text="Stronger text, borders and focus outlines." Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              </StackPanel>
+              <TextBlock Text="Accent colour" FontWeight="Medium" AutomationProperties.HeadingLevel="Level3" />
+              <Grid x:Name="AccentOptions" ColumnSpacing="8" RowSpacing="4">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+              </Grid>
+            </StackPanel>
+            <StackPanel Style="{StaticResource Card}" Spacing="8">
+              <TextBlock Text="Notification sound" Style="{StaticResource Label}" AutomationProperties.HeadingLevel="Level3" />
+              <ToggleSwitch x:Name="PlayReminderSound" Header="Play sound when reminders fire" Toggled="OnReminderSound" />
+              <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Reminder snooze" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <ComboBox x:Name="SnoozeDuration" Grid.Column="1" AutomationProperties.Name="Reminder snooze" MinHeight="48">
+                  <ComboBoxItem Content="5 minutes" Tag="5" />
+                  <ComboBoxItem Content="10 minutes" Tag="10" />
+                  <ComboBoxItem Content="1 hour" Tag="60" />
+                </ComboBox>
+              </Grid>
+              <Button x:Name="RemindersButton" Content="Reminders" Click="OnReminders" Style="{StaticResource OutlineButton}"
+                  HorizontalAlignment="Right" MinHeight="48" AutomationProperties.HelpText="Manage notifications and Windows startup." />
+            </StackPanel>
+            <StackPanel x:Name="ThemeFields" Style="{StaticResource Card}" Spacing="8" />
           </StackPanel>
           <ContentControl x:Name="ExportArea" Visibility="Collapsed" IsTabStop="False" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="20">

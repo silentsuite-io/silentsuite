@@ -12,6 +12,8 @@ public sealed partial class SettingsPage : UserControl
 {
     private readonly Action reminders;
     private readonly Dictionary<string, Button> links = [];
+    private readonly List<StackPanel> groups = [];
+    private readonly StackPanel? administration;
     private readonly TextBlock status;
     private string selected = "Account";
     private bool narrow;
@@ -23,6 +25,7 @@ public sealed partial class SettingsPage : UserControl
     private readonly Dictionary<TextBlock, string> translated = [];
     private bool filling;
     private bool signedIn;
+    private bool hostedSession;
     private bool busy;
     private readonly CoreClient core;
     private int detailRequest;
@@ -49,35 +52,38 @@ public sealed partial class SettingsPage : UserControl
         Group("Advanced", ("Experimental", "Optional features in development"));
         Group("Help", ("Report a problem", "Problems & feature requests"));
 
+        if (!hosted) administration = Group("Administration", ("Admin", "Server administration"));
+
         Value(Profile, "Email address", user);
         Value(Profile, "Member since", "—");
         status = Value(Profile, "Status", "");
-        Value(Profile, "Connected server", server);
+        Value(Profile, "Connected server", hosted ? "silentsuite.io" : server);
         AddSegments(RegionFields, "language", "Language", [("en", "English"), ("de", "Deutsch"), ("it", "Italiano")]);
-        var hint = new TextBlock { Style = (Style)Resources["Label"], TextWrapping = TextWrapping.Wrap };
+        var hint = new TextBlock { Style = (Style)Resources["Label"] };
         translated.Add(hint, "German and Italian are partial; some screens stay in English. Saved in this app.");
         RegionFields.Children.Add(hint);
         AddSegments(RegionFields, "timeFormat", "Time format", [("12h", "12-hour"), ("24h", "24-hour")]);
         string[] formats = ["DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY", "YYYY/MM/DD", "YYYY-MM-DD"];
-        RegionFields.Children.Add(Choice("dateFormat", "Date format", formats.Select(f => (f, f)).Prepend(("system", "System default"))));
-        RegionFields.Children.Add(Choice("defaultTimezone", "Time zone", [("system", "System default")]));
+        AddField(RegionFields, "dateFormat", "Date format", formats.Select(f => (f, f)).Prepend(("system", "System locale")));
+        AddField(RegionFields, "defaultTimezone", "Default timezone", [("system", $"System default ({Dates.DeviceZone.Replace('_', ' ')})")]);
 
         AddSegments(CalendarFields, "firstDayOfWeek", "First day of week", [("monday", "Monday"), ("sunday", "Sunday")]);
-        CalendarFields.Children.Add(new TextBlock { Text = "Visible calendar day", Style = (Style)Resources["Label"] });
+        CalendarFields.Children.Add(new TextBlock { Text = "Visible calendar day", Margin = new Thickness(0, 8, 0, 0), Style = (Style)Resources["Label"] });
         var bounds = new Grid { ColumnSpacing = 8 };
         bounds.ColumnDefinitions.Add(new ColumnDefinition());
         bounds.ColumnDefinitions.Add(new ColumnDefinition());
-        bounds.Children.Add(Choice("dayStartHour", "Day starts", Hours(0)));
-        var end = Choice("dayEndHour", "Day ends", Hours(1));
+        bounds.Children.Add(Choice("dayStartHour", "Start", Hours(0)));
+        var end = Choice("dayEndHour", "End", Hours(1));
         Grid.SetColumn(end, 1);
         bounds.Children.Add(end);
         CalendarFields.Children.Add(bounds);
-        CalendarFields.Children.Add(Choice("defaultReminder", "Default reminder", EventForm.ReminderOptions));
+        CalendarFields.Children.Add(new TextBlock { Text = "Choose 00:00–24:00 to show the full day.", Style = (Style)Resources["Label"] });
+        AddField(CalendarFields, "defaultReminder", "Default reminder for new events", EventForm.ReminderOptions);
 
         AddSegments(ThemeFields, "theme", "Theme", [("Light", "Light"), ("Dark", "Dark"), ("Default", "System")]);
         IncreaseContrast.IsOn = page.WindowPreferences.IncreaseContrast;
         AddAccents();
-        PlayReminderSound.IsChecked = page.ReminderSound;
+        PlayReminderSound.IsOn = page.ReminderSound;
         ShowSnooze();
         SnoozeDuration.SelectionChanged += OnSnooze;
         SetSession(session);
@@ -90,13 +96,12 @@ public sealed partial class SettingsPage : UserControl
         Loaded += (_, _) => page.Try(async () =>
         {
             page.WindowPreferences.ThemeChanged += ShowValues;
-            ShowValues();
             ShowDetails();
             page.ReadSettings();
             var zones = await core.TimeZones();
             if (!IsLoaded || fields["defaultTimezone"].Items.Count > 1) return;
             foreach (var zone in zones)
-                fields["defaultTimezone"].Items.Add(new ComboBoxItem { Content = zone, Tag = zone });
+                fields["defaultTimezone"].Items.Add(new ComboBoxItem { Content = zone.Replace('_', ' '), Tag = zone });
             ShowValues();
         });
     }
@@ -107,19 +112,35 @@ public sealed partial class SettingsPage : UserControl
     private void AddSegments(StackPanel panel, string key, string label, (string Value, string Label)[] choices)
     {
         var title = new TextBlock { Text = label, Style = (Style)Resources["Label"] };
+        if (panel.Children.Count != 0) title.Margin = new Thickness(0, 8, 0, 0);
         translated.Add(title, label);
         panel.Children.Add(title);
-        var row = new Grid { Style = (Style)Resources["ChoiceBorder"] };
+        var row = new Grid { ColumnSpacing = 8 };
         segments.Add(key, []);
         foreach (var (value, text) in choices)
         {
             var button = new RadioButton
             {
-                Content = text, GroupName = key, Tag = value, Style = (Style)Application.Current.Resources["Segment"],
+                Content = text,
+                GroupName = key, Tag = value, Style = (Style)Application.Current.Resources["Segment"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             AutomationProperties.SetAutomationId(button, key + "-" + value);
-            AutomationProperties.SetLabeledBy(button, title);
+            if (key is "language" or "timeFormat")
+            {
+                var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+                if (key == "language")
+                {
+                    button.Language = value;
+                    button.MinHeight = 44;
+                    line.Children.Add((UIElement)((DataTemplate)Resources["Flag-" + value]).LoadContent());
+                }
+                line.Children.Add(new TextBlock { Text = text });
+                if (key == "timeFormat")
+                    line.Children.Add(new TextBlock { Text = value == "12h" ? "7:00 PM" : "19:00", FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+                button.Content = line;
+            }
+            AutomationProperties.SetHelpText(button, label);
             AutomationProperties.SetName(button, text);
             Grid.SetColumn(button, row.ColumnDefinitions.Count);
             row.ColumnDefinitions.Add(new ColumnDefinition());
@@ -140,9 +161,19 @@ public sealed partial class SettingsPage : UserControl
         panel.Children.Add(row);
     }
 
+    private void AddField(StackPanel panel, string key, string label, IEnumerable<(string Value, string Label)> choices)
+    {
+        panel.Children.Add(Choice(key, label, choices));
+        fields[key].Margin = new Thickness(0, 8, 0, 0);
+    }
+
     private ComboBox Choice(string key, string label, IEnumerable<(string Value, string Label)> choices)
     {
-        var box = new ComboBox { Header = label, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var box = new ComboBox
+        {
+            Header = new TextBlock { Text = label, Style = (Style)Resources["Label"] },
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
         AutomationProperties.SetAutomationId(box, key);
         AutomationProperties.SetName(box, label);
         foreach (var (value, text) in choices)
@@ -199,8 +230,8 @@ public sealed partial class SettingsPage : UserControl
 
     private void OnReminderSound(object sender, RoutedEventArgs e)
     {
-        if (page.SetReminderSound(PlayReminderSound.IsChecked == true)) return;
-        PlayReminderSound.IsChecked = page.ReminderSound;
+        if (PlayReminderSound.IsOn == page.ReminderSound || page.SetReminderSound(PlayReminderSound.IsOn)) return;
+        PlayReminderSound.IsOn = page.ReminderSound;
         page.Tell("Windows could not save the reminder sound setting.");
     }
 
@@ -237,12 +268,14 @@ public sealed partial class SettingsPage : UserControl
     internal void ShowValues()
     {
         var settings = Dates.Settings;
-        var enabled = !busy && signedIn && settings is not null;
-        SendSettings.Visibility = page.CanManageLists ? Visibility.Visible : Visibility.Collapsed;
+        var enabled = !busy && signedIn && !page.IsLocked && settings is not null;
+        var showSync = !page.IsLocked && page.CanManageLists && (selected != "Calendar" || settings?.Unsent == true);
+        SyncCard.Visibility = showSync ? Visibility.Visible : Visibility.Collapsed;
         SendSettings.IsEnabled = enabled && settings?.Unsent == true;
         Notice.Text = settings is null ? "Settings unavailable." : settings.Unsent
             ? "Changes saved on this device only." : settings.Loaded ? "" : "Showing local settings.";
         Notice.Visibility = Notice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        PreferenceSync.Visibility = showSync || Notice.Text.Length != 0 ? Visibility.Visible : Visibility.Collapsed;
         ShowCompleted.IsEnabled = ShowCancelled.IsEnabled = enabled;
         if (!busy)
         {
@@ -296,6 +329,7 @@ public sealed partial class SettingsPage : UserControl
     internal void SetSession(SessionState session)
     {
         signedIn = session is SessionState.SignedIn;
+        hostedSession = session is SessionState.SignedIn { Hosted: true };
         status.Text = session switch
         {
             SessionState.Ended => "Session ended",
@@ -303,13 +337,13 @@ public sealed partial class SettingsPage : UserControl
             SessionState.SignedIn => "Self-Hosted",
             _ => "—",
         };
-        ShowValues();
         ShowDetails();
     }
 
     private void ClearDetails()
     {
         detailRequest++;
+        if (hostedSession) status.Text = "Hosted";
         AccountDetails.Children.Clear();
         ExportRows.Children.Clear();
         ExportAll.IsEnabled = false;
@@ -318,7 +352,10 @@ public sealed partial class SettingsPage : UserControl
 
     internal void ShowDetails()
     {
+        ShowValues();
         ClearDetails();
+        if (administration is not null)
+            administration.Visibility = narrow && signedIn && !page.IsLocked ? Visibility.Visible : Visibility.Collapsed;
         if (!IsLoaded || overview) return;
         if (selected == "Export")
         {
@@ -330,12 +367,18 @@ public sealed partial class SettingsPage : UserControl
             }
             return;
         }
-        if (!signedIn || page.IsLocked || selected is not ("Security" or "Subscription")) return;
+        if (!signedIn || page.IsLocked) return;
+        if (selected is not ("Security" or "Subscription") && !(selected == "Account" && hostedSession)) return;
         var request = detailRequest;
         page.Try(async () =>
         {
             var account = await core.AccountDetails();
             if (request != detailRequest || !IsLoaded || page.IsLocked) return;
+            if (selected == "Account")
+            {
+                if (account.Plan == "free") status.Text = "Free";
+                return;
+            }
             if (selected == "Subscription")
             {
                 if (account.Plan is { } plan) Value(AccountDetails, "Plan", plan == "premium" ? "Premium" : "Free");
@@ -375,7 +418,7 @@ public sealed partial class SettingsPage : UserControl
 
     private TextBlock Value(StackPanel card, string label, string value)
     {
-        var row = new StackPanel();
+        var row = new StackPanel { MinHeight = 36 };
         row.Children.Add(new TextBlock { Text = label, Style = (Style)Resources["Label"] });
         var text = new TextBlock { Text = value, IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap };
         row.Children.Add(text);
@@ -383,11 +426,14 @@ public sealed partial class SettingsPage : UserControl
         return text;
     }
 
-    private void Group(string name, params (string Title, string Hint)[] pages)
+    private StackPanel Group(string name, params (string Title, string Hint)[] pages)
     {
         var group = new StackPanel { Spacing = 4 };
         var heading = new TextBlock { Style = (Style)Resources["GroupTitle"] };
         group.Children.Add(heading);
+        var rows = new StackPanel();
+        groups.Add(rows);
+        group.Children.Add(rows);
         translated.Add(heading, name);
         foreach (var (title, hint) in pages)
         {
@@ -403,15 +449,21 @@ public sealed partial class SettingsPage : UserControl
             });
             button.Click += (_, _) =>
             {
+                if (title == "Admin")
+                {
+                    page.OpenAdministration();
+                    return;
+                }
                 selected = title;
                 overview = false;
                 Show();
                 if (narrow) Back.Focus(FocusState.Keyboard);
             };
             links.Add(title, button);
-            group.Children.Add(button);
+            rows.Children.Add(button);
         }
         Sections.Children.Add(group);
+        return group;
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
@@ -437,6 +489,17 @@ public sealed partial class SettingsPage : UserControl
     private void Show()
     {
         NavWidth.Width = narrow ? overview ? new GridLength(1, GridUnitType.Star) : new GridLength(0) : new GridLength(232);
+        Heading.Visibility = narrow && !overview ? Visibility.Collapsed : Visibility.Visible;
+        Sections.Spacing = narrow ? 24 : 16;
+        foreach (var rows in groups)
+        {
+            rows.Style = narrow ? (Style)Resources["OverviewGroup"] : null;
+            rows.Spacing = narrow ? 0 : 4;
+            foreach (Button button in rows.Children)
+                button.BorderThickness = narrow
+                    ? new Thickness(0, button == rows.Children[0] ? 0 : 1, 0, 0)
+                    : new Thickness(2, 0, 0, 0);
+        }
         Sections.Margin = new Thickness(0, 0, narrow ? 0 : 32, 0);
         Sections.Visibility = !narrow || overview ? Visibility.Visible : Visibility.Collapsed;
         Detail.Visibility = overview ? Visibility.Collapsed : Visibility.Visible;
@@ -448,28 +511,36 @@ public sealed partial class SettingsPage : UserControl
         foreach (var (title, button) in links)
         {
             var active = !narrow && title == selected;
-            button.Style = (Style)Resources[active ? "Selected" : "Option"];
+            button.Style = (Style)Resources[narrow ? "OverviewOption" : active ? "Selected" : "Option"];
             AutomationProperties.SetItemStatus(button, active ? "Selected" : "");
             AutomationProperties.SetName(button, page.Translate(title));
             AutomationProperties.SetHelpText(button, page.Translate((string)button.Tag));
             if (!narrow) button.Content = page.Translate(title);
             else
             {
+                var row = new Grid { ColumnSpacing = 12 };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 var text = new StackPanel { Spacing = 2 };
                 text.Children.Add(new TextBlock { Text = page.Translate(title) });
                 text.Children.Add(new TextBlock { Text = page.Translate((string)button.Tag), Style = (Style)Resources["Label"] });
-                button.Content = text;
+                var arrow = new Icon { Symbol = "chevron-right", FontSize = 16, VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(arrow, 1);
+                row.Children.Add(text);
+                row.Children.Add(arrow);
+                button.Content = row;
             }
         }
         var preference = selected is "Language and time" or "Calendar" or "Appearance" or "Extras";
         Profile.Visibility = selected == "Account" ? Visibility.Visible : Visibility.Collapsed;
-        Preferences.Visibility = preference ? Visibility.Visible : Visibility.Collapsed;
+        Preferences.Visibility = preference && selected != "Appearance" ? Visibility.Visible : Visibility.Collapsed;
         PreferenceTitle.Text = page.Translate(selected);
         RegionFields.Visibility = selected == "Language and time" ? Visibility.Visible : Visibility.Collapsed;
         CalendarFields.Visibility = selected == "Calendar" ? Visibility.Visible : Visibility.Collapsed;
         AppearanceFields.Visibility = selected == "Appearance" ? Visibility.Visible : Visibility.Collapsed;
         ExtrasFields.Visibility = selected == "Extras" ? Visibility.Visible : Visibility.Collapsed;
-        PreferenceSync.Visibility = selected == "Appearance" ? Visibility.Collapsed : Visibility.Visible;
+        AppearanceTitle.Text = page.Translate("Appearance");
+        ProfileTitle.Text = page.Translate("Profile");
         ExportArea.Visibility = selected == "Export" ? Visibility.Visible : Visibility.Collapsed;
         Other.Visibility = preference || selected is "Account" or "Export" ? Visibility.Collapsed : Visibility.Visible;
         if (Other.Visibility == Visibility.Visible)

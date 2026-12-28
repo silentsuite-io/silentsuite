@@ -1560,14 +1560,29 @@ Check 'keyboard navigation in Settings' {
     Assert (-not (Find-Id 'SettingsSubscription')) 'self-hosted settings omit subscription'
     (Wait-Id 'SettingsRegion').SetFocus()
     Send '{ENTER}'
-    Wait-Id 'dateFormat' | Out-Null
-    Wait-Id 'defaultTimezone' | Out-Null
+    Wait-For 'language and time ready' { (Find-Id 'dateFormat').Current.IsEnabled } | Out-Null
+    Assert ((Wait-Id 'defaultTimezone').Current.Name -eq 'Default timezone') 'named timezone selector'
+    Assert ((Wait-Id 'SendSettings').Current.Name -eq 'Sync account preferences') 'account preference sync'
+    try {
+        Choose-Page 'Deutsch'
+        Wait-Name 'Sprache und Zeit' | Out-Null
+        Choose-Page 'Italiano'
+        Wait-Name 'Lingua e ora' | Out-Null
+    } finally {
+        Choose-Page 'English'
+    }
+    Wait-Name 'Language and time' | Out-Null
     Assert (-not (Find-Id 'dayStartHour')) 'calendar settings have their own page'
     Show-SettingsSection 'CalendarPreferences'
     Wait-Id 'firstDayOfWeek-monday' | Out-Null
-    Wait-Id 'dayEndHour' | Out-Null
+    Assert ((Wait-Id 'dayStartHour').Current.Name -eq 'Start') 'start time label'
+    Assert ((Wait-Id 'dayEndHour').Current.Name -eq 'End') 'end time label'
+    Wait-Name 'Choose 00:00–24:00 to show the full day.' | Out-Null
+    Assert ((Wait-Id 'defaultReminder').Current.Name -eq 'Default reminder for new events') 'reminder label'
     Show-SettingsSection 'Appearance'
     Wait-Id 'theme-Default' | Out-Null
+    Wait-Name 'Notification sound' | Out-Null
+    Assert (-not (Find-Id 'SendSettings')) 'appearance choices stay local'
     Invoke-Element (Wait-Id 'RemindersButton')
     Wait-Id 'RemindersSwitch' | Out-Null
     Close-Settings
@@ -1576,6 +1591,7 @@ Check 'keyboard navigation in Settings' {
 # Sample the solid part of the selected theme segment, away from its text and outline.
 # Checking the radio selection alone would miss a stale brush on an existing control.
 function Wait-Accent([string] $Theme, [string] $Hex) {
+    (Wait-Id "theme-$Theme").SetFocus()
     $expected = [Drawing.ColorTranslator]::FromHtml($Hex)
     $image = [Drawing.Bitmap]::new(1, 1)
     $graphics = [Drawing.Graphics]::FromImage($image)
@@ -1633,26 +1649,26 @@ Check 'appearance preferences survive a restart and reset to the original colour
 Check 'reminder sound and snooze are local and survive reopening Settings' {
     Open-Preferences 'Appearance'
     $sound = Test-On 'PlayReminderSound'
-    $duration = Get-Choice 'Snooze duration'
+    $duration = Get-Choice 'Reminder snooze'
     try {
         Switch-To 'PlayReminderSound' (-not $sound)
-        Choose-Preference 'SnoozeDuration' 'Snooze duration' '{END}' '1 hour'
+        Choose-Preference 'SnoozeDuration' 'Reminder snooze' '{END}' '1 hour'
         Choose-Page 'Calendar'
         Wait-Event 'Stand-up' | Out-Null
         Open-Preferences 'Appearance'
         Assert ((Test-On 'PlayReminderSound') -ne $sound) 'saved sound choice'
-        Assert ((Get-Choice 'Snooze duration') -eq '1 hour') 'saved snooze choice'
-        Choose-Preference 'SnoozeDuration' 'Snooze duration' '{HOME}{DOWN}' '10 minutes'
-        Choose-Preference 'SnoozeDuration' 'Snooze duration' '{HOME}' '5 minutes'
+        Assert ((Get-Choice 'Reminder snooze') -eq '1 hour') 'saved snooze choice'
+        Choose-Preference 'SnoozeDuration' 'Reminder snooze' '{HOME}{DOWN}' '10 minutes'
+        Choose-Preference 'SnoozeDuration' 'Reminder snooze' '{HOME}' '5 minutes'
         Show-SettingsSection 'Region'
         Wait-For 'loaded preferences' { (Find-Id 'timeFormat-12h').Current.IsEnabled } | Out-Null
         Assert (-not (Wait-Id 'SendSettings').Current.IsEnabled) 'local reminder choices do not create unsent account settings'
     } finally {
         Show-SettingsSection 'Appearance'
         if ((Test-On 'PlayReminderSound') -ne $sound) { Switch-To 'PlayReminderSound' $sound }
-        if ((Get-Choice 'Snooze duration') -ne $duration) {
+        if ((Get-Choice 'Reminder snooze') -ne $duration) {
             $keys = @{ '5 minutes' = '{HOME}'; '10 minutes' = '{HOME}{DOWN}'; '1 hour' = '{END}' }
-            Choose-Preference 'SnoozeDuration' 'Snooze duration' $keys[$duration] $duration
+            Choose-Preference 'SnoozeDuration' 'Reminder snooze' $keys[$duration] $duration
         }
     }
 }
@@ -1671,7 +1687,7 @@ Check 'Extras and Tasks share the same group preferences' {
 Check 'new events use the visible reminder preference and allow removal' {
     Open-Preferences 'CalendarPreferences'
     Wait-For 'loaded preferences' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
-    Choose-Preference 'defaultReminder' 'Default reminder' '{END}' '1 day before'
+    Choose-Preference 'defaultReminder' 'Default reminder for new events' '{END}' '1 day before'
     Wait-Name 'Changes saved on this device only.' | Out-Null
     Choose-Account 'Log out'
     Wait-Name 'Logging out discards unsent settings and removes your data from this device.' | Out-Null

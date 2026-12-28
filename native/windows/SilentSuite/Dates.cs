@@ -27,8 +27,10 @@ internal static class Dates
 
     public static DateOnly Today => DateOnly.FromDateTime(Now);
 
+    public static string DeviceZone => otherZone ?? SilentsuiteCoreMethods.DeviceZone();
+
     public static string Zone => Settings?.DefaultTimezone is { } zone && zone != "system"
-        ? zone : otherZone ?? SilentsuiteCoreMethods.DeviceZone();
+        ? zone : DeviceZone;
 
     public static void StopTheClock(string? time, string? zone) =>
         (stopped, otherZone) = (time is null ? null : DateTime.Parse(time, CultureInfo.InvariantCulture), zone);

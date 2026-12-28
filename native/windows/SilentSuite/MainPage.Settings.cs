@@ -10,6 +10,11 @@ public sealed partial class MainPage
     internal WindowChoices WindowPreferences => choices;
     internal bool HasDayBounds { get; private set; }
 
+    internal void OpenAdministration()
+    {
+        if (!IsLocked && session is SessionState.SignedIn { Hosted: false }) Side.Choose(Place.Admin);
+    }
+
     internal void ReadSettings() => Try(async () =>
     {
         if (savingSettings || IsLocked || session is not SessionState.SignedIn) return;
@@ -23,7 +28,7 @@ public sealed partial class MainPage
 
     internal void SendSettings()
     {
-        if (!CanManageLists) return;
+        if (IsLocked || !CanManageLists) return;
         SaveSettings(async () =>
         {
             var result = await core.SendSettings();
@@ -36,7 +41,7 @@ public sealed partial class MainPage
 
     private void SaveSettings(Func<Task<DesktopSettings>> save) => Try(async () =>
     {
-        if (savingSettings || !IsLoaded || session is not SessionState.SignedIn) return;
+        if (savingSettings || IsLocked || !IsLoaded || session is not SessionState.SignedIn) return;
         savingSettings = true;
         settingsRequest++;
         var page = SectionArea.Content as SettingsPage;

@@ -116,6 +116,18 @@ function Close-Menu([string] $Item) {
     Wait-For 'the menu to close' { -not (Find-Name $Item) } | Out-Null
 }
 
+function Assert-CalendarFields {
+    Wait-For 'calendar preferences ready' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
+    Wait-For 'calendar fields laid out' { (Find-Id 'defaultReminder').Current.BoundingRectangle.Width -gt 0 } | Out-Null
+    $start = (Wait-Id 'dayStartHour').Current.BoundingRectangle
+    $end = (Wait-Id 'dayEndHour').Current.BoundingRectangle
+    $reminder = (Wait-Id 'defaultReminder').Current.BoundingRectangle
+    Assert ($start.Width -gt 0 -and $end.Width -gt 0 -and $start.Right -le $end.Left + 1 -and
+        $start.Top -eq $end.Top -and $start.Left -ge $corner.Left -and $end.Right -le $corner.Left + $width) 'day limits fit side by side'
+    Assert ($reminder.Left -eq $start.Left -and $reminder.Right -eq $end.Right -and
+        $reminder.Top -gt $end.Bottom -and $reminder.Bottom -le $corner.Top + $strip + $height) 'reminder spans both columns and fits'
+}
+
 function Take-SignIn {
     Log-Out
     Wait-Id 'PasswordField' | Out-Null
@@ -281,7 +293,7 @@ foreach ($theme in 'light', 'dark') {
         Wait-For 'region preferences ready' { (Find-Id 'timeFormat-12h').Current.IsEnabled } | Out-Null
         Take 'settings-region'
         Show-SettingsSection 'CalendarPreferences'
-        Wait-For 'calendar preferences ready' { (Find-Id 'dayStartHour').Current.IsEnabled } | Out-Null
+        Assert-CalendarFields
         Take 'settings-calendar'
         Show-SettingsSection 'Appearance'
         Wait-Id 'SnoozeDuration' | Out-Null
@@ -358,7 +370,7 @@ foreach ($theme in 'light', 'dark') {
     }
 
     $width = 768
-    Check "narrow calendar, tasks and sign-in, $theme" {
+    Check "narrow calendar, tasks, settings and sign-in, $theme" {
         # The harness maximizes before resizing. Match a fresh narrow web window.
         if (Find-Name 'Collapse sidebar') { Click-On 'Collapse sidebar' }
         Wait-Name 'Expand sidebar' | Out-Null
@@ -382,6 +394,26 @@ foreach ($theme in 'light', 'dark') {
         Take 'tasks-list'
         $add = (Wait-Id 'AddButton').Current.BoundingRectangle
         Assert ($add.Width -gt 0 -and $add.Right -le $corner.Left + $width) 'quick add fits'
+        Click-On 'Settings' $types::RadioButton
+        Wait-Id 'SettingsAccount' | Out-Null
+        Assert (-not (Find-Id 'ProfileTitle')) 'narrow settings open on overview'
+        Take 'app-settings'
+        (Wait-Id 'SettingsAccount').SetFocus()
+        Send '{ENTER}'
+        Wait-Id 'ProfileTitle' | Out-Null
+        Wait-For 'focus on settings back link' { $auto::FocusedElement.Current.Name -eq 'Back to Settings' } | Out-Null
+        Take 'settings-account'
+        Send '{ENTER}'
+        Wait-For 'focus returns to account' { $auto::FocusedElement.Current.AutomationId -eq 'SettingsAccount' } | Out-Null
+        Show-SettingsSection 'CalendarPreferences'
+        Assert-CalendarFields
+        Take 'settings-calendar'
+        Show-SettingsSection 'Region'
+        Wait-For 'region preferences ready' { (Find-Id 'timeFormat-12h').Current.IsEnabled } | Out-Null
+        Take 'settings-region'
+        Show-SettingsSection 'Appearance'
+        Wait-Id 'SnoozeDuration' | Out-Null
+        Take 'settings-appearance'
         Click-On 'Expand sidebar'
         Take-SignIn
     }
