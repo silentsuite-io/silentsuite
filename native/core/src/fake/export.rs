@@ -63,7 +63,11 @@ impl FakeAccount {
                     continue;
                 }
                 Content::Event(event) if event.changed.is_empty() => {
-                    create_with_reminder(&event.draft, &stamp, event.reminder, None)
+                    let mut draft = event.draft.clone();
+                    for row in draft.reminders.iter_mut().flatten() {
+                        row.stored_row = None;
+                    }
+                    create_with_reminder(&draft, &stamp, None, None)
                 }
                 Content::Task(task) if !task.repeats => crate::task::create(&task.draft, &stamp),
                 Content::Contact(contact) if !contact.is_group => {

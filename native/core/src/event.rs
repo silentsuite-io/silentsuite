@@ -7,6 +7,7 @@
 pub(crate) mod alarms;
 pub(crate) mod edit;
 pub(crate) mod kept;
+mod reminders;
 
 use std::ops::Range;
 
@@ -104,6 +105,7 @@ pub(crate) struct Event {
     fewer_dates: Vec<String>,
     excluded: Vec<When>,
     pub(crate) alarms: Vec<Alarm>,
+    stored_alarms: Vec<Component>,
     /// Only for a changed occurrence: the time the series had it at.
     replaces: Option<When>,
     overrides: Vec<Event>,
@@ -159,6 +161,7 @@ impl Event {
             fewer_dates: Vec::new(),
             excluded: Vec::new(),
             alarms: Vec::new(),
+            stored_alarms: component.inner("VALARM"),
             replaces: None,
             overrides: Vec::new(),
         };
@@ -617,6 +620,7 @@ impl Shown<'_> {
         };
         let (event, series) = (self.event, self.series);
         EventDraft {
+            reminders: reminders::rows(&event.stored_alarms, event.all_day),
             labels: (!event.labels.is_empty() || !series.labels.is_empty()).then(|| self.labels()),
             calendar_id: calendar_id.to_owned(),
             title: text(&event.title, &series.title),

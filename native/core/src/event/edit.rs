@@ -272,7 +272,7 @@ pub(crate) fn check_reminder(span: &EventSpan, minutes: i32) -> Result<()> {
     check_minutes(matches!(span, EventSpan::AllDay { .. }), minutes)
 }
 
-fn check_minutes(all_day: bool, minutes: i32) -> Result<()> {
+pub(super) fn check_minutes(all_day: bool, minutes: i32) -> Result<()> {
     let first = if all_day { -1439 } else { 0 };
     if !(first..=525_600).contains(&minutes) {
         return Err(invalid("the reminder is outside the allowed range"));
@@ -293,7 +293,7 @@ pub fn switch_reminder(minutes: i32, to_all_day: bool) -> Result<i32> {
 }
 
 // As in buildAlarmTrigger in packages/core/src/models/calendar-event.ts.
-fn trigger(minutes: i32) -> String {
+pub(super) fn trigger(minutes: i32) -> String {
     let sign = if minutes < 0 { "" } else { "-" };
     let n = minutes.unsigned_abs();
     if n == 0 {
@@ -312,7 +312,7 @@ pub(crate) fn create(draft: &EventDraft, stamp: &Stamp) -> Result<String> {
     create_with_reminder(draft, stamp, None, None)
 }
 
-/// A kept draft has no alarm field. Its queued calendar text is the source on retry.
+/// On retry use the kept document as the source, including alarms from older clients.
 pub(crate) fn create_with_reminder(
     draft: &EventDraft,
     stamp: &Stamp,
@@ -330,25 +330,30 @@ pub(crate) fn create_with_reminder(
     if let Some(rule) = rule_line(&draft.repeat, &form)? {
         event.add(rule);
     }
+    let mut was_all_day = matches!(draft.span, EventSpan::AllDay { .. });
     if let Some(text) = kept {
         let source = Document::read(text, "VEVENT").ok_or_else(damaged)?;
         if minutes.is_some() && !source.main().inner("VALARM").is_empty() {
             return Err(invalid("the kept event already has reminders"));
         }
+        was_all_day = source
+            .main()
+            .property("DTSTART")
+            .is_some_and(|p| p.value.len() == 8);
         event.copy_from(source.main(), &[], "VALARM");
+        if draft.labels.is_none() {
+            event.copy_properties(source.main(), &["CATEGORIES"]);
+        }
     }
     if let Some(minutes) = minutes {
         check_reminder(&draft.span, minutes)?;
-        let mut alarm = Component::new("VALARM");
-        alarm.add("ACTION:DISPLAY".to_owned());
-        let local = if matches!(draft.span, EventSpan::AllDay { .. }) {
-            ";X-SILENTSUITE-LOCAL=TRUE"
-        } else {
-            ""
-        };
-        alarm.add(format!("TRIGGER{local}:{}", trigger(minutes)));
-        alarm.set_text("DESCRIPTION", draft.title.trim());
-        event.add_inner(alarm);
+        if draft.reminders.is_some() {
+            return Err(invalid("choose either a default or explicit reminders"));
+        }
+        let all_day = matches!(draft.span, EventSpan::AllDay { .. });
+        event.add_inner(super::reminders::display(&draft.title, all_day, minutes));
+    } else {
+        super::reminders::apply(&mut event, was_all_day, draft)?;
     }
     checked_series(Document::new(event), stamp.host)
 }
@@ -383,6 +388,12 @@ pub(crate) fn update(
         _ if draft.span != before.span && form != Form::of(&event) => Err(unsupported(
             "an occurrence with another time zone than its series cannot move the series",
         )),
+        _ if shown.event.replaces.is_some()
+            && draft.reminders.is_some()
+            && draft.reminders != before.reminders =>
+        {
+            Err(invalid("edit the reminders on an unchanged occurrence"))
+        }
         _ => update_all(&event, document, &before, draft, stamp),
     }
 }
@@ -518,6 +529,10 @@ fn separate(
         };
         own.copy_properties(labels, &["CATEGORIES"]);
     }
+    let was_all_day = source
+        .property("DTSTART")
+        .is_some_and(|p| p.value.len() == 8);
+    super::reminders::apply(&mut own, was_all_day, draft)?;
     let mut separated = Document::new(own);
     separated.copy_time_zones(&document);
     take_out(event, &mut document, key, stamp);
@@ -554,6 +569,9 @@ fn update_all(
         if let Some(labels) = &draft.labels {
             set_labels(document.main_mut(), labels);
         }
+    }
+    if draft.reminders.is_some() && draft.reminders != before.reminders {
+        super::reminders::apply(document.main_mut(), event.all_day, draft)?;
     }
     let old_form = Form::of(event);
     let mut form = old_form.clone();
@@ -834,6 +852,68 @@ mod tests {
     }
 
     #[test]
+    fn only_editable_reminders_can_be_removed_or_replaced() {
+        let foreign = "BEGIN:VALARM\nACTION:AUDIO\nTRIGGER:-PT15M\nX-KEEP:one\nEND:VALARM";
+        let local = "BEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT900S\nX-KEEP:two\nEND:VALARM";
+        let original = item(&format!("{DAILY}\n{foreign}\n{local}"));
+        let rows = shown(&original).remove(0).2.reminders.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].minutes, None);
+        assert_eq!(rows[1].minutes, Some(15));
+        assert_eq!(rows[1].stored_row, Some(1));
+        for legacy in [true, false] {
+            let text = change_all(&original, 1, |draft| {
+                draft.title = "Renamed".to_owned();
+                if legacy {
+                    draft.reminders = None;
+                }
+            });
+            assert!(text.contains(&local.replace('\n', "\r\n")));
+            assert!(text.contains(&foreign.replace('\n', "\r\n")));
+        }
+        let clear = change_all(&original, 1, |draft| draft.reminders = Some(vec![]));
+        assert!(clear.contains(&foreign.replace('\n', "\r\n")));
+        assert!(!clear.contains("X-KEEP:two"));
+        let bad = change(&original, 1, EditScope::AllOccurrences, |draft| {
+            draft.reminders.as_mut().unwrap()[0].minutes = Some(30);
+        });
+        assert!(bad.is_err());
+        let separate = change(&original, 2, EditScope::ThisOccurrence, |draft| {
+            draft.reminders.as_mut().unwrap()[1].minutes = Some(120);
+        });
+        let Edited::Content(series, Some(one)) = separate.unwrap() else {
+            panic!("expected a separate event");
+        };
+        assert!(series.contains(&local.replace('\n', "\r\n")));
+        assert!(one.contains(&foreign.replace('\n', "\r\n")));
+        assert!(one.contains("TRIGGER:-PT2H"));
+        assert!(!one.contains("X-KEEP:two"));
+    }
+
+    #[test]
+    fn a_kept_reminder_follows_its_original_alarm_only_when_unambiguous() {
+        let a = "BEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT15M\nEND:VALARM";
+        let b = "BEGIN:VALARM\nACTION:DISPLAY\nTRIGGER:-PT60M\nEND:VALARM";
+        let content = item(&format!("{DAILY}\n{a}"));
+        let base = Event::read(&content).unwrap();
+        let cleared = change_all(&content, 1, |d| d.reminders = Some(vec![]));
+        let left = Event::read(&cleared).unwrap();
+        let fit = |text: &str| {
+            let now = Event::read(text).unwrap();
+            let mut draft = shown(text).remove(0).2;
+            super::super::reminders::rebase(&base, &left, &now, &mut draft)?;
+            Some(draft)
+        };
+        let inserted = item(&format!("{DAILY}\n{b}\n{a}"));
+        let fitted = fit(&inserted).unwrap();
+        let saved = change_all(&inserted, 1, |draft| *draft = fitted);
+        assert!(saved.contains("TRIGGER:-PT60M"));
+        assert!(!saved.contains("TRIGGER:-PT15M"));
+        assert!(fit(&item(&format!("{DAILY}\n{b}"))).is_some());
+        assert!(fit(&item(&format!("{DAILY}\n{a}\n{a}"))).is_none());
+    }
+
+    #[test]
     fn older_drafts_without_labels_do_not_remove_categories() {
         let original = item(&format!("{DAILY}\nCATEGORIES:Work"));
         let mut stored = serde_json::to_value(&shown(&original)[0].2).unwrap();
@@ -927,6 +1007,7 @@ mod tests {
             ] {
                 let draft = EventDraft {
                     labels: None,
+                    reminders: None,
                     calendar_id: "home".to_owned(),
                     title: "Müller; 日本, \\n".to_owned(),
                     location: String::new(),
@@ -1088,6 +1169,7 @@ mod tests {
         let new = |last_day: i32| {
             let draft = EventDraft {
                 labels: None,
+                reminders: None,
                 calendar_id: "home".to_owned(),
                 title: "New".to_owned(),
                 location: String::new(),

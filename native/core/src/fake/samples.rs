@@ -51,7 +51,6 @@ impl FakeAccount {
         for draft in events(self.monday()?)? {
             self.add(Content::Event(FakeEvent {
                 draft,
-                reminder: None,
                 changed: BTreeMap::new(),
             }));
         }
@@ -366,6 +365,7 @@ fn sample(
 ) -> EventDraft {
     EventDraft {
         labels: None,
+        reminders: None,
         calendar_id: calendar_id.to_owned(),
         title: title.to_owned(),
         location: location.to_owned(),

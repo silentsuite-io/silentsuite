@@ -226,6 +226,9 @@ fn fold(older: &Change, newer: &Change, host: &TimeZone) -> Option<Folded> {
         return Some(Folded::Into(Box::new(both)));
     }
     let mut draft = newer.draft.clone()?;
+    if draft.reminders.is_none() {
+        draft.reminders = older.draft.as_ref().and_then(|d| d.reminders.clone());
+    }
     if draft.labels.is_none() {
         draft.labels = older.draft.as_ref().and_then(|d| d.labels.clone());
     }
@@ -433,10 +436,14 @@ impl Queue {
     /// What it is based on is gone or cannot be read.
     fn lose_base(&mut self, id: u32) {
         let older = self.get(id).and_then(|change| self.get(change.after?));
+        let reminders = older.and_then(|c| c.draft.as_ref()?.reminders.clone());
         let labels = older.and_then(|c| c.draft.as_ref()?.labels.clone());
         let older = older.map(|older| older.origins.clone());
         if let Some(change) = self.edit(id) {
             if let Some(draft) = &mut change.draft {
+                if draft.reminders.is_none() {
+                    draft.reminders = reminders;
+                }
                 if draft.labels.is_none() {
                     draft.labels = labels;
                 }
