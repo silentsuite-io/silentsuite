@@ -1,3 +1,5 @@
+import { deserializeCalendarEvent } from '@silentsuite/core'
+import { buildCalendarIcs, serializeEvents } from '@/app/lib/export-files'
 import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from 'vitest'
 import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
@@ -105,7 +107,7 @@ function installCalendarAccount(options: {
   if (useBirthdayMarkerStore.getState().snapshot === null) {
     useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'c3a-calendar-import', activeIds: [], retiredIds: [] } })
   }
-  return { created, batchCalls, server }
+  return { created, batchCalls, server, stored }
 }
 
 async function dropFiles(files: File[], guided = false) {
@@ -600,6 +602,81 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       'BEGIN:VEVENT', 'SUMMARY:No UID', 'DTSTART:20260801T090000Z', 'DTEND:20260801T100000Z', 'END:VEVENT',
       'END:VCALENDAR',
     ].join('\r\n')], 'same.ics', { type: 'text/calendar' })
+
+    function exportCopies(stamp: string, extraCopy = false) {
+      const series = (label: string, hour: string, edit = label) => deserializeCalendarEvent(buildCalendarIcs([
+        'BEGIN:VEVENT', 'UID:series', 'DTSTAMP:' + stamp, 'SUMMARY:' + label, 'DTSTART:20260601T' + hour + '0000Z',
+        'CREATED:20260401T000000Z', 'LAST-MODIFIED:20260401T000000Z', 'RRULE:FREQ=DAILY;COUNT=3', 'END:VEVENT',
+        'BEGIN:VEVENT', 'UID:series', 'DTSTAMP:' + stamp, 'RECURRENCE-ID:20260602T' + hour + '0000Z',
+        'SUMMARY:Moved ' + edit, 'DTSTART:20260602T120000Z',
+        'BEGIN:VALARM', 'UID:alarm-' + label, 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VEVENT',
+      ]))
+      const events = [series('A', '09'), series('B', '14')]
+      // The third copy differs from the second only in the changed occurrence.
+      if (extraCopy) events.push(series('B', '14', 'C'))
+      const { vcomponents, skipped } = serializeEvents(events)
+      expect(skipped).toBe(0)
+      return buildCalendarIcs(vcomponents)
+    }
+
+    it('reports both copies in preview when a writer puts their changes together at the end', async () => {
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const blocks = exportCopies('20260501T000000Z').match(/BEGIN:VEVENT[^]*?END:VEVENT/g)!
+      const text = buildCalendarIcs([blocks[0]!, blocks[2]!, blocks[1]!, blocks[3]!])
+      await dropFiles([new File([text], 'copies.ics')])
+      expect(await screen.findAllByText(/invalid calendar data/)).toHaveLength(2)
+      expect(account.batchCalls).toHaveLength(0)
+    })
+
+    it.each([false, true])('reloads each moved date with its own series and alarm (guided %s)', async guided => {
+      const account = guided ? setupFree() : installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const three = exportCopies('20260501T000000Z', true)
+      await dropFiles([new File([three], 'copies.ics')], guided)
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 3 events' }))
+      await screen.findByText('3 events imported')
+      const copies = account.stored.get(guided ? 'home' : 'cal-work')!.map(item => deserializeCalendarEvent(item.content))
+      expect(copies.map(copy => copy.uid)).toEqual(['series', expect.stringMatching(/^import-/), expect.stringMatching(/^import-/)])
+      expect(copies[1]!.uid).not.toBe(copies[2]!.uid)
+      for (const [index, label] of ['A', 'B', 'C'].entries()) {
+        const copy = copies[index]!
+        expect(copy.overrides).toHaveLength(1)
+        expect(copy.overrides![0]).toEqual(expect.arrayContaining([
+          'UID:' + copy.uid, 'SUMMARY:Moved ' + label, 'UID:alarm-' + (index ? 'B' : 'A'), 'DTSTAMP:20260501T000000Z',
+        ]))
+      }
+    })
+
+    it.each(['RDATE:20260605T090000Z', 'SUMMARY:Single'])('skips timestamp-only changes for repeated UIDs with %s', async property => {
+      const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const file = (stamp: string) => new File([buildCalendarIcs(['09', '14'].flatMap(hour => [
+        'BEGIN:VEVENT', 'UID:same', 'DTSTAMP:' + stamp, 'DTSTART:20260601T' + hour + '0000Z', property, 'END:VEVENT',
+      ]))], 'copies.ics')
+      const { container } = await dropFiles([file('20260501T000000Z')])
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      await screen.findByText('2 events imported')
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file('20260502T000000Z')] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      fireEvent.click(await screen.findByText('Continue'))
+      await screen.findByText('2 already imported events were skipped.')
+      expect(account.batchCalls).toHaveLength(1)
+    })
+
+    it.each([false, true])('skips repeated copies when only export timestamps change (guided %s)', async guided => {
+      const account = guided ? setupFree() : installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })
+      const first = exportCopies('20260501T000000Z')
+      expect(exportCopies('20260501T000000Z')).toBe(first)
+      const next = exportCopies('20260502T000000Z')
+      expect(first.match(/^DTSTAMP:/gm)).toHaveLength(4)
+      expect(next).toBe(first.replaceAll('20260501T000000Z', '20260502T000000Z'))
+      const { container } = await dropFiles([new File([first], 'copies.ics')], guided)
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      await screen.findByText('2 events imported')
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File([next], 'copies.ics')] } })
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      fireEvent.click(await screen.findByText('Continue'))
+      await screen.findByText('2 already imported events were skipped.')
+      expect(account.batchCalls).toHaveLength(1)
+    })
 
     it('skips the events the calendar already has, a series counting once', async () => {
       const account = installCalendarAccount({ existing: [{ uid: 'cal-work', name: 'Work' }] })

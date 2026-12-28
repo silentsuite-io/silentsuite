@@ -11,7 +11,7 @@ import ImportPreview from './ImportPreview'
 import { GuidedList, type Destination } from './GuidedList'
 import ImportListSelector from './ImportListSelector'
 import { readImportText } from './read-import-text'
-import { assignImportUids } from './import-identity'
+import { assignImportUids, withSeriesUid } from './import-identity'
 import { useImportChoice } from './use-import-choice'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { taskToImportTask } from './import-mappers'
@@ -194,14 +194,6 @@ function parseCSVLine(line: string): string[] {
   return fields
 }
 
-function copyTask(task: Task): Task {
-  const uid = crypto.randomUUID()
-  // The serializer retains changed dates only when they carry the series UID.
-  const overrides = task.overrides?.map(block => block.map(line =>
-    /^UID[:;]/i.test(line) ? `UID:${uid}` : line))
-  return { ...task, uid, overrides }
-}
-
 export default function TaskImport({ guided, ...props }: TaskImportProps) {
   const lists = useTaskListStore(s => s.lists)
   if (!guided) return <ImportForm {...props} />
@@ -330,7 +322,7 @@ function ImportForm({ onImportComplete, heading, destination }: TaskImportProps 
       for (const task of unique) {
         const key = itemKey(task)
         if (!stored.has(key)) pending.push(task)
-        else if (choice === 'add') pending.push(copyTask(task))
+        else if (choice === 'add') pending.push(withSeriesUid(task, crypto.randomUUID()))
         else if (choice === 'update') {
           updates.set(pending.length, targets.get(key)!)
           pending.push(task)
