@@ -28,6 +28,8 @@ final class PictureTests: AppTestCase {
             screenshot(app, "\(name)-\(theme)-\(width)")
         }
         func takeLabelColor(width: Int) {
+            let sidebar: CGFloat = width == 768 ? 56 : 240
+            XCTAssertEqual(text("Tax return", in: app).frame.minX - window.frame.minX, sidebar + 61, accuracy: 3)
             let money = app.buttons["Change color for Money"]
             checkLabelColor("#10b981", text: "#ffffff", for: "Money", in: app)
             XCTAssertTrue(window.frame.contains(money.frame))

@@ -180,6 +180,7 @@ struct TasksView: View {
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         // The outline reserves space for the Completed and Cancelled disclosure triangles.
+        .padding(.leading, -10)
         .padding(.bottom, Look.Layout.contentPadding)
         .accessibilityLabel("Tasks")
         .contextMenu(forSelectionType: String.self) { ids in
@@ -366,7 +367,7 @@ struct TasksView: View {
         }
         .panel(Look.surface, line: hovered == task.id ? Look.muted.opacity(0.3) : Look.border, radius: 8)
         .overlay {
-            if selection == task.id && listFocused {
+            if selection == task.id && listFocused && KeyUse.shared.isOn {
                 RoundedRectangle(cornerRadius: 8, style: .circular)
                     .strokeBorder(Look.focusRing, lineWidth: 2)
                     .allowsHitTesting(false)
