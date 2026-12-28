@@ -64,13 +64,14 @@ pub(crate) fn fit(
     if has_same_schedule(base, now, host) {
         if let Some(shown) = now.occurrence(key, host) {
             let texts = texts_of(&shown);
-            let draft = EventDraft {
+            let mut draft = EventDraft {
                 labels: texts.labels,
                 title: texts.title,
                 location: texts.location,
                 description: texts.description,
                 ..typed.clone()
             };
+            let reset = fit_reminders(base, left, now, shown.event, &mut draft);
             // Edits that were put together, or that began with an older one, can mean something else
             // when only the last one is made. So it is tried first.
             let tried = edit::update(content, key, &draft, EditScope::AllOccurrences, stamp);
@@ -80,18 +81,57 @@ pub(crate) fn fit(
                 return Some(Fitted {
                     key,
                     draft,
-                    is_replaced: false,
+                    is_replaced: reset,
                 });
             }
         }
     }
     let shown = now.shown_near(key, host)?;
     let is_same = |other: &Event| has_same_times(left, other, host);
+    let mut draft = texts_of(&shown);
+    let reset = fit_reminders(base, left, now, shown.event, &mut draft);
     Some(Fitted {
         key: shown.key,
-        draft: texts_of(&shown),
-        is_replaced: !is_same(now) && !(is_same(base) && is_same(edited)),
+        draft,
+        is_replaced: reset || (!is_same(now) && !(is_same(base) && is_same(edited))),
     })
+}
+
+fn fit_reminders(
+    base: &Event,
+    left: &Event,
+    now: &Event,
+    shown: &Event,
+    draft: &mut EventDraft,
+) -> bool {
+    // When alarms conflict the event still exists. Keep its revision usable
+    // and ask the user to check the current rows before saving.
+    if shown.replaces.is_some() {
+        draft.reminders = super::reminders::rows(&shown.stored_alarms, shown.all_day);
+        return base.stored_alarms != left.stored_alarms;
+    }
+    if super::reminders::rebase(base, left, now, draft).is_some() {
+        return false;
+    }
+    draft.reminders = super::reminders::rows(&now.stored_alarms, now.all_day);
+    true
+}
+
+/// The detached event is stored as the second item of a queued single edit.
+pub(crate) fn fit_one_reminders(
+    base: Option<&Event>,
+    detached: &Event,
+    now: &Event,
+    key: Option<i64>,
+    host: &TimeZone,
+    draft: &mut EventDraft,
+) -> Option<()> {
+    let source = base?.occurrence(key, host)?.event;
+    let target = now.occurrence(key, host)?.event;
+    if source.replaces.is_some() != target.replaces.is_some() {
+        return None;
+    }
+    super::reminders::rebase(source, detached, target, draft)
 }
 
 /// The kept draft of one occurrence, with the rule of the series, which the apps compare to offer
@@ -130,7 +170,9 @@ pub(crate) fn as_new(left: &Event, typed: &EventDraft, host: &TimeZone) -> (Even
         event: left,
         series: left,
     };
-    let series = with_all_texts(typed, series.draft(&typed.calendar_id, host));
+    let mut series = with_all_texts(typed, series.draft(&typed.calendar_id, host));
+    // A copy is made from the final stored content, not the pre-edit source.
+    series.reminders = super::reminders::rows(&left.stored_alarms, left.all_day);
     let is_custom = series.repeat == RepeatRule::Custom;
     let has_own_days =
         left.repeats() && !(left.excluded.is_empty() && left.replaced(host).is_empty());
@@ -155,6 +197,11 @@ pub(crate) fn with_texts(before: &EventDraft, typed: &EventDraft, now: EventDraf
         }
     };
     EventDraft {
+        reminders: if typed.reminders.is_some() && typed.reminders != before.reminders {
+            typed.reminders.clone()
+        } else {
+            now.reminders
+        },
         labels: if typed.labels.is_some() && typed.labels != before.labels {
             typed.labels.clone()
         } else {

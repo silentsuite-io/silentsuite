@@ -82,11 +82,20 @@ impl RealAccount {
             .and_then(|change| change.items.last())
             .and_then(|item| item.text.as_deref());
         let content = with_stamp(|stamp| edit::create_with_reminder(draft, stamp, minutes, kept))?;
+        let mut stored = draft.clone();
+        // Keep retry indexes relative to this queued document. Otherwise an
+        // unsent new alarm would be appended again when saving a copy.
+        if minutes.is_some() || stored.reminders.is_some() {
+            stored.reminders = Event::read(&content)
+                .ok_or(CoreError::NotFound)?
+                .import_draft(&draft.calendar_id, &TimeZone::system())
+                .reminders;
+        }
         let item = open.new_item(&draft.calendar_id, content)?;
         self.save(Change {
             calendar: draft.calendar_id.clone(),
             title: draft.title.clone(),
-            draft: Some(draft.clone()),
+            draft: Some(stored),
             items: vec![item],
             replaces,
             ..new_change()

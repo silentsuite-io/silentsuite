@@ -22,7 +22,6 @@ const LAST_DAY: Date = Date::constant(9000, 1, 1);
 pub(super) struct FakeEvent {
     /// The first occurrence.
     pub(super) draft: EventDraft,
-    pub(super) reminder: Option<i32>,
     /// Occurrences changed on their own, by the day the rule puts them on; `None` was deleted.
     pub(super) changed: BTreeMap<Date, Option<EventDraft>>,
 }
@@ -164,7 +163,7 @@ impl FakeAccount {
 
     pub(crate) fn create_event_with_reminder(
         &mut self,
-        draft: EventDraft,
+        mut draft: EventDraft,
         replaces: Option<&str>,
         minutes: Option<i32>,
     ) -> Result<SaveResult> {
@@ -182,14 +181,23 @@ impl FakeAccount {
         }
         let kept = replaces.as_deref().and_then(|id| {
             let change = self.changes.iter().find(|c| c.shown.change_id == id)?;
-            event_in(&change.after.as_ref()?.content)?.reminder
+            event_in(&change.after.as_ref()?.content)?
+                .draft
+                .reminders
+                .clone()
         });
-        if minutes.is_some() && kept.is_some() {
-            return Err(invalid("the kept event already has reminders"));
+        if let Some(minutes) = minutes {
+            if kept.is_some() || draft.reminders.is_some() {
+                return Err(invalid("the event already has reminders"));
+            }
+            draft.reminders = Some(vec![ReminderRow {
+                stored_row: None,
+                minutes: Some(minutes),
+            }]);
         }
+        normalize_reminders(&mut draft, kept)?;
         let event = FakeEvent {
             draft: draft.clone(),
-            reminder: minutes.or(kept),
             changed: BTreeMap::new(),
         };
         event.check_takes_place()?;
@@ -236,6 +244,7 @@ impl FakeAccount {
             // The rule can have changed after the app read the kept draft.
             draft.repeat = opened.repeat.clone();
         }
+        normalize_reminders(&mut draft, opened.reminders.clone())?;
         let typed = draft.clone();
         if scope == EditScope::ThisOccurrence {
             if draft.repeat != opened.repeat || draft.calendar_id != opened.calendar_id {
@@ -431,6 +440,23 @@ fn make_new(left: Option<&FakeEvent>, draft: &mut Option<EventDraft>, is_replace
     *is_replaced = is_custom || !left.changed.is_empty();
 }
 
+// The demo has only locally created display reminders.
+fn normalize_reminders(draft: &mut EventDraft, previous: Option<Vec<ReminderRow>>) -> Result<()> {
+    let mut rows = draft.reminders.take().or(previous).unwrap_or_default();
+    if rows.len() > 16 {
+        return Err(invalid("too many event reminders"));
+    }
+    for (index, row) in rows.iter_mut().enumerate() {
+        let value = row
+            .minutes
+            .ok_or_else(|| invalid("missing reminder time"))?;
+        crate::event::edit::check_reminder(&draft.span, value)?;
+        row.stored_row = Some(index as i32);
+    }
+    draft.reminders = (!rows.is_empty()).then_some(rows);
+    Ok(())
+}
+
 fn event_in(content: &Content) -> Option<&FakeEvent> {
     match content {
         Content::Event(event) => Some(event),
@@ -450,7 +476,6 @@ impl FakeEvent {
         let offset = days_between(start_day(&draft.span)?, first);
         let changed = self.changed.iter();
         let event = Self {
-            reminder: self.reminder,
             draft: EventDraft {
                 span: move_span(&draft.span, offset)?,
                 repeat,
