@@ -710,7 +710,7 @@ final class CalendarTests: AppTestCase {
         type("000000", into: code)
         app.buttons["Sign In"].click()
         waitForProblem(containing: "Wrong code", in: app)
-        XCTAssertTrue(code.wait(for: \.isHittable, to: true, timeout: 5))
+        XCTAssertTrue(code.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertEqual(code.value as? String, "")
         XCTAssertFalse(app.buttons["submit"].isEnabled)
         // The retry must accept typing without a click through the system's suggestions.
