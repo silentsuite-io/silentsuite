@@ -707,7 +707,10 @@ fn update_all(
             if changed_slot || form != old_form {
                 return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
             }
-            let changed = event.overrides.iter().filter_map(|one| one.replaces.as_ref());
+            let changed = event
+                .overrides
+                .iter()
+                .filter_map(|one| one.replaces.as_ref());
             for slot in event.excluded.iter().chain(changed) {
                 let Some(at) = slot.instant(event.zone(), host) else {
                     return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
