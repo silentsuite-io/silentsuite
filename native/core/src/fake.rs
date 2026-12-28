@@ -95,8 +95,8 @@ impl FakeAccount {
             changed: &[],
             phase: SyncPhase::Idle,
             last_synced: None,
-            copy_state: OfflineCopy::Kept,
-            keep_copy: true,
+            copy_state: OfflineCopy::NotKept,
+            keep_copy: false,
             is_online: true,
             today: date(today)?,
             signing_in: None,
@@ -224,7 +224,7 @@ impl FakeAccount {
     }
 
     fn forget(&mut self) {
-        self.keep_copy = true;
+        self.keep_copy = false;
         self.device.clear();
         self.calendars.clear();
         self.task_lists.clear();
@@ -460,16 +460,13 @@ impl FakeAccount {
             });
         }
         let mut kind = String::new();
-        let mut is_kept = false;
         if let SessionState::SignedIn {
             username,
             hosted,
             access,
-            remembered,
             ..
         } = &mut session
         {
-            is_kept = *remembered;
             if *hosted || username == "offline" {
                 kind.clone_from(username);
             }
@@ -491,9 +488,6 @@ impl FakeAccount {
             return Ok(());
         }
         self.forget();
-        if is_kept {
-            self.copy_state = self.unlocked_copy();
-        }
         self.fill()?;
         if self.gives_reminders {
             self.ring_later();

@@ -168,6 +168,9 @@ impl FakeAccount {
     }
 
     pub(super) fn write(&mut self, edit: Edit, replaces: Option<String>) -> Result<SaveResult> {
+        if self.remembered() && self.copy_state == OfflineCopy::Failed {
+            return Ok(refused(RefusalReason::NotStored));
+        }
         self.changed = changes_of(&edit.content);
         // Deleting always works.
         let title = if is_deletion(&edit.content) {

@@ -1015,6 +1015,7 @@ fn changes_made_on_the_way_are_sent_at_home() {
     let signed_in = sign_in_with(&app.client, TRAVELLER, password(), true);
     assert_eq!(signed_in, Ok(SignInStep::Done));
     app.sync();
+    block_on(app.client.set_offline_copy(true)).unwrap();
     drop(app);
 
     // Without a connection, and after another start.
@@ -1131,6 +1132,9 @@ fn a_session_outlives_the_app_if_the_user_wants() {
         week(client) == here && phase == SyncPhase::Idle
     };
     wait_until("the first sync", || shows_it(&client));
+    let status = block_on(client.sync_status()).unwrap();
+    assert_eq!(status.copy_state, OfflineCopy::NotKept);
+    block_on(client.set_offline_copy(true)).unwrap();
     drop(client);
 
     // After the first time the access token is too old, so each start needs what the one before

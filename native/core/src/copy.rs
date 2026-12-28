@@ -9,9 +9,6 @@ use crate::store::{self, Contents, Store, StoreError, Writer};
 use crate::types::OfflineCopy;
 use crate::wipe::Wipes;
 
-/// Whether an account that stays signed in also keeps its data on this device. The web app has a
-/// setting for it, which is off.
-const KEEP_A_COPY: bool = true;
 /// A look for changes that finds none comes every 30 seconds, one for reminders every minute. Neither
 /// is worth a write each time.
 const PAUSE: Duration = Duration::from_secs(5 * 60);
@@ -79,7 +76,12 @@ impl LocalCopy {
         };
         if is_remembered {
             match store.keep_copy() {
-                Ok(choice) => self.is_complete = choice.unwrap_or(KEEP_A_COPY),
+                // Earlier versions stored records without a choice. Preserve
+                // those copies, but never opt in a fresh or recovered queue.
+                Ok(choice) => {
+                    let legacy = contents.stoken.is_some() || !contents.collections.is_empty();
+                    self.is_complete = choice.unwrap_or(legacy);
+                }
                 Err(_) => {
                     self.is_complete = false;
                     self.has_failed = true;
