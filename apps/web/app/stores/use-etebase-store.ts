@@ -4229,7 +4229,8 @@ interface EtebaseActions {
   /**
    * List members for a collection.
    */
-  listCollectionMembers: (type: CollectionTypeKey, collectionUid: string) => Promise<any[]>
+  /** Empty when the read failed: a list of an existing collection always holds at least you. `silent` leaves telling it to the caller. */
+  listCollectionMembers: (type: CollectionTypeKey, collectionUid: string, options?: { silent?: boolean }) => Promise<any[]>
 
   /**
    * Remove a member from a collection.
@@ -5631,7 +5632,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     pendingInviteBindings.delete(pending)
   },
 
-  listCollectionMembers: async (type: CollectionTypeKey, collectionUid: string) => {
+  listCollectionMembers: async (type: CollectionTypeKey, collectionUid: string, options?: { silent?: boolean }) => {
     const accountEpoch = getAccountEpoch()
     const { account, collections, accountFingerprint } = get()
     const collection = resolveCollection(collections, type, collectionUid)
@@ -5645,7 +5646,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return []
       console.error('[etebase-store] Failed to list collection members', getSafeErrorDetails(err))
-      showErrorToast('Failed to load collection members. Please try again.')
+      if (!options?.silent) showErrorToast('Failed to load collection members. Please try again.')
       return []
     }
   },

@@ -11,6 +11,7 @@ import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { androidNotesSettingsHref, isAndroidBundle } from '@/app/lib/android-bundle'
 import { FirstNotebookSetup } from './first-notebook-setup'
 import { discardLinkedItem, requestLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
+import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { NOTE_TARGET_EVENT, takeNoteTarget } from '@/app/lib/android-note-target'
 import { NoteContactLinkList, NoteContactPicker, useNoteContactLinkAction } from './NoteContactLinks'
 import { NoteActionsMenu, type NoteAction } from './NoteActionsMenu'
@@ -2111,6 +2112,13 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   // a hidden copy, so wider screens have one.
   const isOnePane = useMatchMedia(isSidebarExpanded ? ONE_PANE_QUERY.lg : ONE_PANE_QUERY.md)
   useNoteAboveKeyboard(isOnePane && !!selectedNote)
+  const closeNote = () => {
+    // Back returns focus to the note's row, which this hides on a narrow layout.
+    if (selectedNote) setFocusRequest({ kind: 'row', id: selectedNote.id })
+    setSelectedId(null)
+  }
+  useAndroidOverlayBack(isOnePane && !!selectedNote, closeNote)
+  useAndroidOverlayBack(!!selectedNote && deleteTarget === selectedNote.id, () => setDeleteTarget(null))
   const backRef = useRef<HTMLButtonElement>(null)
   // The heading is hidden while a note is open on a phone, so the New note in the note's row
   // hands focus to Back, which is in the bar on the same screen, when it cannot keep it.
@@ -2199,11 +2207,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
         ref={backRef}
         type="button"
         onBlur={(event) => { backHidWithFocus.current = event.currentTarget.getClientRects().length === 0 }}
-        onClick={() => {
-          // Back returns focus to the note's row, which this hides on a narrow layout.
-          setFocusRequest({ kind: 'row', id: selectedNote.id })
-          setSelectedId(null)
-        }}
+        onClick={closeNote}
         aria-label={t('backToNotes')}
         className={`${NOTE_CONTROL} rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
       >

@@ -17,7 +17,9 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { useEtebaseStore, type PendingCollectionInvite } from '@/app/stores/use-etebase-store'
 import SharingSettingsPage from '../page'
-import { distinctLabels } from '../sharing-model'
+import { createTranslator } from 'next-intl'
+import { getMessagesForLocale } from '@/i18n/messages'
+import { distinctLabels, type SharingText } from '../sharing-model'
 
 const build = vi.hoisted(() => ({ android: false, ios: false }))
 vi.mock('@/app/lib/android-bundle', async (original) => ({
@@ -786,13 +788,14 @@ describe('SharingSettingsPage overview', () => {
     expect(screen.getByText('Task lists')).toBeInTheDocument()
   })
 
-  it('shows a collection whose members could not be read under Shared, never as "Only you", and retries from its dialog', async () => {
+  it('shows a collection whose members could not be read apart from shared ones, never as "Only you", and retries from its dialog', async () => {
     const { memberManager } = setupCollections({ calendar: [adminCollection('calendar', 'cal-a', 'Work')] })
     // The store answers a failed member load with an empty list.
-    memberManager.list.mockResolvedValueOnce(page([]))
+    memberManager.list.mockResolvedValueOnce(page([])).mockResolvedValueOnce(page([]))
 
-    const row = await screen.findByRole('button', { name: /^Work/ })
-    expect(row).toHaveTextContent('Couldn’t check who has access')
+    const heading = await screen.findByRole('heading', { name: 'Couldn’t check who has access' }, { timeout: 4000 })
+    expect(within(heading.parentElement!).getByRole('button', { name: /^Work/ })).toBeInTheDocument()
+    expect(memberManager.list).toHaveBeenCalledTimes(2)
     expect(screen.queryByRole('button', { name: /^Not shared/ })).toBeNull()
     expect(screen.queryByText('Only you')).toBeNull()
     expect(screen.queryByText('Nothing shared yet.')).toBeNull()
@@ -809,6 +812,29 @@ describe('SharingSettingsPage overview', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     expect(await screen.findByRole('button', { name: 'Not shared (1)' })).toBeInTheDocument()
+    expect(screen.queryByText('Couldn’t check who has access')).toBeNull()
+  })
+
+  it('reads the members of many collections a few at a time and reads a refused one again', async () => {
+    let reading = 0
+    let most = 0
+    let refused = false
+    const calendar = Array.from({ length: 20 }, (_, index) => adminCollection('calendar', `cal-${index}`, `List ${index}`))
+    setupCollections({ calendar }, {
+      before: (account) => account.memberManager.list.mockImplementation(async (_options: unknown, collection: any) => {
+        most = Math.max(most, ++reading)
+        await new Promise((resolve) => setTimeout(resolve, 1))
+        reading -= 1
+        if (collection.uid === 'cal-4' && !refused) {
+          refused = true
+          throw new Error('Too many requests')
+        }
+        return page([{ username: 'me', accessLevel: 1 }])
+      }),
+    })
+    expect(await screen.findByRole('button', { name: 'Not shared (20)' }, { timeout: 4000 })).toBeInTheDocument()
+    expect(refused).toBe(true)
+    expect(most).toBe(3)
     expect(screen.queryByText('Couldn’t check who has access')).toBeNull()
   })
 
@@ -834,7 +860,8 @@ describe('SharingSettingsPage overview', () => {
       before: (account) => account.invitationManager.listOutgoing.mockRejectedValueOnce(new Error('offline')),
     })
 
-    expect(await screen.findByRole('button', { name: /^Work/ })).toHaveTextContent('Couldn’t check who has access')
+    const heading = await screen.findByRole('heading', { name: 'Couldn’t check who has access' })
+    expect(within(heading.parentElement!).getByRole('button', { name: /^Work/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Not shared/ })).toBeNull()
     expect(screen.queryByText('Nothing shared yet.')).toBeNull()
 
@@ -1524,6 +1551,8 @@ describe('SharingSettingsPage phone touch targets', () => {
 })
 
 describe('distinctLabels', () => {
+  const texts = createTranslator({ locale: 'en', messages: getMessagesForLocale('en'), namespace: 'SettingsInvitations' }) as unknown as SharingText
+
   it('adds the type when names collide across types and a number within one type', () => {
     const cards = [
       { type: 'calendar' as const, uid: 'a', name: 'Work' },
@@ -1531,7 +1560,7 @@ describe('distinctLabels', () => {
       { type: 'tasks' as const, uid: 'c', name: 'Work' },
       { type: 'notes' as const, uid: 'd', name: 'Journal' },
     ]
-    const labels = distinctLabels(cards)
+    const labels = distinctLabels(texts, cards)
     expect(cards.map((card) => labels.get(card.uid))).toEqual(['Work (calendar 1)', 'Work (calendar 2)', 'Work (task list)', 'Journal'])
     // The confirmation dialog lists labels in map order, which must match the picker order.
     expect([...labels.values()]).toEqual(['Work (calendar 1)', 'Work (calendar 2)', 'Work (task list)', 'Journal'])
@@ -1543,7 +1572,7 @@ describe('distinctLabels', () => {
       { type: 'calendar' as const, uid: 'b', name: 'Work (calendar)' },
       { type: 'tasks' as const, uid: 'c', name: 'Work' },
     ]
-    const labels = distinctLabels(cards)
+    const labels = distinctLabels(texts, cards)
     expect(cards.map((card) => labels.get(card.uid))).toEqual(['Work (calendar 2)', 'Work (calendar)', 'Work (task list)'])
     expect(new Set(labels.values()).size).toBe(cards.length)
   })

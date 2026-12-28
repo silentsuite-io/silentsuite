@@ -7,6 +7,8 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -23,6 +25,9 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.Toolbar
+import androidx.core.content.ContextCompat
+import androidx.core.view.MenuItemCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProfileStore
@@ -117,7 +122,14 @@ class WebSignInActivity : BaseActivity() {
             WebViewCompat.setProfile(view, name)
             WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(BlockedServiceWorkers)
             WebSystemBars.listen(view, bundle) { dark ->
-                if (webView === view) webDarkTheme = dark
+                if (webView === view && webDarkTheme != dark) {
+                    webDarkTheme = dark
+                    // The bar follows the page's own light or dark choice, like the system bars.
+                    supportActionBar?.setBackgroundDrawable(
+                        ColorDrawable(ContextCompat.getColor(pageColors(dark), R.color.semantic_background))
+                    )
+                    invalidateOptionsMenu()
+                }
             }
             WebViewCompat.addWebMessageListener(view, BRIDGE, setOf(bundle.originUrl)) { sender, message, origin, mainFrame, reply ->
                 if (sender === view && mainFrame && WebAppRequestPolicy.Origin.of(origin.toString()) == bundle.origin &&
@@ -216,6 +228,11 @@ class WebSignInActivity : BaseActivity() {
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menuInflater.inflate(R.menu.activity_login, menu)
         unsyncedNotes.addTo(menu)
+        webDarkTheme?.let { dark ->
+            val ink = ColorStateList.valueOf(ContextCompat.getColor(pageColors(dark), R.color.semantic_on_surface))
+            MenuItemCompat.setIconTintList(menu.getItem(0), ink)
+            findViewById<Toolbar>(androidx.appcompat.R.id.action_bar)?.overflowIcon?.mutate()?.setTintList(ink)
+        }
         return true
     }
 

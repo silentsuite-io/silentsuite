@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { setImportTarget, takeImportTarget } from '@/app/lib/collection-link'
 import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
@@ -548,7 +548,7 @@ describe('Android Settings', () => {
     expect(reads()).toBe(1)
     fail = false
     fireEvent.click(retry)
-    expect(await screen.findByText(/ZIP unavailable/)).toBeVisible()
+    expect(await screen.findByText('Exports need Android sync.')).toBeVisible()
     expect(reads()).toBe(2)
   })
 
@@ -698,6 +698,12 @@ describe('Android Settings', () => {
       const saved = bridge.commands.at(-1)
       if (saved?.operation !== 'saveReportDraft') throw new Error('No draft saved')
       expect(JSON.parse(saved.args.text)).toMatchObject({ summary: 'Unfinished', kind: 'problem' })
+      // Android Back asks first; the X closes.
+      fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
+      const question = screen.getByRole('dialog', { name: 'Discard changes?' })
+      expect(bridge.commands.at(-1)).toEqual(saved)
+      fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+      expect(screen.getByLabelText('Summary')).toHaveValue('Unfinished')
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Close' })) })
       expect(bridge.commands.at(-1)).toMatchObject({ operation: 'saveReportDraft', args: { text: '' } })
       expect(bridge.commands.some(c => c.operation === 'useReport')).toBe(false)
@@ -985,17 +991,16 @@ describe('Android Settings', () => {
     await waitFor(() => expect(trigger).toHaveAccessibleDescription('System'))
     fireEvent.click(trigger)
     expect(screen.getByRole('button', { name: 'System', pressed: true })).toHaveFocus()
-    expect(screen.queryByRole('button', { name: 'Italiano' })).toBeNull()
     fireEvent(screen.getByRole('dialog'), new Event('cancel'))
     expect(trigger).toHaveFocus()
     expect(bridge.commands.some(command => command.operation === 'setAppLanguage')).toBe(false)
 
-    for (const label of ['Deutsch', 'English', 'System']) {
+    for (const label of ['Deutsch', 'Italiano', 'English', 'System']) {
       choose(trigger, label)
       await waitFor(() => expect(trigger).toHaveAccessibleDescription(label))
     }
     expect(bridge.commands.filter(command => command.operation === 'setAppLanguage').map(command => command.args))
-      .toEqual([{ language: 'de' }, { language: 'en' }, { language: 'system' }])
+      .toEqual([{ language: 'de' }, { language: 'it' }, { language: 'en' }, { language: 'system' }])
     expect(document.cookie).toBe(cookie)
 
     // The OS language picker can change the override while the app is in the background.

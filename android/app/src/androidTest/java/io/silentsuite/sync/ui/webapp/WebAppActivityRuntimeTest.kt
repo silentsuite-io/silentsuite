@@ -4097,7 +4097,7 @@ class WebAppActivityRuntimeTest {
             assertEquals("unavailable", settingsCommand(scenario, "setAppLanguage", args).getString("error"))
             evaluate(scenario, "history.replaceState(null, '', '/settings/android/#appearance'); true")
             await("the appearance topic") { url(scenario)?.takeIf { it.endsWith("#appearance") } }
-            assertEquals("invalid", settingsCommand(scenario, "setAppLanguage", """{"language":"it"}""").getString("error"))
+            assertEquals("invalid", settingsCommand(scenario, "setAppLanguage", """{"language":"fr"}""").getString("error"))
             assertEquals(original, onMain { AppCompatDelegate.getApplicationLocales() })
 
             // The old document may disappear before it can receive a reply.

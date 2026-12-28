@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { ConnectedCalendarsSetting } from './settings'
 
 vi.mock('@/app/stores/use-auth-store', async () => {

@@ -3,13 +3,11 @@
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import type { ReactNode } from 'react'
+import { useTranslations } from 'next-intl'
 import type { CollectionAccessLevel } from '@silentsuite/core'
 import { SheetDialog } from './sharing-dialogs'
 import {
-  ACCESS_LEVEL_LABELS,
   ACCESS_LEVEL_OPTIONS,
-  COLLECTION_LABELS,
-  MANAGED_BIRTHDAYS_MESSAGE,
   accessLevelLabel,
   accessLevelValue,
   outgoingInvitationTitle,
@@ -59,18 +57,19 @@ export function CollectionDialog({
   onLeave: () => void
   onRetry: () => void
 }) {
+  const t = useTranslations('SettingsInvitations')
   const free = useAuthStore(s => s.hostedPlan === 'free')
-  const title = `${card.name} · ${COLLECTION_LABELS[card.type]}`
+  const title = `${card.name} · ${t('kind', { type: card.type })}`
 
   const pendingRows = (pendingInvites ?? []).map((invitation, index) => {
-    const name = outgoingInvitationTitle(invitation)
+    const name = outgoingInvitationTitle(t, invitation)
     return (
       <li key={invitation?.uid || `invite-${index}`} className="flex items-center justify-between gap-3 px-3 py-2">
         <span className="min-w-0 truncate text-[rgb(var(--foreground))]">
-          {name} <span className="text-xs text-[rgb(var(--muted))]">· Invited · {accessLevelLabel(invitation?.accessLevel)}</span>
+          {name} <span className="text-xs text-[rgb(var(--muted))]">· {t('invited', { access: accessLevelLabel(t, invitation?.accessLevel) })}</span>
         </span>
-        <button type="button" aria-label={`Cancel invite for ${name}`} onClick={() => onCancelInvite(invitation)} className={smallButton}>
-          Cancel
+        <button type="button" aria-label={t('cancelInviteFor', { username: name })} onClick={() => onCancelInvite(invitation)} className={smallButton}>
+          {t('cancel')}
         </button>
       </li>
     )
@@ -80,7 +79,7 @@ export function CollectionDialog({
     return (
       <SheetDialog title={title} canClose={canClose} onClose={onClose}>
         {status}
-        <p className="text-sm text-[rgb(var(--muted))]">{MANAGED_BIRTHDAYS_MESSAGE}</p>
+        <p className="text-sm text-[rgb(var(--muted))]">{t('birthdays')}</p>
       </SheetDialog>
     )
   }
@@ -90,16 +89,16 @@ export function CollectionDialog({
       <SheetDialog title={title} canClose={canClose} onClose={onClose}>
         {status}
         <p className="text-sm text-[rgb(var(--muted))]">
-          Shared with you · {accessLevelLabel(card.accessLevel)}. Only its admins can change who has access.
+          {t('onlyAdmins', { access: accessLevelLabel(t, card.accessLevel) })}
         </p>
         {/* Invites you sent before losing admin access stay yours to cancel. */}
         {pendingRows.length > 0 && (
           <section className="space-y-2">
-            <h4 className="text-xs font-semibold text-[rgb(var(--foreground))]">Invites you sent</h4>
+            <h4 className="text-xs font-semibold text-[rgb(var(--foreground))]">{t('invitesYouSent')}</h4>
             <ul className="divide-y divide-[rgb(var(--border))] rounded-lg border border-[rgb(var(--border))] text-sm">{pendingRows}</ul>
           </section>
         )}
-        <button type="button" onClick={onLeave} className={smallButton}>Leave</button>
+        <button type="button" onClick={onLeave} className={smallButton}>{t('leave')}</button>
       </SheetDialog>
     )
   }
@@ -108,19 +107,19 @@ export function CollectionDialog({
     <SheetDialog title={title} canClose={canClose} onClose={onClose}>
       {status}
       <section className="space-y-2">
-        <h4 className="text-xs font-semibold text-[rgb(var(--foreground))]">People with access</h4>
+        <h4 className="text-xs font-semibold text-[rgb(var(--foreground))]">{t('people')}</h4>
         <ul className="divide-y divide-[rgb(var(--border))] rounded-lg border border-[rgb(var(--border))] text-sm">
           <li className="flex items-center justify-between gap-3 px-3 py-2">
-            <span className="font-medium text-[rgb(var(--foreground))]">You</span>
-            <span className="text-xs text-[rgb(var(--muted))]">Admin</span>
+            <span className="font-medium text-[rgb(var(--foreground))]">{t('you')}</span>
+            <span className="text-xs text-[rgb(var(--muted))]">{t('admin')}</span>
           </li>
           {otherMembers === undefined && (
-            <li className="px-3 py-2 text-xs text-[rgb(var(--muted))]" aria-busy="true">Loading…</li>
+            <li className="px-3 py-2 text-xs text-[rgb(var(--muted))]" aria-busy="true">{t('loading')}</li>
           )}
           {(otherMembers === null || pendingInvites === null) && (
             <li className="flex items-center justify-between gap-3 px-3 py-2">
-              <span className="text-xs text-[rgb(var(--muted))]">Couldn’t check who else has access.</span>
-              <button type="button" onClick={onRetry} className={smallButton}>Retry</button>
+              <span className="text-xs text-[rgb(var(--muted))]">{t('unknownOthers')}</span>
+              <button type="button" onClick={onRetry} className={smallButton}>{t('retry')}</button>
             </li>
           )}
           {otherMembers?.map((member) => {
@@ -131,18 +130,18 @@ export function CollectionDialog({
                 <span className="min-w-0 truncate font-medium text-[rgb(var(--foreground))]">{member.username}</span>
                 <div className="flex items-center gap-2">
                   <select
-                    aria-label={`Access for ${member.username}`}
+                    aria-label={t('accessFor', { username: member.username })}
                     value={override ?? accessLevelValue(member.accessLevel)}
                     disabled={override !== undefined}
                     onChange={(event) => onChangeAccess(member, event.target.value as CollectionAccessLevel)}
                     className={selectClass}
                   >
                     {ACCESS_LEVEL_OPTIONS.map((value) => (
-                      <option key={value} value={value}>{ACCESS_LEVEL_LABELS[value]}</option>
+                      <option key={value} value={value}>{t(value)}</option>
                     ))}
                   </select>
-                  <button type="button" aria-label={`Remove ${member.username}`} onClick={() => onRemove(member)} className={smallButton}>
-                    Remove
+                  <button type="button" aria-label={t('removeName', { username: member.username })} onClick={() => onRemove(member)} className={smallButton}>
+                    {t('remove')}
                   </button>
                 </div>
               </li>
@@ -152,27 +151,27 @@ export function CollectionDialog({
         </ul>
       </section>
 
-      {free ? <PremiumPrompt>Inviting others requires Premium.</PremiumPrompt> : <section className="space-y-2">
-        <h4 className="text-xs font-semibold text-[rgb(var(--foreground))]">Add someone</h4>
+      {free ? <PremiumPrompt>{t('invitePremium')}</PremiumPrompt> : <section className="space-y-2">
+        <h4 className="text-xs font-semibold text-[rgb(var(--foreground))]">{t('addSomeone')}</h4>
         <div className="flex flex-col gap-2 sm:flex-row">
-          <label htmlFor={`invite-recipient-${card.uid}`} className="sr-only">Username or email</label>
+          <label htmlFor={`invite-recipient-${card.uid}`} className="sr-only">{t('usernameOrEmail')}</label>
           <input
             id={`invite-recipient-${card.uid}`}
             value={inviteUsername}
             // Read the value now; an updater can run after React has restored the controlled DOM value.
             onChange={(event) => onInviteUsernameChange(event.target.value)}
-            placeholder="e.g. friend@example.com"
+            placeholder={t('example')}
             autoComplete="off"
             className="max-md:min-h-[44px] min-w-0 flex-1 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))]"
           />
           <select
-            aria-label="Access"
+            aria-label={t('access')}
             value={inviteAccess}
             onChange={(event) => onInviteAccessChange(event.target.value as CollectionAccessLevel)}
             className={`${selectClass} py-2 text-sm`}
           >
             {ACCESS_LEVEL_OPTIONS.map((value) => (
-              <option key={value} value={value}>{ACCESS_LEVEL_LABELS[value]}</option>
+              <option key={value} value={value}>{t(value)}</option>
             ))}
           </select>
           <button
@@ -181,10 +180,10 @@ export function CollectionDialog({
             disabled={!inviteUsername.trim()}
             className="max-md:min-h-[44px] rounded-lg bg-[rgb(var(--primary-strong))] px-3 py-2 text-xs font-medium text-white enabled:hover:bg-[rgb(var(--primary-strong-hover))] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Invite
+            {t('invite')}
           </button>
         </div>
-        <p className="text-xs text-[rgb(var(--muted))]">You’ll compare security fingerprints before the invite is sent.</p>
+        <p className="text-xs text-[rgb(var(--muted))]">{t('compareFirst')}</p>
       </section>}
     </SheetDialog>
   )

@@ -82,6 +82,7 @@ it('shows a read-only collection without anything that changes it', async () => 
 
 it('restores an earlier version only after asking', async () => {
   open('#contacts/b1')
+  expect(await screen.findByText(/^Changed Jan 1, 1970/)).toBeInTheDocument()
   fireEvent.click(await screen.findByRole('button', { name: /Dinner/ }))
   await screen.findByRole('button', { name: 'Version' })
   // The version shown first is the current one.
@@ -102,6 +103,7 @@ it('asks which address book, then names web deletions from the version before', 
   view.unmount()
   entriesMock.versions.mockResolvedValue([version('g1', 'Lost friend', 500)])
   open('#contacts/deleted', [collection('b1', 'Friends')])
+  expect(await screen.findByText(/^Deleted Jan 1, 1970/)).toBeInTheDocument()
   fireEvent.click(await screen.findByRole('button', { name: /Lost friend/ }))
   expect(await screen.findByRole('button', { name: 'Restore' })).toBeInTheDocument()
   expect(screen.queryByText('Dinner')).toBeNull()

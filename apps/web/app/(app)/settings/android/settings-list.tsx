@@ -8,6 +8,7 @@ import {
   Activity, ArrowDownUp, CalendarClock, CalendarDays, ChevronLeft, CircleHelp, CircleUser, FlaskConical,
   House, LayoutGrid, Network, RefreshCw, Shield, StickyNote, SunMoon, Users,
 } from 'lucide-react'
+import { parseCollectionHash } from '@/app/lib/collection-link'
 import { Group, Row } from './rows'
 
 /**
@@ -144,6 +145,8 @@ export function AndroidSettingsBar() {
   const details = useTranslations('CollectionDetails')
   const guide = useTranslations('AndroidImportGuide')
   const router = useRouter()
+  const collection = parseCollectionHash(useAndroidSettingsHash())
+  const deleted = collection?.deleted ? collection : null
   // Details open from a list, a setting or a notification, so they lead back there. Their overlays close first.
   if (current === '/settings/collection/') return (
     <div className="flex min-h-11 items-center gap-1">
@@ -151,7 +154,7 @@ export function AndroidSettingsBar() {
         className={`-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-md ${focusRing}`}>
         <ChevronLeft aria-hidden="true" className="h-5 w-5" />
       </button>
-      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{details('title')}</h2>
+      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{deleted ? details('deletedTitle', { type: deleted.type }) : details('title')}</h2>
     </div>
   )
   return (

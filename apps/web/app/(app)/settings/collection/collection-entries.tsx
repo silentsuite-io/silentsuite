@@ -87,7 +87,7 @@ export function CollectionEntries({ type, collection, writable, deleted: startDe
             className="flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left hover:bg-[rgb(var(--primary))]/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))]">
             <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
               <bdi className="block text-[rgb(var(--foreground))]">{titleOf(entry)}</bdi>
-              <span className={`block text-xs ${muted}`}>{dateTime(entry.changedAt, locale)}</span>
+              <span className={`block text-xs ${muted}`}>{entry.changedAt ? t(entry.deleted ? 'deletedAt' : 'changedAt', { date: dateTime(entry.changedAt, locale) }) : ''}</span>
             </span>
             <ChevronRight aria-hidden="true" className={`h-4 w-4 shrink-0 ${muted}`} />
           </button>

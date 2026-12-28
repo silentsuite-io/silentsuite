@@ -1,9 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { AndroidSettingsClient, AndroidSettingsResult } from '@/app/lib/android-settings-channel'
-import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { afterAndroidOverlays, useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { Group, Row } from './rows'
 
 type Domain = 'calendar' | 'contacts'
@@ -18,6 +19,7 @@ const steps: Step[] = ['calendar', 'contacts', 'tasks', 'apps', 'computer']
 export function AndroidImportGuide({ client, autoStart }: Props) {
   const t = useTranslations('AndroidImportGuide')
   const transfers = useTranslations('AndroidTransfers')
+  const router = useRouter()
   const dialog = useRef<HTMLDialogElement>(null)
   const leaveImport = useRef<(() => void) | null>(null)
   const [source, setSource] = useState<'account' | 'file'>()
@@ -40,7 +42,13 @@ export function AndroidImportGuide({ client, autoStart }: Props) {
     return () => node.close?.()
   }, [open])
 
-  const later = () => { setOpen(false); setStep(undefined); setSource(undefined) }
+  const later = () => {
+    setOpen(false)
+    setStep(undefined)
+    setSource(undefined)
+    // After signup the guide came up by itself, so it ends in the app and not in Settings.
+    if (autoStart) afterAndroidOverlays(() => router.replace('/calendar/'))
+  }
   const back = () => setStep(undefined)
   function previous() {
     if (leaveImport.current) leaveImport.current()
@@ -79,7 +87,7 @@ export function AndroidImportGuide({ client, autoStart }: Props) {
                 onClick={() => setStep(item)} />
             })}
             <Row label={t('back')} onClick={previous} />
-            <Row label={t('later')} onClick={later} />
+            <Row label={t(done.length ? 'finish' : 'later')} onClick={later} />
           </Group>
         ) : step === 'calendar' || step === 'contacts' || step === 'tasks' ? (
           <Group>

@@ -1,12 +1,11 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import { useTranslations } from 'next-intl'
 import type { CollectionAccessLevel } from '@silentsuite/core'
 import { SheetDialog } from './sharing-dialogs'
 import {
-  ACCESS_LEVEL_LABELS,
   ACCESS_LEVEL_OPTIONS,
-  GROUP_LABELS,
   groupCards,
   type CollectionCard,
 } from './sharing-model'
@@ -42,6 +41,7 @@ export function ShareDialog({
   onContinue: () => void
   onClose: () => void
 }) {
+  const t = useTranslations('SettingsInvitations')
   const selected = new Set(form.selected)
   const groups = groupCards(cards.map((card) => ({ card })))
 
@@ -51,7 +51,7 @@ export function ShareDialog({
 
   return (
     <SheetDialog
-      title="Share"
+      title={t('share')}
       canClose={canClose}
       onClose={onClose}
       footer={(
@@ -62,7 +62,7 @@ export function ShareDialog({
             disabled={!canClose}
             className="max-md:min-h-[44px] rounded-lg border border-[rgb(var(--border))] px-3 py-2 text-xs font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] disabled:opacity-50"
           >
-            Cancel
+            {t('cancel')}
           </button>
           <button
             type="button"
@@ -70,26 +70,26 @@ export function ShareDialog({
             disabled={!canContinue}
             className="max-md:min-h-[44px] rounded-lg bg-[rgb(var(--primary-strong))] px-3 py-2 text-xs font-medium text-white enabled:hover:bg-[rgb(var(--primary-strong-hover))] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Continue
+            {t('continue')}
           </button>
         </>
       )}
     >
       {status}
       <div className="space-y-1">
-        <label htmlFor="share-with" className="block text-xs font-semibold text-[rgb(var(--foreground))]">Share with</label>
+        <label htmlFor="share-with" className="block text-xs font-semibold text-[rgb(var(--foreground))]">{t('shareWith')}</label>
         <input
           id="share-with"
           value={form.username}
           onChange={(event) => onChange({ ...form, username: event.target.value })}
-          placeholder="e.g. friend@example.com"
+          placeholder={t('example')}
           autoComplete="off"
           className={fieldClass}
         />
       </div>
 
       <div className="space-y-1">
-        <label htmlFor="share-access" className="block text-xs font-semibold text-[rgb(var(--foreground))]">Access</label>
+        <label htmlFor="share-access" className="block text-xs font-semibold text-[rgb(var(--foreground))]">{t('access')}</label>
         <select
           id="share-access"
           value={form.accessLevel}
@@ -97,28 +97,27 @@ export function ShareDialog({
           className={fieldClass}
         >
           {ACCESS_LEVEL_OPTIONS.map((value) => (
-            <option key={value} value={value}>{ACCESS_LEVEL_LABELS[value]}</option>
+            <option key={value} value={value}>{t(value)}</option>
           ))}
         </select>
       </div>
 
       <fieldset className="space-y-3">
-        <legend className="text-xs font-semibold text-[rgb(var(--foreground))]">Collections</legend>
+        <legend className="text-xs font-semibold text-[rgb(var(--foreground))]">{t('collections')}</legend>
         {groups.length === 0 && (
-          <p className="text-sm text-[rgb(var(--muted))]">You don’t have any collections you can share.</p>
+          <p className="text-sm text-[rgb(var(--muted))]">{t('noCollections')}</p>
         )}
         {groups.map((group) => {
           const selectable = group.rows.map((row) => row.card.uid).filter((uid) => !alreadyShared.has(uid))
           const allSelected = selectable.length > 0 && selectable.every((uid) => selected.has(uid))
-          const groupLabel = GROUP_LABELS[group.type]
           return (
             <div key={group.type} className="space-y-1">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-[rgb(var(--muted))]">{groupLabel}</p>
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[rgb(var(--muted))]">{t('kinds', { type: group.type })}</p>
                 <label className="max-md:min-h-[44px] inline-flex items-center gap-2 text-xs text-[rgb(var(--foreground))]">
                   <input
                     type="checkbox"
-                    aria-label={`Select all ${groupLabel.toLowerCase()}`}
+                    aria-label={t('selectAllOf', { type: group.type })}
                     checked={allSelected}
                     disabled={selectable.length === 0}
                     onChange={() => {
@@ -126,7 +125,7 @@ export function ShareDialog({
                       else setSelected([...form.selected, ...selectable])
                     }}
                   />
-                  Select all
+                  {t('selectAll')}
                 </label>
               </div>
               <ul className="space-y-1">
@@ -145,7 +144,7 @@ export function ShareDialog({
                           }}
                         />
                         <span className="min-w-0 truncate">{card.name}</span>
-                        {shared && <span className="text-xs text-[rgb(var(--muted))]">already shared</span>}
+                        {shared && <span className="text-xs text-[rgb(var(--muted))]">{t('alreadyShared')}</span>}
                       </label>
                     </li>
                   )
