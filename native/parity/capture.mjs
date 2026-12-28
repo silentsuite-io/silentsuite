@@ -125,7 +125,7 @@ async function shoot(page, state, size, name, height) {
 
 async function capture(page, states, size) {
   for (const state of states) {
-    if (size.width === 768 && !['calendar-week', 'calendar-month', 'tasks-list', 'signin-form', 'signin-reveal'].includes(state.name)) continue
+    if (size.width === 768 && !['calendar-week', 'calendar-picker', 'calendar-month', 'tasks-list', 'signin-form', 'signin-reveal'].includes(state.name)) continue
     if (only && !only.test(state.name)) continue
     try {
       await page.mouse.move(0, 0)

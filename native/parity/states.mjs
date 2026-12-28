@@ -87,6 +87,11 @@ const settings = [
 export const signedIn = [
   // Right after signing in: with the user's own server, the web app forgets the address on a reload.
   { name: 'calendar-week', what: 'Week' },
+  { name: 'calendar-picker', path: '/calendar', what: 'Month and year picker in Week',
+    open: async page => {
+      await main(page).locator('button[aria-haspopup=dialog]:visible').filter({ hasText: '2026' }).click()
+      await dialog(page).getByRole('combobox').waitFor()
+    } },
   { name: 'shell-sync', pointer: true, what: 'Pointer on the sync state', open: page => button(page, 'Sync now').hover() },
   { name: 'shell-theme-menu', what: 'Menu for light and dark', open: page => button(page, 'Toggle theme').click(),
     after: page => page.keyboard.press('Escape') },
