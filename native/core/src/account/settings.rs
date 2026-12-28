@@ -113,7 +113,9 @@ impl RealAccount {
     pub(super) fn send_label_uses(&mut self) {
         let Some(open) = &mut self.open else { return };
         let uses = std::mem::take(&mut open.label_uses);
-        if open.next_check.is_some() || !open.is_connected || !open.is_listed
+        if open.next_check.is_some()
+            || !open.is_connected
+            || !open.is_listed
             || lock(&self.view).require_access().is_err()
         {
             return;
@@ -258,7 +260,8 @@ impl Remote {
         let latest = self.target.as_ref().is_none_or(|(index, _, _)| {
             let before = &self.records[*index]["updatedAt"];
             if kind == LABELS {
-                crate::labels::index::date(&record["updatedAt"]) > crate::labels::index::date(before)
+                crate::labels::index::date(&record["updatedAt"])
+                    > crate::labels::index::date(before)
             } else {
                 record["updatedAt"].as_f64() > before.as_f64()
             }
@@ -297,7 +300,8 @@ impl Open {
                     let members = manager.member_manager(root).map_err(|e| self.failure(&e))?;
                     let options = FetchOptions::new().limit(2);
                     let page = members.list(Some(&options)).map_err(|e| self.failure(&e))?;
-                    if !page.done() || page.data().len() != 1
+                    if !page.done()
+                        || page.data().len() != 1
                         || page.data()[0].username() != self.kept.signed_in.borrow().username
                         || root.access_level() != CollectionAccessLevel::Admin
                     {
@@ -384,7 +388,11 @@ impl Open {
                 None if remote.has_collection => return Ok(ListStatus::Refused),
                 None => {
                     let mut meta = ItemMetadata::new();
-                    meta.set_name(Some(if kind == LABELS { "Label Suggestions" } else { "Preferences" }));
+                    meta.set_name(Some(if kind == LABELS {
+                        "Label Suggestions"
+                    } else {
+                        "Preferences"
+                    }));
                     meta.set_mtime(Some(now()));
                     let root = manager
                         .create(kind, &meta, b"")

@@ -449,7 +449,11 @@ impl CoreClient {
 
     /// The same suggestions across events, tasks and contacts. Exclude chosen
     /// labels before limiting this list to eight.
-    pub async fn label_suggestions(&self, text: String, chosen: Vec<String>) -> Result<Vec<String>> {
+    pub async fn label_suggestions(
+        &self,
+        text: String,
+        chosen: Vec<String>,
+    ) -> Result<Vec<String>> {
         self.read(
             {
                 let (text, chosen) = (text.clone(), chosen.clone());

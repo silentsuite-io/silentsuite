@@ -1122,6 +1122,20 @@ fn a_kept_change_of_one_occurrence_follows_the_rule() {
         let replaces = Some(kept.change.as_str());
         account.update_event(&second.id, revision, &kept.draft, ONE, replaces)
     };
+    // If write access goes away the detached copy has only the second
+    // alarm, now at index zero. The server still has both.
+    let set_access = |writable| {
+        let mut view = lock(&account.view);
+        let calendar = view.collections.get_mut(&device.calendar).unwrap();
+        calendar.can_write = writable;
+    };
+    set_access(false);
+    let copy = entry(&account);
+    assert_eq!(copy.revision, None);
+    let rows = copy.draft.reminders.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].stored_row, rows[0].minutes), (Some(0), Some(60)));
+    set_access(true);
     // Its day is deleted meanwhile.
     let shorter = labeled.replace("BYDAY=TU", "BYDAY=TU;COUNT=1");
     device.other.edit(&device.calendar, &series, &shorter);

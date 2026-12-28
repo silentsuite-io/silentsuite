@@ -30,7 +30,10 @@ pub(crate) fn date(value: &Value) -> i64 {
 }
 
 fn iso(ms: i64) -> String {
-    format!("{:.3}", Timestamp::from_millisecond(ms).expect("a parsed or system timestamp"))
+    format!(
+        "{:.3}",
+        Timestamp::from_millisecond(ms).expect("a parsed or system timestamp")
+    )
 }
 
 fn count(value: &Value) -> u64 {
@@ -96,12 +99,14 @@ impl Index {
     }
 
     fn entry(&mut self, label: &str, used: i64) -> &mut Entry {
-        self.entries.entry(label.to_lowercase()).or_insert_with(|| Entry {
-            label: label.to_owned(),
-            count: 0,
-            used,
-            sources: BTreeMap::new(),
-        })
+        self.entries
+            .entry(label.to_lowercase())
+            .or_insert_with(|| Entry {
+                label: label.to_owned(),
+                count: 0,
+                used,
+                sources: BTreeMap::new(),
+            })
     }
 
     pub(crate) fn seed(&mut self, visible: Self) {
@@ -150,13 +155,22 @@ impl Index {
     pub(crate) fn suggest(&self, query: &str, existing: &[String]) -> Vec<String> {
         let query = trim(query).to_lowercase();
         let excluded: BTreeSet<_> = existing.iter().map(|s| trim(s).to_lowercase()).collect();
-        let mut matches: Vec<_> = self.entries.iter()
+        let mut matches: Vec<_> = self
+            .entries
+            .iter()
             .filter(|(key, _)| !excluded.contains(*key) && key.contains(&query))
             .collect();
         matches.sort_unstable_by(|(ka, a), (kb, b)| {
-            b.count.cmp(&a.count).then(b.used.cmp(&a.used)).then(ka.cmp(kb))
+            b.count
+                .cmp(&a.count)
+                .then(b.used.cmp(&a.used))
+                .then(ka.cmp(kb))
         });
-        matches.into_iter().take(8).map(|(_, e)| e.label.clone()).collect()
+        matches
+            .into_iter()
+            .take(8)
+            .map(|(_, e)| e.label.clone())
+            .collect()
     }
 }
 
@@ -176,10 +190,13 @@ mod tests {
         index.record(Kind::Task, &["WORK".into(), "work ".into()], 0);
         let doc = index.document();
         assert_eq!(doc["labels"].as_object().unwrap().len(), 1);
-        assert_eq!(doc["labels"]["work"], json!({
-            "label":"work","count":5,"sources":{"calendar":2,"tasks":2},
-            "lastUsedAt":"2026-07-09T11:00:00.000Z"
-        }));
+        assert_eq!(
+            doc["labels"]["work"],
+            json!({
+                "label":"work","count":5,"sources":{"calendar":2,"tasks":2},
+                "lastUsedAt":"2026-07-09T11:00:00.000Z"
+            })
+        );
     }
 
     #[test]
@@ -193,7 +210,8 @@ mod tests {
         let doc = overlay(&old, &index.document()).unwrap();
         assert_eq!(doc["extra"], 42);
         assert_eq!(doc["labels"]["work"]["color"], "green");
-        assert_eq!(doc["labels"]["work"]["sources"], json!({"other":3,"tasks":1}));
+        let counts = &doc["labels"]["work"]["sources"];
+        assert_eq!(counts, &json!({"other":3,"tasks":1}));
         let broken = json!({"labels":{"work":false}});
         assert!(overlay(&broken, &index.document()).is_none());
     }

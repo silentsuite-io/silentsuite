@@ -656,7 +656,9 @@ impl View {
         let can_write = !now.has_hidden_dates() && self.can_change(shown_calendar, stored);
         let base = change.base().and_then(Event::read);
         if !is_whole {
-            let Some(shown) = now.occurrence(key, host) else {
+            // A read-only original, like a missing one, can only be saved
+            // as a copy. Its row numbers belong to the detached document.
+            let Some(shown) = now.occurrence(key, host).filter(|_| can_write) else {
                 return as_typed(change.opened.clone());
             };
             let mut schedule_replaced = false;
@@ -676,7 +678,7 @@ impl View {
             }
             return WaitingContent::ForEvent {
                 occurrence_id: change.opened.clone(),
-                revision: revision.filter(|_| can_write),
+                revision,
                 scope: change.scope,
                 draft,
                 schedule_replaced,

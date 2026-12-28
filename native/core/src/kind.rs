@@ -63,7 +63,6 @@ impl Parsed {
         }
     }
 
-
     /// `None` for content that is not of this kind.
     pub(crate) fn read(kind: Kind, content: &str) -> Option<Self> {
         Some(match kind {
