@@ -901,7 +901,8 @@ fn all_four_kinds_survive_a_restart_without_cached_lists() {
     device.line.loses.set(Loses::Everything);
     waits(account.create_task(new_task(&list, "Tea"), None));
     waits(account.create_contact(new_contact(&book, "Ada"), &KEEP, None));
-    waits(Ok(account.create_note(markdown(&notes), None).unwrap().result));
+    let note = account.create_note(markdown(&notes), None).unwrap();
+    waits(Ok(note.result));
     account.set_offline_copy(false).unwrap();
     drop(account);
 
