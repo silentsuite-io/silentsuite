@@ -47,9 +47,11 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.preference.SwitchPreferenceCompat
@@ -213,6 +215,7 @@ class WebAppActivityRuntimeTest {
             assertTrue(ActiveAccountManager.setActiveAccount(context, row))
             launchHomeEntry()
             val native = awaitNativeDashboard(account)
+            checkDashboardReturn(native)
             onMain { native.finish() }
             instrumentation.waitForIdleSync()
             assertNull(WebHome.choice(context, row))
@@ -279,6 +282,7 @@ class WebAppActivityRuntimeTest {
                     home.takeIf { ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(it) == Stage.RESUMED }
                 }
             }
+            checkWebHomeReturn(home)
             onMain {
                 home.finish()
             }
@@ -1560,6 +1564,70 @@ class WebAppActivityRuntimeTest {
         }
 
         fun answer(): Boolean = dispatchResult(checkNotNull(code), false)
+    }
+
+    private fun backgroundAndReturn(root: androidx.activity.ComponentActivity) {
+        val lifecycle = ActivityLifecycleMonitorRegistry.getInstance()
+        onMain {
+            assertTrue(root.isTaskRoot)
+            root.onBackPressedDispatcher.onBackPressed()
+        }
+        await("Back to background the root without finishing it") {
+            onMain { root.takeIf { lifecycle.getLifecycleStageOf(it) == Stage.STOPPED } }
+        }
+        launchHomeEntry()
+        await("the launcher to resume the same root") {
+            onMain { root.takeIf { lifecycle.getLifecycleStageOf(it) == Stage.RESUMED } }
+        }
+    }
+
+    private fun checkDashboardReturn(native: AccountActivity) {
+        backgroundAndReturn(native)
+        val drawer = onMain {
+            native.findViewById<DrawerLayout>(R.id.drawer_layout).also {
+                it.openDrawer(GravityCompat.START, false)
+                assertTrue(it.isDrawerOpen(GravityCompat.START))
+                native.onBackPressedDispatcher.onBackPressed()
+            }
+        }
+        await("Back to close the drawer after returning") {
+            onMain { drawer.takeUnless { it.isDrawerVisible(GravityCompat.START) } }
+        }
+        onMain {
+            val menu = native.findViewById<NavigationView>(R.id.nav_view).menu
+            assertTrue(native.onNavigationItemSelected(menu.findItem(R.id.nav_app_settings)))
+        }
+        val lifecycle = ActivityLifecycleMonitorRegistry.getInstance()
+        val settings = await("child settings") {
+            onMain {
+                lifecycle.getActivitiesInStage(Stage.RESUMED).filterIsInstance<AppSettingsActivity>()
+                    .singleOrNull { it.taskId == native.taskId }
+            }
+        }
+        onMain { settings.onBackPressedDispatcher.onBackPressed() }
+        await("Back from Settings to resume the same dashboard") {
+            onMain { native.takeIf { lifecycle.getLifecycleStageOf(it) == Stage.RESUMED } }
+        }
+    }
+
+    private fun checkWebHomeReturn(home: WebAppActivity) {
+        val page = "$ORIGIN/calendar/"
+        val view = onMain { checkNotNull(home.webViewForTesting).also { it.loadUrl(page) } }
+        await("the calendar fixture") {
+            onMain { view.takeIf { it.url == page && it.title == SECOND_TITLE && it.progress == 100 } }
+        }
+        onMain { view.clearHistory() }
+        await("the calendar to be the history root") { onMain { view.takeUnless { it.canGoBack() } } }
+        backgroundAndReturn(home)
+        // The web drawer adds a same-document history entry when it opens.
+        onMain { view.evaluateJavascript("history.pushState(null, '', '#drawer')", null) }
+        await("the drawer history entry") {
+            onMain { view.takeIf { it.url == "$page#drawer" && it.canGoBack() } }
+        }
+        onMain { home.onBackPressedDispatcher.onBackPressed() }
+        await("Back to dismiss the drawer entry after returning") {
+            onMain { view.takeIf { it.url == page && !it.canGoBack() } }
+        }
     }
 
     private fun launchHomeEntry() {

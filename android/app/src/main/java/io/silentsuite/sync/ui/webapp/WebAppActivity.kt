@@ -512,9 +512,10 @@ class WebAppActivity : BaseActivity() {
                         // Keep the live sign-in form underneath so Back preserves any unfinished input.
                         startActivity(WebRecoveryActivity.newIntent(this@WebAppActivity, row, WebHome.RecoveryReason.SIGN_IN))
                     }
+                } else if (isHome) {
+                    leaveDashboardOrHome()
                 } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
+                    finish()
                 }
             }
         })
