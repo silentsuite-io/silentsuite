@@ -123,7 +123,8 @@ impl RealAccount {
         scope: EditScope,
         replaces: Option<&str>,
     ) -> Result<SaveResult> {
-        check(draft)?;
+        // The original revision determines whether a custom zone can be preserved.
+        crate::days::check_fields(draft)?;
         let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
         lock(&self.view).require_writable(Kind::Event, calendar)?;
         let replaces = self.replaced(replaces)?;

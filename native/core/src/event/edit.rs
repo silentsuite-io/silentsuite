@@ -426,6 +426,29 @@ pub(crate) fn update(
         .occurrence(key, stamp.host)
         .ok_or(CoreError::NotFound)?;
     let before = shown.draft(&draft.calendar_id, stamp.host);
+    // A custom TZID can have its own VTIMEZONE. Only allow edits that
+    // leave the original clock fields, recurrence and alarms intact.
+    let unknown = |when: &When| {
+        when.zone
+            .as_deref()
+            .is_some_and(|name| resolve_time_zone(name).is_none())
+    };
+    if std::iter::once(&event).chain(&event.overrides).any(|part| {
+        unknown(&part.start)
+            || part.end.as_ref().is_some_and(unknown)
+            || part.replaces.as_ref().is_some_and(unknown)
+            || part.excluded.iter().any(unknown)
+    }) {
+        if scope != EditScope::AllOccurrences
+            || draft.span != before.span
+            || draft.repeat != before.repeat
+            || (draft.reminders.is_some() && draft.reminders != before.reminders)
+        {
+            return Err(invalid("unknown time zone"));
+        }
+    } else {
+        crate::days::check_zone(&draft.span)?;
+    }
     // A changed occurrence can be written in another way than its series.
     let form = Form::of(shown.event);
     match (key, scope) {
@@ -707,7 +730,10 @@ fn update_all(
             if changed_slot || form != old_form {
                 return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
             }
-            let changed = event.overrides.iter().filter_map(|one| one.replaces.as_ref());
+            let changed = event
+                .overrides
+                .iter()
+                .filter_map(|one| one.replaces.as_ref());
             for slot in event.excluded.iter().chain(changed) {
                 let Some(at) = slot.instant(event.zone(), host) else {
                     return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
@@ -1114,6 +1140,33 @@ mod tests {
             Ok(Edited::Content(content, None)) => content,
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn custom_zone_can_be_kept_but_never_reinterpreted() {
+        let definition = "BEGIN:VTIMEZONE\r\nTZID:Local/Studio\r\nEND:VTIMEZONE\r\n";
+        let original = item(&DAILY.replace(BERLIN, "Local/Studio"))
+            .replace("BEGIN:VEVENT", &format!("{definition}BEGIN:VEVENT"));
+        let draft = shown(&original).remove(0).2;
+        assert!(matches!(
+            &draft.span,
+            EventSpan::Timed { zone: Some(name), .. } if name == "Local/Studio"
+        ));
+        assert!(crate::days::check(&draft).is_err());
+        assert!(stamped(|stamp| create(&draft, stamp)).is_err());
+        let renamed = change_all(&original, 1, |d| d.title = "Renamed".to_owned());
+        assert!(renamed.contains(definition));
+        assert!(renamed.contains("SUMMARY:Renamed"));
+        assert!(renamed.contains("DTSTART;TZID=Local/Studio:20260601T100000"));
+        assert!(renamed.contains("DTEND;TZID=Local/Studio:20260601T110000"));
+        assert!(renamed.contains("RRULE:FREQ=DAILY;COUNT=5"));
+        let all = EditScope::AllOccurrences;
+        assert!(change(&original, 1, all, |d| d.span = timed(1, 10)).is_err());
+        assert!(change(&original, 1, all, |d| d.reminders = Some(vec![])).is_err());
+        for scope in [EditScope::ThisOccurrence, EditScope::ThisAndFuture] {
+            assert!(change(&original, 2, scope, |_| {}).is_err());
+        }
+        assert!(change(&item(DAILY), 1, all, |d| d.span = draft.span).is_err());
     }
 
     fn separate_one(content: &str, day: i32) -> (String, String) {
