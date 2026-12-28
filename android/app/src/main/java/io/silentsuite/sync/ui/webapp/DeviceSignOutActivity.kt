@@ -36,6 +36,8 @@ import kotlinx.coroutines.withContext
 
 /** A private confirmation surface that can also resume an interrupted removal without a renderer. */
 class DeviceSignOutActivity : BaseActivity() {
+    override val statusBarMatchesPage get() = true
+
     private val model: CurrentAccountSignOutViewModel by viewModels()
     private var dialog: AlertDialog? = null
     internal val showingQuestion get() = dialog?.isShowing == true

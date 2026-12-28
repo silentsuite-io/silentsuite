@@ -6,6 +6,8 @@ import android.os.Bundle
 
 /** Device-wide recovery stays available without an account, session or web renderer. */
 class UnsyncedNotesActivity : BaseActivity() {
+    override val statusBarMatchesPage get() = true
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)

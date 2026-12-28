@@ -66,6 +66,12 @@ class SettingsRoutingContractTest {
         assertTrue(logging.contains("DiagnosticsPreview(this, ::current)"))
         assertTrue(logging.contains("diagnostics.showScheduling(it)"))
         assertTrue(logging.contains("diagnostics.show(it)"))
+        // The web app has the same controls; this page is for phones and accounts without it.
+        assertTrue(logging.contains("if (savedInstanceState == null && webHomeOpens()) {\n" +
+            "            startActivity(AppRoutes.active(this, AppRoutes.Page.DIAGNOSTICS))\n            finish()"))
+        assertTrue(logging.contains("Logger.shareIntent(this)"))
+        assertTrue(File("src/main/res/xml/log_paths.xml").readText()
+            .contains("<external-files-path name=\"debug\" path=\"debug/\"/>"))
         assertTrue(drawer.contains("AppSettingsActivity.newIntent(this, account, accountCreationId)"))
     }
 

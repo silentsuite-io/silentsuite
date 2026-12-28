@@ -108,6 +108,7 @@
     <string name="app_settings_log_to_external_storage_off">Enable to save log messages to file</string>
     <string name="app_settings_log_verbose">Verbose logging</string>
     <string name="app_settings_log_verbose_summary">Verbose logs may contain private information</string>
+    <string name="app_settings_share_log">Share log</string>
     <string name="app_settings_show_debug_info">Show debug info</string>
     <string name="app_settings_show_debug_info_details">View/share software and configuration details</string>
     <string name="app_settings_scheduling_diagnostics">Sync scheduling diagnostics</string>
@@ -725,10 +726,13 @@
     <string name="web_settings_device_scope">This changes Android settings for all accounts on this device.</string>
     <string name="web_settings_account_scope">Android account: %1$s</string>
     <string name="web_settings_open_subscription">Open the hosted subscription page in your browser for %1$s?</string>
-    <string name="web_settings_integration_permissions">Review Android permissions for %1$s?</string>
-    <string name="web_settings_tasks_permissions">Tasks permissions</string>
     <string name="web_settings_sync_both">Show this type in the app and sync it to Android?</string>
     <string name="web_settings_sync_android_only">Choose “Only sync to Android” for this type?</string>
+    <string name="web_settings_remove_copies">Remove old copies?</string>
+    <string name="web_settings_remove_copies_action">Remove</string>
+    <string name="web_settings_remove_calendar_copies">The calendars of %s disappear from Android\'s calendar apps. They stay in SilentSuite, which then reminds you.</string>
+    <string name="web_settings_remove_task_copies">The task lists of %s disappear from Android\'s task apps. They stay in SilentSuite, which then reminds you.</string>
+    <string name="web_settings_remove_copies_unsent">Android has changes that are not synced yet. Turn Android sync on again first.</string>
     <string name="web_settings_sync_web_only">Stop syncing this type to Android? Existing Android copies stay on this device and stop updating.</string>
     <string name="web_settings_sync_calendar_web_only">Stop syncing calendars to Android? Existing copies stay on this device and stop updating. Previously scheduled reminders may still fire, and widgets stop updating for this account.</string>
     <string name="web_settings_proxy_endpoint">Use %1$s, port %2$d, for native Android connections?</string>
@@ -796,6 +800,8 @@
     <string name="web_calendar_unsupported_webview">This screen needs a newer Android System WebView.</string>
     <string name="web_recovery_failed">SilentSuite could not open.</string>
     <string name="web_recovery_update_webview">Update WebView</string>
+    <string name="web_recovery_restart">Restart your phone or update Android System WebView.</string>
+    <string name="web_recovery_browser">Open app.silentsuite.io in your browser</string>
     <string name="web_recovery_retained">Changes saved in the web app stay on this device. Android can’t check how many still need to sync.</string>
     <string name="web_recovery_sync">Sync Android data</string>
     <string name="web_recovery_sync_requested">Sync requested for enabled Android services. Open the web app to sync its changes.</string>

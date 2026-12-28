@@ -1280,8 +1280,11 @@ def test_first_run_bars_take_the_page_colour_with_readable_foreground():
         for activity in manifest.find("application").findall("activity")
         if activity.attrib.get(f"{ANDROID_NS}theme") == "@style/AppTheme.Material3.FirstRun"
     }
-    assert first_run == {".ui.setup.LoginActivity", ".ui.setup.PostLoginSetupActivity", ".ui.webapp.WebSignInActivity"}
-    for name in ("setup/LoginActivity", "setup/PostLoginSetupActivity", "webapp/WebSignInActivity"):
+    # The three first-run screens, and the three native pages that the web app leads to.
+    names = ("setup/LoginActivity", "setup/PostLoginSetupActivity", "webapp/WebSignInActivity",
+             "webapp/WebRecoveryActivity", "UnsyncedNotesActivity", "LoggingControlsActivity")
+    assert first_run == {f".ui.{name.replace('/', '.')}" for name in names}
+    for name in names:
         activity = source(f"android/app/src/main/java/io/silentsuite/sync/ui/{name}.kt")
         assert "override val statusBarMatchesPage get() = true" in activity, name
 

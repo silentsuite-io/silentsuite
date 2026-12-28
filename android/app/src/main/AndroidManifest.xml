@@ -275,7 +275,7 @@
             android:name=".ui.LoggingControlsActivity"
             android:exported="false"
             android:label="@string/app_settings_debug"
-            android:theme="@style/AppTheme.Material3" />
+            android:theme="@style/AppTheme.Material3.FirstRun" />
 
         <activity
             android:name=".ui.ClientCertificateActivity"
@@ -285,7 +285,7 @@
 
         <activity
             android:name=".ui.UnsyncedNotesActivity"
-            android:theme="@style/AppTheme.Material3"
+            android:theme="@style/AppTheme.Material3.FirstRun"
             android:exported="false"
             android:label="@string/settings_unsynced_notes" />
 
@@ -385,7 +385,7 @@
         <activity
             android:name=".ui.webapp.WebAppActivity"
             android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|fontScale|density|locale|layoutDirection"
             android:theme="@style/AppTheme.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
         <activity
@@ -395,7 +395,7 @@
         <activity
             android:name=".ui.webapp.WebRecoveryActivity"
             android:exported="false"
-            android:theme="@style/AppTheme.Material3" />
+            android:theme="@style/AppTheme.Material3.FirstRun" />
         <activity
             android:name=".ui.webapp.WebCalendarChoiceActivity"
             android:exported="false"

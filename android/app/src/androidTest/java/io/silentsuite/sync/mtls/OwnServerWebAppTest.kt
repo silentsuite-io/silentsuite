@@ -154,9 +154,7 @@ class OwnServerWebAppTest {
         home(row) {
             await("the saved event") { shows(FIRST) }
             addEvent(SECOND)
-            assertEquals("the page counts it", "1 change is only on this device. Logging out deletes it.", reviewSignOut())
-            screenshot("own-server-review")
-            press("Continue to confirmation")
+            signOutOfPage()
             question(1)
             screenshot("own-server-question")
             device.findObject(By.res("android:id/button2")).click()
@@ -178,8 +176,7 @@ class OwnServerWebAppTest {
             // Without its certificate the page cannot send the next one.
             EtebaseClientCertificates.setAlias(context, origin, null)
             addEvent(THIRD)
-            assertEquals("1 change is only on this device. Logging out deletes it.", reviewSignOut())
-            press("Continue to confirmation")
+            signOutOfPage()
             question(1)
             // Only so that Android can end the session on the server; the page is behind the question now.
             EtebaseClientCertificates.setAlias(context, origin, CERTIFICATE)
@@ -215,13 +212,10 @@ class OwnServerWebAppTest {
         await("$title in the calendar") { !has("[role=dialog]") && shows(title) }
     }
 
-    /** Opens the page's own sign-out review and returns what it says about unsent changes. */
-    private fun reviewSignOut(): String {
+    /** The page counts its own unsent changes and then opens Android's question, the only one. */
+    private fun signOutOfPage() {
         press("User menu")
         press("Sign out")
-        // It counts first; the button waits for that.
-        await("the review") { find("Continue to confirmation", "true") == true }
-        return evaluate("document.querySelector('[role=dialog] p[role=status]').textContent").toString()
     }
 
     private fun question(changes: Int) {

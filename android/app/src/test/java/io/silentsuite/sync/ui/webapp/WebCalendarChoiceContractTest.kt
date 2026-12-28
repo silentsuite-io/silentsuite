@@ -16,7 +16,8 @@ class WebCalendarChoiceContractTest {
             "readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide",
             "readReportPreview", "useReport", "useDebugInfo", "saveReportDraft", "readReportDraft")
         val shared = setOf("readPresentation", "takeDestination", "readNavigation", "syncAll", "readReminders", "beginReminders",
-            "stageReminder", "commitReminders", "revokeReminders", "readSignOutCount", "reviewDeviceSignOut", "awaitDeviceSync")
+            "stageReminder", "commitReminders", "revokeReminders", "readSignOutCount", "reviewDeviceSignOut", "awaitDeviceSync",
+            "setReminders", "openNotificationSettings", "removePhoneCopies")
         for (op in WebSettingsProtocol.Operation.entries) {
             val request = WebSettingsProtocol.Request("id", op, mapOf("type" to "calendar"))
             val global = op.name in shared

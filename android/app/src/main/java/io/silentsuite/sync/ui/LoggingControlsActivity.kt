@@ -8,15 +8,23 @@ import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
+import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
+import io.silentsuite.sync.ui.webapp.WebHome
 
-/** The notification may be scoped to a row, but both logging preferences are device-wide. */
+/**
+ * The notification may be scoped to a row, but both logging preferences are device-wide. This native page is only
+ * for a phone or an account without the web app; everybody else lands on the same controls in Settings.
+ */
 class LoggingControlsActivity : BaseActivity() {
+    override val statusBarMatchesPage get() = true
+
     companion object {
         private const val GLOBAL = "global"
         private const val ACCOUNT = "account"
@@ -51,6 +59,12 @@ class LoggingControlsActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (!current()) return
+        // Decided at the tap: the logger starts before the app knows whether its web home can open.
+        if (savedInstanceState == null && webHomeOpens()) {
+            startActivity(AppRoutes.active(this, AppRoutes.Page.DIAGNOSTICS))
+            finish()
+            return
+        }
         setContentView(R.layout.activity_logging_controls)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         findViewById<View>(R.id.logging_debug).setOnClickListener {
@@ -59,6 +73,17 @@ class LoggingControlsActivity : BaseActivity() {
         findViewById<View>(R.id.logging_scheduling).setOnClickListener {
             diagnostics.showScheduling(it)
         }
+        findViewById<View>(R.id.logging_share).setOnClickListener {
+            val share = if (current()) Logger.shareIntent(this) else null
+            if (share != null) startActivity(share)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun webHomeOpens(): Boolean {
+        val account = intent.getParcelableExtra<Account>(ACCOUNT) ?: return false
+        val generation = intent.getStringExtra(GENERATION) ?: return false
+        return WebHome.canOpen(this, ExactAccountIdentity(account.type, account.name, generation))
     }
 
     override fun onResume() {
@@ -72,6 +97,7 @@ class LoggingControlsActivity : BaseActivity() {
         val fileSummary = if (file) R.string.app_settings_log_to_external_storage_on
             else R.string.app_settings_log_to_external_storage_off
         findViewById<TextView>(R.id.logging_file_summary).setText(fileSummary)
+        findViewById<View>(R.id.logging_share).isVisible = file
         bind(R.id.logging_file, file, fileSummary) { prefs.logToFile = it }
         bind(R.id.logging_verbose, verbose, if (verbose) R.string.web_settings_disable_verbose_logging
             else R.string.app_settings_log_verbose_summary) { prefs.verboseLogging = it }

@@ -17,6 +17,7 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -240,9 +241,7 @@ class WebAppActivity : BaseActivity() {
             permissionFlow = NotificationPermissionFlow(
                 savedInstanceState?.getBoolean(STATE_NOTIFICATION_PENDING) == true,
                 savedInstanceState?.getBoolean(STATE_RUNTIME_STARTED) == true,
-            ).also {
-                dispatchPermission(it.start(notificationDueForTesting ?: NotificationUtils.shouldRequestPermission(this)))
-            }
+            )
         }
     }
 
@@ -261,6 +260,7 @@ class WebAppActivity : BaseActivity() {
             }
         }
         if (upgrading) webView?.postDelayed(upgradeTimeout, 10_000L)
+        if (!pageShown) webView?.postDelayed(startTimeout, startTimeoutForTesting ?: START_TIMEOUT_MS)
         serverTransport?.resume()
         settingsChannel?.resume()
         homeStatus?.refresh()
@@ -292,6 +292,7 @@ class WebAppActivity : BaseActivity() {
         statusPrompt?.dismiss()
         statusPrompt = null
         webView?.removeCallbacks(upgradeTimeout)
+        webView?.removeCallbacks(startTimeout)
         settingsChannel?.pause()
         serverTransport?.pause()
         saveCookies()
@@ -383,7 +384,8 @@ class WebAppActivity : BaseActivity() {
                     resultIsStillBound(view, bundle, row, profile)
                 }, actions = WebSettingsActions(this, profile), setup = isSetup,
                     guide = if (!isSetup) WebGuideImport(this, row, lifecycleScope, profile) else null,
-                    offerReady = { isHome && hasWindowFocus() && permissionFlow?.runtimePermissionFlowStarted == true },
+                    offerReady = { isHome && !startPermissionQuestions() && hasWindowFocus() &&
+                        permissionFlow?.runtimePermissionFlowStarted == true },
                     upgradeSession = if (upgrading) { restored ->
                         view.post { onUpgradeSession(row, restored) }
                     } else null,
@@ -420,7 +422,7 @@ class WebAppActivity : BaseActivity() {
         }
         settingsChannel = channel
         serverTransport = transport
-        val languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
+        languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
 
         var pageFailed = false
         view.webViewClient = object : WebViewClient() {
@@ -486,11 +488,13 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
+                pageShown = true
                 WebSystemBars.observeTheme(view)
                 channel?.pageCommitted(url)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                pageShown = true
                 WebSystemBars.observeTheme(view)
                 channel?.pageFinished(url)
             }
@@ -540,6 +544,7 @@ class WebAppActivity : BaseActivity() {
         }
         setContentView(container)
         webView = view
+        shownConfiguration = Configuration(resources.configuration)
         // Until the page reports its own choice it follows Android's.
         applyPageTheme((resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
         // A broken page or missing bridge must never strand an existing user at sign-in.
@@ -584,6 +589,25 @@ class WebAppActivity : BaseActivity() {
             if (isSetup) view.loadUrl(bundle.originUrl + WebSettingsChannel.SETUP_PATH)
             else view.loadUrl(bundle.originUrl + bundle.startPath + "#android-account=" + Uri.encode(row.name))
         }
+    }
+
+    // Written for every changed language, read by the view's request threads.
+    @Volatile private var languageMarker = ByteArray(0)
+    private var shownConfiguration: Configuration? = null
+
+    // The manifest keeps this screen for these changes, so an unsaved form survives them.
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val view = webView ?: return
+        // AppCompat applies the app's own theme and language to the resources, not always to the argument.
+        val now = Configuration(resources.configuration)
+        val changed = shownConfiguration?.diff(now) ?: 0
+        shownConfiguration = now
+        if (changed and PAGE_CONFIGURATION == 0) return
+        languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
+        WebSystemBars.configurationChanged(this, view)
+        homeStatus?.configurationChanged()
+        webDarkTheme?.let(::applyPageTheme)
     }
 
     override fun onWebBottomInset(pixels: Int) {
@@ -682,6 +706,15 @@ class WebAppActivity : BaseActivity() {
     private fun openRecovery(row: ExactAccountIdentity, reason: WebHome.RecoveryReason) {
         startActivity(WebRecoveryActivity.newIntent(this, row, reason, destination))
         closeProfile()
+    }
+
+    // When Android cannot start the page's process, the view reports nothing and stays empty.
+    private var pageShown = false
+    private val startTimeout = Runnable {
+        val row = boundRow
+        if (pageShown || row == null || upgrading) return@Runnable
+        if (isSetup) endSetup(SetupOutcome.FAILED)
+        else if (isHome && matchesBoundRow(row)) leaveHome(row, WebHome.RecoveryReason.START_FAILED)
     }
 
     private val upgradeTimeout = Runnable { boundRow?.let { onUpgradeSession(it, false) } }
@@ -813,19 +846,29 @@ class WebAppActivity : BaseActivity() {
         }
     }
 
-    private fun dispatchPermission(action: NotificationPermissionFlow.Action) {
-        val row = boundRow ?: return
+    /**
+     * A question from Android pauses the page. One during the page's own sign-in would leave the login form
+     * standing behind it, so they start when the page is signed in. True while one is on screen.
+     */
+    private fun startPermissionQuestions(): Boolean = permissionFlow?.let {
+        dispatchPermission(it.start(notificationDueForTesting ?: NotificationUtils.shouldRequestPermission(this)))
+    } == true
+
+    private fun dispatchPermission(action: NotificationPermissionFlow.Action): Boolean {
+        val row = boundRow ?: return false
         val account = Account(row.name, row.type)
-        if (!WebHome.canOpen(this, row)) return
-        when (action) {
+        if (!WebHome.canOpen(this, row)) return false
+        return when (action) {
             NotificationPermissionFlow.Action.LAUNCH_NOTIFICATION_REQUEST -> {
                 NotificationUtils.markPermissionRequested(this)
                 if (WebHome.canOpen(this, row)) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                true
             }
             NotificationPermissionFlow.Action.CONTINUE_RUNTIME_PERMISSIONS ->
-                if (!AccountSettings.limitedIntegrations(AccountManager.get(this), account))
+                !AccountSettings.limitedIntegrations(AccountManager.get(this), account) &&
                     PermissionsActivity.requestForAccount(this, account, row.creationId)
-            NotificationPermissionFlow.Action.NONE, NotificationPermissionFlow.Action.WAIT_FOR_NOTIFICATION_RESULT -> Unit
+            NotificationPermissionFlow.Action.WAIT_FOR_NOTIFICATION_RESULT -> true
+            NotificationPermissionFlow.Action.NONE -> false
         }
     }
 
@@ -845,6 +888,8 @@ class WebAppActivity : BaseActivity() {
     }
 
     companion object {
+        private const val PAGE_CONFIGURATION = ActivityInfo.CONFIG_UI_MODE or ActivityInfo.CONFIG_FONT_SCALE or
+            ActivityInfo.CONFIG_DENSITY or ActivityInfo.CONFIG_LOCALE or ActivityInfo.CONFIG_LAYOUT_DIRECTION
         private const val EXTRA_ACCOUNT = "account"
         private const val EXTRA_ACCOUNT_TYPE = "accountType"
         private const val EXTRA_CREATION_ID = "creationId"
@@ -858,6 +903,7 @@ class WebAppActivity : BaseActivity() {
         private const val EXTRA_SETUP = "webapp.setup"
         private const val STATE_NOTIFICATION_PENDING = "webapp.notification_pending"
         private const val STATE_RUNTIME_STARTED = "webapp.runtime_started"
+        private const val START_TIMEOUT_MS = 15_000L
         private val COOKIE_SAVE_DELAYS_MS = longArrayOf(3_000L, 16_000L)
 
         internal fun newIntent(context: Context, account: Account, creationId: String?): Intent =
@@ -890,6 +936,15 @@ class WebAppActivity : BaseActivity() {
         @VisibleForTesting
         @Volatile
         internal var assetsOverride: AssetManager? = null
+            set(value) {
+                check(BuildConfig.DEBUG)
+                field = value
+            }
+
+        /** Replaces the wait for a first page, so a test can end it before any page shows. */
+        @VisibleForTesting
+        @Volatile
+        internal var startTimeoutForTesting: Long? = null
             set(value) {
                 check(BuildConfig.DEBUG)
                 field = value

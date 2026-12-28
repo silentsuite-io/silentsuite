@@ -115,6 +115,8 @@ export interface AndroidSettingsArgs {
   resetCertificates: NoArgs
   setLogToFile: { enabled: boolean }
   setVerboseLogging: { enabled: boolean }
+  shareLog: NoArgs
+  removePhoneCopies: { type: 'calendar' | 'tasks' }
   reviewRemoveAccount: NoArgs
   adoptSession: NoArgs
   readSignOutCount: NoArgs | { type: Integration; uid: string; item?: string }
@@ -323,6 +325,9 @@ const androidSettingsResults = {
   readReminders: z.object({
     enabled: z.boolean(), exact: z.boolean(), permitted: z.boolean(), limited: z.boolean(), retrying: z.boolean(),
     calendar: z.string(), tasks: z.string(), destination: z.enum(['calendar', 'tasks']).optional(),
+    item: z.string().regex(/^[a-f0-9]{64}$/).optional(), at: z.number().int().safe().optional(),
+    // The types that only SilentSuite can ring for.
+    kept: z.array(z.enum(['calendar', 'tasks'])).default([]),
   }).strict(),
   beginReminders: z.object({ lease: z.string().uuid() }).strict(),
   // The account's own session for an empty web home of an account made by the web sign-in.

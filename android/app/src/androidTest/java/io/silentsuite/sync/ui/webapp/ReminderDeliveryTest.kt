@@ -220,8 +220,22 @@ class ReminderDeliveryTest {
             assertNull(storage.read())
             assertFalse(alarms.containsKey(initial.token))
             assertTrue(posted().isEmpty())
+            // A change made in Android's calendar app keeps the copies until it is synced.
+            val event = checkNotNull(resolver.insert(CalendarContract.Events.CONTENT_URI, ContentValues().apply {
+                put(CalendarContract.Events.CALENDAR_ID, checkNotNull(calendar.lastPathSegment).toLong())
+                put(CalendarContract.Events.TITLE, "Unsent")
+                put(CalendarContract.Events.DTSTART, start)
+                put(CalendarContract.Events.DTEND, start + 60_000)
+                put(CalendarContract.Events.EVENT_TIMEZONE, "UTC")
+            }))
+            assertEquals(PhoneCopies.Result.UNSENT, PhoneCopies.remove(context, row, type))
+            val synced = CalendarContract.Events.CONTENT_URI.buildUpon().encodedQuery(uri.encodedQuery).build()
+            assertEquals(1, resolver.delete(synced, "${CalendarContract.Events._ID}=?", arrayOf(checkNotNull(event.lastPathSegment))))
+            assertEquals(PhoneCopies.Result.REMOVED, PhoneCopies.remove(context, row, type))
+            assertEquals(checkNotNull(policy.reminderOwner(account, row.creationId, type)).revision,
+                ReminderDelivery.revision(context, owner, type))
         } finally {
-            assertEquals(1, resolver.delete(uri, "${Calendars._ID}=?", arrayOf(checkNotNull(calendar.lastPathSegment))))
+            resolver.delete(uri, "${Calendars._ID}=?", arrayOf(checkNotNull(calendar.lastPathSegment)))
         }
         val next = schedule(2, 60_000)
         hooks.now = start + 2

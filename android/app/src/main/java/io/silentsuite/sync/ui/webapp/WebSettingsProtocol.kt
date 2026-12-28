@@ -60,6 +60,8 @@ internal object WebSettingsProtocol {
         readCalendarWake, setCalendarWake(Shape.ENABLED), openClientCertificate, openPasswordChange,
         readLinkedCalendar(Shape.LINKED_PAGE), settleLinkedCalendar(Shape.LINKED_CHOICE), readRemovedCalendars,
         emailEventGuests(Shape.ENTRY_ITEM),
+        shareLog,
+        removePhoneCopies(Shape.TYPE),
         // Only the setup channel admits it; see WebSettingsChannel.
         saveSetupModes(Shape.SETUP);
 
@@ -227,6 +229,8 @@ internal object WebSettingsProtocol {
             Operation.readPresentation, Operation.takeDestination, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
             Operation.readSignOutCount, Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
+            // Also from the reminder of an open event or task, which must not have to be left for it.
+            Operation.setReminders, Operation.openNotificationSettings, Operation.removePhoneCopies -> true
             Operation.readSystemSync, Operation.syncSystemType -> path == "/${args["type"]}/"
             // A type kept in both places has no page of its own on the phone side, so Sync settings opens its app.
             Operation.openSystemApp -> path == "/${args["type"]}/" || (settings && path == "/settings/android/")

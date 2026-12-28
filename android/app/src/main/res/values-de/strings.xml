@@ -86,6 +86,7 @@
     <string name="app_settings_log_to_external_storage_off">Aktivieren, um Protokollmeldungen in einer Datei zu speichern</string>
     <string name="app_settings_log_verbose">Ausführliche Protokollierung</string>
     <string name="app_settings_log_verbose_summary">Ausführliche Protokolle können private Informationen enthalten</string>
+    <string name="app_settings_share_log">Protokoll teilen</string>
     <string name="app_settings_show_debug_info">Debug-Informationen anzeigen</string>
     <string name="app_settings_show_debug_info_details">Software- und Konfigurationsdetails ansehen oder teilen</string>
     <string name="app_settings_scheduling_diagnostics">Diagnose der Synchronisierungsplanung</string>
@@ -614,10 +615,13 @@
     <string name="web_settings_device_scope">Diese Änderung gilt für alle Android-Konten auf diesem Gerät.</string>
     <string name="web_settings_account_scope">Android-Konto: %1$s</string>
     <string name="web_settings_open_subscription">Die SilentSuite-Abonnementseite für %1$s im Browser öffnen?</string>
-    <string name="web_settings_integration_permissions">Android-Berechtigungen für %1$s prüfen?</string>
-    <string name="web_settings_tasks_permissions">Berechtigungen für Aufgaben</string>
     <string name="web_settings_sync_both">Diesen Datentyp in der App anzeigen und mit Android synchronisieren?</string>
     <string name="web_settings_sync_android_only">Für diesen Datentyp „Nur mit Android synchronisieren“ auswählen?</string>
+    <string name="web_settings_remove_copies">Alte Kopien entfernen?</string>
+    <string name="web_settings_remove_copies_action">Entfernen</string>
+    <string name="web_settings_remove_calendar_copies">Die Kalender von %s verschwinden aus den Kalender-Apps von Android. In SilentSuite bleiben sie, und SilentSuite erinnert dich dann.</string>
+    <string name="web_settings_remove_task_copies">Die Aufgabenlisten von %s verschwinden aus den Aufgaben-Apps von Android. In SilentSuite bleiben sie, und SilentSuite erinnert dich dann.</string>
+    <string name="web_settings_remove_copies_unsent">In Android gibt es noch nicht synchronisierte Änderungen. Schalte zuerst die Android-Synchronisierung wieder ein.</string>
     <string name="web_settings_sync_web_only">Diesen Datentyp nicht mehr mit Android synchronisieren? Vorhandene Kopien in Android-Apps bleiben auf diesem Gerät und werden nicht mehr aktualisiert.</string>
     <string name="web_settings_sync_calendar_web_only">Kalender nicht mehr mit Android synchronisieren? Vorhandene Kopien bleiben auf diesem Gerät und werden nicht mehr aktualisiert. Bereits geplante Erinnerungen können weiterhin erscheinen. Die Widgets werden für dieses Konto nicht mehr aktualisiert.</string>
     <string name="web_settings_proxy_endpoint">%1$s (Port %2$d) für native Android-Verbindungen verwenden?</string>
@@ -678,6 +682,8 @@
     <string name="web_calendar_unsupported_webview">Dieser Bildschirm benötigt eine neuere Version von Android System WebView.</string>
     <string name="web_recovery_failed">SilentSuite konnte nicht geöffnet werden.</string>
     <string name="web_recovery_update_webview">WebView aktualisieren</string>
+    <string name="web_recovery_restart">Starte dein Telefon neu oder aktualisiere Android System WebView.</string>
+    <string name="web_recovery_browser">app.silentsuite.io im Browser öffnen</string>
     <string name="web_recovery_retained">Änderungen in der Web-App bleiben auf diesem Gerät. Android kann nicht prüfen, wie viele noch synchronisiert werden müssen.</string>
     <string name="web_recovery_sync">Android-Daten synchronisieren</string>
     <string name="web_recovery_sync_requested">Synchronisierung für aktive Android-Dienste angefordert. Öffne die Web-App, um ihre Änderungen zu synchronisieren.</string>

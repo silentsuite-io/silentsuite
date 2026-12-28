@@ -151,6 +151,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -591,6 +592,10 @@ class WebAppActivityRuntimeTest {
             val notifications = HomeNotificationRegistry()
             withHomePermissionFixture(notifications) { requests ->
                 launchWebHome(account).use { scenario ->
+                    awaitPage(scenario, START_TITLE)
+                    // The page is still at its own sign-in; a question now would leave the form behind it.
+                    assertTrue(notifications.inputs.isEmpty())
+                    reportRestoredSession(scenario)
                     scenario.onActivity {
                         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), notifications.inputs)
                         assertTrue(requests.isEmpty())
@@ -606,6 +611,9 @@ class WebAppActivityRuntimeTest {
                         assertEquals(listOf(recreated to ContextualPermissionPlan.CALENDAR), requests.toList())
                     }
                     scenario.recreate()
+                    awaitPage(scenario, SETTINGS_TITLE)
+                    awaitSettings(scenario)
+                    reportRestoredSession(scenario)
                     scenario.onActivity {
                         assertEquals(1, notifications.inputs.size)
                         assertEquals("a completed handoff must not repeat after recreation", 1, requests.size)
@@ -633,6 +641,8 @@ class WebAppActivityRuntimeTest {
                     val (key, value) = AccountSettings.webHomeChoiceField(identity(account).creationId, enabled = true)
             check(AccountSettings.writeVerified(manager, account, key, value))
                     launchWebHome(account).use { scenario ->
+                        awaitPage(scenario, START_TITLE)
+                        reportRestoredSession(scenario)
                         scenario.onActivity {
                             assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), notifications.inputs)
                             assertTrue(requests.isEmpty())
@@ -672,7 +682,9 @@ class WebAppActivityRuntimeTest {
                 assertTrue(ActiveAccountManager.setActiveAccount(context, row))
                 WebHome.settingsChannelSupportedForTesting = false
                 launchHomeEntry()
-                finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_OUTDATED))
+                val outdated = awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_OUTDATED)
+                onMain { assertTrue(outdated.findViewById<View>(R.id.web_recovery_browser).isShown) }
+                finishRecovery(outdated)
 
                 WebCalendar.webViewProviderOverride = false
                 WebHome.webViewMissingForTesting = true
@@ -722,6 +734,22 @@ class WebAppActivityRuntimeTest {
                 finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.RENDERER_CRASHED))
                 assertEquals(true, WebHome.choice(context, row))
                 assertEquals(profile, WebCalendar.get().ownProfile(row))
+            }
+            // No page within the limit: recovery comes back instead of an empty screen.
+            WebAppActivity.startTimeoutForTesting = 0L
+            try {
+                launchWebHome(account).use {
+                    val stopped = awaitRecovery(row, WebHome.RecoveryReason.START_FAILED)
+                    onMain {
+                        val detail = stopped.findViewById<TextView>(R.id.web_recovery_detail)
+                        assertTrue(detail.isShown)
+                        assertEquals(context.getString(R.string.web_recovery_restart), detail.text.toString())
+                        assertFalse(stopped.findViewById<View>(R.id.web_recovery_browser).isShown)
+                    }
+                    finishRecovery(stopped)
+                }
+            } finally {
+                WebAppActivity.startTimeoutForTesting = null
             }
         }
     }
@@ -1456,6 +1484,13 @@ class WebAppActivityRuntimeTest {
                 assertEquals(0, transfers.getJSONArray("ready").length())
                 assertEquals(0, transfers.getJSONArray("collections").length())
                 assertEquals("failed", settingsCommand(scenario, "exportData", """{"type":"zip"}""").getString("error"))
+                // Leaving the app closes the question. The page still gets its answer and is usable again.
+                val left = postSettings(scenario, "openAccountPicker")
+                onView(withText(android.R.string.cancel)).inRoot(isDialog()).check(matches(isDisplayed()))
+                scenario.moveToState(Lifecycle.State.STARTED)
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                assertEquals("cancelled", awaitSettingsReply(scenario, left).getString("error"))
+                snapshot(scenario, useHome = true)
 
                 // Older versions could turn this home off. The page then leaves for the way in and keeps its data.
                 assertTrue(onMain { WebHome.setChoice(context, row, false) })
@@ -3507,6 +3542,9 @@ class WebAppActivityRuntimeTest {
                 awaitPage(scenario, START_TITLE)
                 loadSettings(scenario)
                 fun read() = settingsCommand(scenario, "readReminders", """{"takeRoute":false}""").getJSONObject("result")
+                // A calendar kept only here rings without being asked for, until the person turns it off.
+                assertTrue(read().getBoolean("enabled"))
+                assertTrue(settingsCommand(scenario, "setReminders", """{"enabled":false}""").getBoolean("ok"))
                 assertFalse(read().getBoolean("enabled"))
                 assertTrue(settingsCommand(scenario, "setReminders", """{"enabled":true}""").getBoolean("ok"))
                 val id = checkNotNull(owner.installation(context))
@@ -3564,7 +3602,7 @@ class WebAppActivityRuntimeTest {
                     val pending = lease()
                     assertTrue(settingsCommand(scenario, "revokeReminders").getBoolean("ok"))
                     assertFalse(stage(pending).getBoolean("ok"))
-                    assertFalse(read().getBoolean("enabled"))
+                    assertNull(owner.installation(context))
                     assertFalse(file.exists())
                     assertFalse(java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
                         .containsAlias("reminders-v1-$id"))
@@ -4043,8 +4081,24 @@ class WebAppActivityRuntimeTest {
                 }
                 val heldId = postSettings(scenario, "readAccountSettings")
                 assertTrue(entered.await(15, TimeUnit.SECONDS))
-                postSettings(scenario, "setTheme", """{"mode":"${opposite.get()}"}""")
-                await("theme recreation destroys the previous WebView") {
+                evaluate(scenario, "window.unsavedForm = 'kept'; true")
+                assertTrue(settingsCommand(scenario, "setTheme", """{"mode":"${opposite.get()}"}""").getBoolean("ok"))
+                val dark = opposite.get() == "dark"
+                await("the open page follows the new theme without a reload") {
+                    true.takeIf { evaluateOrNull(scenario,
+                        "window.unsavedForm === 'kept' && matchMedia('(prefers-color-scheme: dark)').matches === $dark") == true }
+                }
+                scenario.onActivity { activity ->
+                    assertSame(oldView.get(), activity.webViewForTesting)
+                    val large = Configuration(activity.resources.configuration).apply { fontScale = 1.5f }
+                    @Suppress("DEPRECATION")
+                    activity.resources.updateConfiguration(large, activity.resources.displayMetrics)
+                    activity.onConfigurationChanged(large)
+                    assertEquals(150, oldView.get().settings.textZoom)
+                }
+                assertEquals("kept", evaluate(scenario, "window.unsavedForm"))
+                scenario.recreate()
+                await("recreation destroys the previous WebView") {
                     var replaced = false
                     scenario.onActivity { replaced = it.webViewForTesting?.let { view -> view !== oldView.get() } == true }
                     true.takeIf { replaced }
@@ -4083,10 +4137,10 @@ class WebAppActivityRuntimeTest {
             assertEquals("invalid", settingsCommand(scenario, "setAppLanguage", """{"language":"fr"}""").getString("error"))
             assertEquals(original, onMain { AppCompatDelegate.getApplicationLocales() })
 
-            // The old document may disappear before it can receive a reply.
-            postSettings(scenario, "setAppLanguage", args)
-            await("the restored local page in the chosen language") {
-                true.takeIf { evaluateOrNull(scenario,
+            evaluate(scenario, "window.unsavedForm = 'kept'; addEventListener('androidlanguagechange', () => { window.languageTold = true }); true")
+            assertTrue(settingsCommand(scenario, "setAppLanguage", args).getBoolean("ok"))
+            await("the same open page in the chosen language") {
+                true.takeIf { evaluateOrNull(scenario, "window.unsavedForm === 'kept' && window.languageTold === true && " +
                     "Array.from(document.childNodes).some(n => n.nodeType === 8 && n.data === 'android-web-language:$language')") == true }
             }
             awaitPage(scenario, SETTINGS_TITLE)
@@ -5285,6 +5339,12 @@ class WebAppActivityRuntimeTest {
     }
 
     // --- the page ---
+
+    /** As the app's authenticated pages do once their own session is back. */
+    private fun reportRestoredSession(scenario: ActivityScenario<WebAppActivity>) {
+        if (url(scenario)?.contains("/settings/") != true) loadSettings(scenario)
+        assertTrue(settingsCommand(scenario, "readPresentation", """{"restored":true}""").getBoolean("ok"))
+    }
 
     private fun navigateToSettings(scenario: ActivityScenario<WebAppActivity>) {
         scenario.onActivity { checkNotNull(it.webViewForTesting).loadUrl("$ORIGIN/settings/android/") }

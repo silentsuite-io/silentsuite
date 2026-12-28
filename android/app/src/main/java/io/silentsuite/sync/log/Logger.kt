@@ -10,6 +10,7 @@ package io.silentsuite.sync.log
 
 import android.annotation.SuppressLint
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -18,6 +19,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.FileProvider
 import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
@@ -37,6 +39,9 @@ object Logger : SharedPreferences.OnSharedPreferenceChangeListener {
 
     val log = java.util.logging.Logger.getLogger("silentsuite")!!
 
+    private const val DEBUG_DIR = "debug"
+    private const val MAX_SHARED_LOGS = 5
+
     private lateinit var context: Context
     private lateinit var preferences: SharedPreferences
 
@@ -50,6 +55,22 @@ object Logger : SharedPreferences.OnSharedPreferenceChangeListener {
 
     internal fun notificationSettingsIntent(context: Context): Intent =
         LoggingControlsActivity.newIntent(context, ActiveAccountManager.getActiveIdentity(context))
+
+    /** The system's share sheet with the newest log files, or null without any. A crash is in the file before the current one. */
+    internal fun shareIntent(context: Context): Intent? {
+        val logs = File(context.getExternalFilesDir(null) ?: return null, DEBUG_DIR)
+            .listFiles { file -> file.name.endsWith(".txt") && file.length() > 0 }.orEmpty()
+            .sortedByDescending { it.lastModified() }.take(MAX_SHARED_LOGS)
+        if (logs.isEmpty()) return null
+        val uris = logs.map { FileProvider.getUriForFile(context, context.getString(R.string.authority_log_provider), it) }
+        val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(null, uris.first()).apply {
+            uris.drop(1).forEach { addItem(ClipData.Item(it)) }
+        }
+        return Intent.createChooser(send, null)
+    }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
         if (key == AppPreferences.KEY_LOG_TO_FILE || key == AppPreferences.KEY_LOG_VERBOSE) {
@@ -89,6 +110,8 @@ object Logger : SharedPreferences.OnSharedPreferenceChangeListener {
                 val fileHandler = FileHandler(logFile.toString(), true)
                 fileHandler.formatter = PlainTextFormatter.DEFAULT
                 rootLogger.addHandler(fileHandler)
+                // So the file can be shared at once; an empty one is of no use to anybody.
+                log.info("Logging to file")
 
                 // Extras do not distinguish PendingIntents. Never retarget an older alert to a replacement row.
                 val prefIntent = notificationSettingsIntent(context)
@@ -117,7 +140,7 @@ object Logger : SharedPreferences.OnSharedPreferenceChangeListener {
     }
 
     private fun debugDir(context: Context): File? {
-        val dir = File(context.getExternalFilesDir(null), "debug")
+        val dir = File(context.getExternalFilesDir(null), DEBUG_DIR)
         if (dir.exists() && dir.isDirectory)
             return dir
 

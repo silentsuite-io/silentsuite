@@ -415,11 +415,15 @@ describe('Android Settings', () => {
     expect(screen.queryByRole('textbox')).toBeNull()
   })
 
-  it('reviews unknown changes in Account before handing off to native confirmation', async () => {
+  it('hands sign-out in Account to the one question Android asks', async () => {
+    let refuse = true
     const bridge = new FakeBridge(command => {
       const result = command.operation === 'readDeviceSettings' ? device
         : command.operation === 'readAccountSettings' ? account
-        : command.operation === 'readSignOutCount' ? { count: null } : null
+        : null
+      if (command.operation === 'reviewDeviceSignOut' && refuse) {
+        return bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+      }
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
@@ -428,12 +432,13 @@ describe('Android Settings', () => {
     await waitFor(() => expect(signOut).toBeEnabled())
     const previousState = window.history.state
     fireEvent.click(signOut)
-    const review = await screen.findByRole('dialog', { name: 'Sign out on this device?' })
-    await waitFor(() => expect(review).toHaveTextContent('Any changes that are only on this device'))
-    expect(bridge.commands.some(command => command.operation === 'reviewDeviceSignOut')).toBe(false)
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to confirmation' }))
-    await waitFor(() => expect(bridge.commands.filter(command => command.operation === 'reviewDeviceSignOut')).toHaveLength(1))
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Sign out' })).toHaveTextContent('Checking for unsynced changes…')
+    expect(await screen.findByRole('alert')).toHaveTextContent('This control is unavailable')
+    refuse = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The count of the page was not readable here, so Android is told that it is unknown.
+    expect(bridge.commands.filter(command => command.operation === 'reviewDeviceSignOut').map(command => command.args.webCount)).toEqual([-1, -1])
     await waitFor(() => expect(window.history.state).toEqual(previousState))
   })
 
@@ -550,6 +555,16 @@ describe('Android Settings', () => {
     fireEvent.click(retry)
     expect(await screen.findByText('Exports need Android sync.')).toBeVisible()
     expect(reads()).toBe(2)
+  })
+
+  it('adds a type whose first sync ends while the page is open', async () => {
+    const ready: AndroidSettingsResult<'readTransfers'>['ready'] = ['calendar', 'contacts']
+    installTransfers(ready)
+    expect(await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')).toBeVisible()
+    ready.push('tasks')
+    fireEvent(window, new Event('systemsyncchange'))
+    expect(await screen.findByRole('button', { name: /ZIP/ })).toBeVisible()
+    expect(screen.queryByText(/ZIP unavailable/)).toBeNull()
   })
 
   it('withholds partial ZIPs and limits read-only collections to export', async () => {
@@ -801,6 +816,21 @@ describe('Android Settings', () => {
     await waitFor(() => expect(email).toBeEnabled())
     await act(async () => { fireEvent.click(email) })
     expect(bridge.commands.at(-1)?.args).toMatchObject({ preview, action: 'email', kind: 'feature', email: '', include: false })
+  })
+
+  it('shares the log only while it is written', async () => {
+    let logToFile = false
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? { ...device, logToFile }
+        : command.operation === 'readAccountSettings' ? account : null }))
+    install(bridge)
+    renderSettings('diagnostics')
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Log to file' })).toBeEnabled())
+    expect(screen.queryByRole('button', { name: 'Share log' })).toBeNull()
+    logToFile = true
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Share log' }))
+    await waitFor(() => expect(bridge.commands).toContainEqual(expect.objectContaining({ operation: 'shareLog', args: {} })))
   })
 
   it.each([['Debug info', 'debug'], ['Sync diagnostics', 'scheduling']])('previews %s before sharing only its native snapshot', async (label, scope) => {
@@ -1570,13 +1600,14 @@ it('offers local reminders only on opt-in and explains retained copies and inexa
   const toggle = await screen.findByLabelText('Notify me in SilentSuite')
   expect(toggle).not.toBeChecked()
   fireEvent.click(toggle)
-  expect(await screen.findByText(/Check old Calendar copies first/)).toBeInTheDocument()
-  expect(screen.queryByText('May arrive late')).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove old Calendar copies to be reminded' }))
+  await waitFor(() => expect(bridge.commands).toContainEqual(expect.objectContaining({ operation: 'removePhoneCopies', args: { type: 'calendar' } })))
+  expect(await screen.findByText('May arrive late')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Alarms & reminders' })).toBeInTheDocument()
   retrying = true
   fireEvent(window, new Event('focus'))
   expect(await screen.findByText('Retrying reminders')).toBeInTheDocument()
-  expect(screen.queryByText(/Check old Calendar copies first/)).toBeNull()
+  expect(screen.queryByText(/Remove old Calendar copies/)).toBeNull()
   expect(toggle).toBeChecked()
   await waitFor(() => expect(toggle).toBeEnabled())
   fireEvent.click(toggle)

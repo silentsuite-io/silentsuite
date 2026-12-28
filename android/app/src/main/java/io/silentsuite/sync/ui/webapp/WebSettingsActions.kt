@@ -40,6 +40,7 @@ import io.silentsuite.sync.birthdays.BirthdayMaintenance
 import io.silentsuite.sync.birthdays.BirthdayReconciler
 import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.externalcaldav.ReplicaStatus
+import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NotesSyncCoordinator
@@ -236,9 +237,10 @@ internal class WebSettingsActions(
                 unavailable()
                 return
             }
-            var accepted = false
-            fun cancel() {
-                if (request.operation == Operation.useReport) return // Dismiss also covers interruption by pause.
+            var settled = false
+            fun decline() {
+                if (settled) return
+                settled = true
                 complete(null, WebSettingsProtocol.Error.CANCELLED)
             }
             dialog = MaterialAlertDialogBuilder(activity)
@@ -247,21 +249,18 @@ internal class WebSettingsActions(
                 .setMessage(message)
                 .setPositiveButton(positiveLabel) { _, _ ->
                     if (allowed()) {
-                        accepted = true
+                        settled = true
                         apply()
                     }
                 }
-                .setNegativeButton(android.R.string.cancel) { _, _ -> cancel() }
-                .setOnCancelListener { cancel() }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> decline() }
+                .setOnCancelListener { decline() }
                 .show().also { shown ->
                     shown.setOnDismissListener {
                         if (dialog === shown) dialog = null
-                        // On pause Android dismisses the confirmation without invoking Cancel.
-                        if (request.operation == Operation.useReport && !accepted) {
-                            activity.lifecycleScope.launch {
-                                activity.lifecycle.withResumed { complete(null, WebSettingsProtocol.Error.CANCELLED) }
-                            }
-                        }
+                        // Leaving the app closes the question without Cancel. The page waits for an answer
+                        // with its controls off, and it can only receive one after the return.
+                        if (!settled) activity.lifecycleScope.launch { activity.lifecycle.withResumed { decline() } }
                     }
                 }
         }
@@ -534,14 +533,26 @@ internal class WebSettingsActions(
                 }
                 WebSettingsProtocol.Operation.openAccountPicker -> {
                     if (dialog != null) return unavailable()
-                    dialog = NativeAccountPicker.show(activity, row, allowed, ::unavailable,
-                        cancel = { complete(null, WebSettingsProtocol.Error.CANCELLED) }) { selected ->
+                    var answered = false
+                    fun cancelPicker() {
+                        if (answered) return
+                        answered = true
+                        complete(null, WebSettingsProtocol.Error.CANCELLED)
+                    }
+                    dialog = NativeAccountPicker.show(activity, row, allowed, {
+                        answered = true
+                        unavailable()
+                    }, cancel = ::cancelPicker) { selected ->
+                        answered = true
                         val opened = WebHome.openSelected(activity, selected) ||
                             open(HomeActivity.newIntent(activity, selected))
                         done(opened)
                         if (opened) activity.closeProfile()
                     }?.also { shown ->
-                        shown.setOnDismissListener { if (dialog === shown) dialog = null }
+                        shown.setOnDismissListener {
+                            if (dialog === shown) dialog = null
+                            if (!answered) activity.lifecycleScope.launch { activity.lifecycle.withResumed { cancelPicker() } }
+                        }
                     }
                 }
                 Operation.openSignInAgain -> {
@@ -767,9 +778,8 @@ internal class WebSettingsActions(
                     }
                     val target = eligible()
                     if (target == null) unavailable()
-                    else confirm(target.title, activity.getString(R.string.web_settings_integration_permissions, row.name)) {
-                        target == eligible() && allowed() && openPermissions(target)
-                    }
+                    // Android asks its own question. One of ours in front of it would only repeat it.
+                    else done(openPermissions(target))
                 }
                 WebSettingsProtocol.Operation.setSyncInterval -> {
                     val seconds = request.integer("seconds")
@@ -937,6 +947,36 @@ internal class WebSettingsActions(
                         else R.string.app_settings_log_to_external_storage_on)) {
                         storeBoolean(prefs, AppPreferences.KEY_LOG_TO_FILE, request.enabled)
                     }
+                Operation.removePhoneCopies -> {
+                    val type = SystemSyncPolicy.Type.valueOf(request.string("type").uppercase())
+                    val target = integration(request.string("type"))
+                    if (type == SystemSyncPolicy.Type.CONTACTS) return unavailable()
+                    if (target != null && target.permissions.any { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED })
+                        return done(openPermissions(target))
+                    fun finish(result: PhoneCopies.Result) {
+                        if (result == PhoneCopies.Result.UNSENT) feedback(R.string.web_settings_remove_copies_unsent)
+                        complete(null, when (result) {
+                            PhoneCopies.Result.REMOVED -> null
+                            // The message above has said it.
+                            PhoneCopies.Result.UNSENT -> WebSettingsProtocol.Error.CANCELLED
+                            PhoneCopies.Result.UNAVAILABLE -> WebSettingsProtocol.Error.UNAVAILABLE
+                        })
+                    }
+                    activity.lifecycleScope.launch {
+                        val blocked = withContext(Dispatchers.IO) { PhoneCopies.blocked(activity, row, type) }
+                        if (!allowed()) return@launch
+                        if (blocked != null) return@launch finish(blocked)
+                        confirmAction(R.string.web_settings_remove_copies, activity.getString(
+                            if (type == SystemSyncPolicy.Type.CALENDAR) R.string.web_settings_remove_calendar_copies
+                            else R.string.web_settings_remove_task_copies, row.name), R.string.web_settings_remove_copies_action) {
+                            activity.lifecycleScope.launch {
+                                val result = withContext(Dispatchers.IO) { PhoneCopies.remove(activity, row, type) }
+                                if (allowed()) finish(result)
+                            }
+                        }
+                    }
+                }
+                Operation.shareLog -> done(Logger.shareIntent(activity)?.let(::open) == true)
                 WebSettingsProtocol.Operation.setVerboseLogging ->
                     confirmDevice(R.string.app_settings_log_verbose, activity.getString(
                         if (request.enabled) R.string.app_settings_log_verbose_summary
@@ -1182,15 +1222,15 @@ internal class WebSettingsActions(
         ContactsWriterBlock.STALE -> WebSettingsProtocol.Error.STALE
     }
 
-    private data class Integration(val authority: String, val permissions: List<String>, val title: Int)
+    private data class Integration(val authority: String, val permissions: List<String>)
 
     private fun integration(type: String): Integration? = when (type) {
         "calendar" -> Integration(CalendarContract.AUTHORITY,
-            listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), R.string.settings_caldav)
+            listOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
         "contacts" -> Integration(App.addressBooksAuthority,
-            listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS), R.string.settings_carddav)
+            listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS))
         "tasks" -> TaskProviderHandling.getWantedTaskSyncProvider(activity)?.let {
-            Integration(it.authority, it.permissions.toList(), R.string.web_settings_tasks_permissions)
+            Integration(it.authority, it.permissions.toList())
         }
         else -> null
     }

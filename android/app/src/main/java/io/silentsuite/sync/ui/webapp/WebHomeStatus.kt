@@ -5,6 +5,7 @@ package io.silentsuite.sync.ui.webapp
 import android.accounts.Account
 import android.content.ContentResolver
 import android.content.Context
+import android.util.TypedValue
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
@@ -73,6 +74,12 @@ internal class WebHomeStatus(
         button.setTextColor(ContextCompat.getColor(page, R.color.semantic_on_surface))
         button.setCompoundDrawablesRelativeWithIntrinsicBounds(icon(R.drawable.ic_error_dark, R.color.semantic_warning), null,
             icon(R.drawable.widget_month_next, R.color.semantic_on_surface_variant), null)
+    }
+
+    /** The rows are kept when the text size, display size or language changes; [refresh] sets their text again. */
+    fun configurationChanged() {
+        listOf(sync, subscription).forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f) }
+        refresh()
     }
 
     private fun current() = !activity.isFinishing && !activity.isDestroyed && WebHome.canOpen(activity, row)

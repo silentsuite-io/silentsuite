@@ -312,7 +312,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         await client.request(command)
         if (command.operation === 'confirmWebDataDeletion' && stillCurrent()) setWebData(null)
         if (command.operation === 'openSignInAgain') return
-        if (command.operation === 'setReminders' && stillCurrent()) {
+        if ((command.operation === 'setReminders' || command.operation === 'removePhoneCopies') && stillCurrent()) {
           const saved = await readReminders(client)
           if (!stillCurrent()) return
           setReminders(saved)
@@ -397,6 +397,23 @@ export function AndroidSettingsControls({ topic, plan }: {
   useEffect(() => {
     if (topic === 'transfers' && account?.useWebHome) void runRef.current({ operation: 'readTransfers', args: { offset: 0 } })
   }, [topic, account])
+
+  // A type that is missing here can finish its first sync while the page is open.
+  const incomplete = topic === 'transfers' && !destination && transfers && transfers.ready.length < integrationTypes.length
+    ? transfers.offset : undefined
+  useEffect(() => {
+    if (incomplete === undefined) return
+    const reread = () => {
+      const client = clientRef.current
+      if (!client || changing.current) return
+      const request = readSequence.current
+      void client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
+        if (clientRef.current === client && request === readSequence.current) setTransfers({ ...page, offset: incomplete })
+      }, () => {})
+    }
+    window.addEventListener('systemsyncchange', reread)
+    return () => window.removeEventListener('systemsyncchange', reread)
+  }, [incomplete])
 
   // Android draws its own screens, so one choice sets both. The app's part works without Android.
   const chooseTheme = (mode: typeof themeModes[number]) => {
@@ -591,8 +608,6 @@ export function AndroidSettingsControls({ topic, plan }: {
     const reminderStatus = !reminders?.enabled ? null
       : reminders.retrying ? t('remindersRetrying')
       : !reminders.permitted ? t('notificationsOff')
-      : blocked.length === 2 ? t('remindersBothBlocked')
-      : blocked[0] ? t('remindersBlocked', { type: integrationLabels[blocked[0]] })
       : !reminders.exact ? t('remindersLate')
       : reminders.limited ? t('remindersLimited') : null
     return (
@@ -614,6 +629,9 @@ export function AndroidSettingsControls({ topic, plan }: {
           <Group>
             <SwitchRow label={t('enableReminders')} checked={reminders.enabled} onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
             {reminderStatus && <div role="status"><NoticeRow>{reminderStatus}</NoticeRow></div>}
+            {reminders.enabled && !reminders.retrying && blocked.map(type => (
+              <Row key={type} label={t('remindersBlocked', { type: integrationLabels[type] })} onClick={open({ operation: 'removePhoneCopies', args: { type } })} />
+            ))}
             {reminders.enabled && !reminders.exact && <Row label={t('exactAlarmSettings')} onClick={open({ operation: 'openExactAlarms', args: {} })} />}
           </Group>
         )}
@@ -717,6 +735,7 @@ export function AndroidSettingsControls({ topic, plan }: {
       <>
         <Group>
           <SwitchRow label={t('logToFile')} checked={device?.logToFile} onChange={enabled => void run({ operation: 'setLogToFile', args: { enabled } })} />
+          {device?.logToFile && <Row label={t('shareLog')} onClick={open({ operation: 'shareLog', args: {} })} />}
           <SwitchRow label={t('verboseLogging')} checked={device?.verboseLogging} onChange={enabled => void run({ operation: 'setVerboseLogging', args: { enabled } })} />
           <Row label={t('debugInfo')} onClick={showReport('debug')} />
           <Row label={t('schedulingDiagnostics')} onClick={showReport('scheduling')} />
