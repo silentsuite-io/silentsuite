@@ -206,6 +206,7 @@ fn event(title: &str, day: i32) -> EventDraft {
         second: 0,
     };
     EventDraft {
+        labels: None,
         calendar_id: "personal".to_owned(),
         title: title.to_owned(),
         location: String::new(),

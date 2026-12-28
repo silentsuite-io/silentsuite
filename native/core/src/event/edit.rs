@@ -238,6 +238,19 @@ pub(crate) fn set_stamp(component: &mut Component, name: &str, now: i64) {
     component.set(name, Form::Utc.line(name, &[now]));
 }
 
+fn set_labels(component: &mut Component, labels: &[String]) {
+    let labels: Vec<_> = labels
+        .iter()
+        .map(|s| crate::ical::escape(s.trim()))
+        .filter(|s| !s.is_empty())
+        .collect();
+    if labels.is_empty() {
+        component.remove("CATEGORIES");
+    } else {
+        component.set("CATEGORIES", format!("CATEGORIES:{}", labels.join(",")));
+    }
+}
+
 fn new_event(draft: &EventDraft, form: &Form, stamp: &Stamp) -> Result<Component> {
     let mut event = Component::new("VEVENT");
     event.add(format!("UID:{}", stamp.uid));
@@ -249,18 +262,34 @@ fn new_event(draft: &EventDraft, form: &Form, stamp: &Stamp) -> Result<Component
     event.set_text("SUMMARY", &draft.title);
     event.set_text("LOCATION", &draft.location);
     event.set_text("DESCRIPTION", &draft.description);
+    if let Some(labels) = &draft.labels {
+        set_labels(&mut event, labels);
+    }
     Ok(event)
 }
 
 pub(crate) fn check_reminder(span: &EventSpan, minutes: i32) -> Result<()> {
-    let first = match span {
-        EventSpan::AllDay { .. } => -1439,
-        EventSpan::Timed { .. } => 0,
-    };
+    check_minutes(matches!(span, EventSpan::AllDay { .. }), minutes)
+}
+
+fn check_minutes(all_day: bool, minutes: i32) -> Result<()> {
+    let first = if all_day { -1439 } else { 0 };
     if !(first..=525_600).contains(&minutes) {
         return Err(invalid("the reminder is outside the allowed range"));
     }
     Ok(())
+}
+
+/// Switch a reminder to the other type of event, as in EventDialog.
+/// The editor retains the old choice for a switch back before the next edit.
+#[uniffi::export]
+pub fn switch_reminder(minutes: i32, to_all_day: bool) -> Result<i32> {
+    check_minutes(!to_all_day, minutes)?;
+    Ok(if to_all_day {
+        minutes / 1440 * 1440 - 540
+    } else {
+        (minutes + 1439) / 1440 * 1440
+    })
 }
 
 // As in buildAlarmTrigger in packages/core/src/models/calendar-event.ts.
@@ -312,7 +341,12 @@ pub(crate) fn create_with_reminder(
         check_reminder(&draft.span, minutes)?;
         let mut alarm = Component::new("VALARM");
         alarm.add("ACTION:DISPLAY".to_owned());
-        alarm.add(format!("TRIGGER:{}", trigger(minutes)));
+        let local = if matches!(draft.span, EventSpan::AllDay { .. }) {
+            ";X-SILENTSUITE-LOCAL=TRUE"
+        } else {
+            ""
+        };
+        alarm.add(format!("TRIGGER{local}:{}", trigger(minutes)));
         alarm.set_text("DESCRIPTION", draft.title.trim());
         event.add_inner(alarm);
     }
@@ -340,7 +374,11 @@ pub(crate) fn update(
                 return Err(invalid("one occurrence cannot change its repeat rule"));
             }
             let form = form.after(&before.span, &draft.span)?;
-            separate(&event, document, key, &form, draft, stamp)
+            let mut one = draft.clone();
+            if draft.labels == before.labels {
+                one.labels = None;
+            }
+            separate(&event, document, key, &form, &one, stamp)
         }
         _ if draft.span != before.span && form != Form::of(&event) => Err(unsupported(
             "an occurrence with another time zone than its series cannot move the series",
@@ -471,11 +509,15 @@ fn separate(
         // It was a plain instant, and the user did not choose UTC now.
         own.remove(CHOSEN_ZONE);
     }
-    own.copy_from(
-        &source,
-        &["STATUS", "TRANSP", "CLASS", "CATEGORIES"],
-        "VALARM",
-    );
+    own.copy_from(&source, &["STATUS", "TRANSP", "CLASS"], "VALARM");
+    if draft.labels.is_none() {
+        let labels = if source.property("CATEGORIES").is_some() {
+            &source
+        } else {
+            document.main()
+        };
+        own.copy_properties(labels, &["CATEGORIES"]);
+    }
     let mut separated = Document::new(own);
     separated.copy_time_zones(&document);
     take_out(event, &mut document, key, stamp);
@@ -506,6 +548,13 @@ fn update_all(
         }
     }
 
+    // A changed occurrence can have its own labels. Editing another field
+    // must not copy those labels onto the series.
+    if draft.labels != before.labels {
+        if let Some(labels) = &draft.labels {
+            set_labels(document.main_mut(), labels);
+        }
+    }
     let old_form = Form::of(event);
     let mut form = old_form.clone();
     let mut repeat = draft.repeat.clone();
@@ -599,6 +648,24 @@ fn update_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reminder_times_match_the_web_editor() {
+        let data = include_str!("../../../../packages/core/fixtures/event-reminders.json");
+        type Example = (&'static str, i32, &'static str, Option<i32>);
+        let cases: Vec<Example> = serde_json::from_str(data).unwrap();
+        for (raw, minutes, canonical, all_day) in cases {
+            let offset = super::super::alarms::read_offset(raw);
+            assert_eq!(offset, Some(-i64::from(minutes) * 60_000));
+            assert_eq!(trigger(minutes), canonical);
+            assert_eq!(switch_reminder(minutes, true).ok(), all_day);
+            let midnight = minutes.div_euclid(1440) * 1440;
+            let timed = switch_reminder(all_day.unwrap_or(minutes), false).unwrap();
+            assert_eq!(timed, midnight.max(0));
+        }
+        assert!(switch_reminder(-1440, false).is_err());
+        assert!(switch_reminder(525601, true).is_err());
+    }
 
     const BERLIN: &str = "Europe/Berlin";
     /// 1 June 2026, 12:00 in UTC. It is a Monday.
@@ -727,7 +794,7 @@ mod tests {
         assert!(save(&draft, Some(-1440)).is_err());
         for (minutes, expected) in [(-540, "PT9H"), (-570, "PT570M"), (-1439, "PT1439M")] {
             let content = save(&draft, Some(minutes)).unwrap();
-            assert!(content.contains(&format!("TRIGGER:{expected}\r\n")));
+            assert!(content.contains(&format!("TRIGGER;X-SILENTSUITE-LOCAL=TRUE:{expected}\r\n")));
         }
     }
 
@@ -764,6 +831,44 @@ mod tests {
             Ok(Edited::Content(series, Some(own))) => (series, own),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn older_drafts_without_labels_do_not_remove_categories() {
+        let original = item(&format!("{DAILY}\nCATEGORIES:Work"));
+        let mut stored = serde_json::to_value(&shown(&original)[0].2).unwrap();
+        stored.as_object_mut().unwrap().remove("labels");
+        let draft: EventDraft = serde_json::from_value(stored).unwrap();
+        assert_eq!(draft.labels, None);
+        let renamed = change_all(&original, 1, |now| {
+            now.labels = draft.labels;
+            now.title = "Renamed".to_owned();
+        });
+        assert!(renamed.contains("CATEGORIES:Work"));
+    }
+
+    #[test]
+    fn event_labels_preserve_untouched_lines_and_stay_with_the_chosen_scope() {
+        let categories = "CATEGORIES;LANGUAGE=en:Work,Side\\, project";
+        let original = item(&format!("{DAILY}\n{categories}"));
+        let renamed = change_all(&original, 1, |draft| {
+            assert_eq!(draft.labels.as_ref().unwrap(), &["Work", "Side, project"]);
+            draft.title = "Renamed".to_owned();
+        });
+        assert!(renamed.contains(categories));
+        let (series, single) = separate_one(&renamed, 2);
+        assert!(series.contains(categories) && single.contains(categories));
+        let changed = change(&original, 3, EditScope::ThisOccurrence, |draft| {
+            draft.labels = Some(vec!["A,B".into(), "C;D".into()]);
+        });
+        let Ok(Edited::Content(series, Some(one))) = changed else {
+            panic!("expected a separate labeled occurrence");
+        };
+        assert!(series.contains(categories));
+        assert!(one.contains("CATEGORIES:A\\,B,C\\;D"));
+        assert!(!one.contains(categories));
+        let cleared = change_all(&renamed, 1, |draft| draft.labels = Some(Vec::new()));
+        assert!(!cleared.contains("CATEGORIES"));
     }
 
     #[test]
@@ -821,6 +926,7 @@ mod tests {
                 },
             ] {
                 let draft = EventDraft {
+                    labels: None,
                     calendar_id: "home".to_owned(),
                     title: "Müller; 日本, \\n".to_owned(),
                     location: String::new(),
@@ -981,6 +1087,7 @@ mod tests {
         };
         let new = |last_day: i32| {
             let draft = EventDraft {
+                labels: None,
                 calendar_id: "home".to_owned(),
                 title: "New".to_owned(),
                 location: String::new(),

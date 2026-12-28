@@ -270,14 +270,18 @@ impl Component {
 
     /// Takes over the properties with these names and the components of one kind as they are.
     pub(crate) fn copy_from(&mut self, from: &Self, names: &[&str], components: &str) {
+        self.copy_properties(from, names);
+        let end = self.0.len() - 1;
+        let wanted = from.inner(components).into_iter();
+        self.0.splice(end..end, wanted.flat_map(|block| block.0));
+    }
+
+    pub(crate) fn copy_properties(&mut self, from: &Self, names: &[&str]) {
         for name in names {
             for at in from.lines_of(name) {
                 self.add(from.0[at].clone());
             }
         }
-        let end = self.0.len() - 1;
-        let wanted = from.inner(components).into_iter();
-        self.0.splice(end..end, wanted.flat_map(|block| block.0));
     }
 
     /// The components of one kind in it.

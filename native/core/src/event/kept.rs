@@ -65,6 +65,7 @@ pub(crate) fn fit(
         if let Some(shown) = now.occurrence(key, host) {
             let texts = texts_of(&shown);
             let draft = EventDraft {
+                labels: texts.labels,
                 title: texts.title,
                 location: texts.location,
                 description: texts.description,
@@ -154,6 +155,11 @@ pub(crate) fn with_texts(before: &EventDraft, typed: &EventDraft, now: EventDraf
         }
     };
     EventDraft {
+        labels: if typed.labels.is_some() && typed.labels != before.labels {
+            typed.labels.clone()
+        } else {
+            now.labels
+        },
         title: pick(&before.title, &typed.title, now.title),
         location: pick(&before.location, &typed.location, now.location),
         description: pick(&before.description, &typed.description, now.description),
@@ -163,6 +169,7 @@ pub(crate) fn with_texts(before: &EventDraft, typed: &EventDraft, now: EventDraf
 
 fn with_all_texts(typed: &EventDraft, now: EventDraft) -> EventDraft {
     EventDraft {
+        labels: typed.labels.clone().or(now.labels),
         title: typed.title.clone(),
         location: typed.location.clone(),
         description: typed.description.clone(),

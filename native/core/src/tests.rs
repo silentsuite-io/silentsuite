@@ -52,6 +52,7 @@ fn days_of(client: &CoreClient, title: &str) -> Vec<(i32, i32)> {
 
 fn draft(title: &str, date: CivilDate) -> EventDraft {
     EventDraft {
+        labels: None,
         calendar_id: "personal".to_owned(),
         title: title.to_owned(),
         location: String::new(),

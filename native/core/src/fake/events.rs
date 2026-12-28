@@ -46,7 +46,7 @@ impl FakeAccount {
                 EventSpan::AllDay { .. } => None,
             },
             notes_start: draft.description.chars().take(200).collect(),
-            labels: Vec::new(),
+            labels: draft.labels.unwrap_or_default(),
             calendar_id: draft.calendar_id,
             title: draft.title,
             location: draft.location,
@@ -75,7 +75,8 @@ impl FakeAccount {
                 continue;
             };
             let draft = &event.draft;
-            let fields = [&draft.title, &draft.description, &draft.location];
+            let labels = draft.labels.as_deref().unwrap_or_default().join(" ");
+            let fields = [&draft.title, &draft.description, &draft.location, &labels];
             if !fields
                 .iter()
                 .any(|text| crate::lists::folded(text).contains(&query))
@@ -228,6 +229,9 @@ impl FakeAccount {
         let mut event = event.clone();
         let opened = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
         let scope = event.scope(scope);
+        if draft.labels.is_none() {
+            draft.labels.clone_from(&opened.labels);
+        }
         if scope == EditScope::ThisOccurrence && replaces.is_some() {
             // The rule can have changed after the app read the kept draft.
             draft.repeat = opened.repeat.clone();

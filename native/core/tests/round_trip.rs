@@ -312,6 +312,7 @@ fn draft(calendar: &str, title: &str, day: i32) -> EventDraft {
         second: 0,
     };
     EventDraft {
+        labels: None,
         calendar_id: calendar.to_owned(),
         title: title.to_owned(),
         location: String::new(),
@@ -1324,7 +1325,7 @@ fn file_import_asks_again_and_consumes_each_choice_once() {
     let event = event("Milk", "RRULE:FREQ=DAILY;COUNT=3\r\n");
     for (kind, id, name, input, list) in [
         (ListKind::Event, calendar, "a.ics", event.as_str(), ""),
-        (ListKind::Task, tasks, "b.ics", task, "tasks"),
+        (ListKind::Task, tasks.clone(), "b.ics", task, "tasks"),
         (ListKind::Contact, contacts, "c.vcf", card, "contacts"),
         (ListKind::Note, notes, "d.md", "Milk", "notes"),
     ] {
@@ -1388,4 +1389,48 @@ fn file_import_asks_again_and_consumes_each_choice_once() {
             wait_until("sync after clearing", || phase(&client) == SyncPhase::Idle);
         }
     }
+
+    // Force a sync after the first acknowledged batch. Only the original
+    // confirmation may authorize the last task, even with a new sync cursor.
+    block_on(client.sync_now()).unwrap();
+    wait_until("sync before task import", || {
+        phase(&client) == SyncPhase::Idle
+    });
+    let csv = ImportFile {
+        name: "tasks.csv".into(),
+        bytes: format!("CONTENT\n{}", "Task\n".repeat(21)).into_bytes(),
+        modified_ms: None,
+    };
+    let plan = client.preview_import(ListKind::Task, tasks.clone(), vec![csv], false);
+    let plan = block_on(plan).unwrap();
+    let mut choice = Some(DuplicateChoice::Skip);
+    for _ in 0..50 {
+        let step = block_on(client.import_step(plan.id.clone(), choice.take())).unwrap();
+        if step.done {
+            assert_eq!(step.saved, 21);
+            break;
+        }
+    }
+    let before = block_on(client.list_controls(tasks.clone())).unwrap();
+    assert_eq!(before.count, 21);
+    let mut revision = Some(before.revision);
+    let mut batches = Vec::new();
+    for _ in 0..50 {
+        let Some(token) = revision.take() else { break };
+        let step = block_on(client.clear_list(tasks.clone(), token)).unwrap();
+        assert_eq!(step.status, ListStatus::Done);
+        revision = step.next_revision;
+        if step.deleted > 0 {
+            batches.push(step.deleted);
+            if batches.len() == 1 {
+                block_on(client.sync_now()).unwrap();
+            }
+        }
+    }
+    assert!(revision.is_none());
+    assert_eq!(batches, [20, 1]);
+    let stored = other_client(USER, &["tasks", "show"], "");
+    assert!(serde_json::from_str::<Vec<Value>>(&stored)
+        .unwrap()
+        .is_empty());
 }
