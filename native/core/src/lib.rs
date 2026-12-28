@@ -334,7 +334,9 @@ impl CoreClient {
     /// is stored.
     ///
     /// With `AllOccurrences`, a move within the week can change one named weekday without
-    /// shifting its neighbours. A collision, a change in order or an unsupported pattern
+    /// shifting its neighbours. Moving a single monthly date or numbered weekday within
+    /// its month follows that position in later months, including excluded dates.
+    /// A collision, a change in order or an unsupported pattern
     /// returns `RepeatDaysFixed`. A whole-week move shifts every slot. Individual overrides
     /// keep their own time and text.
     ///

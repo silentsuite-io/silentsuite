@@ -1,6 +1,7 @@
 //! Changes to stored events. A change writes anew only the lines it is about; everything else in
 //! the item stays, known or not.
 
+mod monthly;
 mod split;
 
 use jiff::tz::TimeZone;
@@ -532,12 +533,16 @@ pub(crate) fn moved_key(
     let Some(key) = key else {
         return Some(after.key(after.start_at(host), host));
     };
-    // When just one weekday moved, the first slot can stay on its
-    // old day. The opened slot follows the date in the draft instead.
+    // With named days the anchor and the opened slot can shift by
+    // different distances. Follow the date the user actually chose.
     let rule = before.repeat_rule(host);
-    let civil = if matches!(&rule, RepeatRule::Every { weekdays, .. } if weekdays.len() > 1)
+    let moved_selector = match &rule {
+        RepeatRule::Every { weekdays, .. } => weekdays.len() > 1 && after.repeat_rule(host) != rule,
+        RepeatRule::Pattern { .. } => before.rule != after.rule,
+        _ => false,
+    };
+    let civil = if moved_selector
         && rule == draft.repeat
-        && after.repeat_rule(host) != rule
         && before.occurrence(Some(key), host)?.event.replaces.is_none()
     {
         times(&draft.span).ok()?.0
@@ -722,10 +727,37 @@ fn update_all(
         let days = moved_first.div_euclid(DAY_MS) - first.div_euclid(DAY_MS);
         let opened_day = date(super::day_of(opened))?;
         let first_day = date(super::day_of(first))?;
-        let Some((rule, shift)) = move_rule(&before.repeat, &repeat, days, opened_day, first_day)?
+        let month = if days != 0
+            && matches!(
+                repeat,
+                RepeatRule::Pattern {
+                    frequency: RepeatFrequency::Monthly | RepeatFrequency::Yearly,
+                    ends: RepeatEnd::AfterCount { .. } | RepeatEnd::Forever,
+                    ..
+                }
+            )
+            && repeat == before.repeat
+            && !changed_slot
+            && form == old_form
+            && document.main().can_replace_value("RRULE")
+        {
+            let to = date(super::day_of(start))?;
+            monthly::prepare(event.rule.as_deref().ok_or_else(damaged)?, opened_day, to)
+        } else {
+            None
+        };
+        // A changed monthly selector supplies its own per-month day shift.
+        let delta = if month.is_some() { 0 } else { days };
+        let Some((rule, shift)) = move_rule(&before.repeat, &repeat, delta, opened_day, first_day)?
         else {
             return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         };
+        if let Some(movement) = &month {
+            if movement.target(first_day).is_none() {
+                return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
+            }
+            document.main_mut().set("RRULE", movement.line.clone());
+        }
         if shift.selective() {
             if changed_slot || form != old_form {
                 return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
@@ -746,7 +778,16 @@ fn update_all(
         }
         let target = |civil: i64| -> Result<i64> {
             let day = date(super::day_of(civil))?;
-            Ok(civil + moved_by + (shift.at(day) - days) * DAY_MS)
+            let distance = match &month {
+                Some(movement) => {
+                    let next = movement.target(day).ok_or_else(|| {
+                        unsupported("an exception is outside the monthly pattern")
+                    })?;
+                    i64::from(next.day() - day.day())
+                }
+                None => shift.at(day),
+            };
+            Ok(civil + moved_by + (distance - days) * DAY_MS)
         };
         repeat = rule;
         let anchor = target(first)?;
@@ -953,6 +994,29 @@ mod tests {
             .collect();
         shown.sort_by_key(|(at, ..)| *at);
         shown
+    }
+
+    #[test]
+    fn month_moves_use_the_position_in_each_month() {
+        for (old, new) in [
+            ("BYMONTHDAY=1", "BYMONTHDAY=10"),
+            ("BYDAY=1MO", "BYDAY=2WE"),
+            ("BYDAY=MO;BYSETPOS=1", "BYDAY=WE;BYSETPOS=2"),
+        ] {
+            let original = weekly(&format!("FREQ=MONTHLY;{old};COUNT=4"));
+            let moved = change_all(&original, 1, |d| d.span = timed(10, 10));
+            assert!(moved.contains(&format!("RRULE:FREQ=MONTHLY;{new};COUNT=4")));
+            assert!(moved.contains("DTSTART;TZID=Europe/Berlin:20260610T100000"));
+        }
+        let original = item(&format!(
+            "{}\nEXDATE;TZID=Europe/Berlin:20260706T100000",
+            DAILY.replace("FREQ=DAILY;COUNT=5", "FREQ=MONTHLY;BYDAY=1MO;COUNT=4")
+        ));
+        let moved = change_all(&original, 1, |d| d.span = timed(10, 10));
+        assert!(moved.contains("EXDATE;TZID=Europe/Berlin:20260708T100000"));
+        let last = change_all(&original, 1, |d| d.span = timed(30, 10));
+        assert!(last.contains("BYDAY=-1TU"));
+        assert!(last.contains("EXDATE;TZID=Europe/Berlin:20260728T100000"));
     }
 
     #[test]
@@ -1488,10 +1552,20 @@ mod tests {
             );
         }
         let monthly = weekly("FREQ=MONTHLY;BYDAY=1MO");
-        assert_eq!(
-            change(&monthly, 1, all, |draft| draft.span = timed(2, 10)),
-            refused
-        );
+        let edited = change_all(&monthly, 1, |draft| draft.span = timed(2, 10));
+        assert!(edited.contains("RRULE:FREQ=MONTHLY;BYDAY=1TU"));
+        assert_eq!(times_of(&edited), [(2, 10)]);
+        for parts in [
+            "BYDAY=1MO,2TU",
+            "BYDAY=MO,TU;BYSETPOS=1",
+            "BYDAY=1MO;UNTIL=20261201",
+        ] {
+            let rule = weekly(&format!("FREQ=MONTHLY;{parts}"));
+            assert_eq!(
+                change(&rule, 1, all, |draft| draft.span = timed(2, 10)),
+                refused
+            );
+        }
 
         // Another time, a whole week, or other weekdays are all possible.
         let edited = change_all(&content, 3, |draft| draft.span = timed(3, 15));
