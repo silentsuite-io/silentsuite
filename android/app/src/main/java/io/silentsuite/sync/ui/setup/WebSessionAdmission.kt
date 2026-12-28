@@ -94,7 +94,7 @@ internal class WebSessionAdmission(private val context: Context) {
         if (!App.postLoginBootstrapSucceeded || !PostLoginSetupMigration.isBootstrapped(context))
             return Outcome.Rejected("failed")
         val base = server.base.toString()
-        return HttpClient.Builder(context, networkLogging = false).build().use { http ->
+        return HttpClient.Builder(context, networkLogging = false).setForeground(true).build().use { http ->
             val attempt = OwnServerSignIn(server, codes)
             val client = attempt.client(EtebaseClientCertificates.httpClient(context, http.okHttpClient, base))
             val session = try {

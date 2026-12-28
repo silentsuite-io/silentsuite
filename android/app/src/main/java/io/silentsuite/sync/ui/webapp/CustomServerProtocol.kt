@@ -52,12 +52,11 @@ internal object CustomServerProtocol {
         Rule(setOf("GET"), "invitation/outgoing/fetch_user_profile/"),
         Rule(setOf("POST"), "invitation/outgoing/"),
         Rule(setOf("DELETE"), "invitation/outgoing/$UID/"),
-        // Calendar connections and sharing with other apps, where the server offers them.
+        // Calendar connections, where the server offers them. Sharing with other apps is not in the Android page, and
+        // its grants answer with a password that works outside the app.
         Rule(setOf("POST"), "hosted-caldav/$WORD(?:/$WORD){0,3}"),
-        Rule(setOf("GET", "POST", "DELETE"), "outbound-caldav/$WORD(?:/$WORD){0,5}"),
     )
-    private val queryNames = setOf("stoken", "iterator", "limit", "withCollection", "prefetch", "username",
-        "kinds", "availability", "grantsV2", "calendarNames", "calendarColors")
+    private val queryNames = setOf("stoken", "iterator", "limit", "withCollection", "prefetch", "username")
     private val queryValue = Regex("(?:[A-Za-z0-9_.~@+!$'()*,;:/-]|%[0-9A-Fa-f]{2}){0,1024}")
     private val types = setOf("application/msgpack", "application/json")
 

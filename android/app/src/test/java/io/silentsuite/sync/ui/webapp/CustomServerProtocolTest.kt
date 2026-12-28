@@ -40,7 +40,6 @@ class CustomServerProtocolTest {
             "DELETE" to "invitation/incoming/i1/", "POST" to "invitation/incoming/i1/accept/",
             "GET" to "invitation/outgoing/fetch_user_profile/", "POST" to "invitation/outgoing/",
             "DELETE" to "invitation/outgoing/i1/", "POST" to "hosted-caldav/sources/0a-1/pause",
-            "GET" to "outbound-caldav/capability", "DELETE" to "outbound-caldav/grants/g1",
         )
         for ((method, path) in calls) assertEquals(api + path, url(method, path))
         assertEquals(api + "collection/list_multi/?limit=50&stoken=a_B-c%3D", url("POST", "collection/list_multi/", "limit=50&stoken=a_B-c%3D"))
@@ -55,7 +54,8 @@ class CustomServerProtocolTest {
             "POST" to "authentication/whoami/", "GET" to "https://other.example.test/", "GET" to "//other.example.test/",
             "GET" to "collection/c1/item/../../../authentication/logout/", "GET" to "collection//item/", "GET" to "collection/c1?x=1",
             "GET" to "collection/c1/#", "GET" to "collection/c1/item/i1/chunk/k1/", "GET" to "collection/c1\\item/",
-            "GET" to "collection/c1/item/\n")) assertNull("$method $path", url(method, path))
+            "GET" to "collection/c1/item/\n", "GET" to "outbound-caldav/capability", "POST" to "outbound-caldav/grants",
+            "DELETE" to "outbound-caldav/grants/g1")) assertNull("$method $path", url(method, path))
     }
 
     @Test fun namesCannotStepOutOfTheirSegment() {
