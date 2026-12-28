@@ -107,7 +107,7 @@ struct SignInView: View {
                 .labelsHidden()
                 .focused($focus, equals: .password)
                 .accessibilityIdentifier("password")
-                IconButton(icon: showsPassword ? .eyeOff : .eye,
+                IconButton(icon: showsPassword ? .eye : .eyeOff,
                            name: showsPassword ? "Hide password" : "Show password", box: 24) {
                     showsPassword.toggle()
                     focus = .password
@@ -137,13 +137,13 @@ struct SignInView: View {
     }
 
     private func submit() async {
+        showsPassword = false
         // The open editor keeps its draft and destination from the previous session.
         if case .ended(let owner, let address, let hosted) = editorSession,
            username != owner || isOwnServer == hosted || (isOwnServer && server != address) {
             problem = String(localized: "Use the same account and server to continue editing. Sign out first to switch accounts.")
             return
         }
-        showsPassword = false
         isBusy = true
         problem = nil
         defer { isBusy = false }

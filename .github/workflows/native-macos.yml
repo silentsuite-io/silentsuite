@@ -176,8 +176,9 @@ jobs:
               picture="$RUNNER_TEMP/pictures/${name%%_*}.png"
               cp "$raw/$file" "$picture"
               height=$(sips -g pixelHeight "$picture" | awk '/pixelHeight/ {print $2}')
-              case $name in *-1280_*) sips -m '/System/Library/ColorSync/Profiles/sRGB Profile.icc' \
-                --cropOffset $((height - 800)) 0 -c 800 1280 "$picture" >/dev/null ;; esac
+              case $name in *-1280_*) width=1280 ;; *-768_*) width=768 ;; *) continue ;; esac
+              sips -m '/System/Library/ColorSync/Profiles/sRGB Profile.icc' \
+                --cropOffset $((height - 800)) 0 -c 800 "$width" "$picture" >/dev/null
             done
           sips -g pixelWidth -g pixelHeight "$RUNNER_TEMP"/pictures/*.png | tail -6
           xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/pictures.xcresult" |

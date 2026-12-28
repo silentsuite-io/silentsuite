@@ -177,6 +177,7 @@ final class PictureTests: AppTestCase {
         app.buttons["Add calendar"].click()
         let listName = app.textFields["list-name"]
         XCTAssertTrue(listName.waitForExistence(timeout: 5), app.debugDescription)
+        type("Sport", into: listName)
         take("calendar-add")
         app.typeKey(.escape, modifierFlags: [])
         app.buttons["Open Work actions"].click()
@@ -208,6 +209,25 @@ final class PictureTests: AppTestCase {
         choose("Discard", in: app)
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 5), app.debugDescription)
-        take("app-sign-in")
+        take("signin-form")
+        type("Sample only", into: app.secureTextFields["password"])
+        app.buttons["Show password"].click()
+        XCTAssertTrue(app.buttons["Hide password"].waitForExistence(timeout: 5))
+        take("signin-reveal")
+        app.buttons["Hide password"].click()
+
+        app.launchArguments = ["--demo", "--narrow-window"]
+        app.launch()
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30))
+        XCTAssertEqual(window.frame.width, 768, accuracy: 1)
+        if app.buttons["Collapse sidebar"].exists { app.buttons["Collapse sidebar"].click() }
+        XCTAssertTrue(app.buttons["Expand sidebar"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.6)
+        screenshot(app, "calendar-week-\(theme)-768")
+        app.buttons["Month"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
+        assertFullMonthRow(app)
+        Thread.sleep(forTimeInterval: 0.6)
+        screenshot(app, "calendar-month-\(theme)-768")
     }
 }
