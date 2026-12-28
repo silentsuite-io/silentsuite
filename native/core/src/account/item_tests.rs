@@ -887,3 +887,35 @@ fn a_kept_rename_never_overwrites_new_text_and_a_lost_copy_answer_is_safe() {
     assert_eq!(contents[uid], "New paragraphs");
     assert!(contents.values().any(|text| text == &opened.draft.text));
 }
+
+#[test]
+fn all_four_kinds_survive_a_restart_without_cached_lists() {
+    let device = Device::new(false);
+    let list = device.other.add_collection(Kind::Task, "Tasks");
+    let book = device.other.add_collection(Kind::Contact, "Contacts");
+    let notes = device.other.add_collection(Kind::Note, "Ideas");
+    let mut account = started(&device);
+    // Lose the answer to the first upload. The others cannot leave the device.
+    device.line.loses.set(Loses::Answers);
+    waits(create(&mut account, &device.calendar, "Lunch"));
+    device.line.loses.set(Loses::Everything);
+    waits(account.create_task(new_task(&list, "Tea"), None));
+    waits(account.create_contact(new_contact(&book, "Ada"), &KEEP, None));
+    waits(Ok(account.create_note(markdown(&notes), None).unwrap().result));
+    account.set_offline_copy(false).unwrap();
+    drop(account);
+
+    let account = device.start_offline();
+    assert!(calendars(&account).is_empty());
+    let pending = entries(&account);
+    assert_eq!(pending.len(), 4);
+    assert!(pending.iter().all(|change| change.stored));
+    drop(account);
+
+    let account = started(&device);
+    assert!(entries(&account).is_empty());
+    assert_eq!(on_server(&device), ["Lunch"]);
+    for id in [&list, &book, &notes] {
+        assert_eq!(device.other.contents(id).len(), 1);
+    }
+}

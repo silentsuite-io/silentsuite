@@ -524,3 +524,23 @@ fn an_alarm_at_the_mark_has_rung_and_one_an_hour_ago_rings() {
     assert_eq!(due(&fixed, at(9, 45), at(9, 46)), []);
     assert_eq!(due(&fixed, at(9, 45) - 1, at(9, 45) + LATE_MS).len(), 1);
 }
+
+#[test]
+fn a_missed_reminder_waits_for_refill_and_rings_only_once_without_a_cache() {
+    let device = device(&[lunch()]);
+    let mut account = device.start_offline();
+    assert_eq!(take(&mut account, at(9, 44)), nothing());
+    account.set_offline_copy(false).unwrap();
+    drop(account);
+
+    let mut account = device.start_offline();
+    assert_eq!(take(&mut account, at(9, 45)), nothing());
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(take(&mut account, at(9, 46)), ["Lunch"]);
+    drop(account);
+
+    let mut account = device.start();
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(take(&mut account, at(9, 47)), nothing());
+}
