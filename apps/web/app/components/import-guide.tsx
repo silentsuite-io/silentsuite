@@ -102,7 +102,7 @@ export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (
         </a>
         <button type="button" className={action} onClick={() => onExit('closed')}>{t('finish')}</button>
       </>}
-      <button type="button" className={link} onClick={() => onExit('pending')}>{t('later')}</button>
+      <div><button type="button" className={link} onClick={() => onExit('pending')}>{t('later')}</button></div>
     </section>
   )
 }
