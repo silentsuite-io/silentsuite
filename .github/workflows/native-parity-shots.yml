@@ -4,7 +4,7 @@ name: Reference pictures of the web app
 # See native/parity/capture.mjs.
 on:
   push:
-    branches: [feature/native-parity-web-extras]
+    branches: [feature/native-parity-web-import]
   workflow_dispatch:
     inputs:
       sizes:
