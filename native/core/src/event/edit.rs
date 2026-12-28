@@ -549,7 +549,8 @@ pub(crate) fn moved_key(
         RepeatRule::Pattern { .. } => before.rule != after.rule,
         _ => false,
     };
-    let kept_pattern = draft.repeat == RepeatRule::Custom && matches!(rule, RepeatRule::Pattern { .. });
+    let kept_pattern =
+        draft.repeat == RepeatRule::Custom && matches!(rule, RepeatRule::Pattern { .. });
     let civil = if moved_selector
         && (rule == draft.repeat || kept_pattern)
         && before.occurrence(Some(key), host)?.event.replaces.is_none()
@@ -1066,9 +1067,8 @@ mod tests {
             start.date.day = 8;
             end.date.day = 8;
         }
-        let edited = stamped(|stamp| {
-            update(&original, july.key, &draft, EditScope::AllOccurrences, stamp)
-        });
+        let all = EditScope::AllOccurrences;
+        let edited = stamped(|stamp| update(&original, july.key, &draft, all, stamp));
         let Ok(Edited::Content(text, None)) = edited else {
             panic!("{edited:?}");
         };
@@ -1300,6 +1300,14 @@ mod tests {
             assert!(change(&original, 2, scope, |_| {}).is_err());
         }
         assert!(change(&item(DAILY), 1, all, |d| d.span = draft.span).is_err());
+    }
+
+    #[test]
+    fn known_series_with_an_unknown_exception_zone_cannot_be_cut() {
+        let series = item(&format!("{DAILY}\nEXDATE;TZID=Local/Studio:20260605T100000"));
+        let second = shown(&series)[1].1.unwrap();
+        assert!(stamped(|stamp| truncate(&series, second, stamp)).is_err());
+        assert!(stamped(|stamp| exclude(&series, second, stamp)).is_err());
     }
 
     fn separate_one(content: &str, day: i32) -> (String, String) {
