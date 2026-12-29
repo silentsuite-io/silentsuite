@@ -735,6 +735,45 @@ impl CoreClient {
         .await
     }
 
+    pub async fn cancel_invitation(
+        &self,
+        session: SessionState,
+        sent: SentInvitation,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.cancel_invitation(session, sent),
+            Account::Fake(_) => Err(event::edit::unsupported("sharing requires a server")),
+        })
+        .await
+    }
+
+    /// A missing new role removes the reviewed member.
+    pub async fn change_member(
+        &self,
+        session: SessionState,
+        list_id: String,
+        member: SharingMember,
+        new_role: Option<SharingRole>,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.change_member(session, list_id, member, new_role),
+            Account::Fake(_) => Err(event::edit::unsupported("sharing requires a server")),
+        })
+        .await
+    }
+
+    pub async fn leave_list(
+        &self,
+        session: SessionState,
+        list: SharingList,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.leave_list(session, list),
+            Account::Fake(_) => Err(event::edit::unsupported("sharing requires a server")),
+        })
+        .await
+    }
+
     /// Replaces any prior confirmation. Editing the form requires a fresh check.
     pub async fn prepare_invite(
         &self,
