@@ -1283,3 +1283,63 @@ fn planning_does_not_remove_a_task_changed_during_event_creation() {
     assert_eq!(result.task, Some(SaveResult::Conflict));
     assert!(data.task_text().contains("SUMMARY:Bread"));
 }
+
+#[test]
+fn planning_accepts_a_writable_share_but_not_a_read_only_calendar() {
+    for access in [0, 2] {
+        let data = lists();
+        data.device.server.set_access(&data.device.calendar, access);
+        let (mut account, owner, revision) = planning(&data);
+        let slot = placement(&data, PlannedTaskAction::Complete);
+        let before = data.task_text();
+        let reply = account.plan_task(&owner, &data.task_id(), &revision, slot);
+        let events = data.device.other.contents(&data.device.calendar);
+        if access == 0 {
+            assert_eq!(reply, Err(CoreError::ReadOnly));
+            assert!(events.is_empty());
+            assert_eq!(data.task_text(), before);
+        } else {
+            let result = reply.unwrap();
+            assert_eq!(result.event, SaveResult::Saved);
+            assert_eq!(result.task, Some(SaveResult::Saved));
+            assert_eq!(events.len(), 1);
+            assert!(data.task_text().contains("STATUS:COMPLETED"));
+        }
+    }
+}
+
+#[test]
+fn a_newly_read_only_task_stays_intact_after_the_event_is_saved() {
+    let data = lists();
+    let before = data.task_text();
+    let (mut account, owner, revision) = planning(&data);
+    let slot = placement(&data, PlannedTaskAction::Delete);
+    let server = data.device.server.clone();
+    let list = data.list.clone();
+    *data.device.line.before_save.borrow_mut() = Some(Box::new(move || {
+        server.set_access(&list, 0);
+    }));
+    let result = account
+        .plan_task(&owner, &data.task_id(), &revision, slot)
+        .unwrap();
+    assert_eq!(result.event, SaveResult::Saved);
+    assert!(!matches!(result.task, Some(SaveResult::Saved)));
+    assert_eq!(data.device.other.contents(&data.device.calendar).len(), 1);
+    assert_eq!(data.task_text(), before);
+}
+
+#[test]
+fn isolated_recurrence_properties_block_task_placement() {
+    for line in ["EXDATE:20260603T100000Z", "RECURRENCE-ID:20260602T100000Z"] {
+        let data = lists();
+        let text = task(&format!("SUMMARY:Milk\r\nDTSTART:20260602T100000Z\r\n{line}"));
+        data.device.other.edit(&data.list, &data.task, &text);
+        let (mut account, owner, revision) = planning(&data);
+        let slot = placement(&data, PlannedTaskAction::Complete);
+        assert!(account
+            .plan_task(&owner, &data.task_id(), &revision, slot)
+            .is_err());
+        assert!(data.device.other.contents(&data.device.calendar).is_empty());
+        assert_eq!(data.task_text(), text);
+    }
+}

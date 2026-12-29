@@ -46,6 +46,7 @@ impl Task {
         })?;
         let (alarms, as_event) = Event::of_task(&item);
         let mut task = Self::of(&item.main);
+        task.repeats |= !item.overrides.is_empty();
         task.related.extend(links);
         Some(Self {
             can_change: Document::read(content, TODO).is_some(),

@@ -110,8 +110,9 @@ impl Account {
         let saved = match self {
             Self::Fake(a) => a.create_event_with_reminder(draft, None, None)?,
             Self::Real(a) => {
-                if !a.list_controls(&draft.calendar_id)?.can_edit {
-                    return Err(CoreError::ReadOnly);
+                // Writing an event needs write access, not permission to rename the calendar.
+                if !a.opened()?.kept.is_saved.get() {
+                    return Err(edit::unsupported("planning requires a remembered account"));
                 }
                 a.check_transfer(ListKind::Task, &task.list_id)?;
                 a.check_transfer(ListKind::Event, &draft.calendar_id)?;
