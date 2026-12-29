@@ -107,9 +107,35 @@ struct Legacy {
     root_uid: String,
 }
 
+// The web cache nests three MessagePack arrays and stores UIDs as bytes.
+// Translate the container only. The SDK still verifies and reads the marker.
+fn web_cache(data: &[u8]) -> Option<Vec<u8>> {
+    use serde_bytes::ByteBuf;
+    type Root = (u8, ByteBuf, u8, Option<String>, ByteBuf, ByteBuf);
+    type Entry = (u8, ByteBuf, u8, Option<ByteBuf>, Option<ByteBuf>, ByteBuf);
+    type Revision = (ByteBuf, ByteBuf, bool, Vec<(ByteBuf, ByteBuf)>);
+    let (1, key, level, token, item, kind): Root = rmp_serde::from_slice(data).ok()? else {
+        return None;
+    };
+    let (1, id, 1, encryption, etag, rev): Entry = rmp_serde::from_slice(&item).ok()? else {
+        return None;
+    };
+    let (tag, meta, deleted, chunks): Revision = rmp_serde::from_slice(&rev).ok()?;
+    let encode = |bytes: &ByteBuf| etebase::utils::to_base64(bytes);
+    let chunks = chunks
+        .into_iter()
+        .map(|(uid, body)| Some((encode(&uid).ok()?, body)))
+        .collect::<Option<Vec<_>>>()?;
+    let content = (encode(&tag).ok()?, meta, deleted, chunks);
+    let revision = etag.as_ref().map(encode).transpose().ok()?;
+    let item = (encode(&id).ok()?, 1u8, encryption, content, revision);
+    let collection = rmp_serde::to_vec(&(item, level, key, kind, token)).ok()?;
+    rmp_serde::to_vec(&(1u8, collection)).ok()
+}
+
 fn legacy_marker(manager: &etebase::managers::CollectionManager, id: &str, data: &[u8]) -> bool {
     contained(|| {
-        let marker = manager.cache_load(data).ok()?;
+        let marker = manager.cache_load(&web_cache(data)?).ok()?;
         if marker.is_deleted()
             || !marker.verify().ok()?
             || marker.collection_type().ok()? != COLLECTION
@@ -176,15 +202,21 @@ impl Open {
         let mut legacy = Records::new();
         for id in ids {
             let root = manager.fetch(&id, None).map_err(|e| self.failure(&e))?;
-            if root.uid() != id || !matches!(root.verify(), Ok(true)) {
+            if root.uid() != id {
                 return Err(Failure::Other);
             }
-            if root.is_deleted() || root.collection_type().ok().as_deref() != Some(COLLECTION) {
-                continue;
-            }
-            let content = contained(|| root.content().ok())
-                .flatten()
-                .ok_or(Failure::Other)?;
+            let content = contained(|| {
+                if !root.verify().ok()? || root.is_deleted() || root.collection_type().ok()? != COLLECTION {
+                    return None;
+                }
+                root.content().ok()
+            });
+            let Some(content) = content.flatten() else {
+                if root.access_level() != CollectionAccessLevel::Admin {
+                    continue;
+                }
+                return Err(Failure::Other);
+            };
             if content.len() > 4096 {
                 continue;
             }
@@ -547,6 +579,22 @@ impl Open {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_web_cache_container() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../packages/core/fixtures/note-contact-link-root-v1.json"
+        ))
+        .unwrap();
+        let data = etebase::utils::from_base64(fixture["rootCache"].as_str().unwrap()).unwrap();
+        let converted = web_cache(&data).unwrap();
+        let (_, encoded): (u8, Vec<u8>) = rmp_serde::from_slice(&converted).unwrap();
+        use serde::de::IgnoredAny as Skip;
+        type ItemHeader = (String, Skip, Skip, Skip, Skip);
+        let (item, ..): (ItemHeader, Skip, Skip, Skip, Skip) = rmp_serde::from_slice(&encoded).unwrap();
+        assert_eq!(item.0, fixture["rootUid"].as_str().unwrap());
+        assert!(web_cache(&data[..data.len() / 2]).is_none());
+    }
 
     #[test]
     fn record_identity_bounds_and_unlink_ties() {

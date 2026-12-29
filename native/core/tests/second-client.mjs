@@ -121,6 +121,25 @@ if (command === 'fixture-code') {
     await invitations.invite(collection, user, pubkey, Etebase.CollectionAccessLevel.ReadOnly)
     const received = await account.getInvitationManager().listIncoming()
     await account.getInvitationManager().accept(received.data[0])
+  } else if (command === 'legacy-link') {
+    // The released web SDK stored an authenticated collection inside the root.
+    const type = 'silentsuite.note-contact-links'
+    const manager = account.getCollectionManager()
+    const root = await manager.create(type, {}, '')
+    const marker = await manager.create(type, {}, JSON.stringify({ v: 1, rootUid: root.uid }))
+    await root.setContent(Uint8Array.from([1, ...manager.cacheSave(marker, { saveContent: true })]))
+    await manager.upload(root)
+    const items = manager.getItemManager(root)
+    const item = await items.create({}, '')
+    const endpoint = id => {
+      const [collectionUid, itemUid] = id.split('/')
+      return { collectionUid, itemUid }
+    }
+    await item.setContent(JSON.stringify({
+      v: 1, rootUid: root.uid, itemUid: item.uid, counter: 100, active: true,
+      note: endpoint(uid), contact: endpoint(words[2]),
+    }))
+    await items.transaction([item])
   } else if (command === 'links') {
     // Independently check the binding with the SDK used by the web client.
     const manager = account.getCollectionManager()

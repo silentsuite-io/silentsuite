@@ -1032,7 +1032,7 @@ impl CoreClient {
             }?;
             let links_confirmed = match (account, &outcome) {
                 (Account::Real(a), MoveResult::Saved { item_id }) => {
-                    a.remap_note_links(&note_id, item_id).unwrap_or(false)
+                    contained(|| a.remap_note_links(&note_id, item_id)) == Some(Ok(true))
                 }
                 (_, MoveResult::RemovalPending { .. } | MoveResult::CheckBoth { .. }) => false,
                 _ => true,
