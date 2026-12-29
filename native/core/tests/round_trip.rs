@@ -1824,3 +1824,24 @@ fn file_import_asks_again_and_consumes_each_choice_once() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn registration_is_explicit_and_only_on_own_servers() {
+    let email = "internal-qa-desktop-signup@example.test";
+    let client = open(&data_folder(email), &Arc::default());
+    let password = format!("Aa1{}", setting("SS_FIXTURE_PASSWORD"));
+    let register = |url| {
+        block_on(client.create_account(url, email.to_owned(), password.clone(), false))
+    };
+    let server = setting("SS_FIXTURE_SERVER");
+    assert_eq!(register(server.clone()), Ok(Registration::SignedIn));
+    assert_eq!(remembered(&client), Some(false));
+    assert!(matches!(
+        register(server),
+        Err(CoreError::AccessUnconfirmed)
+    ));
+    block_on(client.sign_out(false)).unwrap();
+    assert_eq!(sign_in(&client, email, password), Ok(SignInStep::Done));
+    block_on(client.sign_out(false)).unwrap();
+}
