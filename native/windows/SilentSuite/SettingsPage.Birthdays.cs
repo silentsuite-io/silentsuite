@@ -136,6 +136,7 @@ public sealed partial class SettingsPage
                     BirthdayOutcome.Text = page.Translate(result switch
                     {
                         BirthdayProgress.Done => "",
+                        BirthdayProgress.More => "The last batch was saved. Sync and check the calendar. Some birthdays may still need updating.",
                         BirthdayProgress.Changed => "Birthdays changed elsewhere. Sync and check the calendar.",
                         BirthdayProgress.Refused => "Couldn’t change the Birthdays calendar. Sync and check the calendar.",
                         _ => "The birthday update is unconfirmed. Sync and check the calendar before trying again.",
@@ -157,26 +158,26 @@ public sealed partial class SettingsPage
             var status = await core.SyncStatus();
             // The previous batch can start a sync. Wait only between confirmed
             // batches, never to initiate an action the user requested while busy.
-            for (var poll = 0; continuing && poll < 50 && Current() &&
+            for (var poll = 0; continuing && poll < 240 && Current() &&
                 status is { Phase: SyncPhase.Syncing or SyncPhase.Idle, WaitingChanges: 0, LastSynced: not null,
                     CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) } &&
                 (status.Phase == SyncPhase.Syncing || page.CopyStatus?.Phase == SyncPhase.Syncing); poll++)
             {
-                await Task.Delay(100);
-                if (!Current()) return BirthdayProgress.Unconfirmed;
+                await Task.Delay(250);
+                if (!Current()) return BirthdayProgress.More;
                 status = await core.SyncStatus();
             }
             if (!Current() || status is not { Phase: SyncPhase.Idle, WaitingChanges: 0, LastSynced: not null,
                 CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) } ||
                 (await core.WaitingChanges()).Length != 0 || await core.SessionState() != owner || !Current() ||
                 page.CopyStatus?.Phase != SyncPhase.Idle)
-                return BirthdayProgress.Unconfirmed;
+                return continuing ? BirthdayProgress.More : BirthdayProgress.Unconfirmed;
             var result = await core.SetBirthdays(owner, action);
             if (result != BirthdayProgress.More) return result;
             continuing = true;
             action = disabling ? BirthdayAction.Disable : BirthdayAction.Refresh;
             await Task.Yield();
         }
-        return BirthdayProgress.Unconfirmed;
+        return continuing ? BirthdayProgress.More : BirthdayProgress.Unconfirmed;
     }
 }

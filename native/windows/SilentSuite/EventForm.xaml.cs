@@ -113,10 +113,10 @@ public sealed partial class EventForm : EditorForm
         ShowFields();
     }
 
-    internal void ShowBirthday(MainPage page, Action open)
+    internal void ShowBirthday(MainPage page, bool visible, Action open)
     {
         BirthdayHint.Text = page.Translate("This birthday comes from your contacts. Edit the contact to change it.");
-        OpenBirthdayContact.Content = page.Translate("Open contact");
+        OpenBirthdayContact.Content = page.Translate(visible ? "Open contact" : "Open Contacts");
         OpenBirthdayContact.Click += (_, _) =>
         {
             if (IsLoaded && !Moving && !ZoneOpen && (!CanWrite || !HasChanges(false))) open();

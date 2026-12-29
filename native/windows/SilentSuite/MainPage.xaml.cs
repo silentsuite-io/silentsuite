@@ -613,14 +613,28 @@ public sealed partial class MainPage : UserControl
         LoadSync();
     }
 
-    internal void OpenBirthdayContact(SessionState owner, string id)
+    internal async Task<bool> VisibleContact(SessionState owner, string id)
+    {
+        bool CurrentOwner() => IsLoaded && !IsLocked && ReferenceEquals(session, owner);
+        if (!CurrentOwner()) return false;
+        try
+        {
+            await Contacts.LoadCollections();
+            if (!CurrentOwner()) return false;
+            var details = await core.ContactDetails(id);
+            return CurrentOwner() && Contacts.Collections.Any(book => book.IsShown && book.Id == details.Draft.BookId);
+        }
+        catch (CoreException) { return false; }
+    }
+
+    internal void OpenBirthdayContact(SessionState owner, string? id)
     {
         if (!IsLoaded || IsLocked || !ReferenceEquals(session, owner) || owner is not SessionState.SignedIn ||
             place != Place.Calendar || Editor is not { Kind: "event", HasUnsavedText: false } ||
             IsSaving || SavingLabel || writingList || Messages.IsAsking || !Contacts.Leave()) return;
         CloseEditor();
         Side.Choose(Place.Contacts);
-        if (Current == Contacts && !IsEditing) Try(() => Contacts.OpenLinked(id, owner));
+        if (id is not null && Current == Contacts && !IsEditing) Try(() => Contacts.OpenLinked(id, owner));
     }
 
     // Unless an editor is open: what was typed there comes first.

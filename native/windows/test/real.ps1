@@ -1022,6 +1022,10 @@ Check 'the private birthday calendar opens its source contact and can be turned 
         if ($button.Current.IsEnabled) { $button }
     })
     Wait-Birthdays $true
+    Open-Section 'Contacts'
+    Set-Text 'SearchBox' 'Ada'
+    Wait-NoLine 'Old Card'
+    Wait-Line 'Ada Lovelace' | Out-Null
     Choose-Page 'Calendar'
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Name 'Hide Birthdays' $types::Button | Out-Null
@@ -1036,6 +1040,19 @@ Check 'the private birthday calendar opens its source contact and can be turned 
         (Find-Name 'Contacts' $types::List) } | Out-Null
     Invoke-Element (Wait-Id 'CloseButton')
     Wait-Name 'Select a contact' | Out-Null
+    Assert ((Get-Text 'SearchBox') -eq '') 'the previous search no longer excludes the linked contact'
+    Invoke-Element (Wait-Name 'Hide Fixture contacts' $types::Button)
+    Wait-NoLine 'Old Card'
+    Choose-Page 'Calendar'
+    Set-Text 'SearchBox' 'Old Card'
+    Open-Line "$([char]::ConvertFromUtf32(0x1f382)) Old Card" 'TitleBox'
+    Wait-Name 'Open Contacts' $types::Button | Out-Null
+    Assert (-not (Find-Name 'Open contact' $types::Button)) 'no direct link into a hidden address book'
+    Invoke-Element (Wait-Id 'OpenBirthdayContact')
+    Wait-Name 'Contacts' $types::List | Out-Null
+    Assert (-not (Find-Id 'DetailsButton') -and -not (Get-Lines 'Old Card')) 'the hidden card stays hidden'
+    Invoke-Element (Wait-Name 'Show Fixture contacts' $types::Button)
+    Wait-Line 'Old Card' | Out-Null
     Open-Preferences 'Extras'
     Wait-Birthdays $true
     (Wait-Id 'BirthdaysCalendar').SetFocus()

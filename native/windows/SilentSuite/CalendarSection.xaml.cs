@@ -403,16 +403,16 @@ public sealed partial class CalendarSection : Section
         // calendar name nor the title is an identity.
         string? Match() => days.SelectMany(day => day.Occurrences).Concat(matches ?? [])
             .FirstOrDefault(row => row.Id == details.OccurrenceId && row.Revision == details.Revision)?.BirthdayOf;
-        if (Match() is { } id)
-        {
-            var owner = Page.TaskSession;
-            form.ShowBirthday(Page, () =>
-            {
-                if (Match() == id) Page.OpenBirthdayContact(owner, id);
-                else Page.Tell(Page.Translate("This linked contact is unavailable."));
-            });
-        }
         Page.Edit(form);
+        if (Match() is not { } id) return;
+        var owner = Page.TaskSession;
+        Page.Try(async () =>
+        {
+            var visible = await Page.VisibleContact(owner, id);
+            if (Page.IsLocked || !ReferenceEquals(owner, Page.TaskSession)) return;
+            form.ShowBirthday(Page, visible, () =>
+                Page.OpenBirthdayContact(owner, visible && Match() == id ? id : null));
+        });
     }
 
     private void OnMove(Occurrence item, DateTime start, DateTime end) => Page.Try(async () =>

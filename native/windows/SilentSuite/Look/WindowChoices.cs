@@ -271,6 +271,8 @@ internal sealed class WindowChoices
             "Couldn’t change the Birthdays calendar. Sync and check the calendar." => german ? "Der Geburtstagskalender konnte nicht geändert werden. Synchronisiere und prüfe den Kalender." : "Impossibile modificare il calendario dei compleanni. Sincronizza e controlla il calendario.",
             "The birthday update is unconfirmed. Sync and check the calendar before trying again." => german ? "Die Änderung ist nicht bestätigt. Synchronisiere und prüfe den Geburtstagskalender, bevor du es erneut versuchst." : "Aggiornamento dei compleanni non confermato. Sincronizza e controlla il calendario prima di riprovare.",
             "This birthday comes from your contacts. Edit the contact to change it." => german ? "Dieser Geburtstag stammt aus deinen Kontakten. Bearbeite den Kontakt, um ihn zu ändern." : "Questo compleanno proviene dai tuoi contatti. Modifica il contatto per cambiarlo.",
+            "The last batch was saved. Sync and check the calendar. Some birthdays may still need updating." => german ? "Der letzte Teil wurde gespeichert. Synchronisiere und prüfe den Kalender. Einige Geburtstage müssen eventuell noch aktualisiert werden." : "L’ultimo gruppo è stato salvato. Sincronizza e controlla il calendario. Alcuni compleanni potrebbero richiedere un aggiornamento.",
+            "Open Contacts" => german ? "Kontakte öffnen" : "Apri Contatti",
             "Open contact" => german ? "Kontakt öffnen" : "Apri contatto",
             "This linked contact is unavailable." => german ? "Dieser verknüpfte Kontakt ist nicht verfügbar." : "Questo contatto collegato non è disponibile.",
             "Task list views" => german ? "Aufgabenlistenansichten" : "Viste degli elenchi attività",

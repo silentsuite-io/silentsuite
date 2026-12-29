@@ -206,42 +206,44 @@
           <StackPanel x:Name="Profile" Style="{StaticResource Card}">
             <TextBlock x:Name="ProfileTitle" MinHeight="24" Text="Profile" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
           </StackPanel>
-          <StackPanel x:Name="Preferences" Style="{StaticResource Card}" Spacing="16" Visibility="Collapsed">
-            <TextBlock x:Name="PreferenceTitle" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
-            <StackPanel x:Name="RegionFields" Spacing="8" />
-            <StackPanel x:Name="CalendarFields" Spacing="8" />
-            <StackPanel x:Name="ExtrasFields" Spacing="8">
-              <StackPanel Style="{StaticResource Card}" Background="{ThemeResource surface}" Padding="12" Spacing="6">
-                <Grid ColumnSpacing="8">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                  </Grid.ColumnDefinitions>
-                  <CheckBox x:Name="BirthdaysCalendar" IsEnabled="False" Click="OnBirthdays" />
-                  <Button x:Name="RefreshBirthdays" Grid.Column="1" Style="{StaticResource QuietButton}"
-                      IsEnabled="False" Click="OnRefreshBirthdays" />
-                </Grid>
-                <TextBlock x:Name="BirthdayStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                <TextBlock x:Name="BirthdayOutcome" TextWrapping="Wrap" Visibility="Collapsed"
-                    AutomationProperties.LiveSetting="Polite" />
+          <ContentControl x:Name="Preferences" IsTabStop="False" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+            <StackPanel Style="{StaticResource Card}" Spacing="16">
+              <TextBlock x:Name="PreferenceTitle" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+              <StackPanel x:Name="RegionFields" Spacing="8" />
+              <StackPanel x:Name="CalendarFields" Spacing="8" />
+              <StackPanel x:Name="ExtrasFields" Spacing="8">
+                <StackPanel Style="{StaticResource Card}" Background="{ThemeResource surface}" Padding="12" Spacing="6">
+                  <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <CheckBox x:Name="BirthdaysCalendar" IsEnabled="False" Click="OnBirthdays" />
+                    <Button x:Name="RefreshBirthdays" Grid.Column="1" Style="{StaticResource QuietButton}"
+                        IsEnabled="False" Click="OnRefreshBirthdays" />
+                  </Grid>
+                  <TextBlock x:Name="BirthdayStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                  <TextBlock x:Name="BirthdayOutcome" TextWrapping="Wrap" Visibility="Collapsed"
+                      AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+                <TextBlock Text="Task list" FontWeight="Medium" />
+                <CheckBox x:Name="ShowCompleted" Content="Expand completed tasks" Click="OnTaskPreference" />
+                <CheckBox x:Name="ShowCancelled" Content="Expand cancelled tasks" Click="OnTaskPreference" />
+                <Button x:Name="PlanningExtras" Content="Planning view in Experimental" Click="OnPlanningExtras"
+                    Style="{StaticResource QuietButton}" Foreground="{ThemeResource primary-text}" />
               </StackPanel>
-              <TextBlock Text="Task list" FontWeight="Medium" />
-              <CheckBox x:Name="ShowCompleted" Content="Expand completed tasks" Click="OnTaskPreference" />
-              <CheckBox x:Name="ShowCancelled" Content="Expand cancelled tasks" Click="OnTaskPreference" />
-              <Button x:Name="PlanningExtras" Content="Planning view in Experimental" Click="OnPlanningExtras"
-                  Style="{StaticResource QuietButton}" Foreground="{ThemeResource primary-text}" />
-            </StackPanel>
-            <StackPanel x:Name="PreferenceSync" Spacing="8">
-              <TextBlock x:Name="Notice" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-              <StackPanel x:Name="SyncCard" Style="{StaticResource Card}" Background="{ThemeResource surface}" Padding="12" Spacing="6">
-                <TextBlock Text="Account preference sync" FontWeight="Medium" FontSize="12" AutomationProperties.HeadingLevel="Level3" />
-                <TextBlock Text="Save your account preferences to your encrypted vault so your other SilentSuite sessions can use them. Notification sound stays local to this device."
-                    Style="{StaticResource Label}" />
-                <Button x:Name="SendSettings" Content="Sync account preferences" Click="OnSendSettings" Style="{StaticResource OutlineButton}"
-                    Margin="0,6,0,0" MinHeight="38" Foreground="{ThemeResource primary-text}" />
+              <StackPanel x:Name="PreferenceSync" Spacing="8">
+                <TextBlock x:Name="Notice" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <StackPanel x:Name="SyncCard" Style="{StaticResource Card}" Background="{ThemeResource surface}" Padding="12" Spacing="6">
+                  <TextBlock Text="Account preference sync" FontWeight="Medium" FontSize="12" AutomationProperties.HeadingLevel="Level3" />
+                  <TextBlock Text="Save your account preferences to your encrypted vault so your other SilentSuite sessions can use them. Notification sound stays local to this device."
+                      Style="{StaticResource Label}" />
+                  <Button x:Name="SendSettings" Content="Sync account preferences" Click="OnSendSettings" Style="{StaticResource OutlineButton}"
+                      Margin="0,6,0,0" MinHeight="38" Foreground="{ThemeResource primary-text}" />
+                </StackPanel>
               </StackPanel>
             </StackPanel>
-          </StackPanel>
+          </ContentControl>
           <StackPanel x:Name="AppearanceFields" Spacing="16" Visibility="Collapsed">
             <StackPanel Style="{StaticResource Card}" Background="{ThemeResource surface}">
               <TextBlock x:Name="AppearanceTitle" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />

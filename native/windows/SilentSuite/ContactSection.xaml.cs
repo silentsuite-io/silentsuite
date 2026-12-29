@@ -17,6 +17,7 @@ public sealed partial class ContactSection : Section
     private string? lastOpened;
     private Dictionary<string, int>? counts; // Of all contacts, by address book.
     private int latestRequest;
+    private Task latestLoad = Task.CompletedTask;
     private int openRequest;
     private (string Id, int Ticket)? openingContact;
     private readonly Dictionary<string, Task> favoritesInFlight = [];
@@ -91,7 +92,9 @@ public sealed partial class ContactSection : Section
 
     private protected override Task<ItemList[]> ReadCollections() => Core.AddressBooks();
 
-    private protected override async Task LoadItems()
+    private protected override Task LoadItems() => latestLoad = ReadContacts();
+
+    private async Task ReadContacts()
     {
         var (request, typed, saved) = (++latestRequest, SearchBox.Text, SavedChanges());
         var answer = await Core.Contacts(typed);
@@ -179,8 +182,16 @@ public sealed partial class ContactSection : Section
         AllContacts.IsChecked = true;
         await LoadCollections();
         if (!Current()) return;
-        await LoadItems();
-        if (!Current() || !IsLoaded) return;
+        // Clearing the search can start another read after this one. Only
+        // the latest request populates the rows used by the normal open guard.
+        var load = LoadItems();
+        while (true)
+        {
+            await load;
+            if (!Current() || !IsLoaded || SearchBox.Text.Length != 0) return;
+            if (load == latestLoad) break;
+            load = latestLoad;
+        }
         if (lines.Any(line => line.Id == id)) await Open(id);
         else Page.Tell(Page.Translate("This linked contact is unavailable."));
     }
