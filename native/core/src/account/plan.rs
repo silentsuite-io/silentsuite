@@ -391,8 +391,17 @@ mod tests {
     }
 
     fn free_notebook() -> (Device, RealAccount, SessionState, String) {
+        notebook_with_extra(serde_json::json!({"type": "attachment"}))
+    }
+
+    fn notebook_with_extra(meta: serde_json::Value) -> (Device, RealAccount, SessionState, String) {
         let device = Device::new(true);
         let book = device.other.add_collection(Kind::Note, "Ideas");
+        let extra = device.other.add(&book, "Extra");
+        let bytes = rmp_serde::to_vec_named(&meta).unwrap();
+        device
+            .other
+            .change(&book, &extra, |item| item.set_meta_raw(&bytes).unwrap());
         device
             .other
             .add_all(&book, (0..11).map(|i| format!("Draft {i}")));
@@ -455,6 +464,27 @@ mod tests {
         }
     }
 
+    fn no_preferences(account: &RealAccount) {
+        let remote = account
+            .opened()
+            .unwrap()
+            .read_records(settings::KIND)
+            .unwrap_or_else(|_| panic!("cannot read preferences"));
+        assert!(remote.roots.is_empty());
+    }
+
+    #[test]
+    fn only_a_known_non_note_can_be_excluded_from_the_inventory() {
+        let (_device, mut account, owner, _) = free_notebook();
+        assert_eq!(account.free_notes(&owner).unwrap().notes.len(), 11);
+        let (_device, mut account, owner, _) = notebook_with_extra(serde_json::json!({"type": 42}));
+        assert!(matches!(
+            account.free_notes(&owner),
+            Err(CoreError::AccessUnconfirmed)
+        ));
+        no_preferences(&account);
+    }
+
     #[test]
     fn pending_changes_block_the_first_note_choice() {
         let (_device, mut account, owner, _) = free_notebook();
@@ -466,6 +496,7 @@ mod tests {
             account.choose_free_notes(&owner, initial.revision, None, selected),
             Err(CoreError::WaitingChanges { count: 1 })
         ));
+        no_preferences(&account);
     }
 
     #[test]
@@ -478,6 +509,7 @@ mod tests {
             account.choose_free_notes(&owner, initial.revision, None, selected),
             Err(CoreError::AccessUnconfirmed)
         ));
+        no_preferences(&account);
     }
 
     #[test]
