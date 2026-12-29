@@ -88,6 +88,10 @@ impl View {
             revision: revision.to_owned(),
             can_write,
             repeats: task.repeats,
+            has_relations: !task.related.is_empty()
+                || self.all(Kind::Task).any(|other| {
+                    matches!(&other.item.parsed, Parsed::Task(child) if child.related.contains(&task.uid))
+                }),
             draft: task.draft(list),
         })
     }

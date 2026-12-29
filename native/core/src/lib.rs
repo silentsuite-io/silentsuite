@@ -852,6 +852,20 @@ impl CoreClient {
         .await
     }
 
+    /// Move an unlinked task, including edits, to another owned list on this server.
+    pub async fn move_task(
+        &self,
+        task_id: String,
+        revision: String,
+        draft: TaskDraft,
+    ) -> Result<MoveResult> {
+        self.save(move |account| match account {
+            Account::Fake(account) => account.move_task(&task_id, &revision, draft),
+            Account::Real(account) => account.move_task(&task_id, &revision, draft),
+        })
+        .await
+    }
+
     /// A date the user did not change keeps its time and zone. `Unsupported` for moving a task to
     /// another list.
     pub async fn update_task(

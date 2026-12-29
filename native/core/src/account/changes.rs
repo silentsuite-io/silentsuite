@@ -17,6 +17,8 @@ const SEALED_CHANGE: &str = "silentsuite.native-change.v1";
 // Older apps must treat a guarded deletion as unreadable. Ignoring the
 // guard on downgrade would turn it into an unconditional deletion.
 const SEALED_MOVE: &str = "silentsuite.native-move.v1";
+// Older move readers would ignore the source list cursor and detach new children.
+const SEALED_TASK_MOVE: &str = "silentsuite.native-task-move.v1";
 /// After that many answers that cannot be used the user is told, as in the web app.
 const MOST_TRIES: u32 = 3;
 const MOST_REVISION_PAGES: usize = 1000;
@@ -797,6 +799,15 @@ impl Open {
             if !self.copy_is_live(id)? {
                 return Ok(Sent::Conflict);
             }
+            let change = self.queue.get(id).ok_or(Failure::Other)?;
+            if change.kind == Kind::Task {
+                let token = change.moved_copy.as_ref().and_then(|copy| copy.source_token.clone());
+                let Some(token) = token.filter(|value| !value.is_empty()) else {
+                    return Ok(Sent::Conflict);
+                };
+                let options = FetchOptions::new().stoken(Some(&token));
+                return self.transaction_with(calendar, items, &root, Some(&options));
+            }
             return self.transaction(calendar, items, &root);
         }
         let sent = self.transaction(calendar, items, &root)?;
@@ -839,9 +850,19 @@ impl Open {
     }
 
     fn transaction(&mut self, calendar: &str, items: &[Item], root: &Item) -> Attempt<Sent> {
+        self.transaction_with(calendar, items, root, None)
+    }
+
+    fn transaction_with(
+        &mut self,
+        calendar: &str,
+        items: &[Item],
+        root: &Item,
+        options: Option<&FetchOptions>,
+    ) -> Attempt<Sent> {
         let manager = self.items_of(calendar).map_err(|_| Failure::Other)?;
         let deps = std::iter::once(root);
-        let Err(error) = manager.transaction_deps(items.iter(), deps, None) else {
+        let Err(error) = manager.transaction_deps(items.iter(), deps, options) else {
             return Ok(Sent::Saved);
         };
         let failure = self.failure(&error);
@@ -1060,15 +1081,19 @@ impl Open {
     }
 }
 
+fn sealed_kind(change: &Change) -> &'static str {
+    match (change.moved_copy.is_some(), change.kind) {
+        (false, _) => SEALED_CHANGE,
+        (true, Kind::Task) => SEALED_TASK_MOVE,
+        (true, _) => SEALED_MOVE,
+    }
+}
+
 /// `None` if it cannot be encrypted.
 fn seal(account: &etebase::Account, change: &Change) -> Option<Vec<u8>> {
     let content = serde_json::to_vec(change).ok()?;
     let manager = account.collection_manager().ok()?;
-    let kind = if change.moved_copy.is_some() {
-        SEALED_MOVE
-    } else {
-        SEALED_CHANGE
-    };
+    let kind = sealed_kind(change);
     let sealed = manager.create_raw(kind, &[], &content).ok()?;
     manager.cache_save_with_content(&sealed).ok()
 }
@@ -1080,11 +1105,11 @@ pub(super) fn unseal(account: &etebase::Account, sealed: &[u8]) -> Option<Change
         let sealed = manager.cache_load(sealed).ok()?;
         let is_whole = matches!(sealed.verify(), Ok(true));
         let kind = sealed.collection_type().ok()?;
-        if !is_whole || (kind != SEALED_CHANGE && kind != SEALED_MOVE) {
+        if !is_whole || !matches!(kind.as_str(), SEALED_CHANGE | SEALED_MOVE | SEALED_TASK_MOVE) {
             return None;
         }
         let change: Change = serde_json::from_slice(&sealed.content().ok()?).ok()?;
-        ((kind == SEALED_MOVE) == change.moved_copy.is_some()).then_some(change)
+        (kind == sealed_kind(&change)).then_some(change)
     };
     contained(open).flatten()
 }
