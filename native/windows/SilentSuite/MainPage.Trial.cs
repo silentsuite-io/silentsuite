@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml.Automation;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -7,9 +8,35 @@ namespace SilentSuite;
 public sealed partial class MainPage
 {
     private DispatcherQueueTimer? trialTimer;
-    private int trialRequest;
+    private int noticeRequest;
     private uint trialDays;
     private long trialDeadline;
+    private EndedNotice? ended;
+
+    // Access alone tells us nothing about a particular subscription or payment.
+    internal string? EndedTitle => IsLocked || session is not SessionState.SignedIn
+        { Hosted: true, Access: AccountAccess.ReadOnly } ? null : ended switch
+        {
+            EndedNotice.Trial => Translate("Your free trial ended."),
+            EndedNotice.Access => Translate("Your access ended."),
+            _ => null,
+        };
+
+    internal void ShowEndedBanner()
+    {
+        var title = EndedTitle;
+        if (session is SessionState.SignedIn { Access: AccountAccess.ReadOnly })
+        {
+            AccountNote.Message = title is null ? Translate("This account is read-only.") : null;
+            AccountNote.IsOpen = title is null;
+        }
+        var show = title is not null && SectionArea.Content is not SettingsPage { ShowsEndedCard: true };
+        EndedText.Text = show ? $"{title} {Translate("Your data is safe and read-only.")}" : "";
+        EndedPlan.Content = Translate(ended == EndedNotice.Trial ? "Subscribe" : "Subscription");
+        AutomationProperties.SetHelpText(EndedPlan, Translate("Subscription details"));
+        EndedExport.Content = Translate("Export data");
+        EndedBanner.Visibility = VisibleIf(show);
+    }
 
     // Both surfaces use this local notice. It never grants access or decides that a trial ended.
     private bool TrialActive => trialDays > 0 && Environment.TickCount64 < trialDeadline &&
@@ -20,39 +47,53 @@ public sealed partial class MainPage
 
     internal string? TrialLabel => TrialActive ? $"{Translate("Free trial")} · {DaysLeft}" : null;
 
-    private void ShowTrial()
+    private void ShowAccountNotice()
     {
         Side.ShowTrial(TrialLabel, TrialActive
             ? $"{Translate("Free trial")}, {DaysLeft}. {Translate("Subscription details")}" : "");
-        if (SectionArea.Content is SettingsPage settings) settings.ShowTrial();
+        if (SectionArea.Content is SettingsPage settings) settings.ShowAccountNotice();
+        else ShowEndedBanner();
     }
 
-    internal void ClearTrial()
+    internal void ClearAccountNotice()
     {
-        trialRequest++;
+        noticeRequest++;
         trialTimer?.Stop();
         trialTimer = null;
         trialDays = 0;
-        ShowTrial();
+        ended = null;
+        ShowAccountNotice();
     }
 
-    internal async void RefreshTrial()
+    internal async void RefreshAccountNotice()
     {
-        if (!IsLoaded || IsLocked || session is not SessionState.SignedIn { Hosted: true, Access: AccountAccess.ReadWrite } owner)
+        if (!IsLoaded || IsLocked || session is not SessionState.SignedIn
+            { Hosted: true, Access: AccountAccess.ReadOnly or AccountAccess.ReadWrite } owner)
         {
-            ClearTrial();
+            ClearAccountNotice();
             return;
         }
-        if (!TrialActive && trialDays > 0) ClearTrial();
-        var request = ++trialRequest;
+        if (!TrialActive && trialDays > 0) ClearAccountNotice();
+        var request = ++noticeRequest;
+        bool Current() => request == noticeRequest && IsLoaded && ReferenceEquals(session, owner);
+        if (owner.Access == AccountAccess.ReadOnly)
+        {
+            EndedNotice? notice;
+            try { notice = await core.EndedNotice(owner); }
+            catch (CoreException) { notice = null; }
+            if (!Current()) return;
+            ended = IsLocked ? null : notice;
+            ShowAccountNotice();
+            return;
+        }
         var started = Environment.TickCount64;
         TrialCountdown? value;
         try { value = await core.TrialCountdown(owner); }
         catch (CoreException) { value = null; }
-        if (request != trialRequest || !IsLoaded || !ReferenceEquals(session, owner)) return;
+        if (!Current()) return;
         if (IsLocked || value is not { DaysLeft: > 0, RefreshAfterMs: > 0 })
         {
-            ClearTrial();
+            ClearAccountNotice();
             return;
         }
 
@@ -60,7 +101,7 @@ public sealed partial class MainPage
         trialTimer?.Stop();
         trialDeadline = started + value.RefreshAfterMs;
         trialDays = value.DaysLeft;
-        ShowTrial();
+        ShowAccountNotice();
         var timer = DispatcherQueue.CreateTimer();
         trialTimer = timer;
         timer.IsRepeating = false;
@@ -68,20 +109,23 @@ public sealed partial class MainPage
         timer.Tick += (sender, _) =>
         {
             if (trialTimer != sender) return;
-            ClearTrial();
-            RefreshTrial();
+            ClearAccountNotice();
+            RefreshAccountNotice();
         };
         timer.Start();
     }
 
-    private async void OpenTrial()
+    internal async void OpenNoticeSettings(bool export = false, bool fromTrial = false)
     {
         var owner = session;
         var source = SectionArea.Content;
-        bool Current() => IsLoaded && TrialActive && ReferenceEquals(session, owner) &&
-            ReferenceEquals(SectionArea.Content, source) && !IsSaving && !SavingLabel && WelcomePage is null;
-        if (!Current() || !Tasks.LeaveRow() || !await LeaveNote() || !Current()) return;
+        var notice = ended;
+        bool Current() => IsLoaded && ReferenceEquals(session, owner) && ReferenceEquals(SectionArea.Content, source)
+            && (fromTrial ? TrialActive : EndedTitle is not null && ended == notice)
+            && !IsSaving && !SavingLabel && !writingList && WelcomePage is null && !Messages.IsAsking
+            && source is not SettingsPage { BlockingNoticeNavigation: true };
+        if (!Current() || !Tasks.LeaveRow() || !await LeaveNote() || !Current() || IsEditing) return;
         Side.Choose(Place.Settings);
-        if (SectionArea.Content is SettingsPage settings) settings.OpenSubscription();
+        if (SectionArea.Content is SettingsPage settings) settings.OpenNoticeSection(export);
     }
 }

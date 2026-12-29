@@ -582,6 +582,32 @@ function Take-ManagedLists {
     Assert ($button.Width -gt 0 -and $button.Right -le $corner.Left + $width) 'file picker fits'
 }
 
+function Take-EndedNotice([string] $Account, [string] $Title) {
+    Switch-Account $Account
+    Wait-Event 'Stand-up' | Out-Null
+    if ($width -eq 768 -and (Find-Name 'Collapse sidebar')) { Click-On 'Collapse sidebar' }
+    Wait-Name "$Title Your data is safe and read-only." | Out-Null
+    Wait-For 'read-only text and actions fit above the calendar' {
+        $text = (Find-Id 'EndedText').Current.BoundingRectangle
+        $plan = (Find-Id 'EndedPlan').Current.BoundingRectangle
+        $export = (Find-Id 'EndedExport').Current.BoundingRectangle
+        $today = (Find-Id 'TodayButton').Current.BoundingRectangle
+        $text.Width -gt 0 -and $text.Height -gt 0 -and $text.Left -ge $corner.Left -and
+            $text.Right -le $plan.Left -and $plan.Width -gt 0 -and $export.Width -gt 0 -and
+            $plan.Right -le $export.Left -and $export.Right -le $corner.Left + $width -and
+            [Math]::Max($text.Bottom, $export.Bottom) -lt $today.Top
+    } | Out-Null
+    Take "account-$Account"
+    Invoke-Element (Wait-Id 'EndedPlan')
+    Wait-Name $Title | Out-Null
+    Wait-Name 'Your data is safe and read-only.' | Out-Null
+    Wait-Id 'EndedCardExport' | Out-Null
+    Wait-Id 'CheckUsage' | Out-Null
+    Assert (-not (Find-Id 'EndedPlan')) 'no duplicate banner on Subscription'
+    Take "settings-$Account"
+    if ($width -eq 768) { Click-On 'Expand sidebar' }
+}
+
 function Take-Trial {
     Switch-Account 'trial'
     Wait-Event 'Stand-up' | Out-Null
@@ -889,6 +915,8 @@ foreach ($theme in 'light', 'dark') {
     Check "task move at $width, $theme" { Take-TaskMove }
     Check "free plan at $width, $theme" { Take-FreePlan }
     Check "trial at $width, $theme" { Take-Trial }
+    Check "ended trial at $width, $theme" { Take-EndedNotice 'trial-ended' 'Your free trial ended.' }
+    Check "ended access at $width, $theme" { Take-EndedNotice 'access-ended' 'Your access ended.' }
 
     Check "calendar pointer interaction, $theme" {
         Wait-Name 'Week 52' | Out-Null
@@ -1006,6 +1034,8 @@ foreach ($theme in 'light', 'dark') {
     Check "task move at $width, $theme" { Take-TaskMove }
     Check "free plan at $width, $theme" { Take-FreePlan }
     Check "trial at $width, $theme" { Take-Trial }
+    Check "ended trial at $width, $theme" { Take-EndedNotice 'trial-ended' 'Your free trial ended.' }
+    Check "ended access at $width, $theme" { Take-EndedNotice 'access-ended' 'Your access ended.' }
     $width = 1280
 }
 

@@ -266,7 +266,10 @@
           </StackPanel>
           <ContentControl x:Name="ExportArea" Visibility="Collapsed" IsTabStop="False" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="20">
-              <TextBlock Text="Export Data" Margin="0,2,0,8" FontSize="18" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+              <local:SettingsHeading x:Name="ExportHeading" Margin="0,2,0,8"
+                  FontSize="18" FontWeight="SemiBold" UseSystemFocusVisuals="True" IsTabStop="True"
+                  AutomationProperties.AutomationId="ExportHeading"
+                  AutomationProperties.HeadingLevel="Level2" AutomationProperties.AccessibilityView="Control" />
               <TextBlock Text="Download your data in standard formats (ICS, VCF, Markdown). Your data is always yours."
                   TextWrapping="Wrap" Foreground="{ThemeResource muted}" />
               <TextBlock x:Name="ExportStatus" Visibility="Collapsed" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
@@ -453,6 +456,12 @@
                 AutomationProperties.AutomationId="SectionTitle" AutomationProperties.HeadingLevel="Level2"
                 AutomationProperties.AccessibilityView="Control" />
             <TextBlock x:Name="TrialSummary" Visibility="Collapsed" TextWrapping="Wrap" />
+            <StackPanel x:Name="EndedCard" Spacing="4" Visibility="Collapsed">
+              <TextBlock x:Name="EndedHeadline" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
+              <TextBlock x:Name="EndedDetail" Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              <Button x:Name="EndedCardExport" Style="{StaticResource QuietButton}" Padding="4,0"
+                  MinHeight="44" Foreground="{ThemeResource primary-text}" />
+            </StackPanel>
             <StackPanel x:Name="AccountDetails" Spacing="8" />
             <TextBlock x:Name="Description" TextWrapping="Wrap" Foreground="{ThemeResource muted}" />
           </StackPanel>

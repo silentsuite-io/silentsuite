@@ -64,10 +64,10 @@ public sealed partial class MainPage : UserControl
         Loaded += (_, _) =>
         {
             ReadSettings();
-            RefreshTrial();
+            RefreshAccountNotice();
             CheckWelcome();
         };
-        Unloaded += (_, _) => ClearTrial();
+        Unloaded += (_, _) => ClearAccountNotice();
         Top.SyncRequested += () => Try(core.SyncNow);
         Top.ThemeChosen += theme => choices.Theme = theme;
         Top.SettingsRequested += () => Side.Choose(Place.Settings);
@@ -79,7 +79,9 @@ public sealed partial class MainPage : UserControl
     private void ShowSidebar(CalendarSection calendar)
     {
         Side.PlaceChosen += Navigate;
-        Side.TrialRequested += OpenTrial;
+        Side.TrialRequested += () => OpenNoticeSettings(fromTrial: true);
+        EndedPlan.Click += (_, _) => OpenNoticeSettings();
+        EndedExport.Click += (_, _) => OpenNoticeSettings(export: true);
         Side.ListToggled += list =>
         {
             if (Current == Notes) Try(() => Notes.ChangeFilter(list, visibility: true));
@@ -144,7 +146,7 @@ public sealed partial class MainPage : UserControl
         {
             choices.Language = value;
             Side.Translate(choices.Translate);
-            ShowTrial();
+            ShowAccountNotice();
             Skip.Content = Translate("Skip to content");
             Top.Title = Title;
             Renamed?.Invoke();
@@ -203,7 +205,7 @@ public sealed partial class MainPage : UserControl
 
     internal void SetSession(SessionState newSession, bool isNowStored)
     {
-        ClearTrial();
+        ClearAccountNotice();
         var wasSignedIn = session is SessionState.SignedIn;
         welcomeRequest++;
         WelcomeEntry.Visibility = Visibility.Collapsed;
@@ -237,7 +239,7 @@ public sealed partial class MainPage : UserControl
         ShowWorkspace();
         var (name, note) = session switch
         {
-            SessionState.SignedIn { Access: AccountAccess.ReadOnly } s => (s.Username, "This account is read-only."),
+            SessionState.SignedIn { Access: AccountAccess.ReadOnly } s => (s.Username, null),
             SessionState.SignedIn { Access: AccountAccess.Unconfirmed } s =>
                 (s.Username, "Access is not confirmed yet. Changes are off."),
             SessionState.SignedIn s when !isStored =>
@@ -252,7 +254,6 @@ public sealed partial class MainPage : UserControl
         MoveFeedback.Visibility = VisibleIf(session is SessionState.SignedIn && !IsLocked);
         Top.SetAccount(name);
         Side.SetAccount(session is SessionState.SignedIn { Hosted: true } or SessionState.Ended { Hosted: true });
-        AccountNote.Message = note;
         AccountNote.IsClosable = session is SessionState.SignedIn { Access: AccountAccess.ReadWrite };
         var isWaiting = session is SessionState.SignedIn { Access: AccountAccess.Unconfirmed };
         if (!isWaiting)
@@ -266,9 +267,15 @@ public sealed partial class MainPage : UserControl
         }
         // While locked, the text in the middle says it already.
         var isLocked = copyState == OfflineCopy.Locked;
-        AccountNote.IsOpen = note is not null && (!isWaiting || (isAccessLate && !isLocked));
+        // ShowEndedBanner owns both the confirmed notice and its generic read-only fallback.
+        if (session is not SessionState.SignedIn { Access: AccountAccess.ReadOnly })
+        {
+            AccountNote.Message = note;
+            AccountNote.IsOpen = note is not null && (!isWaiting || (isAccessLate && !isLocked));
+        }
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
 
+        ShowEndedBanner();
         Tasks.ShowLock(isLocked);
         ShowSectionAvailability();
     }
@@ -352,7 +359,7 @@ public sealed partial class MainPage : UserControl
             }
         }
         // A notice-only change may arrive as Sync with unchanged counters.
-        RefreshTrial();
+        RefreshAccountNotice();
         if (IsLocked || copyState == OfflineCopy.Failed) CloseWelcome();
         else WelcomePage?.ShowImportAccess();
         var changes = await core.WaitingChanges();
@@ -549,7 +556,7 @@ public sealed partial class MainPage : UserControl
 
     internal void OnTimeChanged()
     {
-        ClearTrial();
+        ClearAccountNotice();
         foreach (var section in sections.Values) section.OnTimeChanged();
         LoadSync();
     }

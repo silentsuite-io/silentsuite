@@ -106,6 +106,10 @@ public sealed partial class SettingsPage : UserControl
         PlayReminderSound.IsOn = page.ReminderSound;
         ShowSnooze();
         SnoozeDuration.SelectionChanged += OnSnooze;
+        EndedCardExport.Click += (_, _) =>
+        {
+            if (IsLoaded && ShowsEndedCard) page.OpenNoticeSettings(export: true);
+        };
         SetSession(session);
         Show();
         Unloaded += (_, _) =>
@@ -117,7 +121,7 @@ public sealed partial class SettingsPage : UserControl
         {
             page.WindowPreferences.ThemeChanged += ShowValues;
             ShowDetails();
-            if (selected == "Subscription" && !overview) SectionTitle.Focus(FocusState.Keyboard);
+            FocusNoticeSection();
             page.ReadSettings();
             var zones = await core.TimeZones();
             if (!IsLoaded || fields["defaultTimezone"].Items.Count > 1) return;
@@ -445,7 +449,7 @@ public sealed partial class SettingsPage : UserControl
     {
         ShowValues();
         ClearDetails();
-        ShowTrial();
+        ShowAccountNotice();
         if (administration is not null)
             administration.Visibility = narrow && signedIn && !page.IsLocked ? Visibility.Visible : Visibility.Collapsed;
         if (!IsLoaded || overview) return;
@@ -642,6 +646,8 @@ public sealed partial class SettingsPage : UserControl
         ProfileTitle.Text = page.Translate("Profile");
         ImportFields.Visibility = selected == "Import" ? Visibility.Visible : Visibility.Collapsed;
         ExportArea.Visibility = selected == "Export" ? Visibility.Visible : Visibility.Collapsed;
+        ExportHeading.Content = page.Translate("Export Data");
+        AutomationProperties.SetName(ExportHeading, page.Translate("Export Data"));
         ExperimentalFields.Visibility = selected == "Experimental" ? Visibility.Visible : Visibility.Collapsed;
         ExperimentalTitle.Text = page.Translate("Experimental");
         Other.Visibility = preference || selected is "Account" or "Import" or "Export" or "Experimental" ? Visibility.Collapsed : Visibility.Visible;

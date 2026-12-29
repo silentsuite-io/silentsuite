@@ -2295,6 +2295,81 @@ function Test-View([string] $View, [string[]] $Ids) {
 
 function Assert-NoGaps { Assert (-not $script:gaps) "no gaps, not:`n    $($script:gaps -join "`n    ")" }
 
+Check 'an ended trial opens Subscription and Export by keyboard without duplicating the notice' {
+    Assert (-not (Find-Id 'EndedPlan')) 'no ended notice on an own server'
+    Switch-Account 'trial-ended'
+    Wait-Event 'Stand-up' | Out-Null
+    Wait-Name 'Your free trial ended. Your data is safe and read-only.' | Out-Null
+    $plan = Wait-Id 'EndedPlan'
+    Assert ($plan.Current.Name -eq 'Subscribe' -and $plan.Current.HelpText -eq 'Subscription details') 'trial action describes its destination'
+    Assert (-not (Find-Id 'TrialLink') -and -not (Wait-Id 'NewButton').Current.IsEnabled) 'no countdown or writes'
+    $plan.SetFocus()
+    Send '{ENTER}'
+    Wait-For 'Subscription heading receives focus' { $auto::FocusedElement.Current.AutomationId -eq 'SectionTitle' } | Out-Null
+    Wait-Name 'Your free trial ended.' | Out-Null
+    Wait-Name 'Your data is safe and read-only.' | Out-Null
+    Wait-Name 'To manage billing, open Settings in the web app.' | Out-Null
+    Assert (-not (Find-Id 'EndedPlan') -and -not (Find-Name 'This account is read-only.')) 'only the card explains read-only access'
+    Send '{TAB}'
+    Assert ($auto::FocusedElement.Current.AutomationId -eq 'EndedCardExport') 'export follows the Subscription heading'
+    Send ' '
+    Wait-For 'Export heading receives focus' { $auto::FocusedElement.Current.AutomationId -eq 'ExportHeading' } | Out-Null
+    Wait-For 'read-only data can be exported' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
+    Wait-Name 'Your free trial ended. Your data is safe and read-only.' | Out-Null
+    Select-Item 'ExportEventList' 'Personal'
+    Invoke-Element (Wait-Id 'EndedExport')
+    Wait-For 'existing Export page receives focus' { $auto::FocusedElement.Current.AutomationId -eq 'ExportHeading' } | Out-Null
+    Assert ((Get-Choice 'Calendar') -eq 'Personal') 'the selected export is preserved'
+    Show-SettingsSection 'Region'
+    try {
+        Choose-Page 'Deutsch'
+        Wait-Name 'Dein kostenloser Testzeitraum ist abgelaufen. Deine Daten sind sicher und schreibgeschützt.' | Out-Null
+        Wait-Name 'Abonnieren' $types::Button | Out-Null
+        Choose-Page 'Italiano'
+        Wait-Name 'La tua prova gratuita è terminata. I tuoi dati sono al sicuro e in sola lettura.' | Out-Null
+        Wait-Name 'Esporta dati' $types::Button | Out-Null
+    } finally { Choose-Page 'English' }
+    Switch-Account 'read-only'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Subscription'
+    Wait-Id 'CheckUsage' | Out-Null
+    Wait-Name 'This account is read-only.' | Out-Null
+    Assert (-not (Find-Id 'EndedPlan') -and -not (Find-Id 'EndedCardExport')) 'unknown status inherits no trial or recovery links'
+}
+
+Check 'ended access protects the open editor and links to Export without guessing payment history' {
+    Switch-Account 'access-ended'
+    Wait-Event 'Stand-up' | Out-Null
+    Wait-Name 'Your access ended. Your data is safe and read-only.' | Out-Null
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'read-only notice after sync' {
+        (Get-Sync) -like 'Synced *' -and (Find-Id 'EndedText').Current.Name -eq 'Your access ended. Your data is safe and read-only.'
+    } | Out-Null
+    Assert ((Wait-Id 'EndedPlan').Current.Name -eq 'Subscription') 'neutral plan action'
+    Open-Event 'Stand-up'
+    Wait-Name 'Event (read-only)' | Out-Null
+    foreach ($id in 'EndedPlan', 'EndedExport') {
+        $action = Find-Id $id
+        Assert (-not $action -or -not $action.Current.IsEnabled) 'the editor blocks notice navigation'
+    }
+    Assert ((Get-Text 'TitleBox') -eq 'Stand-up') 'the event stays open'
+    Send '{ESC}'
+    Wait-Closed
+    (Wait-Id 'EndedPlan').SetFocus()
+    Send '{TAB}'
+    Assert ($auto::FocusedElement.Current.AutomationId -eq 'EndedExport') 'Export follows Subscription'
+    Send '{ENTER}'
+    Wait-For 'Export from the banner receives focus' { $auto::FocusedElement.Current.AutomationId -eq 'ExportHeading' } | Out-Null
+    (Wait-Id 'EndedPlan').SetFocus()
+    Send ' '
+    Wait-Name 'Your access ended.' | Out-Null
+    Wait-Id 'EndedCardExport' | Out-Null
+    Assert (-not (Find-Id 'EndedPlan') -and -not (Find-Id 'TrialSummary')) 'one access notice in Subscription'
+    Switch-Account 'trial'
+    Wait-Id 'TrialLink' | Out-Null
+    Assert (-not (Find-Id 'EndedPlan') -and -not (Find-Id 'EndedCardExport')) 'active trial inherits no ended notice'
+}
+
 Check 'hosted trial opens Subscription by keyboard and clears on account change' {
     Assert (-not (Find-Id 'TrialLink')) 'no trial on an own server'
     Switch-Account 'trial'

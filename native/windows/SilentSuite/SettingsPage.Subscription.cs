@@ -8,24 +8,45 @@ namespace SilentSuite;
 
 public sealed partial class SettingsPage
 {
-    internal void OpenSubscription()
+    internal bool BlockingNoticeNavigation => busy || exporting;
+    internal bool ShowsEndedCard => !overview && selected == "Subscription" && EndedCard.Visibility == Visibility.Visible;
+
+    internal void OpenNoticeSection(bool export)
     {
-        if (!signedIn || !hostedSession || page.IsLocked || page.IsSaving ||
-            !links.TryGetValue("Subscription", out var link) || !link.IsEnabled) return;
-        // A newly mounted narrow Settings page would otherwise open its overview on first layout.
-        narrow = page.XamlRoot.Size.Width < 1024;
-        selected = "Subscription";
-        overview = false;
-        Show();
-        if (IsLoaded) SectionTitle.Focus(FocusState.Keyboard);
+        var target = export ? "Export" : "Subscription";
+        if (!signedIn || !hostedSession || page.IsLocked || page.IsSaving || BlockingNoticeNavigation ||
+            !links.TryGetValue(target, out var link) || !link.IsEnabled) return;
+        if (selected != target || overview)
+        {
+            // A newly mounted narrow Settings page would otherwise open its overview on first layout.
+            narrow = page.XamlRoot.Size.Width < 1024;
+            selected = target;
+            overview = false;
+            Show();
+        }
+        if (IsLoaded) FocusNoticeSection();
     }
 
-    internal void ShowTrial()
+    private void FocusNoticeSection()
     {
-        // Do not repopulate the countdown from a delayed account-details response.
-        var text = selected == "Subscription" && !overview && signedIn && hostedSession ? page.TrialLabel : null;
+        if (overview) return;
+        if (selected == "Subscription") SectionTitle.Focus(FocusState.Keyboard);
+        if (selected == "Export") ExportHeading.Focus(FocusState.Keyboard);
+    }
+
+    internal void ShowAccountNotice()
+    {
+        // A delayed account-details response must not repopulate either notice.
+        var active = selected == "Subscription" && !overview && signedIn && hostedSession;
+        var text = active ? page.TrialLabel : null;
         TrialSummary.Text = text ?? "";
         TrialSummary.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+        var title = active ? page.EndedTitle : null;
+        EndedCard.Visibility = title is null ? Visibility.Collapsed : Visibility.Visible;
+        EndedHeadline.Text = title ?? "";
+        EndedDetail.Text = title is null ? "" : page.Translate("Your data is safe and read-only.");
+        EndedCardExport.Content = page.Translate("Export your data");
+        page.ShowEndedBanner();
     }
 
     private const string ChoiceFailed = "Couldn’t confirm your choices. Check your connection and try again.";

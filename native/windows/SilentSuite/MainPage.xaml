@@ -51,6 +51,25 @@
                   <Button x:Name="SignInButton" Click="OnSignInAgain" Content="Sign in" />
                 </InfoBar.ActionButton>
               </InfoBar>
+              <Grid x:Name="EndedBanner" Visibility="Collapsed" ColumnSpacing="8" Margin="0,0,0,8"
+                    Padding="12,8" CornerRadius="8" BorderThickness="1"
+                    Background="{ThemeResource banner-warning-fill}" BorderBrush="{ThemeResource banner-warning-line}">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <local:Icon Symbol="lock" FontSize="16" Foreground="{ThemeResource banner-warning-icon}"
+                            VerticalAlignment="Center" />
+                <TextBlock x:Name="EndedText" Grid.Column="1" TextWrapping="Wrap" VerticalAlignment="Center"
+                           AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource banner-warning-text}" />
+                <Button x:Name="EndedPlan" Grid.Column="2" Padding="12,0" Style="{StaticResource MainButton}"
+                        FontWeight="SemiBold" Background="{ThemeResource banner-warning-text}"
+                        Foreground="{ThemeResource background}" BorderThickness="0" />
+                <Button x:Name="EndedExport" Grid.Column="3" Padding="10,0" FontSize="12"
+                        Style="{StaticResource QuietButton}" Foreground="{ThemeResource muted}" />
+              </Grid>
               <InfoBar x:Name="NotificationWarning" Severity="Warning" Margin="0,0,0,8" Visibility="{x:Bind NotificationWarning.IsOpen, Mode=OneWay}" />
               <StackPanel x:Name="MoveFeedback">
                 <InfoBar x:Name="MoveWarning" Severity="Warning" Margin="0,0,0,8"

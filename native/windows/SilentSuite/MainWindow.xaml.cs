@@ -67,13 +67,13 @@ public sealed partial class MainWindow : Window
         core.SetListener(new UiListener(DispatcherQueue, OnCoreChanged));
         Activated += (_, args) =>
         {
-            if (!isClosed && args.WindowActivationState != WindowActivationState.Deactivated) main?.RefreshTrial();
+            if (!isClosed && args.WindowActivationState != WindowActivationState.Deactivated) main?.RefreshAccountNotice();
         };
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
         {
             isClosed = true;
-            main?.ClearTrial();
+            main?.ClearAccountNotice();
             icon.Show(false);
             reminders.Stop();
             core.ClearListener();
@@ -177,7 +177,7 @@ public sealed partial class MainWindow : Window
 
     private async void ShowSession()
     {
-        main?.ClearTrial();
+        main?.ClearAccountNotice();
         var before = session;
         session = await core.SessionState();
         if (isClosed) return;
