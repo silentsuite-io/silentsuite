@@ -105,14 +105,14 @@ private struct ContactCard: View {
     let contact: ContactEntry
     let edit: () -> Void
     let toggleFavorite: () -> Void
-    @State private var draft: ContactDraft?
+    @State private var details: ContactDetails?
     @State private var hasFailed = false
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if let draft {
-                Form { sections(draft) }
+            if let details {
+                Form { sections(details) }
                     .formStyle(.grouped)
                     .scrollContentBackground(.hidden)
                     .textSelection(.enabled)
@@ -124,10 +124,13 @@ private struct ContactCard: View {
         }
         .task(id: contact) {
             do {
-                draft = try await client.contactDetails(contactId: contact.id).draft
+                let loaded = try await client.contactDetails(contactId: contact.id)
+                guard !Task.isCancelled else { return }
+                details = loaded
                 hasFailed = false
             } catch {
-                draft = nil
+                guard !Task.isCancelled else { return }
+                details = nil
                 hasFailed = true
             }
         }
@@ -140,7 +143,7 @@ private struct ContactCard: View {
                 Text(contact.name)
                     .inter(.lg, .semibold)
                     .accessibilityIdentifier("card")
-                let work = [draft?.jobTitle ?? "", contact.company].filter { !$0.isEmpty && $0 != contact.name }
+                let work = [details?.draft.jobTitle ?? "", contact.company].filter { !$0.isEmpty && $0 != contact.name }
                 if !work.isEmpty {
                     Text(work.joined(separator: ", ")).foregroundStyle(.secondary)
                 }
@@ -158,7 +161,8 @@ private struct ContactCard: View {
         .padding([.top, .horizontal], 20)
     }
 
-    @ViewBuilder private func sections(_ draft: ContactDraft) -> some View {
+    @ViewBuilder private func sections(_ details: ContactDetails) -> some View {
+        let draft = details.draft
         if !draft.middle.isEmpty || draft.departments.contains(where: { !$0.isEmpty }) {
             Section {
                 if !draft.middle.isEmpty { LabeledContent("Middle name", value: draft.middle) }
@@ -204,6 +208,30 @@ private struct ContactCard: View {
             Section("Labels") {
                 ForEach(Array(draft.labels.enumerated()), id: \.offset) { _, label in
                     LabelChip(model: model, label: label)
+                }
+            }
+        }
+        if !draft.more.isEmpty {
+            Section("More fields") {
+                ForEach(Array(draft.more.enumerated()), id: \.offset) { _, row in
+                    LabeledContent(row.displayTitle) {
+                        if row.field == "kind" && row.value == "org" {
+                            Text("Organization")
+                        } else if let url = row.link {
+                            Link(destination: url) { Text(verbatim: row.value) }
+                        } else {
+                            Text(verbatim: row.value)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        if !details.otherFields.isEmpty {
+            Section("Other fields") {
+                ForEach(Array(details.otherFields.enumerated()), id: \.offset) { _, row in
+                    LabeledContent(row.name) { Text(verbatim: row.value) }
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

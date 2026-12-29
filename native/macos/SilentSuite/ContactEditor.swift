@@ -34,7 +34,7 @@ struct ContactEditor: View {
     private var client: CoreClient { editor.model.client }
 
     var body: some View {
-        EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.hasName == true,
+        EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true,
                     hasTyped: form.map { $0.draft != filled || photo != filledPhoto } ?? false,
                     isStored: details != nil, save: save, delete: { isAskingToDelete = true }, reload: reload,
                     adopt: findSaved) {
@@ -82,7 +82,11 @@ struct ContactEditor: View {
             Section {
                 HStack {
                     ContactAvatar(name: form.wrappedValue.given + " " + form.wrappedValue.family,
-                                  photo: shownPhoto, size: 48)
+                                  photo: shownPhoto, size: 48, isGroup: form.wrappedValue.isGroup)
+                    if form.wrappedValue.isGroup, form.wrappedValue.given.isEmpty,
+                       form.wrappedValue.family.isEmpty, !form.wrappedValue.shownName.isEmpty {
+                        Text(form.wrappedValue.shownName).lineLimit(1)
+                    }
                     Spacer()
                     Button("Choose Photo…") { isChoosingPhoto = true }
                     if shownPhoto != nil {
@@ -174,6 +178,7 @@ struct ContactEditor: View {
                 TextField("Notes", text: form.notes, axis: .vertical)
                     .lineLimit(3...8)
             }
+            MoreContactFields(form: form)
             Section { LabelsFields(model: editor.model, form: form.labels) }
         }
         .formStyle(.grouped)
@@ -267,13 +272,16 @@ struct ContactEditor: View {
             await use(now)
             // The core cannot move it to the one the user may have chosen.
             form?.bookID = saved.bookId
+            form?.adoptFields(now.draft.more)
+            filled?.more = now.draft.more
             editor.keptID = nil
             return
         }
     }
 
     private func save() {
-        guard let draft = form?.draft else { return }
+        guard let form, form.canSave else { return }
+        let draft = form.draft
         if let details, details.draft == draft, photo == .keep { return editor.closeUnchanged() }
         editor.run {
             if let details {

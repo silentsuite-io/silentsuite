@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// A phone number, an email address or a postal address.
+/// A repeated field with a stable position in the stored card.
 protocol EditedRow: Equatable {
     var storedRow: Int32? { get }
     var kind: String { get set }
@@ -16,6 +16,7 @@ extension ContactDraft {
         for row in phones.indices { phones[row].storedRow = nil }
         for row in emails.indices { emails[row].storedRow = nil }
         for row in addresses.indices { addresses[row].storedRow = nil }
+        for row in more.indices { more[row].storedRow = nil }
     }
 
     /// Whether this card, which is stored, came from the new card `draft`. Its rows have a place now,
@@ -30,6 +31,11 @@ extension ContactDraft {
 
 extension ContactRow: EditedRow {
     var isEmpty: Bool { value.trimmingCharacters(in: .whitespaces).isEmpty }
+}
+
+extension ContactField: EditedRow {
+    // A label alone is still a draft, even before a value has been entered.
+    var isEmpty: Bool { value.isEmpty && kind.isEmpty }
 }
 
 extension AddressRow: EditedRow {
@@ -67,6 +73,7 @@ struct ContactForm {
     var phones: [Row<ContactRow>] = []
     var emails: [Row<ContactRow>] = []
     var addresses: [Row<AddressRow>] = []
+    var more: [Row<ContactField>] = []
     var company = ""
     var departments: [Department] = []
     var jobTitle = ""
@@ -77,6 +84,7 @@ struct ContactForm {
     private var favorite = false
     /// What the fields were filled with. Nothing for a new contact.
     private var stored: ContactDraft?
+    private var originalFields: [UUID] = []
 
     init(bookID: String) {
         self.bookID = bookID
@@ -93,6 +101,7 @@ struct ContactForm {
         phones = draft.phones.map { Row(value: $0) }
         emails = draft.emails.map { Row(value: $0) }
         addresses = draft.addresses.map { Row(value: $0) }
+        more = draft.more.map { Row(value: $0) }
         company = draft.company
         departments = draft.departments.map { Department(name: $0, keepEmpty: $0.isEmpty) }
         jobTitle = draft.jobTitle
@@ -102,6 +111,19 @@ struct ContactForm {
         labels = LabelsForm(labels: draft.labels)
         favorite = draft.favorite
         stored = draft
+        originalFields = more.filter { $0.value.storedRow != nil || !$0.value.isEmpty }.map(\.id)
+    }
+
+    /// A kept creation was confirmed while it was being edited. The user may already have
+    /// removed fields or added new ones, so match the original rows by their editor IDs.
+    mutating func adoptFields(_ saved: [ContactField]) {
+        let confirmed = Dictionary(uniqueKeysWithValues: zip(originalFields, saved))
+        for index in more.indices {
+            if let row = confirmed[more[index].id] {
+                more[index].value.storedRow = row.storedRow
+            }
+        }
+        stored?.more = saved
     }
 
     mutating func addPhone() {
@@ -123,9 +145,28 @@ struct ContactForm {
         [given, family, company, shownName].contains { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     }
 
+    var isGroup: Bool {
+        more.contains { $0.value.field == "kind" &&
+            $0.value.value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "group" }
+    }
+
+    var canSave: Bool { hasName && more.allSatisfy { problem($0.value) == nil } }
+
+    func problem(_ row: ContactField) -> String? {
+        // The core drops blank values. Only the Remove button should delete a stored property.
+        if row.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return row.storedRow == nil && row.isEmpty ? nil : String(localized: "Enter a value or remove this field.")
+        }
+        if row.field == "social", row.kind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !row.value.contains(/^[A-Za-z][A-Za-z0-9+.-]*:/), stored?.more.contains(row) != true {
+            return String(localized: "Enter a profile URL or fill in the social network first to use a username.")
+        }
+        return nil
+    }
+
     /// The name in the list. A card can have one that is not made of its other fields, so it stays
     /// until those change. When it is empty, the core makes a new one.
-    private var shownName: String {
+    var shownName: String {
         guard let stored, given == stored.given, family == stored.family else { return "" }
         let isCompany = given.isEmpty && family.isEmpty && stored.shownName == stored.company
         return isCompany && company != stored.company ? "" : stored.shownName
@@ -137,7 +178,8 @@ struct ContactForm {
             family: family, suffix: suffix, company: company,
             departments: departments.filter { $0.keepEmpty || !$0.name.isEmpty }.map(\.name),
             jobTitle: jobTitle, notes: notes, phones: filled(phones), emails: filled(emails),
-            addresses: filled(addresses), born: birthday.value, labels: labels.all, favorite: favorite)
+            addresses: filled(addresses), more: filled(more), born: birthday.value,
+            labels: labels.all, favorite: favorite)
     }
 
     /// Without new rows that nothing was typed into.

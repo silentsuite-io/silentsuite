@@ -2,6 +2,14 @@
 import XCTest
 
 extension AppTestCase {
+    func addContactField(_ title: String, key: String, value: String, index: Int = 0, in app: XCUIApplication) {
+        pick(title, from: "contact-add-field", in: app)
+        let input = app.textFields.matching(identifier: "contact-value-" + key).element(boundBy: index)
+        XCTAssertTrue(input.waitForExistence(timeout: 5))
+        type(value, into: input)
+        XCTAssertEqual(input.value as? String, value)
+    }
+
     func fillStructuredContact(_ app: XCUIApplication) {
         type("Augusta", into: app.textFields["middleName"])
         type("412", into: app.textFields["poBox"])
@@ -35,8 +43,8 @@ final class ContactTests: AppTestCase {
         XCTAssertTrue(text("Boat", in: app).waitForExistence(timeout: 5), app.debugDescription)
         screenshot(app, "contact-no-year")
 
-        // Neither a group nor a card of a read-only address book can be edited.
-        for name in ["Choir", "Front Desk"] {
+        // An older card and a card in a read-only address book stay protected.
+        for name in ["Old Card", "Front Desk"] {
             select(name, in: app)
             XCTAssertFalse(app.buttons["Edit"].exists, name + app.debugDescription)
         }
@@ -224,6 +232,77 @@ final class ContactTests: AppTestCase {
         }
     }
 
+    func testChoirOpensByKeyboardAndKeepsItsKind() {
+        let app = launchContacts()
+        select("Choir", in: app)
+        XCTAssertTrue(text("group", in: app).waitForExistence(timeout: 5))
+        app.typeKey(.return, modifierFlags: [])
+        let kind = app.textFields["contact-value-kind"]
+        XCTAssertTrue(kind.waitForExistence(timeout: 5))
+        XCTAssertEqual(kind.value as? String, "group")
+        let picker = app.popUpButtons["contact-add-field"]
+        picker.click()
+        XCTAssertTrue(picker.menuItems["Group member"].waitForExistence(timeout: 5))
+        XCTAssertFalse(picker.menuItems["Contact kind"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+
+        addContactField("Group member", key: "member", value: "mailto:ada@example.org", in: app)
+        addContactField("Group member", key: "member", value: "mailto:zoe@example.org", index: 1, in: app)
+        save(in: app)
+        select("Choir", in: app)
+        XCTAssertTrue(text("mailto:zoe@example.org", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.links["mailto:zoe@example.org"].exists)
+        edit("Choir", in: app)
+        let members = app.textFields.matching(identifier: "contact-value-member")
+        XCTAssertEqual(members.count, 2)
+        app.buttons.matching(identifier: "contact-remove-member").element(boundBy: 0).click()
+        XCTAssertEqual(members.count, 1)
+        XCTAssertEqual(members.firstMatch.value as? String, "mailto:zoe@example.org")
+        type("mailto:grace@example.org", into: members.firstMatch)
+        save(in: app)
+        select("Choir", in: app)
+        XCTAssertTrue(text("mailto:grace@example.org", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(text("mailto:ada@example.org", in: app).exists)
+        XCTAssertFalse(text("mailto:zoe@example.org", in: app).exists)
+        XCTAssertTrue(text("group", in: app).exists)
+    }
+
+    func testNewGroupAndLabeledFields() {
+        let app = launchContacts()
+        create("Orchestra", in: app)
+        addContactField("Contact kind", key: "kind", value: "group", in: app)
+        addContactField("Website", key: "website", value: "https://example.org/music", in: app)
+        pick("Work", from: "contact-label-website", in: app)
+        addContactField("Custom date", key: "date", value: "2026-10-12", in: app)
+        type("Founded", into: app.textFields["contact-label-date"])
+        addContactField("Social profile", key: "social", value: "orchestra", in: app)
+        let saveButton = app.buttons["Save"]
+        XCTAssertFalse(saveButton.isEnabled)
+        type("Mastodon", into: app.textFields["contact-label-social"])
+        XCTAssertTrue(saveButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        save(in: app)
+        select("Orchestra", in: app)
+        XCTAssertTrue(app.links["https://example.org/music"].waitForExistence(timeout: 5))
+        for value in ["group", "Website (Work)", "Custom date (Founded)", "Social profile (Mastodon)"] {
+            XCTAssertTrue(text(value, in: app).exists, value)
+        }
+        edit("Orchestra", in: app)
+        XCTAssertEqual(app.textFields["contact-value-kind"].value as? String, "group")
+        XCTAssertEqual(app.textFields["contact-label-date"].value as? String, "Founded")
+        XCTAssertEqual(app.textFields["contact-label-social"].value as? String, "Mastodon")
+        let website = app.textFields["contact-value-website"]
+        website.click()
+        website.typeKey("a", modifierFlags: .command)
+        website.typeKey(.delete, modifierFlags: [])
+        XCTAssertFalse(saveButton.isEnabled)
+        app.buttons["contact-remove-website"].click()
+        XCTAssertTrue(saveButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        save(in: app)
+        select("Orchestra", in: app)
+        XCTAssertTrue(app.links["https://example.org/music"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text("2026-10-12", in: app).waitForExistence(timeout: 5))
+    }
+
     func testRowsAreRemoved() {
         let app = launchContacts()
         edit("Ada Lovelace", in: app)
@@ -277,6 +356,7 @@ final class ContactTests: AppTestCase {
     func testUnsavedChangeIsEditedAgain() {
         let app = launchContacts()
         create("unconfirmed refused", in: app)
+        addContactField("Nickname", key: "nickname", value: "Robin", in: app)
         saveWithoutAnswer(in: app)
         app.buttons["Check Again"].click()
         let edit = app.windows.sheets.buttons["Edit"].firstMatch
@@ -284,9 +364,12 @@ final class ContactTests: AppTestCase {
         edit.click()
         waitForProblem(containing: "refused", in: app)
         XCTAssertEqual(titleField(app).value as? String, "unconfirmed refused")
+        XCTAssertEqual(app.textFields["contact-value-nickname"].value as? String, "Robin")
         replaceTitle("Rescued", in: app)
         save(in: app)
         XCTAssertTrue(text("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        select("Rescued", in: app)
+        XCTAssertTrue(text("Robin", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5), app.debugDescription)
     }
 }

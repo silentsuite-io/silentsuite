@@ -102,6 +102,16 @@ final class PictureTests: AppTestCase {
             select("Ada Lovelace", in: app)
             XCTAssertTrue(text("Engines, East", in: app).waitForExistence(timeout: 5))
             take("contacts-detail-structured", width: width)
+
+            edit("Choir", in: app)
+            addContactField("Group member", key: "member", value: "mailto:ada@example.org", in: app)
+            addContactField("Website", key: "website", value: "https://example.org/choir", in: app)
+            pick("Work", from: "contact-label-website", in: app)
+            take("contacts-edit-more", width: width)
+            save(in: app)
+            select("Choir", in: app)
+            XCTAssertTrue(app.links["https://example.org/choir"].waitForExistence(timeout: 5))
+            take("contacts-detail-more", width: width)
         }
         func takeTaskMove(width: Int) {
             openTask("Tax return", in: app)
