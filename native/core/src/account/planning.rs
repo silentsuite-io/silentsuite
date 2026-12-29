@@ -167,6 +167,10 @@ impl Account {
             }
         }
         .ok();
+        if let Self::Fake(account) = self {
+            // Demo writes share one notification slot until this command returns.
+            account.changed = &[CoreChange::Events, CoreChange::Tasks, CoreChange::Sync];
+        }
         if action == PlannedTaskAction::Delete && result.task == Some(SaveResult::Saved) {
             if let Self::Real(account) = self {
                 // Consume our own deletion before checking this list again.

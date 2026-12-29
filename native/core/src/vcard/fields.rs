@@ -215,8 +215,10 @@ impl Card {
     fn field_label(&mut self, at: usize, label: &str) {
         let line = self.lines[at].text.clone();
         let prop = Property::read(&line);
-        let grouped = !prop.group.is_empty() && self.properties()
-            .any(|(_, one)| one.group == prop.group && one.name == LABEL);
+        let grouped = !prop.group.is_empty()
+            && self
+                .properties()
+                .any(|(_, one)| one.group == prop.group && one.name == LABEL);
         if grouped || prop.name == "X-ABDATE" || label.chars().any(char::is_control) {
             let (prefix, _, _) = split(&line);
             let start = prefix.rfind('.').map_or(0, |i| i + 1);
@@ -270,11 +272,17 @@ impl ContactField {
             is_text = true;
         }
         let value = if prop.name == "NICKNAME" {
-            split_unescaped(&self.value, ',').into_iter()
+            split_unescaped(&self.value, ',')
+                .into_iter()
                 .map(|part| escape(&part.replace("\\,", ",").replace("\\\\", "\\")))
-                .collect::<Vec<_>>().join(",")
-        } else if prop.name == "GENDER" && !matches!(self.value.split(';').next(),
-            Some("" | "M" | "F" | "O" | "N" | "U" | "m" | "f" | "o" | "n" | "u")) {
+                .collect::<Vec<_>>()
+                .join(",")
+        } else if prop.name == "GENDER"
+            && !matches!(
+                self.value.split(';').next(),
+                Some("" | "M" | "F" | "O" | "N" | "U" | "m" | "f" | "o" | "n" | "u")
+            )
+        {
             format!(";{}", self.new_value())
         } else if is_text {
             self.new_value()
@@ -369,9 +377,29 @@ pub(crate) fn other(content: &str) -> Vec<crate::types::OtherContactField> {
     let mut fields = Vec::new();
     for (at, prop) in card.properties() {
         let name = prop.name.as_str();
-        if matches!(name, "BEGIN" | "END" | "VERSION" | "UID" | "FN" | "N" | "TEL" | "EMAIL" |
-            "ADR" | "ORG" | "TITLE" | "CATEGORIES" | "NOTE" | "BDAY" | "PHOTO" | "REV" |
-            "PRODID" | LABEL) || internal(name) || (field(name).is_some() && prop.is_readable()) {
+        if matches!(
+            name,
+            "BEGIN"
+                | "END"
+                | "VERSION"
+                | "UID"
+                | "FN"
+                | "N"
+                | "TEL"
+                | "EMAIL"
+                | "ADR"
+                | "ORG"
+                | "TITLE"
+                | "CATEGORIES"
+                | "NOTE"
+                | "BDAY"
+                | "PHOTO"
+                | "REV"
+                | "PRODID"
+                | LABEL
+        ) || internal(name)
+            || (field(name).is_some() && prop.is_readable())
+        {
             continue;
         }
         let line = &card.lines[at].text;
