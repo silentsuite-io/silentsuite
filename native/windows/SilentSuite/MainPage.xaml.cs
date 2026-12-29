@@ -367,6 +367,7 @@ public sealed partial class MainPage : UserControl
                 current.ShowOfflineCopy();
                 current.ShowImportAccess(ManagedList.SyncFinished(previous, status));
                 current.RefreshSubscription(previous, status);
+                current.ShowInviteAccess();
             }
         }
         ShowPlanning();
@@ -514,7 +515,7 @@ public sealed partial class MainPage : UserControl
         if (settingUpNotebook) { Tell(Translate("Wait for notebook setup to finish before logging out.")); return; }
         if (Importing) { Tell("Finish or cancel the import before logging out."); return; }
         if (WritingExport) { Tell("Wait for the export to finish before logging out."); return; }
-        if (savingSettings || SavingLabel || ChangingOfflineCopy || ChoosingFree) { Tell("Wait for settings to finish saving before logging out."); return; }
+        if (savingSettings || SavingLabel || ChangingOfflineCopy || ChoosingFree || SendingInvite) { Tell("Wait for settings to finish saving before logging out."); return; }
         if (!Tasks.LeaveRow() || !await LeaveNote()) return;
         var warning = Dates.Settings switch
         {

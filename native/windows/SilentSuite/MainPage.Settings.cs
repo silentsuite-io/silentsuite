@@ -92,7 +92,26 @@ public sealed partial class MainPage
 
     internal bool Importing { get; private set; }
     internal bool ChoosingFree { get; private set; }
-    internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree || PlanningBusy;
+    internal bool SendingInvite { get; private set; }
+    internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree || PlanningBusy || SendingInvite;
+
+    internal bool CanInvite => CanManageLists && !IsLocked && !IsSaving && !SavingLabel && !writingList &&
+        CopyStatus is { Phase: SyncPhase.Idle, WaitingChanges: 0 };
+
+    internal bool DismissInvite() => (SectionArea.Content as SettingsPage)?.DismissInvite() == true;
+
+    internal bool BeginInvite(SettingsPage source)
+    {
+        if (!CanInvite || !ReferenceEquals(SectionArea.Content, source)) return false;
+        SendingInvite = true;
+        return HoldSettings(source);
+    }
+
+    internal bool EndInvite(SettingsPage source, SessionState.SignedIn owner)
+    {
+        SendingInvite = false;
+        return ReleaseSettings(source, owner);
+    }
 
     internal string? ImportRestriction(bool approved = false, bool welcome = false) => session switch
     {

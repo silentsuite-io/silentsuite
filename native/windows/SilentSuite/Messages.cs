@@ -77,28 +77,34 @@ internal static class Messages
         bool applyOnEnter = false, bool scopePicker = false)
     {
         if (isAsking) return false;
+        var styles = Application.Current.Resources;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            // It does not get this from the window.
+            RequestedTheme = ((FrameworkElement)root.Content).RequestedTheme,
+            Style = (Style)styles["Question"],
+            CloseButtonStyle = (Style)styles[cancelStyle],
+            Title = title,
+            Content = content,
+            PrimaryButtonText = action,
+            CloseButtonText = cancel,
+            DefaultButton = scopePicker ? ContentDialogButton.None : applyOnEnter ? ContentDialogButton.Primary : ContentDialogButton.Close,
+        };
+        if (scopePicker)
+        {
+            dialog.MinWidth = 448;
+            dialog.CornerRadius = new CornerRadius(24);
+        }
+        return await ShowDialog(dialog, stop);
+    }
+
+    internal static async Task<bool> ShowDialog(ContentDialog dialog, CancellationToken stop)
+    {
+        if (isAsking || stop.IsCancellationRequested) return false;
         isAsking = true;
         try
         {
-            var styles = Application.Current.Resources;
-            var dialog = new ContentDialog
-            {
-                XamlRoot = root,
-                // It does not get this from the window.
-                RequestedTheme = ((FrameworkElement)root.Content).RequestedTheme,
-                Style = (Style)styles["Question"],
-                CloseButtonStyle = (Style)styles[cancelStyle],
-                Title = title,
-                Content = content,
-                PrimaryButtonText = action,
-                CloseButtonText = cancel,
-                DefaultButton = scopePicker ? ContentDialogButton.None : applyOnEnter ? ContentDialogButton.Primary : ContentDialogButton.Close,
-            };
-            if (scopePicker)
-            {
-                dialog.MinWidth = 448;
-                dialog.CornerRadius = new CornerRadius(24);
-            }
             // An account change or quit must dismiss a pending destructive confirmation.
             using var registration = stop.Register(dialog.Hide);
             return await dialog.ShowAsync() == ContentDialogResult.Primary;

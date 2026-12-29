@@ -278,6 +278,14 @@
                 <TextBlock x:Name="SharingHint" Style="{StaticResource Label}" TextDecorations="Underline" />
               </Button>
             </StackPanel>
+            <Button x:Name="ShareButton" Style="{StaticResource MainButton}" Click="OnShare" Visibility="Collapsed"
+                Padding="12,0" MinHeight="30">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <local:Icon Symbol="plus" FontSize="14" VerticalAlignment="Center" Foreground="White" />
+                <TextBlock x:Name="ShareLabel" FontSize="12" />
+              </StackPanel>
+            </Button>
+            <TextBlock x:Name="InviteReport" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
             <Grid>
               <TextBlock x:Name="SharedTitle" Style="{StaticResource ConnectionName}" VerticalAlignment="Center" />
               <Button x:Name="RefreshSharing" Style="{StaticResource ManageButton}" HorizontalAlignment="Right"

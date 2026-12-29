@@ -18,12 +18,20 @@ public sealed partial class SettingsPage
         public SharingState State { get; set; }
         public string Summary { get; set; } = "";
         public TextBlock? Label { get; set; }
+        public string Name { get; set; } = "";
+        public string Title { get; set; } = "";
+        public Button? AddButton { get; set; }
+        public HashSet<string>? Recipients { get; set; }
     }
 
     private bool SharingActive => IsLoaded && !overview && selected == "Sharing";
 
     private void ClearSharing()
     {
+        inviteStop?.Cancel();
+        inviteRows = [];
+        ShareButton.Visibility = InviteReport.Visibility = Visibility.Collapsed;
+        InviteReport.Text = "";
         SharingRows.Children.Clear();
         UnsharedRows.Children.Clear();
         ShowUnshared.Visibility = UnsharedRows.Visibility = RefreshSharing.Visibility = Visibility.Collapsed;
@@ -65,6 +73,9 @@ public sealed partial class SettingsPage
     private void LoadSharing()
     {
         SharingTitle.Text = page.Translate("Sharing");
+        ShareLabel.Text = page.Translate("Share");
+        AutomationProperties.SetName(ShareButton, ShareLabel.Text);
+        if (page.SendingInvite) return;
         SharingEncryption.Text = page.Translate("End-to-end encrypted");
         SharingHint.Text = page.Translate("Your own fingerprint is under Settings → Security.");
         AutomationProperties.SetName(SharingSecurity, SharingHint.Text);
@@ -113,7 +124,7 @@ public sealed partial class SettingsPage
         // Authentication and access failures invalidate the whole view. Other
         // read failures leave the independent member and invitation checks useful.
         static bool Partial(CoreException error) => error is CoreException.ServerUnreachable
-            or CoreException.Failed or CoreException.NotFound or CoreException.ReadOnly or CoreException.Internal;
+            or CoreException.NotFound or CoreException.ReadOnly or CoreException.Internal;
 
         try
         {
@@ -121,6 +132,16 @@ public sealed partial class SettingsPage
             var lists = await core.SharingLists(owner);
             if (!await Confirm()) return;
             var rows = lists.Select(list => new SharingRow(list)).ToArray();
+            foreach (var (kind, title) in SharingGroups)
+            {
+                var group = rows.Where(r => r.List.Kind == kind).ToArray();
+                var names = ChoiceNames(group.Select(r => r.List.Name), page.Translate("Shared collection"));
+                for (var i = 0; i < group.Length; i++)
+                {
+                    group[i].Name = names[i];
+                    group[i].Title = page.Translate(title) + " · " + names[i];
+                }
+            }
             foreach (var row in rows)
             {
                 if (row.List.Managed)
@@ -152,6 +173,10 @@ public sealed partial class SettingsPage
                     foreach (var invite in sent[row.List.ListId])
                         details.Add(invite.Username + " · " + string.Format(page.Translate("Invited · {0}"), RoleName(invite.Role)));
 
+                if (members is not null && sent is not null)
+                    row.Recipients = members.Select(m => m.Username).Concat(sent[row.List.ListId].Select(i => i.Username))
+                        .Select(name => name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
                 // Partial reads can prove sharing, but never privacy.
                 var shared = details.Count > 0;
                 if (members is null) details.Add(page.Translate("Couldn’t check who else has access."));
@@ -161,7 +186,10 @@ public sealed partial class SettingsPage
                 else
                     SetSharing(row, shared ? SharingState.Shared : SharingState.Unknown, string.Join("\n", details));
             }
+            if (owner is { Hosted: false, Access: AccountAccess.ReadWrite })
+                inviteRows = admins.Where(row => row.Recipients is not null).ToArray();
             RenderSharing(rows);
+            ShowInviteAccess();
         }
         catch (CoreException error)
         {
@@ -189,12 +217,16 @@ public sealed partial class SettingsPage
         row.State = state;
         row.Summary = summary;
         if (row.Label is null) return;
-        var name = string.IsNullOrWhiteSpace(row.List.Name) ? page.Translate("Shared collection") : row.List.Name;
+        var name = row.Name;
         row.Label.Inlines.Clear();
         row.Label.Inlines.Add(new Run { Text = name, FontWeight = FontWeights.Medium });
         row.Label.Inlines.Add(new Run { Text = "  " + summary, FontSize = 12 });
         AutomationProperties.SetName(row.Label, name + ", " + summary);
     }
+
+    private static readonly (ListKind Kind, string Title)[] SharingGroups =
+        [(ListKind.Event, "Calendars"), (ListKind.Contact, "Address books"),
+         (ListKind.Task, "Task lists"), (ListKind.Note, "Notebooks")];
 
     private void RenderSharing(SharingRow[] rows)
     {
@@ -217,8 +249,7 @@ public sealed partial class SettingsPage
                 ShowUnshared.Visibility = Visibility.Visible;
                 ExpandUnshared(false);
             }
-            foreach (var (kind, title) in new[] { (ListKind.Event, "Calendars"), (ListKind.Contact, "Address books"),
-                (ListKind.Task, "Task lists"), (ListKind.Note, "Notebooks") })
+            foreach (var (kind, title) in SharingGroups)
             {
                 var items = group.Where(r => r.List.Kind == kind).ToArray();
                 if (items.Length == 0) continue;
@@ -233,6 +264,18 @@ public sealed partial class SettingsPage
                     row.Label = label;
                     SetSharing(row, row.State, row.Summary);
                     line.Children.Add(label);
+                    if (row.Recipients is not null && !hostedSession && page.CanManageLists)
+                    {
+                        var add = new Button { Style = (Style)Resources["ManageButton"], Content = page.Translate("Add someone") };
+                        AutomationProperties.SetName(add, page.Translate("Add someone") + " · " + row.Title);
+                        add.Click += (_, _) => StartInvite(row);
+                        line.ColumnSpacing = 8;
+                        line.ColumnDefinitions.Add(new ColumnDefinition());
+                        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        Grid.SetColumn(add, 1);
+                        line.Children.Add(add);
+                        row.AddButton = add;
+                    }
                     card.Children.Add(line);
                 }
                 section.Children.Add(card);

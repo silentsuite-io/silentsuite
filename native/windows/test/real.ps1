@@ -1541,6 +1541,74 @@ Check 'a moved event survives restart and can return to the original calendar' {
     } | Out-Null
 }
 
+Check 'an invitation requires a fresh fingerprint match for the selected collections' {
+    # second-client.mjs only accepts loopback fixtures, and stores each user's session separately.
+    $owner = $env:SS_FIXTURE_USER
+    $recipient = 'windows-invited@example.test'
+    try {
+        $env:SS_FIXTURE_USER = $recipient
+        node $otherClient signup
+        $expected = (node $otherClient fingerprint) -join "`n"
+    } finally { $env:SS_FIXTURE_USER = $owner }
+    Assert ($expected.Length -gt 0) 'independent fixture fingerprint available'
+
+    function Compare-Invite {
+        Invoke-Element (Wait-Name 'Continue' $types::Button)
+        $shown = Wait-Id 'InviteFingerprint'
+        Assert (($shown.Current.Name -replace "`r", '') -ceq $expected) 'all characters match the recipient client'
+        Wait-Id 'FingerprintMatches' | Out-Null
+    }
+
+    Open-Preferences 'Sharing'
+    Wait-For 'sharing ready' { (Find-Id 'ShareButton').Current.IsEnabled } | Out-Null
+    Invoke-Element (Wait-Id 'ShowUnshared')
+    Invoke-Element (Wait-Name 'Add someone · Calendars · Fixture calendar' $types::Button)
+    Set-Text 'ShareRecipient' $owner
+    Assert (-not (Wait-Name 'Continue' $types::Button).Current.IsEnabled) 'cannot invite self'
+    Set-Text 'ShareRecipient' $recipient
+    Compare-Invite
+    Assert (-not (Wait-Name 'Send invitation' $types::Button).Current.IsEnabled) 'no send before comparing'
+    Send '{ESC}'
+    Wait-For 'cancelled confirmation' { -not (Find-Id 'InviteFingerprint') } | Out-Null
+    Invoke-Element (Wait-Id 'RefreshSharing')
+    Wait-For 'access checked again' { (Find-Id 'ShareButton').Current.IsEnabled } | Out-Null
+    if (-not (Find-Name 'Fixture calendar, Only you')) { Invoke-Element (Wait-Id 'ShowUnshared') }
+    Wait-Name 'Fixture calendar, Only you' | Out-Null
+
+    Invoke-Element (Wait-Name 'Add someone · Calendars · Fixture calendar' $types::Button)
+    Set-Text 'ShareRecipient' $recipient
+    Compare-Invite
+    Toggle-Element (Wait-Id 'FingerprintMatches')
+    Invoke-Element (Wait-Id 'EditShare')
+    Wait-Id 'ShareRecipient' | Out-Null
+    Assert (-not (Find-Id 'InviteFingerprint')) 'editing discards the old check'
+    Select-Item 'ShareRole' 'Read/write'
+    Toggle-Element (Wait-Name 'Task lists · Fixture tasks' $types::CheckBox)
+    Compare-Invite
+    $send = Wait-Name 'Send invitations' $types::Button
+    Assert (-not $send.Current.IsEnabled) 'new selection requires a new comparison'
+    (Wait-Id 'FingerprintMatches').SetFocus()
+    Send ' '
+    Wait-For 'explicit confirmation enabled' { $send.Current.IsEnabled } | Out-Null
+    $send.SetFocus()
+    Send '{ENTER}'
+    Wait-For 'both invitations acknowledged' {
+        $text = (Find-Id 'InviteReport').Current.Name
+        $text.Contains("Shared Calendars · Fixture calendar with $recipient.") -and
+            $text.Contains("Shared Task lists · Fixture tasks with $recipient.")
+    } | Out-Null
+    foreach ($list in 'Fixture calendar', 'Fixture tasks') {
+        Wait-Name "$list, $recipient · Invited · Read/write" | Out-Null
+    }
+    Invoke-Element (Wait-Id 'ShareButton')
+    Set-Text 'ShareRecipient' $recipient
+    foreach ($label in 'Calendars · Fixture calendar', 'Task lists · Fixture tasks') {
+        Assert (-not (Wait-Name "$label · already shared" $types::CheckBox).Current.IsEnabled) 'pending invitations cannot be repeated'
+    }
+    Send '{ESC}'
+    Wait-For 'share closed' { -not (Find-Id 'ShareRecipient') } | Out-Null
+}
+
 Check 'the calendar stores the label name and keeps its color on this device' {
     Open-Event 'Kept'
     Add-EventLabel 'Money'

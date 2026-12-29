@@ -2592,6 +2592,9 @@ Check 'an ended trial opens Subscription and Export by keyboard without duplicat
     Wait-Id 'CheckUsage' | Out-Null
     Wait-Name 'This account is read-only.' | Out-Null
     Assert (-not (Find-Id 'EndedPlan') -and -not (Find-Id 'EndedCardExport')) 'unknown status inherits no trial or recovery links'
+    Show-SettingsSection 'Sharing'
+    Wait-Id 'ShowUnshared' | Out-Null
+    Assert (-not (Find-Id 'ShareButton')) 'read-only accounts cannot invite'
 }
 
 Check 'ended access protects the open editor and links to Export without guessing payment history' {
@@ -3167,6 +3170,9 @@ Check 'connected calendars use the current account and support keyboard refresh'
     Save-Screenshot 'settings-connected'
     Show-SettingsSection 'Appearance'
     Assert (-not (Find-Name 'Studio')) 'leaving Import removes source details'
+    Show-SettingsSection 'Sharing'
+    Wait-Id 'ShowUnshared' | Out-Null
+    Assert (-not (Find-Id 'ShareButton')) 'hosted writable accounts stay view only'
     Switch-Account 'offline'
     Wait-Event 'Stand-up' | Out-Null
     Open-Preferences 'Import'
@@ -3184,11 +3190,41 @@ Check 'Sharing distinguishes incoming access from confirmed and unknown lists' {
     foreach ($list in 'Team holidays', 'Team', 'Shared') {
         Wait-Name "$list, Shared with you · Read-only" | Out-Null
     }
+    Wait-For 'Share enabled' { (Find-Id 'ShareButton').Current.IsEnabled } | Out-Null
+    (Wait-Id 'ShareButton').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'Share starts in recipient' { $auto::FocusedElement.Current.AutomationId -eq 'ShareRecipient' } | Out-Null
+    Assert ((Get-Choice 'Access') -eq 'Read-only') 'least access by default'
+    Assert (-not (Wait-Name 'Continue' $types::Button).Current.IsEnabled) 'no empty submission'
+    foreach ($list in 'Calendars · Team holidays', 'Address books · Team', 'Task lists · Shared') {
+        Assert (-not (Find-Name $list $types::CheckBox)) 'no incoming collection in Share'
+    }
+    Set-Text 'ShareRecipient' 'invitee@example.test'
+    (Wait-Name 'Select all · Calendars' $types::CheckBox).SetFocus()
+    Send ' '
+    foreach ($name in 'Personal', 'Work', 'Familie') {
+        $box = Wait-Name "Calendars · $name" $types::CheckBox
+        Assert ((Get-Pattern $box ([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq 'On') 'select all calendars'
+    }
+    Toggle-Element (Wait-Name 'Notebooks · Personal Notes' $types::CheckBox)
+    Select-Item 'ShareRole' 'Read/write'
+    Invoke-Element (Wait-Name 'Continue' $types::Button)
+    Wait-Name 'Sharing requires a server. Nothing was sent.' | Out-Null
+    Assert (-not (Find-Id 'FingerprintMatches')) 'demo cannot confirm or send'
+    Send '{ESC}'
+    Wait-For 'Share dismissed' { -not (Find-Id 'ShareRecipient') } | Out-Null
     Assert (-not (Find-Name 'Personal Notes, Only you')) 'unshared collections start collapsed'
     (Wait-Id 'ShowUnshared').SetFocus()
     Send '{ENTER}'
     Wait-Name 'Personal Notes, Only you' | Out-Null
     Wait-Name 'Familie, Only you' | Out-Null
+    Invoke-Element (Wait-Name 'Add someone · Calendars · Familie' $types::Button)
+    $preselected = Wait-Name 'Calendars · Familie' $types::CheckBox
+    Assert ((Get-Pattern $preselected ([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq 'On') 'row action selects its calendar'
+    Assert ((Get-Choice 'Access') -eq 'Read-only' -and (Get-Text 'ShareRecipient') -eq '') 'new invitation starts fresh'
+    Send '{ESC}'
+    Wait-For 'add someone dismissed' { -not (Find-Id 'ShareRecipient') } | Out-Null
+    (Wait-Id 'ShowUnshared').SetFocus()
     Send ' '
     Wait-For 'keyboard collapses unshared lists' { -not (Find-Name 'Personal Notes, Only you') } | Out-Null
     (Wait-Id 'RefreshSharing').SetFocus()
@@ -3205,6 +3241,7 @@ Check 'Sharing distinguishes incoming access from confirmed and unknown lists' {
     Wait-Name "Couldn’t check who has access" | Out-Null
     Wait-Name 'Team holidays, Shared with you · Read-only' | Out-Null
     Wait-Name "Personal Notes, Couldn’t check who else has access.`nCouldn’t load sent invitations." | Out-Null
+    Assert (-not (Find-Id 'ShareButton')) 'offline checks cannot enable Share'
     Assert (-not (Find-Id 'ShowUnshared') -and -not (Find-Name 'Personal Notes, Only you')) 'failed reads never imply private access'
     Invoke-Element (Wait-Id 'RefreshSharing')
     Show-SettingsSection 'Appearance'

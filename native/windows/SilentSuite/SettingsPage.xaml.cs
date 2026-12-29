@@ -669,7 +669,7 @@ public sealed partial class SettingsPage : UserControl
                 ? page.Translate("To manage billing, open Settings in the web app.")
                 : $"{links[selected].Tag}. Open Settings in the web app to use this section.";
         }
-        if (page.Importing || page.ChoosingFree) return;
+        if (page.Importing || page.ChoosingFree || page.SendingInvite) return;
         Scroll.ChangeView(null, 0, null, true);
         ShowDetails();
     }
