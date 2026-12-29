@@ -873,6 +873,9 @@ Check 'a remembered account refuses an edit when storage fails' {
 
 Check 'a temporary account warns before closing with an unconfirmed change' {
     Log-Out
+    # Use the demo's own-server path so Notes is writable without remembering the account.
+    Invoke-Element (Wait-Id 'AdvancedSettings')
+    Set-Text 'ServerField' 'https://sync.example.org'
     Switch-To 'RememberBox' $false
     Send-Name 'temporary'
     Wait-Event 'Stand-up' | Out-Null
@@ -886,6 +889,7 @@ Check 'a temporary account warns before closing with an unconfirmed change' {
     Wait-Name 'Saved' | Out-Null
     Set-Text 'BodyBox' 'Second save'
     Wait-Name 'Saved' | Out-Null
+    Wait-For 'second autosave' { Get-Lines 'Temporary note' | Where-Object { $_.Current.Name.EndsWith(', Second save') } } | Out-Null
     Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'a later autosave cannot unlock moves'
     Send '{ESC}'
     Wait-Closed
@@ -1445,13 +1449,15 @@ Check 'only a confirmed move changes a saved note notebook' {
     Select-NoteDestination 'Personal Notes'
     (Wait-Id 'CollectionBox').SetFocus()
     Send '{TAB}'
-    Assert ((Wait-Line 'Planning').Current.Name.Contains('Work')) 'tabbing does not move'
+    Assert ((Wait-Line 'Planning').Current.Name.StartsWith('Planning, Work, ')) 'tabbing does not move'
     Select-NoteDestination 'Work'
     Wait-For 'original clears Move' { -not (Find-Id 'MoveNoteButton') } | Out-Null
     Select-NoteDestination 'Personal Notes'
     Set-Text 'BodyBox' 'Edited in Work'
     Wait-Name 'Saved' | Out-Null
-    Wait-For 'autosave still in Work' { (Wait-Line 'Planning').Current.Name.Contains('Work, Edited in Work') } | Out-Null
+    Wait-For 'autosave still in Work' {
+        Get-Lines 'Planning, Work' | Where-Object { $_.Current.Name.EndsWith(', Edited in Work') }
+    } | Out-Null
     (Wait-Id 'MoveNoteButton').SetFocus()
     Send '{ENTER}'
     Wait-Name 'Move note' $types::Button | Out-Null
@@ -1459,7 +1465,7 @@ Check 'only a confirmed move changes a saved note notebook' {
     Send '{ESC}'
     Wait-For 'cancel keeps move focus' { (Find-Id 'MoveNoteButton').Current.HasKeyboardFocus } | Out-Null
     Assert ((Get-Text 'BodyBox') -eq 'Edited in Work') 'cancel keeps text'
-    Assert ((Wait-Line 'Planning').Current.Name.Contains('Work')) 'cancel keeps the original'
+    Assert ((Wait-Line 'Planning').Current.Name.StartsWith('Planning, Work, ')) 'cancel keeps the original'
     Set-Text 'BodyBox' '## Last change'
     Invoke-Element (Wait-Id 'MoveNoteButton')
     Invoke-Element (Wait-Name 'Move note' $types::Button)

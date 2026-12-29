@@ -1418,8 +1418,11 @@ Check 'move an event to a second owned calendar on the isolated server' {
     Select-MoveCalendar 'Move destination'
     Set-Text 'TitleBox' 'Moved on Windows'
     Invoke-Element (Wait-Id 'SaveButton')
+    # The editor also has a Cancel button. Wait for the modal question first.
+    Wait-Name "Move this event from $(Quoted 'Fixture calendar') to $(Quoted 'Move destination') with your edits?" | Out-Null
     Invoke-Element (Wait-Name 'Cancel' $types::Button)
     Wait-For 'move cancelled' { (Find-Id 'SaveButton').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Moved on Windows') 'cancel keeps the edited title'
     Assert (@(Get-Stored 'SUMMARY:Move source').Count -eq 1) 'cancel retains original'
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'Move event' $types::Button)
