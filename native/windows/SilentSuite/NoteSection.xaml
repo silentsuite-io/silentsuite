@@ -23,7 +23,7 @@
           Foreground="{ThemeResource muted}" Style="{StaticResource text-sm}" />
       <StackPanel x:Name="CreateBar" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
         <Button x:Name="NewButton" Click="OnNew" Style="{StaticResource MainButton}" Height="40"
-            AutomationProperties.Name="New note" CornerRadius="8,0,0,8" IsEnabled="False">
+            AutomationProperties.Name="New note" Padding="11,0" CornerRadius="8,0,0,8" IsEnabled="False">
           <Button.KeyboardAccelerators>
             <KeyboardAccelerator Key="N" Modifiers="Control" />
           </Button.KeyboardAccelerators>
@@ -33,7 +33,7 @@
           </StackPanel>
         </Button>
         <Button x:Name="ChooseBook" Height="40" MaxWidth="178" Style="{StaticResource MainButton}"
-            CornerRadius="0,8,8,0" BorderBrush="#4DFFFFFF" BorderThickness="1,0,0,0" Padding="12,0"
+            CornerRadius="0,8,8,0" BorderBrush="#4DFFFFFF" BorderThickness="1,0,0,0" Padding="8,0"
             AutomationProperties.Name="Notebook for new notes">
           <Button.Flyout>
             <Flyout x:Name="BookMenu" Placement="BottomEdgeAlignedRight" Opened="OnBooksOpened" Closed="OnBooksClosed">
@@ -65,7 +65,7 @@
           <StackPanel Orientation="Horizontal" Spacing="6">
             <Ellipse x:Name="BookDot" Width="10" Height="10" />
             <TextBlock x:Name="BookName" MaxWidth="110" TextTrimming="CharacterEllipsis" />
-            <local:Icon Symbol="chevron-down" FontSize="14" Foreground="White" />
+            <local:Icon Symbol="chevron-down" FontSize="16" Foreground="White" />
           </StackPanel>
         </Button>
       </StackPanel>
@@ -154,11 +154,12 @@
         <TextBlock Grid.Row="1" x:Name="EmptyText" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center"
             Foreground="{ThemeResource muted}" />
       </Grid>
-      <Border x:Name="Prompt" Grid.Column="1" Margin="16,0,0,0" BorderBrush="{ThemeResource border}"
-          BorderThickness="1" CornerRadius="8">
+      <Grid x:Name="Prompt" Grid.Column="1" Margin="16,0,0,0">
+        <Rectangle RadiusX="8" RadiusY="8" Stroke="{ThemeResource border}" StrokeThickness="1"
+            StrokeDashArray="3,3" IsHitTestVisible="False" />
         <TextBlock x:Name="PromptText" VerticalAlignment="Center" HorizontalAlignment="Center"
             Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
-      </Border>
+      </Grid>
       <Grid x:Name="Preview" Grid.Column="1" Visibility="Collapsed">
         <Grid.RowDefinitions>
           <RowDefinition Height="40" />
