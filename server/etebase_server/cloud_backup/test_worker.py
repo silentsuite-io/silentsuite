@@ -1,11 +1,15 @@
 """Backup jobs against a real WebDAV server in this process. Processes and kill times: test_worker_processes.py."""
 
 import hashlib
+import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone as dt_timezone
 from io import StringIO
 from threading import Barrier
 from time import sleep
+from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 from django.core.management import call_command
@@ -13,7 +17,8 @@ from django.db import connection, connections
 from django.db.models.functions import Now
 from django.utils import timezone
 
-from etebase_server.django.models import CollectionItem
+from etebase_server.django.models import CollectionItem, DeletionOperation, HostedAccount
+from etebase_server.fastapi import hosted
 from etebase_server.fastapi.test_list_limits import _add_collection, _add_item, _uid
 from etebase_server.fastapi.test_request_body_limits import _settings_probe
 
@@ -729,3 +734,123 @@ def test_public_key_is_the_value_for_the_server(enabled):
     call_command("cloud_backup_worker", public_key=True, stdout=out)
     assert out.getvalue().strip() == enabled.ETEBASE_CLOUD_BACKUP_PUBLIC_KEY
     assert sealing.parse_public_key(out.getvalue().strip())
+
+
+@pytest.fixture
+def notifications(connected, enabled, monkeypatch):
+    enabled.ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE = False
+    HostedAccount.objects.create(user=connected.account.user, legacy=False)
+    monkeypatch.setenv("ETEBASE_HOSTED_PLAN_URL", "https://billing:8443/internal/hosted-access")
+    monkeypatch.setenv("ETEBASE_HOSTED_PLAN_TOKEN", "a" * 64)
+    monkeypatch.setenv("BACKUP_FAILURE_TOKEN", "b" * 64)
+    monkeypatch.setenv("BACKUP_FAILURE_EMAIL_ENABLED", "true")
+    monkeypatch.setattr(hosted, "_lookup", Mock(return_value="premium"))
+    transport = Mock()
+    monkeypatch.setattr(hosted, "HTTPSConnection", transport)
+    dav = Mock()
+    dav.put.side_effect = webdav.CloudError("unreachable")
+    monkeypatch.setattr(worker, "WebDav", Mock(return_value=dav))
+    return transport, dav
+
+
+def test_failure_incident_retries_only_on_failed_runs_and_changes_after_recovery(connected, notifications):
+    transport, dav = notifications
+    peer = transport.return_value
+    peer.getresponse.side_effect = [TimeoutError(), *(Mock(status=s) for s in (503, 429, 302, 400, 204, 204))]
+    connected.step()
+    connected.step()
+    hosted._lookup.side_effect = hosted.unavailable()
+    connected.step()
+    hosted._lookup.side_effect = None
+    assert connected.row.attempts == 2
+    transport.assert_not_called()
+
+    observed = []
+
+    def committed(*args):
+        row = connected.row
+        observed.append((connection.in_atomic_block, row.attempts, row.lease_id))
+
+    peer.request.side_effect = committed
+    for count in range(1, 7):
+        connected.step()
+        assert observed[-1] == (False, count + 2, None)
+        assert peer.request.call_count == peer.close.call_count == count
+        assert connected.outcome == ("error", "unreachable")
+    transport.assert_called_with("billing", 8443, timeout=5)
+    first = peer.request.call_args
+    assert all(call == first for call in peer.request.call_args_list)
+    method, path, body, headers = first.args
+    assert (method, path) == ("POST", "/internal/backup-failure")
+    assert json.loads(body) == {"principal": str(connected.row.pk)}
+    incident = headers["X-Backup-Incident"]
+    assert re.fullmatch("[0-9a-f]{64}", incident)
+    assert headers == {
+        "Content-Type": "application/json", "Authorization": "Bearer " + "b" * 64, "X-Backup-Incident": incident,
+    }
+
+    dav.put.side_effect = None
+    connected.step()
+    assert connected.row.last_success_at and connected.row.attempts == 0
+    connected.change()
+    dav.put.side_effect = webdav.CloudError("unreachable")
+    connected.step()
+    connected.step()
+    assert peer.request.call_count == 6
+    connected.step()
+    assert peer.request.call_count == 7
+    assert peer.request.call_args.args[3]["X-Backup-Incident"] != incident
+
+
+@pytest.mark.parametrize("reason", ["disabled", "self_host", "shared", "url", "setup", "plan", "deleting"])
+def test_failure_notification_skips(connected, notifications, monkeypatch, reason):
+    transport, _ = notifications
+    BackupConfig.objects.update(attempts=2)
+    if reason == "disabled":
+        monkeypatch.delenv("BACKUP_FAILURE_EMAIL_ENABLED")
+    elif reason == "self_host":
+        monkeypatch.delenv("ETEBASE_HOSTED_PLAN_URL")
+        monkeypatch.delenv("ETEBASE_HOSTED_PLAN_TOKEN")
+    elif reason == "shared":
+        monkeypatch.setenv("BACKUP_FAILURE_TOKEN", "a" * 64)
+    elif reason == "url":
+        monkeypatch.setenv("ETEBASE_HOSTED_PLAN_URL", "https://billing/internal/other")
+    elif reason == "setup":
+        BackupConfig.objects.update(checked=False)
+    elif reason == "plan":
+        hosted._lookup.return_value = "free"
+    elif reason == "deleting":
+        DeletionOperation.objects.create(
+            operation_id=uuid4(), billing_id=uuid4(), principal=connected.row.pk,
+            epoch=1, login_version=1, fingerprint="f" * 64, state="deleting",
+        )
+    connected.step()
+    assert connected.row.attempts == 3
+    transport.return_value.request.assert_not_called()
+
+
+def test_disabled_notifications_preserve_plan_outage_backoff(connected, notifications, monkeypatch):
+    monkeypatch.delenv("BACKUP_FAILURE_EMAIL_ENABLED")
+    hosted._lookup.side_effect = hosted.unavailable()
+    connected.step()
+    connected.step()
+    assert connected.row.attempts == 2
+    assert connected.row.next_run_at >= timezone.now() + timedelta(minutes=59)
+    notifications[0].return_value.request.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["inactive", "replaced", "recovered", "excluded"])
+def test_failure_notification_rechecks_owner_and_result(connected, notifications, change, settings):
+    transport, _ = notifications
+    BackupConfig.objects.update(attempts=3, state="error", error="unreachable")
+    result = connected.row
+    if change == "excluded":
+        settings.ETEBASE_CLOUD_BACKUP_ONLY = "another@example.invalid"
+    elif change == "inactive":
+        worker.User.objects.filter(pk=result.pk).update(is_active=False)
+    elif change == "replaced":
+        BackupConfig.objects.update(generation=uuid4())
+    else:
+        BackupConfig.objects.update(attempts=0, state="active", last_success_at=timezone.now())
+    worker._notify_failure(result)
+    transport.return_value.request.assert_not_called()

@@ -17,7 +17,7 @@ vi.mock('@/app/lib/ios-store', async (original) => ({
 }))
 vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: (select: (state: object) => unknown) => select({ hostedPlan: env.plan, subscriptionStatus: env.status, user: env.userId ? { id: env.userId } : null }) }))
 vi.mock('@/app/lib/billing-v2', () => ({
-  fetchAuthenticatedAccountOffer: vi.fn(async () => ({ offer: { offer: { monthlyEquivalentMinor: 300, currency: 'EUR' } } })),
+  fetchAuthenticatedAccountOffer: vi.fn(async () => ({ offer: { partnerBonus: env.userId === 'partner' ? { months: 3, partner: 'Example' } : undefined, offer: { monthlyEquivalentMinor: 300, currency: 'EUR' } } })),
 }))
 
 const show = (ui: React.ReactNode) => render(<NextIntlClientProvider locale="en" messages={en}>{ui}</NextIntlClientProvider>)
@@ -75,6 +75,21 @@ describe('Premium button', () => {
     fireEvent.click(link)
     expect(usePremiumStore.getState().checkoutRequested).toBe(true)
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('discards the open bonus when switching Free accounts', async () => {
+    env.userId = 'partner'
+    const ui = () => <NextIntlClientProvider locale="en" messages={en}><PremiumButton /></NextIntlClientProvider>
+    const view = render(ui())
+    const copy = "Get 3 months extra because you used Example's link."
+    expect(screen.queryByText(copy)).toBeNull()
+    fireEvent.click(opener())
+    expect(await screen.findByText(copy)).toBeVisible()
+    env.userId = 'second'
+    view.rerender(ui())
+    expect(screen.queryByText(copy)).toBeNull()
+    expect(await screen.findByText('€3 a month, billed yearly')).toBeVisible()
+    expect(screen.queryByText(copy)).toBeNull()
   })
 
   it('shrinks to the crown on "Don’t show again" and stays small', () => {

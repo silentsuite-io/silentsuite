@@ -198,7 +198,7 @@ internal object WebSettingsProtocol {
                     (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
                     (args["revision"] as? Long)?.let { it >= 0L } == true
                 Shape.INTERVAL -> args.keys == setOf("seconds") && (args["seconds"] as? Long) in intervals
-                Shape.LANGUAGE -> args.keys == setOf("language") && (args["language"] as? String) in setOf("system", "en", "de", "it")
+                Shape.LANGUAGE -> args.keys == setOf("language") && (args["language"] as? String) in setOf("system", "en", "de", "it", "ru")
                 Shape.THEME -> args.keys == setOf("mode") && (args["mode"] as? String) in setOf("system", "light", "dark")
                 Shape.PROXY -> args["enabled"] is Boolean &&
                     (args.keys == setOf("enabled") || args.keys == setOf("enabled", "endpoint") && endpoint(args["endpoint"]) != null)

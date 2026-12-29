@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto';
 import * as Etebase from 'etebase';
 import ICAL from 'ical.js';
 import { getBasicAuthHeaders } from 'tsdav';
-import { COLLECTION_TYPE_CALENDAR, serializeCalendarEvent, setCollectionKeyPinStore } from '@silentsuite/core';
+import {
+  COLLECTION_TYPE_CALENDAR, COLLECTION_TYPE_CONTACTS, purgeDeletedItems, serializeCalendarEvent, setCollectionKeyPinStore,
+} from '@silentsuite/core';
 import buildCalendarService from 'fixture:adapter';
 import { symmetricEncrypt } from 'fixture:crypto';
 import { approvingControl } from 'fixture:approving-control';
@@ -88,6 +90,47 @@ async function readCalendar(account, uid) {
   };
 }
 
+/** The web app's cleanup of deleted contacts; the test server treats every deletion as old enough. */
+async function cleanUpDeletedContact(owner, reader) {
+  const manager = owner.getCollectionManager();
+  const book = await manager.create(COLLECTION_TYPE_CONTACTS, { name: 'Contacts' }, '');
+  await manager.upload(book);
+  const items = manager.getItemManager(book);
+  const contact = await items.create({ name: 'contact', mtime: 1 }, `${privateMarker}-first`);
+  const kept = await items.create({ name: 'kept', mtime: 1 }, `${privateMarker}-kept`);
+  await items.batch([contact, kept]);
+  await contact.setContent(`${privateMarker}-second`);
+  await kept.setContent(`${privateMarker}-edited`);
+  await items.batch([contact, kept]);
+
+  const otherManager = reader.getCollectionManager();
+  const otherItems = otherManager.getItemManager(await otherManager.fetch(book.uid));
+  const synced = await otherItems.list();
+  check(synced.data.some((item) => item.uid === contact.uid && !item.isDeleted), 'The other session missed the contact');
+
+  // Android and the Bridge keep the contact in the deletion.
+  contact.delete(true);
+  await items.batch([contact]);
+  const revisions = async (item) => (await items.itemRevisions(item)).data.length;
+  check(await revisions(contact) > 1, 'The server should still have earlier versions');
+  const keptRevisions = await revisions(kept);
+
+  check(await purgeDeletedItems(owner, book, () => {}) === 'done', 'The cleanup did not finish');
+
+  check(await revisions(await items.fetch(contact.uid)) === 1, 'Earlier versions of the deleted contact are left');
+  check(await revisions(kept) === keptRevisions, 'A live contact lost its edit history');
+  const delta = await otherItems.list({ stoken: synced.stoken });
+  const tombstone = delta.data.find((item) => item.uid === contact.uid);
+  check(tombstone?.isDeleted, 'The other session did not learn about the deletion');
+  check((await tombstone.getContent()).length === 0, 'The deletion still has content');
+  check(JSON.stringify(tombstone.getMeta()) === JSON.stringify({ name: 'contact', mtime: 0 }), 'The deletion is not marked');
+  check(await (await otherItems.fetch(kept.uid)).getContent(Etebase.OutputFormat.String) === `${privateMarker}-edited`,
+    'A live contact changed');
+
+  check(await purgeDeletedItems(owner, book, () => {}) === 'done', 'A second cleanup did not finish');
+  check((await items.fetch(contact.uid)).etag === tombstone.etag, 'A second cleanup wrote again');
+}
+
 function outcome(promise) {
   const operation = { settled: false };
   operation.result = promise.then(
@@ -137,6 +180,11 @@ export async function run(origin, key, version) {
     check(reader.authToken !== owner.authToken, 'Read-back uses its own authenticated SDK session');
     return { owner, selected, other, reader };
   });
+
+  if (version === 'v1') {
+    await caseRun('a deleted contact keeps no earlier version, and another session still learns about it',
+      () => cleanUpDeletedContact(owner, reader));
+  }
 
   // The isolated account has one publisher, no reactive account switch and no
   // local UI edits in flight. The production functions still do their state/CAS checks.

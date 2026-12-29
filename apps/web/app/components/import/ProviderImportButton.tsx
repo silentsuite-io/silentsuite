@@ -3,7 +3,7 @@
 import { useGuidePicker } from './GuidePicker'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
-import type { GoogleCalendarImport } from '@/app/lib/google-import/importer'
+import type { GoogleCalendarImport, GoogleTaskList } from '@/app/lib/google-import/importer'
 import type { ProviderImportVCard } from '@/app/lib/google-import/contact-mapper'
 
 /*
@@ -13,6 +13,7 @@ import type { ProviderImportVCard } from '@/app/lib/google-import/contact-mapper
  */
 
 export type ProviderImportButtonProps =
+  | { kind: 'tasks'; disabled?: boolean; onStart: () => void; onLoaded: (lists: GoogleTaskList[]) => void; onError: (message: string) => void }
   | { kind: 'calendar'; disabled?: boolean; onLoaded: (result: GoogleCalendarImport) => void; onError: (message: string) => void }
   | {
       kind: 'contacts'
@@ -26,6 +27,7 @@ export type ProviderImportButtonProps =
 /** What a provider's importer module offers the button. */
 export interface ProviderImporter {
   loadCalendars: (options: { clientId: string; popup: Window | null; signal: AbortSignal }) => Promise<GoogleCalendarImport>
+  loadTasks?: (options: { clientId: string; popup: Window | null; signal: AbortSignal }) => Promise<GoogleTaskList[]>
   loadContacts: (options: { clientId: string; popup: Window | null; signal: AbortSignal }) => Promise<ProviderImportVCard[]>
   cancel: () => void
 }
@@ -98,7 +100,7 @@ export default function ProviderImportButton({ provider, ...props }: ProviderImp
     const controller = new AbortController()
     const current: { controller: AbortController; importer: ProviderImporter | null } = { controller, importer: null }
     run.current = current
-    if (props.kind === 'contacts') props.onStart?.()
+    if (props.kind !== 'calendar') props.onStart?.()
     setBusy(true)
     try {
       const importer = await provider.load()
@@ -111,6 +113,10 @@ export default function ProviderImportButton({ provider, ...props }: ProviderImp
       const options = { clientId: provider.clientId, popup, signal: controller.signal }
       if (props.kind === 'calendar') {
         const result = await importer.loadCalendars(options)
+        if (run.current === current) props.onLoaded(result)
+      } else if (props.kind === 'tasks') {
+        if (!importer.loadTasks) throw new Error(provider.failedMessage)
+        const result = await importer.loadTasks(options)
         if (run.current === current) props.onLoaded(result)
       } else {
         const result = await importer.loadContacts(options)

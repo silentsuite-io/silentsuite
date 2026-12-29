@@ -1025,12 +1025,12 @@ describe('Android Settings', () => {
     expect(trigger).toHaveFocus()
     expect(bridge.commands.some(command => command.operation === 'setAppLanguage')).toBe(false)
 
-    for (const label of ['Deutsch', 'Italiano', 'English', 'System']) {
+    for (const label of ['Deutsch', 'Italiano', 'Русский', 'English', 'System']) {
       choose(trigger, label)
       await waitFor(() => expect(trigger).toHaveAccessibleDescription(label))
     }
     expect(bridge.commands.filter(command => command.operation === 'setAppLanguage').map(command => command.args))
-      .toEqual([{ language: 'de' }, { language: 'it' }, { language: 'en' }, { language: 'system' }])
+      .toEqual([{ language: 'de' }, { language: 'it' }, { language: 'ru' }, { language: 'en' }, { language: 'system' }])
     expect(document.cookie).toBe(cookie)
 
     // The OS language picker can change the override while the app is in the background.

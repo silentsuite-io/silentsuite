@@ -13,7 +13,7 @@ const LINK = 'text-emerald-500 hover:text-emerald-400'
 /** "Import from Google": hidden unless the build has a Google client ID (see ProviderImportButton). */
 export default function GoogleImportButton(props: ProviderImportButtonProps) {
   const picker = useGuidePicker()
-  if (!useGoogleImportExperiment()) return null
+  if (!useGoogleImportExperiment(props.kind === 'tasks' ? 'tasks' : undefined)) return null
 
   const provider: ProviderDescriptor = {
     label: 'Google',
@@ -24,7 +24,12 @@ export default function GoogleImportButton(props: ProviderImportButtonProps) {
     popupFeatures: 'popup,width=520,height=680',
     load: async () => {
       const importer = await import('@/app/lib/google-import/importer')
-      return { loadCalendars: importer.loadGoogleCalendars, loadContacts: importer.loadGoogleContacts, cancel: importer.cancelGoogleImport }
+      return {
+        loadCalendars: importer.loadGoogleCalendars,
+        loadContacts: importer.loadGoogleContacts,
+        ...(props.kind === 'tasks' && { loadTasks: importer.loadGoogleTasks }),
+        cancel: importer.cancelGoogleImport,
+      }
     },
     knownErrors: ['GoogleAuthError', 'GoogleApiError', 'GoogleImportError'],
     failedMessage: 'The Google import failed. Please try again.',

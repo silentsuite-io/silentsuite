@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="sync_successfully">
+        <item quantity="one">%d элемент</item>
+        <item quantity="few">%d элемента</item>
+        <item quantity="many">%d элементов</item>
+        <item quantity="other">%d элемента</item>
+    </plurals>
+    <plurals name="notes_store_unsynced">
+        <item quantity="one">%d несинхронизированное изменение</item>
+        <item quantity="few">%d несинхронизированных изменения</item>
+        <item quantity="many">%d несинхронизированных изменений</item>
+        <item quantity="other">%d несинхронизированного изменения</item>
+    </plurals>
+    <plurals name="notes_discard_store_text">
+        <item quantity="one">С устройства удалится %1$d несинхронизированное изменение в заметках из «%2$s». Отменить удаление нельзя.</item>
+        <item quantity="few">С устройства удалятся %1$d несинхронизированных изменения в заметках из «%2$s». Отменить удаление нельзя.</item>
+        <item quantity="many">С устройства удалится %1$d несинхронизированных изменений в заметках из «%2$s». Отменить удаление нельзя.</item>
+        <item quantity="other">С устройства удалится %1$d несинхронизированного изменения в заметках из «%2$s». Отменить удаление нельзя.</item>
+    </plurals>
+    <plurals name="mfa_minutes">
+        <item quantity="one">%d минута</item>
+        <item quantity="few">%d минуты</item>
+        <item quantity="many">%d минут</item>
+        <item quantity="other">%d минуты</item>
+    </plurals>
+    <plurals name="mfa_hours">
+        <item quantity="one">%d час</item>
+        <item quantity="few">%d часа</item>
+        <item quantity="many">%d часов</item>
+        <item quantity="other">%d часа</item>
+    </plurals>
+    <plurals name="device_sign_out_unsynced">
+        <item quantity="one">%d изменение ещё не синхронизировано. При выходе оно удалится с устройства.</item>
+        <item quantity="few">%d изменения ещё не синхронизированы. При выходе они удалятся с устройства.</item>
+        <item quantity="many">%d изменений ещё не синхронизированы. При выходе они удалятся с устройства.</item>
+        <item quantity="other">%d изменения ещё не синхронизировано. При выходе эти данные удалятся с устройства.</item>
+    </plurals>
+    <plurals name="post_login_permission_denied_named_body">
+        <item quantity="one">Доступ не предоставлен («%1$s»). Попробуйте ещё раз или продолжите без доступа.</item>
+        <item quantity="few">Доступ не предоставлен («%1$s»). Попробуйте ещё раз или продолжите без доступа.</item>
+        <item quantity="many">Доступ не предоставлен («%1$s»). Попробуйте ещё раз или продолжите без доступа.</item>
+        <item quantity="other">Доступ не предоставлен («%1$s»). Попробуйте ещё раз или продолжите без доступа.</item>
+    </plurals>
+    <plurals name="post_login_permission_blocked_named_body">
+        <item quantity="one">Доступ заблокирован («%1$s»). Разрешите доступ в настройках приложения или продолжите без него.</item>
+        <item quantity="few">Доступ заблокирован («%1$s»). Разрешите доступ в настройках приложения или продолжите без него.</item>
+        <item quantity="many">Доступ заблокирован («%1$s»). Разрешите доступ в настройках приложения или продолжите без него.</item>
+        <item quantity="other">Доступ заблокирован («%1$s»). Разрешите доступ в настройках приложения или продолжите без него.</item>
+    </plurals>
+</resources>

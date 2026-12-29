@@ -333,6 +333,7 @@ describe('CalendarGrid timed-event integration', () => {
   it.each([
     ['en', '12h', 'en-US'], ['de', '12h', 'en-US'], ['it', '12h', 'en-US'],
     ['en', '24h', 'en-GB'], ['de', '24h', 'de-DE'], ['it', '24h', 'it-IT'],
+    ['ru', '24h', 'ru-RU'], ['ru', '12h', 'en-US'],
   ] as const)('picks the Schedule-X locale for %s with %s time', (appLocale, timeFormat, expected) => {
     expect(scheduleXLocaleFor(appLocale, timeFormat)).toBe(expected)
   })

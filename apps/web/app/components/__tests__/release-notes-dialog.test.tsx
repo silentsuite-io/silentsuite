@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSyncedPreferences, listCollections, serializePreferences } from '@silentsuite/core'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import { SUPPORTED_LOCALES } from '@/i18n/locale'
 import { DISPLAY_VERSION } from '@/app/lib/constants'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -55,6 +56,13 @@ beforeEach(() => {
 })
 
 describe('web release notes', () => {
+  it('includes the release highlights for each selectable language', async () => {
+    const notes = await vi.importActual<typeof import('@/release-notes/current.json')>('@/release-notes/current.json')
+    for (const locale of SUPPORTED_LOCALES) {
+      expect(notes.default[locale].changes.length).toBeGreaterThan(0)
+    }
+  })
+
   it('keeps the removed authenticator switch out of every bundled locale', async () => {
     const notes = await vi.importActual<typeof import('@/release-notes/current.json')>('@/release-notes/current.json')
     expect(JSON.stringify(notes.default)).not.toContain('#enable-2fa-settings')

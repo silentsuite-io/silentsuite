@@ -17,9 +17,17 @@ export function takeSignupInvite(): string {
   } catch { return '' }
 }
 
-export async function referralsAvailable(): Promise<boolean | null> {
+export function referralsAvailable() {
+  return availability('availability')
+}
+
+export function affiliateAvailable() {
+  return availability('affiliate-availability')
+}
+
+async function availability(path: string): Promise<boolean | null> {
   try {
-    const response = await fetch(`${BILLING_API_URL}/referrals/availability`, {
+    const response = await fetch(`${BILLING_API_URL}/referrals/${path}`, {
       cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
     })
     if (response.status === 404 || response.status === 410) return false
@@ -51,7 +59,7 @@ export async function fetchReferralSummary(fetcher: BillingV2Fetch, create: bool
   return { eligible: body.eligible, code: body.code, pendingCount: body.pendingCount, earnedCount: body.earnedCount }
 }
 
-// Settings › Experimental switch (per browser, off by default) for the invitation card.
+// Settings › Experimental switch (per browser, off by default) for hosted invitations.
 const EXPERIMENT_KEY = 'silentsuite-experimental-referrals-v1'
 
 export function readReferralExperiment(): boolean {
@@ -65,4 +73,39 @@ export function readReferralExperiment(): boolean {
 export function writeReferralExperiment(enabled: boolean): void {
   if (enabled) localStorage.setItem(EXPERIMENT_KEY, 'on')
   else localStorage.removeItem(EXPERIMENT_KEY)
+  window.dispatchEvent(new Event('referral-experiment-change'))
+}
+
+export type AffiliateReward = 'cash' | 'time'
+export interface AffiliateSummary {
+  reward: AffiliateReward | null
+  code: string | null
+  percent: number
+  months: 6
+  termsVersion: 1
+  pendingMinor: number
+  availableMinor: number
+  reservedMinor: number
+  paidMinor: number
+  earnedMonths: number
+  payoutEnabled: false
+}
+
+export async function fetchAffiliate(fetcher: BillingV2Fetch, reward?: AffiliateReward): Promise<AffiliateSummary | null> {
+  const response = await fetcher(`${BILLING_API_URL}/subscription/affiliate`, {
+    method: reward ? 'POST' : 'GET', cache: 'no-store', credentials: 'include', redirect: 'error',
+    referrerPolicy: 'no-referrer',
+    ...(reward ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reward, termsVersion: 1 }) } : {}),
+  })
+  if (!response.ok) return null
+  const body = await response.json()
+  // Do not consent to an unknown revision or show an unverified invitation link.
+  if (body?.termsVersion !== 1 || body.months !== 6 || body.payoutEnabled !== false
+    || !Number.isSafeInteger(body.percent) || body.percent < 0 || body.percent > 100
+    || (reward && reward !== body.reward)
+    || !(body.reward === null && body.code === null
+      || (body.reward === 'cash' || body.reward === 'time') && isReferralCode(body.code))
+    || ![body.pendingMinor, body.availableMinor, body.reservedMinor, body.paidMinor, body.earnedMonths]
+      .every(n => Number.isSafeInteger(n) && n >= 0)) return null
+  return body
 }

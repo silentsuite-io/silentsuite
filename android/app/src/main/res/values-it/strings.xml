@@ -1,4 +1,8 @@
 <resources>
+    <string name="post_login_stage_connect">Account</string>
+    <string name="post_login_stage_prepare">App Android</string>
+    <string name="post_login_stage_ready">Pronto</string>
+    <string name="post_login_stepper_description">Configurazione, passaggio %1$d di 3, %2$s</string>
     <string name="post_login_web_access">Android ti chiederà l’accesso per usare questi dati nelle app del telefono: %1$s.</string>
     <string name="post_login_web_reminders">Consenti le notifiche per ricevere promemoria e avvisi sulla sincronizzazione.</string>
     <string name="post_login_web_progress">Configurazione in corso…</string>

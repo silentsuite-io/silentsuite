@@ -1,6 +1,6 @@
 import { erasureStatus, forgetErasure, operationPattern, rememberErasure } from '@/app/lib/erasure-receipt'
 import { withSessionLock } from '@/app/lib/hosted-session'
-import { hostedErasureEnabled } from './erasure-enabled'
+import { deletionMode } from './erasure-enabled'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { mfaErrorFrom, type MfaError, type MfaFactor } from '@/app/lib/mfa'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -42,9 +42,12 @@ function billing(payload?: { operationId: string; code: string; deletionProof: s
 }
 
 export async function requestErasureCode(owner: Owner): Promise<Challenge | Failure> {
-  if (!hostedErasureEnabled || !owner.current()) return 'changed'
+  if (!owner.current()) return 'changed'
   try {
-    const response = await withSessionLock(async () => owner.current() ? billing() : null)
+    const response = await withSessionLock(async () => {
+      if (await deletionMode(owner.userId) !== 'erasure' || !owner.current()) return null
+      return billing()
+    })
     if (!response) return 'changed'
     const body = await response.json().catch(() => null)
     if (!owner.current()) return 'changed'
@@ -61,7 +64,7 @@ export async function requestErasureCode(owner: Owner): Promise<Challenge | Fail
 export async function confirmErasure(
   owner: Owner, challenge: Challenge, password: string, code: string, factor: MfaFactor | undefined, active: () => boolean,
 ): Promise<ErasureResult> {
-  if (!hostedErasureEnabled || !active() || !owner.current()) return 'changed'
+  if (!active() || !owner.current()) return 'changed'
   const { operationId, expiresAt } = challenge
   if (!password || !/^[A-F0-9]{16}$/.test(code) || Date.now() >= expiresAt) return 'invalid'
   let submitted = false
@@ -88,7 +91,8 @@ export async function confirmErasure(
     if (Date.now() >= expiresAt) return 'invalid'
     const submission = await withSessionLock(async () => {
       if (!active() || !owner.current() || !owner.userId) return null
-      if (Date.now() >= expiresAt) return null
+      if (await deletionMode(owner.userId) !== 'erasure') return null
+      if (!active() || !owner.current() || Date.now() >= expiresAt) return null
       const current = () => active() && owner.current() && Date.now() < expiresAt
       const stored = await rememberErasure(operationId, owner.userId, current)
       if (!current()) {

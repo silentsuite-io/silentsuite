@@ -3,12 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import type { CalendarEvent } from '@silentsuite/core'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useShownCalendars, useShownEventsOf } from '@/app/lib/birthday-calendar/shown'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
-import { formatDate, weekStartIndex, weekdayKeys } from '@/app/lib/date'
+import { formatDate, formatLocale, weekStartIndex, weekdayKeys } from '@/app/lib/date'
 import { expandGridEventsForRange, isDetachedCancellation } from '../lib/calendar-grid-events'
 
 const FALLBACK_CALENDAR_COLOR = '#10b981'
@@ -36,8 +36,8 @@ function dateKey(date: Date): string {
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`
 }
 
-function formatDayLabel(date: Date, dateFormat: import('@silentsuite/core').DateFormat): string {
-  return formatDate(date, dateFormat, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+function formatDayLabel(date: Date, dateFormat: import('@silentsuite/core').DateFormat, locale: string | undefined): string {
+  return formatDate(date, dateFormat, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }, locale)
 }
 
 function eventOverlapsDay(startDate: Date, endDate: Date, day: Date): boolean {
@@ -93,6 +93,7 @@ interface DayCell {
 
 export function MiniCalendar() {
   const t = useTranslations('CalendarViewsMiniCalendar')
+  const locale = formatLocale(useLocale())
   const router = useRouter()
   const pathname = usePathname()
   const currentDate = useCalendarStore((s) => s.currentDate)
@@ -191,7 +192,7 @@ export function MiniCalendar() {
     }))
   }, [miniYear, miniMonth, currentDate, events, today, calendarColors, visibleCalendarIds, firstDayOfWeek])
 
-  const monthLabel = formatDate(new Date(miniYear, miniMonth), 'system', { month: 'long', year: 'numeric' })
+  const monthLabel = formatDate(new Date(miniYear, miniMonth), 'system', { month: 'long', year: 'numeric' }, locale)
 
   // Another month puts the selected date in a different cell; move focus from the old cell to it.
   useEffect(() => {
@@ -256,7 +257,7 @@ export function MiniCalendar() {
             onBlur={() => setFocusedDay(null)}
             onKeyDown={(event) => moveFocus(event, i)}
             onClick={() => handleDayClick(cell.date)}
-            aria-label={formatDayLabel(cell.date, dateFormat)}
+            aria-label={formatDayLabel(cell.date, dateFormat, locale)}
             className={`relative flex h-7 w-full items-center justify-center rounded text-[11px] transition-colors duration-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
               cell.isToday
                 ? 'bg-[rgb(var(--primary-strong))] font-bold text-white'

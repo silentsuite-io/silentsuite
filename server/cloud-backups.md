@@ -1,6 +1,6 @@
 # Operating automatic backups
 
-Automatic backups let the server write an encrypted copy of an account to the owner's Nextcloud or another WebDAV server. The [user guide](../apps/docs/user-guide/automatic-backups.md) covers setup, restoring and what a backup reveals. This page is for whoever runs the server. These backups are for single accounts and don't replace a [backup of your server](../apps/docs/self-hosting/backup-and-restore.md).
+Automatic backups let the server write an encrypted copy of an account to the owner's Nextcloud, another WebDAV server or Google Drive. The [user guide](../apps/docs/user-guide/automatic-backups.md) covers setup, restoring and what a backup reveals. This page is for whoever runs the server. These backups are for single accounts and don't replace a [backup of your server](../apps/docs/self-hosting/backup-and-restore.md).
 
 The feature is experimental and off by default. Users see it only when the API has it enabled and has a valid public key. The API then stores connections, but only a separate worker checks them and makes backups. If no worker runs, a new connection shows "Checking the connection…", and after 10 minutes "This is taking longer than it should. We'll keep trying."
 
@@ -11,6 +11,8 @@ Leave the Google settings empty until the web app includes the Google Drive conn
 For a separate deployment, use a dedicated Google web client with only the `drive.file` permission. Set `ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_ID` and `ETEBASE_CLOUD_BACKUP_GOOGLE_REDIRECT_URI` on both the API and the worker. Register the exact web app origin followed by `/google-drive-callback`. Only the worker gets `ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_SECRET_FILE`, the path to a private file containing the client secret.
 
 The worker stores the Google permission encrypted and uses an account identifier hash to recognize the same destination. It does not store a Google email address. When a connection ends, the worker tries to revoke permissions that are no longer in use. It retries failures for up to 24 hours. Stopping backups does not remove existing files from Google Drive.
+
+A `cloud_backup=cannot_revoke` warning means the worker could not confirm that Google access ended. Check that the worker can read the original keyring and reach Google. If access remains after the retry window, ask the user to remove it in their Google account. This may also disconnect other backups using the same Google account and project.
 
 Before using `--purge`, ask users to remove access in their Google account. Purging stored credentials does not revoke them at Google.
 
@@ -154,7 +156,10 @@ On a server with hosted plans, give the worker the same plan settings as the API
 | `ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE` | API, worker | Also accept private addresses, IP addresses, other ports and `http://`. Off by default. See below. |
 | `ETEBASE_CLOUD_BACKUP_MAX_BYTES` | Worker | Largest backup in bytes, from 1048576 (1 MiB) to 424673280 (405 MiB). The default is 268435456 (256 MiB). A value outside this range stops startup. |
 | `ETEBASE_CLOUD_BACKUP_SPOOL_DIR` | Worker | Where a backup is built before its upload. The default is the system's temporary directory. |
-| `ETEBASE_CLOUD_BACKUP_ONLY` | API, worker | Comma-separated login names. If set, only these accounts have the feature. Useful for a trial. |
+| `ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_ID` | API, worker | Web client for Google Drive. Leave empty to hide this option. |
+| `ETEBASE_CLOUD_BACKUP_GOOGLE_REDIRECT_URI` | API, worker | Exact web app origin followed by `/google-drive-callback`. |
+| `ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_SECRET_FILE` | Worker | Private file holding the Google client secret. Keep it out of the API container. |
+| `ETEBASE_CLOUD_BACKUP_ONLY` | API, worker | Comma-separated login names. If set, only these accounts have the feature. Use the same list on both services. An empty value allows all eligible accounts. This list does not restrict cleanup or pending Google revocations. |
 
 The restore tool is tested up to the default size. If you raise the limit, test that you can open a file that large. The maximum is what a slow cloud can still take and give back within the hour a backup may last.
 
@@ -180,6 +185,14 @@ On a server in hosted mode, this setting makes the whole feature unavailable.
 `--once` does the work that is due and then stops. You can use it for a test.
 
 A backup with missing stored files is reported as "Parts of some items could not be backed up". Complete copies are then kept. If several accounts show this message, check the worker's media directory first.
+
+### Failure emails on the hosted service
+
+This hook is off by default. To enable it, set `BACKUP_FAILURE_EMAIL_ENABLED=true` and give the worker and the receiving service the same `BACKUP_FAILURE_TOKEN` (64 lowercase hexadecimal characters). Use a separate token from the plan and calendar access tokens. The worker uses the host, port and scheme from `ETEBASE_HOSTED_PLAN_URL`, with a five-second socket timeout and no proxies or redirects.
+
+After the third consecutive backup failure commits, the worker sends a POST to `/internal/backup-failure` with bearer authentication. The body contains only the account ID, for example `{"principal":"123"}`. Connection checks and plan checks don't trigger email. Each later failed backup repeats the same 64-character hexadecimal `X-Backup-Incident` so the receiver can suppress duplicates. A complete backup or a new connection starts a fresh incident.
+
+The receiver returns 204 for accepted, duplicate or ineligible requests, 400 for malformed requests, 429 for rate limits and 503 when disabled, unauthorized or temporarily unavailable. The worker logs `cloud_backup=notification_failed` on delivery errors and never retries independently of a backup.
 
 ## Change the key
 

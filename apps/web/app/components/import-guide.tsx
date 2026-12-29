@@ -27,10 +27,11 @@ export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (
   const t = useTranslations('ImportGuide')
   const [step, setStep] = useState(initial)
   const google = useGoogleImportExperiment()
+  const tasksEnabled = useGoogleImportExperiment('tasks')
   const available = !isIOSStore && ((google && providerImportEnabled(GOOGLE_IMPORT_CLIENT_ID))
     || providerImportEnabled(MICROSOFT_IMPORT_CLIENT_ID))
   const [source, setSource] = useState<'file' | 'account'>('file')
-  const account = source === 'account' && available && step !== 'tasks'
+  const account = source === 'account' && available && (step !== 'tasks' || (tasksEnabled && providerImportEnabled(GOOGLE_IMPORT_CLIENT_ID)))
   const [saved, setSaved] = useState(false)
   const [epoch] = useState(getAccountEpoch)
   const title = useRef<HTMLHeadingElement>(null)
@@ -74,7 +75,7 @@ export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (
             {step === 'calendar' && <Link className={link} href="/calendar" onClick={() => onExit('pending')}>{t('view')}</Link>}
           </div>
         ) : <>
-          {step === 'tasks' ? <p>{t('taskHelp')}</p> : !account && <>
+          {step === 'tasks' ? !account && <p>{t('taskHelp')}</p> : !account && <>
             <p>{t(`${step}Help.file`)}</p>
             <details>
               <summary className="cursor-pointer py-2">{t('exportHelp')}</summary>
@@ -84,7 +85,7 @@ export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (
           <p className="text-[rgb(var(--muted))]">{t('copy')}</p>
           {step === 'calendar' && <CalendarImport source={account ? 'account' : 'file'} guided onImportComplete={complete} />}
           {step === 'contacts' && <ContactImport source={account ? 'account' : 'file'} guided onImportComplete={complete} />}
-          {step === 'tasks' && <TaskImport guided onImportComplete={complete} />}
+          {step === 'tasks' && <TaskImport source={account ? 'account' : 'file'} guided onImportComplete={complete} />}
         </>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           {!saved && <button type="button" className={link} onClick={() => show('source')}>{t('back')}</button>}

@@ -1,5 +1,4 @@
 import { BILLING_API_URL } from './config'
-import { hostedErasureEnabled } from '@/app/(app)/settings/security/erasure-enabled'
 
 // A bearer capability. Keep it in this tab across reloads, never in URLs or shared storage.
 const key = 'silentsuite-erasure-receipt'
@@ -28,7 +27,7 @@ async function receiptKey(): Promise<CryptoKey> {
 }
 
 export function storedErasure(): string | null {
-  try { return hostedErasureEnabled ? sessionStorage.getItem(key) : null } catch { return null }
+  try { return sessionStorage.getItem(key) } catch { return null }
 }
 
 export function forgetErasure(stored: string) {
@@ -69,7 +68,7 @@ export async function readErasure(userId?: string): Promise<Receipt | null> {
 }
 
 export async function erasureStatus(operationId: string): Promise<'pending' | 'erased' | 'unknown'> {
-  if (!hostedErasureEnabled || !operationPattern.test(operationId)) return 'unknown'
+  if (!operationPattern.test(operationId)) return 'unknown'
   try {
     const response = await fetch(`${BILLING_API_URL}/account/erasure/status`, {
       method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',

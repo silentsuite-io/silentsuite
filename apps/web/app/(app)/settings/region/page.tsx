@@ -9,7 +9,8 @@ import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 
 export default function RegionPage() {
-  const t = useTranslations('SettingsNavigation')
+  const t = useTranslations('SettingsRegion')
+  const nav = useTranslations('SettingsNavigation')
   const [preferencesSyncStatus, setPreferencesSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'failed'>('idle')
 
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
@@ -34,12 +35,12 @@ export default function RegionPage() {
 
   return (
     <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4">
-      <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{t('region')}</h2>
+      <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{nav('region')}</h2>
       <LanguageSetting />
 
       {/* Time Format */}
       <div className="space-y-2">
-        <p className="text-xs text-[rgb(var(--muted))]">Time format</p>
+        <p className="text-xs text-[rgb(var(--muted))]">{t('time')}</p>
         <div className="flex gap-2">
           <button
             type="button"
@@ -50,7 +51,7 @@ export default function RegionPage() {
                 : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] hover:border-[rgb(var(--muted))]'
             }`}
           >
-            <span className="font-medium">12-hour</span>
+            <span className="font-medium">{t('short')}</span>
             <span className="ml-2 text-xs opacity-90">7:00 PM</span>
           </button>
           <button
@@ -62,7 +63,7 @@ export default function RegionPage() {
                 : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] hover:border-[rgb(var(--muted))]'
             }`}
           >
-            <span className="font-medium">24-hour</span>
+            <span className="font-medium">{t('long')}</span>
             <span className="ml-2 text-xs opacity-90">19:00</span>
           </button>
         </div>
@@ -70,14 +71,14 @@ export default function RegionPage() {
 
       {/* Date Format */}
       <div className="space-y-2">
-        <p className="text-xs text-[rgb(var(--muted))]">Date format</p>
+        <p className="text-xs text-[rgb(var(--muted))]">{t('date')}</p>
         <select
-          aria-label="Date format"
+          aria-label={t('date')}
           value={dateFormat}
           onChange={(e) => setDateFormat(e.target.value as DateFormat)}
           className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
         >
-          <option value="system">System locale</option>
+          <option value="system">{t('system')}</option>
           <option value="DD/MM/YYYY">DD/MM/YYYY</option>
           <option value="MM/DD/YYYY">MM/DD/YYYY</option>
           <option value="DD.MM.YYYY">DD.MM.YYYY</option>
@@ -88,14 +89,14 @@ export default function RegionPage() {
 
       {/* Default Timezone */}
       <div className="space-y-2">
-        <p className="text-xs text-[rgb(var(--muted))]">Default timezone</p>
+        <p className="text-xs text-[rgb(var(--muted))]">{t('zone')}</p>
         <select
-          aria-label="Default timezone"
+          aria-label={t('zone')}
           value={defaultTimezone}
           onChange={(e) => setDefaultTimezone(e.target.value)}
           className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
         >
-          <option value={SYSTEM_TIMEZONE}>System default ({deviceTimezone().replace(/_/g, ' ')})</option>
+          <option value={SYSTEM_TIMEZONE}>{t('defaultZone')} ({deviceTimezone().replace(/_/g, ' ')})</option>
           {allTimezones.map((tz) => (
             <option key={tz} value={tz}>{tz.replace(/_/g, ' ')}</option>
           ))}
@@ -104,9 +105,9 @@ export default function RegionPage() {
 
       <div className="rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 space-y-3">
         <div className="space-y-1">
-          <p className="text-xs font-medium text-[rgb(var(--foreground))]">Account preference sync</p>
+          <p className="text-xs font-medium text-[rgb(var(--foreground))]">{t('sync')}</p>
           <p className="text-xs text-[rgb(var(--muted))]">
-            Save your account preferences to your encrypted vault so your other SilentSuite web sessions can use them. Notification sound stays local to this device.
+            {t('hint')}
           </p>
         </div>
         <button
@@ -115,13 +116,13 @@ export default function RegionPage() {
           disabled={preferencesSyncStatus === 'syncing'}
           className="rounded-md border border-emerald-500/60 px-3 py-2 text-sm font-medium text-emerald-700 transition-colors hover:border-emerald-400 hover:text-emerald-800 dark:text-emerald-300 dark:hover:text-emerald-200 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {preferencesSyncStatus === 'syncing' ? 'Syncing preferences...' : 'Sync account preferences'}
+          {preferencesSyncStatus === 'syncing' ? t('saving') : t('save')}
         </button>
         {preferencesSyncStatus === 'synced' && (
-          <p className="text-xs text-success-700 dark:text-success-300">Preferences synced.</p>
+          <p className="text-xs text-success-700 dark:text-success-300">{t('saved')}</p>
         )}
         {preferencesSyncStatus === 'failed' && (
-          <p className="text-xs text-rose-300">Could not sync preferences. Check your connection and try again.</p>
+          <p className="text-xs text-rose-300">{t('error')}</p>
         )}
       </div>
     </section>

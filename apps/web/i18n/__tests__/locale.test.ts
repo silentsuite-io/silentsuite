@@ -6,6 +6,7 @@ describe('resolveLocale', () => {
     expect(resolveLocale('en')).toBe('en')
     expect(resolveLocale('it')).toBe('it')
     expect(resolveLocale('de')).toBe('de')
+    expect(resolveLocale('ru')).toBe('ru')
   })
 
   it.each(['fr', 'DE', 'de-DE', 'IT', 'it ', '', undefined, null, 42])('falls back to English for %j', (value) => {
