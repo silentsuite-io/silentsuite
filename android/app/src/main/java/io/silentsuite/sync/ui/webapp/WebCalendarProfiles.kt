@@ -20,6 +20,8 @@ internal data class WebCalendarProfile(
     val generation: Long,
     val state: WebCalendarProfileState,
     val keptCount: Long = 0,
+    /** The user's own server this data belongs to. Null means the hosted service, as in every older record. */
+    val server: String? = null,
 ) {
     val live get() = state != WebCalendarProfileState.DELETE
     val allowsCalendar get() = state == WebCalendarProfileState.ACTIVE || state == WebCalendarProfileState.ASKING_ACTIVE
@@ -68,6 +70,8 @@ internal class WebCalendarProfiles(
         fun current(row: ExactAccountIdentity): Boolean
         fun consent(row: ExactAccountIdentity): String?
         fun writeConsent(row: ExactAccountIdentity, value: String?): Boolean
+        /** The row's own server, or null for the hosted service. */
+        fun server(row: ExactAccountIdentity): String? = null
     }
 
     @Synchronized
@@ -78,6 +82,7 @@ internal class WebCalendarProfiles(
         if (!accounts.current(row)) return null
         val consent = accounts.consent(row) ?: return null
         return read().profiles.singleOrNull { it.owner == row && it.allowsCalendar && it.consent == consent }
+            ?.takeIf { it.server == accounts.server(row) }
             ?.takeIf { accounts.current(row) }
     }
 
@@ -90,13 +95,15 @@ internal class WebCalendarProfiles(
         val ledger = read()
         if (!accounts.current(row) || !eligible()) return false
         if (enabledProfile(row) != null) return true
+        val server = accounts.server(row)
         if (ledger.profiles.any {
-                (it.live && it.owner == row) || (it.state == WebCalendarProfileState.KEPT && it.sameAccount(row))
+                (it.live && it.owner == row) ||
+                    (it.state == WebCalendarProfileState.KEPT && it.sameAccount(row) && it.server == server)
             })
             return false
         val generation = Math.incrementExact(ledger.lastGeneration)
         val name = WebAppAccountBinding.profileName(row.type, row.name, row.creationId, generation) ?: return false
-        val profile = WebCalendarProfile(name, row, generation, WebCalendarProfileState.ACTIVE)
+        val profile = WebCalendarProfile(name, row, generation, WebCalendarProfileState.ACTIVE, server = server)
         // A crash after this write leaves a recoverable record. No view can open without consent.
         save(ledger.copy(lastGeneration = generation, profiles = ledger.profiles + profile))
         if (writeConsentFor(profile)) return true
@@ -109,7 +116,7 @@ internal class WebCalendarProfiles(
         val ledger = read()
         val kept = ledger.profiles.singleOrNull { offer.matches(it) && it.state == WebCalendarProfileState.KEPT }
             ?: return false
-        if (!kept.sameAccount(row) || !accounts.current(row) || !eligible() ||
+        if (!kept.sameAccount(row) || kept.server != accounts.server(row) || !accounts.current(row) || !eligible() ||
             ledger.profiles.any { it.name != kept.name && it.live && it.owner == row }
         ) return false
         val active = kept.copy(owner = row, state = WebCalendarProfileState.ACTIVE)

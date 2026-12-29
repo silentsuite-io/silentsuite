@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { usePlanningDisposition, usePlanningDuration, usePlanningEnabled } from '@/app/hooks/use-planning-enabled'
 import { isValidPlanningDuration, PLANNING_DURATION_MAX, PLANNING_DURATION_MIN, useExperimentalStore, type PlanningDisposition } from '@/app/stores/use-experimental-store'
@@ -47,7 +48,7 @@ export function PlanningSetting() {
         />
       </div>
       <p id="planning-experiment-description" className="text-sm text-[rgb(var(--muted))]">
-        {t('planning')}
+        {t(isAndroidBundle ? 'planningApp' : 'planning')}
       </p>
       {enabled && <PlanningDurationSetting disabled={disabled} save={save} fingerprint={fingerprint} />}
       {enabled && (

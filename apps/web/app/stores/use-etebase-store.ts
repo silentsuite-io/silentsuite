@@ -68,7 +68,8 @@ import { offerPremium, type PremiumFeature } from '@/app/stores/use-premium-stor
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, publishAndroidOfflineBinding, publishAndroidPresentation, runAndroidDomainWrite } from '@/app/lib/android-presentation'
+import { phoneEditsWaiting } from '@/app/lib/android-unsent-changes'
+import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, publishAndroidOfflineBinding, publishAndroidPresentation, runAndroidCollectionWrite, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import type { PageConsumerHost } from '@/app/lib/sync-page-consumer'
 import { logger } from '@/app/lib/logger'
 import { storedItemKey } from '@silentsuite/core/utils/ical-parser'
@@ -3731,6 +3732,30 @@ async function removeQueuedMutationsForCollection(
 }
 
 /**
+ * Deletes a collection whose items only Android shows. Edits made here before the switch may still
+ * wait for upload, so those refuse it; the marker and the access come from the server.
+ */
+async function deleteCollectionKeptByAndroid(
+  type: CollectionTypeKey,
+  collectionUid: string,
+  get: () => EtebaseState,
+): Promise<'unsaved' | 'changed' | 'managed' | null> {
+  const { account, accountFingerprint } = get()
+  const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, type)
+  if (!guard) throw new Error('No account guard for a collection delete')
+  const entries = await getQueuedMutations(guard)
+  if (entries.some(entry => entry.collectionType === type && entry.collectionUid === collectionUid)) return 'unsaved'
+  const core = await import('@silentsuite/core')
+  const fresh = await core.getCollection(account, collectionUid)
+  if (fresh.isDeleted || !canDeleteCollection(fresh)) return 'changed'
+  const content = await fresh.getContent()
+  if (core.parseBirthdayMarker(typeof content === 'string' ? content : new TextDecoder().decode(content))) return 'managed'
+  assertOfflineQueueAccountGuard(guard, get())
+  await core.deleteCollection(account, fresh)
+  return null
+}
+
+/**
  * A copy of a cached Etebase item for a delete: the SDK's `delete()` marks the item itself deleted,
  * so a delete that fails would leave the cached item marked, and the next edit of a row shown again
  * would delete it on the server. `deleteItemIfUnchanged` deletes a clone the same way. A test
@@ -4204,7 +4229,8 @@ interface EtebaseActions {
   /**
    * List members for a collection.
    */
-  listCollectionMembers: (type: CollectionTypeKey, collectionUid: string) => Promise<any[]>
+  /** Empty when the read failed: a list of an existing collection always holds at least you. `silent` leaves telling it to the caller. */
+  listCollectionMembers: (type: CollectionTypeKey, collectionUid: string, options?: { silent?: boolean }) => Promise<any[]>
 
   /**
    * Remove a member from a collection.
@@ -4383,6 +4409,14 @@ interface EtebaseActions {
   onStatusChange: (handler: (status: string) => void) => (() => void) | null
 }
 
+/** Android keeps its own collection list, so tell it about a change made here. Its next sync finds it anyway. */
+export function refreshAndroidCollections(): void {
+  const client = connectAndroidSettings()
+  void client?.request({ operation: 'refreshAfterInvitation', args: {} })
+    .catch(() => logger.warn('[etebase-store] Android collection refresh unavailable'))
+    .finally(() => client.close())
+}
+
 function withAndroidDomainGuards(state: EtebaseState & EtebaseActions): EtebaseState & EtebaseActions {
   if (!isAndroidBundle) return state
   function guard<Args extends unknown[], Result>(
@@ -4393,11 +4427,23 @@ function withAndroidDomainGuards(state: EtebaseState & EtebaseActions): EtebaseS
       runAndroidDomainWrite(type, refused, () => action(type, ...args))
   }
 
+  function guardCollection<Args extends unknown[], Result>(
+    action: (type: CollectionTypeKey, ...args: Args) => Promise<Result>,
+    refused: Result,
+  ) {
+    return (type: CollectionTypeKey, ...args: Args) =>
+      runAndroidCollectionWrite(type, refused, () => action(type, ...args))
+        .then(result => {
+          if (result && !androidDomainVisible(type)) refreshAndroidCollections()
+          return result
+        })
+  }
+
   return {
     ...state,
-    createCollection: guard(state.createCollection, null),
-    deleteCollection: guard(state.deleteCollection, false),
-    updateCollectionMeta: guard(state.updateCollectionMeta, false),
+    createCollection: guardCollection(state.createCollection, null),
+    deleteCollection: guardCollection(state.deleteCollection, false),
+    updateCollectionMeta: guardCollection(state.updateCollectionMeta, false),
     createItem: guard(state.createItem, null),
     updateItem: guard(state.updateItem, false),
     moveItem: guard(state.moveItem, null),
@@ -4407,12 +4453,13 @@ function withAndroidDomainGuards(state: EtebaseState & EtebaseActions): EtebaseS
       runAndroidDomainWrite(type, items.map(() => null), () => state.createItemsBatch(type, items, ...args)),
     saveScopedCalendarEdit: request =>
       runAndroidDomainWrite('calendar', { kind: 'failed' }, () => state.saveScopedCalendarEdit(request)),
-    prepareCollectionInvite: guard(state.prepareCollectionInvite, null),
+    prepareCollectionInvite: (type, ...args) =>
+      runAndroidCollectionWrite(type, null, () => state.prepareCollectionInvite(type, ...args)),
     confirmCollectionInvite: pending =>
-      runAndroidDomainWrite(pending.type, false, () => state.confirmCollectionInvite(pending)),
-    removeCollectionMember: guard(state.removeCollectionMember, false),
-    leaveCollection: guard(state.leaveCollection, false),
-    modifyCollectionMemberAccess: guard(state.modifyCollectionMemberAccess, false),
+      runAndroidCollectionWrite(pending.type, false, () => state.confirmCollectionInvite(pending)),
+    removeCollectionMember: guardCollection(state.removeCollectionMember, false),
+    leaveCollection: guardCollection(state.leaveCollection, false),
+    modifyCollectionMemberAccess: guardCollection(state.modifyCollectionMemberAccess, false),
     readCollectionUids: guard(state.readCollectionUids, null),
   }
 }
@@ -5002,7 +5049,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       logger.warn(`[etebase-store] Cannot delete ${type} collection ${collectionUid}: missing account or collection`)
       return false
     }
-    if (!isDomainLoadedForBulkMutation(domainLoadState, type) || (get().offlineReplayBlocked !== undefined && !canWriteCollection(collection))) {
+    // Android holds this type's items, so nothing of them is loaded or proved here.
+    const keptByAndroid = isAndroidBundle && type !== 'notes' && !androidDomainVisible(type)
+    if ((!keptByAndroid && !isDomainLoadedForBulkMutation(domainLoadState, type)) || (get().offlineReplayBlocked !== undefined && !canWriteCollection(collection))) {
       showErrorToast(incompleteLoadMessage())
       logger.warn(`[etebase-store] Refusing to delete ${type} collection before domain load completes`)
       return false
@@ -5025,7 +5074,23 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
       assertAndroidNotesAccess(notesAccess)
-      if (type === 'notes' || type === 'contacts') {
+      // A paused collection never sends its edits, so they would refuse its delete for good.
+      if (!collectionPaused(collection.uid) && await phoneEditsWaiting(type, collection.uid)) {
+        assertCurrentAccountEpoch(accountEpoch)
+        if (options?.onRefused) options.onRefused('unsaved')
+        else showErrorToast('Nothing was deleted. Changes are still waiting to upload.')
+        return false
+      }
+      assertCurrentAccountEpoch(accountEpoch)
+      if (keptByAndroid) {
+        const refused = await deleteCollectionKeptByAndroid(type, collection.uid, get)
+        assertCurrentAccountEpoch(accountEpoch)
+        if (refused) {
+          if (refused !== 'managed' && options?.onRefused) options.onRefused(refused)
+          else showErrorToast(refused === 'managed' ? BIRTHDAY_COLLECTION_MESSAGE : `Failed to delete ${collectionDisplayName(type)}. Please try again.`)
+          return false
+        }
+      } else if (type === 'notes' || type === 'contacts') {
         // #744 §9: only a proved, unchanged collection with nothing owed here is tombstoned.
         const deleted = await deleteCollectionIfProved(type, collection.uid, get)
         assertCurrentAccountEpoch(accountEpoch)
@@ -5452,10 +5517,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!isCurrentSharingBoundary(binding, get())) return false
       // The server already accepted the invitation. Neither refresh can undo it.
       if (isAndroidBundle) {
-        const client = connectAndroidSettings()
-        void client?.request({ operation: 'refreshAfterInvitation', args: {} })
-          .catch(() => logger.warn('[etebase-store] Android collection refresh unavailable'))
-          .finally(() => client.close())
+        refreshAndroidCollections()
         await get().reconcileCollections().catch(() => {
           if (isCurrentSharingBoundary(binding, get())) showErrorToast(incompleteLoadMessage())
         })
@@ -5570,7 +5632,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     pendingInviteBindings.delete(pending)
   },
 
-  listCollectionMembers: async (type: CollectionTypeKey, collectionUid: string) => {
+  listCollectionMembers: async (type: CollectionTypeKey, collectionUid: string, options?: { silent?: boolean }) => {
     const accountEpoch = getAccountEpoch()
     const { account, collections, accountFingerprint } = get()
     const collection = resolveCollection(collections, type, collectionUid)
@@ -5584,7 +5646,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return []
       console.error('[etebase-store] Failed to list collection members', getSafeErrorDetails(err))
-      showErrorToast('Failed to load collection members. Please try again.')
+      if (!options?.silent) showErrorToast('Failed to load collection members. Please try again.')
       return []
     }
   },
@@ -6569,9 +6631,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return null
     }
     if (paused(collection.uid)) return null
-    if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free'
+    if (type === 'notes' && navigator.onLine && useAuthStore.getState().hostedPlan === 'free'
       && !await canAddFreeNotes(collection.uid, 1, offlineQueueGuard)) {
-      freeLimit('Free includes up to 10 notes. Upgrade to Premium to add more.')
+      const loaded = get().domainLoadState.notes
+      // Notes that could not be read cannot be counted: that is a missing connection, not the limit.
+      if (loaded === 'loaded') freeLimit('Free includes up to 10 notes. Upgrade to Premium to add more.')
+      else if (loaded === 'failed') options?.onRefused?.('queue-refused')
       return null
     }
     if (contactAttempt && !canWriteCollection(collection)) return null
@@ -6610,6 +6675,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     try {
       if (type === 'calendar' && tempId && (!navigator.onLine || get().offlineReplayBlocked)) return queueCreate()
       if (contactAttempt && !navigator.onLine) return retry ? null : queueCreate()
+      // The queue refuses a new note at once, instead of after a request that cannot succeed.
+      if (type === 'notes' && !navigator.onLine) return queueCreate()
       const core = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       let item: PreparedItem

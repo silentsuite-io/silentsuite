@@ -26,6 +26,11 @@ Compose and container runtime settings are environment variables in the `.env` f
 | `ETEBASE_WEBAUTHN_ORIGIN` | No | empty | One HTTPS web origin for [experimental security keys](#security-keys-for-web-sign-in). Leave empty to disable them. |
 | `ETEBASE_CALENDAR_WAKE_ORIGIN` | No | empty | The public ntfy server for [faster Android calendar updates](#faster-android-calendar-updates), such as `https://push.example.org`. Leave empty to turn them off. |
 | `ETEBASE_ITEM_PURGE_ENABLED` | No | `true` | Lets an app permanently remove the encrypted earlier versions of items deleted at least 30 days ago. No SilentSuite app does this yet. Set to `false` to refuse it. Change it only after the upgrade that adds this setting; the updater refuses that upgrade if you set it to `false` first. |
+| `ETEBASE_CLOUD_BACKUP_ENABLED` | No | `false` | Enable [automatic backups](../user-guide/automatic-backups.md) after configuring the worker. Stop the worker before disabling backups. |
+| `ETEBASE_CLOUD_BACKUP_PUBLIC_KEY` | For backups | empty | Public key printed by the worker. Keep the private key in the worker volume. |
+| `ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE` | No | `false` | Allows private networks, other ports and plain HTTP. Use only if you trust every user. |
+
+For changes to these three settings, follow the [backup worker instructions](https://github.com/silentsuite-io/silentsuite/blob/main/server/cloud-backups.md). Recreating the server alone leaves a running worker unchanged.
 
 After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `ETEBASE_MFA_ENROLLMENT_ENABLED`, `ETEBASE_MFA_ENCRYPTION_KEY`, `ETEBASE_WEBAUTHN_ORIGIN`, `ETEBASE_CALENDAR_WAKE_ORIGIN`, `ETEBASE_ITEM_PURGE_ENABLED`, `SERVER_PORT`), recreate the server container:
 

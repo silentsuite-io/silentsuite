@@ -122,7 +122,16 @@ export async function changePassword(
   await account.changePassword(newPassword, mfa);
 }
 
-/** The signed request the server's login email change route expects. */
+/** Always derive a fresh signing key from the supplied password, including on restored sessions. */
+export function signAccountDeletion(
+  account: Etebase.Account,
+  password: string,
+  operationId: string,
+  mfa?: MfaFactor,
+): Promise<LoginEmailChangeSignature> {
+  return account.signAccountDeletion(password, operationId, mfa);
+}
+
 export interface LoginEmailChangeSignature {
   response: Uint8Array;
   signature: Uint8Array;
@@ -277,6 +286,16 @@ export function setSessionRenewer(
   renew: ((account: Etebase.Account, failedToken: string) => Promise<string | null>) | null,
 ): void {
   Etebase.Account.sessionRenewer = renew;
+}
+
+/**
+ * Send every SDK request through `transport` instead of the browser's XMLHttpRequest, for a page
+ * that may not reach the server itself; null restores the default. It rejects when no answer came.
+ */
+export function setRequestTransport(
+  transport: Parameters<typeof Etebase.Account.setRequestTransport>[0],
+): void {
+  Etebase.Account.setRequestTransport(transport);
 }
 
 /**

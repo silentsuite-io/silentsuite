@@ -42,6 +42,7 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { planTask, planTaskMessage, plannableCalendars, resultHidesTask, TASK_DRAG_TYPE } from './lib/plan-task'
 import { floatingFromDisplay } from './lib/calendar-grid-events'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { useReminderTarget } from '@/app/lib/android-reminder-target'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { toSearchResults } from './lib/search-results'
@@ -476,6 +477,12 @@ function CalendarPageBody() {
     // Close create dialog if open
     setCreateDialog(null)
   }, [])
+
+  useReminderTarget('calendar', ({ id, instance }) => {
+    setSelectedEvent(id)
+    setEventInstanceDate(instance)
+    setEventDropped(undefined)
+  })
 
   const handleEventDetailClose = useCallback(() => {
     setSelectedEvent(null)

@@ -770,43 +770,51 @@ class FirstRunSignInRuntimeTest {
                 android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null),
             )
             ActivityScenario.launch<LoginActivity>(login).use { scenario ->
-                scenario.recreate()
-                waitForViewLayout(scenario, "account_choice_native")
-                scenario.onActivity { activity ->
-                    val signIn = activity.findViewById<View>(R.id.account_choice_sign_in)
-                    signIn.performClick()
-                    signIn.performClick()
-                    assertEquals("A double tap opens one sign-in", 1, cancelled.hits)
-                }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { activity ->
-                    assertVisibleDestination(activity, "AccountChoiceFragment")
-                    activity.findViewById<View>(R.id.account_choice_sign_in).performClick()
-                    assertEquals("A cancelled sign-in can be opened again", 2, cancelled.hits)
-                }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { activity ->
-                    activity.findViewById<View>(R.id.account_choice_native).performClick()
-                    activity.supportFragmentManager.executePendingTransactions()
-                    assertVisibleDestination(activity, "LoginCredentialsFragment")
-                    assertEquals(2, cancelled.hits)
-                    assertEquals(0, errors)
-                }
+                awaitDestroyed(scenario, "Leaving the web sign-in did not leave account entry")
+                assertEquals("It opens by itself, once", 1, cancelled.hits)
             }
             assertTrue("Nothing was signed in", results.isEmpty())
+            assertEquals("Android's Add account hears the cancellation", 1, errors)
             instrumentation.removeMonitor(cancelled)
+
+            val server = block(
+                WebSignInActivity::class.java.name,
+                android.app.Instrumentation.ActivityResult(
+                    WebSignInActivity.RESULT_SERVER,
+                    Intent().putExtra(WebSignInActivity.EXTRA_SERVER, "https://sync.example.invalid/"),
+                ),
+            )
+            fun assertServerForm(scenario: ActivityScenario<LoginActivity>, hits: Int) {
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    activity.supportFragmentManager.executePendingTransactions()
+                    assertVisibleDestination(activity, "LoginCredentialsFragment")
+                    assertEquals("https://sync.example.invalid/",
+                        activity.findViewById<TextView>(R.id.custom_server).text.toString())
+                    assertEquals(hits, server.hits)
+                }
+            }
+            ActivityScenario.launch<LoginActivity>(login).use { scenario ->
+                assertServerForm(scenario, hits = 1)
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                assertServerForm(scenario, hits = 2)
+            }
+            instrumentation.removeMonitor(server)
 
             val failed = block(
                 WebSignInActivity::class.java.name,
                 android.app.Instrumentation.ActivityResult(WebSignInActivity.RESULT_FAILED, null),
             )
             ActivityScenario.launch<LoginActivity>(login).use { scenario ->
-                scenario.onActivity { it.findViewById<View>(R.id.account_choice_sign_in).performClick() }
                 instrumentation.waitForIdleSync()
                 scenario.onActivity { activity ->
                     activity.supportFragmentManager.executePendingTransactions()
                     assertVisibleDestination(activity, "LoginCredentialsFragment")
-                    assertEquals(1, failed.hits)
+                    activity.onBackPressedDispatcher.onBackPressed()
+                    activity.supportFragmentManager.executePendingTransactions()
+                    assertVisibleDestination(activity, "AccountChoiceFragment")
+                    assertEquals("A page that cannot run does not open again by itself", 1, failed.hits)
+                    assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.account_choice_scroll).visibility)
                 }
             }
             instrumentation.removeMonitor(failed)
@@ -825,13 +833,7 @@ class FirstRunSignInRuntimeTest {
                 android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null),
             )
             ActivityScenario.launch<LoginActivity>(login).use { scenario ->
-                var activity: LoginActivity? = null
-                scenario.onActivity {
-                    activity = it
-                    it.findViewById<View>(R.id.account_choice_sign_in).performClick()
-                }
-                instrumentation.waitForIdleSync()
-                finishAndAwaitDestroyed(instrumentation, requireNotNull(activity), "The signed-in login did not finish")
+                awaitDestroyed(scenario, "The signed-in login did not finish")
             }
             assertEquals(1, signedIn.hits)
             assertEquals("The new account continues with setup", 1, setup.hits)
@@ -851,11 +853,16 @@ class FirstRunSignInRuntimeTest {
         startScenario()
         WebSignInActivity.entryAllowedForTesting = true
         installNoOpAuthenticatorDelivery()
-        val webSignIn = instrumentation.addMonitor(
+        fun answer(resultCode: Int) = instrumentation.addMonitor(
             WebSignInActivity::class.java.name,
-            android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null),
+            android.app.Instrumentation.ActivityResult(resultCode, null),
             true,
         )
+        val signup = answer(WebSignInActivity.RESULT_SIGNUP)
+        // The browser stays behind this screen here, so only a return can open the web sign-in again.
+        val browser = mutableListOf<Intent>()
+        LoginActivity.browserLauncherForTest = { _, intent -> browser += intent }
+        var webSignIn = signup
         fun deliver(activity: LoginActivity, token: String) = deliverNewIntent(
             activity,
             Intent(activity, LoginActivity::class.java).putExtra(LoginActivity.EXTRA_SIGNUP_CONTINUATION_TOKEN, token),
@@ -874,6 +881,11 @@ class FirstRunSignInRuntimeTest {
                 Intent(instrumentation.targetContext, LoginActivity::class.java),
             ).use { scenario ->
                 lateinit var token: String
+                instrumentation.waitForIdleSync()
+                assertEquals(1, signup.hits)
+                assertEquals("Sign-up opens the browser once", listOf("/signup"), browser.map { it.data?.path })
+                instrumentation.removeMonitor(signup)
+                webSignIn = answer(WebSignInActivity.RESULT_FAILED)
                 scenario.onActivity { activity ->
                     val otherToken = SignupContinuationRegistry.issue("other-flow")
                     deliver(activity, otherToken)
@@ -891,10 +903,7 @@ class FirstRunSignInRuntimeTest {
                     deliver(activity, token)
                     assertEquals("A replayed return opens nothing more", 1, webSignIn.hits)
                     assertHandled(activity, token)
-                    assertVisibleDestination(activity, "AccountChoiceFragment")
-
-                    activity.findViewById<View>(R.id.account_choice_native).performClick()
-                    activity.supportFragmentManager.executePendingTransactions()
+                    assertVisibleDestination(activity, "LoginCredentialsFragment")
                     val second = issue(activity)
                     deliver(activity, second)
                     assertHandled(activity, second)
@@ -906,6 +915,13 @@ class FirstRunSignInRuntimeTest {
             instrumentation.removeMonitor(webSignIn)
             finishScenario(null, passed = false)
         }
+    }
+
+    private fun awaitDestroyed(scenario: ActivityScenario<LoginActivity>, failureMessage: String) {
+        val deadline = SystemClock.elapsedRealtime() + 5_000L
+        while (scenario.state != androidx.lifecycle.Lifecycle.State.DESTROYED &&
+            SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(25L)
+        assertEquals(failureMessage, androidx.lifecycle.Lifecycle.State.DESTROYED, scenario.state)
     }
 
     private fun finishAndAwaitDestroyed(

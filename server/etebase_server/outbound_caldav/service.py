@@ -247,6 +247,12 @@ def _open(owner, grant):
         if not owner.is_active or not grant.active or not config.v2_enabled():
             raise missing()
         return resolve_scope(grant).sources[0]
+    if not owner.is_active or not grant.source.owner.is_active:
+        raise missing()
+    if grant.extra_sources or grant.busy_source_uids:
+        keys = [key for key, _ in source_specs(grant)]
+        if native.Collection.objects.filter(uid__in=keys, owner__is_active=False).exists():
+            raise missing()
     return live_sources(owner.pk).filter(pk=grant.source_id).first()
 
 

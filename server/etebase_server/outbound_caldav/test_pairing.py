@@ -304,6 +304,23 @@ def test_source_and_account_loss_cancels_pickup(client, owner, reason):
     assert not Grant.objects.exists() and not Pairing.objects.exists()
 
 
+def test_reserved_account_blocks_pickup_without_cancelling_it(client, owner):
+    user, _, headers = owner
+    data, grant, finish = prepare(client, owner)
+    check(action(client, headers, "finish", finish), 204)
+    operation = native.DeletionOperation.objects.create(
+        principal=user.pk, operation_id=uuid4(), billing_id=uuid4(), epoch=1, login_version=1,
+        fingerprint="f" * 64, state="reserved",
+    )
+    User.objects.filter(pk=user.pk).update(is_active=False)
+    check(poll(client, data), 410, "invalid_or_expired")
+    assert Pairing.objects.filter(grant_id=grant["id"], state="ready").exists()
+    operation.delete()
+    User.objects.filter(pk=user.pk).update(is_active=True)
+    Pairing.objects.filter(grant_id=grant["id"]).update(next_poll_at=timezone.now())
+    check(poll(client, data), 200)
+
+
 def test_capacity_expiry_and_off_switch_revoke(client, owner, monkeypatch, settings):
     _, source, headers = owner
     monkeypatch.setattr(config, "MAX_GRANTS", 1)

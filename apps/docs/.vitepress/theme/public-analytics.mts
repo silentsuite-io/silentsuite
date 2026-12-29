@@ -15,7 +15,7 @@ export const REGISTERED_DOCS_PATHS = new Set([
   '/self-hosting/manual-setup', '/self-hosting/mtls', '/self-hosting/nas', '/self-hosting/netbird', '/self-hosting/quick-start',
   '/self-hosting/requirements', '/self-hosting/umbrel', '/self-hosting/yunohost',
   '/self-hosting/troubleshooting', '/self-hosting/uninstalling', '/self-hosting/updating',
-  '/user-guide', '/user-guide/calendar', '/user-guide/collections', '/user-guide/contacts', '/user-guide/encryption-explained',
+  '/user-guide', '/user-guide/automatic-backups', '/user-guide/calendar', '/user-guide/collections', '/user-guide/contacts', '/user-guide/encryption-explained',
   '/user-guide/connected-calendars', '/user-guide/external-sharing', '/user-guide/faq', '/user-guide/getting-started', '/user-guide/import-notes', '/user-guide/notes', '/user-guide/notes-server-sees',
   '/user-guide/reporting-a-problem', '/user-guide/tasks', '/user-guide/apps',
   '/user-guide/apps/android', '/user-guide/apps/dav-bridge', '/user-guide/apps/evolution',

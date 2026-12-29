@@ -195,6 +195,8 @@ internal object NotePushPolicy {
         AUTHENTICATION,
         /** Network trouble or a server error: back off and retry. */
         TRANSIENT,
+        /** The plan leaves no room for this text ([io.silentsuite.sync.notes.NoteLimitReached]): it waits and is tried again. */
+        PLAN_LIMIT,
         /** A 4xx the server will keep giving for this content (for example 400 or 413): the text is held. */
         REJECTED,
         /** A failure on this device (encoding, storage): back off and retry. */
@@ -217,7 +219,7 @@ internal object NotePushPolicy {
 
     fun classify(error: Throwable): FailureKind = when (error) {
         is InterruptedException, is InterruptedIOException, is StaleSyncRunException -> FailureKind.CANCELLED
-        is io.silentsuite.sync.notes.NoteLimitReached -> FailureKind.TRANSIENT
+        is io.silentsuite.sync.notes.NoteLimitReached -> FailureKind.PLAN_LIMIT
         is ConflictException -> FailureKind.CONFLICT
         is PermissionDeniedException -> FailureKind.READ_ONLY
         is NotFoundException -> if (error.message?.startsWith(REDIRECT_MESSAGE) == true) FailureKind.TRANSIENT else FailureKind.LOST_ACCESS
@@ -285,7 +287,8 @@ internal object NotePushPolicy {
         }
         // A rejection is about this content: nothing else to ask, but it has to happen twice in a row.
         FailureKind.REJECTED -> if (previousFailure == FailureKind.REJECTED.name) HeldReason.REJECTED else null
-        FailureKind.CONFLICT, FailureKind.AUTHENTICATION, FailureKind.TRANSIENT, FailureKind.LOCAL, FailureKind.CANCELLED -> null
+        FailureKind.CONFLICT, FailureKind.AUTHENTICATION, FailureKind.TRANSIENT, FailureKind.PLAN_LIMIT, FailureKind.LOCAL,
+        FailureKind.CANCELLED -> null
     }
 
     const val BACKOFF_BASE_MILLIS = 60_000L

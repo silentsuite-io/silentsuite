@@ -424,11 +424,57 @@ describe('TaskImport Todoist due time of day', () => {
     expect(task.due_date).toEqual(new Date(2026, 11, 5, 14, 30))
   })
 
+  it.each(['every january 31', 'every other 5', 'Dec 5'])('gives "%s", which names no year, no due date', async (date) => {
+    const task = await importRow(date, '')
+
+    expect(task.due_ical).toBeUndefined()
+    expect(task.due_date).toBeNull()
+  })
+
+  it.each(['October 15 2026', '15 Oct 2026', '10/15/2026', '10/15/26'])('still reads the day of "%s"', async (date) => {
+    const task = await importRow(date, '')
+
+    expect(task.due_ical).toEqual({ kind: 'date', value: '20261015' })
+  })
+
   it('control: a date without a time stays a date', async () => {
     const task = await importRow('2026-12-05', 'Europe/Berlin')
 
     expect(task.due_ical).toEqual({ kind: 'date', value: '20261205' })
     expect(task.due_date).toEqual(new Date(2026, 11, 5))
+  })
+})
+
+describe('TaskImport Todoist rows that are not tasks', () => {
+  const HEADER = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT'
+
+  beforeEach(() => {
+    mocks.importTasks.mockReset().mockResolvedValue(2)
+    mocks.onImportComplete.mockReset()
+  })
+
+  it('adds comments to the task above them and leaves out layout rows', async () => {
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const csv = [
+      HEADER,
+      'meta,view_style=board,,,,,,,,,,',
+      'note,Comment without a task,,,,me,,,,,,',
+      'task,Order valves,Two of them,4,1,me,,,,,,',
+      'note,"Call the vendor, then order",,,,me,,,,,,',
+      'note,Vendor is closed on Monday,,,,me,,,,,,',
+      'task,Check the flange,,4,1,me,,,,,,',
+      'note,Use the new gauge,,,,me,,,,,,',
+      'section,Later,,,,,,,,,,',
+      'note,Comment on a section,,,,me,,,,,,',
+    ].join('\n')
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File([csv], 'todoist.csv', { type: 'text/csv' })] } })
+    fireEvent.click(await screen.findByRole('button', { name: /^Import \d+ tasks$/ }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+
+    expect((mocks.importTasks.mock.calls[0]![0] as NewTask[]).map(({ title, description }) => ({ title, description }))).toEqual([
+      { title: 'Order valves', description: 'Two of them\n\nCall the vendor, then order\n\nVendor is closed on Monday' },
+      { title: 'Check the flange', description: 'Use the new gauge' },
+    ])
   })
 })
 

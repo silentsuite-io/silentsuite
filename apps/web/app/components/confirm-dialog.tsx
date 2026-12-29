@@ -20,6 +20,12 @@ interface ConfirmDialogProps {
   onCancel: () => void
 }
 
+/** Asked before typed text is dropped. */
+export function DiscardDialog(props: Pick<ConfirmDialogProps, 'onConfirm' | 'onCancel'>) {
+  const t = useTranslations('SharedChrome')
+  return <ConfirmDialog title={t('discardTitle')} message={t('discardMessage')} confirmLabel={t('discard')} {...props} />
+}
+
 export function ConfirmDialog({
   title,
   message,

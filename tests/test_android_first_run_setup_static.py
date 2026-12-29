@@ -24,83 +24,32 @@ def string_resources() -> dict[str, str]:
     }
 
 
-def test_drawer_uses_modern_local_icons_and_exact_generation_row_routing():
-    header = source(RES / "layout/nav_header_accounts.xml")
-    row = source(RES / "layout/nav_account_row.xml")
-    activity = source(JAVA / "ui/account/AccountActivity.kt")
+def test_home_entry_routes_only_the_exact_account_generation():
     active = source(JAVA / "ui/ActiveAccountManager.kt")
-
-    assert "@android:drawable/arrow_down_float" not in header
-    assert "@drawable/ic_chevron_down" in header
-    assert "@android:drawable/checkbox_on_background" not in row
-    assert "@drawable/ic_check" in row
-    assert "<ripple" in source(RES / "drawable/nav_account_row_background.xml")
-    assert (RES / "drawable/ic_chevron_down.xml").exists()
-    assert '@color/semantic_on_surface' in source(RES / "drawable/ic_chevron_down.xml")
-    assert (RES / "drawable/ic_check.xml").exists()
-    drawer = activity.split("private fun buildAccountList(", 1)[1].split("override fun onResume(", 1)[0]
-    assert "identity.creationId == accountCreationId" in drawer
-    click = drawer.split("row.setOnClickListener", 1)[1].split("container.addView(row", 1)[0]
-    assert re.search(
-        r"if \(!ActiveAccountManager\.setActiveAccount\(this, identity\)\)\s*return@setOnClickListener\b"
-        r".*?val (\w+) = newHomeIntent\(this, acc, identity\.creationId\).*?startActivity\(\1\)",
-        click,
-        re.S,
-    )
-
-    # The home hint keeps the original row's creation ID and can fall back to its Android overview.
-    exact_intent = activity.split("fun newIntent(context: Context, account: Account, creationId: String)", 1)[1]
-    exact_intent, home_intent = exact_intent.split("internal fun newHomeIntent", 1)
-    assert ".putExtra(EXTRA_ACCOUNT, account)" in exact_intent
-    assert ".putExtra(EXTRA_CREATION_ID, creationId)" in exact_intent
-    assert "newIntent(context, account, creationId).putExtra(EXTRA_OPEN_HOME, true)" in home_intent.split(
-        "@VisibleForTesting", 1
-    )[0]
 
     entry = source(JAVA / "ui/HomeActivity.kt")
     assert "ExactAccountRouting.validate(Account(it.name, it.type), it.creationId, App.accountType, manager)" in entry
     assert "ActiveAccountManager.getActiveIdentity(this)" in entry
-    assert "val selectedHome = intent.component?.className == HomeActivity::class.java.name && intent.action == ACTION_OPEN_HOME" in entry
+    # The exported launcher alias resolves to the same class, so internal actions also need this exact component.
+    assert "val internal = intent.component?.className == HomeActivity::class.java.name" in entry
+    assert "val selectedHome = internal && intent.action == ACTION_OPEN_HOME" in entry
+    assert "val routed = internal && intent.action == AppRoutes.ACTION_OPEN_ROUTE" in entry
     assert "val explicit = selectedHome || intent.hasExtra(EXTRA_ACCOUNT) || intent.hasExtra(EXTRA_CREATION_ID)" in entry
     assert ".putExtra(EXTRA_ACCOUNT, Account(row.name, row.type))" in entry
     assert ".putExtra(EXTRA_CREATION_ID, row.creationId)" in entry
     assert entry.index("PostLoginSetupActivity.newIntent(") < entry.index("ActiveAccountManager.setActiveAccount(this, row)")
-    assert re.search(
-        r"DeviceSignOut\.readMarker\(this\)\?\.takeIf \{ it\.row == row \}\?\.let \{ marker ->\s*"
-        r"startActivity\(DeviceSignOutActivity\.newIntent\(this, marker\)\)\s*return\s*\}\s*"
-        r"if \(!explicit \|\| selectedHome\)\s*\{\s*"
-        r"val launcher = !explicit && intent\.action == Intent\.ACTION_MAIN && intent\.hasCategory\(Intent\.CATEGORY_LAUNCHER\) &&\s*"
-        r"intent\.data == null\s*if \(WebHome\.open\(this, row, launcher\)\) return\s*"
-        r"WebHome\.recoveryReason\(this, row\)\?\.let\s*\{ reason ->\s*"
-        r"startActivity\(WebRecoveryActivity\.newIntent\(this, row, reason\)\)\s*return\s*\}\s*\}",
-        entry,
-    )
-    launch = activity.split("override fun onCreate(", 1)[1].split("setContentView(R.layout.activity_account)", 1)[0]
-    assert re.search(
-        r"ExactAccountRouting\.validate\(\s*account, creationId, App\.accountType, accountManager\) == null\)"
-        r"\s*\{\s*finish\(\)\s*return",
-        launch,
-    )
-    assert "val selectedRow = ExactAccountIdentity(account.type, account.name, creationId)" in launch
-    # Neither the web home nor recovery may cover an interrupted sign-out review.
-    assert re.search(
-        r"DeviceSignOut\.readMarker\(this\)\?\.takeIf \{ it\.row == selectedRow \}\?\.let \{ marker ->\s*"
-        r"startActivity\(DeviceSignOutActivity\.newIntent\(this, marker\)\)\s*"
-        r"finish\(\)\s*return\s*\}\s*"
-        r"if \(savedInstanceState == null &&\s*"
-        r"\(explicit == null \|\| intent\.getBooleanExtra\(EXTRA_OPEN_HOME, false\)\)\)\s*\{\s*"
-        r"if \(WebHome\.open\(this, selectedRow, launcher = explicit == null && expectedCreationId == null &&\s*"
-        r"intent\.action == Intent\.ACTION_MAIN && intent\.hasCategory\(Intent\.CATEGORY_LAUNCHER\) && "
-        r"intent\.data == null\)\)"
-        r"\s*\{\s*finish\(\)\s*return\s*\}\s*"
-        r"WebHome\.recoveryReason\(this, selectedRow\)\?\.let\s*\{\s*reason ->\s*"
-        r"startActivity\(WebRecoveryActivity\.newIntent\(this, selectedRow, reason\)\)\s*"
-        r"finish\(\)\s*return\s*\}\s*\}",
-        launch,
-    )
-    web = source(JAVA / "ui/webapp/WebAppActivity.kt")
-    fallback = web.split("internal fun openNativeDashboard(", 1)[1].split("internal fun matchesBoundRow", 1)[0]
-    assert "AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId)" in fallback
+    # An interrupted sign-out comes before every destination. Everyone gets home, or the renderer-free way in.
+    routed = entry.split("private fun route()", 1)[1].split("private fun reviewSignOut(", 1)[0]
+    order = [routed.index(step) for step in (
+        "DeviceSignOut.readMarker(this)?.takeIf { it.row == row }",
+        "if (destination == AppRoutes.SIGN_OUT) return reviewSignOut(row)",
+        "if (WebHome.open(this, row, launcher || explicit || routed, path)) return",
+        "WebHome.recoveryReason(this, row) ?: WebHome.RecoveryReason.CHOICE, path",
+    )]
+    assert order == sorted(order)
+    # Intents of earlier versions are translated before anything else, and never select an account themselves.
+    assert "val earlier = AppRoutes.earlier(this, intent)" in entry
+    assert "if (earlier != null) startActivity(earlier) else route()" in entry
     assert "fun setActiveAccount(context: Context, identity: ExactAccountIdentity)" in active
     assert "afterExactSetCommitForTest?.invoke()" in active
     assert "clearIfActive(context, identity.name, identity.creationId)" in active
@@ -241,8 +190,7 @@ def test_setup_has_approved_stage_surface_stable_ids_and_copy():
         "post_login_ready_title": "SilentSuite is ready",
         "post_login_ready_body":
             "Your first sync was requested and can finish in the background.",
-        "post_login_open_sync_overview": "Open sync overview",
-        "post_login_complete_title": "Opening sync overview…",
+        "post_login_complete_title": "Opening SilentSuite…",
         "post_login_permission_denied_title": "Android access wasn't allowed",
         "post_login_permission_blocked_title":
             "Allow access in Android settings",
@@ -443,31 +391,22 @@ def test_setup_prepares_reuses_and_dispatches_the_exact_explicit_request_id():
     assert "KEY_INITIAL_SYNC_REQUEST_ID" in settings
 
 
-def test_no_network_dashboard_runtime_uses_a_bounded_exact_account_loader():
+def test_no_network_home_runtime_restores_what_it_changes():
     runtime = source(
         ROOT
         / "android/app/src/androidTest/java/io/silentsuite/sync/ui/"
         "PostLoginSetupRuntimeTest.kt"
     )
     contract = runtime.split(
-        "@Test fun noNetworkDashboardShellRoutesExactAccountAfterReadyDone()", 1
+        "@Test fun noNetworkHomeRoutesExactAccountAfterReadyDone()", 1
     )[1].split("@Test fun everyDurableSetupStateColdRenders", 1)[0]
 
-    assert "AccountInfoViewModel.accountLoaderOverride" in contract
-    assert "check(exact == target)" in contract
-    assert 'check(creationId == "target-generation")' in contract
-    assert "AccountInfoViewModel.accountLoaderOverride = null" in contract
-    assert ".filterIsInstance<AccountActivity>()" in contract
+    assert "HomeActivity.newIntent(context, row)" in contract
+    assert ".filterIsInstance<WebRecoveryActivity>()" in contract
+    assert "?.takeIf { it.rowForTesting == row }" in contract
     assert '"notification_permissions"' in contract
     assert '"post_notifications_requested"' in contract
     assert "notificationRequestMarker" in contract
-    assert "previousPermissionRequestOverride" in contract
-    assert "AccountActivity.permissionRequestOverride = { activity ->" in contract
-    assert "assertEquals(1, dashboardPermissionRequests)" in contract
-    assert (
-        "AccountActivity.permissionRequestOverride = previousPermissionRequestOverride"
-        in contract
-    )
     assert "notificationRestore.remove(" in contract
     assert "notificationRestore.putBoolean(" in contract
     assert "val notificationRestored = notificationRestore.commit()" in contract

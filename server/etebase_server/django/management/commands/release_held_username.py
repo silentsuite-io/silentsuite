@@ -32,6 +32,8 @@ class Command(BaseCommand):
             if User.objects.filter(username__iexact=name).exists():
                 raise CommandError(f"Refused: {name} is the current username of an account.")
             hold = HeldUsername.objects.select_for_update().filter(name=name).first()
+            if hold is not None and hold.operation_id is not None:
+                raise CommandError("Reserved until hosted account erasure finishes.")
             if hold is not None and not options["confirm_old_devices_retired"]:
                 raise CommandError(f"Refused: {name} is held; pass {CONFIRM_FLAG} once its old devices are retired.")
             if hold is not None:

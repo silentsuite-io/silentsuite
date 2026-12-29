@@ -279,14 +279,14 @@ internal class SessionRenewalInterceptor(
         return chain.proceed(withToken(original, renewed))
     }
 
-    /** This account's server, outside the authentication endpoints. */
+    /** This account's server, outside the endpoints that sign in or out. Reading the 2FA status is an ordinary request. */
     private fun covered(url: HttpUrl): Boolean {
         if (url.scheme != api.scheme || url.host != api.host || url.port != api.port) return false
         val path = url.encodedPath
         if (!path.startsWith(api.encodedPath)) return false
         val auth = api.encodedPath + "authentication/"
         return !(path.startsWith(auth + "login") || path.startsWith(auth + "refresh_session/") ||
-            path.startsWith(auth + "logout/") || path.startsWith(auth + "mfa/") || path.startsWith(auth + "signup/"))
+            path.startsWith(auth + "logout/") || (path.startsWith(auth + "mfa/") && path != auth + "mfa/status/") || path.startsWith(auth + "signup/"))
     }
 
     private fun refresh(chain: Interceptor.Chain, grant: String): SessionRenewal.Refresh {

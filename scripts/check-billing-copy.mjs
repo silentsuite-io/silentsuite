@@ -28,7 +28,6 @@ const disclosureFiles = [
   'apps/docs/user-guide/getting-started.md',
   'apps/docs/user-guide/faq.md',
 ]
-const androidStrings = 'android/app/src/main/res/values/strings.xml'
 const androidManager = 'android/app/src/main/java/io/silentsuite/sync/billing/BillingManager.kt'
 const textExtensions = new Set(['.ts', '.tsx', '.js', '.mjs', '.cjs', '.jsx', '.md', '.mdx', '.kt', '.kts', '.java', '.xml', '.yml', '.yaml', '.json', '.css', '.svg', '.html', '.txt', '.sh', '.py', '.rb', '.gradle', '.properties', '.pro'])
 
@@ -235,10 +234,8 @@ export function collectBillingCopyViolations(overrides = {}) {
     }
   }
 
-  const strings = contentFor(androidStrings)
   const manager = contentFor(androidManager)
-  if (!strings.includes('<string name="settings_subscription_summary">Manage your plan and payment in the browser</string>') ||
-      !manager.includes('https://app.silentsuite.io/settings/subscription')) {
+  if (!manager.includes('"https://app.silentsuite.io/settings/subscription"')) {
     violations.push({ file: 'android', rule: 'subscription-management-route' })
   }
 

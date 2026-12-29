@@ -13,8 +13,6 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
-import androidx.preference.SwitchPreferenceCompat
-import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.etebase.client.Client
 import com.etebase.client.User
@@ -24,8 +22,9 @@ import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.awaitSystemSync
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
-import io.silentsuite.sync.ui.AppSettingsActivity
-import io.silentsuite.sync.ui.settings.SettingsCategory
+import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.webapp.WebCalendarWake
+import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -173,52 +172,30 @@ internal class CalendarWakeFixture(private val context: Context, private val acc
         assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS))
     }
 
-    /** From Settings to an active registration, through the switch and its dialog. */
+    /** The switch in the web settings, without its page. */
+    private val setting = WebCalendarWake(context, ExactAccountIdentity(account.type, account.name, generation))
+
+    /** From the web settings to an active registration, as if the consent dialog was answered. */
     fun turnOnThroughSettings() {
-        settings { scenario ->
-            click(scenario)
-            awaitSystemSync("the consent dialog") {
-                var shown = false
-                scenario.onActivity { shown = fragment(it).calendarWakeDialog?.isShowing == true }
-                shown
-            }
-            assertEquals("nothing is saved before consent", WakePhase.OFF, record?.phase ?: WakePhase.OFF)
-            assertFalse(connectorEnabled())
-            scenario.onActivity {
-                fragment(it).calendarWakeDialog!!.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick()
-            }
-            awaitSystemSync("ntfy's answer") { record?.enrollment?.endpoint != null }
-            assertTrue(connectorEnabled())
-            awaitSystemSync("the registration") { reconcile(); id != null && id == record?.enrollment?.id }
-            push("verify")
-            awaitSystemSync("the confirmation") { reconcile(); record?.phase == WakePhase.ACTIVE }
-            assertTrue(active)
-            awaitSystemSync("the switch to show it") { switch(scenario).first }
-        }
+        awaitSystemSync("the switch to be usable") { switch().let { it.second && it.third } }
+        assertEquals(WAKE_ORIGIN, runBlocking { setting.discover() }.origin)
+        assertEquals("nothing is saved before consent", WakePhase.OFF, record?.phase ?: WakePhase.OFF)
+        assertFalse(connectorEnabled())
+        runBlocking { setting.turnOn(WAKE_ORIGIN) }
+        awaitSystemSync("ntfy's answer") { record?.enrollment?.endpoint != null }
+        assertTrue(connectorEnabled())
+        awaitSystemSync("the registration") { reconcile(); id != null && id == record?.enrollment?.id }
+        push("verify")
+        awaitSystemSync("the confirmation") { reconcile(); record?.phase == WakePhase.ACTIVE }
+        assertTrue(active)
+        assertTrue("the switch shows it", switch().first)
     }
 
-    fun <T> settings(block: (ActivityScenario<AppSettingsActivity>) -> T): T = ActivityScenario.launch<AppSettingsActivity>(
-        AppSettingsActivity.newIntent(context, account, generation, SettingsCategory.EXPERIMENTAL)).use(block)
-
-    fun fragment(activity: AppSettingsActivity): AppSettingsActivity.CategoryFragment {
-        activity.supportFragmentManager.executePendingTransactions()
-        return activity.supportFragmentManager.findFragmentById(android.R.id.content) as AppSettingsActivity.CategoryFragment
-    }
+    fun turnOff() = setting.turnOff()
 
     /** Checked, enabled and visible, as shown now. */
-    fun switch(scenario: ActivityScenario<AppSettingsActivity>): Triple<Boolean, Boolean, Boolean> {
-        var state = Triple(false, false, false)
-        scenario.onActivity {
-            val row = fragment(it).findPreference<SwitchPreferenceCompat>("calendar_wake_enabled")!!
-            state = Triple(row.isChecked, row.isEnabled, row.isVisible)
-        }
-        return state
-    }
-
-    fun click(scenario: ActivityScenario<AppSettingsActivity>) {
-        awaitSystemSync("the switch to be usable") { switch(scenario).let { it.second && it.third } }
-        scenario.onActivity { fragment(it).findPreference<SwitchPreferenceCompat>("calendar_wake_enabled")!!.performClick() }
-    }
+    fun switch(): Triple<Boolean, Boolean, Boolean> = runBlocking { setting.snapshot() }
+        .let { Triple(it.optBoolean("on"), it.optBoolean("enabled"), it.getBoolean("visible")) }
 
     fun connectorEnabled() = calendarWakeConnectorEnabled(context)
 

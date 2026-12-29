@@ -1,6 +1,7 @@
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { androidCollectionRoute, androidSettingsTopic } from '../android/settings-list'
 import SettingsLayout, { metadata } from '../layout'
 import SettingsPage from '../page'
 
@@ -143,6 +144,15 @@ describe('settings navigation', () => {
     expect(state.replace).not.toHaveBeenCalled()
     expect(settingsNav().parentElement).not.toHaveClass('lg:hidden')
     expect(screen.queryByTestId('onboarding-checklist')).not.toBeInTheDocument()
+  })
+
+  it('resolves every address Android can open', () => {
+    for (const type of ['calendar', 'contacts', 'tasks']) expect(androidSettingsTopic(`#${type}-sync`)).toBe('sync')
+    expect(androidCollectionRoute('#collection/notes/abc_-1')).toEqual({ type: 'notes', uid: 'abc_-1' })
+    expect(androidSettingsTopic('#collection/tasks/abc')).toBe('sync')
+    for (const hash of ['#collection/other/abc', '#collection/tasks/', '#collection/tasks/a/b', '#collection/tasks/a?b']) {
+      expect(androidCollectionRoute(hash)).toBeNull()
+    }
   })
 
   it('names the open Android topic and leads back to the list', () => {

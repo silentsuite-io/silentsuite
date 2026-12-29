@@ -420,7 +420,7 @@ internal class NotePushStep(
             FailureKind.AUTHENTICATION -> throw EndPass(Ended.NEEDS_AUTHENTICATION)
             FailureKind.READ_ONLY, FailureKind.LOST_ACCESS -> notebookRefused(snapshot, kind)
             FailureKind.REJECTED -> rejected(snapshot)
-            FailureKind.TRANSIENT, FailureKind.LOCAL -> {
+            FailureKind.TRANSIENT, FailureKind.PLAN_LIMIT, FailureKind.LOCAL -> {
                 fail(snapshot, kind)
                 if (NotePushPolicy.endsPushStep(error)) endStep(snapshot.noteUid, kind)
             }

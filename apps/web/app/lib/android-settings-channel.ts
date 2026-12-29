@@ -13,6 +13,7 @@ export const ANDROID_SETTINGS_REPLY_BYTES = 8192
 export const integrationTypes = ['calendar', 'contacts', 'tasks'] as const
 export const integrationModes = ['both', 'androidOnly', 'webOnly'] as const
 export const notesNetworkPolicies = ['wifiOnly', 'any'] as const
+export const androidAppLanguages = ['system', 'en', 'de', 'it'] as const
 export const themeModes = ['system', 'light', 'dark'] as const
 export const syncIntervals = [-1, 900, 1800, 3600, 7200, 14400, 86400] as const
 
@@ -25,7 +26,7 @@ export const setupModes = ['androidOnly', 'webOnly'] as const
 export type SetupMode = typeof setupModes[number]
 type NoArgs = Record<string, never>
 
-type GuideDomain = { type: 'calendar' | 'contacts' }
+type GuideDomain = { type: Integration; uid?: string; file?: true }
 type GuideReview = GuideDomain & { id: string }
 
 export interface AndroidSettingsArgs {
@@ -46,15 +47,19 @@ export interface AndroidSettingsArgs {
   installOpenTasks: NoArgs
   hideTaskReminder: NoArgs
   openBatterySettings: NoArgs
+  readLinkedCalendar: { uid: string; id: string; offset: number }
+  settleLinkedCalendar: { uid: string; id: string; line: number; choice: 'DISCARD_DRAFT' | 'KEEP_PROVIDER' | 'APPLY_MINE' | 'CONFIRM' }
+  readRemovedCalendars: NoArgs
+  emailEventGuests: { uid: string; item: string }
   readTransfers: { offset: number }
-  importCollection: { type: Integration; uid: string }
+  importCollection: { type: Integration; uid: string; file: boolean; id: string; offset: number }
   exportData: { type: Integration; uid?: string } | { type: 'zip' }
   readPresentation: { restored?: true }
+  takeDestination: NoArgs
   readNavigation: NoArgs
   readSystemSync: { type: Integration; offset: number; revision: number }
   syncSystemType: { type: Integration }
   openSystemApp: { type: Integration }
-  createCollection: { type: Integration }
   readDeviceSettings: NoArgs
   readAccountSettings: NoArgs
   readBirthdaysState: NoArgs
@@ -63,13 +68,12 @@ export interface AndroidSettingsArgs {
   openAccountPicker: NoArgs
   addAccount: NoArgs
   openSubscription: NoArgs
-  setUseWebHome: { enabled: boolean }
+  openSignInAgain: NoArgs
   // Only the bundled /setup/ page of a new account in setup may send this.
   saveSetupModes: Record<Integration, SetupMode>
-  reviewWebAppData: NoArgs
+  reviewWebAppData: { offset: number }
+  confirmWebDataDeletion: { offer: string }
   syncNativeNotesForHandoff: NoArgs
-  beginNotesHandoff: { owner: 'native' | 'web' }
-  settleWebNotesHandoff: { attemptId: string; result: 'clean' | 'blocked' }
   setConnectedCalendarsEnabled: { enabled: boolean }
   setNotesEnabled: { enabled: boolean }
   setNotesAutomaticNetwork: { policy: NotesNetwork }
@@ -78,6 +82,10 @@ export interface AndroidSettingsArgs {
   setWidgetsEnabled: { enabled: boolean }
   setBackgroundRefresh: { enabled: boolean }
   setNewSync: { enabled: boolean }
+  readCalendarWake: NoArgs
+  setCalendarWake: { enabled: boolean }
+  openClientCertificate: NoArgs
+  openPasswordChange: NoArgs
   setSystemSync: { type: Integration; mode: IntegrationMode }
   openIntegrationPermissions: { type: Integration }
   setSyncInterval: { seconds: SyncInterval }
@@ -87,21 +95,29 @@ export interface AndroidSettingsArgs {
   openNotificationSettings: NoArgs
   setChangeNotifications: { enabled: boolean }
   setTheme: { mode: Theme }
+  setAppLanguage: { language: typeof androidAppLanguages[number] }
   resetHints: NoArgs
-  recoverDeletedContacts: NoArgs
   openUnsyncedNotes: NoArgs
-  reportProblem: NoArgs
-  requestFeature: NoArgs
-  openLicenses: NoArgs
+  saveReportDraft: { owner: string; text: string }
+  readReportDraft: { owner: string; offset: number }
+  readReportPreview: { scope: 'report' | 'debug' | 'scheduling'; preview: string; offset: number; failure?: string }
+  useReport: {
+    preview: string; action: 'send' | 'email' | 'copy'; kind: 'problem' | 'feature'
+    summary: string; description: string; email: string; include: boolean; includeSync?: boolean
+  } | { preview: string; action: 'clear' }
+  useDebugInfo: { preview: string; action: 'share' | 'copy' }
+  readCredits: NoArgs
+  readLicense: { index: number; offset: number }
   setNativeProxy: { enabled: boolean; endpoint?: { host: string; port: number } }
   setDistrustSystemCertificates: { enabled: boolean }
   resetCertificates: NoArgs
   setLogToFile: { enabled: boolean }
   setVerboseLogging: { enabled: boolean }
-  openSchedulingDiagnostics: NoArgs
-  openDebugInfo: NoArgs
+  shareLog: NoArgs
+  removePhoneCopies: { type: 'calendar' | 'tasks' }
   reviewRemoveAccount: NoArgs
   adoptSession: NoArgs
+  readSignOutCount: NoArgs | { type: Integration; uid: string; item?: string }
   reviewDeviceSignOut: { webCount: number; webToken?: string }
   awaitDeviceSync: NoArgs
 }
@@ -122,14 +138,33 @@ const systemLabel = z.enum([
   'TASK_APP_NEEDED', 'SETUP_NEEDED',
 ])
 
+const syncTime = z.number().int().positive().max(8640000000000000)
+const serviceStatus = z.object({
+  label: systemLabel,
+  lastSuccessAt: syncTime.nullable(),
+  lastIssue: z.object({
+    at: syncTime, recovered: z.boolean(),
+    reason: z.enum(['NETWORK', 'AUTHENTICATION', 'PERMISSION', 'PROVIDER', 'STORAGE', 'CONFIGURATION',
+      'SETUP_REQUIRED', 'PARENT_REFRESH', 'CHILD_REMOVED', 'UNKNOWN', 'INTERRUPTED']),
+  }).strict().optional(),
+}).strict()
+export type AndroidServiceStatus = z.infer<typeof serviceStatus>
+
+const calendarWake = z.union([
+  z.object({ visible: z.literal(false) }).strict(),
+  z.object({
+    visible: z.literal(true), on: z.boolean(), enabled: z.boolean(),
+    status: z.enum(['off', 'notSaved', 'settingUp', 'on', 'paused', 'installPushApp', 'wrongPushServer', 'noAnswer',
+      'unreachable', 'notAvailable', 'offline']),
+    server: z.string().max(253).optional(),
+  }).strict(),
+])
+
 const integration = z.object({
   mode: z.enum(integrationModes),
   availability: z.enum(['ready', 'waiting', 'permissionRequired', 'unavailable']),
   automatic: z.boolean(),
-  status: z.object({
-    label: systemLabel,
-    lastSuccessAt: z.number().int().positive().max(8640000000000000).nullable(),
-  }).strict().optional(),
+  status: serviceStatus.optional(),
 }).strict()
 
 const navigationEntry = z.object({ mode: z.enum(integrationModes), label: systemLabel.optional() }).strict()
@@ -137,7 +172,11 @@ const navigationEntry = z.object({ mode: z.enum(integrationModes), label: system
 const guideCount = z.number().int().nonnegative().safe()
 const guideLabel = z.string().max(80)
 const guideStatus = z.union([
-  z.object({ state: z.enum(['idle', 'interrupted']) }).strict(),
+  z.object({
+    state: z.literal('nothing'), id: z.string().uuid(),
+    problem: z.enum(['contactsFile', 'noPicker', 'nothingImported']),
+  }).strict(),
+  z.object({ state: z.enum(['idle', 'interrupted', 'cancelled']) }).strict(),
   z.object({ state: z.enum(['running', 'choice']), id: z.string().uuid(), done: guideCount, total: guideCount }).strict(),
   z.object({
     state: z.literal('finished'), id: z.string().uuid(), added: guideCount, updated: guideCount,
@@ -145,17 +184,34 @@ const guideStatus = z.union([
   }).strict(),
 ])
 
+const guidePage = z.union([
+  z.object({ reason: z.enum(['permission', 'appOnly', 'taskApp', 'sync', 'offline', 'overflow', 'unavailable']) }).strict(),
+  z.object({
+    id: z.string().uuid(), free: z.boolean(), phoneOnly: guideCount, more: z.boolean(),
+    sources: z.array(z.object({ label: guideLabel, checked: z.boolean() }).strict()).max(6),
+    targets: z.array(guideLabel).max(6),
+  }).strict(),
+])
+
 export const androidSettingsReadResults = {
+  readSignOutCount: z.object({ count: z.number().int().nonnegative().safe().nullable() }).strict(),
   readGuideStatus: guideStatus,
-  reviewGuide: z.union([
-    z.object({ reason: z.enum(['permission', 'appOnly', 'sync', 'offline', 'overflow', 'unavailable']) }).strict(),
-    z.object({
-      id: z.string().uuid(), free: z.boolean(), phoneOnly: guideCount, more: z.boolean(),
-      sources: z.array(z.object({ label: guideLabel, checked: z.boolean() }).strict()).max(6),
-      targets: z.array(guideLabel).max(6),
-    }).strict(),
-  ]),
+  reviewGuide: guidePage,
+  importCollection: guidePage,
+  readCredits: z.object({
+    warranty: z.string().min(1),
+    components: z.array(z.object({
+      title: z.string().min(1), website: z.string().url().startsWith('https://'), copyright: z.string().min(1),
+    }).strict()).min(1),
+  }).strict(),
+  readLicense: z.object({ text: z.string().min(1).max(6000), more: z.boolean() }).strict(),
   readNavigation: z.object({ calendar: navigationEntry, contacts: navigationEntry, tasks: navigationEntry }).strict(),
+  readLinkedCalendar: z.object({
+    id: z.string().uuid(), more: z.boolean(), data: z.string().regex(/^[A-Za-z0-9_-]*$/),
+  }).strict(),
+  readRemovedCalendars: z.object({
+    uids: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).max(32),
+  }).strict(),
   readTransfers: z.object({
     ready: z.array(z.enum(integrationTypes)).max(3),
     collections: z.array(z.object({
@@ -166,6 +222,8 @@ export const androidSettingsReadResults = {
   }).strict(),
   readPresentation: z.object({
     guideOffer: z.literal(true).optional(),
+    destination: z.literal(true).optional(),
+    unsyncedNotes: z.literal(true).optional(),
     connectedCalendarsEnabled: z.boolean().optional(),
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
     offlineBinding: z.string().regex(/^[0-9a-f]{64}$/).optional(),
@@ -178,6 +236,7 @@ export const androidSettingsReadResults = {
     master: z.boolean(), automatic: z.boolean(), canSync: z.boolean(),
     provider: z.boolean(), permissionRequired: z.boolean(),
     collections: z.array(z.object({
+      uid: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
       name: z.string().max(240), readOnly: z.boolean(), removed: z.boolean(),
       color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
       itemCount: z.number().int().nonnegative().max(2147483647).optional(),
@@ -192,6 +251,7 @@ export const androidSettingsReadResults = {
     notificationsAllowed: z.boolean(),
     showChangeNotification: z.boolean(),
     theme: z.enum(themeModes),
+    appLanguage: z.enum(androidAppLanguages).nullable().optional(),
     proxyEnabled: z.boolean(),
     proxyConfigured: z.boolean(),
     distrustSystemCertificates: z.boolean(),
@@ -199,12 +259,14 @@ export const androidSettingsReadResults = {
     logToFile: z.boolean(),
     verboseLogging: z.boolean(),
   }).strict(),
+  readCalendarWake: calendarWake,
   readBirthdaysState: z.object({
     enabled: z.boolean().nullable(),
     blockedBy: z.enum(birthdaysBlockCodes).nullable(),
   }).strict(),
   readAccountSettings: z.object({
     matchesBoundAccount: z.boolean(),
+    canSignInAgain: z.boolean().optional(),
     useWebHome: z.boolean(),
     activeConsent: z.boolean(),
     hasEarlierWebData: z.boolean(),
@@ -225,30 +287,50 @@ export const androidSettingsReadResults = {
       installTasksOrg: z.boolean(),
       installOpenTasks: z.boolean(),
       taskReminder: z.boolean(),
+      failures: z.array(z.object({
+        ticket: z.string().uuid(), service: z.enum(['calendar', 'contacts', 'tasks', 'notes']), recent: z.boolean(),
+      }).strict()).max(4).optional(),
+      failureDraft: z.boolean().optional(),
+      pendingNotes: z.number().int().nonnegative().safe().nullable().optional(),
+      notesStatus: serviceStatus.extend({ held: z.enum(['wifi', 'savedWifi']).optional() }).optional(),
     }).strict().optional(),
     integrations: z.object({ calendar: integration, contacts: integration, tasks: integration }).strict(),
     syncInterval: z.union([z.literal(-1), z.literal(900), z.literal(1800), z.literal(3600), z.literal(7200), z.literal(14400), z.literal(86400)]),
     syncWifiOnly: z.boolean(),
     hasLegacyWifiNetwork: z.boolean(),
-    canRecoverDeletedContacts: z.boolean(),
     hasUnsyncedNotes: z.boolean(),
     canRemoveAccount: z.boolean(),
+    hosted: z.boolean().optional(),
+    clientCertificate: z.boolean().optional(),
   }).strict(),
 }
 
 const androidSettingsResults = {
   ...androidSettingsReadResults,
+  reviewWebAppData: z.object({ offer: z.string().uuid(), kept: z.boolean(), notes: z.boolean(), more: z.boolean() }).strict(),
+  readReportDraft: z.object({ text: z.string().min(1).max(1024), more: z.boolean(), locked: z.boolean() }).strict().nullable(),
+  readReportPreview: z.object({ preview: z.string().uuid(), text: z.string().min(1).max(1024), more: z.boolean(), history: z.literal(true).optional() }).strict(),
+  useReport: z.object({
+    status: z.enum(['sent', 'unconfirmed', 'copied', 'opened', 'noMail', 'email', 'cleared', 'expired', 'rejected', 'required', 'tooLong', 'characters']),
+    field: z.enum(['SUMMARY', 'DESCRIPTION', 'CONTACT_EMAIL', 'BODY']).optional(),
+  }).strict(),
+  useDebugInfo: z.object({ status: z.enum(['copied', 'opened']) }).strict(),
+  // One place Android was asked to open, for example from a notification.
+  takeDestination: z.object({ path: z.string().max(256).nullable() }).strict(),
+  setCalendarWake: calendarWake,
   startGuide: guideStatus,
   decideGuide: guideStatus,
   readReminders: z.object({
     enabled: z.boolean(), exact: z.boolean(), permitted: z.boolean(), limited: z.boolean(), retrying: z.boolean(),
     calendar: z.string(), tasks: z.string(), destination: z.enum(['calendar', 'tasks']).optional(),
+    item: z.string().regex(/^[a-f0-9]{64}$/).optional(), at: z.number().int().safe().optional(),
+    // The types that only SilentSuite can ring for.
+    kept: z.array(z.enum(['calendar', 'tasks'])).default([]),
   }).strict(),
   beginReminders: z.object({ lease: z.string().uuid() }).strict(),
   // The account's own session for an empty web home of an account made by the web sign-in.
   adoptSession: z.object({ session: z.string().max(7000).regex(/^[A-Za-z0-9_\-+/=]+$/) }).strict(),
   // Web → native returns the token that the bound view must settle.
-  beginNotesHandoff: z.object({ attemptId: z.string().uuid() }).strict().nullable(),
 }
 type OperationWithResult = keyof typeof androidSettingsResults
 export type AndroidSettingsResult<O extends AndroidSettingsOperation> =
@@ -266,7 +348,7 @@ const replySchema = z.discriminatedUnion('ok', [
 export type AndroidSettingsReply = z.infer<typeof replySchema>
 
 export class AndroidSettingsError extends Error {
-  constructor(public readonly code: AndroidSettingsErrorCode) {
+  constructor(public readonly code: AndroidSettingsErrorCode, public readonly uncertain = false) {
     super(code)
   }
 }
@@ -318,7 +400,8 @@ export function connectAndroidSettings(): AndroidSettingsClient | null {
       const id = crypto.randomUUID()
       const request: AndroidSettingsRequest<O> = { version: ANDROID_SETTINGS_VERSION, id, ...command }
       const raw = JSON.stringify(request)
-      if (new TextEncoder().encode(raw).length > ANDROID_SETTINGS_REQUEST_BYTES) {
+      const limit = command.operation === 'useReport' || command.operation === 'saveReportDraft' ? 32 * 1024 : ANDROID_SETTINGS_REQUEST_BYTES
+      if (new TextEncoder().encode(raw).length > limit) {
         throw new AndroidSettingsError('invalid')
       }
       const result = await new Promise<unknown>((resolve, reject) => {
@@ -330,7 +413,9 @@ export function connectAndroidSettings(): AndroidSettingsClient | null {
           else if (!reply.ok) reject(new AndroidSettingsError(reply.error))
           else resolve(reply.result)
         }
-        const timeout = setTimeout(() => complete(new AndroidSettingsError('unavailable')), 60_000)
+        // A send includes reading the final native confirmation and one 20-second transport attempt.
+        const wait = command.operation === 'useReport' && 'action' in command.args && command.args.action === 'send' ? 300_000 : 60_000
+        const timeout = setTimeout(() => complete(new AndroidSettingsError('unavailable', true)), wait)
         pending.set(id, complete)
         try {
           port.postMessage(raw)
@@ -342,7 +427,7 @@ export function connectAndroidSettings(): AndroidSettingsClient | null {
         ? androidSettingsResults[command.operation as OperationWithResult]
         : z.null()
       const parsed = schema.safeParse(result)
-      if (!parsed.success) throw new AndroidSettingsError('invalid')
+      if (!parsed.success) throw new AndroidSettingsError('invalid', true)
       return parsed.data as AndroidSettingsResult<O>
     },
     close,

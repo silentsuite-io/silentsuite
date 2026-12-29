@@ -14,12 +14,12 @@
   "website": "https://silentsuite.io",
   "icon": "android/fastlane/metadata/android/en-US/images/icon.png",
   "images": [
-    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/1-encrypted-sync.png",
-    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/2-cross-platform-sync.png",
-    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/3-calendar-contacts-tasks.png",
-    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/4-collections-sharing.png",
-    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/5-import-export.png",
-    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/6-encryption-fingerprint.png"
+    "scripts/zapstore/published-screenshots/1-encrypted-sync.png",
+    "scripts/zapstore/published-screenshots/2-cross-platform-sync.png",
+    "scripts/zapstore/published-screenshots/3-calendar-contacts-tasks.png",
+    "scripts/zapstore/published-screenshots/4-collections-sharing.png",
+    "scripts/zapstore/published-screenshots/5-import-export.png",
+    "scripts/zapstore/published-screenshots/6-encryption-fingerprint.png"
   ],
   "changelogDirectory": "android/fastlane/metadata/android/en-US/changelogs"
 }

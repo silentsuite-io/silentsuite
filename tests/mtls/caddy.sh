@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the fixture's Caddy proxy on port 8443 of the host network, in front of the
+# Run the fixture's Caddy proxy on ports 8443 and 8444 (below /sync/) of the host network, in front of the
 # synthetic sync server from bridge/scripts/sdk_continuity/server.sh on 127.0.0.1:8000.
 #
 # Usage: caddy.sh start CERT_DIR | caddy.sh check CERT_DIR | caddy.sh stop
@@ -40,3 +40,9 @@ probe refused
 probe refused --cert "$dir/removed-chain.pem" --key "$dir/removed-key.pem"
 probe refused --cert "$dir/untrusted-chain.pem" --key "$dir/untrusted-key.pem"
 probe admitted --cert "$dir/allowed-chain.pem" --key "$dir/allowed-key.pem"
+below="$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$dir/server-ca.pem" --cert "$dir/allowed-chain.pem" \
+  --key "$dir/allowed-key.pem" https://localhost:8444/sync/api/v1/authentication/is_etebase/)"
+beside="$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$dir/server-ca.pem" --cert "$dir/allowed-chain.pem" \
+  --key "$dir/allowed-key.pem" https://localhost:8444/api/v1/authentication/is_etebase/)"
+if [ "$below $beside" != "200 404" ]; then echo "expected 200 below the base path and 404 beside it, got $below $beside" >&2; exit 1; fi
+echo "base path: 200 below, 404 beside"

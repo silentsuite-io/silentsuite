@@ -1,10 +1,11 @@
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from etebase_server.django.models import BillingLinkProof, LoginEmailChange
+from etebase_server.django.models import BillingLinkProof, DeletionOperation, LoginEmailChange
 
 BILLING_LINK_PROOF_RETENTION = timedelta(minutes=5)
 # Login change rows stay this long after their end state. A committed one also stays until Billing
@@ -20,6 +21,13 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         now = timezone.now()
+        with transaction.atomic():
+            pending = DeletionOperation.objects.filter(state="pending", created_at__lte=now - timedelta(minutes=10))
+            ids = list(pending.select_for_update(skip_locked=True).values_list("pk", flat=True)[:250])
+            pending.filter(pk__in=ids).delete()
+        stalled = DeletionOperation.objects.exclude(state="pending").filter(created_at__lte=now - timedelta(hours=24))
+        if count := stalled.count():
+            self.stderr.write(f"Hosted deletion work older than 24 hours: {count}")
         cutoff = now - BILLING_LINK_PROOF_RETENTION
         deleted, _ = BillingLinkProof.objects.filter(
             Q(consumed_at__lte=cutoff) | Q(expires_at__lte=cutoff)

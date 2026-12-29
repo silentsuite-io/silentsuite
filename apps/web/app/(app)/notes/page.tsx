@@ -1,7 +1,7 @@
 'use client'
 
 import { collectionPaused, editableNotes, FREE_NOTES, ownNotes, unlistedNoteIds, useFreeSelection } from '@/app/lib/hosted-plan'
-import { androidDomainCanWrite } from '@/app/lib/android-presentation'
+import { androidDomainCanWrite, useAndroidUnsyncedNotes } from '@/app/lib/android-presentation'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -10,7 +10,9 @@ import Link from 'next/link'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { androidNotesSettingsHref, isAndroidBundle } from '@/app/lib/android-bundle'
 import { FirstNotebookSetup } from './first-notebook-setup'
-import { discardLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
+import { discardLinkedItem, requestLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
+import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { NOTE_TARGET_EVENT, takeNoteTarget } from '@/app/lib/android-note-target'
 import { NoteContactLinkList, NoteContactPicker, useNoteContactLinkAction } from './NoteContactLinks'
 import { NoteActionsMenu, type NoteAction } from './NoteActionsMenu'
 import { freePlanSettingsHref, noteReadOnlyReason, type NoteReadOnlyReason } from './note-read-only-reason'
@@ -1549,9 +1551,25 @@ export default function NotesPage() {
   const enabled = useNotesEnabled()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const initializing = useDomainInitializing('notes')
+  const unsynced = useAndroidUnsyncedNotes()
   useEffect(() => {
     if (!enabled) discardLinkedItem('notes')
   }, [enabled])
+  // A home screen widget asked for a note or a new one. It waits until Notes is ready here.
+  const [requestedNote, setRequestedNote] = useState<{ notebook: string | null } | null>(null)
+  useEffect(() => {
+    if (!isAndroidBundle || !enabled || !fingerprint) return
+    const open = () => {
+      const target = takeNoteTarget()
+      if (!target) return
+      if ('note' in target) requestLinkedItem('notes', target.note, fingerprint)
+      else setRequestedNote(target)
+    }
+    open()
+    window.addEventListener(NOTE_TARGET_EVENT, open)
+    return () => window.removeEventListener(NOTE_TARGET_EVENT, open)
+  }, [enabled, fingerprint])
+  const requestedNoteTaken = useCallback(() => setRequestedNote(null), [])
   // Outside the Android app Notes is shown for every signed-in account, so the page keeps its
   // loading state while the account is not known yet. A start that ends without an account
   // shows the page, like the other lists.
@@ -1560,12 +1578,12 @@ export default function NotesPage() {
     return (
       <section className="mx-auto max-w-lg space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-6">
         <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
-        <p className="text-sm text-[rgb(var(--muted))]">{androidNotes('nativeOwns')}</p>
-        <Link href={androidNotesSettingsHref} className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{t('openNotesSettings')}</Link>
+        <p className="text-sm text-[rgb(var(--muted))]">{androidNotes(unsynced ? 'sendingFirst' : 'nativeOwns')}</p>
+        <Link href={androidNotesSettingsHref} className="inline-block text-sm text-[rgb(var(--primary-text))] underline">{unsynced ? androidNotes('unsyncedNotes') : t('openNotesSettings')}</Link>
       </section>
     )
   }
-  return <NotesPageBody key={fingerprint} fingerprint={fingerprint} />
+  return <NotesPageBody key={fingerprint} fingerprint={fingerprint} requestedNote={requestedNote} onRequestedNoteTaken={requestedNoteTaken} />
 }
 
 function NotesListSkeleton() {
@@ -1578,8 +1596,12 @@ function NotesListSkeleton() {
   )
 }
 
-function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
+function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
+  fingerprint: string | null; requestedNote: { notebook: string | null } | null; onRequestedNoteTaken: () => void
+}) {
   const t = useTranslations('Notes')
+  const androidNotes = useTranslations('AndroidNotes')
+  const unsynced = useAndroidUnsyncedNotes()
   const linksT = useTranslations('NoteContactLinks')
   const collectionsT = useTranslations('Collections')
   const canWrite = useAuthStore((s) => s.canWrite())
@@ -1858,6 +1880,14 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     }
   }, [addToNarrowing, atLimitFor, canStartNote, createNote, newNoteTarget, setSelectedId, t])
 
+  // Like a tap on New note, once the notebooks are known. While that button is off, the page says why.
+  useEffect(() => {
+    if (!requestedNote || initializing || !notesLoaded || notebooks.length === 0) return
+    onRequestedNoteTaken()
+    const chosen = notebooks.find((notebook) => notebook.id === requestedNote.notebook)
+    void handleCreate(chosen && canWriteNotebook(chosen) ? chosen.id : undefined)
+  }, [requestedNote, initializing, notesLoaded, onRequestedNoteTaken, notebooks, handleCreate])
+
   // Run once New note is on again, so it can take the focus.
   useEffect(() => {
     failedHold?.drop((isOnePane && selectedNote ? noteNewNoteRef : newNoteRef).current)
@@ -2082,6 +2112,13 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   // a hidden copy, so wider screens have one.
   const isOnePane = useMatchMedia(isSidebarExpanded ? ONE_PANE_QUERY.lg : ONE_PANE_QUERY.md)
   useNoteAboveKeyboard(isOnePane && !!selectedNote)
+  const closeNote = () => {
+    // Back returns focus to the note's row, which this hides on a narrow layout.
+    if (selectedNote) setFocusRequest({ kind: 'row', id: selectedNote.id })
+    setSelectedId(null)
+  }
+  useAndroidOverlayBack(isOnePane && !!selectedNote, closeNote)
+  useAndroidOverlayBack(!!selectedNote && deleteTarget === selectedNote.id, () => setDeleteTarget(null))
   const backRef = useRef<HTMLButtonElement>(null)
   // The heading is hidden while a note is open on a phone, so the New note in the note's row
   // hands focus to Back, which is in the bar on the same screen, when it cannot keep it.
@@ -2170,11 +2207,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         ref={backRef}
         type="button"
         onBlur={(event) => { backHidWithFocus.current = event.currentTarget.getClientRects().length === 0 }}
-        onClick={() => {
-          // Back returns focus to the note's row, which this hides on a narrow layout.
-          setFocusRequest({ kind: 'row', id: selectedNote.id })
-          setSelectedId(null)
-        }}
+        onClick={closeNote}
         aria-label={t('backToNotes')}
         className={`${NOTE_CONTROL} rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
       >
@@ -2247,6 +2280,9 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         </div>
       </div>
 
+      {unsynced && !noteReplacesHeading && (
+        <Link href={androidNotesSettingsHref} className="mb-2 inline-flex min-h-11 items-center text-sm text-[rgb(var(--primary-text))] underline">{androidNotes('unsyncedNotes')}</Link>
+      )}
       {atNoteLimit && <PremiumPrompt>{t('noteLimitPrompt')}</PremiumPrompt>}
       <div className="flex min-h-0 flex-1 gap-4">
         <div className={`w-full shrink-0 ${layout.list} ${selectedNote ? layout.listWhileOpen : 'flex'} min-h-0 flex-col`}>

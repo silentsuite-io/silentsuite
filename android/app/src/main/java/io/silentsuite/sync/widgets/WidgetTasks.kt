@@ -26,11 +26,19 @@ internal object WidgetTasks {
         val key get() = opaqueKey(source.key, id, title, due.toString())
     }
 
+    /** Tasks are kept in the app only, so Android has no copy to show. */
+    class InAppOnly : IllegalStateException()
+
+    fun unavailable(error: Throwable?): Int =
+        if (error is InAppOnly) R.string.widget_tasks_in_app else R.string.widget_source_unavailable
+
     fun lists(context: Context, options: WidgetOptions): List<Source> {
         val account = checkNotNull(options.account(context))
         val generation = checkNotNull(WidgetOptions.generation(context, account))
         val state = SystemSyncPolicy(context).read(account, generation)
-        check(state != null && state.readable && state.types.getValue(SystemSyncPolicy.Type.TASKS).manual)
+        check(state != null && state.readable)
+        if (state.onlyInApp(SystemSyncPolicy.Type.TASKS)) throw InAppOnly()
+        check(state.types.getValue(SystemSyncPolicy.Type.TASKS).manual)
         val authority = checkNotNull(TaskProviderHandling.getWantedTaskSyncProvider(context)).authority
         val selection = "${TaskLists.ACCOUNT_NAME}=? AND ${TaskLists.ACCOUNT_TYPE}=? AND " +
             "${TaskLists.VISIBLE}=1 AND ${TaskLists.SYNC_ENABLED}=1"

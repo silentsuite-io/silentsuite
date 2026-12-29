@@ -26,30 +26,6 @@ object ProgressDialogHelper {
             .create()
     }
 
-    fun createHorizontal(
-        context: Context,
-        titleRes: Int,
-        message: String,
-        iconRes: Int? = null,
-        cancelable: Boolean = false
-    ): Dialog {
-        val view = LayoutInflater.from(context).inflate(R.layout.dialog_progress, null)
-        val progressBar = view.findViewById<ProgressBar>(R.id.progress_bar)
-        progressBar.isIndeterminate = false
-        view.findViewById<TextView>(R.id.progress_message).text = message
-        val builder = MaterialAlertDialogBuilder(context)
-            .setTitle(titleRes)
-            .setView(view)
-            .setCancelable(cancelable)
-        if (iconRes != null) {
-            builder.setIcon(iconRes)
-        }
-        return builder.create()
-    }
-
-    fun getProgressBar(dialog: Dialog): ProgressBar =
-        dialog.findViewById(R.id.progress_bar)!!
-
     fun setMessage(dialog: Dialog, message: String) {
         dialog.findViewById<TextView>(R.id.progress_message)?.text = message
     }

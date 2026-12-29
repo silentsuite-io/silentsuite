@@ -3,10 +3,10 @@ import { readdirSync } from 'node:fs'
 import path from 'node:path'
 
 import { hostedBuild, isAcceptedRequest, readCappedBody, respond } from './analytics-relay'
-import { isStaticChunkPath, MAX_REPORT_BYTES, parseErrorReport, type ErrorReport } from './error-report'
+import { isStaticChunkPath, MAX_REPORT_BYTES, parseErrorReport, type RelayReport } from './error-report'
 
 /*
- * Same-origin browser error relay for app.silentsuite.io (POST /api/error).
+ * Hosted app and website error relay (POST /api/error).
  *
  * Dormant by default. Forwarding needs a hosted build, GLITCHTIP_DSN and
  * GLITCHTIP_FORWARD set on the server:
@@ -16,9 +16,11 @@ import { isStaticChunkPath, MAX_REPORT_BYTES, parseErrorReport, type ErrorReport
  *   on             every valid report is forwarded.
  * The posted JSON must match the ErrorReport contract exactly; the relay builds
  * its own event from it, keeps only frames that name this build's emitted
- * chunks, adds the release from SILENTSUITE_PUBLIC_BUILD_SHA and posts it to the
+ * chunks, adds the app release from SILENTSUITE_PUBLIC_BUILD_SHA and posts it to the
  * fixed GlitchTip store URL derived from GLITCHTIP_DSN. No client address,
  * cookies, referrer, User-Agent or other request header travels upstream.
+ * The website server sends only a class, mechanism and browser family under
+ * a fixed label, with no stack or app release.
  * Every rejection or upstream failure answers 204; nothing is logged.
  */
 
@@ -108,9 +110,21 @@ export function createRateLimiter(limit = MAX_FORWARDS_PER_MINUTE, windowMs = 60
 }
 
 const defaultLimiter = createRateLimiter()
+const websiteLimiter = createRateLimiter(10)
+const WEBSITE_MAX_BYTES = 512
+
+// Only the website server posts this smaller shape. Origin is a routing hint,
+// not authentication. Enforce the field allowlist and budget independently.
+function acceptsWebsiteRequest(request: Request): boolean {
+  return request.method === 'POST' &&
+    request.headers.get('host') === 'app.silentsuite.io' &&
+    !request.headers.has('sec-fetch-site') &&
+    request.headers.get('content-type') === 'application/json' &&
+    Number(request.headers.get('content-length')) <= WEBSITE_MAX_BYTES
+}
 
 /** The event the relay itself writes for GlitchTip; nothing in it is copied verbatim from the request. */
-export function glitchtipEvent(report: ErrorReport, release: string | undefined, eventId: string, now: Date) {
+export function glitchtipEvent(report: RelayReport, release: string | undefined, eventId: string, now: Date) {
   const frames = report.frames.map((frame) => {
     const url = `${APP_ORIGIN}${frame.file}`
     return { filename: url, abs_path: url, lineno: frame.line, colno: frame.col, in_app: true }
@@ -121,7 +135,8 @@ export function glitchtipEvent(report: ErrorReport, release: string | undefined,
     platform: 'javascript',
     level: 'error',
     environment: 'production',
-    ...(release ? { release } : {}),
+    // No app release or stack applies to the website. Group its errors separately.
+    ...(report.route === 'website' ? { fingerprint: ['website', report.type] } : release ? { release } : {}),
     exception: {
       values: [{
         type: report.type,
@@ -143,20 +158,22 @@ export type ErrorRelayDeps = {
 }
 
 export async function relayErrorReport(request: Request, deps: ErrorRelayDeps = {}): Promise<Response> {
+  if (!hostedBuild()) return respond(204)
+  const website = request.headers.get('origin') === 'https://silentsuite.io'
+  if (!(website ? acceptsWebsiteRequest(request) : isAcceptedRequest(request, MAX_REPORT_BYTES))) return respond(204)
   const {
     fetcher = fetch,
     emitted = cachedEmittedChunks,
-    allow = defaultLimiter,
+    allow = website ? websiteLimiter : defaultLimiter,
     now = () => new Date(),
     eventId = () => randomUUID().replaceAll('-', ''),
   } = deps
-  if (!hostedBuild() || !isAcceptedRequest(request, MAX_REPORT_BYTES)) return respond(204)
   const mode = forwardMode()
   const upstream = glitchtipUpstream()
   if (mode === 'off' || !upstream) return respond(204)
   if (mode === 'canary' && !canaryAuthorized(request)) return respond(204)
 
-  const raw = await readCappedBody(request, MAX_REPORT_BYTES)
+  const raw = await readCappedBody(request, website ? WEBSITE_MAX_BYTES : MAX_REPORT_BYTES)
   if (raw === undefined) return respond(204)
   let parsed: unknown
   try {
@@ -164,7 +181,7 @@ export async function relayErrorReport(request: Request, deps: ErrorRelayDeps = 
   } catch {
     return respond(204)
   }
-  const report = parseErrorReport(parsed, emitted())
+  const report = parseErrorReport(parsed, website ? new Set<string>() : emitted(), website)
   if (!report) return respond(204)
 
   const at = now()

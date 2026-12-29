@@ -173,8 +173,7 @@ internal class PendingNotesStore private constructor(
     inner class EditorHandle internal constructor(noteUid: String, base: Long?) {
         /**
          * The note this handle was opened on. The note screen opens a handle for each load, and for a new note at its
-         * first save, and pins the item it showed or made, so an editor has a pinned item of this note only
-         * ([NoteEditorViewModel.attempt]).
+         * first save, and pins the item it showed or made, so an editor has a pinned item of this note only.
          */
         internal val openedOn = noteUid
 
@@ -525,8 +524,8 @@ internal class PendingNotesStore private constructor(
      * [SaveOutcome.HeldChanged]. Each version it writes becomes the handle's base.
      *
      * With no entry, the note's landed record counts as ours ([PendingEntry.sent]) only when this editor owns its
-     * version ([EditorHandle.owns]): an upload of its own text, which the editor builds on unless its pin is as new
-     * ([NoteEditorViewModel.attempt]). Another editor's save that landed is not this one's text, so the push that meets
+     * version ([EditorHandle.owns]): an upload of its own text, which the editor builds on unless its pin is as new.
+     * Another editor's save that landed is not this one's text, so the push that meets
      * it on the server is decided as against a copy from another device ([NotePushPolicy.decide]): an edit keeps both.
      * An editor with no pinned item of the note, on a conflict copy it followed, builds on such a save instead, and its
      * push goes over it. A save over an entry checks no owner: two editors on one entry replace each other's text.
@@ -1050,14 +1049,15 @@ internal class PendingNotesStore private constructor(
      * A present entry goes only when no run will ever send it, decided here under the lock that [startSend] takes:
      * held text, or text the store's discard permit names, or every note while the permit cannot be read. A change a
      * run may send, even one whose notebook the screen saw as read-only, is refused ([NoteDiscard.MaySync]): a run
-     * that finds the notebook writable again would send it, so a discard of it could race the upload.
+     * that finds the notebook writable again would send it, so a discard of it could race the upload. [unserved] is the
+     * caller's word that no run serves this store: its account is gone, or its Notes are the web editor's.
      *
      * An earlier removal that unlinked a file but could not sync the directory left that removal unfinished: an
      * answer of [NoteDiscard.Missing] syncs the directory first, so the text a confirmation was for cannot come back
      * after a power loss. A removal whose unlink went through but whose directory sync failed throws
      * [RemovalNotSynced].
      */
-    fun discard(noteUid: String, shownVersion: Long?, shownDigest: String? = null): NoteDiscard = locked {
+    fun discard(noteUid: String, shownVersion: Long?, shownDigest: String? = null, unserved: Boolean = false): NoteDiscard = locked {
         val now = readEntry(noteUid)
         when (now) {
             Read.Missing -> {
@@ -1074,7 +1074,7 @@ internal class PendingNotesStore private constructor(
             is Read.Present -> when {
                 shownVersion == null || now.entry.version != shownVersion -> NoteDiscard.Changed(now)
                 shownDigest != null && digestOf(now.entry.blob) != shownDigest -> NoteDiscard.Changed(now)
-                !neverSent(now.entry) -> NoteDiscard.MaySync(now)
+                !unserved && !neverSent(now.entry) -> NoteDiscard.MaySync(now)
                 else -> {
                     removeReplacedOriginal(now.entry)
                     discarded(noteUid, now.entry.version)
@@ -1954,7 +1954,7 @@ internal class PendingNotesStore private constructor(
      * Removes [noteUid]'s landed record once a conflict copy took the text of its entry, unless an editor stays open on
      * the note ([moveEditors]) and the record is the server's copy the conflict met ([met], [metLanded]). Such a record
      * still describes the note on the server: a staying editor that owns it saves over it as its own, and any other
-     * builds on its pin ([NoteEditorViewModel.attempt]). A follower, which has no pin there, stays only for its own
+     * builds on its pin. A follower, which has no pin there, stays only for its own
      * upload. A record that is not the server's copy, does not decode or cannot be read goes, and only editors with a
      * pin stay then.
      */
@@ -2028,7 +2028,7 @@ internal class PendingNotesStore private constructor(
     /**
      * The item a delete on this device of [noteUid] replaced, kept for [editor] since it followed its text to that note
      * ([EditorHandle.replaced]), or null: none was kept, or the handle is on another note now. For an editor with no entry,
-     * no landed record and no pinned item of the note ([NoteEditorViewModel.attempt]). A save builds on it whoever's text it
+     * no landed record and no pinned item of the note. A save builds on it whoever's text it
      * holds, since the save carries the editor's own text; a delete or a move builds on it only when it holds the editor's
      * own ([owns] of [Replaced.version]), as for a landed record.
      */
@@ -2063,7 +2063,7 @@ internal class PendingNotesStore private constructor(
      * at [to], open or closed: the text they edit lives in [to] now, and [toVersion], the copy's, becomes their base.
      *
      * A handle that came to [from] by following its text from another note ([EditorHandle.openedOn]) pinned no item
-     * of [from] ([NoteEditorViewModel.attempt]). It stays only when it is open and owns [met], the landed record of
+     * of [from]. It stays only when it is open and owns [met], the landed record of
      * [from] that is the server's copy the conflict met: that record stays for it ([removeReplacedLanded]) and it
      * saves on from its own upload. Otherwise it goes to [to] with its text: a closed handle's record goes when the
      * last open editor on the note closes, a record that is not the server's copy goes, and another editor's upload
@@ -2400,6 +2400,23 @@ internal class PendingNotesStore private constructor(
             permits.read(dir.name)?.covers(answer) == true -> RemovalCheck.Covered
             else -> RemovalCheck.Blocks(answer)
         }
+    }
+
+    /**
+     * Whether everything [check] counted under a hold is held text that reads fine. A waiting change or delete, a file
+     * that cannot be read and an unfinished discard are not. Text the plan refused counts as held, and with [neverSent],
+     * the caller's word that no run sends this store, all waiting text does. A waiting delete never does: no screen
+     * shows it, so nobody could finish it.
+     */
+    fun onlyHeldText(check: RemovalCheck, neverSent: Boolean = false): Boolean = synchronized(lock) {
+        val counted = (check as? RemovalCheck.Blocks)?.answer ?: return false
+        if (!heldForRemoval() || counted.unreadable || !counted.listed) return false
+        val now = snapshot { false }
+        now.unreadable.isEmpty() && now.discardConfirmed.isEmpty() && now.headers.size == counted.count &&
+            now.headers.all {
+                it.state == PendingEntry.State.HELD || it.state == PendingEntry.State.UPSERT &&
+                    (neverSent || it.lastFailureCategory == NotePushPolicy.FailureKind.PLAN_LIMIT.name)
+            }
     }
 
     /** A clean count alone does not read the discard permit or detect interrupted recovery. */

@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button, Input } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { hostedErasureEnabled } from './erasure-enabled'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { SignOutDialog } from '@/app/components/SignOutDialog'
 import {
@@ -15,7 +16,14 @@ import {
 } from '@/app/lib/local-only-changes'
 import { captureAccountOwner, classifyAccountMode, isAccountOwner, type AccountOwner } from './account-mode'
 
-export function DeleteAccountSection({ mode }: { mode: 'hosted' | 'local' }) {
+import { HostedErasure } from './hosted-erasure-section'
+
+export function DeleteAccountSection({ mode, mfaEnabled }: { mode: 'hosted' | 'local'; mfaEnabled?: boolean }) {
+  if (mode === 'hosted' && hostedErasureEnabled) return <HostedErasure mfaEnabled={mfaEnabled} />
+  return <ExistingAccountAction mode={mode} />
+}
+
+function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
   const router = useRouter()
   const { logout } = useAuthStore()
   const [dialogOpen, setDialogOpen] = useState(false)

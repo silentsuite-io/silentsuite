@@ -4,11 +4,10 @@ import { useEffect, useRef } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useSyncStore } from '@/app/stores/use-sync-store'
-import { Layers, LogOut, RefreshCw, Settings, X } from 'lucide-react'
+import { LogOut, RefreshCw, Settings, X } from 'lucide-react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { StatusDot, systemTone, useNavigationStatus, worseTone, type SyncTone } from './android-sync-status'
-import { collectionLabels, openCollectionMenu, useCollectionType } from './collection-menu'
 import { androidNavItems, isAndroidNavItemActive } from './navigation-items'
 
 const row = 'flex min-h-12 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]'
@@ -24,8 +23,6 @@ export function AndroidDrawer({ email, close, signOut }: {
   const pathname = usePathname()
   const notes = useNotesEnabled()
   const data = useNavigationStatus()
-  const collection = useCollectionType()
-  const collections = useTranslations('Collections')
   const system = useTranslations('SystemSync')
   const status = useSyncStore(s => s.syncStatus)
   const warning = useSyncStore(s => s.partialLoad || s.heldQueueCount > 0 || s.pendingQueueCount > 0)
@@ -128,16 +125,6 @@ export function AndroidDrawer({ email, close, signOut }: {
               </a>
             )
           })}
-          {/* Tasks can still be in the app while Android waits for permission. The mounted page decides. */}
-          {collection && (
-            <button type="button" className={row + ' md:hidden'} aria-haspopup="dialog" onClick={() => {
-              if (closing.current || destination.current) return
-              destination.current = () => openCollectionMenu(collection)
-              window.history.back()
-            }}>
-              <Layers size={19} className="shrink-0" />{collections(collectionLabels[collection])}
-            </button>
-          )}
           <div className="my-2 border-t border-[rgb(var(--border))] pt-2">
             <a href="/settings/" onClick={navigate} className={row} aria-current={pathname.startsWith('/settings') ? 'page' : undefined}>
               <Settings size={19} className="shrink-0" />{t('settings')}

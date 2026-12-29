@@ -208,10 +208,40 @@ class WebCalendarProfilesTest {
         assertFalse(f.profiles.deleteKept(kept.offer()))
     }
 
+    @Test
+    fun webDataStaysWithTheServerItWasMadeFor() {
+        val f = Fixture(row)
+        f.servers[row.name] = "https://one.example.test/base/"
+        assertTrue(f.profiles.enable(row) { true })
+        assertEquals("https://one.example.test/base/", f.enabled(row).server)
+        // The same row on another address, or a record from before servers were recorded, opens nothing.
+        for (other in listOf("https://one.example.test/", "https://two.example.test/base/", null)) {
+            f.servers[row.name] = other
+            assertNull(f.profiles.enabledProfile(row))
+        }
+        f.profiles.reconcileAtStart(bundlePresent = false, readProfileNames = { emptyList() }) { error("unconfirmed deletion") }
+        val kept = f.profiles.records().single()
+        assertEquals(WebCalendarProfileState.KEPT, kept.state)
+        assertFalse(f.profiles.recover(kept.offer(), row) { true })
+        f.servers[row.name] = "https://one.example.test/base/"
+        assertTrue(f.profiles.recover(kept.offer(), row) { true })
+        assertEquals("https://one.example.test/base/", f.enabled(row).server)
+    }
+
+    @Test
+    fun aHostedRecordNeverOpensForTheUsersOwnServer() {
+        val f = Fixture(row)
+        assertTrue(f.profiles.enable(row) { true })
+        assertNull(f.enabled(row).server)
+        f.servers[row.name] = "https://one.example.test/"
+        assertNull(f.profiles.enabledProfile(row))
+    }
+
     private class Fixture(vararg identities: ExactAccountIdentity) : WebCalendarProfiles.Accounts {
         var ledger = WebCalendarLedger()
         val rows = identities.associateBy { it.name }.toMutableMap()
         val consent = mutableMapOf<String, String>()
+        val servers = mutableMapOf<String, String?>()
         val closed = mutableListOf<String>()
         var onWrite: (ExactAccountIdentity, String?) -> Unit = { _, _ -> }
         val profiles = WebCalendarProfiles({ ledger }, { ledger = it }, this) { closed += it }
@@ -219,6 +249,7 @@ class WebCalendarProfilesTest {
         override fun identities() = rows.values.toList()
         override fun current(row: ExactAccountIdentity) = rows[row.name] == row
         override fun consent(row: ExactAccountIdentity) = consent[row.name]
+        override fun server(row: ExactAccountIdentity) = servers[row.name]
         override fun writeConsent(row: ExactAccountIdentity, value: String?): Boolean {
             onWrite(row, value)
             if (value == null) consent.remove(row.name) else consent[row.name] = value

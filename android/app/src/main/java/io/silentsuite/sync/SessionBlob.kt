@@ -32,15 +32,40 @@ internal object SessionBlob {
         MsgpackRange.string(opened.plain, range)
     }.getOrNull()
 
+    /** Who a saved session belongs to, with the public key, on which server, and whether it carries a renewal grant. */
+    class Identity(val username: String, val pubkey: ByteArray, val server: String, val renewable: Boolean)
+
+    /** The identity the authenticated save itself states, or null when it can't be read. */
+    fun identity(session: String): Identity? = runCatching {
+        val plain = open(session).plain
+        val user = plain.sliceArray(requireNotNull(MsgpackRange.mapValue(plain, "user")))
+        Identity(
+            MsgpackRange.string(user, requireNotNull(MsgpackRange.mapValue(user, "username"))),
+            MsgpackRange.binary(user, requireNotNull(MsgpackRange.mapValue(user, "pubkey"))),
+            MsgpackRange.string(plain, requireNotNull(MsgpackRange.mapValue(plain, "serverUrl"))),
+            MsgpackRange.mapValue(plain, "refreshToken") != null,
+        )
+    }.getOrNull()
+
     /** [session] with its access token [expected] replaced by [token], or null if it doesn't hold [expected]. */
     fun withToken(session: String, expected: String, token: String): String? = runCatching {
         val opened = open(session)
         val range = MsgpackRange.mapValue(opened.plain, "authToken") ?: return null
         if (MsgpackRange.string(opened.plain, range) != expected) return null
-        val plain = splice(opened.plain, range, MsgpackRange.str(token))
-        val outer = splice(opened.outer, opened.data, MsgpackRange.bin(seal(plain, opened.version)))
-        Base64.getUrlEncoder().withoutPadding().encodeToString(outer)
+        resealed(opened, range, token)
     }.getOrNull()
+
+    /** [session] with its server address spelled as [server]. The caller has checked that both name the same one. */
+    fun withServer(session: String, server: String): String? = runCatching {
+        val opened = open(session)
+        resealed(opened, MsgpackRange.mapValue(opened.plain, "serverUrl") ?: return null, server)
+    }.getOrNull()
+
+    private fun resealed(opened: Opened, range: IntRange, value: String): String {
+        val plain = splice(opened.plain, range, MsgpackRange.str(value))
+        val outer = splice(opened.outer, opened.data, MsgpackRange.bin(seal(plain, opened.version)))
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(outer)
+    }
 
     private class Opened(val outer: ByteArray, val version: Byte, val data: IntRange, val plain: ByteArray)
 

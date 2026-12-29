@@ -97,6 +97,7 @@ def get_collection(
 ) -> models.Collection:
     queryset = models.Collection.objects.filter(members__user=user)
     collection = get_object_or_404(queryset, uid=collection_uid)
+    hosted.require_active(collection.owner_id, user.pk)
     if collection.owner_id != user.pk and hosted.enabled():
         hosted.require_sharing(collection.owner_id)
         if hosted.plan(user.pk) == "free" and collection.uid not in hosted.incoming_choice(user.pk):

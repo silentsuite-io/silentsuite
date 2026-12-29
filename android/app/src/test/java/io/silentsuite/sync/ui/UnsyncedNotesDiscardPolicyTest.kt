@@ -258,7 +258,7 @@ class UnsyncedNotesDiscardPolicyTest {
         }
         val uncountedText = stringText("notes_discard_store_uncounted")
         assertTrue(uncountedText, uncountedText.contains(" from %1\$s ") && !uncountedText.contains("%d"))
-        for (text in pluralTexts("notes_store_unsynced") + pluralTexts("settings_unsynced_notes_summary")) {
+        for (text in pluralTexts("notes_store_unsynced")) {
             assertTrue(text, text.startsWith("%d "))
         }
         val fragment = source("UnsyncedNotesFragment.kt")
@@ -268,22 +268,11 @@ class UnsyncedNotesDiscardPolicyTest {
         assertTrue(dialog.contains("val name = label ?: getString(R.string.notes_store_unmatched_name)"))
         assertTrue("a row's", fragment.contains("UnsyncedNotesDiscardPolicy.rowText(row.answer)") &&
             fragment.contains("getQuantityString(R.plurals.notes_store_unsynced, text.count, text.count)"))
-        assertTrue("the hub row's", fragment.contains("UnsyncedNotesDiscardPolicy.hubSummary(listing)") &&
-            fragment.contains(
-                "getQuantityString(R.plurals.settings_unsynced_notes_summary, summary.count, summary.count)"))
-        assertTrue("the hub row's removal text", fragment.contains(
-            "UnsyncedNotesStores.read(app) to NotesRemovalSection.read(app)") &&
-            fragment.contains("row.isVisible = summary != null || removalOnly != null") &&
-            fragment.contains(
-                "HubRemoval.REFUSED -> fragment.getString(R.string.settings_unsynced_notes_removal)") &&
-            fragment.contains(
-                "HubRemoval.ACCOUNTS_UNREAD -> fragment.getString(R.string.settings_unsynced_notes_accounts)"))
         // Each count shown comes only from a Counted text, which never holds 0.
         val counts = Regex("getQuantityString\\(R\\.plurals\\.\\w+, (\\w+\\.count), (\\w+\\.count)")
             .findAll(fragment).map { it.groupValues[1] to it.groupValues[2] }.toList()
-        assertEquals(listOf("text.count" to "text.count", "summary.count" to "summary.count",
-            "text.count" to "text.count"), counts)
-        assertEquals(3, Regex("getQuantityString\\(").findAll(fragment).count())
+        assertEquals(listOf("text.count" to "text.count", "text.count" to "text.count"), counts)
+        assertEquals(2, Regex("getQuantityString\\(").findAll(fragment).count())
     }
 
     @Test fun `the not-finished Snackbar is indefinite and carries Retry`() {
@@ -347,8 +336,8 @@ class UnsyncedNotesDiscardPolicyTest {
             "val stopped = UnsyncedNotesDiscardPolicy.notFinished(row.directory, model.result.value)"))
         assertTrue(rows.contains(
             "summary = if (stopped) {\n                getString(R.string.notes_discard_not_finished)"))
-        assertTrue(rows.contains("isEnabled = answer != null && !stopped"))
-        val click = rows.substringAfter("setOnPreferenceClickListener {", "")
+        assertTrue(rows.contains("actionable = answer != null && !stopped"))
+        val click = rows.substringAfter("card.setOnClickListener {", "")
         val asks = click.indexOf("rowOpens(row.directory, model.result.value, model.answering)")
         assertTrue(click, asks >= 0 && asks < click.indexOf("ask(row.directory, row.owner?.name, answer)"))
         assertEquals("no other row asks", 1, Regex("\\bask\\(row\\.").findAll(fragment).count())
@@ -373,12 +362,14 @@ class UnsyncedNotesDiscardPolicyTest {
         assertEquals(stringText("notes_discard_not_finished") + " Tap to try again.",
             stringText("notes_discard_not_finished_row"))
         // Its tap, asked again at the tap and only while a row opens anything: the Retry, never ask().
-        val click = rows.substringAfter("setOnPreferenceClickListener {", "")
+        val click = rows.substringAfter("card.setOnClickListener {", "")
         val opens = click.indexOf(
             "if (UnsyncedNotesDiscardPolicy.rowOpens(row.directory, model.result.value, model.answering)) {")
-        val retries = click.indexOf("if (row.stopped) model.retryStopped(row.directory, row.owner?.name)\n" +
+        val retries = click.indexOf("if (row.stopped) model.retryStopped(row.directory, row.owner?.name)\n")
+        // Then the store's texts, and the confirmation only for a store that cannot be listed.
+        val texts = click.indexOf("else if (answer.listed) showTexts(row.directory)\n" +
             "                    else ask(row.directory, row.owner?.name, answer)")
-        assertTrue(click, opens >= 0 && retries > opens)
+        assertTrue(click, opens >= 0 && retries > opens && texts > retries)
         val model = body(fragment, "internal class UnsyncedNotesViewModel", "")
         assertTrue("an answer of nothing, as a Retry", model.contains(
             "fun retryStopped(directory: String, label: String?) =\n" +

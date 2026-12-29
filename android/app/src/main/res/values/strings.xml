@@ -19,8 +19,6 @@
     <string name="help">Help</string>
     <string name="manage_accounts">Manage accounts</string>
     <string name="please_wait">Please wait…</string>
-    <string name="send">Send</string>
-    <string name="create">Create</string>
     <string name="skip">Skip</string>
     <string name="retry">Retry</string>
 
@@ -35,20 +33,8 @@
     <string name="notification_channel_sync_status_desc">Informational status messages like the sync change summary</string>
 
     <!-- startup dialogs -->
-    <string name="startup_battery_optimization">Battery optimization</string>
-    <string name="startup_battery_optimization_message">Android may disable/reduce SilentSuite synchronization after a few days. To prevent this, turn off battery optimization.</string>
-    <string name="startup_battery_optimization_disable">Turn off for SilentSuite</string>
-    <string name="startup_dont_show_again">Don\'t show again</string>
-    <string name="startup_development_version">SilentSuite preview release</string>
-    <string name="startup_development_version_message">This is a development version of SilentSuite. Be aware that things may not work as expected. Please give us constructive feedback to improve SilentSuite.</string>
-    <string name="startup_development_version_give_feedback">Give feedback</string>
-    <string name="startup_vendor_specific_bugs">Potential vendor bugs</string>
-    <string name="startup_vendor_specific_bugs_message">SilentSuite has detected you are using an Android version that may contain vendor specific bugs.\nPlease take a look at the FAQ for more information.</string>
-    <string name="startup_vendor_specific_bugs_open_faq">Open FAQ</string>
 
     <!-- AboutActivity -->
-    <string name="about_user_guide">User guide</string>
-    <string name="about_license_terms">License terms</string>
     <string name="about_license_info_no_warranty">This program comes with ABSOLUTELY NO WARRANTY. It is free software, and you are welcome to redistribute it under certain conditions.</string>
 
     <!-- global settings -->
@@ -58,52 +44,21 @@
     <string name="logging_couldnt_create_file">Couldn\'t create external log file: %s</string>
 
     <!-- AccountsActivity -->
-    <string name="navigation_drawer_open">Open navigation drawer</string>
-    <string name="navigation_drawer_close">Close navigation drawer</string>
-    <string name="navigation_drawer_subtitle">End-to-end encrypted sync</string>
-    <string name="navigation_drawer_settings">Settings</string>
     <string name="navigation_drawer_add_account">Add account</string>
     <string name="navigation_drawer_logout">Sign out</string>
-    <string name="navigation_drawer_sync_overview">Sync overview</string>
-    <string name="navigation_drawer_help_about">Help &amp; about</string>
     <string name="web_account_switch">Switch account</string>
-    <string name="account_switcher_description">Account switcher for %1$s</string>
-    <string name="account_switcher_expanded">Expanded</string>
-    <string name="account_switcher_collapsed">Collapsed</string>
-    <string name="account_switcher_account_description">Account %1$s</string>
-    <string name="account_switcher_current">Current account</string>
-    <string name="account_switcher_not_current">Not current</string>
-    <string name="navigation_drawer_theme">Theme</string>
     <string name="signup_returned_from_web">You’re back in SilentSuite. Sign in to finish setup.</string>
     <string name="signup_open_failed">Couldn’t open the signup page. Please try again.</string>
-
-    <string name="account_list_empty">Welcome to SilentSuite!</string>
-    <string name="accounts_global_sync_disabled">System-wide automatic synchronization is disabled</string>
-    <string name="accounts_global_sync_enable">Enable</string>
 
     <!-- Legacy v1 migration strings removed — not applicable to SilentSuite -->
 
     <!-- AccountUpdateService -->
 
     <!-- AppSettingsActivity -->
-    <string name="app_settings">Settings</string>
-    <string name="app_settings_theme">Theme</string>
-    <string name="app_settings_notification_settings">Notification settings</string>
-    <string name="app_settings_notification_settings_summary">Manage notification channels and their settings</string>
-    <string name="app_settings_reset_hints">Reset hints</string>
-    <string name="app_settings_reset_hints_summary">Re-enables hints which have been dismissed previously</string>
     <string name="app_settings_reset_hints_success">All hints will be shown again</string>
-    <string name="app_settings_prefer_tasksorg">Prefer Tasks.org</string>
-    <string name="app_settings_prefer_tasksorg_on">Syncs tasks with Tasks.org if available</string>
-    <string name="app_settings_prefer_tasksorg_off">Syncs tasks with OpenTasks if available</string>
     <string name="app_settings_prefer_tasksorg_snack">You may need to remove and re-add your account for these changes to take effect.</string>
-    <string name="app_settings_connection">Connection</string>
     <string name="app_settings_override_proxy">Override proxy settings</string>
-    <string name="app_settings_override_proxy_on">Use custom proxy settings</string>
     <string name="app_settings_override_proxy_off">Use system default proxy settings</string>
-    <string name="app_settings_override_proxy_host">HTTP proxy host name</string>
-    <string name="app_settings_override_proxy_port">HTTP proxy port</string>
-    <string name="app_settings_security">Security</string>
     <string name="app_settings_distrust_system_certs">Distrust system certificates</string>
     <string name="app_settings_distrust_system_certs_on">System and user-added CAs won\'t be trusted</string>
     <string name="app_settings_distrust_system_certs_off">System and user-added CAs will be trusted (recommended)</string>
@@ -119,16 +74,15 @@
     <string name="app_settings_log_to_external_storage_off">Enable to save log messages to file</string>
     <string name="app_settings_log_verbose">Verbose logging</string>
     <string name="app_settings_log_verbose_summary">Verbose logs may contain private information</string>
+    <string name="app_settings_share_log">Share log</string>
     <string name="app_settings_show_debug_info">Show debug info</string>
     <string name="app_settings_show_debug_info_details">View/share software and configuration details</string>
     <string name="app_settings_scheduling_diagnostics">Sync scheduling diagnostics</string>
     <string name="app_settings_scheduling_diagnostics_details">View/share sync scheduling state without account or device details</string>
-    <string name="app_settings_change_notification">Show change notifications</string>
 
     <!-- AccountActivity -->
     <string name="account_synchronize_now">Sync now</string>
     <string name="account_synchronizing_now">Synchronizing now</string>
-    <string name="account_show_fingerprint">Verify encryption fingerprint</string>
     <string name="account_delete_confirmation_title">Sign out on this device?</string>
     <string name="account_delete_confirmation_text">This removes local copies of your contacts, calendars and tasks. Your server data is kept.</string>
     <string name="account_sign_out_failed">Couldn’t sign out. Your account and local data were preserved.</string>
@@ -136,10 +90,6 @@
     <string name="device_sign_out_unknown">Some changes may not be synced yet. Signing out removes them from this device.</string>
     <string name="device_sign_out_sessions_unverified">Signed out on this device. Server sessions end when they expire.</string>
     <string name="server_sign_out_retries">Server sign-out will retry.</string>
-    <string name="account_tasks_not_showing">Task app needed. Android does not include a built-in task provider. Install Tasks.org or OpenTasks to create and sync tasks.</string>
-    <string name="dashboard_encrypted_sync">End-to-end encrypted sync for this account</string>
-    <string name="dashboard_services_title">Sync services</string>
-    <string name="dashboard_collections_title">Collections</string>
     <string name="dashboard_status_checking">Checking sync status…</string>
     <string name="dashboard_status_syncing">Syncing…</string>
     <string name="dashboard_status_never_synced">First sync pending</string>
@@ -157,153 +107,35 @@
     <string name="dashboard_status_child_removed">Contacts changed during sync</string>
     <string name="dashboard_status_unknown">Sync didn\'t finish</string>
     <string name="dashboard_status_mixed">Some services didn\'t sync</string>
-    <string name="dashboard_detail_requested">Waiting for Android to start.</string>
-    <string name="dashboard_detail_queued">Android is waiting to run it.</string>
-    <string name="dashboard_detail_syncing_single">%1$s is syncing.</string>
-    <string name="dashboard_detail_syncing_multiple">%1$s are syncing.</string>
-    <string name="dashboard_detail_checking">Reading Android\'s latest sync evidence.</string>
-    <string name="dashboard_detail_never_synced">No completed sync yet.</string>
-    <string name="dashboard_detail_synced">Last synced %1$s.</string>
-    <string name="dashboard_time_just_now">just now</string>
-    <string name="dashboard_detail_settling">Android is completing the latest work.</string>
-    <string name="dashboard_detail_interrupted">Android didn\'t finish the latest request.</string>
-    <string name="dashboard_detail_network">SilentSuite will retry when a connection is available.</string>
-    <string name="dashboard_detail_authentication">Open account settings and choose Sign in again.</string>
     <string name="sign_in_again">Sign in again</string>
     <string name="shared_session_sign_in_again">Sign out, then sign in again.</string>
-    <string name="shared_session_password_in_web">Change your password in Settings › Security.</string>
-    <string name="sign_in_again_summary">Keep your local changes while you reconnect this account.</string>
     <string name="sign_in_again_progress">Checking your account…</string>
     <string name="sign_in_again_success">Signed in again.</string>
     <string name="sign_in_again_failed">Couldn’t reconnect this account. Check that you used the same account.</string>
-    <string name="dashboard_detail_configuration">Android sync configuration is incomplete for this service.</string>
-    <string name="dashboard_detail_provider">%1$s provider couldn\'t sync.</string>
-    <string name="dashboard_detail_permission">Allow %1$s access on this device.</string>
-    <string name="dashboard_detail_setup">Review this account\'s collections and Android integrations.</string>
-    <string name="dashboard_detail_paused">Turn on Android system sync to continue.</string>
-    <string name="dashboard_detail_task_provider">Tasks don\'t sync on this device without a compatible task app, such as Tasks.org or OpenTasks.</string>
-    <string name="dashboard_detail_storage">Check device storage, then try again.</string>
-    <string name="dashboard_detail_parent_refresh">SilentSuite will retry the Contacts collection check.</string>
-    <string name="dashboard_detail_child_removed">Run sync again to reconcile the latest address books.</string>
-    <string name="dashboard_detail_unknown">Try again. If it continues, review Help &amp; about.</string>
     <string name="dashboard_status_paused">Android sync is paused</string>
     <!-- The Notes row while Notes do not sync by themselves on this network, the same rule as the Notes screen's line. -->
-    <string name="dashboard_status_waiting_wifi">Waiting for Wi-Fi</string>
-    <string name="dashboard_status_notes_network_name">Paused by a saved Wi-Fi name</string>
     <string name="dashboard_status_permission_needed">Permission needed</string>
     <string name="dashboard_status_task_app_needed">Task app needed</string>
     <string name="dashboard_status_setup_needed">Finish setup</string>
-    <string name="dashboard_waiting_for_results">No completed sync result yet</string>
     <string name="dashboard_last_success">Last successful sync %s</string>
-    <string name="dashboard_last_issue">Last sync issue %s</string>
     <string name="dashboard_calendar_destination">Syncs collections with Android Calendar</string>
     <string name="dashboard_contacts_destination">Syncs collections with Android Contacts</string>
     <string name="dashboard_tasks_destination">Syncs collections with a compatible task app</string>
-    <string name="dashboard_open_app">Open</string>
     <string name="dashboard_open_app_unavailable">No compatible app is available to open this item.</string>
     <string name="dashboard_enable_sync">Turn on sync</string>
     <string name="dashboard_fix_permissions">Allow access</string>
-    <string name="dashboard_install_task_app">Learn about task apps</string>
-    <string name="dashboard_task_reminder_dismiss">Hide task app reminder</string>
     <string name="dashboard_task_reminder_dismiss_title">Hide task app reminder?</string>
     <string name="dashboard_task_reminder_dismiss_text">Tasks still won\'t sync on this device until a compatible task app is installed. The Tasks status below stays visible.</string>
     <string name="dashboard_task_reminder_dont_show_again">Don\'t show again</string>
     <string name="dashboard_task_reminder_hide">Hide</string>
-    <string name="dashboard_review_setup">Review setup</string>
-    <string name="dashboard_open_sync_settings">Open sync settings</string>
     <string name="dashboard_retry_sync">Try again</string>
-    <string name="dashboard_billing_attention">Account billing needs attention</string>
-    <string name="dashboard_open_account_settings">Open account settings</string>
-    <string name="account_collection_shared_indicator">Shared collection</string>
-    <string name="account_collection_read_only_indicator">Read-only collection</string>
-    <string name="export_data_title">Export data</string>
     <string name="export_data_success">Export saved</string>
     <string name="export_data_failed">Export failed</string>
 
-    <string name="show_fingperprint_title">Your encryption fingerprint</string>
-    <string name="copy_fingerprint">Copy fingerprint</string>
-    <string name="fingerprint_copied">Fingerprint copied</string>
-    <string name="fingerprint_clipboard_label">Account fingerprint</string>
-    <string name="fingerprint_unavailable">Fingerprint unavailable</string>
-    <string name="fingerprint_compare_hint">Compare these numbers with the account fingerprint in the web app (Settings → Security) and on the Bridge dashboard. If they differ, that app is not connected to the same encrypted account.</string>
-
-    <!-- ViewCollection -->
-    <string name="change_journal_title">Recent sync activity</string>
-    <string name="tasks_not_showing">Task app needed. Android does not include a built-in task provider. Install Tasks.org or OpenTasks to create and sync tasks on this device.</string>
-    <string name="collection_shared_with_us">Shared with us</string>
-    <string name="collection_recent_activity_loading">Loading recent activity...</string>
-    <string name="collection_activity_accessibility">%1$s. %2$s. %3$s</string>
-    <string name="not_allowed_title">Not allowed</string>
-    <string name="edit_owner_only_anon">Only the owner of this collection is allowed to edit it.</string>
-
     <!-- CollectionMembers -->
-    <string name="collection_members_title">Members</string>
-    <string name="collection_members_list_loading">Loading members...</string>
-    <string name="collection_members_list_empty">No members</string>
-    <string name="collection_members_list_load_error">Couldn\'t load members. Check your connection and try again.</string>
-    <string name="collection_members_add">Invite user</string>
-    <string name="collection_members_add_read_only">Read only</string>
-    <string name="collection_member_accessibility">%1$s, member</string>
-    <string name="collection_member_accessibility_read_only">%1$s, read-only member</string>
-    <string name="collection_member_accessibility_admin">%1$s, administrator</string>
-    <string name="collection_members_add_error">Error adding member</string>
-    <string name="collection_members_adding">Inviting user</string>
-    <string name="collection_members_add_success">Invitation sent. User will be added once the invitation has been accepted.</string>
-    <string name="trust_fingerprint_title">Verify security fingerprint</string>
-    <string name="trust_fingerprint_body">Verify %s\'s security fingerprint to ensure the encryption is secure.</string>
-    <string name="collection_members_error_user_not_found">User (%s) not found</string>
-    <string name="collection_members_remove_error">Error removing member</string>
-    <string name="collection_members_remove_title">Remove member</string>
-    <string name="collection_members_remove">Would you like to revoke %s\'s access?\nPlease be advised that a malicious user would potentially be able to retain access to encryption keys. Please refer to the FAQ for more information.</string>
-    <string name="collection_members_remove_admin">Removing access to admins is currently not supported.</string>
-    <string name="collection_members_no_access">Only admins are allowed to manage collection memberships. Would you like to leave the collection?</string>
-    <string name="collection_members_leave">Leave</string>
-    <string name="collection_members_leave_error">Couldn\'t leave. Check your connection and try again.</string>
-
-    <!-- Invitations -->
-    <string name="invitations_title">Invitations</string>
-    <string name="invitations_from">Invitation from %1$s</string>
-    <string name="invitations_sender_unknown">Unknown sender</string>
-    <string name="invitations_accessibility">Invitation from %1$s</string>
-    <string name="invitations_accessibility_read_only">Read-only invitation from %1$s</string>
-    <string name="invitations_loading">Loading invitations...</string>
-    <string name="invitations_list_empty">No invitations</string>
-    <string name="invitations_load_error">Couldn\'t load invitations. Check your connection and try again.</string>
-    <string name="invitations_accept_reject_dialog">Would you like to accept or reject the invitation?</string>
-    <string name="invitations_accept">Accept</string>
-    <string name="invitations_reject">Reject</string>
-    <string name="invitations_accept_success_syncing">Invitation accepted. Syncing shared collections…</string>
-    <string name="invitations_accept_error">Couldn\'t accept invitation. Please try again.</string>
-    <string name="invitations_reject_error">Couldn\'t reject invitation. Please try again.</string>
 
     <!-- JournalItemActivity -->
-    <string name="about">About</string>
-    <string name="journal_item_tab_main">Main</string>
-    <string name="journal_item_tab_revisions">Revisions</string>
-    <string name="journal_item_tab_raw">Raw</string>
-    <string name="journal_item_attendees">Attendees</string>
     <string name="journal_item_reminders">Reminders</string>
-    <string name="journal_item_phone">Phone</string>
-    <string name="journal_item_email">Email</string>
-    <string name="journal_item_organization">Organization</string>
-    <string name="journal_item_job_description">Job description</string>
-    <string name="journal_item_impp">Instant messaging</string>
-    <string name="journal_item_nickname">Nickname</string>
-    <string name="journal_item_address">Address</string>
-    <string name="journal_item_note">Note</string>
-    <string name="journal_item_website">Website</string>
-    <string name="journal_item_anniversary">Anniversary</string>
-    <string name="journal_item_birthday">Birthday</string>
-    <string name="journal_item_relation">Relation</string>
-    <string name="journal_item_member">Member</string>
-    <string name="journal_item_member_count">Member count</string>
-    <string name="journal_item_unreadable">This entry couldn’t be read. You can still open the Raw tab.</string>
-    <string name="journal_item_restore_unreadable">This entry couldn’t be restored.</string>
-    <string name="journal_item_restore_action">Restore state</string>
-    <string name="journal_item_restore_dialog_body">Successfully restored the entry to previous state.</string>
-    <string name="contact_restore_confirm_body">Restore this contact to the address book? It will sync to your other devices.</string>
-    <string name="contact_restore_read_only">This address book is read-only, so contacts cannot be restored into it.</string>
-
 
     <!-- PermissionsActivity -->
     <string name="permissions_title">SilentSuite permissions</string>
@@ -389,7 +221,6 @@
 
     <string name="wrong_encryption_password">Wrong encryption password</string>
 
-
     <!-- ChangeEncryptionPasswordActivity -->
     <string name="change_encryption_password_title">Change password</string>
     <string name="change_password_all_devices">This changes the password you use to sign in to SilentSuite on all your devices.</string>
@@ -411,37 +242,13 @@
     <string name="import_skip">Skip</string>
     <string name="import_copies">Add copies</string>
     <string name="import_update">Update unique matches only</string>
-    <string name="import_dialog_failed_title">Import failed</string>
-    <string name="import_dialog_failed_body">Reason: %s\nReport to developers?</string>
-    <string name="import_dialog_failed_generic">The import could not be completed. Please try again or report the problem.</string>
-    <string name="import_dialog_contacts_parse_failed">The selected contacts file could not be parsed. Please export it again or try importing it in the web app.</string>
-    <string name="import_dialog_unexpected_failure">The import could not be completed. Please try again or report the problem.</string>
-    <string name="import_dialog_loading_file">Loading file (may take a while)...</string>
-    <string name="import_dialog_adding_entries">Adding entries...</string>
-    <string name="import_dialog_success">Processed %1$d entries.\nAdded: %2$d\nChanged: %3$d\nSkipped: %4$d</string>
-    <string name="import_dialog_partial_success">Processed %1$d entries.\nAdded: %2$d\nChanged: %3$d\nSkipped: %4$d\nFailed: %5$d\n\nSome entries could not be imported.</string>
-    <string name="import_dialog_after_sync">New and changed entries appear in SilentSuite after the next sync.</string>
-    <string name="import_account_top_notice">Choose what to copy into this collection. Only accounts that share their data with Android are listed, so some setups, such as some Outlook accounts, may be missing.</string>
-    <string name="import_device_permission_calendar">To copy events from another account on this phone, SilentSuite needs to read and write calendars.</string>
-    <string name="import_device_permission_contacts">To copy contacts from another account on this phone, SilentSuite needs to read and write contacts.</string>
+    <string name="import_unnamed_collection">Unnamed collection</string>
     <string name="import_device_permission_settings">Android won\'t ask again. Allow the permission in SilentSuite\'s app settings, then come back.</string>
     <string name="import_device_permission_open_settings">Open settings</string>
-    <string name="import_device_access_missing">SilentSuite no longer has access. Go back and choose this option again to allow it.</string>
-    <string name="import_device_access_removed">Access was removed during the import. Entries copied before that are kept and will sync. Import again to copy the rest. Choose Skip to avoid duplicates.</string>
-    <string name="import_device_destination_missing">This collection isn\'t on this phone yet. Wait for SilentSuite to finish syncing, then try again.</string>
-    <plurals name="import_device_phone_only_contacts">
-        <item quantity="one">%d contact is saved only on this phone, not in an account, so it can\'t be copied here. Export it as a .vcf file from your contacts app and use Import from file.</item>
-        <item quantity="other">%d contacts are saved only on this phone, not in an account, so they can\'t be copied here. Export them as a .vcf file from your contacts app and use Import from file.</item>
-    </plurals>
-    <string name="choose_file">Choose file</string>
 
     <!-- AccountSettingsActivity -->
-    <string name="settings_account_dashboard">Account dashboard</string>
-    <string name="settings_encryption_password">Password</string>
-    <string name="settings_encryption_password_summary">Change the password for all your devices</string>
     <string name="settings_sync_interval">Sync interval</string>
     <string name="settings_sync_summary_manually">Only manually</string>
-    <string name="settings_sync_summary_periodically" tools:ignore="PluralsCandidate">%s and immediately on local changes</string>
     <string name="settings_sync_summary_not_available">Not available</string>
     <string-array name="settings_sync_interval_seconds" translateable="false">
         <item>-1</item>
@@ -462,8 +269,6 @@
         <item>Once a day</item>
     </string-array>
     <string name="settings_sync_wifi_only">Sync over Wi-Fi only</string>
-    <string name="settings_sync_wifi_only_on">Syncs only on Wi-Fi</string>
-    <string name="settings_sync_wifi_only_off">Syncs on any connection</string>
     <string name="settings_sync_wifi_only_ssid">Saved Wi-Fi network</string>
     <string name="settings_sync_wifi_only_ssid_blocked">Sync over Wi-Fi only pauses automatic sync while %s is saved: Android hides Wi-Fi network names from apps without location access, which SilentSuite does not ask for.</string>
     <string name="settings_sync_wifi_only_ssid_remove_title">Remove saved network?</string>
@@ -474,53 +279,7 @@
     <string name="settings_taskdav">Tasks</string>
 
     <!-- collection management -->
-    <string name="create_addressbook">Create address book</string>
-    <string name="create_addressbook_display_name_hint">My address book</string>
-    <string name="create_calendar">Create calendar</string>
-    <string name="create_calendar_display_name_hint">My calendar</string>
-    <string name="create_tasklist">Create task list</string>
-    <string name="create_tasklist_display_name_hint">My task list</string>
-    <string name="install_tasksorg">Install Tasks.org</string>
-    <string name="install_opentasks">Install OpenTasks</string>
-    <string name="edit_collection">Edit collection</string>
-    <string name="create_collection_color">Color</string>
-    <string name="create_collection_choose_color">Choose collection color</string>
-    <string name="create_collection_display_name">Name</string>
-    <string name="create_collection_display_name_required">Name is required</string>
-    <string name="create_collection_description">Description (optional)</string>
-    <string name="view_collection_edit">Edit</string>
-    <string name="view_collection_import">Import</string>
-    <string name="view_collection_export">Export</string>
-    <string name="view_collection_members">Manage members</string>
-    <string name="create_collection_create">Save</string>
-    <string name="create_collection_submit">Create</string>
-    <string name="delete_collection">Delete</string>
     <string name="delete_collection_confirm_title">Are you sure?</string>
-    <string name="delete_collection_confirm_warning">This collection (%s) and all its data will be removed from the server.</string>
-
-    <!-- JournalViewer -->
-    <string name="journal_entries_list_empty">No recent sync activity.\nCreate or edit items in your Android app, then sync.</string>
-    <string name="journal_entries_list_empty_calendar">No recent calendar activity.\nCreate or edit events in your Android calendar app, then sync.</string>
-    <string name="journal_entries_list_empty_contacts">No recent contact activity.\nCreate or edit contacts in your Android contacts app, then sync.</string>
-    <string name="journal_entries_list_empty_deleted_contacts">No deleted contacts to restore.</string>
-    <string name="journal_entries_list_empty_tasks">No recent task activity.\nCreate or edit tasks in your task app, then sync.</string>
-    <string name="journal_entries_list_empty_notes">No recent notes activity.\nCreate or edit notes in the Notes screen in this app, then sync.</string>
-    <string name="journal_entries_list_empty_tasks_setup">Task app needed.\nAndroid does not include a built-in task provider. Install Tasks.org or OpenTasks, then sync.</string>
-    <string name="journal_entries_loading">Loading recent activity...</string>
-    <string name="journal_revisions_list_empty">No revisions available for this item.</string>
-    <string name="journal_revisions_load_error">Couldn\'t load revisions. Check your connection and try again.</string>
-    <string name="journal_item_title_unavailable">Item details unavailable</string>
-    <string name="journal_item_modified">Modified: %s</string>
-    <string name="journal_item_modified_unavailable">Modified date unavailable</string>
-    <string name="journal_item_action_changed">Updated item</string>
-    <string name="journal_item_action_deleted">Deleted item</string>
-    <string name="journal_item_sync_issue">Sync issue</string>
-
-    <!-- ExceptionInfoFragment -->
-    <string name="exception">An error has occurred.</string>
-    <string name="exception_httpexception">An HTTP error has occurred.</string>
-    <string name="exception_ioexception">An I/O error has occurred.</string>
-    <string name="exception_show_details">Show details</string>
 
     <!-- sync errors and DebugInfoActivity -->
     <string name="authority_log_provider" translatable="false">io.silentsuite.android.log</string>
@@ -558,11 +317,9 @@
     <string name="sync_journal_readonly">Collection \"%s\" is read only</string>
     <string name="sync_journal_readonly_message">The collection is read only so all of your changes (%d) have been reverted.</string>
 
-
     <!-- Calendar invites -->
     <string name="sync_calendar_attendees_notification_title">%s</string>
     <string name="sync_calendar_attendees_notification_content">Send invitations to guests?</string>
-    <string name="calendar_attendees_send_email_action">Send invitations</string>
     <string name="sync_calendar_attendees_email_subject">Invitation: %s @ %s</string>
     <string name="sync_calendar_attendees_email_content">You have been invited to the following event:\n\n%s\nWhen: %s\nWhere: %s\nAttendees: %s\n\n--\nSent by SilentSuite - secure, end-to-end encrypted and private data sync.\nGet it at https://silentsuite.io</string>
 
@@ -578,11 +335,6 @@
 
     <!-- Import Activity -->
     <string name="import_button_file">From file</string>
-    <string name="import_button_local">From an account on this phone</string>
-    <string name="import_select_account">Select account</string>
-
-    <!-- Event (from Etar) -->
-    <string name="event_info_organizer">Organizer:</string>
 
     <!-- Subscription status -->
     <string name="subscription_status_past_due">Payment pending</string>
@@ -592,38 +344,13 @@
     <string name="subscription_expired_message">Your subscription has expired. Your data is safe — tap to reactivate.</string>
     <string name="subscription_reactivate">Reactivate</string>
     <!-- Theme mode arrays -->
-    <string name="settings_theme_light">Light</string>
-    <string name="settings_theme_dark">Dark</string>
-    <string name="settings_language">Language</string>
-    <string name="language_english" translatable="false">English</string>
-    <string name="language_german" translatable="false">Deutsch</string>
-    <string-array name="settings_language_names" translatable="false">
-        <item>@string/settings_theme_system</item>
-        <item>@string/language_english</item>
-        <item>@string/language_german</item>
-    </string-array>
-    <string-array name="settings_language_values" translatable="false">
-        <item>""</item>
-        <item>en</item>
-        <item>de</item>
-    </string-array>
-    <string name="settings_theme_system">System default</string>
-    <string-array name="theme_mode_names">
-        <item>@string/settings_theme_light</item>
-        <item>@string/settings_theme_dark</item>
-        <item>@string/settings_theme_system</item>
-    </string-array>
-    <string-array name="theme_mode_values" translatable="false">
-        <item>1</item>
-        <item>2</item>
-        <item>-1</item>
-    </string-array>
 
     <string name="post_login_setup_title">Finish setting up</string>
     <string name="post_login_stage_connect">Account</string>
     <string name="post_login_stage_prepare">Android apps</string>
     <string name="post_login_stage_ready">Ready</string>
     <string name="post_login_stepper_description">Setup progress, step %1$d of 3, %2$s</string>
+    <string name="post_login_web_progress">Setting up…</string>
     <string name="post_login_creating_title">Let\'s repair this setup</string>
     <string name="post_login_creating_body">Account creation was interrupted before setup finished. Remove this incomplete account and sign in again.</string>
     <string name="post_login_account_created_title">Preparing Android sync…</string>
@@ -683,8 +410,7 @@
     <string name="post_login_ready_title">SilentSuite is ready</string>
     <string name="post_login_ready_body">Your first sync was requested and can finish in the background.</string>
     <string name="post_login_ready_notifications">Allow notifications so SilentSuite can tell you when sync needs attention.</string>
-    <string name="post_login_open_sync_overview">Open sync overview</string>
-    <string name="post_login_complete_title">Opening sync overview…</string>
+    <string name="post_login_complete_title">Opening SilentSuite…</string>
     <string name="post_login_complete_body">Opening the exact account that just finished setup.</string>
     <string name="post_login_recovery_body">This incomplete account must be removed before you can sign in again.</string>
     <string name="post_login_removal_pending_body">Keep SilentSuite open while Android finishes.</string>
@@ -695,7 +421,7 @@
     <string name="post_login_setup_continue">Continue setup</string>
     <string name="post_login_skip_for_now">Skip for now</string>
     <string name="post_login_setup_remove_incomplete">Remove and sign in again</string>
-    <string name="post_login_setup_done">Open sync overview</string>
+    <string name="post_login_setup_done">Open SilentSuite</string>
     <string name="post_login_open_home">Open SilentSuite</string>
     <string name="post_login_setup_limit_master_sync">Android master sync is off.</string>
     <string name="post_login_setup_limit_calendar">Calendar permission is not granted.</string>
@@ -708,100 +434,52 @@
     <string name="post_login_setup_resolve_ambiguity">Resolve account in Android Settings</string>
 
     <!-- Account-aware Settings category hub -->
-    <string name="settings_category_account">Account</string>
-    <string name="settings_category_account_summary">Account identity and account dashboard</string>
-    <string name="settings_category_sync">Sync</string>
-    <string name="settings_category_sync_summary">What syncs, schedule, Wi-Fi</string>
-    <string name="settings_category_notifications">Notifications</string>
-    <string name="settings_category_notifications_summary">Channels and change alerts</string>
-    <string name="settings_category_appearance">Language and appearance</string>
-    <string name="settings_category_appearance_summary">Language, theme, hints</string>
-    <string name="settings_category_help_summary">Report a problem, advanced tools</string>
-    <string name="settings_recover_deleted_contacts">Recover deleted contacts</string>
-    <string name="settings_recover_deleted_contacts_summary">Choose an address book to view and restore deleted contacts</string>
-    <string name="settings_recover_deleted_contacts_none">No address books available</string>
-    <string name="settings_category_advanced">Advanced</string>
-    <string name="settings_category_advanced_summary">Proxy, certificates, logging, and debug information</string>
-    <string name="settings_account_current">Current account</string>
     <string name="settings_account_not_available">No account selected</string>
-    <string name="settings_account_dashboard_summary">Open this account’s encrypted-sync overview</string>
-    <string name="settings_subscription">Subscription</string>
-    <string name="settings_subscription_summary">Manage your plan and payment in the browser</string>
-    <string name="settings_privacy_local_title">Local settings</string>
-    <string name="settings_privacy_local_summary">Global preferences stay on this device. Sync schedule, Wi-Fi restrictions, setup state, and session data remain scoped to the selected Android account.</string>
-    <string name="settings_invalid_proxy_host">Enter a valid proxy host</string>
-    <string name="settings_invalid_proxy_port">Enter a proxy port from 1 to 65535</string>
     <string name="web_settings_device_scope">This changes Android settings for all accounts on this device.</string>
     <string name="web_settings_account_scope">Android account: %1$s</string>
     <string name="web_settings_open_subscription">Open the hosted subscription page in your browser for %1$s?</string>
-    <string name="web_settings_integration_permissions">Review Android permissions for %1$s?</string>
-    <string name="web_settings_tasks_permissions">Tasks permissions</string>
     <string name="web_settings_sync_both">Show this type in the app and sync it to Android?</string>
     <string name="web_settings_sync_android_only">Choose “Only sync to Android” for this type?</string>
+    <string name="web_settings_remove_copies">Remove old copies?</string>
+    <string name="web_settings_remove_copies_action">Remove</string>
+    <string name="web_settings_remove_calendar_copies">The calendars of %s disappear from Android\'s calendar apps. They stay in SilentSuite, which then reminds you.</string>
+    <string name="web_settings_remove_task_copies">The task lists of %s disappear from Android\'s task apps. They stay in SilentSuite, which then reminds you.</string>
+    <string name="web_settings_remove_copies_unsent">Android has changes that are not synced yet. Turn Android sync on again first.</string>
     <string name="web_settings_sync_web_only">Stop syncing this type to Android? Existing Android copies stay on this device and stop updating.</string>
     <string name="web_settings_sync_calendar_web_only">Stop syncing calendars to Android? Existing copies stay on this device and stop updating. Previously scheduled reminders may still fire, and widgets stop updating for this account.</string>
     <string name="web_settings_proxy_endpoint">Use %1$s, port %2$d, for native Android connections?</string>
     <string name="web_settings_proxy_endpoint_disabled">Save %1$s, port %2$d, and leave the Android proxy override off?</string>
     <string name="web_settings_disable_verbose_logging">Turn off verbose logging?</string>
     <string name="web_settings_disable_widgets">Hide this account’s content from Android home screen widgets?</string>
-    <string name="web_home_keep_android">Keep Android home</string>
-    <string name="web_home_mode_both">In this app and sync to Android</string>
-    <string name="web_home_mode_android_only">Only sync to Android</string>
     <string name="web_home_mode_web_only">Only in this app</string>
     <string name="web_home_choice_failed">Could not save your home and sync choices. Try again.</string>
     <string name="overview_upgrade_title">This is now the new overview.</string>
     <string name="overview_upgrade_message">Tap the menu at the top left to open the drawer and switch between your apps.</string>
     <string name="overview_upgrade_next">Next</string>
     <string name="overview_upgrade_sync_title">Your Android sync settings are unchanged</string>
-    <string name="overview_upgrade_sync">Check sync in the drawer. To return to the classic overview, open Settings › Android home and turn off “Use web app as Android home”.</string>
-    <string name="web_home_preference">Use web home (experimental)</string>
-    <string name="web_home_preference_summary">Open this account’s web home from the launcher. Android sync and the sync overview remain available.</string>
+    <string name="overview_upgrade_sync">Check sync in the drawer.</string>
+    <string name="web_home_enter_title">SilentSuite has a new home</string>
+    <string name="web_home_enter_kept">Phone sync and unsent changes stay as they are.</string>
+    <string name="web_home_enter">Open</string>
+    <string name="app_route_account_gone">This account is no longer on this phone.</string>
     <string name="web_home_reset_sync_modes">Reset unreadable sync choices</string>
     <string name="web_home_reset_sync_modes_message">Clear this account’s unreadable sync choices? This keeps the current Android sync settings and any copies already on this device.</string>
     <string name="web_home_sync_change_waiting">Waiting for Android to finish this change.</string>
 
-    <!-- Notes (experimental, per-account opt-in) -->
-    <string name="settings_notes">Notes</string>
-    <string name="navigation_drawer_notes">Notes</string>
-    <string name="dashboard_notes_destination">Syncs notebooks for the Notes screen in this app</string>
-    <string name="settings_experimental_summary">Features still being tested</string>
-    <string name="settings_tools">Tools</string>
-    <string name="settings_what_syncs_title">Choose what syncs</string>
-    <string name="settings_web_home">Web home</string>
-    <string name="settings_home_widgets">Home screen widgets</string>
-    <string name="settings_new_sync">New calendar sync</string>
-    <string name="settings_new_sync_paused">Paused after an error. The current sync is used instead.</string>
-    <string name="settings_experimental_title">Experimental</string>
-    <string name="settings_notes_enabled_summary">Read and edit your encrypted notebooks here; they sync when you open Notes, save a note or tap Sync now.</string>
-    <string name="settings_notes_automatic_network">Automatic Notes sync</string>
-    <string name="settings_notes_automatic_network_wifi">Wi-Fi only. Notes sync by themselves when you open Notes, after you save a note, and after a calendar, contact, or task sync, only on Wi-Fi.</string>
-    <string name="settings_notes_automatic_network_any">Wi-Fi or mobile data. Notes also sync by themselves on mobile data, including after you save a note, unless Sync over Wi-Fi only is on for this account.</string>
-    <string name="settings_notes_sync_now_network">Sync now for Notes</string>
-    <string name="settings_notes_sync_now_network_any">Wi-Fi or mobile data. Sync now, pull to refresh, and turning Notes on sync Notes on any connection.</string>
-    <string name="settings_notes_sync_now_network_wifi">Wi-Fi only. Off Wi-Fi, Sync now and pull to refresh do not sync Notes.</string>
     <!-- The names and the values of the next two arrays are paired by position. -->
-    <string-array name="settings_notes_network_names">
-        <item>Wi-Fi only</item>
-        <item>Wi-Fi or mobile data</item>
-    </string-array>
-    <string-array name="settings_notes_network_values" translatable="false">
-        <item>WIFI_ONLY</item>
-        <item>ANY_NETWORK</item>
-    </string-array>
-    <string name="settings_birthdays_enabled">Birthdays calendar</string>
     <string name="settings_birthdays_failed">Couldn’t change this. Try again later.</string>
-    <string name="settings_birthdays_contacts_paused">To change Birthdays, sync Contacts to Android.</string>
-    <string name="settings_birthdays_contacts_enabling">Android is still turning on Contacts sync.</string>
-    <string name="settings_birthdays_open_contacts">Open Contacts sync</string>
-    <string name="create_notebook">Create notebook</string>
-    <string name="create_notebook_display_name_hint">Notebook name</string>
-    <string name="web_calendar_title">Calendar, Tasks &amp; Contacts</string>
-    <string name="settings_in_app_calendar">Calendar, Tasks &amp; Contacts in the app</string>
-    <string name="web_calendar_summary">Sign in separately to open Calendar, Tasks and Contacts. Opening the web app offline shows no items until you reconnect. Creating and editing need a connection. Deletions saved offline are sent when you’re back online with the web app open.</string>
     <string name="web_calendar_missing_bundle">Calendar, Tasks and Contacts are unavailable in this build.</string>
     <string name="web_calendar_unsupported_webview">This screen needs a newer Android System WebView.</string>
     <string name="web_recovery_failed">SilentSuite could not open.</string>
     <string name="web_recovery_update_webview">Update WebView</string>
+    <string name="web_recovery_restart">Restart your phone or update Android System WebView.</string>
+    <string name="web_recovery_browser">Open app.silentsuite.io in your browser</string>
+    <string name="web_recovery_retained">Changes saved in the web app stay on this device. Android can’t check how many still need to sync.</string>
+    <string name="web_recovery_sync">Sync Android data</string>
+    <string name="web_recovery_sync_requested">Sync requested for enabled Android services. Open the web app to sync its changes.</string>
+    <string name="web_recovery_sync_failed">Android sync could not start. Check your sync settings.</string>
+    <string name="web_recovery_report_failed">Could not load debug info. Try again.</string>
+    <string name="web_recovery_sync_more">Sync more to Android</string>
     <string name="web_recovery_unsent">Unsent changes are kept on this device.</string>
     <string name="web_calendar_needs_hosted_account">These screens require a hosted SilentSuite account.</string>
     <string name="web_calendar_offer_changed">This choice is out of date. Open Settings to see the current options.</string>
@@ -819,90 +497,8 @@
     <string name="web_calendar_delete_kept">Delete earlier data</string>
     <string name="web_calendar_removal_refused">Review the web app data before removing the account.</string>
     <string name="web_calendar_try_removal_again">You can now try removing the account again.</string>
-    <string name="notes_open">Open notes</string>
-    <string name="notes_title">Notes</string>
-    <string name="notes_empty_notebooks">No notebooks yet. Create one to start reading notes here, or accept an invitation to a shared notebook.</string>
-    <string name="notes_new_notebook">New notebook</string>
-    <string name="notes_empty_notes">No notes in this notebook yet.</string>
-    <string name="notes_syncing_notebooks">Syncing your notebooks.</string>
-    <string name="notes_syncing_notes">Syncing the notes in this notebook.</string>
-    <string name="notes_not_synced">Notes have not synced to this device yet. Pull down to sync.</string>
     <string name="notes_untitled">Untitled</string>
-    <string name="notes_notebooks_hint">Tap a notebook to read its notes. Touch and hold to manage sharing and settings.</string>
-    <string name="notes_read_only_banner">This notebook is read-only.</string>
-    <string name="notes_discard_unfinished_editing">A discard of unsynced text did not finish. Finish it in Settings, Unsynced Notes, to edit notes.</string>
-    <string name="notes_new_note">New note</string>
-    <!-- The note editor. The status line says first that the text is saved on this device, then whether it synced or why it waits. -->
-    <string name="notes_editor_title_hint">Title</string>
-    <string name="notes_editor_body_hint">Note</string>
-    <string name="notes_editor_undo">Undo</string>
-    <string name="notes_editor_redo">Redo</string>
-    <!-- The editor's toolbar action that shows the formatted note, and, while it shows, goes back to the text. -->
-    <string name="notes_editor_preview">Preview</string>
-    <string name="notes_editor_edit">Edit</string>
-    <!-- The formatted note. Images in a note are never loaded; the placeholder names the image by its description, as the web does. -->
-    <string name="notes_image_not_shown">Image not shown</string>
-    <string name="notes_image_not_shown_alt">Image not shown: %1$s</string>
-    <string name="notes_task_checked">Checked</string>
-    <string name="notes_task_unchecked">Not checked</string>
-    <string name="notes_list_level">Level %1$d</string>
-    <string name="notes_role_quote">Quote</string>
-    <string name="notes_role_code">Code</string>
-    <string name="notes_table_cell">%1$s: %2$s</string>
-    <!-- A table link offered to a screen reader: where it goes (the site, or a mail address) first, then its text. -->
-    <string name="notes_table_link_action">Link to %2$s: %1$s</string>
-    <string name="notes_rendered_pane">Formatted note</string>
-    <string name="notes_fields_pane">Editable note</string>
-    <string name="notes_rendering">Formatting the note</string>
-    <string name="notes_too_large_to_format">Shown as plain text: this note is too large to format on this device.</string>
-    <!-- Asked before a link in a note opens, with the full address below the message. -->
-    <string name="notes_link_title">Open this link?</string>
-    <string name="notes_link_message">It opens in another app, with this address:</string>
-    <string name="notes_link_open">Open</string>
-    <string name="notes_link_host">Site: %1$s</string>
-    <string name="notes_link_no_app">No app on this device can open this link.</string>
-    <string name="notes_editor_saved">Saved on this device</string>
-    <string name="notes_editor_saved_details_kept">Saved on this device. This note\'s details can\'t be updated by this app.</string>
-    <string name="notes_editor_synced">Synced</string>
-    <string name="notes_editor_waiting_wifi_sync_now">Waiting for Wi-Fi to sync. Sync now sends it on any connection.</string>
-    <string name="notes_editor_waiting_wifi">Waiting for Wi-Fi to sync.</string>
-    <string name="notes_editor_waiting_blocked">Waiting. Automatic sync is blocked for this account (Settings, Sync).</string>
-    <string name="notes_editor_waiting_retry">Waiting to sync. The last try failed, and it will try again.</string>
-    <string name="notes_editor_not_saved">Not saved yet. Your text is still here.</string>
-    <string name="notes_editor_removal_pending">Not saved while a sign-out or removal of this account is checked. Your text is still here.</string>
-    <string name="notes_editor_too_large">This note is too large to save on this device. Copy the text to keep it.</string>
-    <string name="notes_editor_unreadable">The copy of this note on this device can\'t be read, so this text was not saved. Copy it to keep it.</string>
-    <string name="notes_editor_held_changed">This note\'s unsynced text changed, so this text was not saved. Copy it, then open Unsynced text.</string>
-    <string name="notes_editor_cleared">The unsynced Notes changes on this device were discarded, so this text was not saved. Copy it to keep it.</string>
-    <string name="notes_editor_open_unsynced">Open Unsynced text</string>
-    <string name="notes_editor_leave_title">Leave this note?</string>
-    <string name="notes_editor_leave_changes">Your changes are not saved on this device. %1$s If you leave now, they may not be kept. Copy them to keep them.</string>
-    <string name="notes_editor_leave_new_note">This new note is not saved on this device. %1$s If you leave now, it may not be kept. Copy it to keep it.</string>
-    <string name="notes_editor_leave_why_failed">The last save did not work.</string>
-    <string name="notes_editor_leave_why_too_large">The note is too large to save here.</string>
-    <string name="notes_editor_leave_why_unreadable">The copy of this note on this device can\'t be read.</string>
-    <string name="notes_editor_leave_why_held_changed">This note\'s unsynced text changed.</string>
-    <string name="notes_editor_leave_why_cleared">The unsynced Notes changes on this device were discarded.</string>
-    <string name="notes_editor_leave_why_removal">A sign-out or removal of this account is being checked.</string>
-    <string name="notes_editor_leave_why_deleted">This note was deleted on this device.</string>
-    <string name="notes_editor_leave_why_moved">This note was moved to another notebook on this device.</string>
-    <string name="notes_editor_leave_why_discarded">This note\'s unsynced text was discarded on this device.</string>
-    <string name="notes_editor_leave_anyway">Leave anyway</string>
-    <string name="notes_new_note_unavailable">A new note can\'t be made in this notebook right now.</string>
-    <string name="notes_edited">Edited %1$s</string>
-    <string name="notes_refresh">Refresh</string>
-    <string name="notes_loading_failed">Could not load notes. Sync and try again.</string>
-    <string name="notes_not_synced_yet">Not synced yet</string>
-    <string name="notes_local_change_unreadable">A local change could not be read</string>
-    <string name="notes_local_text_held">Your local text is kept in Unsynced text</string>
-    <string name="notes_unsynced_text">Unsynced text (%1$d)</string>
-    <string name="notes_unsynced_unreadable">Unsynced text: changes on this device could not be read</string>
-    <string name="notes_unsynced_discard_stopped">Unsynced text: a discard did not finish. Finish it in Settings, Unsynced Notes.</string>
-    <!-- Why a Notes screen shows the synced notes without the changes made on this device. -->
-    <string name="notes_pending_unreadable">Changes on this device could not be read, so this shows the synced notes only.</string>
-    <string name="notes_pending_discard_stopped">A discard of unsynced changes did not finish, so this shows the synced notes only. Finish it in Settings, Unsynced Notes.</string>
     <!-- The account's Unsynced text, opened from the notebook list: text on this device that no notebook row shows, with Copy, Try again and Discard. Not the Settings screen Unsynced Notes, which counts whole stores. -->
-    <string name="notes_held_title">Unsynced text</string>
     <string name="notes_held_discard_confirmed">You chose to discard this in a discard that did not finish. Finish it in Settings, Unsynced Notes.</string>
     <string name="notes_held_intro">Text on this device that has not synced and is not shown in a notebook. You can copy it, send it again, or discard it.</string>
     <string name="notes_held_notebooks_failed">The notebooks could not be read, so every unsynced change on this device is listed here.</string>
@@ -910,7 +506,6 @@
     <string name="notes_held_copy">Copy</string>
     <string name="notes_held_try_again">Try again</string>
     <string name="notes_held_copied">Copied</string>
-    <string name="notes_copy_note">Copy note</string>
     <string name="notes_copy_too_large">This text is too large to copy.</string>
     <string name="notes_copy_failed">This text could not be copied.</string>
     <string name="notes_held_clip_label">Note text</string>
@@ -930,8 +525,6 @@
     <string name="notes_held_permit_unchecked">A discard of all unsynced Notes could not be checked, so this text is set aside for now. Settings, Unsynced Notes shows more.</string>
     <string name="notes_held_pending_unreadable">Changes on this device could not be read, so nothing can be listed here right now.</string>
     <string name="notes_held_pending_discard_stopped">A discard of all unsynced Notes did not finish. Finish it in Settings, Unsynced Notes.</string>
-    <string name="notes_held_load_failed">Unsynced text could not be loaded. This screen tries again after the next sync.</string>
-    <string name="notes_held_text_unavailable">The text cannot be shown here.</string>
     <string name="notes_held_unreadable">This text can\'t be read.</string>
     <string name="notes_held_unreadable_whole_store">It can only be discarded with all of this account\'s unsynced Notes, in Settings, Unsynced Notes.</string>
     <string name="notes_held_try_again_done">Asked for a Notes sync. It follows the Sync now network setting for Notes.</string>
@@ -947,78 +540,28 @@
     <string name="notes_held_may_still_sync_unreadable">This text may still sync, so it can\'t be discarded here.</string>
     <string name="notes_held_discard_may_sync">This text may still sync, so nothing was deleted.</string>
     <string name="notes_held_discard_unsure">This text may or may not have been deleted. If it is still listed, discard it again.</string>
-    <string name="notes_held_store_discarded">All of this account\'s unsynced Notes were discarded, so this text is gone.</string>
     <string name="notes_held_discard_failed">The discard did not finish. The text is still on this device.</string>
-    <!-- Deleting a note from the note screen: the toolbar item, the confirmation, the separate discard of unsynced text, what the screen says after each answer, and the notebook list's notice that a delete was not done. -->
-    <string name="notes_delete_note">Delete note</string>
-    <string name="notes_delete_title">Delete this note?</string>
-    <string name="notes_delete_text">The note leaves this list now and is deleted from the server at the next Notes sync. If another device changes it first, it is not deleted, and it shows again.</string>
-    <string name="notes_delete_never_synced_text">This note has never synced, so it is only on this device. It will be deleted from this device.</string>
-    <string name="notes_delete">Delete</string>
-    <string name="notes_delete_discard_title">Discard unsynced text?</string>
-    <string name="notes_delete_discard_text">This note has text that hasn\'t synced. Deleting the note deletes that text from this device. This cannot be undone.</string>
-    <string name="notes_delete_discard">Discard and delete</string>
-    <string name="notes_delete_recorded">Deleted on this device. The delete is sent at the next Notes sync.</string>
-    <string name="notes_delete_dropped">Deleted from this device. It had never synced, so nothing is sent.</string>
-    <string name="notes_delete_changed">This note changed, so nothing was deleted. Review it, then delete it again if you want to.</string>
-    <string name="notes_delete_not_saved">This note has text that was not saved, so nothing was deleted. Copy the text if you want to keep it.</string>
-    <string name="notes_delete_held">This note\'s unsynced text is kept in Unsynced text, so nothing was deleted. Discard that text there first.</string>
-    <string name="notes_delete_unreadable">This note\'s change on this device can\'t be read, so nothing was deleted.</string>
-    <string name="notes_delete_landed_unreadable">SilentSuite can\'t read its record of this note\'s last synced change, so nothing was deleted. Close this note everywhere it is open, then open it again and delete it.</string>
-    <string name="notes_delete_discard_unfinished">A discard of unsynced text did not finish, so nothing was deleted. Finish it in Settings, Unsynced Notes.</string>
-    <string name="notes_delete_removal_pending">An account removal is being checked, so nothing was deleted.</string>
-    <string name="notes_delete_failed">The delete could not be saved on this device, so nothing was deleted.</string>
-    <string name="notes_delete_unsure">Deleted from this device, but the delete may not last if the device loses power. If the note shows again, delete it again.</string>
-    <string name="notes_delete_unfinished">The delete may not have been saved on this device. If the note shows again, delete it again.</string>
-    <string name="notes_editor_deleted">This note was deleted, so this text was not saved. Copy it to keep it.</string>
-    <string name="notes_editor_moved">This note was moved to another notebook, so this text was not saved. Copy it to keep it.</string>
-    <string name="notes_editor_discarded">This note\'s unsynced text was discarded, so this text was not saved. Copy it to keep it.</string>
-    <string name="notes_deletes_not_done_dismiss">Dismiss</string>
+    <string name="notes_stored_sign_in">Sign in to this account again to read this text.</string>
+    <string name="notes_stored_discard_all">Discard all</string>
+    <string name="notes_stored_move">Move</string>
+    <string name="notes_stored_moved">Moved to the notebook.</string>
+    <string name="notes_stored_copied">Copied to the notebook. The text is still here.</string>
+    <string name="notes_stored_move_failed">Couldn\'t reach your notebooks. The text was kept.</string>
+    <string name="notes_stored_no_notebook">No notebook can take this text. Create one first.</string>
     <!-- Moving a note to another notebook: the menu item, the picker, and what the note screen says once the move answered. The answers name no notebook: a toast can show outside the app. notes_move_shared: %1$s is the name of a notebook another account owns; the mark goes before it, so a name cannot reorder the mark or push it out of view. -->
-    <string name="notes_move_note">Move to notebook</string>
     <string name="notes_move_title">Move to notebook</string>
     <string name="notes_move_shared">Shared: %1$s</string>
-    <string name="notes_move_ask_again">Choose the notebook again to move this note.</string>
-    <string name="notes_move_recorded">Moved on this device. The move is sent at the next Notes sync.</string>
-    <string name="notes_move_unsure">Moved on this device, but the move may not last if the device loses power. If the note shows in both notebooks, delete the one you don\'t want.</string>
-    <string name="notes_move_failed">The move could not be saved on this device, so the note was not moved.</string>
-    <string name="notes_move_maybe_both">The move could not be finished on this device. The note stays here, and a copy may also show in the other notebook.</string>
-    <string name="notes_move_changed">This note changed, so it was not moved. Review it, then move it again if you want to.</string>
-    <string name="notes_move_not_saved">This note has text that was not saved, so it was not moved. Copy the text if you want to keep it.</string>
-    <string name="notes_move_held">This note\'s unsynced text is kept in Unsynced text, so it was not moved.</string>
-    <string name="notes_move_unreadable">This note\'s change on this device can\'t be read, so it was not moved.</string>
-    <string name="notes_move_landed_unreadable">SilentSuite can\'t read its record of this note\'s last synced change, so it was not moved. Close this note everywhere it is open, then open it again and move it.</string>
-    <string name="notes_move_discard_unfinished">A discard of unsynced text did not finish, so the note was not moved. Finish it in Settings, Unsynced Notes.</string>
-    <string name="notes_move_removal_pending">An account removal is being checked, so the note was not moved.</string>
-    <string name="notes_move_no_target">No other notebook can take notes, so this note can\'t be moved.</string>
-    <string name="notes_move_deleted">This note was deleted on this device, so it was not moved.</string>
-    <string name="notes_move_moved_away">This note was already moved to another notebook on this device.</string>
-    <string name="notes_delete_moved_away">This note was moved to another notebook on this device, so nothing was deleted here.</string>
     <string name="notes_move_target_gone">That notebook can\'t take notes now, so the note was not moved.</string>
     <!-- Sign-out while Notes changes have not synced: the count, the separate discard confirmation, what Sync now says, and the message when the account stays after its Notes changes were cleared, a clear of them stopped, or nothing was deleted because the store could not be listed. -->
-    <string name="notes_sign_out_unsynced_title">Unsynced Notes changes</string>
-    <string name="notes_sign_out_unsynced_unreadable">This device may hold Notes changes that have not synced, and they could not be counted. Sync now tries to send them first. It may not run on this network, and it can fail. If you sign out without syncing, they are removed from this device and cannot be recovered.</string>
-    <string name="notes_sign_out_without_syncing">Sign out without syncing</string>
-    <string name="notes_discard_title">Discard unsynced changes and sign out on this device?</string>
-    <string name="notes_discard_unreadable">The unsynced Notes changes on this device could not be counted. All of them will be deleted from this device when you sign out. This cannot be undone.</string>
-    <string name="notes_discard_and_sign_out">Discard and sign out</string>
-    <string name="notes_sync_now_notes_off">Notes is off for this account. Turn it on in Settings to sync these changes.</string>
-    <string name="notes_sign_out_sync_asked">Asked for a Notes sync. Check the count again before you sign out.</string>
     <string name="notes_sign_out_stopped">Sign-out didn\'t finish. Some Notes changes you chose to discard may already have been deleted from this device.</string>
     <string name="notes_sign_out_stopped_kept">Couldn’t sign out. Your account was kept.</string>
     <string name="notes_sign_out_stopped_nothing_deleted">Sign-out stopped. This attempt deleted no Notes text. Unsynced Notes text may remain on this device and may no longer sync.</string>
     <!-- Both sign-out dialogs for a Notes store that could not be listed, where a confirmation deletes nothing and is only an acknowledgement: never "discard", never that anything is deleted or removed, and no sign-out on a button. Placeholder wording, pending review. -->
-    <string name="notes_sign_out_unsynced_unlisted">This device may hold Notes changes that have not synced, and they could not be read. Sync now may not be able to send them. While they cannot be read, going on without syncing deletes nothing, and your account stays signed in. Unsynced Notes text may remain on this device and may no longer sync.</string>
-    <string name="notes_continue_without_syncing">Continue without syncing</string>
     <string name="notes_acknowledge_title">Continue without deleting?</string>
-    <string name="notes_acknowledge_text">The Notes changes on this device could not be read. Nothing will be deleted while they cannot be read, and your account stays signed in. Unsynced Notes text may remain on this device and may no longer sync.</string>
     <string name="notes_acknowledge_continue">Continue</string>
     <!-- Settings, Unsynced Notes: every Notes store on this device that holds unsynced text or cannot be read, and the confirmed discard of one store, offline and without signing in. A store that could not be listed gets an acknowledgement only, which reuses the title and the button above: never "discard", and never that anything is deleted. Placeholder wording, pending review. -->
     <string name="settings_unsynced_notes">Unsynced Notes</string>
-    <string name="settings_unsynced_notes_uncounted">Unsynced Notes changes on this device could not all be counted</string>
     <!-- Settings, the Unsynced Notes row while no store is listed and Android settings can’t remove a SilentSuite account right now, or the accounts can’t be read, so removing one may be refused: the reason and the way to try again are behind it. -->
-    <string name="settings_unsynced_notes_removal">Android settings can’t remove an account right now</string>
-    <string name="settings_unsynced_notes_accounts">SilentSuite can’t read the accounts on this device right now</string>
     <string name="notes_store_unmatched">Not matched to an account on this device</string>
     <string name="notes_store_unmatched_name">an account not matched on this device</string>
     <string name="notes_store_uncounted">Unsynced changes that could not be counted</string>
@@ -1065,76 +608,11 @@
     <string name="notes_removal_gone">%1$s is no longer on this device.</string>
     <string name="notes_removal_allowed">Android settings can remove %1$s now.</string>
     <string name="notes_removal_still_refused">Checked again: Android settings still can’t remove %1$s.</string>
-    <!-- Leaving or deleting a Notes notebook: what came of discarding its unsynced Notes changes once the leave or delete went through on the server. Shown as a message of two lines at most, so each says first what came of the discard. -->
-    <string name="notes_notebook_discarded">Unsynced Notes changes from this notebook were deleted from this device.</string>
-    <string name="notes_notebook_discarded_readable">Readable unsynced changes were deleted from this device. Those that can’t be read stay.</string>
-    <string name="notes_notebook_kept_unreadable">This attempt deleted no unsynced Notes text. This notebook’s changes can’t be read and stay.</string>
-    <string name="notes_notebook_kept_changed">This attempt deleted no unsynced Notes text, as Notes changed. Unsynced text may no longer sync.</string>
-    <string name="notes_notebook_kept_partly">Some unsynced changes could not be deleted from this device and may no longer sync.</string>
-    <string name="notes_notebook_nothing_deleted">This attempt deleted no unsynced Notes text. Unsynced text may remain and may no longer sync.</string>
-    <string name="notes_notebook_discard_unknown">The discard stopped. Some unsynced changes may already be deleted from this device.</string>
-    <!-- Leaving or deleting a Notes notebook while its Notes changes have not synced: the count, the separate confirmation, the one more question once the store changed after the server call, Sync now, and a server call that failed. For a store that could not be listed, where going on deletes no unsynced Notes text: never "discard", never "remove", and that no unsynced Notes text is deleted from this device. -->
-    <string name="notes_notebook_unsynced_title">Notes changes in this notebook have not synced</string>
-    <string name="notes_notebook_maybe_unsynced_title">Notes changes may not have synced</string>
-    <string name="notes_notebook_unsynced_uncounted">Some Notes changes on this device could not be counted, so this notebook may have changes that have not synced. Sync now tries to send them first. It may not run on this network, and it can fail. If you go on without syncing, this notebook’s changes that can be read are deleted from this device and cannot be recovered. Those that can’t be read stay.</string>
-    <string name="notes_notebook_unsynced_unlisted">The Notes changes on this device could not be read, so this notebook may have changes that have not synced. Sync now may not be able to send them. While they cannot be read, going on without syncing deletes no unsynced Notes text from this device. Unsynced Notes text may remain on this device and may no longer sync.</string>
-    <string name="notes_notebook_delete_without_syncing">Delete without syncing</string>
-    <string name="notes_notebook_leave_without_syncing">Leave without syncing</string>
-    <string name="notes_notebook_discard_uncounted_delete">Some Notes changes on this device could not be counted. Once the notebook is deleted, this notebook’s unsynced changes that can be read will be deleted from this device, and those that can’t be read stay. This cannot be undone.</string>
-    <string name="notes_notebook_discard_uncounted_leave">Some Notes changes on this device could not be counted. Once you have left the notebook, this notebook’s unsynced changes that can be read will be deleted from this device, and those that can’t be read stay. This cannot be undone.</string>
-    <string name="notes_notebook_discard_and_delete">Discard and delete</string>
-    <string name="notes_notebook_discard_and_leave">Discard and leave</string>
-    <string name="notes_notebook_acknowledge_title_delete">Delete the notebook anyway?</string>
-    <string name="notes_notebook_acknowledge_title_leave">Leave the notebook anyway?</string>
-    <string name="notes_notebook_acknowledge_delete">The Notes changes on this device could not be read. If you go on, the notebook is deleted from the server, and no unsynced Notes text is deleted from this device. Unsynced Notes text may remain on this device and may no longer sync.</string>
-    <string name="notes_notebook_acknowledge_leave">The Notes changes on this device could not be read. If you go on, you leave the notebook, and no unsynced Notes text is deleted from this device. Unsynced Notes text may remain on this device and may no longer sync.</string>
-    <string name="notes_notebook_again_uncounted_delete">The notebook was deleted. Some Notes changes on this device could not be counted, so some from this notebook may still be here. If you discard, those that can be read are deleted from this device, and those that can’t be read stay. This cannot be undone. If you keep them, they stay on this device and may no longer sync.</string>
-    <string name="notes_notebook_again_uncounted_leave">You left the notebook. Some Notes changes on this device could not be counted, so some from this notebook may still be here. If you discard, those that can be read are deleted from this device, and those that can’t be read stay. This cannot be undone. If you keep them, they stay on this device and may no longer sync.</string>
-    <string name="notes_notebook_discard">Discard</string>
-    <string name="notes_notebook_keep">Keep</string>
-    <string name="notes_notebook_sync_asked">Asked for a Notes sync. Check the count again before you delete or leave this notebook.</string>
-    <string name="notes_notebook_hold_failed">Couldn’t pause all edits. Check Unsynced text for paused edits.</string>
-    <string name="notes_notebook_failed_kept">This attempt deleted no unsynced Notes text. Check Unsynced text for paused edits. Choose Try again to sync or Discard to delete them.</string>
-    <!-- Added to a refused notebook delete: the notebook is still on the server, so the kept text syncs to it. -->
-    <string name="notes_notebook_refused_kept">This attempt deleted no unsynced Notes text. Check Unsynced text for paused edits. Choose Try again to sync or Discard to delete them.</string>
-    <!-- The same, short, first in the message that stands in for the refusal's dialog. -->
-    <string name="notes_notebook_refused_kept_short">Unsynced text was kept. Check paused edits in Unsynced text.</string>
-    <string name="notes_notebook_delete_confirm_unnamed">This notebook and all its data will be removed from the server.</string>
-    <!-- Delete notebook refused by its check on the server before the server had the deletion: the title, and why. -->
-    <string name="notes_notebook_not_deleted_title">Notebook not deleted</string>
-    <string name="notes_notebook_not_deleted_unshown">It holds an item this device cannot show. A delete cannot be undone, so the app does not delete an item it cannot show you.</string>
-    <string name="notes_notebook_not_deleted_changed">It changed on the server while this device was checking it.</string>
     <!-- The notebook list's network line while Notes do not sync by themselves on this network: one sentence. -->
-    <string name="notes_network_waiting_wifi_try_now">Waiting for Wi-Fi to sync Notes, or pull down to sync now.</string>
-    <string name="notes_network_waiting_wifi">Waiting for Wi-Fi to sync Notes.</string>
-    <string name="notes_network_name_saved_try_now">A saved Wi-Fi name pauses automatic sync. Pull down to try syncing now.</string>
-    <string name="notes_network_name_saved">A saved Wi-Fi name pauses automatic sync. Pull down to sync when you’re on Wi-Fi.</string>
     <string name="report_problem_title">Report a problem</string>
-    <string name="report_problem_pref_summary">Send a problem or feature request to the SilentSuite team</string>
-    <string name="report_problem_kind_problem">Problem</string>
     <string name="report_problem_kind_feature">Feature request</string>
-    <string name="report_problem_summary_hint">Summary</string>
-    <string name="report_problem_description_hint">Description</string>
-    <string name="report_problem_email_hint">Reply email (optional)</string>
-    <string name="report_problem_email_note">I recommend adding one. Any address works, even an alias. Then I can tell you when it\'s fixed, or ask you about it if I can\'t work out the problem myself.</string>
-    <string name="report_problem_include_diagnostics">Include diagnostic info</string>
-    <string name="report_problem_preview_label">This diagnostic info is sent exactly as shown:</string>
     <string name="report_problem_disclosure">Your report is sent through Cloudflare and delivered by email (via Resend) to the SilentSuite support inbox. It is not end-to-end encrypted and not linked to your account. We keep it for as long as we need it to deal with your report; to have it deleted, email support@silentsuite.io.</string>
-    <string name="report_problem_privacy_link">Privacy policy</string>
     <string name="report_problem_send">Send</string>
-    <string name="report_problem_email_instead">Email instead</string>
-    <string name="report_problem_copy">Copy</string>
-    <string name="report_problem_sending">Sending…</string>
-    <string name="report_problem_sent">Thanks, your report was sent.</string>
-    <string name="report_problem_unconfirmed">We couldn\'t confirm your report was sent. You can email it or copy it instead.</string>
-    <string name="report_problem_copied">Report copied.</string>
-    <string name="report_problem_copy_unavailable">The report could not be copied. Select the text to copy it instead.</string>
-    <string name="report_problem_email_unavailable">No email app is available. Use Copy instead.</string>
-    <string name="report_problem_link_unavailable">No browser is available to open this link.</string>
-    <string name="report_problem_error_required">Required</string>
-    <string name="report_problem_error_too_long">Too long</string>
-    <string name="report_problem_error_characters">Contains characters that can\'t be sent</string>
-    <string name="report_problem_error_email">Enter a valid email address or leave this empty</string>
     <string name="report_problem_clip_label">SilentSuite problem report</string>
     <string name="settings_widgets_enabled">Home screen widgets (experimental)</string>
     <string name="settings_widgets_enabled_summary">Shows visible calendars on your home screen. Choose other content in each widget. Your launcher can read what you show.</string>
@@ -1179,89 +657,24 @@
     <string name="widget_month_preview_thu" translatable="false">T</string>
     <string name="widget_month_preview_fri" translatable="false">F</string>
     <string name="widget_month_preview_sat" translatable="false">S</string>
-    <string name="linked_archived_draft">Saved device proposal</string>
     <string name="linked_membership_removed">Access to this linked calendar ended</string>
-    <string name="linked_calendar">Linked calendar</string>
-    <string name="linked_active">Connected work calendar</string>
-    <string name="linked_device_pending">Saved on this device</string>
-    <string name="linked_provider_pending">Waiting for the calendar provider</string>
-    <string name="linked_paused">Calendar connection paused</string>
-    <string name="linked_conflict">The provider and device versions differ</string>
-    <string name="linked_denied">The calendar provider does not allow this change</string>
-    <string name="linked_needs_confirmation">Review this change before sending it to the provider</string>
-    <string name="linked_unsupported">This change cannot be sent safely. Your edit is on this device.</string>
-    <string name="linked_confirmed">Confirmed</string>
-    <string name="linked_previous_proposal">Previous proposal</string>
     <string name="linked_keep_provider">Keep provider version</string>
     <string name="linked_discard_draft">Discard device draft</string>
-    <string name="linked_move">Calendar move kept on this device</string>
-    <string name="linked_move_detail">A calendar app moved an event to another calendar on this device. The original stays in the linked calendar. You can remove the local copy in the destination calendar.</string>
     <string name="linked_apply_mine">Apply my changes to this version</string>
     <string name="linked_confirm">Confirm this change</string>
-    <string name="linked_create">Create event</string>
-    <string name="linked_update">Update event</string>
-    <string name="linked_delete">Delete event</string>
-    <string name="linked_refresh">Refresh status</string>
-    <string name="linked_provider_version">Provider version\n%1$s</string>
-    <string name="linked_device_version">Device proposal\n%1$s</string>
-    <string name="report_this_failure">Report this failure</string>
-    <string name="report_recent_failure">Report recent failure</string>
-    <string name="report_sync_summary">%1$s sync failed</string>
-    <string name="report_sync_description_hint">Description (optional)</string>
-    <string name="report_sync_include">Include this sync failure and recent sync history</string>
     <string name="report_sync_clear">Clear sync report history</string>
-    <string name="report_sync_cleared">Sync report history cleared.</string>
-    <string name="report_sync_clear_failed">Couldn’t clear sync report history.</string>
-    <string name="report_sync_unavailable">Sync context is no longer available. Review the report before sharing.</string>
-    <string name="report_sync_rejected">The report service rejected the sync context. You can copy or email the report, or untick sync context and press Send again.</string>
-    <string name="report_problem_error_body">This report is too large to send. Shorten it or untick an attachment.</string>
-    <string name="web_notes_confirm_title">Switch Notes editor?</string>
-    <string name="web_notes_confirm_web">Switch Notes for this account to the web editor on this device? Sync any pending Android Notes changes first.</string>
-    <string name="web_notes_confirm_android">Switch Notes for this account to the Android editor on this device? Finish syncing changes in the web editor first.</string>
-    <string name="web_notes_switch_editor">Switch editor</string>
     <string name="notes_uses_web_editor">Notes uses the web editor on this device.</string>
-    <string name="notes_open_web_app">Open web app</string>
     <string name="web_notes_delete_warning">Calendar, Tasks, Contacts and Notes may have unsynced changes on this device. Open the web app to sync first. If you delete its local data, any unsynced changes will be lost.</string>
     <string name="subscription_check_warning">Unable to verify subscription — sync continues</string>
-    <string name="collection_save_error">The collection could not be saved.</string>
-    <string name="collection_metadata_save_error">Collection metadata could not be saved safely.</string>
 
     <!-- Hosted plan -->
-    <string name="hosted_free">Free</string>
-    <string name="hosted_stale">Your selection changed. Review it before choosing again.</string>
-    <string name="hosted_storage">Free · %1$d%% storage used</string>
-    <string name="hosted_limit">Plan limit reached · Check sync</string>
-    <string name="hosted_paused">Make this collection editable before saving changes.</string>
-    <string name="hosted_collection">Free includes one collection of each type.</string>
-    <string name="hosted_sharing">Sending invitations requires Premium.</string>
-    <string name="hosted_incoming">Free includes one shared collection from someone else.</string>
-    <string name="hosted_birthdays">The birthdays calendar requires Premium.</string>
-    <string name="hosted_notes">Free includes ten notes across your notebooks. Delete a note and sync to make room.</string>
-    <string name="hosted_choose">Make editable</string>
-    <string name="hosted_confirm">This replaces your current Free selection across devices. Changes to the previous selection will stop syncing. Sharing permissions still apply.</string>
-    <string name="hosted_selected">Selection updated</string>
-    <string name="hosted_failed">Could not confirm your selection. Sync and try again.</string>
-    <string name="hosted_pick_notes">Free includes ten editable notes. Tap to choose which ones you can edit across devices.</string>
-    <string name="hosted_pick_title">Choose up to ten notes</string>
-    <string name="hosted_choice_failed">Could not confirm your choices. Pull down to sync and review them before trying again.</string>
-    <string name="hosted_choices_read_only">Note choices are read-only. Pull down to sync. If still locked, choose your notes in the web app under Settings › Subscription, then sync again.</string>
 
     <string name="sync_items_pending">Items waiting to sync: %1$d. Sync will retry them.</string>
+    <string name="web_home_setup_recommended">Use the recommended setup</string>
+    <string name="web_home_setup_recommended_notice">Calendars, contacts and tasks sync to this phone. Other allowed apps can read phone copies.</string>
     <string name="web_home_setup_page_failed">The setup page did not open.</string>
-    <string name="web_home_setup_keep_android_notice">Keep Android home syncs calendars, contacts and tasks to this phone. Other allowed apps can read phone copies.</string>
     <!-- Faster calendar updates (experimental, self-hosted) -->
     <string name="settings_calendar_wake">Faster calendar updates</string>
     <string name="calendar_wake_consent">Your server will know which calendars this phone syncs. Your push service (%1$s) will see when they change, not what changed. If you turn this off while offline, wakes can continue for up to 14 days, but this phone ignores them.</string>
     <string name="calendar_wake_turn_on">Turn on</string>
-    <string name="calendar_wake_off">Uses your ntfy app</string>
-    <string name="calendar_wake_not_saved">Not saved. Try again.</string>
-    <string name="calendar_wake_setting_up">Setting up</string>
-    <string name="calendar_wake_on">On</string>
-    <string name="calendar_wake_paused">Paused: automatic calendar sync is off</string>
-    <string name="calendar_wake_install_ntfy">Install ntfy</string>
-    <string name="calendar_wake_wrong_server">Set ntfy’s default server to %1$s, then try again</string>
-    <string name="calendar_wake_no_answer">No answer from ntfy</string>
-    <string name="calendar_wake_unreachable">Your server cannot reach the push service</string>
-    <string name="calendar_wake_not_available">Not available on this server</string>
-    <string name="calendar_wake_offline">Could not reach your server</string>
 </resources>

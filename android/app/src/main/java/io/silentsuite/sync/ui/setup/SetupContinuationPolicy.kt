@@ -11,7 +11,7 @@ object SetupContinuationPolicy {
         Action.Continue, Action.SkipIntegrations -> state == PostLoginSetupState.PERMISSIONS &&
             (outcome == PostLoginSetupOrchestrator.InventoryOutcome.USABLE ||
                 outcome == PostLoginSetupOrchestrator.InventoryOutcome.LIMITED)
-        Action.RetryInventory -> state == PostLoginSetupState.PERMISSIONS &&
+        Action.RetryInventory -> (state == PostLoginSetupState.COLLECTIONS || state == PostLoginSetupState.PERMISSIONS) &&
             outcome == PostLoginSetupOrchestrator.InventoryOutcome.RECOVERY
     }
 }

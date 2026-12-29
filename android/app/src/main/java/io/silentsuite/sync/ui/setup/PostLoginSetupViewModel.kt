@@ -251,6 +251,14 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
     fun launchedPermissionIntegrations(): Set<PostLoginSetupOrchestrator.Integration> =
         launchedPermissionIntegrations
 
+    /** Also after an empty answer, so web setup never asks in a loop. */
+    var permissionsAnswered = false
+        private set
+
+    fun markPermissionsAnswered() {
+        permissionsAnswered = true
+    }
+
     fun clearPermissionLaunchWithoutResult() {
         launchedPermissionIntegrations = emptySet()
     }

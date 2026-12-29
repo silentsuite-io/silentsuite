@@ -3,6 +3,7 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { canWriteCollection, findItemCollection } from '@/app/lib/collection-access'
 import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { formatDateForInputInZone, formatTimeForInputInZone, instantFromWallClock, partsInZone, resolveUserTimezone } from '@/app/lib/tz'
+import { listTakesMoves } from '@/app/lib/task-move'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { CalendarSaveError, useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -43,11 +44,11 @@ export function planBlockReason(task: Task): PlanBlockReason | null {
   return null
 }
 
-/** Calendars an event can be planned into: writable and not app-managed (Birthdays). */
+/** Calendars an event can be planned into: writable, not paused on Free and not app-managed (Birthdays). */
 export function plannableCalendars() {
   const managed = selectManagedBirthdayCalendarIds(
     useBirthdayMarkerStore.getState().snapshot, getAccountEpoch(), useEtebaseStore.getState().accountFingerprint)
-  return shownCalendars().filter((c) => canWriteCollection(c) && !managed.includes(c.id))
+  return shownCalendars().filter((c) => listTakesMoves(c, useAuthStore.getState().hostedPlan) && !managed.includes(c.id))
 }
 
 /**

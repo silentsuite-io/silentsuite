@@ -27,6 +27,13 @@ class DeviceSignOutDecisionTest {
         assertEquals(DeviceSignOut.ProfileStep.DONE, DeviceSignOut.decide(emptyList(), marker))
     }
 
+    @Test fun aRowWithoutAProfileDeletesNoneFoundLater() {
+        val none = DeviceSignOut.Marker(row, DeviceSignOut.NO_PROFILE, 0)
+        for (state in WebCalendarProfileState.entries)
+            assertEquals(DeviceSignOut.ProfileStep.DONE, DeviceSignOut.decide(listOf(record(state)), none))
+        assertEquals(DeviceSignOut.ProfileStep.RETRY, DeviceSignOut.decide(null, none))
+    }
+
     @Test fun stillActiveForTheExactOwnerKeepsTheMarker() {
         assertEquals(DeviceSignOut.ProfileStep.RETRY, DeviceSignOut.decide(listOf(record(WebCalendarProfileState.ACTIVE)), marker))
         assertEquals(DeviceSignOut.ProfileStep.RETRY, DeviceSignOut.decide(listOf(record(WebCalendarProfileState.ASKING_ACTIVE)), marker))

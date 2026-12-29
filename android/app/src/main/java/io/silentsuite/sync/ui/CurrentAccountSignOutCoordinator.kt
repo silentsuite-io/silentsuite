@@ -579,8 +579,6 @@ object AccountSwitcherPolicy {
 
     fun replacement(removed: ExactAccountIdentity, eligible: List<ExactAccountIdentity>): ExactAccountIdentity? =
         ordered(eligible).firstOrNull { it != removed }
-
-    fun canExpand(accountCount: Int) = accountCount >= 1
 }
 
 sealed class ActiveAccountReplacementDecision {

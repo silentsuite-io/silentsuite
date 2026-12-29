@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useTranslations } from 'next-intl'
 import { z } from 'zod'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -44,6 +45,7 @@ async function askSources(session: HostedSession) {
 }
 
 function AccountSetting() {
+  const t = useTranslations('ConnectedCalendars')
   const session = useHostedSession()
   const enabled = useHostedEnabled(session)
   const lacks = useOwnServerLacks(enabled ? session : null, askSources)
@@ -61,8 +63,8 @@ function AccountSetting() {
   }, [shown])
   if (!shown) return null
   return <section id="caldav-connections" className="space-y-3">
-    <h2 className="text-base font-semibold">Connected calendars</h2>
-    <p className={muted}>Connect a calendar from another provider to keep it in sync.{!isDesktopBundle && ' Importing a file copies events once.'}</p>
+    <h2 className="text-base font-semibold">{t('title')}</h2>
+    <p className={muted}>{t('intro')}{!isDesktopBundle && ' ' + t('importOnce')}</p>
     <Connections key={JSON.stringify([session.epoch, session.userId, session.fingerprint])} session={session} />
   </section>
 }
@@ -98,6 +100,7 @@ function IncompleteCalendar({ issue }: { issue: NonNullable<HostedSource['overfl
 }
 
 function Connections({ session }: { session: HostedSession }) {
+  const t = useTranslations('ConnectedCalendars')
   const canWrite = useAuthStore((s) => s.canWrite())
   const [status, setStatus] = useState<Awaited<ReturnType<typeof listSources>>>()
   const [setup, setSetup] = useState<HostedSource | 'new'>()
@@ -160,8 +163,7 @@ function Connections({ session }: { session: HostedSession }) {
 
   return <div className="space-y-3 text-sm">
     {status && !status.enabled && <p>{status.premiumRequired
-      ? 'You need Premium to sync connected calendars.'
-      : 'Calendar sync is unavailable.'}{canWrite ? ' You can still disconnect calendars.' : ' This account is read-only.'}</p>}
+      ? t('needsPremium') : t('unavailable')}{' '}{canWrite ? t('canDisconnect') : t('readOnly')}</p>}
     {status?.sources.map((source) => {
       const label = source.label || 'Calendar ' + source.sourceId.slice(0, 8)
       const paused = source.state === 'paused'
@@ -201,11 +203,11 @@ function Connections({ session }: { session: HostedSession }) {
         </div>)}
       </div>
     })}
-    {status?.enabled && !status.sources.length && <p>No connected calendars.</p>}
+    {status?.enabled && !status.sources.length && <p>{t('none')}</p>}
     <div className="flex flex-wrap gap-2">
       {status?.enabled && canWrite && status.sources.length < 8 &&
-        <button type="button" className={primary} disabled={busy} onClick={() => setSetup('new')}>Connect CalDAV</button>}
-      <button type="button" className={button} disabled={busy} onClick={() => void load()}>Refresh</button>
+        <button type="button" className={primary} disabled={busy} onClick={() => setSetup('new')}>{t('connect')}</button>}
+      <button type="button" className={button} disabled={busy} onClick={() => void load()}>{t('refresh')}</button>
     </div>
     {message && <p role="status">{message}</p>}
     {error && <p role="alert">{error}</p>}

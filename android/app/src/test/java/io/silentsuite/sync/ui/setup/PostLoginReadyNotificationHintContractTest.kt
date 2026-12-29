@@ -5,7 +5,7 @@ import org.junit.Test
 import java.io.File
 
 /**
- * The sync overview asks for notification permission right after setup. The "Ready" step must
+ * The web home asks for notification permission right after setup. The "Ready" step must
  * say why first, and only while that request is still going to happen.
  */
 class PostLoginReadyNotificationHintContractTest {

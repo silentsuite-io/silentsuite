@@ -5,6 +5,7 @@
     <string name="widget_more">+%1$d</string>
     <string name="widget_choose">Choose content</string>
     <string name="widget_source_unavailable">Unavailable. Check sync and permissions or choose another source.</string>
+    <string name="widget_tasks_in_app">Tasks are set to App only. Choose App + Android in SilentSuite, under Settings › Sync.</string>
     <string name="widget_week">Week</string>
     <string name="widget_next">Next event</string>
     <string name="widget_favorites">Favorite contacts</string>

@@ -12,6 +12,10 @@ Yes. A hosted **Free** account needs no card and has no time limit. It includes 
 
 Self-hosting is free too, with every feature unlocked. See [Self-Hosting](/self-hosting/) for details.
 
+### What happens to my backups if I delete my account?
+
+Files you exported or backed up to your own cloud storage stay there. Remove those copies yourself if you no longer want them. For hosted backups, see the [privacy policy](https://silentsuite.io/privacy). A deletion request marked **accepted** is still pending. If Settings asks you to type DELETE, that action only closes the billing account. Contact info@silentsuite.io to remove your hosted sync data too.
+
 ### What does Premium cost?
 
 **Premium** costs **€36 a year** at the Early Adopter price. The future Standard price is €48 a year. Premium adds more collections and notes, encrypted sharing with others, [External sharing](./external-sharing.md), [connected calendars](./connected-calendars.md) and the [Birthdays calendar](./calendar.md#birthdays-calendar).
@@ -50,6 +54,12 @@ No. Your encryption keys are derived from your password, and the server never ha
 ### Are imports and exports also private?
 
 Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so the import and export tools do not send plaintext to the server. Your browser also encrypts [Markdown notes you import](./import-notes.md) and decrypts notes you export.
+
+### Can SilentSuite back up my data automatically?
+
+Automatic backups are experimental and off by default. They are not available yet on the hosted service. When available, they will require Premium. Self-hosted server operators can choose whether to offer them. The server saves encrypted copies to your own Nextcloud or another WebDAV server. You open a copy on your computer with your password, without a SilentSuite server. The server keeps a login to your cloud for this, and anyone who gets a backup file can try to guess your password. See [Automatic backups](./automatic-backups.md) before you turn it on.
+
+You can also save a copy yourself at any time under **Settings → Export**. Those files are not encrypted.
 
 ## Apps & Devices
 

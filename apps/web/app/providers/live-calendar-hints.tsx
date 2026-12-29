@@ -4,6 +4,7 @@ import { useEffect, useReducer, useRef, useSyncExternalStore, type RefObject } f
 import { type SyncEngine, decodeMfaResponse as decodeMsgpack } from '@silentsuite/core'
 import { openCalendarScope, useCalendarSession } from '@/app/lib/calendar-session'
 import { isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
 import { onSessionRotated, sessionRotationCount } from '@/app/lib/session-renewal'
 import { canWriteCollection } from '@/app/lib/collection-access'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
@@ -45,7 +46,8 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
   const rotation = useSyncExternalStore(onSessionRotated, sessionRotationCount, () => 0)
 
   useEffect(() => {
-    if (!session || !token || !enabled || !online || !engine || !uid || !/^[\w-]+=*$/.test(uid) ||
+    // On the user's own server Android carries requests but no socket: ordinary polling stays.
+    if (isAndroidOwnServer() || !session || !token || !enabled || !online || !engine || !uid || !/^[\w-]+=*$/.test(uid) ||
         typeof WebSocket === 'undefined' || typeof AbortSignal.any !== 'function' || !visible) return
     const { origin, fingerprint } = session
     const socketOrigin = origin.replace(/^https:/, 'wss:')

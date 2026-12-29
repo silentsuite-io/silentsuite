@@ -70,13 +70,13 @@ export function ThemeToggle() {
   }
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="md:relative">
       <button
         ref={triggerRef}
         // Keep a pointer click on the trigger from closing on blur and reopening on click.
         onMouseDown={(event) => { if (open) event.preventDefault() }}
         onClick={() => setOpen(!open)}
-        className="rounded-md p-2 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 transition-colors"
+        className="rounded-md p-2 max-md:px-1 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 transition-colors"
         aria-label={t('toggleTheme')}
         aria-haspopup="true"
         aria-expanded={open}
@@ -86,7 +86,7 @@ export function ThemeToggle() {
 
       {open && (
         <div
-          className="absolute right-0 top-full z-[100] mt-1 w-36 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
+          className="absolute right-0 top-full z-[100] mt-1 w-36 max-md:max-w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
           role="menu"
           aria-label={t('themeOptions')}
           onKeyDown={handleMenuKeyDown}

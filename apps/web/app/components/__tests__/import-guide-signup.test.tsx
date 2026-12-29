@@ -27,7 +27,7 @@ beforeEach(() => {
 it('opens the guide on the first web workspace after confirmed signup', async () => {
   useAuthStore.getState().completeSignup(true)
   renderWithIntl(<CalendarPage />)
-  expect(await screen.findByText('Where is your calendar now?')).toBeVisible()
+  expect(await screen.findByText('Bring your data')).toBeVisible()
   fireEvent.click(screen.getByText('Not now'))
   expect(screen.getByText('Calendar workspace')).toBeVisible()
 })

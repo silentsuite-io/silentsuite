@@ -24,7 +24,7 @@ def require(condition, reason):
         raise ReplicaUnavailable(reason)
 
 
-def _pages(fetch, cursor="stoken"):
+def _pages(fetch, cursor="stoken", *, removed=None):
     token = None
     seen = set()
     for _ in range(1024):
@@ -32,8 +32,11 @@ def _pages(fetch, cursor="stoken"):
         if token is not None:
             getattr(options, cursor)(token)
         response = fetch(options)
+        for membership in getattr(response, "removed_memberships", ()):
+            uid = getattr(membership, "uid", None)
+            require(removed is not None and token and isinstance(uid, str) and uid, "membership_changed")
+            removed.add(uid)
         yield from response.data
-        require(not tuple(getattr(response, "removed_memberships", ())), "membership_changed")
         if response.done:
             return
         token = getattr(response, cursor)
@@ -58,7 +61,11 @@ def _inventory(account, username, current):
     entries = {}
     from .local_cache import collection_keys_are_distinct, collection_verifies
 
-    listed = list(_pages(lambda options: manager.list([COLLECTION_TYPE], options)))
+    # Continuations include account-wide removals, even for unrelated collection types.
+    # Check all pages before opening any root, including one revoked after page one.
+    removed = set()
+    listed = list(_pages(lambda options: manager.list([COLLECTION_TYPE], options), removed=removed))
+    require(removed.isdisjoint(c.uid for c in listed), "membership_changed")
     # Replica records are written with these keys: a wrapped key stored for two collections is refused.
     require(collection_keys_are_distinct((c.uid, manager.cache_save(c)) for c in listed), "invalid_collection")
     for collection in listed:

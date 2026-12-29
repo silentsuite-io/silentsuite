@@ -119,11 +119,7 @@ TRANSPARENT_ALLOWLIST = frozenset({
     ("drawable/bg_setup_step_upcoming.xml", "solid", "{http://schemas.android.com/apk/res/android}color"),
     # The unchecked account keeps the same width as the selected check.
     ("drawable/web_account_check.xml", "item", "{http://schemas.android.com/apk/res/android}drawable"),
-    ("drawable/nav_account_row_background.xml", "item", "{http://schemas.android.com/apk/res/android}drawable"),
     ("values/styles.xml", "item", "text"),
-    ("layout/account_list.xml", "ListView", "{http://schemas.android.com/apk/res/android}divider"),
-    ("layout/account_list.xml", "ListView", "{http://schemas.android.com/apk/res/android}background"),
-    ("layout/account_list.xml", "ListView", "{http://schemas.android.com/apk/res/android}cacheColorHint"),
 })
 DISABLED_CONTRAST_EXCEPTIONS = {
     "semantic_disabled_content": "disabled text is intentionally exempt from active-text contrast",
@@ -166,12 +162,9 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 232, f"expected 232 Android resource XML files, found {len(files)}"
+    assert len(files) == 119, f"expected 119 Android resource XML files, found {len(files)}"
     assert {
-        "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
-        # The Notes reading view adds 4 XML files; all remain subject to the color rules below.
-        "drawable/ic_note_edit.xml", "drawable/ic_note_preview.xml", "layout/dialog_note_link.xml",
-        "values/note_reading_ids.xml",
+        "layout/dialog_task_reminder_dismiss.xml",
         # AppTheme's text colour state lists (disabled rows at 38%).
         "color/theme_text_primary.xml", "color/theme_text_secondary.xml",
         # The month widget adds 19 XML files; all remain subject to the color rules below.
@@ -201,8 +194,10 @@ def xml_files() -> list[Path]:
         "layout/widget_agenda_preview.xml", "xml/widget_agenda_info.xml",
         "layout/widget_suite.xml", "layout/widget_suite_row.xml", "values/widget_options.xml",
         "layout/web_account_choice.xml", "drawable/web_account_check.xml", "color/web_account_choice.xml",
+        "layout/fragment_unsynced_notes.xml", "layout/unsynced_notes_row.xml",
         # The web home recovery screen; it sets no colors of its own.
         "layout/activity_web_recovery.xml",
+        "layout/activity_logging_controls.xml",
         "xml/widget_compact_info.xml", "xml/widget_suite_info.xml",
         # German string resources; they hold no colors but stay in the scan.
         "values-de/strings.xml", "values-de/plurals.xml",
@@ -717,11 +712,6 @@ def test_text_input_refresh_and_system_bar_mechanics_are_bounded():
     for qualifier in ("values", "values-night"):
         assert resource_styles(qualifier)["Widget.AppTheme.Material3.TextInputLayout"] == expected_text_input
     assert 'app:boxStrokeErrorColor="@color/semantic_error"' in source("android/app/src/main/res/layout/login_encryption_details.xml")
-    for path in ("android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt", "android/app/src/main/java/io/silentsuite/sync/ui/etebase/ListEntriesFragment.kt"):
-        body = source(path)
-        assert "setColorSchemeResources(" in body
-        assert "R.color.semantic_primary" in body
-        assert "ContextCompat.getColor" not in body.split("setColorSchemeResources(", 1)[1].split(")", 1)[0]
     base = source("android/app/src/main/java/io/silentsuite/sync/ui/BaseActivity.kt")
     for token in ("Build.VERSION.SDK_INT >= 35", "WindowInsetsCompat.Type.statusBars()", "WindowInsetsCompat.Type.navigationBars()", "isAppearanceLightStatusBars = false", "setNavigationBarContrastEnforced(false)"):
         assert token in base
@@ -900,48 +890,16 @@ def test_theme_color_resources_resolve_in_both_day_and_night_and_meet_contrast_c
 
     for selector in ("buttontext.xml", "button_secondary_text.xml"):
         assert "@color/semantic_action_text" in source(f"android/app/src/main/res/color/{selector}")
-    for layout in (
-        "nav_header_accounts.xml",
-        "contact_info_item_group.xml",
-        "activity_post_login_setup.xml",
-    ):
-        assert "@color/semantic_action_text" in source(f"android/app/src/main/res/layout/{layout}")
-    for layout in ("account_collection_item.xml", "activity_account.xml"):
-        root = ET.parse(RES / "layout" / layout).getroot()
-        text_colors = {
-            element.attrib.get("{http://schemas.android.com/apk/res/android}textColor")
-            for element in root.iter()
-        }
-        assert "@color/semantic_outline" not in text_colors
-        assert "@color/semantic_on_surface_variant" in source(f"android/app/src/main/res/layout/{layout}")
+    assert "@color/semantic_action_text" in source("android/app/src/main/res/layout/activity_post_login_setup.xml")
     assert resource_styles("values")["login_link"]["android:textColor"] == "@color/semantic_action_text"
-    for vector in ("action_add", "ic_calendar_outline", "ic_check", "ic_contacts_outline", "ic_tasks_outline"):
+    for vector in ("ic_calendar_outline", "ic_check", "ic_contacts_outline", "ic_tasks_outline"):
         assert "@color/semantic_action_text" in source(f"android/app/src/main/res/drawable/{vector}.xml")
     # Persistent icon vectors must not root-multiply alpha after semantic tints/filters.
-    # Dashboard status icons, collection indicators, and action glyphs are color-filtered
-    # or tinted at runtime; residual android:alpha="0.54" drops effective contrast below 3:1.
+    # Status icons are tinted at runtime; residual android:alpha="0.54" drops effective contrast below 3:1.
     for path in sorted((ROOT / "android/app/src/main/res/drawable").glob("*.xml")):
         body = path.read_text(encoding="utf-8")
         assert "android:alpha" not in body, path.as_posix()
-    for vector in ("action_change", "action_delete", "ic_error_dark", "ic_members_dark", "ic_readonly_dark"):
-        assert "android:alpha" not in source(f"android/app/src/main/res/drawable/{vector}.xml")
-    # Dashboard status tone foregrounds must use accessible action/variant roles, not
-    # outline/primary, because they are painted over surface by setColorFilter + setTextColor.
-    account_activity = source("android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt")
-    assert "R.color.semantic_on_surface_variant" in account_activity
-    assert "R.color.semantic_action_text" in account_activity
-    assert "AccountDashboardTone.NEUTRAL -> R.color.semantic_on_surface_variant" in account_activity
-    assert "AccountDashboardTone.PRIMARY -> R.color.semantic_action_text" in account_activity
-    assert "R.color.semantic_outline" not in account_activity
-    assert "AccountDashboardTone.PRIMARY -> R.color.semantic_primary" not in account_activity
-    styles = resource_styles("values")
-    for style in (
-        "Widget.AppTheme.Material3.Card",
-        "Widget.AppTheme.Dashboard.ServiceCard",
-        "Widget.AppTheme.Dashboard.CollectionCard",
-    ):
-        assert styles[style]["strokeColor"] == "@color/semantic_on_surface_variant"
-    assert styles["Widget.AppTheme.Dashboard.CollectionToolbar"]["navigationIconTint"] == "@color/semantic_action_text"
+    assert resource_styles("values")["Widget.AppTheme.Material3.Card"]["strokeColor"] == "@color/semantic_on_surface_variant"
     assert "@color/semantic_on_surface_variant" in source("android/app/src/main/res/drawable/bg_setup_step_upcoming.xml")
 
     # Disabled content and fills intentionally preserve the reviewed disabled-state exception.
@@ -950,41 +908,10 @@ def test_theme_color_resources_resolve_in_both_day_and_night_and_meet_contrast_c
 
 def test_context_aware_vector_roles_and_tint_consumers_are_exact():
     system_bar_icons = {
-        "ic_delete_light": (
-            "menu/fragment_edit_collection.xml",
-            "menu/activity_edit_collection.xml",
-        ),
-        "ic_edit_light": (
-            "menu/fragment_view_collection.xml",
-            "menu/activity_view_collection.xml",
-        ),
-        "ic_email_light": (
-            "menu/collection_item_fragment.xml",
-            "menu/activity_journal_item.xml",
-        ),
         "ic_help_light": ("menu/activity_login.xml",),
-        "ic_members_light": (
-            "menu/fragment_view_collection.xml",
-            "menu/activity_view_collection.xml",
-        ),
-        "ic_restore_light": (
-            "menu/collection_item_fragment.xml",
-            "menu/activity_journal_item.xml",
-        ),
-        # The create and edit collection forms use a "Create"/"Save" text action instead.
-        "ic_save_light": ("menu/activity_edit_collection.xml",),
-        "ic_share_light": ("menu/activity_debug_info.xml",),
-        "ic_sync_light": (
-            "menu/activity_account.xml",
-            "menu/activity_accounts_drawer.xml",
-        ),
     }
     surface_icons = {
-        "ic_event_light": ("res/layout/activity_account.xml",),
-        "ic_people_light": ("res/layout/activity_account.xml", "res/menu/activity_accounts_drawer.xml"),
-        "ic_task_light": ("res/layout/activity_account.xml",),
-        "ic_file_white": ("java/io/silentsuite/sync/ui/importlocal/ImportActivity.kt",),
-        "ic_more_vert_light": ("java/io/silentsuite/sync/ui/account/AccountActivity.kt",),
+        "ic_event_light": ("java/io/silentsuite/sync/ui/webapp/ReminderDelivery.kt",),
     }
 
     for icon, consumers in system_bar_icons.items():
@@ -1002,21 +929,6 @@ def test_context_aware_vector_roles_and_tint_consumers_are_exact():
         for consumer in consumers:
             assert icon in source(f"android/app/src/main/{consumer}"), (icon, consumer)
 
-    account_vector = ET.parse(RES / "drawable/ic_account_circle_white.xml").getroot()
-    assert {path.attrib.get("{http://schemas.android.com/apk/res/android}fillColor") for path in account_vector.findall("path")} == {"@color/semantic_on_surface"}
-    account_item = source("android/app/src/main/res/layout/account_list_item.xml")
-    assert 'android:background="@drawable/ic_account_circle_white"' in account_item
-    assert 'android:backgroundTint="@color/semantic_on_primary"' in account_item
-    assert 'card_view:cardBackgroundColor="@color/semantic_primary"' in account_item
-    assert 'android:textColor="@color/semantic_on_primary"' in account_item
-
-    import_item = source("android/app/src/main/res/layout/import_actions_list_item.xml")
-    assert 'android:id="@+id/action_icon"' in import_item
-    assert 'app:tint="@color/semantic_on_surface"' in import_item
-    assert 'android:tint="@color/semantic_on_surface"' not in import_item
-    assert "R.drawable.ic_file_white" in source("android/app/src/main/java/io/silentsuite/sync/ui/importlocal/ImportActivity.kt")
-    assert "R.drawable.ic_account_circle_white" in source("android/app/src/main/java/io/silentsuite/sync/ui/importlocal/ImportActivity.kt")
-
 
 def test_immutable_assets_and_runtime_ledger_ownership_are_exact():
     for relative, expected in IMMUTABLE_HASHES.items():
@@ -1031,7 +943,7 @@ def test_immutable_assets_and_runtime_ledger_ownership_are_exact():
     assert [shard for shard, owners in ledger["shards"].items()
             if shard.startswith("36:") and color_class in owners] == ["36:status-routes"]
     runner = source("android/scripts/run-focused-runtime-tests.sh")
-    assert '"29:account-dashboard": 41,' in runner
+    assert '"29:account-dashboard": 30,' in runner
     inventory = ledger["classes"]
     total = sum(len(methods) for methods in inventory.values())
     assert f'"35:all": {total},' in runner
@@ -1080,12 +992,9 @@ def test_credential_free_evidence_and_runtime_routes_are_explicit():
     assert 'executeShellCommand("mkdir -p " + screenshotDir)' not in screenshots
     assert 'executeShellCommand("mkdir -p " + DEFAULT_CAPTURE_DIR)' in screenshots
     parity_body = java_method_body(screenshots, "public void testParityEvidence()")
-    assert "AppSettingsActivity.Companion.newIntent(targetContext)" in parity_body
-    assert "settings_category_appearance" in screenshots
-    assert parity_body.count("scenario.recreate();") == 2
+    assert parity_body.count("scenario.recreate();") == 1
     for ready, light, dark in (
-        ("waitForAbout", "parity-m3-about-light", "parity-m3-about-dark"),
-        ("waitForGlobalSettings", "parity-legacy-app-settings-light", "parity-legacy-app-settings-dark"),
+        ("waitForLogging", "parity-m3-logging-light", "parity-m3-logging-dark"),
     ):
         assert f'{ready}(scenario);\n                capture("{light}");' in parity_body
         dark_route = (
@@ -1095,7 +1004,7 @@ def test_credential_free_evidence_and_runtime_routes_are_explicit():
             f'                capture("{dark}");'
         )
         assert dark_route in parity_body
-    assert parity_body.count("setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_NO);") == 2
+    assert parity_body.count("setNightModeOnMainThread(AppCompatDelegate.MODE_NIGHT_NO);") == 1
     assert "runOnMainSync" in screenshots
 
     workflow = source(".github/workflows/build-android.yml")
@@ -1119,8 +1028,9 @@ def test_credential_free_evidence_and_runtime_routes_are_explicit():
     assert parity_script.index("instrumentation_status=$?") > parity_script.index(instrumentation)
     assert parity_script.index("set -e\n", parity_script.index("instrumentation_status=$?")) > parity_script.index("instrumentation_status=$?")
     for name in (
-        "parity-m3-about-light.png", "parity-m3-about-dark.png",
-        "parity-legacy-app-settings-light.png", "parity-legacy-app-settings-dark.png",
+        "parity-m3-logging-light.png", "parity-m3-logging-dark.png",
+        "parity-recovery-light.png", "parity-recovery-dark.png",
+        "parity-recovery-actions-light.png", "parity-recovery-actions-dark.png",
     ):
         assert name in parity_script
     assert 'if ! adb pull "$remote_evidence_dir/$name" "$local_evidence_dir/$name"; then' in parity_script
@@ -1159,9 +1069,9 @@ def test_credential_free_evidence_and_runtime_routes_are_explicit():
     assert "for _ in {1..10}; do" in focused_script
     assert focused_script.rstrip().endswith(runner)
     assert all(step.get("name") != "Configure required system navigation mode" for step in focused_job["steps"])
-    assert "expected_sizes={'29:mixed':1,'29:account-dashboard':40,'29:first-run-setup':20,'29:status-routes':194,'29:sibling-routes':91,'35:all':346,'36:account-dashboard':34,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':91,'36:status-routes':194}" in workflow
+    assert "expected_sizes={'29:account-dashboard':30,'29:first-run-setup':41,'29:status-routes':225,'29:sibling-routes':136,'35:all':432,'36:account-dashboard':22,'36:first-run-setup':41,'36:launcher-recovery':8,'36:sibling-routes':136,'36:status-routes':225}" in workflow
     runner_source = source("android/scripts/run-focused-runtime-tests.sh")
-    assert '"29:account-dashboard": 41' in runner_source
+    assert '"29:account-dashboard": 30' in runner_source
 
 
 def test_app_ui_avoids_deprecated_edge_to_edge_window_apis():
@@ -1183,16 +1093,9 @@ def test_app_ui_avoids_deprecated_edge_to_edge_window_apis():
 
 
 ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
-APP_NS = "{http://schemas.android.com/apk/res-auto}"
 TOP_BAR = "@color/semantic_system_bar"
 ON_TOP_BAR = "@color/semantic_on_system_bar"
-LEGACY_WINDOW_BAR_ACTIVITIES = (
-    ".ui.AppSettingsActivity", ".ui.AccountSettingsActivity", ".ui.DebugInfoActivity",
-    ".ui.WebViewActivity",
-)
-# Attributes that would make the light overflow popup (which inherits the toolbar context
-# unless a popupTheme is set) draw white text on its light surface.
-POPUP_TEXT_ATTRIBUTES = ("android:textColorPrimary", "android:textColor", "colorOnSurface")
+LEGACY_WINDOW_BAR_ACTIVITIES = (".ui.WebViewActivity",)
 
 
 def app_style(qualifier: str, reference: str) -> dict[str, str]:
@@ -1238,9 +1141,6 @@ def test_legacy_window_action_bars_are_navy_with_white_foreground_in_both_themes
         assert state_list_roles("theme_text_primary") == {"semantic_on_surface"}
         assert state_list_roles("theme_text_secondary") == {"semantic_on_surface_variant"}
         assert "colorControlNormal" not in app_theme
-        # The About toolbar already uses the approved pair and must stay that way.
-        about = resource_styles(qualifier)["toolbar_style"]
-        assert about.get("android:background") == TOP_BAR and about.get("titleTextColor") == ON_TOP_BAR
 
 
 def test_material3_window_action_bars_match_the_navy_top_bar_in_both_themes():
@@ -1250,7 +1150,13 @@ def test_material3_window_action_bars_match_the_navy_top_bar_in_both_themes():
         for activity in manifest.find("application").findall("activity")
         if activity.attrib.get(f"{ANDROID_NS}theme") == "@style/AppTheme.Material3"
     ]
-    assert ".ui.PermissionsActivity" in material3 and ".ui.notes.NotesActivity" in material3, material3
+    diagnostics = manifest.find(f"application/activity[@{ANDROID_NS}name='.ui.DebugInfoActivity']")
+    assert diagnostics is not None
+    assert diagnostics.attrib[f"{ANDROID_NS}theme"] == "@style/AppTheme.Material3.NoActionBar"
+    assert diagnostics.attrib[f"{ANDROID_NS}exported"] == "false"
+    for old in ("layout/activity_debug_info.xml", "menu/activity_debug_info.xml", "drawable/ic_share_light.xml"):
+        assert not (RES / old).exists()
+    assert ".ui.PermissionsActivity" in material3, material3
 
     for qualifier in ("values", "values-night"):
         theme = styles(qualifier)["AppTheme.Material3"]
@@ -1266,11 +1172,6 @@ def test_material3_window_action_bars_match_the_navy_top_bar_in_both_themes():
         assert theme.get("actionBarTheme") == "@style/ThemeOverlay.AppCompat.Dark.ActionBar", qualifier
         assert "colorControlNormal" not in theme and "android:textColorSecondary" not in theme, qualifier
 
-    # Action icons with a fixed tint sit on the navy bar too.
-    editor_action = ET.parse(RES / "color/note_editor_action.xml").getroot()
-    assert [item.attrib.get(f"{ANDROID_NS}color") for item in editor_action] == [ON_TOP_BAR, ON_TOP_BAR]
-    assert editor_action[0].attrib.get(f"{ANDROID_NS}state_enabled") == "false"
-
 
 def test_first_run_bars_take_the_page_colour_with_readable_foreground():
     manifest = ET.parse(ROOT / "android/app/src/main/AndroidManifest.xml").getroot()
@@ -1279,9 +1180,12 @@ def test_first_run_bars_take_the_page_colour_with_readable_foreground():
         for activity in manifest.find("application").findall("activity")
         if activity.attrib.get(f"{ANDROID_NS}theme") == "@style/AppTheme.Material3.FirstRun"
     }
-    assert first_run == {".ui.setup.LoginActivity", ".ui.setup.PostLoginSetupActivity"}
-    for name in ("LoginActivity", "PostLoginSetupActivity"):
-        activity = source(f"android/app/src/main/java/io/silentsuite/sync/ui/setup/{name}.kt")
+    # The three first-run screens, and the three native pages that the web app leads to.
+    names = ("setup/LoginActivity", "setup/PostLoginSetupActivity", "webapp/WebSignInActivity",
+             "webapp/WebRecoveryActivity", "UnsyncedNotesActivity", "LoggingControlsActivity")
+    assert first_run == {f".ui.{name.replace('/', '.')}" for name in names}
+    for name in names:
+        activity = source(f"android/app/src/main/java/io/silentsuite/sync/ui/{name}.kt")
         assert "override val statusBarMatchesPage get() = true" in activity, name
 
     # Only the day file declares it; the night colours come from its parent and the colour roles.
@@ -1296,98 +1200,6 @@ def test_first_run_bars_take_the_page_colour_with_readable_foreground():
     for qualifier in ("values", "values-night"):
         declared = colors(qualifier)
         assert contrast_ratio(declared["semantic_on_surface"], declared["semantic_background"]) >= 4.5
-
-
-def test_dashboard_top_bar_is_navy_with_toolbar_scoped_white_foregrounds_in_both_themes():
-    root = ET.parse(RES / "layout/activity_account.xml").getroot()
-    toolbar = next(element for element in root.iter() if element.attrib.get(f"{ANDROID_NS}id") == "@+id/toolbar")
-    assert toolbar.tag == "com.google.android.material.appbar.MaterialToolbar"
-    assert "AccountActivity" in source("android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt")
-    assert "setSupportActionBar(toolbar)" in source("android/app/src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt")
-
-    for qualifier in ("values", "values-night"):
-        style = app_style(qualifier, toolbar.attrib["style"]) if "style" in toolbar.attrib else {}
-
-        def effective(attribute: str, style_item: str):
-            return toolbar.attrib.get(attribute, style.get(style_item))
-
-        assert effective(f"{ANDROID_NS}background", "android:background") == TOP_BAR, (qualifier, "dashboard toolbar background")
-        assert effective(f"{APP_NS}titleTextColor", "titleTextColor") == ON_TOP_BAR, (qualifier, "dashboard title")
-        assert effective(f"{APP_NS}navigationIconTint", "navigationIconTint") == ON_TOP_BAR, (qualifier, "dashboard navigation tint")
-
-        # Action icons (ic_sync_light tints ?attr/colorControlNormal) and the overflow glyph resolve
-        # in the toolbar's own themed context, so the overlay must be scoped to this toolbar.
-        theme = (
-            toolbar.attrib.get(f"{ANDROID_NS}theme")
-            or toolbar.attrib.get(f"{APP_NS}theme")
-            or style.get("materialThemeOverlay", "")
-        )
-        overlay = app_style(qualifier, theme)
-        assert overlay.get("colorControlNormal") == ON_TOP_BAR, (qualifier, "dashboard toolbar overlay", overlay)
-        # The drawer toggle is a DrawerArrowDrawable coloured by drawerArrowStyle (default
-        # ?android:textColorSecondary), which navigationIconTint does not reliably recolour.
-        if "drawerArrowStyle" in overlay:
-            assert app_style(qualifier, overlay["drawerArrowStyle"]).get("color") == ON_TOP_BAR, qualifier
-        else:
-            assert overlay.get("android:textColorSecondary") == ON_TOP_BAR, (qualifier, "drawer toggle colour")
-
-        popup = toolbar.attrib.get(f"{APP_NS}popupTheme") or style.get("popupTheme")
-        for attribute in POPUP_TEXT_ATTRIBUTES:
-            assert attribute not in overlay, (qualifier, attribute, "white would leak into the light overflow popup")
-        if popup is None:
-            assert "android:textColorSecondary" not in overlay, (qualifier, "set a light popupTheme or use drawerArrowStyle")
-        else:
-            assert popup.startswith("@style/") and "Dark" not in popup, (qualifier, popup)
-
-        # The content themes keep their own control colours: no global white icons on surfaces.
-        for theme_name in ("AppTheme.Material3", "AppTheme.Material3.NoActionBar"):
-            content_theme = styles(qualifier)[theme_name]
-            assert "colorControlNormal" not in content_theme, (qualifier, theme_name)
-            assert "android:textColorSecondary" not in content_theme, (qualifier, theme_name)
-        declared = colors(qualifier)
-        assert contrast_ratio(declared["semantic_on_system_bar"], declared["semantic_system_bar"]) >= 4.5
-    assert resource_styles("values")["Widget.AppTheme.Dashboard.CollectionToolbar"]["navigationIconTint"] == "@color/semantic_action_text"
-
-
-def test_about_toolbar_controls_are_white_through_the_scoped_top_bar_overlay():
-    root = ET.parse(RES / "layout/activity_about.xml").getroot()
-    toolbar = next(element for element in root.iter() if element.attrib.get(f"{ANDROID_NS}id") == "@+id/toolbar")
-    assert toolbar.tag == "androidx.appcompat.widget.Toolbar"
-    assert toolbar.attrib.get("style") == "@style/toolbar_style"
-    # AppCompat tints the About up arrow with colorControlNormal of the toolbar context. Without a
-    # toolbar-scoped overlay it inherits the light content theme's gray on the navy bar.
-    theme = toolbar.attrib.get(f"{ANDROID_NS}theme")
-    assert theme == "@style/ThemeOverlay.AppTheme.TopBar", (
-        "About up arrow needs the toolbar-scoped white control overlay", theme)
-    assert f"{APP_NS}popupTheme" not in toolbar.attrib
-
-    for qualifier in ("values", "values-night"):
-        # The navy bar and white title are unchanged; only the control colour is scoped in.
-        assert resource_styles(qualifier)["toolbar_style"] == {
-            "android:background": TOP_BAR, "titleTextColor": ON_TOP_BAR,
-        }, qualifier
-        overlay = app_style(qualifier, theme)
-        assert overlay.get("colorControlNormal") == ON_TOP_BAR, (qualifier, overlay)
-        assert app_style(qualifier, overlay["drawerArrowStyle"]).get("color") == ON_TOP_BAR, qualifier
-        # Popup-safe and non-global: the overlay sets no text colours, and content themes keep theirs.
-        for attribute in (*POPUP_TEXT_ATTRIBUTES, "android:textColorSecondary"):
-            assert attribute not in overlay, (qualifier, attribute, "white would leak into the light overflow popup")
-        for theme_name in ("AppTheme.Material3", "AppTheme.Material3.NoActionBar"):
-            assert "colorControlNormal" not in styles(qualifier)[theme_name], (qualifier, theme_name)
-
-
-def test_about_tab_strip_is_navy_under_white_labels_and_up_arrow_aligns_with_title():
-    root = ET.parse(RES / "layout/activity_about.xml").getroot()
-    by_id = {element.attrib.get(f"{ANDROID_NS}id"): element for element in root.iter()}
-    tabs = by_id["@+id/tabs"]
-    # The Material3 TabLayout paints its own colorSurface background, which is near-white by
-    # day; white labels need the navy bar drawn on the strip itself in both themes.
-    assert tabs.attrib.get(f"{APP_NS}tabTextColor") == ON_TOP_BAR
-    assert tabs.attrib.get(f"{ANDROID_NS}background") == TOP_BAR
-    # AppCompat centres the Up button within minHeight but the title within the full height, so a
-    # minHeight below the bar height lifts the arrow above the title.
-    toolbar = by_id["@+id/toolbar"]
-    assert toolbar.attrib.get(f"{ANDROID_NS}minHeight") == toolbar.attrib.get(f"{ANDROID_NS}layout_height")
 
 
 SYSTEM_BAR_THEME_FAMILIES = ("AppTheme", "AppTheme.NoActionBar", "AppTheme.Material3", "AppTheme.Material3.NoActionBar")

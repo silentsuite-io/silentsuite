@@ -2,6 +2,10 @@
 
 How to remove SilentSuite from your server.
 
+If you use the optional backup worker, use `docker compose --profile cloud-backup down` in place of each `docker compose down` below. To start it again, use `docker compose --profile cloud-backup up -d`.
+
+The worker keeps its private key in a third volume, `cloud_backup_key`. The two data volumes listed by `backup.sh inspect` do not include it. Before stopping the stack, record the actual volume name mounted at `/backup-key` in the worker container and [save the key separately](https://github.com/silentsuite-io/silentsuite/blob/main/server/cloud-backups.md#keep-a-copy-of-the-key).
+
 ## Stop Without Deleting Data
 
 If you only want to stop the services but preserve your data for later:

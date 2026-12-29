@@ -40,6 +40,17 @@ describe('Header route title', () => {
     nav.plan = null
   })
 
+  it('keeps Free account controls on one line in the fixed-height Settings header', () => {
+    nav.plan = 'free'
+    nav.pathname = '/settings'
+    renderHeader('en')
+    const header = screen.getByRole('banner')
+    const userMenu = screen.getByRole('button', { name: 'User menu' })
+    const group = Array.from(header.children).find(child => child.contains(userMenu))
+    expect(header).not.toHaveClass('max-md:h-auto')
+    expect(group).not.toHaveClass('max-md:flex-wrap')
+  })
+
   it('offers Premium only to Free accounts outside the store apps', () => {
     nav.plan = 'free'
     const free = renderHeader('en')
@@ -220,8 +231,8 @@ it('keeps the user menu open and usable after a click on the email address', asy
   expect(screen.queryByRole('menu')).toBeNull()
 })
 
-it('opens the current phone collection controls and keeps the separate account menu', () => {
-  nav.android = false
+it.each([true, false])('opens collections at the right of the phone header (Android %s)', (android) => {
+  nav.android = android
   const open = vi.fn()
   function Tasks() {
     useCollectionMenu('tasks', open)
@@ -231,6 +242,9 @@ it('opens the current phone collection controls and keeps the separate account m
   const page = render(<Tasks />)
   const button = screen.getByRole('button', { name: 'Manage task lists' })
   expect(button).toHaveClass('md:hidden')
+  expect(button.nextElementSibling).toBeNull()
+  expect(button.parentElement).toHaveClass('max-md:flex-wrap')
+  expect(screen.getByRole('banner')).toHaveClass('max-md:h-auto')
   fireEvent.click(button)
   expect(open).toHaveBeenCalledOnce()
   expect(screen.getByRole('button', { name: 'User menu' })).toBeVisible()

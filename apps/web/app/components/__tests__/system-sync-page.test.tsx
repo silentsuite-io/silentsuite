@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { ANDROID_SETTINGS_BRIDGE, type AndroidSettingsRequest, type AndroidSettingsResult } from '@/app/lib/android-settings-channel'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { AndroidSystemSync } from '../system-sync-page'
 
 vi.mock('@/app/lib/android-bundle', () => ({ isAndroidBundle: true }))
@@ -46,8 +47,6 @@ it('keeps the previous success distinct from an error and through a new request'
   fireEvent.click(screen.getByRole('button', { name: 'Open calendar app' }))
   expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
   await waitFor(() => expect(screen.getByRole('button', { name: 'Open calendar app' })).toBeEnabled())
-  fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Add calendar' })).toBeEnabled())
   snapshot = { ...sample, label: 'REQUESTED' }
   fireEvent(window, new Event('systemsyncchange'))
   // The header shows the sync in progress; the card stays with the last success.
@@ -56,8 +55,27 @@ it('keeps the previous success distinct from an error and through a new request'
   expect(screen.queryByText('Sync requested')).toBeNull()
   expect(commands.filter(c => c.operation !== 'readSystemSync')).toMatchObject([
     { operation: 'openSystemApp', args: { type: 'calendar' } },
-    { operation: 'createCollection', args: { type: 'calendar' } },
   ])
+})
+
+it('creates a calendar in the page and opens each one on its own page', async () => {
+  vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
+  const createCollection = vi.fn(async () => 'cal-new')
+  useEtebaseStore.setState({ createCollection })
+  const commands = install(() => ({ ...sample, total: 2, collections: [
+    { uid: 'cal-1', name: 'Family', readOnly: true, removed: false },
+    { uid: 'cal-2', name: 'Left', readOnly: true, removed: true },
+  ] }))
+  renderWithIntl(<AndroidSystemSync type="calendar" />)
+  expect(await screen.findByRole('link', { name: 'Family' })).toHaveAttribute('href', '/settings/collection/#calendar/cal-1')
+  // An ended calendar may still hold a draft on this phone.
+  expect(screen.getByRole('link', { name: 'Left' })).toHaveAttribute('href', '/settings/collection/#calendar/cal-2')
+  fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Calendar name' }), { target: { value: 'Work' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Calendar name' })).toBeNull())
+  expect(createCollection).toHaveBeenCalledWith('calendar', 'Work', expect.stringMatching(/^#[0-9a-f]{6}$/))
+  expect(commands.every(command => command.operation === 'readSystemSync')).toBe(true)
 })
 
 it('offers permission repair and refreshes the contacts tab on return', async () => {

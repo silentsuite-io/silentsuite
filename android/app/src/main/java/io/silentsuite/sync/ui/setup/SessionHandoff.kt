@@ -45,6 +45,8 @@ internal class SessionHandoff(private val now: () -> Long) {
         private val FINGERPRINT = Regex("[0-9 \\n]{1,160}")
         private val SESSION = Regex("[A-Za-z0-9_\\-+/=]+")
 
+        fun validUsername(name: String) = name.isNotBlank() && name.length <= 254 && name.none { it.isISOControl() }
+
         /** Validates a decoded message with exactly the expected, bounded fields. */
         fun parse(fields: Map<String, Any?>): Message? {
             if (fields.keys != KEYS || fields["v"] != 1 || fields["op"] != "session") return null
@@ -53,7 +55,7 @@ internal class SessionHandoff(private val now: () -> Long) {
             val fingerprint = fields["fingerprint"] as? String ?: return null
             val session = fields["session"] as? String ?: return null
             if (!NONCE.matches(attempt) || !FINGERPRINT.matches(fingerprint)) return null
-            if (username.isBlank() || username.length > 254 || username.any { it.isISOControl() }) return null
+            if (!validUsername(username)) return null
             if (session.length > MAX_SESSION_CHARS || !SESSION.matches(session)) return null
             return Message(attempt, username, fingerprint, session)
         }

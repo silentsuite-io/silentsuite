@@ -18,6 +18,7 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from functools import wraps
 
 import msgpack
@@ -1440,12 +1441,26 @@ class Etebase:
         finally:
             self._sync_plan = None
 
-    def _remember_dav_restrictions(self):
+    def _remember_dav_restrictions(self, *, blocked_incoming=frozenset()):
         # A failed lookup must leave the last confirmed selection intact, even
         # if the subsequent upload fails or Bridge restarts while offline.
         if not hosted_plan.is_hosted(getattr(self, "remote_url", None)) or self._sync_plan.unavailable:
             return
-        data = hosted_plan.restrictions(self._sync_plan)
+        plan = self._sync_plan
+        if plan.name == "free":
+            # Selection can drop a share before its removal page arrives. Keep
+            # cached copies inaccessible across interruptions and pending edits.
+            missing = hosted_plan.dav_access(self).incoming - plan.incoming - plan.owned
+            if missing:
+                with db.atomic_connection():
+                    live = self.user.collections.select(models.CollectionEntity.uid).where(
+                        ~models.CollectionEntity.deleted
+                    )
+                    plan = replace(plan, incoming=plan.incoming | missing.intersection(row.uid for row in live))
+        elif blocked_incoming:
+            # After an upgrade, keep only the incoming copies still awaiting verification.
+            plan = hosted_plan.Plan("free", incoming=frozenset(blocked_incoming))
+        data = hosted_plan.restrictions(plan)
         if data == self.user.free_restrictions:
             return
         with self._mutation_session_guard(), db.atomic_connection():
@@ -1464,7 +1479,8 @@ class Etebase:
             raise HostedSessionRefused("Unauthorized")
         if self._sync_plan == hosted_plan.UNKNOWN:
             raise StorageException("Hosted plan unavailable")
-        self._remember_dav_restrictions()
+        if not self._sync_plan.allows_premium:
+            self._remember_dav_restrictions()
         # Collection uploads failing inside the list sync are deferred here.
         self._deferred_collection_failures = failures
         try:
@@ -1484,6 +1500,12 @@ class Etebase:
             if self._sync_plan.unavailable:
                 raise StorageException("Hosted selection unavailable")
             self._remember_dav_restrictions()
+        # A removal with pending edits leaves a live row. An upgrade alone
+        # cannot reopen a previously denied copy if its sync still fails.
+        previous = hosted_plan.dav_access(self)
+        blocked = set(previous.incoming - previous.editable)
+        if not unverified:
+            blocked.intersection_update(collection.uid for collection in collections)
         for collection in collections:
             service = SERVICE_FOR_TYPE.get(getattr(collection, "col_type", None))
             services_by_uid[collection.uid] = service
@@ -1496,11 +1518,14 @@ class Etebase:
                             raise StorageException("Shared collection paused")
                     continue
                 self.sync_collection(collection.uid)
+                blocked.discard(collection.uid)
             except SessionSuperseded:
                 raise
             except Exception as exc:
                 _log_collection_failure("Collection sync", exc)
                 failures.append((exc, "collection_sync", service))
+        if self._sync_plan.allows_premium:
+            self._remember_dav_restrictions(blocked_incoming=blocked)
         for exc in unverified:
             _log_collection_failure("Collection sync", exc)
             failures.append((exc, "collection_sync", None))

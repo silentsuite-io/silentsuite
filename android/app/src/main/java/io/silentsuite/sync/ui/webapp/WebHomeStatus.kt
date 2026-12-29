@@ -5,9 +5,11 @@ package io.silentsuite.sync.ui.webapp
 import android.accounts.Account
 import android.content.ContentResolver
 import android.content.Context
+import android.util.TypedValue
 import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.lifecycle.ViewModelProvider
@@ -20,6 +22,7 @@ import io.silentsuite.sync.ui.dashboardStatusLabel
 import io.silentsuite.sync.ui.AccountInfo
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.ui.account.AccountDashboardAction
 import io.silentsuite.sync.ui.account.AccountDashboardInput
@@ -52,6 +55,9 @@ internal class WebHomeStatus(
     }
     private val model = ViewModelProvider(activity)[AccountInfoViewModel::class.java]
     private var billingJob: Job? = null
+    // Android stops asking after repeated refusals. The next tap then opens this app's system settings.
+    private val askedPermissions = mutableSetOf<String>()
+    private var visibleAction = AccountDashboardAction.NONE
 
     init {
         parent.addView(sync)
@@ -68,6 +74,12 @@ internal class WebHomeStatus(
         button.setTextColor(ContextCompat.getColor(page, R.color.semantic_on_surface))
         button.setCompoundDrawablesRelativeWithIntrinsicBounds(icon(R.drawable.ic_error_dark, R.color.semantic_warning), null,
             icon(R.drawable.widget_month_next, R.color.semantic_on_surface_variant), null)
+    }
+
+    /** The rows are kept when the text size, display size or language changes; [refresh] sets their text again. */
+    fun configurationChanged() {
+        listOf(sync, subscription).forEach { it.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f) }
+        refresh()
     }
 
     private fun current() = !activity.isFinishing && !activity.isDestroyed && WebHome.canOpen(activity, row)
@@ -95,6 +107,8 @@ internal class WebHomeStatus(
         }
     }
 
+    fun offers(action: AccountDashboardAction) = current() && sync.visibility == View.VISIBLE && visibleAction == action
+
     private fun renderSync(info: AccountInfo) {
         if (!current()) return
         val policy = SystemSyncPolicy(activity).read(account, row.creationId) ?: return
@@ -117,16 +131,26 @@ internal class WebHomeStatus(
         }
         val presentation = webHomePresentation(services)
         sync.visibility = if (presentation.label in quietLabels) View.GONE else View.VISIBLE
+        visibleAction = presentation.action
         sync.setText(dashboardStatusLabel(presentation.label))
         ViewCompat.setAccessibilityLiveRegion(sync, if (model.shouldAnnounce(presentation))
             ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE else ViewCompat.ACCESSIBILITY_LIVE_REGION_NONE)
         sync.setOnClickListener {
             if (!current()) return@setOnClickListener
             when (presentation.action) {
-                AccountDashboardAction.FIX_PERMISSIONS -> PermissionsActivity.requestForAccount(activity, account, row.creationId)
+                AccountDashboardAction.FIX_PERMISSIONS -> PermissionsActivity.requestForAccount(activity, account, row.creationId, askedPermissions)
                 // A separate Android session can expire while the bundled app is still signed in.
-                AccountDashboardAction.OPEN_ACCOUNT_SETTINGS -> activity.openNativeDashboard(row, leaveWeb = false)
-                else -> activity.openStatusSettings(row, subscription = false)
+                AccountDashboardAction.OPEN_ACCOUNT_SETTINGS -> {
+                    if (!activity.matchesBoundRow(row)) return@setOnClickListener
+                    if (SignInAgain.available(activity, row)) {
+                        activity.signInAgain.show(activity, row) { current() && activity.matchesBoundRow(row) }
+                    } else {
+                        // Shared sessions must return through web sign-in, preserving the live page underneath.
+                        Toast.makeText(activity, R.string.shared_session_sign_in_again, Toast.LENGTH_LONG).show()
+                        activity.startActivity(WebRecoveryActivity.newIntent(activity, row, WebHome.RecoveryReason.SIGN_IN))
+                    }
+                }
+                else -> activity.openStatusSettings(row, subscription = false, action = presentation.action)
             }
         }
     }

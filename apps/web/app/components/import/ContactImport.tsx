@@ -74,6 +74,7 @@ function incompleteImportMessage(saved: number, unsaved: number, uncertain: bool
 
 interface ContactImportProps {
   guided?: boolean
+  source?: 'file' | 'account'
   onImportComplete: (count: number) => void
   heading?: string
 }
@@ -109,7 +110,7 @@ export default function ContactImport({ guided, ...props }: ContactImportProps) 
   )
 }
 
-function ImportForm({ onImportComplete, heading, destination }: ContactImportProps & { destination?: Destination }) {
+function ImportForm({ source, onImportComplete, heading, destination }: ContactImportProps & { destination?: Destination }) {
   const picker = useGuidePicker()
   const { ask, dialog } = useImportChoice('contacts')
   const [contacts, setContacts] = useState<VCard[]>([])
@@ -369,11 +370,11 @@ function ImportForm({ onImportComplete, heading, destination }: ContactImportPro
         label="contact list"
       />}
 
-      <FileDropZone accept=".vcf" onFiles={handleFiles} disabled={busy} />
+      {source !== 'account' && <FileDropZone accept=".vcf" onFiles={handleFiles} disabled={busy} />}
 
-      {!isIOSStore && <GoogleImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Google') }} onLoaded={(loaded) => { if (providerIsCurrent('Google')) handleProviderLoaded('Google', loaded) }} onError={(message) => { if (providerIsCurrent('Google')) setError(message) }} />}
+      {source !== 'file' && !isIOSStore && <GoogleImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Google') }} onLoaded={(loaded) => { if (providerIsCurrent('Google')) handleProviderLoaded('Google', loaded) }} onError={(message) => { if (providerIsCurrent('Google')) setError(message) }} />}
 
-      {!isIOSStore && <MicrosoftImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Microsoft') }} onLoaded={(loaded) => { if (providerIsCurrent('Microsoft')) handleProviderLoaded('Microsoft', loaded) }} onError={(message) => { if (providerIsCurrent('Microsoft')) setError(message) }} />}
+      {source !== 'file' && !isIOSStore && <MicrosoftImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Microsoft') }} onLoaded={(loaded) => { if (providerIsCurrent('Microsoft')) handleProviderLoaded('Microsoft', loaded) }} onError={(message) => { if (providerIsCurrent('Microsoft')) setError(message) }} />}
 
       {runningImport && !isImporting && (
         // Reopened while an import started earlier is still running: show it instead of an idle form.

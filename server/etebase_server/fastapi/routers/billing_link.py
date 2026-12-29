@@ -118,7 +118,8 @@ def issue_for_purpose(user: UserType, audience: str) -> str:
     # row locking. Database predicates remain the cross-process production authority.
     with PROOF_OPERATION_LOCK:
         with transaction.atomic():
-            UserType.objects.select_for_update().only("pk").get(pk=user.pk)
+            if not UserType.objects.select_for_update().filter(pk=user.pk, is_active=True).exists():
+                forbidden()
             prior = BillingLinkProof.objects.filter(user=user, audience=audience).order_by("-expires_at").first()
             retry_boundary = issued_at + timedelta(
                 seconds=PROOF_TTL_SECONDS - PROOF_ISSUE_INTERVAL_SECONDS,
@@ -264,7 +265,10 @@ async def raw_request_body(request: Request) -> bytes:
 
 def lock_user_info(user_id: int) -> UserInfo:
     """The per-user row lock shared with login and change_password."""
-    return UserInfo.objects.select_for_update().get(owner_id=user_id)
+    info = UserInfo.objects.select_for_update().get(owner_id=user_id)
+    if not User.objects.filter(pk=user_id, is_active=True).exists():
+        forbidden()
+    return info
 
 
 @billing_link_router.post("/login-email/request/", response_model=LoginEmailHandoffOut)

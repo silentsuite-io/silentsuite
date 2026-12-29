@@ -18,7 +18,6 @@ const paused = new Map<WritableDomain, number>()
 const active = new Map<string, Set<Promise<unknown>>>()
 let notesPresentationVersion = 0
 let notesUnverified = false
-let settlingWebNotes = false
 let notesOwner: { epoch: number; readFingerprint: () => string | null } | null = null
 
 // Only a committed web home receives the native binding. Never persist it in
@@ -46,7 +45,7 @@ export function publishAndroidNotesOwner(
   readFingerprint: () => string | null,
   fromVersion = notesPresentationVersion,
 ) {
-  if (fromVersion !== notesPresentationVersion || (owner === 'web' && settlingWebNotes)) return
+  if (fromVersion !== notesPresentationVersion) return
   const epoch = getAccountEpoch()
   if (owner === 'web' && notesOwner?.epoch === epoch && notesOwner.readFingerprint === readFingerprint) return
   if (owner !== 'web' && !notesOwner) return
@@ -64,25 +63,26 @@ export function setAndroidNotesUnverified(value: boolean) {
   notesUnverified = value
 }
 
-export async function settleRevokedAndroidNotes(settle: () => Promise<void>): Promise<void> {
-  settlingWebNotes = true
-  notesPresentationVersion++
-  publishAndroidNotesOwner('native', () => null)
-  try {
-    await settle()
-  } finally {
-    notesPresentationVersion++
-    settlingWebNotes = false
-    window.dispatchEvent(new Event('focus'))
-  }
-}
-
 function androidNotesFingerprint() {
   return notesOwner && isCurrentAccountEpoch(notesOwner.epoch) ? notesOwner.readFingerprint() : null
 }
 
 export function useAndroidNotesVisible() {
   return useSyncExternalStore(subscribe, () => isAndroidBundle && !!androidNotesFingerprint(), () => false)
+}
+
+let unsyncedNotesEpoch = -1
+
+/** Text from the old Android editor still waits on this device, to be sent or reviewed. */
+export function publishAndroidUnsyncedNotes(value: boolean) {
+  const next = value ? getAccountEpoch() : -1
+  if (next === unsyncedNotesEpoch) return
+  unsyncedNotesEpoch = next
+  for (const listener of listeners) listener()
+}
+
+export function useAndroidUnsyncedNotes() {
+  return useSyncExternalStore(subscribe, () => isAndroidBundle && isCurrentAccountEpoch(unsyncedNotesEpoch), () => false)
 }
 
 export function captureAndroidNotesAccess(type: string, fingerprint?: string) {
@@ -143,8 +143,23 @@ export function androidDomainCanWrite(type: string): boolean {
 }
 
 export function runAndroidDomainWrite<T>(type: string, refused: T, write: () => Promise<T>): Promise<T> {
+  return runWhileAllowed(type, androidDomainCanWrite(type), refused, write)
+}
+
+/**
+ * For changes sent straight to the server that never touch this page's own items: a collection's
+ * name, members or existence, or an older version put back. They also work while Android keeps the
+ * type's items, but still wait out a running switch. Notes keep their owner check.
+ */
+export function runAndroidCollectionWrite<T>(type: string, refused: T, write: () => Promise<T>): Promise<T> {
+  const allowed = type === 'notes' ? androidDomainCanWrite(type)
+    : !paused.has(type as WritableDomain) && (publishedEpoch < 0 || isCurrentAccountEpoch(publishedEpoch))
+  return runWhileAllowed(type, allowed, refused, write)
+}
+
+function runWhileAllowed<T>(type: string, allowed: boolean, refused: T, write: () => Promise<T>): Promise<T> {
   if (!isAndroidBundle || (type !== 'notes' && !domains.includes(type as WebDomain))) return write()
-  if (!androidDomainCanWrite(type)) return Promise.resolve(refused)
+  if (!allowed) return Promise.resolve(refused)
   const pending = active.get(type) ?? new Set<Promise<unknown>>()
   active.set(type, pending)
   const epoch = getAccountEpoch()

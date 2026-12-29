@@ -50,10 +50,11 @@ internal object DeviceImporter {
         destination: LocalCalendar,
         stillCurrent: () -> Boolean,
         choose: suspend () -> DuplicateChoice,
-        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
+        result: ImportResult = ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
-    ): ResultFragment.ImportResult = copyCalendars(
-        installation, listOf(source), destination, stillCurrent, choose, result, progress, guided = false)
+        beforeWrite: () -> Boolean = { true },
+    ): ImportResult = copyCalendars(
+        installation, listOf(source), destination, stillCurrent, choose, result, progress, guided = false, beforeWrite = beforeWrite)
 
     // Inspect all selected calendars together before the first write.
     suspend fun copyCalendars(
@@ -62,10 +63,11 @@ internal object DeviceImporter {
         destination: LocalCalendar,
         stillCurrent: () -> Boolean,
         choose: suspend () -> DuplicateChoice,
-        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
+        result: ImportResult = ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
         guided: Boolean = true,
-    ): ResultFragment.ImportResult {
+        beforeWrite: () -> Boolean = { true },
+    ): ImportResult {
         val series = sources.sortedBy { it.id }.flatMap { source ->
             source.queryEvents(DeviceImport.SOURCE_EVENT_SELECTION, null).map { source to it }
         }
@@ -94,7 +96,7 @@ internal object DeviceImporter {
         }
         val entries = GuideEvent.resolve(candidates, destination, result)
         importBatch(entries, result, { it.uid }, destination::importMatches, choose, stillCurrent, progress,
-            preserve = entries.filter { it.preserve }.mapTo(mutableSetOf()) { it.uid }) { entry, uid, existing ->
+            beforeWrite = beforeWrite, preserve = entries.filter { it.preserve }.mapTo(mutableSetOf()) { it.uid }) { entry, uid, existing ->
             val (source, row) = entry
             val event = requireNotNull(row.event)
             check(importUid(source, row, event.uid) == importUid(source, row, row.providerUid))
@@ -134,16 +136,17 @@ internal object DeviceImporter {
         destination: LocalAddressBook,
         stillCurrent: () -> Boolean,
         choose: suspend () -> DuplicateChoice,
-        result: ResultFragment.ImportResult = ResultFragment.ImportResult(),
+        result: ImportResult = ImportResult(),
         progress: (done: Int, total: Int) -> Unit = { _, _ -> },
-    ): ResultFragment.ImportResult {
+        beforeWrite: () -> Boolean = { true },
+    ): ImportResult {
         val groupTitles = importableGroupTitles(source)
         val contacts = source.findAllContacts()
         result.total = contacts.size.toLong()
         importBatch(contacts, result, {
             // SYNC1 belongs to the source sync adapter.
             DeviceImport.contactImportUid(source.account.type, source.account.name, it.fileName, it.id)
-        }, destination::importMatches, choose, stillCurrent, progress) { row, uid, existing ->
+        }, destination::importMatches, choose, stillCurrent, progress, beforeWrite = beforeWrite) { row, uid, existing ->
             val contact = requireNotNull(row.contact)
             contact.uid = uid
             val labels = DeviceImport.labels(contact.categories, row.getGroupMemberships(), groupTitles)

@@ -58,6 +58,12 @@ class LoginCredentialsFragment : Fragment() {
         showAdvanced = v.findViewById<TextView>(R.id.show_advanced)
         customServer = v.findViewById<TextInputEditText>(R.id.custom_server)
         configureClientCertificate(v)
+        // A server chosen in the web sign-in. Read once: a rebuilt view restores what the form then held.
+        arguments?.getString(ARG_SERVER)?.let {
+            arguments?.remove(ARG_SERVER)
+            advancedExpanded = true
+            customServer.setText(it)
+        }
 
 
         val login = v.findViewById<View>(R.id.login) as Button
@@ -226,6 +232,10 @@ class LoginCredentialsFragment : Fragment() {
 
     companion object {
         private const val KEY_ADVANCED_EXPANDED = "advancedExpanded"
+        private const val ARG_SERVER = "server"
 
+        fun newInstance(server: String?) = LoginCredentialsFragment().apply {
+            if (server != null) arguments = Bundle().apply { putString(ARG_SERVER, server) }
+        }
     }
 }

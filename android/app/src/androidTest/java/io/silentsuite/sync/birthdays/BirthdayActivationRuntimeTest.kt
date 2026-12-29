@@ -8,21 +8,6 @@ import android.content.Context
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.CalendarContract
-import android.view.Menu
-import android.widget.EditText
-import android.widget.TextView
-import androidx.appcompat.view.menu.MenuBuilder
-import androidx.fragment.app.Fragment
-import androidx.fragment.app.FragmentManager
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
-import androidx.preference.Preference
-import androidx.preference.SwitchPreferenceCompat
-import androidx.test.core.app.ActivityScenario
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.assertion.ViewAssertions.matches
-import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
-import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -31,7 +16,6 @@ import com.etebase.client.Client
 import com.etebase.client.Collection
 import com.etebase.client.CollectionAccessLevel
 import com.etebase.client.CollectionManager
-import com.etebase.client.FetchOptions
 import com.etebase.client.Item
 import com.etebase.client.ItemMetadata
 import com.etebase.client.User
@@ -45,26 +29,12 @@ import io.silentsuite.sync.syncadapter.CollectionListRefresh
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
+import io.silentsuite.sync.birthdays.BirthdayMaintenance.State
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.syncMainIdentity
-import io.silentsuite.sync.ui.account.AccountActivity
-import io.silentsuite.sync.ui.AccountInfoViewModel
-import io.silentsuite.sync.ui.CollectionListItemInfo
-import io.silentsuite.sync.ui.AppSettingsActivity
-import io.silentsuite.sync.ui.etebase.AddMemberFragment
-import io.silentsuite.sync.ui.etebase.CollectionActivity
-import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
-import io.silentsuite.sync.ui.etebase.CollectionViewModel
-import io.silentsuite.sync.ui.etebase.EditCollectionFragment
-import io.silentsuite.sync.ui.etebase.LoadingViewModel
-import io.silentsuite.sync.ui.etebase.MemberActionViewModel
-import io.silentsuite.sync.ui.etebase.ViewCollectionFragment
-import io.silentsuite.sync.ui.etebase.runtimeFixtureOverride
 import io.silentsuite.sync.utils.AndroidCompat
-import androidx.appcompat.widget.Toolbar
-import io.silentsuite.sync.R
-import io.silentsuite.sync.billing.BillingManager
-import io.silentsuite.sync.ui.settings.SettingsCategory
+import io.silentsuite.sync.ui.NativeSyncSettings
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -72,20 +42,22 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.URI
+import java.util.concurrent.Callable
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
- * The Android Birthdays switch, end to end: the real account Settings switch and its listener (the only
- * control; the dashboard's Calendars menu offers none), the account's real stored session and the pinned SDK
- * against the in-process [FakeEtebaseServer]. Server state is seeded and read back through the SDK.
+ * The Android Birthdays setting, end to end: what the web settings call for reading and changing it, the account's
+ * real stored session and the pinned SDK against the in-process [FakeEtebaseServer]. Server state is seeded and read
+ * back through the SDK.
  */
 @RunWith(AndroidJUnit4::class)
 class BirthdayActivationRuntimeTest {
@@ -98,7 +70,6 @@ class BirthdayActivationRuntimeTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val manager = AccountManager.get(context)
     private val fake = FakeEtebaseServer()
-    private val syncRequests = CopyOnWriteArrayList<Account>()
     /** The exact account and generation the current account fixture owns; set by [withActivationAccount]. */
     private var activationIdentity: Pair<Account, String>? = null
 
@@ -136,10 +107,10 @@ class BirthdayActivationRuntimeTest {
         val known = seeded.joinToString("|") { Regex.escape(it) }
 
         withActivationSettings(seeded) { settings ->
-            awaitSwitch(settings, on = false, "PREREQUISITE: the switch reads off: no calendar qualifies")
+            awaitState(settings, on = false, "PREREQUISITE: the setting reads off: no calendar qualifies")
             val newCalendarMembers = fake.hold("GET", Regex("collection/(?!($known)/)[^/]+/member/"))
             val since = fake.uploadDeps.size
-            tapSwitch(settings, on = true)
+            settings.turn(on = true)
             assertTrue("FEATURE_ACTIVATION: turning on verifies a new calendar's members before filling it",
                 newCalendarMembers.arrivesWithin(60_000))
             val created = MEMBER_PATH.find(newCalendarMembers.request!!)!!.groupValues[1]
@@ -149,7 +120,7 @@ class BirthdayActivationRuntimeTest {
             // The server lists a collection's creator as its only, Admin, member.
             fake.setMembers(created, listOf(username to ADMIN))
             newCalendarMembers.release()
-            awaitSwitch(settings, on = true, "FEATURE_SETTINGS_SWITCH: the switch to read on after the turn-on")
+            awaitState(settings, on = true, "the setting to read on after the turn-on")
 
             assertEquals("FEATURE_ACTIVATION: exactly one calendar is created", seeded + created, fake.collectionUids())
             val fresh = colMgr.fetch(created)
@@ -186,16 +157,16 @@ class BirthdayActivationRuntimeTest {
         val alternatives = qualifying.joinToString("|") { Regex.escape(it.uid) }
 
         withActivationSettings(seeded) { settings ->
-            awaitSwitch(settings, on = true, "PREREQUISITE: the switch reads on: this user's own calendars qualify")
-            // Armed after the screen's own state check, which lists the same members.
+            awaitState(settings, on = true, "PREREQUISITE: the setting reads on: this user's own calendars qualify")
+            // Armed after the state check, which lists the same members.
             val verify = fake.hold("GET", Regex("collection/($alternatives)/member/"))
             val since = fake.uploadDeps.size
-            tapSwitch(settings, on = false)
+            settings.turn(on = false)
             assertTrue("FEATURE_ACTIVATION: turning off verifies a qualifying calendar's members", verify.arrivesWithin(60_000))
             assertEquals("nothing is written before the members are verified", since, fake.uploadDeps.size)
             assertBusy(settings)
             verify.release()
-            awaitSwitch(settings, on = false, "FEATURE_SETTINGS_SWITCH: the switch to read off after the turn-off")
+            awaitState(settings, on = false, "the setting to read off after the turn-off")
 
             for (calendar in qualifying) {
                 val fresh = colMgr.fetch(calendar.uid)
@@ -213,7 +184,7 @@ class BirthdayActivationRuntimeTest {
         }
     }
 
-    @Test fun turningOnAfterARecentCollectionRefreshPublishesTheNewCalendarToTheDashboard() {
+    @Test fun turningOnAfterARecentCollectionRefreshPublishesTheNewCalendarToTheCache() {
         val colMgr = server.collectionManager
         val book = collection(colMgr, Constants.ETEBASE_TYPE_ADDRESS_BOOK, "Contacts", "")
         val contact = uploadItem(book, "contact-alex", VCARD)
@@ -241,10 +212,10 @@ class BirthdayActivationRuntimeTest {
             val fetchKey = "${account.name}\u0000$generation"
             var created = ""
             withSettings { settings ->
-                awaitSwitch(settings, on = false, "PREREQUISITE: the switch reads off: no calendar qualifies")
+                awaitState(settings, on = false, "PREREQUISITE: the setting reads off: no calendar qualifies")
                 val newCalendarMembers = fake.hold("GET", Regex("collection/(?!($known)/)[^/]+/member/"))
                 val since = fake.uploadDeps.size
-                tapSwitch(settings, on = true)
+                settings.turn(on = true)
                 assertTrue("FEATURE_ACTIVATION: turning on verifies a new calendar's members before filling it",
                     newCalendarMembers.arrivesWithin(60_000))
                 created = MEMBER_PATH.find(newCalendarMembers.request!!)!!.groupValues[1]
@@ -273,7 +244,7 @@ class BirthdayActivationRuntimeTest {
                 // The server lists a collection's creator as its only, Admin, member.
                 fake.setMembers(created, listOf(username to ADMIN))
                 newCalendarMembers.release()
-                awaitSwitch(settings, on = true, "FEATURE_SETTINGS_SWITCH: the switch to read on after the turn-on")
+                awaitState(settings, on = true, "the setting to read on after the turn-on")
 
                 // The server side succeeded before the cache is looked at.
                 assertEquals("FEATURE_ACTIVATION: exactly one calendar is created", seeded + created, fake.collectionUids())
@@ -290,15 +261,11 @@ class BirthdayActivationRuntimeTest {
                 assertTrue("FEATURE_ACTIVATION_CACHE: the new calendar is published in this account's cache after the turn-on " +
                     "[recentFetchEntryUnchanged=$entryUnchanged]", created in cachedCalendarUids(account, colMgr))
             }
-            // Back on the dashboard, which loads its Calendars list from this account's cache.
-            withDashboard { dashboard ->
-                waitUntil("FEATURE_ACTIVATION_CACHE: the dashboard to list the new calendar") { created in dashboardCalendarUids(dashboard) }
-            }
         }
     }
 
     /**
-     * C5: a turn-off whose cleanup did not finish leaves the calendar retired, so the switch reads off; the leftover
+     * C5: a turn-off whose cleanup did not finish leaves the calendar retired, so the setting reads off; the leftover
      * generated event is not touched by passive maintenance (C4), and the next explicit turn-on removes it.
      */
     @Test fun turningOnAgainAfterAnUnfinishedTurnOffRemovesTheRemainingGeneratedEvents() {
@@ -315,12 +282,12 @@ class BirthdayActivationRuntimeTest {
 
         withActivationSettings(seeded) { settings ->
             val (account, generation) = checkNotNull(activationIdentity)
-            awaitSwitch(settings, on = true, "PREREQUISITE: the switch reads on")
+            awaitState(settings, on = true, "PREREQUISITE: the setting reads on")
             // The retirement (the calendar's own root-item transaction) passes; the cleanup after it is parked.
             val cleanup = fake.hold("POST", writes, skip = 1)
             assertEquals("PREREQUISITE: no scripted answer is armed", 0, fake.pendingAnswers())
             val since = fake.uploadDeps.size
-            tapSwitch(settings, on = false)
+            settings.turn(on = false)
             assertTrue("PREREQUISITE: the turn-off reaches the cleanup of the retired calendar", cleanup.arrivesWithin(60_000))
             val retired = colMgr.fetch(calendar.uid)
             assertEquals("PREREQUISITE: the calendar is retired before its cleanup", MARKER_RETIRED, String(retired.content, Charsets.UTF_8))
@@ -331,12 +298,11 @@ class BirthdayActivationRuntimeTest {
                 // Only the parked cleanup of this calendar is answered with a server error, and it is not applied.
                 fake.answer("POST", writes, 500)
                 cleanup.release()
-                awaitSwitch(settings, on = false, "FEATURE_SETTINGS_SWITCH: the switch to read off after the unfinished turn-off")
+                awaitState(settings, on = false, "the setting to read off after the unfinished turn-off")
                 assertEquals("PREREQUISITE: the armed failure was consumed by that cleanup", 0, fake.pendingAnswers())
             } finally {
                 fake.clearAnswers()
             }
-            assertNull("FEATURE_SETTINGS_SWITCH: the state read matches the one asked for, so no error is shown", switchState(settings).summary)
             val afterFirst = colMgr.fetch(calendar.uid)
             assertEquals("PREREQUISITE: the calendar stays retired", MARKER_RETIRED, String(afterFirst.content, Charsets.UTF_8))
             assertEquals("PREREQUISITE: the failed cleanup changed no root", retired.etag, afterFirst.etag)
@@ -357,13 +323,13 @@ class BirthdayActivationRuntimeTest {
             // The next explicit turn-on, with every route answering normally.
             val newCalendarMembers = fake.hold("GET", Regex("collection/(?!($known)/)[^/]+/member/"))
             val again = fake.uploadDeps.size
-            tapSwitch(settings, on = true)
+            settings.turn(on = true)
             assertTrue("PREREQUISITE: the turn-on verifies its new calendar's members", newCalendarMembers.arrivesWithin(60_000))
             val created = MEMBER_PATH.find(newCalendarMembers.request!!)!!.groupValues[1]
             assertBusy(settings)
             fake.setMembers(created, listOf(username to ADMIN))
             newCalendarMembers.release()
-            awaitSwitch(settings, on = true, "the switch to read on after the turn-on")
+            awaitState(settings, on = true, "the setting to read on after the turn-on")
 
             val after = colMgr.fetch(calendar.uid)
             assertFalse("the retired calendar is kept", after.isDeleted)
@@ -380,11 +346,10 @@ class BirthdayActivationRuntimeTest {
     }
 
     /**
-     * The real Settings switch (C5, C7): disabled while its read-only state check runs, then showing the server's state;
-     * a change never flips it before the server answers; a turn that fails and leaves another state shows one short error
-     * as its summary, and the next change that succeeds clears it. Nothing is written by opening the screen.
+     * The setting (C5, C7) reads the server's state and writes nothing by reading it. A change that fails leaves the
+     * state it was in and says so, and the next one can succeed.
      */
-    @Test fun theSettingsSwitchShowsTheServerStateAndAFailedChangeInline() {
+    @Test fun theSettingReadsTheServerStateAndAFailedChangeLeavesIt() {
         val colMgr = server.collectionManager
         val book = collection(colMgr, Constants.ETEBASE_TYPE_ADDRESS_BOOK, "Contacts", "")
         uploadItem(book, "contact-alex", VCARD)
@@ -393,446 +358,107 @@ class BirthdayActivationRuntimeTest {
         uploadItem(calendar, "ordinary-dentist", ORDINARY_ICS)
         val seeded = fake.collectionUids()
         val known = seeded.joinToString("|") { Regex.escape(it) }
-        val error = context.getString(R.string.settings_birthdays_failed)
-        // The screen's own state check lists this calendar's members; it is parked there.
-        val check = fake.hold("GET", Regex("collection/${Regex.escape(calendar.uid)}/member/"))
 
-        withActivationAccount(seeded) {
-            val (account, _) = checkNotNull(activationIdentity)
+        withActivationSettings(seeded) { settings ->
             // An existing install that had the retired per-account opt-in stored as off: the marker decides, and the
             // stored value is never read, migrated or cleared.
-            manager.setUserData(account, LEGACY_BIRTHDAYS_FLAG, "false")
+            manager.setUserData(settings.account, LEGACY_BIRTHDAYS_FLAG, "false")
             val uploads = fake.uploadDeps.size
             val requests = fake.requests.size
-            withSettings(settled = false) { settings ->
-                assertTrue("PREREQUISITE: the screen's state check reaches the member list", check.arrivesWithin(60_000))
-                switchState(settings).let {
-                    assertFalse("FEATURE_SETTINGS_SWITCH: the switch is disabled while the state is unknown", it.enabled)
-                    assertFalse("FEATURE_SETTINGS_SWITCH: an unknown state is not shown as on", it.checked)
-                    assertNull("FEATURE_SETTINGS_SWITCH: the switch has no summary", it.summary)
-                }
-                check.release()
-                awaitSwitch(settings, on = true, "FEATURE_SETTINGS_SWITCH: the switch to show the checked state")
-                assertEquals("FEATURE_SETTINGS_SWITCH: opening the screen writes nothing", uploads, fake.uploadDeps.size)
-                assertTrue("FEATURE_SETTINGS_SWITCH: opening the screen creates nothing",
-                    fake.requests.drop(requests).none { it.substringBefore('?') == "POST collection/" })
+            awaitState(settings, on = true, "the setting to read the server's state")
+            assertEquals("reading writes nothing", uploads, fake.uploadDeps.size)
+            assertTrue("reading creates nothing", fake.requests.drop(requests).none { it.substringBefore('?') == "POST collection/" })
 
-                // Off, as the server then says.
-                tapSwitch(settings, on = false)
-                awaitSwitch(settings, on = false, "FEATURE_SETTINGS_SWITCH: the switch to read off after the turn-off")
-                assertEquals("the calendar is retired", MARKER_RETIRED, String(colMgr.fetch(calendar.uid).content, Charsets.UTF_8))
-                assertNull("no error after a turn that reached the state asked for", switchState(settings).summary)
+            settings.turn(on = false)
+            awaitState(settings, on = false, "the setting to read off after the turn-off")
+            assertEquals("the calendar is retired", MARKER_RETIRED, String(colMgr.fetch(calendar.uid).content, Charsets.UTF_8))
+            assertEquals(BirthdayReconciler.RunStatus.DONE, (settings.outcome() as? ContactsWrite.Admitted)?.result?.status)
 
-                // On, but the create is answered with a server error and not applied: the switch reads off again.
-                try {
-                    fake.answer("POST", Regex("collection/"), 500)
-                    tapSwitch(settings, on = true)
-                    awaitSwitch(settings, on = false, "FEATURE_SETTINGS_SWITCH: the switch to read off after the failed turn-on")
-                    assertEquals("PREREQUISITE: the armed failure was consumed by the create", 0, fake.pendingAnswers())
-                } finally {
-                    fake.clearAnswers()
-                }
-                assertEquals("FEATURE_SETTINGS_SWITCH: the failed change shows the short error inline", error, switchState(settings).summary)
-                assertEquals("no calendar was created", seeded, fake.collectionUids())
-
-                // On again, answered normally: the error goes with the next state read.
-                val newCalendarMembers = fake.hold("GET", Regex("collection/(?!($known)/)[^/]+/member/"))
-                tapSwitch(settings, on = true)
-                assertTrue("PREREQUISITE: the turn-on verifies its new calendar's members", newCalendarMembers.arrivesWithin(60_000))
-                assertEquals("FEATURE_SETTINGS_SWITCH: the error stays while the change runs", error, switchState(settings).summary)
-                val created = MEMBER_PATH.find(newCalendarMembers.request!!)!!.groupValues[1]
-                fake.setMembers(created, listOf(username to ADMIN))
-                newCalendarMembers.release()
-                awaitSwitch(settings, on = true, "FEATURE_SETTINGS_SWITCH: the switch to read on after the turn-on")
-                assertNull("FEATURE_SETTINGS_SWITCH: a known state clears the error", switchState(settings).summary)
+            // On, but the create is answered with a server error and not applied: the setting reads off again.
+            try {
+                fake.answer("POST", Regex("collection/"), 500)
+                settings.turn(on = true)
+                awaitState(settings, on = false, "the setting to read off after the failed turn-on")
+                assertEquals("PREREQUISITE: the armed failure was consumed by the create", 0, fake.pendingAnswers())
+            } finally {
+                fake.clearAnswers()
             }
-            assertEquals("the retired opt-in value is left as stored", "false", manager.getUserData(account, LEGACY_BIRTHDAYS_FLAG))
+            assertNotEquals("the failed change is not reported as done", BirthdayReconciler.RunStatus.DONE,
+                (settings.outcome() as? ContactsWrite.Admitted)?.result?.status)
+            assertEquals("no calendar was created", seeded, fake.collectionUids())
+
+            val newCalendarMembers = fake.hold("GET", Regex("collection/(?!($known)/)[^/]+/member/"))
+            settings.turn(on = true)
+            assertTrue("PREREQUISITE: the turn-on verifies its new calendar's members", newCalendarMembers.arrivesWithin(60_000))
+            val created = MEMBER_PATH.find(newCalendarMembers.request!!)!!.groupValues[1]
+            fake.setMembers(created, listOf(username to ADMIN))
+            newCalendarMembers.release()
+            awaitState(settings, on = true, "the setting to read on after the turn-on")
+            assertEquals("the retired opt-in value is left as stored", "false",
+                manager.getUserData(settings.account, LEGACY_BIRTHDAYS_FLAG))
         }
     }
 
-    @Test fun pausedContactsLeavesBirthdaysCheckedAndLinksToTheSameAccount() {
+    @Test fun pausedContactsLeavesBirthdaysOnAndRefusesAChange() {
         val colMgr = server.collectionManager
         val calendar = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Birthdays", MARKER_ACTIVE)
         fake.setMembers(calendar.uid, listOf(username to ADMIN))
-        withActivationAccount(fake.collectionUids()) {
-            val (account, generation) = checkNotNull(activationIdentity)
+        withActivationSettings(fake.collectionUids()) { settings ->
             val policy = SystemSyncPolicy(context)
             val contacts = SystemSyncPolicy.Type.CONTACTS
-            policy.setMode(account, generation, contacts, SystemSyncPolicy.Mode.WEB_ONLY)
-            waitUntil("Contacts pause settles") {
-                policy.reconcile(account, generation, contacts) == SystemSyncPolicy.Result.APPLIED
+            fun settle(description: String) = waitUntil(description) {
+                policy.reconcile(settings.account, settings.generation, contacts) == SystemSyncPolicy.Result.APPLIED
             }
+            policy.setMode(settings.account, settings.generation, contacts, SystemSyncPolicy.Mode.WEB_ONLY)
+            settle("Contacts pause settles")
             val uploads = fake.uploadDeps.size
-            withSettings { settings ->
-                assertBirthdaysBlocked(settings, R.string.settings_birthdays_contacts_paused, checked = true)
-                assertEquals(MARKER_ACTIVE, String(colMgr.fetch(calendar.uid).content, Charsets.UTF_8))
-                assertEquals(uploads, fake.uploadDeps.size)
-                openContacts(settings)
-                policy.setMode(account, generation, contacts, SystemSyncPolicy.Mode.BOTH)
-                waitUntil("Contacts enablement settles") {
-                    policy.reconcile(account, generation, contacts) == SystemSyncPolicy.Result.APPLIED
-                }
-                waitUntil("Birthdays rechecks Contacts on the same screen") { switchState(settings).enabled }
-                tapSwitch(settings, on = false)
-                awaitSwitch(settings, on = false, "Birthdays turns off after Contacts settles")
-                assertEquals(MARKER_RETIRED, String(colMgr.fetch(calendar.uid).content, Charsets.UTF_8))
-            }
+            assertEquals(ContactsWriterBlock.PAUSED, settings.block)
+            assertEquals(State.ON, settings.state)
+            settings.turn(on = false)
+            assertEquals(ContactsWrite.Refused(ContactsWriterBlock.PAUSED), settings.outcome())
+            assertEquals(MARKER_ACTIVE, String(colMgr.fetch(calendar.uid).content, Charsets.UTF_8))
+            assertEquals(uploads, fake.uploadDeps.size)
+
+            policy.setMode(settings.account, settings.generation, contacts, SystemSyncPolicy.Mode.BOTH)
+            settle("Contacts enablement settles")
+            waitUntil("Birthdays sees that Contacts sync again") { settings.block == null }
+            settings.turn(on = false)
+            awaitState(settings, on = false, "Birthdays turns off after Contacts settles")
+            assertEquals(MARKER_RETIRED, String(colMgr.fetch(calendar.uid).content, Charsets.UTF_8))
         }
     }
 
-    @Test fun enablingContactsLeavesBirthdaysUncheckedUntilTheTransitionSettles() {
+    @Test fun enablingContactsLeavesBirthdaysOffUntilTheTransitionSettles() {
         val colMgr = server.collectionManager
         val calendar = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Birthdays", MARKER_RETIRED)
         fake.setMembers(calendar.uid, listOf(username to ADMIN))
-        withActivationAccount(fake.collectionUids()) {
-            val (account, generation) = checkNotNull(activationIdentity)
+        withActivationSettings(fake.collectionUids()) { settings ->
             val policy = SystemSyncPolicy(context)
             val contacts = SystemSyncPolicy.Type.CONTACTS
+            fun settle(description: String) = waitUntil(description) {
+                policy.reconcile(settings.account, settings.generation, contacts) == SystemSyncPolicy.Result.APPLIED
+            }
             val previousPermission = SystemSyncPolicy.permissionGrantedForTesting
             SystemSyncPolicy.permissionGrantedForTesting = { false }
             try {
-                policy.setMode(account, generation, contacts, SystemSyncPolicy.Mode.WEB_ONLY)
-                waitUntil("Contacts pause settles") {
-                    policy.reconcile(account, generation, contacts) == SystemSyncPolicy.Result.APPLIED
-                }
+                policy.setMode(settings.account, settings.generation, contacts, SystemSyncPolicy.Mode.WEB_ONLY)
+                settle("Contacts pause settles")
                 assertEquals(SystemSyncPolicy.Result.WAITING,
-                    policy.setMode(account, generation, contacts, SystemSyncPolicy.Mode.BOTH))
+                    policy.setMode(settings.account, settings.generation, contacts, SystemSyncPolicy.Mode.BOTH))
                 val uploads = fake.uploadDeps.size
-                withSettings { settings ->
-                    assertBirthdaysBlocked(settings, R.string.settings_birthdays_contacts_enabling, checked = false)
-                    assertEquals(MARKER_RETIRED, String(colMgr.fetch(calendar.uid).content, Charsets.UTF_8))
-                    assertEquals(uploads, fake.uploadDeps.size)
-                    openContacts(settings)
-                    waitUntil("Birthdays still shows Contacts enabling") {
-                        switchState(settings).summary == context.getString(R.string.settings_birthdays_contacts_enabling)
-                    }
+                assertEquals(ContactsWriterBlock.ENABLING, settings.block)
+                assertEquals(State.OFF, settings.state)
+                settings.turn(on = true)
+                assertEquals(ContactsWrite.Refused(ContactsWriterBlock.ENABLING), settings.outcome())
+                assertEquals(MARKER_RETIRED, String(colMgr.fetch(calendar.uid).content, Charsets.UTF_8))
+                assertEquals(uploads, fake.uploadDeps.size)
 
-                    SystemSyncPolicy.permissionGrantedForTesting = { true }
-                    waitUntil("Contacts enablement settles") {
-                        policy.reconcile(account, generation, contacts) == SystemSyncPolicy.Result.APPLIED
-                    }
-                    waitUntil("Birthdays refreshes on the visible screen") { switchState(settings).enabled }
-                    assertFalse(switchState(settings).checked)
-                    assertNull(switchState(settings).summary)
-                }
+                SystemSyncPolicy.permissionGrantedForTesting = { true }
+                settle("Contacts enablement settles")
+                waitUntil("Birthdays sees that Contacts sync again") { settings.block == null }
+                assertEquals(State.OFF, settings.state)
             } finally {
                 SystemSyncPolicy.permissionGrantedForTesting = previousPermission
-            }
-        }
-    }
-
-    private fun assertBirthdaysBlocked(settings: ActivityScenario<AppSettingsActivity>, reason: Int, checked: Boolean) {
-        waitUntil("Birthdays reads the Contacts blocker") {
-            switchState(settings).summary == context.getString(reason)
-        }
-        settings.onActivity { activity ->
-            val switch = birthdaysSwitch(activity)
-            assertFalse(switch.isEnabled)
-            assertEquals(checked, switch.isChecked)
-            switch.performClick()
-            assertEquals(checked, switch.isChecked)
-            assertFalse(settingsCategory(activity).birthdaysBusy)
-        }
-    }
-
-    private fun openContacts(settings: ActivityScenario<AppSettingsActivity>) {
-        val (account, generation) = checkNotNull(activationIdentity)
-        settings.onActivity { activity ->
-            val link = checkNotNull(settingsCategory(activity).findPreference<Preference>("open_birthdays_contacts_sync"))
-            assertTrue(link.isVisible)
-            assertEquals(activity.getString(R.string.settings_birthdays_open_contacts), link.title)
-            link.performClick()
-            assertEquals(SettingsCategory.SYNC, settingsCategory(activity).category)
-            assertEquals(account, activity.selectedAccount)
-            assertEquals(generation, activity.selectedCreationId)
-        }
-        onView(withText(R.string.settings_carddav)).check(matches(isDisplayed()))
-    }
-
-    @Test fun anActiveBirthdaysCalendarScreenOffersNeitherImportNorMemberManagement() {
-        val colMgr = server.collectionManager
-        val active = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Birthdays", MARKER_ACTIVE)
-        val ordinary = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Family", "")
-        val retired = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Old birthdays", MARKER_RETIRED)
-        val calendars = listOf(active, ordinary, retired)
-        for (calendar in calendars) {
-            fake.setMembers(calendar.uid, listOf(username to ADMIN))
-            uploadItem(calendar, "ordinary-dentist", ORDINARY_ICS)
-        }
-        val seeded = fake.collectionUids()
-        val before = calendars.associate { it.uid to state(colMgr, it.uid) }
-        assertNull("PREREQUISITE: no runtime collection fixture replaces the loaded collection", runtimeFixtureOverride)
-
-        withActivationDashboard(seeded) { _ ->
-            val (account, generation) = checkNotNull(activationIdentity)
-            assertNotEquals("PREREQUISITE: the account name is not the SDK principal", username, account.name)
-            assertEquals("PREREQUISITE: the account's settings hold the SDK principal", username, AccountSettings(context, account).username())
-            assertEquals("PREREQUISITE: the row holds this generation", generation, manager.getUserData(account, AccountSettings.KEY_CREATION_ID))
-
-            // Positive controls first: an ordinary Admin calendar keeps both actions present, visible and enabled; a
-            // retired one keeps Manage members, but like any Birthdays calendar it takes no import.
-            withCollectionScreen(account, generation, ordinary.uid, "Family", "") { sample ->
-                assertTrue("PREREQUISITE: the Family screen offers Import",
-                    sample.getValue(R.id.on_import).let { (visible, enabled) -> visible && enabled })
-                assertTrue("PREREQUISITE: the Family screen offers Manage members",
-                    sample.getValue(R.id.on_manage_members).let { (visible, enabled) -> visible && enabled })
-            }
-            withCollectionScreen(account, generation, retired.uid, "Old birthdays", MARKER_RETIRED) { sample ->
-                assertTrue("PREREQUISITE: the retired calendar's screen offers Manage members",
-                    sample.getValue(R.id.on_manage_members).let { (visible, enabled) -> visible && enabled })
-                assertFalse("FEATURE_BIRTHDAY_COLLECTION_ACTIONS: a retired Birthdays calendar does not offer Import",
-                    sample.getValue(R.id.on_import).first)
-            }
-
-            withCollectionScreen(account, generation, active.uid, "Birthdays", MARKER_ACTIVE) { sample ->
-                // While the active screen is live: nothing was changed, and the exact account generation still owns it.
-                for (calendar in calendars) assertEquals("calendar ${calendar.uid} is unchanged", before.getValue(calendar.uid), state(colMgr, calendar.uid))
-                assertEquals("no calendar is created or removed", seeded, fake.collectionUids())
-                assertTrue("this exact account row is still present", account in manager.getAccountsByType(account.type))
-                assertEquals("the row still holds this generation", generation, manager.getUserData(account, AccountSettings.KEY_CREATION_ID))
-                // plan2 §4: hidden (not visible, or removed), not merely disabled. Enablement of a hidden entry is not asserted.
-                assertFalse("FEATURE_BIRTHDAY_MENU_PRIVACY: active Birthdays calendar does not offer Import", sample.getValue(R.id.on_import).first)
-                assertFalse("FEATURE_BIRTHDAY_MENU_PRIVACY: active Birthdays calendar does not offer Manage members",
-                    sample.getValue(R.id.on_manage_members).first)
-            }
-        }
-    }
-
-    /**
-     * Whole-calendar actions refuse a Birthdays calendar, active or retired: the collection screen offers no Edit, and
-     * an Edit screen opened anyway (as Android restores one) offers neither Save nor Delete and changes nothing when
-     * they are invoked. A Save from a screen that loaded the calendar while it was ordinary is refused once the
-     * server's copy is a Birthdays calendar. An ordinary calendar's Edit and Save still work.
-     */
-    @Test fun aBirthdaysCalendarIsNeverEditedOrDeletedAndAnOrdinaryOneStillIs() {
-        val colMgr = server.collectionManager
-        val active = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Birthdays", MARKER_ACTIVE)
-        val retired = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Old birthdays", MARKER_RETIRED)
-        val ordinary = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Family", "")
-        val markedLater = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Later", "")
-        for (calendar in listOf(active, retired, ordinary, markedLater)) fake.setMembers(calendar.uid, listOf(username to ADMIN))
-        val seeded = fake.collectionUids()
-        assertNull("PREREQUISITE: no runtime collection fixture replaces the loaded collection", runtimeFixtureOverride)
-        val previousDispatch = requestSyncDispatchOverride
-        requestSyncDispatchOverride = { _, _, _ -> }
-        try {
-            withActivationDashboard(seeded) { _ ->
-                val (account, generation) = checkNotNull(activationIdentity)
-                withCollectionScreen(account, generation, ordinary.uid, "Family", "") { sample ->
-                    assertTrue("PREREQUISITE: an ordinary calendar offers Edit", sample.getValue(R.id.on_edit).first)
-                }
-                for ((calendar, name, content) in listOf(Triple(active, "Birthdays", MARKER_ACTIVE), Triple(retired, "Old birthdays", MARKER_RETIRED))) {
-                    withCollectionScreen(account, generation, calendar.uid, name, content) { sample ->
-                        assertFalse("FEATURE_BIRTHDAY_COLLECTION_ACTIONS: the $name calendar does not offer Edit", sample.getValue(R.id.on_edit).first)
-                    }
-                    val before = state(colMgr, calendar.uid)
-                    withEditScreen(account, generation, calendar.uid, name) { scenario, edit, menu ->
-                        assertFalse("FEATURE_BIRTHDAY_COLLECTION_ACTIONS: the $name Edit screen does not offer Save", menu.findItem(R.id.on_save).isVisible)
-                        assertFalse("FEATURE_BIRTHDAY_COLLECTION_ACTIONS: the $name Edit screen does not offer Delete", menu.findItem(R.id.on_delete).isVisible)
-                        scenario.onActivity {
-                            edit.requireView().findViewById<EditText>(R.id.display_name).setText("Renamed")
-                            edit.onOptionsItemSelected(menu.findItem(R.id.on_save))
-                            edit.onOptionsItemSelected(menu.findItem(R.id.on_delete))
-                        }
-                        assertFalse("FEATURE_BIRTHDAY_COLLECTION_ACTIONS: nothing is saving", loading(scenario))
-                    }
-                    assertEquals("FEATURE_BIRTHDAY_COLLECTION_ACTIONS: the $name calendar is unchanged", before, state(colMgr, calendar.uid))
-                }
-
-                withEditScreen(account, generation, markedLater.uid, "Later") { scenario, edit, menu ->
-                    assertTrue("PREREQUISITE: the screen loaded an ordinary calendar and offers Save", menu.findItem(R.id.on_save).isVisible)
-                    val marked = colMgr.fetch(markedLater.uid).also { it.setContent(MARKER_ACTIVE) }
-                    colMgr.upload(marked)
-                    val before = state(colMgr, markedLater.uid)
-                    scenario.onActivity {
-                        edit.requireView().findViewById<EditText>(R.id.display_name).setText("Renamed")
-                        edit.onOptionsItemSelected(menu.findItem(R.id.on_save))
-                    }
-                    waitUntil("the refused Save to end") { !loading(scenario) }
-                    assertEquals("FEATURE_BIRTHDAY_COLLECTION_ACTIONS: a Save is refused once the server's copy is a Birthdays calendar",
-                        before, state(colMgr, markedLater.uid))
-                }
-
-                withEditScreen(account, generation, ordinary.uid, "Family") { scenario, edit, menu ->
-                    assertTrue("an ordinary calendar's Edit screen offers Save", menu.findItem(R.id.on_save).isVisible)
-                    assertTrue("and Delete", menu.findItem(R.id.on_delete).isVisible)
-                    scenario.onActivity {
-                        edit.requireView().findViewById<EditText>(R.id.display_name).setText("Family renamed")
-                        edit.onOptionsItemSelected(menu.findItem(R.id.on_save))
-                    }
-                    waitUntil("an ordinary calendar's Save to reach the server") { colMgr.fetch(ordinary.uid).meta.name == "Family renamed" }
-                }
-            }
-        } finally {
-            requestSyncDispatchOverride = previousDispatch
-        }
-    }
-
-    /**
-     * A Save of an ordinary calendar that the server answers after the app was left: the screen is stopped and its
-     * state is saved while the upload is parked, so closing the Edit screen at once would throw from the fragment
-     * manager. The server already has the save; the Edit screen waits and closes when it is shown again.
-     */
-    @Test fun aSaveThatFinishesWhileTheScreenIsStoppedClosesTheEditScreenWhenItIsShownAgain() {
-        val colMgr = server.collectionManager
-        val ordinary = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Family", "")
-        fake.setMembers(ordinary.uid, listOf(username to ADMIN))
-        val seeded = fake.collectionUids()
-        val previousDispatch = requestSyncDispatchOverride
-        requestSyncDispatchOverride = { _, _, _ -> }
-        try {
-            withActivationDashboard(seeded) { _ ->
-                val (account, generation) = checkNotNull(activationIdentity)
-                withEditScreen(account, generation, ordinary.uid, "Family") { scenario, edit, menu ->
-                    val upload = fake.hold("POST", Regex("collection/${Regex.escape(ordinary.uid)}/item/(batch|transaction)/"))
-                    var shownBefore: Any? = null
-                    scenario.onActivity { activity ->
-                        shownBefore = ViewModelProvider(activity).get(CollectionViewModel::class.java).value
-                        edit.requireView().findViewById<EditText>(R.id.display_name).setText("Family renamed")
-                        edit.onOptionsItemSelected(menu.findItem(R.id.on_save))
-                    }
-                    check(upload.arrivesWithin(30_000)) { "the Save upload never arrived; requests: " + fake.requests.takeLast(12) }
-                    scenario.moveToState(Lifecycle.State.CREATED)
-                    var saved = false
-                    scenario.onActivity { saved = it.supportFragmentManager.isStateSaved }
-                    assertTrue("PREREQUISITE: the screen is stopped and its state is saved while the upload is parked", saved)
-
-                    upload.release()
-                    waitUntil("the save to reach the server") { colMgr.fetch(ordinary.uid).meta.name == "Family renamed" }
-                    waitUntil("the saved calendar to be read back for the screen") {
-                        var replaced = false
-                        scenario.onActivity { replaced = ViewModelProvider(it).get(CollectionViewModel::class.java).value !== shownBefore }
-                        replaced
-                    }
-                    // Let the pending navigation run on the main thread while the state is still saved.
-                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                    scenario.onActivity { activity ->
-                        assertTrue("the state is still saved", activity.supportFragmentManager.isStateSaved)
-                        assertTrue("the Edit screen waits while the screen is stopped",
-                            activity.supportFragmentManager.findFragmentById(R.id.fragment_container) is EditCollectionFragment)
-                    }
-
-                    scenario.moveToState(Lifecycle.State.RESUMED)
-                    waitUntil("the Edit screen to close once the screen is shown again") {
-                        var closed = false
-                        scenario.onActivity {
-                            closed = it.supportFragmentManager.findFragmentById(R.id.fragment_container) is ViewCollectionFragment
-                        }
-                        closed
-                    }
-                    waitUntil("the Save to end") { !loading(scenario) }
-                }
-            }
-        } finally {
-            requestSyncDispatchOverride = previousDispatch
-        }
-    }
-
-    /**
-     * The same for a new calendar: the server takes the Create while the screen is stopped, and the new calendar opens
-     * when the screen is shown again instead of the Create screen throwing from the fragment manager.
-     */
-    @Test fun aCreateThatFinishesWhileTheScreenIsStoppedOpensTheNewCalendarWhenItIsShownAgain() {
-        val seeded = fake.collectionUids()
-        val previousDispatch = requestSyncDispatchOverride
-        requestSyncDispatchOverride = { _, _, _ -> }
-        try {
-            withActivationDashboard(seeded) { _ ->
-                val (account, generation) = checkNotNull(activationIdentity)
-                ActivityScenario.launch<CollectionActivity>(
-                    CollectionActivity.newCreateCollectionIntent(context, account, generation, Constants.ETEBASE_TYPE_CALENDAR)).use { scenario ->
-                    waitUntil("PREREQUISITE: the Create screen to hold a new calendar") {
-                        var ready = false
-                        scenario.onActivity { activity ->
-                            val create = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as? EditCollectionFragment
-                            ready = create != null && create.isResumed &&
-                                ViewModelProvider(activity).get(CollectionViewModel::class.java).value != null
-                        }
-                        ready
-                    }
-                    val upload = fake.hold("POST", Regex("collection/"))
-                    var shownBefore: Any? = null
-                    scenario.onActivity { activity ->
-                        shownBefore = ViewModelProvider(activity).get(CollectionViewModel::class.java).value
-                        val create = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment
-                        create.requireView().findViewById<EditText>(R.id.display_name).setText("Created while stopped")
-                        create.onOptionsItemSelected(MenuBuilder(activity).add(0, R.id.on_save, 0, "Save"))
-                    }
-                    check(upload.arrivesWithin(30_000)) { "the Create upload never arrived; requests: " + fake.requests.takeLast(12) }
-                    scenario.moveToState(Lifecycle.State.CREATED)
-                    var saved = false
-                    scenario.onActivity { saved = it.supportFragmentManager.isStateSaved }
-                    assertTrue("PREREQUISITE: the screen is stopped and its state is saved while the upload is parked", saved)
-
-                    upload.release()
-                    waitUntil("the new calendar to reach the server") { (fake.collectionUids() - seeded).size == 1 }
-                    waitUntil("the new calendar to be read back for the screen") {
-                        var replaced = false
-                        scenario.onActivity { replaced = ViewModelProvider(it).get(CollectionViewModel::class.java).value !== shownBefore }
-                        replaced
-                    }
-                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                    scenario.onActivity { activity ->
-                        assertTrue("the state is still saved", activity.supportFragmentManager.isStateSaved)
-                        assertTrue("the Create screen waits while the screen is stopped",
-                            activity.supportFragmentManager.findFragmentById(R.id.fragment_container) is EditCollectionFragment)
-                    }
-
-                    scenario.moveToState(Lifecycle.State.RESUMED)
-                    waitUntil("the new calendar to open once the screen is shown again") {
-                        var opened = false
-                        scenario.onActivity {
-                            opened = it.supportFragmentManager.findFragmentById(R.id.fragment_container) is ViewCollectionFragment
-                        }
-                        opened
-                    }
-                    waitUntil("the Save to end") { !loading(scenario) }
-                }
-            }
-        } finally {
-            requestSyncDispatchOverride = previousDispatch
-        }
-    }
-
-    @Test fun anActiveBirthdaysCalendarSendsNoInvitationRequest() {
-        val colMgr = server.collectionManager
-        val active = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Birthdays", MARKER_ACTIVE)
-        val ordinary = collection(colMgr, Constants.ETEBASE_TYPE_CALENDAR, "Family", "")
-        val calendars = listOf(active, ordinary)
-        for (calendar in calendars) {
-            fake.setMembers(calendar.uid, listOf(username to ADMIN))
-            uploadItem(calendar, "ordinary-dentist", ORDINARY_ICS)
-        }
-        val seeded = fake.collectionUids()
-        val before = calendars.associate { it.uid to state(colMgr, it.uid) }
-        val membersBefore = calendars.associate { it.uid to members(colMgr, it.uid) }
-        assertNull("PREREQUISITE: no runtime collection fixture replaces the loaded collection", runtimeFixtureOverride)
-
-        withActivationDashboard(seeded) { _ ->
-            val (account, generation) = checkNotNull(activationIdentity)
-            assertNotEquals("PREREQUISITE: the account name is not the SDK principal", username, account.name)
-            assertEquals("PREREQUISITE: the account's settings hold the SDK principal", username, AccountSettings(context, account).username())
-            assertEquals("PREREQUISITE: the row holds this generation", generation, manager.getUserData(account, AccountSettings.KEY_CREATION_ID))
-
-            // Positive control first: for an ordinary Admin calendar the real add-member step reaches the invitation
-            // service (the stand-in answers that user lookup with a not-found error, so nothing is invited).
-            withInvitationAttempt(account, generation, ordinary.uid, "Family", OTHER_MEMBER) { requests, _ ->
-                assertTrue("PREREQUISITE: the add-member step for the ordinary calendar reaches the invitation service",
-                    requests.any(::isInvitationRequest))
-            }
-
-            withInvitationAttempt(account, generation, active.uid, "Birthdays", OTHER_MEMBER) { requests, ended ->
-                // While the active screen is live: nothing was changed, and the exact account generation still owns it.
-                for (calendar in calendars) {
-                    assertEquals("calendar ${calendar.uid} is unchanged", before.getValue(calendar.uid), state(colMgr, calendar.uid))
-                    assertEquals("the members of ${calendar.uid} are unchanged", membersBefore.getValue(calendar.uid), members(colMgr, calendar.uid))
-                }
-                assertEquals("no calendar is created or removed", seeded, fake.collectionUids())
-                assertTrue("this exact account row is still present", account in manager.getAccountsByType(account.type))
-                assertEquals("the row still holds this generation", generation, manager.getUserData(account, AccountSettings.KEY_CREATION_ID))
-                assertFalse("FEATURE_BIRTHDAY_INVITE_PRIVACY: active Birthdays calendar sends no invitation request",
-                    requests.any(::isInvitationRequest))
-                assertTrue("FEATURE_BIRTHDAY_INVITE_PRIVACY: the refused add-member step has ended", ended)
             }
         }
     }
@@ -852,7 +478,7 @@ class BirthdayActivationRuntimeTest {
         val memberCheck = Regex("collection/${Regex.escape(witness.uid)}/member/")
         val passes = { fake.requests.count { memberCheck.matches(it.substringAfter(' ').substringBefore('?')) } }
 
-        withActivationDashboard(seeded) { _ ->
+        withActivationAccount(seeded) {
             val (account, generation) = checkNotNull(activationIdentity)
             val admitted = SyncStatusStore(context).identity(account, generation)
 
@@ -919,7 +545,7 @@ class BirthdayActivationRuntimeTest {
         val dispatched = CopyOnWriteArrayList<Triple<Account?, String, Bundle>>()
         requestSyncDispatchOverride = { requested, authority, extras -> dispatched += Triple(requested, authority, Bundle(extras)) }
         try {
-            withActivationDashboard(seeded) { _ ->
+            withActivationAccount(seeded) {
                 val (account, generation) = checkNotNull(activationIdentity)
                 val store = SyncStatusStore(context)
                 fun calendarRequests() = dispatched.filter { it.second == CalendarContract.AUTHORITY }
@@ -990,7 +616,7 @@ class BirthdayActivationRuntimeTest {
         val passes = { fake.requests.count { memberCheck.matches(it.substringAfter(' ').substringBefore('?')) } }
         fun liveContents() = state(colMgr, calendar.uid).items.values.filter { !it.deleted }.map { it.content }.sorted()
 
-        withActivationDashboard(seeded) { _ ->
+        withActivationAccount(seeded) {
             val (account, generation) = checkNotNull(activationIdentity)
             val admitted = SyncStatusStore(context).identity(account, generation)
 
@@ -1035,166 +661,6 @@ class BirthdayActivationRuntimeTest {
         }
     }
 
-    // ---- fixture ----
-
-    /**
-     * Opens the real collection screen for exactly [uid] of this account generation, waits until its own
-     * [ViewCollectionFragment] shows the loaded calendar [name], checks the loaded model, and hands [inspect] the raw
-     * (visible, enabled) state of Import and Manage members that the fragment's own onCreateOptionsMenu and
-     * onPrepareOptionsMenu leave on its real menu, while the screen is still live. An entry absent from the menu is
-     * (false, false). This samples the fragment's menu code, not the rendered action-bar popup. Nothing is invoked.
-     */
-    private fun withCollectionScreen(account: Account, generation: String, uid: String, name: String, content: String,
-        inspect: (Map<Int, Pair<Boolean, Boolean>>) -> Unit) {
-        ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation, uid)).use { scenario ->
-            waitUntil("PREREQUISITE: the collection screen to show the loaded calendar \"$name\"") {
-                var shown = false
-                scenario.onActivity { activity ->
-                    val screen = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as? ViewCollectionFragment
-                    val loaded = ViewModelProvider(activity).get(CollectionViewModel::class.java).value
-                    shown = screen != null && screen.isResumed && loaded?.col?.uid == uid &&
-                        screen.view?.findViewById<TextView>(R.id.display_name)?.text?.toString() == name
-                }
-                shown
-            }
-            var sample = emptyMap<Int, Pair<Boolean, Boolean>>()
-            scenario.onActivity { activity ->
-                val screen = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
-                val loaded = requireNotNull(ViewModelProvider(activity).get(CollectionViewModel::class.java).value)
-                assertEquals("PREREQUISITE: the screen belongs to this account, generation and calendar",
-                    CollectionLifecycleIdentity.existing(account, generation, uid, Constants.ETEBASE_TYPE_CALENDAR),
-                    CollectionLifecycleIdentity.from(screen.arguments))
-                assertEquals("PREREQUISITE: the loaded collection is a calendar", Constants.ETEBASE_TYPE_CALENDAR, loaded.collectionType)
-                assertEquals("PREREQUISITE: the loaded calendar is Admin for this user", CollectionAccessLevel.Admin, loaded.col.accessLevel)
-                assertEquals("PREREQUISITE: the loaded calendar keeps its content", content, String(loaded.col.content, Charsets.UTF_8))
-                val menu = MenuBuilder(activity)
-                screen.onCreateOptionsMenu(menu, activity.menuInflater)
-                screen.onPrepareOptionsMenu(menu)
-                assertNotNull("PREREQUISITE: the screen's own menu is inflated", menu.findItem(R.id.on_export))
-                sample = listOf(R.id.on_import, R.id.on_manage_members, R.id.on_edit).associateWith { id ->
-                    menu.findItem(id)?.let { it.isVisible to it.isEnabled } ?: (false to false)
-                }
-            }
-            inspect(sample)
-        }
-    }
-
-    /**
-     * Opens the real collection screen for exactly [uid], then its [EditCollectionFragment] on top, as the Edit action
-     * or a restored screen shows it, waits until it shows the loaded calendar [name], and hands [inspect] the scenario,
-     * the screen and its prepared menu.
-     */
-    private fun withEditScreen(account: Account, generation: String, uid: String, name: String,
-        inspect: (ActivityScenario<CollectionActivity>, EditCollectionFragment, Menu) -> Unit) {
-        ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation, uid)).use { scenario ->
-            waitUntil("PREREQUISITE: the collection screen to load \"$name\"") {
-                var loaded = false
-                scenario.onActivity { activity ->
-                    loaded = ViewModelProvider(activity).get(CollectionViewModel::class.java).value?.col?.uid == uid
-                }
-                loaded
-            }
-            scenario.onActivity { activity ->
-                val identity = CollectionLifecycleIdentity.existing(account, generation, uid, Constants.ETEBASE_TYPE_CALENDAR)
-                activity.supportFragmentManager.beginTransaction()
-                    .replace(R.id.fragment_container, EditCollectionFragment.newInstance(identity, false))
-                    .addToBackStack(EditCollectionFragment::class.java.name)
-                    .commit()
-                activity.supportFragmentManager.executePendingTransactions()
-            }
-            waitUntil("PREREQUISITE: the Edit screen to show \"$name\"") {
-                var shown = false
-                scenario.onActivity { activity ->
-                    val edit = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as? EditCollectionFragment
-                    shown = edit != null && edit.isResumed &&
-                        edit.view?.findViewById<EditText>(R.id.display_name)?.text?.toString() == name
-                }
-                shown
-            }
-            lateinit var edit: EditCollectionFragment
-            lateinit var menu: Menu
-            scenario.onActivity { activity ->
-                edit = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment
-                menu = MenuBuilder(activity).also {
-                    edit.onCreateOptionsMenu(it, activity.menuInflater)
-                    edit.onPrepareOptionsMenu(it)
-                }
-            }
-            inspect(scenario, edit, menu)
-        }
-    }
-
-    private fun loading(scenario: ActivityScenario<CollectionActivity>): Boolean {
-        var loading = false
-        scenario.onActivity { loading = ViewModelProvider(it).get(LoadingViewModel::class.java).isLoading }
-        return loading
-    }
-
-    /**
-     * Opens the real collection screen for exactly [uid] of this account generation, waits until its own
-     * [ViewCollectionFragment] shows the loaded calendar [name], then starts the real [AddMemberFragment] for
-     * [invitee] with a ReadWrite action from the activity's own [MemberActionViewModel], as the members screen's Add
-     * dialog does. It waits until an invitation request reaches the stand-in or that step has ended, and hands
-     * [inspect] every request sent since the step started and whether the step has ended, while the screen is live.
-     */
-    private fun withInvitationAttempt(account: Account, generation: String, uid: String, name: String, invitee: String,
-        inspect: (List<String>, Boolean) -> Unit) {
-        ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation, uid)).use { scenario ->
-            waitUntil("PREREQUISITE: the collection screen to show the loaded calendar \"$name\"") {
-                var shown = false
-                scenario.onActivity { activity ->
-                    val screen = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as? ViewCollectionFragment
-                    val loaded = ViewModelProvider(activity).get(CollectionViewModel::class.java).value
-                    shown = screen != null && screen.isResumed && loaded?.col?.uid == uid &&
-                        screen.view?.findViewById<TextView>(R.id.display_name)?.text?.toString() == name
-                }
-                shown
-            }
-            val since = fake.requests.size
-            scenario.onActivity { activity ->
-                val identity = CollectionLifecycleIdentity.existing(account, generation, uid, Constants.ETEBASE_TYPE_CALENDAR)
-                val screen = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
-                assertEquals("PREREQUISITE: the screen belongs to this account, generation and calendar",
-                    identity, CollectionLifecycleIdentity.from(screen.arguments))
-                assertEquals("PREREQUISITE: the loaded calendar is Admin for this user", CollectionAccessLevel.Admin,
-                    requireNotNull(ViewModelProvider(activity).get(CollectionViewModel::class.java).value).col.accessLevel)
-                val actions = ViewModelProvider(activity).get(MemberActionViewModel::class.java)
-                val token = actions.put(invitee, CollectionAccessLevel.ReadWrite)
-                // The step may refuse and dismiss itself within this same transaction (its launch runs on the immediate
-                // main dispatcher), so it is witnessed through its own lifecycle: the real fragment, under this tag, was
-                // created and its onCreate accepted the action (an action it rejects is removed there).
-                var started = false
-                val fragments = activity.supportFragmentManager
-                val witness = object : FragmentManager.FragmentLifecycleCallbacks() {
-                    override fun onFragmentCreated(fm: FragmentManager, f: Fragment, savedInstanceState: Bundle?) {
-                        if (f is AddMemberFragment && f.tag == ADD_MEMBER_TAG && actions.get(token) != null) started = true
-                    }
-                }
-                fragments.registerFragmentLifecycleCallbacks(witness, false)
-                try {
-                    AddMemberFragment.newInstance(identity, token).show(fragments, ADD_MEMBER_TAG)
-                    fragments.executePendingTransactions()
-                } finally {
-                    fragments.unregisterFragmentLifecycleCallbacks(witness)
-                }
-                assertTrue("PREREQUISITE: the add-member step has started", started)
-            }
-            var ended = false
-            waitUntil("the add-member step to send an invitation request or to end") {
-                scenario.onActivity { ended = it.supportFragmentManager.findFragmentByTag(ADD_MEMBER_TAG) == null }
-                ended || fake.requests.drop(since).any(::isInvitationRequest)
-            }
-            inspect(fake.requests.drop(since), ended)
-        }
-    }
-
-    /** A request line ("<method> <path>?<query>") the stand-in recorded for the invitation service. */
-    private fun isInvitationRequest(line: String): Boolean = line.substringAfter(' ').startsWith("invitation/")
-
-    /** The member list (username, access level) of [uid], read fresh through the pinned SDK. */
-    private fun members(colMgr: CollectionManager, uid: String): List<Pair<String, CollectionAccessLevel>> =
-        colMgr.getMemberManager(colMgr.fetch(uid)).list(FetchOptions()).data.map { it.username to it.accessLevel }
-
     private data class ItemState(val deleted: Boolean, val content: String, val name: String?, val mtime: Long?)
     private data class CollectionState(val root: String, val content: String, val name: String?, val items: Map<String, ItemState>)
 
@@ -1220,50 +686,37 @@ class BirthdayActivationRuntimeTest {
         return item
     }
 
-    /** The Birthdays switch of the open account Settings screen, and whether its state check or turn is still running. */
-    private data class SwitchState(val enabled: Boolean, val checked: Boolean, val summary: String?, val busy: Boolean)
+    /** The Birthdays switch of the web settings, without its page: it reads the state, and one change runs at a time. */
+    private inner class BirthdaysSetting(val account: Account, val generation: String) : AutoCloseable {
+        private val worker = Executors.newSingleThreadExecutor()
+        private var change: Future<ContactsWrite<BirthdayReconciler.RunResult?>>? = null
+        val state get() = NativeSyncSettings.readNativeBirthdays(context, account, generation) { true }
+        val block get() = SystemSyncPolicy(context).contactsWriterBlock(account, generation)
+        val busy get() = change?.isDone == false
 
-    private fun settingsCategory(activity: AppSettingsActivity): AppSettingsActivity.CategoryFragment {
-        activity.supportFragmentManager.executePendingTransactions()
-        return activity.supportFragmentManager.findFragmentById(android.R.id.content) as AppSettingsActivity.CategoryFragment
-    }
-
-    private fun birthdaysSwitch(activity: AppSettingsActivity): SwitchPreferenceCompat =
-        checkNotNull(settingsCategory(activity).findPreference<SwitchPreferenceCompat>(BIRTHDAYS_SWITCH)) {
-            "the account Settings screen has the Birthdays switch"
+        fun turn(on: Boolean) {
+            check(!busy)
+            change = worker.submit(Callable {
+                NativeSyncSettings.setNativeBirthdaysEnabled(context, account, generation, on) { true }
+            })
         }
 
-    private fun switchState(settings: ActivityScenario<AppSettingsActivity>): SwitchState {
-        var state: SwitchState? = null
-        settings.onActivity { activity ->
-            val switch = birthdaysSwitch(activity)
-            state = SwitchState(switch.isEnabled, switch.isChecked, switch.summary?.toString(), settingsCategory(activity).birthdaysBusy)
-        }
-        return checkNotNull(state)
-    }
+        fun outcome(): ContactsWrite<BirthdayReconciler.RunResult?> = checkNotNull(change).get(60, TimeUnit.SECONDS)
 
-    /** Taps the switch as a user does, to [on]; it must be enabled and show the other state, and it does not flip by itself. */
-    private fun tapSwitch(settings: ActivityScenario<AppSettingsActivity>, on: Boolean) {
-        settings.onActivity { activity ->
-            val switch = birthdaysSwitch(activity)
-            assertTrue("FEATURE_SETTINGS_SWITCH: the switch is enabled before it is changed", switch.isEnabled)
-            assertEquals("FEATURE_SETTINGS_SWITCH: the switch shows the other state before it is changed", !on, switch.isChecked)
-            switch.performClick()
-            assertEquals("FEATURE_SETTINGS_SWITCH: the switch does not flip before the server answers", !on, switch.isChecked)
+        /** No Birthdays work may outlive the account. */
+        override fun close() {
+            worker.shutdown()
+            assertTrue("the Birthdays change ends before the account goes", worker.awaitTermination(60, TimeUnit.SECONDS))
         }
     }
 
-    private fun assertBusy(settings: ActivityScenario<AppSettingsActivity>) = switchState(settings).let {
-        assertTrue("FEATURE_SETTINGS_SWITCH: the change is still running", it.busy)
-        assertFalse("FEATURE_SETTINGS_SWITCH: the switch cannot be changed while a change runs", it.enabled)
-    }
+    private fun assertBusy(setting: BirthdaysSetting) = assertTrue("the change is still running", setting.busy)
 
-    /** Waits until the switch's work has ended, then asserts it is enabled and reads [on]. */
-    private fun awaitSwitch(settings: ActivityScenario<AppSettingsActivity>, on: Boolean, description: String) {
-        waitUntil(description) { !switchState(settings).busy }
-        val state = switchState(settings)
-        assertTrue("$description: the switch is enabled with a known state", state.enabled)
-        assertEquals("$description: the switch reads ${if (on) "on" else "off"}", on, state.checked)
+    /** Waits until the change has ended, then asserts what the server says now. */
+    private fun awaitState(setting: BirthdaysSetting, on: Boolean, description: String) {
+        waitUntil(description) { !setting.busy }
+        assertEquals(description, if (on) State.ON else State.OFF, setting.state)
+        assertNull("$description: nothing blocks a change", setting.block)
     }
 
     /** The calendar uids this account's own collection cache holds now, decoded with the SDK user's keys. */
@@ -1272,101 +725,19 @@ class BirthdayActivationRuntimeTest {
         return synchronized(cache) { cache.collectionList(colMgr, type = Constants.ETEBASE_TYPE_CALENDAR) }.map { it.col.uid }.toSet()
     }
 
-    /** The cached calendar uids the dashboard shows: all but retired Birthdays calendars. */
-    private fun shownCalendarUids(account: Account, colMgr: CollectionManager): Set<String> {
-        val cache = EtebaseLocalCache.getInstance(context, account.name)
-        return synchronized(cache) { cache.collectionList(colMgr, type = Constants.ETEBASE_TYPE_CALENDAR) }
-            .filterNot { BirthdayCollections.isRetired(it.col) }.map { it.col.uid }.toSet()
-    }
+    /** Runs [block] with the Birthdays setting of a fresh account whose cache holds the [published] collections. */
+    private fun withActivationSettings(published: Set<String>, block: (BirthdaysSetting) -> Unit) =
+        withActivationAccount(published) { withSettings(block) }
 
-    /** The calendar uids the dashboard's Calendars list shows now. */
-    private fun dashboardCalendarUids(scenario: ActivityScenario<AccountActivity>): Set<String> {
-        var uids = emptySet<String>()
-        scenario.onActivity { activity ->
-            val adapter = activity.listCalDAV?.adapter ?: return@onActivity
-            uids = (0 until adapter.count).map { (adapter.getItem(it) as CollectionListItemInfo).uid }.toSet()
-        }
-        return uids
-    }
-
-    /** Runs [block] on the real dashboard of a fresh account whose cache holds the [published] collections. */
-    private fun withActivationDashboard(published: Set<String>, block: (ActivityScenario<AccountActivity>) -> Unit) =
-        withActivationAccount(published) { withDashboard(block) }
-
-    /** Runs [block] on the real account Settings screen of a fresh account whose cache holds the [published] collections. */
-    private fun withActivationSettings(published: Set<String>, block: (ActivityScenario<AppSettingsActivity>) -> Unit) =
-        withActivationAccount(published) { withSettings(block = block) }
-
-    /**
-     * Opens the real dashboard of the fixture's account ([activationIdentity]), waits until it has loaded through the
-     * stored session, runs [block] and closes it. The dashboard lists the calendars of this account's cache only.
-     */
-    private fun withDashboard(block: (ActivityScenario<AccountActivity>) -> Unit) {
+    /** Runs [block] with the Birthdays setting of the fixture's account. Every hold is released before it closes. */
+    private fun withSettings(block: (BirthdaysSetting) -> Unit) {
         val (account, generation) = checkNotNull(activationIdentity)
-        // The dashboard lists every cached calendar except a retired Birthdays calendar, which is kept but never shown.
-        val shown = shownCalendarUids(account, server.collectionManager)
-        ActivityScenario.launch<AccountActivity>(AccountActivity.newIntent(context, account)).use { launched ->
-            waitUntil("PREREQUISITE: the dashboard to load this account through its stored session") {
-                var delivered = false
-                launched.onActivity { delivered = it.hasDeliveredAccountInfo }
-                delivered
-            }
-            launched.onActivity { activity ->
-                assertEquals("PREREQUISITE: the dashboard holds this generation", generation,
-                    activity.intent.getStringExtra(AccountActivity.EXTRA_CREATION_ID))
-                val adapter = activity.listCalDAV!!.adapter
-                assertEquals("PREREQUISITE: the dashboard decoded every shown cached calendar through the stored session",
-                    shown, (0 until adapter.count).map { (adapter.getItem(it) as CollectionListItemInfo).uid }.toSet())
-                val menu = activity.findViewById<Toolbar>(R.id.caldav_menu).menu
-                assertNotNull("PREREQUISITE: the Calendars menu is rendered with Create calendar", menu.findItem(R.id.create_calendar))
-                assertTrue("FEATURE_SETTINGS_ONLY: the Calendars menu offers no Birthdays action",
-                    (0 until menu.size()).none { menu.getItem(it).title?.toString()?.contains("Birthdays") == true })
-            }
-            block(launched)
-        }
-    }
-
-    /**
-     * Opens the real account Settings screen (Sync category) of the fixture's account ([activationIdentity]) and,
-     * when [settled], waits until the Birthdays switch's state check on open has ended; runs [block]. Every hold is then
-     * released and any change still running is waited for before the screen closes, so no Birthdays work outlives it.
-     */
-    private fun withSettings(settled: Boolean = true, block: (ActivityScenario<AppSettingsActivity>) -> Unit) {
-        val (account, generation) = checkNotNull(activationIdentity)
-        val launched = ActivityScenario.launch<AppSettingsActivity>(
-            AppSettingsActivity.newIntent(context, account, generation, SettingsCategory.SYNC))
-        var primary: Throwable? = null
-        try {
-            launched.onActivity { activity ->
-                assertEquals("PREREQUISITE: the screen holds this account", account, activity.selectedAccount)
-                assertEquals("PREREQUISITE: the screen holds this generation", generation, activity.selectedCreationId)
-                assertEquals("PREREQUISITE: the screen shows the Sync category", SettingsCategory.SYNC, activity.currentCategory)
-                assertSame("the switch is a top-level Sync setting", settingsCategory(activity).preferenceScreen,
-                    birthdaysSwitch(activity).parent)
-            }
-            if (settled) waitUntil("PREREQUISITE: the Birthdays switch's state check on open to end") { !switchState(launched).busy }
-            block(launched)
-        } catch (t: Throwable) {
-            primary = t
-        }
-        val cleanup = ArrayList<Throwable>()
-        fun attempt(step: () -> Unit) {
+        BirthdaysSetting(account, generation).use { setting ->
             try {
-                step()
-            } catch (t: Throwable) {
-                cleanup += t
+                block(setting)
+            } finally {
+                fake.releaseAll()
             }
-        }
-        attempt { fake.releaseAll() }
-        attempt { waitUntil("the Birthdays switch's work to end before the screen closes") { !switchState(launched).busy } }
-        attempt { launched.close() }
-        primary?.let { failure ->
-            cleanup.forEach(failure::addSuppressed)
-            throw failure
-        }
-        cleanup.firstOrNull()?.let { failure ->
-            cleanup.drop(1).forEach(failure::addSuppressed)
-            throw failure
         }
     }
 
@@ -1389,12 +760,6 @@ class BirthdayActivationRuntimeTest {
                     all[key]?.let { value -> value as? String ?: error("PREREQUISITE: the active-account preference $key is not a string") }
                 }
             }
-        val previousLoader = AccountInfoViewModel.accountLoaderOverride
-        val previousSyncActive = AccountActivity.syncActiveOverride
-        val previousSyncRequest = AccountActivity.syncRequestOverride
-        val previousCollectionLauncher = AccountActivity.collectionIntentLauncherOverride
-        val previousPermissionRequest = AccountActivity.permissionRequestOverride
-        val previousBilling = AccountInfoViewModel.billingStatusOverride
         var primary: Throwable? = null
         try {
             ContentResolver.setMasterSyncAutomatically(false)
@@ -1410,19 +775,12 @@ class BirthdayActivationRuntimeTest {
             check(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
             AccountSettings(context, account).etebaseSession = session
             check(AccountSettings.writeVerified(manager, other, AccountSettings.KEY_CREATION_ID, otherGeneration))
-            // The dashboard lists collections from this account's cache only (EtebaseLocalCache.collections), and the
-            // passive Birthdays gate reads the calendars there. Publish the seeded server state there through the
-            // cache's own write path, as a collection refresh does.
+            // The passive Birthdays gate reads the calendars in this account's cache only. Publish the seeded server
+            // state there through the cache's own write path, as a collection refresh does.
             val colMgr = server.collectionManager
             val cache = EtebaseLocalCache.getInstance(context, account.name)
             synchronized(cache) { published.sorted().map { colMgr.fetch(it) }.forEach { cache.collectionSet(colMgr, it) } }
             App.postLoginBootstrapSucceeded = true
-            AccountInfoViewModel.accountLoaderOverride = null
-            AccountActivity.syncActiveOverride = { false }
-            AccountActivity.syncRequestOverride = { _, exact -> syncRequests += exact }
-            AccountActivity.collectionIntentLauncherOverride = { }
-            AccountActivity.permissionRequestOverride = { }
-            AccountInfoViewModel.billingStatusOverride = { _, _, _ -> BillingManager.SubscriptionStatus.unreachable() }
             assertEquals("PREREQUISITE: the account's stored username is the SDK user", username, AccountSettings(context, account).username())
             assertEquals("PREREQUISITE: the account holds the SDK user's session", session, AccountSettings(context, account).etebaseSession)
             assertTrue("PREREQUISITE: this exact account row is present", account in manager.getAccountsByType(account.type))
@@ -1434,12 +792,11 @@ class BirthdayActivationRuntimeTest {
             assertTrue("the other account is still present", other in manager.getAccountsByType(other.type))
             assertEquals("the other account's generation is unchanged", otherGeneration,
                 manager.getUserData(other, AccountSettings.KEY_CREATION_ID))
-            assertFalse("no sync is requested for the other account", other in syncRequests)
         } catch (t: Throwable) {
             primary = t
         }
 
-        // Every step is attempted. Each screen has already closed after its own work finished. A body failure stays
+        // Every step is attempted. A body failure stays
         // the reported failure, with cleanup failures attached.
         val cleanup = ArrayList<Throwable>()
         fun attempt(step: () -> Unit) {
@@ -1450,14 +807,6 @@ class BirthdayActivationRuntimeTest {
             }
         }
         attempt { fake.releaseAll() }
-        attempt {
-            AccountInfoViewModel.accountLoaderOverride = previousLoader
-            AccountActivity.syncActiveOverride = previousSyncActive
-            AccountActivity.syncRequestOverride = previousSyncRequest
-            AccountActivity.collectionIntentLauncherOverride = previousCollectionLauncher
-            AccountActivity.permissionRequestOverride = previousPermissionRequest
-            AccountInfoViewModel.billingStatusOverride = previousBilling
-        }
         attempt { removeAccount(account) }
         attempt { removeAccount(other) }
         attempt {
@@ -1514,8 +863,6 @@ class BirthdayActivationRuntimeTest {
     }
 
     companion object {
-        /** The account Settings screen's Birthdays switch. */
-        private const val BIRTHDAYS_SWITCH = "birthdays_enabled"
         /** The account data key of the retired per-account Birthdays opt-in; no app code reads or writes it any more. */
         private const val LEGACY_BIRTHDAYS_FLAG = "birthdays_enabled_v1"
         private const val ADMIN = 1L
@@ -1525,7 +872,6 @@ class BirthdayActivationRuntimeTest {
         private const val ACTIVE_ACCOUNT_PREFS = "active_account"
         private val ACTIVE_ACCOUNT_KEYS = listOf("account_name", "creation_id")
         private const val OTHER_MEMBER = "birthday-activation-sharer"
-        private const val ADD_MEMBER_TAG = "birthday-activation-add-member"
         private val MEMBER_PATH = Regex("collection/([^/]+)/member/")
         private const val MARKER_ACTIVE = "{\"type\":\"silentsuite.birthdays\",\"v\":1,\"state\":\"active\"}"
         private const val MARKER_RETIRED = "{\"type\":\"silentsuite.birthdays\",\"v\":1,\"state\":\"retired\"}"
