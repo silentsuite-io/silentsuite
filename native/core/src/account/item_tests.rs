@@ -580,7 +580,7 @@ fn the_rows_of_a_chain_are_found_again_after_the_first_was_saved() {
 #[test]
 fn a_kept_contact_that_was_deleted_can_be_made_anew() {
     let lists = lists();
-    let custom = "item1.TEL:333\r\nitem1.X-ABLabel:Boat";
+    let custom = "item1.TEL:333\r\nitem1.X-ABLabel:Boat\r\nLABEL;TYPE=home:Main Street\\nTown";
     let content = ada(custom, HOME);
     lists
         .device
@@ -608,7 +608,10 @@ fn a_kept_contact_that_was_deleted_can_be_made_anew() {
     let saved = account.create_contact(draft, &kept.photo, Some(&kept.change));
     assert_eq!(saved, SAVED);
     assert!(entries(&account).is_empty());
-    assert_eq!(contacts(&account, "lovelace").len(), 1);
+    let restored = contacts(&account, "lovelace");
+    assert_eq!(restored.len(), 1);
+    let opened = contact_now(&account, &restored[0].id).unwrap();
+    assert_eq!(opened.draft.more[0].value, "Main Street\nTown");
 }
 
 #[test]

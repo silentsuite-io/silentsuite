@@ -416,7 +416,11 @@ pub(crate) fn checked(
     let labels = std::mem::take(&mut draft.labels);
     add_labels(&mut draft.labels, labels);
     let fields = before.map(|c| c.more.as_slice()).unwrap_or_default();
-    crate::vcard::fields::check(&mut draft.more, fields)?;
+    let retained = kept.map(|c| c.more.as_slice()).unwrap_or_default();
+    crate::vcard::fields::check(&mut draft.more, fields, retained)?;
+    if before.is_none_or(|old| old.departments != draft.departments) {
+        draft.departments.retain(|d| !d.trim().is_empty());
+    }
     let rows = |contact: Option<&ContactDraft>| match contact {
         Some(contact) => (
             contact.phones.clone(),

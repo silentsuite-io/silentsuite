@@ -943,3 +943,26 @@ fn web_field_names_and_aliases_survive_edits() {
         }
     }
 }
+
+#[test]
+fn grouped_address_hints_and_undecodable_fields_survive_edits() {
+    let content = card(&[
+        "item1.ADR;TYPE=home:;;Main;Town;;;",
+        "item1.X-ABADR:us",
+        "ROLE;ENCODING=QUOTED-PRINTABLE:=XX",
+    ]);
+    let changed = edit(&content, |d| d.addresses[0].kind = "work".into());
+    assert!(changed.contains("item1.ADR;TYPE=work:;;Main;Town;;;"));
+    assert!(changed.contains("item1.X-ABADR:us"));
+    assert!(draft(&changed).more.is_empty());
+    assert_eq!(crate::vcard::fields::other(&changed)[0].value, "=XX");
+}
+
+#[test]
+fn relabeling_a_long_encoded_field_keeps_its_value() {
+    let prefix = "ROLE;ENCODING=QUOTED-PRINTABLE";
+    let pad = "a".repeat(74 - prefix.len() - ";TYPE=work:".len());
+    let content = card(&[&format!("{prefix}:{pad}=21end")]);
+    let changed = edit(&content, |d| d.more[0].kind = "work".into());
+    assert_eq!(draft(&changed).more[0].value, format!("{pad}!end"));
+}
