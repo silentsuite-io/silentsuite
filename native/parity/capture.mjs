@@ -127,7 +127,7 @@ async function capture(page, states, size) {
   for (const state of states) {
     if (size.width === 768 && !['calendar-week', 'calendar-picker', 'calendar-month', 'calendar-new', 'calendar-new-all-day', 'calendar-reminders', 'calendar-reminders-all-day', 'calendar-edit', 'calendar-repeat', 'calendar-series-question',
       'notes-list', 'notes-filter', 'notes-editor', 'notes-preview', 'notes-move', 'notes-new-menu', 'notes-actions', 'notes-delete',
-      'tasks-list', 'tasks-open', 'tasks-label-suggestions', 'tasks-label-color', 'signin-form', 'signin-reveal', 'settings-account', 'settings-calendar', 'settings-region', 'settings-appearance', 'settings-security', 'settings-import', 'settings-import-guide', 'settings-import-guide-calendar', 'settings-experimental', 'settings-export', 'settings-extras'].includes(state.name)) continue
+      'tasks-list', 'tasks-edit', 'tasks-move', 'tasks-open', 'tasks-label-suggestions', 'tasks-label-color', 'signin-form', 'signin-reveal', 'settings-account', 'settings-calendar', 'settings-region', 'settings-appearance', 'settings-security', 'settings-import', 'settings-import-guide', 'settings-import-guide-calendar', 'settings-experimental', 'settings-export', 'settings-extras'].includes(state.name)) continue
     if (only && !only.test(state.name)) continue
     try {
       await page.mouse.move(0, 0)

@@ -277,6 +277,13 @@ export const signedIn = [
     open: page => button(main(page), 'New task').locator('visible=true').click() },
   { name: 'tasks-edit', path: '/tasks', what: 'Edit a task', whole: true,
     open: page => button(task(page, 'Tax return'), 'Edit task').click() },
+  { name: 'tasks-move', path: '/tasks', what: 'Move Tax return from Personal to Work before saving',
+    open: async page => {
+      await button(task(page, 'Tax return'), 'Edit task').click()
+      const work = button(dialog(page), 'Work')
+      await work.click()
+      if (await work.getAttribute('aria-pressed') !== 'true') throw new Error('Work not selected')
+    } },
   { name: 'tasks-delete', path: '/tasks', what: 'Delete a task?', open: page => button(task(page, 'Tax return'), 'Delete task').click() },
   { name: 'tasks-search', path: '/tasks', what: 'Search with results', open: search('Search tasks', 'plan') },
   { name: 'tasks-search-none', path: '/tasks', what: 'Search without results', open: search('Search tasks', 'xyz') },
