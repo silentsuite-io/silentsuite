@@ -292,14 +292,22 @@ impl FakeAccount {
         if session != &self.session || !self.free_sample() || self.is_locked() {
             return Err(CoreError::AccessUnconfirmed);
         }
-        let lists = self.calendars.iter().filter(|c| c.id != "holidays").map(|c| PlanList {
-            id: c.id.clone(),
-            name: c.name.clone(),
-            kind: ListKind::Event,
-            incoming: false,
-            selected: c.can_write,
-        }).collect();
-        Ok(FreeLists { revision: self.free_revision, lists })
+        let lists = self
+            .calendars
+            .iter()
+            .filter(|c| c.id != "holidays")
+            .map(|c| PlanList {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                kind: ListKind::Event,
+                incoming: false,
+                selected: c.can_write,
+            })
+            .collect();
+        Ok(FreeLists {
+            revision: self.free_revision,
+            lists,
+        })
     }
 
     pub(crate) fn choose_free_list(
@@ -316,7 +324,9 @@ impl FakeAccount {
             return Err(CoreError::NotFound);
         }
         if !self.changes.is_empty() {
-            return Err(CoreError::WaitingChanges { count: self.count() });
+            return Err(CoreError::WaitingChanges {
+                count: self.count(),
+            });
         }
         for calendar in &mut self.calendars {
             calendar.can_write = calendar.id == id;

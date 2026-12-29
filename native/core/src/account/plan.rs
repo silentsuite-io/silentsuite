@@ -85,8 +85,11 @@ impl RealAccount {
             if !login.server.hosted || login.admission.map(|a| a.plan) != Some(Plan::Free) {
                 return Err(CoreError::AccessUnconfirmed);
             }
-            if !open.is_connected || !open.is_read || !open.is_listed
-                || view.sync.phase != SyncPhase::Idle || view.sync.last_synced.is_none()
+            if !open.is_connected
+                || !open.is_read
+                || !open.is_listed
+                || view.sync.phase != SyncPhase::Idle
+                || view.sync.last_synced.is_none()
                 || view.behind.as_ref().is_none_or(|left| !left.is_empty())
             {
                 return Err(CoreError::AccessUnconfirmed);
@@ -100,13 +103,19 @@ impl RealAccount {
         let editable: BTreeSet<_> = selection.editable_collections.iter().collect();
         // One choice pauses all other incoming lists, regardless of type.
         // Never offer that switch with an incomplete picture of the group.
-        if incoming_ids.iter().any(|id| !view.collections.contains_key(*id)) {
+        if incoming_ids
+            .iter()
+            .any(|id| !view.collections.contains_key(*id))
+        {
             return Err(CoreError::AccessUnconfirmed);
         }
         let mut lists = Vec::new();
         let mut selected_groups = Vec::new();
         for (id, row) in &view.collections {
-            let list = open.collections.get(id).ok_or(CoreError::AccessUnconfirmed)?;
+            let list = open
+                .collections
+                .get(id)
+                .ok_or(CoreError::AccessUnconfirmed)?;
             if row.kind == Kind::Event && birthdays(&list.collection).is_some() {
                 continue;
             }
@@ -136,7 +145,10 @@ impl RealAccount {
                 selected,
             });
         }
-        Ok(FreeLists { revision: selection.revision, lists })
+        Ok(FreeLists {
+            revision: selection.revision,
+            lists,
+        })
     }
 
     pub(crate) fn choose_free_list(
@@ -149,19 +161,26 @@ impl RealAccount {
         if choices.revision != revision {
             return Ok(ListStatus::Conflict);
         }
-        let target = choices.lists.iter().find(|list| list.id == id).ok_or(CoreError::NotFound)?;
+        let target = choices
+            .lists
+            .iter()
+            .find(|list| list.id == id)
+            .ok_or(CoreError::NotFound)?;
         if target.selected {
             return Ok(ListStatus::Done);
         }
         let open = self.opened()?;
         // Switching pauses the old list immediately. Do not strand unsent work.
         if !open.queue.is_empty() || open.copy.is_unread() || open.import.is_some() {
-            return Err(CoreError::WaitingChanges { count: open.queue.count().max(1) as i32 });
+            return Err(CoreError::WaitingChanges {
+                count: open.queue.count().max(1) as i32,
+            });
         }
         let body = serde_json::to_vec(&serde_json::json!({
             "editableCollection": id,
             "revision": revision,
-        })).map_err(|_| internal("cannot encode list choice"))?;
+        }))
+        .map_err(|_| internal("cannot encode list choice"))?;
         let result = open.session.ask_json(Method::Post, "hosted-plan/", &body);
         if open.session.has_ended() {
             return Err(self.report(&Failure::SessionEnded));
@@ -178,7 +197,6 @@ impl RealAccount {
         }
         Ok(status)
     }
-
 }
 
 #[cfg(test)]
@@ -221,11 +239,18 @@ mod tests {
     #[test]
     fn only_a_current_free_choice_can_switch_lists() {
         let (device, mut account, owner, work) = free_pair();
-        assert!(account.choose_free_list(&SessionState::SignedOut, 8, &work).is_err());
-        assert_eq!(account.choose_free_list(&owner, 7, &work).unwrap(), ListStatus::Conflict);
+        assert!(account
+            .choose_free_list(&SessionState::SignedOut, 8, &work)
+            .is_err());
+        assert_eq!(
+            account.choose_free_list(&owner, 7, &work).unwrap(),
+            ListStatus::Conflict
+        );
         assert!(account.choose_free_list(&owner, 8, "missing").is_err());
         assert_eq!(
-            account.choose_free_list(&owner, 8, &device.calendar).unwrap(),
+            account
+                .choose_free_list(&owner, 8, &device.calendar)
+                .unwrap(),
             ListStatus::Done
         );
         device.server.premium.set(true);
@@ -237,7 +262,10 @@ mod tests {
             body: Vec::new(),
             retry_after: None,
         });
-        assert_eq!(account.choose_free_list(&owner, 8, &work).unwrap(), ListStatus::Done);
+        assert_eq!(
+            account.choose_free_list(&owner, 8, &work).unwrap(),
+            ListStatus::Done
+        );
         assert_eq!(
             device.server.choices.borrow().as_slice(),
             [serde_json::json!({"revision": 8, "editableCollection": work})]
@@ -260,14 +288,24 @@ mod tests {
     fn conflicts_and_refusals_do_not_replace_the_server_choice() {
         let (device, mut account, owner, work) = free_pair();
         for (code, expected) in [(409, ListStatus::Conflict), (403, ListStatus::Refused)] {
-            *device.server.choice_reply.borrow_mut() = Ok(crate::transport::Answer {
-                status: code,
-                body: Vec::new(),
-                retry_after: None,
-            });
-            assert_eq!(account.choose_free_list(&owner, 8, &work).unwrap(), expected);
+            // The server returns a MessagePack error even for a JSON request.
+            // A bare 409 could instead come from a proxy.
+            let reason = if code == 409 {
+                "stale_selection"
+            } else {
+                "plan_limit"
+            };
+            *device.server.choice_reply.borrow_mut() =
+                crate::transport::script::answer(code, &[("code", reason)]);
+            assert_eq!(
+                account.choose_free_list(&owner, 8, &work).unwrap(),
+                expected
+            );
             let fresh = account.free_lists(&owner).unwrap();
-            assert!(fresh.lists.iter().any(|row| row.id == device.calendar && row.selected));
+            assert!(fresh
+                .lists
+                .iter()
+                .any(|row| row.id == device.calendar && row.selected));
         }
     }
 
@@ -316,7 +354,14 @@ mod tests {
         let mut account = started(&device);
         let owner = lock(&account.view).session.clone();
         assert!(account.free_lists(&owner).is_err());
-        assert!(account.choose_free_list(&owner, 8, &device.calendar).is_err());
-        assert!(!device.server.asked.borrow().iter().any(|path| path.contains("hosted-plan")));
+        assert!(account
+            .choose_free_list(&owner, 8, &device.calendar)
+            .is_err());
+        assert!(!device
+            .server
+            .asked
+            .borrow()
+            .iter()
+            .any(|path| path.contains("hosted-plan")));
     }
 }

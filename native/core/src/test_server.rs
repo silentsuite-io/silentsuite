@@ -376,7 +376,9 @@ impl Http for TestServer {
             ["authentication", "whoami"] => whoami(),
             ["billing", "status-proof"] => proof(),
             ["hosted-plan"] if request.method == crate::transport::Method::Post => {
-                self.choices.borrow_mut().push(serde_json::from_slice(request.body).unwrap());
+                self.choices
+                    .borrow_mut()
+                    .push(serde_json::from_slice(request.body).unwrap());
                 self.choice_reply.borrow().clone()
             }
             ["hosted-plan"] => Ok(crate::transport::Answer {
