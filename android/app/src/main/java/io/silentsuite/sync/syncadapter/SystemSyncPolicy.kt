@@ -561,6 +561,14 @@ internal class SystemSyncPolicy(
         row(account)?.let { load(it)?.settings?.getValue(type)?.mode?.allowsAndroid }
     }.getOrNull() != false
 
+    /** Read one consistent choice for the prompt. Only legacy setup has no saved modes.
+     * An unreadable choice must never turn into a request for access to another app. */
+    internal fun setupIntegrations(account: Account, creationId: String): Set<Type> = runCatching {
+        val row = current(account, creationId) ?: return emptySet()
+        val record = load(row) ?: return Type.entries.toSet()
+        record.settings.filterValues { it.mode.allowsAndroid }.keys
+    }.getOrDefault(emptySet())
+
     internal fun hasManagedModes(account: Account): Boolean =
         runCatching { row(account)?.let(::load) != null }.getOrDefault(false)
 

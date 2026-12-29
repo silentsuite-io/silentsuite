@@ -74,6 +74,20 @@ describe('Android sign-in screen', () => {
     expect(screen.queryByRole('checkbox', { name: 'Keep me signed in on this device' })).not.toBeInTheDocument()
   })
 
+  it('shows the signup note only on a completed return to Android', async () => {
+    bridge.present = true
+    renderWithIntl(<LoginPage />)
+    await screen.findByText('This device stays signed in.')
+    expect(screen.queryByText(/Your account is ready/)).toBeNull()
+    document.documentElement.dataset.afterSignup = '1'
+    try {
+      fireEvent(window, new Event('androidsignupcomplete'))
+      expect(await screen.findByText(/Your account is ready/)).toBeVisible()
+    } finally {
+      delete document.documentElement.dataset.afterSignup
+    }
+  })
+
   it('hands sign-up to Android and says so when it could not open', async () => {
     bridge.present = true
     vi.mocked(leaveSetup).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
@@ -216,6 +230,8 @@ describe('Android web home adoption', () => {
     vi.mocked(adoptAndroidSession).mockResolvedValueOnce(null).mockResolvedValue(adopted)
     renderWithIntl(<LoginPage />)
     await waitFor(() => expect(adoptAndroidSession).toHaveBeenCalledTimes(1))
+    expect(screen.queryByLabelText(/^password$/i)).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Opening your account')
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     await waitFor(() => expect(authState.login).toHaveBeenCalledWith('user@example.com', '', undefined, true, adopted))
     expect(authState.login).toHaveBeenCalledTimes(1)

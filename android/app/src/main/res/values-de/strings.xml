@@ -281,6 +281,8 @@
     <string name="post_login_stage_prepare">Android-Apps</string>
     <string name="post_login_stage_ready">Bereit</string>
     <string name="post_login_stepper_description">Einrichtungsfortschritt, Schritt %1$d von 3, %2$s</string>
+    <string name="post_login_web_access">Android fragt nach Zugriff, damit du diese Daten in den Apps deines Smartphones nutzen kannst: %1$s.</string>
+    <string name="post_login_web_reminders">Erlaube Benachrichtigungen für Erinnerungen und Hinweise zur Synchronisierung.</string>
     <string name="post_login_web_progress">Einrichtung läuft…</string>
     <string name="post_login_creating_title">Diese Einrichtung reparieren</string>
     <string name="post_login_creating_body">Die Kontoerstellung wurde unterbrochen, bevor die Einrichtung abgeschlossen war. Entferne dieses unvollständige Konto und melde dich erneut an.</string>

@@ -139,6 +139,7 @@
     "close": "Schließen"
   },
   "Premium": {
+    "upgrade": "Auf Premium upgraden",
     "yourPlan": "Dein Tarif",
     "storage": "Speicher",
     "title": "Mehr mit Premium",
@@ -157,6 +158,8 @@
     "choiceFailed": "Deine Auswahl konnte nicht bestätigt werden. Prüfe die Verbindung und versuche es erneut.",
     "chooseNotes": "Wähle bis zu 10 Notizen, die du mit Free bearbeitest. Die übrigen bleiben lesbar.",
     "benefits": {
+      "moreNotes": "Mehr als 10 Notizen speichern",
+      "webCalendars": "Externe Kalender in der Web-App verbinden",
       "collections": "Mehr Kalender, Listen und Notizbücher",
       "sharing": "Verschlüsselt mit anderen teilen",
       "connectedCalendars": "Externe Kalender verbinden",
@@ -241,6 +244,8 @@
     "connect": "Handy oder Computer verbinden"
   },
   "Signup": {
+    "creatingAccount": "Dein Konto wird erstellt…",
+    "activatingFree": "Dein kostenloser Tarif wird aktiviert…",
     "suggestDomain": "Meintest du {domain}?"
   },
   "AuthLayout": {
@@ -287,6 +292,8 @@
     "setupExists": "Dieses Konto ist schon auf diesem Handy.",
     "setupSignInFailed": "Anmeldung fehlgeschlagen.",
     "setupWrongCredentials": "Benutzername oder Passwort ist falsch.",
+    "setupAccountReady": "Dein Konto ist bereit. Melde dich mit der E-Mail-Adresse und dem Passwort an, die du gerade gewählt hast.",
+    "setupOpening": "Dein Konto wird geöffnet…",
     "setupStaysSignedIn": "Dieses Gerät bleibt angemeldet.",
     "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
     "requiredPassword": "Gib dein Passwort ein.",
@@ -1826,7 +1833,7 @@
     "moveOffline": "Stelle eine Verbindung her, um diese Aufgabe zu verschieben.",
     "moveLinked": "Teilaufgaben und Aufgaben mit Teilaufgaben lassen sich nicht verschieben.",
     "moveUnconfirmed": "Verschieben nicht bestätigt: Die Aufgabe ist möglicherweise in beiden Listen. Prüfe das nach der nächsten Synchronisierung.",
-    "offline": "Du bist offline. Neue Aufgaben und Änderungen brauchen eine Verbindung.",
+    "offline": "Du bist offline. Um offline Aufgaben hinzuzufügen, brauchst du eine gespeicherte Kopie auf diesem Gerät.",
     "offlineWithCopy": "Du bist offline. Neue Aufgaben werden auf diesem Gerät gespeichert.",
     "invalidDateFormat": "Verwende das Format {dateExample}",
     "openCalendar": "Kalender öffnen",

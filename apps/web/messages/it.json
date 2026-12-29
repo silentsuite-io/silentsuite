@@ -139,6 +139,7 @@
     "close": "Chiudi"
   },
   "Premium": {
+    "upgrade": "Passa a Premium",
     "yourPlan": "Il tuo piano",
     "storage": "Spazio",
     "title": "Di più con Premium",
@@ -157,6 +158,8 @@
     "choiceFailed": "Impossibile confermare le tue scelte. Controlla la connessione e riprova.",
     "chooseNotes": "Scegli fino a 10 note da modificare con Free. Le altre restano leggibili.",
     "benefits": {
+      "moreNotes": "Salva più di 10 note",
+      "webCalendars": "Collega calendari esterni nell’app web",
       "collections": "Più calendari, elenchi e blocchi appunti",
       "sharing": "Condivisione cifrata con altri",
       "connectedCalendars": "Collega calendari esterni",
@@ -241,6 +244,8 @@
     "connect": "Collega il telefono o il computer"
   },
   "Signup": {
+    "creatingAccount": "Creazione del tuo account…",
+    "activatingFree": "Attivazione del piano gratuito…",
     "suggestDomain": "Intendevi {domain}?"
   },
   "AuthLayout": {
@@ -287,6 +292,8 @@
     "setupExists": "Questo account è già su questo telefono.",
     "setupSignInFailed": "Accesso non riuscito.",
     "setupWrongCredentials": "Nome utente o password non corretti.",
+    "setupAccountReady": "Il tuo account è pronto. Accedi con l’indirizzo email e la password che hai appena scelto.",
+    "setupOpening": "Apertura del tuo account…",
     "setupStaysSignedIn": "Questo dispositivo resta connesso.",
     "invalidEmail": "Inserisci un indirizzo email valido.",
     "requiredPassword": "Inserisci la password.",
@@ -1826,7 +1833,7 @@
     "moveOffline": "Connettiti per spostare questa attività.",
     "moveLinked": "Le sottoattività e le attività che ne contengono non si possono spostare.",
     "moveUnconfirmed": "Spostamento non confermato: l’attività potrebbe trovarsi in entrambi gli elenchi. Controlla dopo la prossima sincronizzazione.",
-    "offline": "Sei offline. Per le nuove attività e le modifiche serve una connessione.",
+    "offline": "Sei offline. Per aggiungere attività offline, serve una copia salvata su questo dispositivo.",
     "offlineWithCopy": "Sei offline. Le nuove attività vengono salvate su questo dispositivo.",
     "invalidDateFormat": "Usa il formato {dateExample}",
     "openCalendar": "Apri calendario",

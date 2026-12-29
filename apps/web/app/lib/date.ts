@@ -1,6 +1,14 @@
 import type { DateFormat, FirstDayOfWeek } from '@silentsuite/core'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 
+// Clamp the 31st instead of skipping a shorter month.
+export function addMonths(date: Date, months: number): Date {
+  const next = new Date(date)
+  next.setMonth(next.getMonth() + months + 1, 0)
+  next.setDate(Math.min(date.getDate(), next.getDate()))
+  return next
+}
+
 function pad(n: number) {
   return String(n).padStart(2, '0')
 }

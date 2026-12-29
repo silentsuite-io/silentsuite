@@ -25,6 +25,11 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
   const t = useTranslations('AndroidSettings')
   const router = useRouter()
   const offline = useContext(AndroidOfflineAccount)
+  const path = usePathname()
+  const [openingGuide, setOpeningGuide] = useState(false)
+  useEffect(() => {
+    if (path?.replace(/\/$/, '') === '/settings/android') setOpeningGuide(false)
+  }, [path, openingGuide])
   const [ready, setReady] = useState(false)
   const [retry, setRetry] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -100,9 +105,11 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
         const restored = !offline && auth.isAuthenticated && boundAccount && androidBoundAccount() === boundAccount &&
           checkAndroidSession(auth.user?.email, boundAccount) === 'allowed'
         const presentation = await client.request({ operation: 'readPresentation', args: restored ? { restored: true } : {} })
+        if (restored && presentation.guidePending) return
         // Focus and startup can read concurrently. The earlier reply may own the one-shot offer.
         if (presentation.guideOffer && restored && active && !profileChanged && androidBoundAccount() === boundAccount &&
             acceptGuideOffer(accountEpoch)) {
+          setOpeningGuide(true)
           router.push('/settings/android/#transfers')
         }
         if (!currentRead()) return
@@ -179,7 +186,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       })
   }, [ready, visible, initialized, notesVisible, fingerprint])
 
-  if (!ready) return (
+  if (!ready || (openingGuide && !failed)) return (
     <div className="p-6 text-sm text-[rgb(var(--foreground))]">
       <p role="status">{failed ? t('settingsLoadFailed') : t('loadingSettings')}</p>
       {failed && <button type="button" className="mt-3 min-h-11 rounded-lg border px-4" onClick={() => setRetry(value => value + 1)}>{t('retry')}</button>}

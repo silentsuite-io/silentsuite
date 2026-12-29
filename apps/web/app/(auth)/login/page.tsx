@@ -311,6 +311,8 @@ const loginSchema = z.object({
   // The Android sign-in screen: the new Android account always keeps its session, so the
   // remember choice would have no effect there. It is replaced by a plain statement.
   const [androidSetup, setAndroidSetup] = useState(false)
+  const [afterSignup, setAfterSignup] = useState(false)
+  const [checkedBinding, setCheckedBinding] = useState(false)
   const [boundOwnServer, setBoundOwnServer] = useState(false)
   const [adoptFailed, setAdoptFailed] = useState(false)
   useEffect(() => {
@@ -319,6 +321,12 @@ const loginSchema = z.object({
     if (bound) setValue('email', bound)
     setAndroidSetup(androidSetupBridge() !== null)
     setBoundOwnServer(isAndroidOwnServer())
+    setCheckedBinding(true)
+    if (!androidSetupBridge()) return
+    const completed = () => setAfterSignup(document.documentElement.dataset.afterSignup === '1')
+    completed()
+    window.addEventListener('androidsignupcomplete', completed)
+    return () => window.removeEventListener('androidsignupcomplete', completed)
   }, [setValue])
 
   // An account made by the Android web sign-in already holds the session: its empty web home
@@ -455,6 +463,11 @@ const loginSchema = z.object({
   if (androidSetup && ownServer) return <OwnServerForm />
 
   if (boundOwnServer) return <OwnServerLogin failed={adoptFailed || !!error} />
+  // Static Android HTML paints before hydration. Never paint a password form while
+  // the existing Android account is handing its session to this page.
+  if (isAndroidBundle && (!checkedBinding || (androidAccount && !isUnlock && !adoptFailed && !error))) {
+    return <p role="status" className="text-center text-sm">{t('setupOpening')}</p>
+  }
 
   return (
     <div className="max-w-md mx-auto space-y-6">
@@ -463,6 +476,9 @@ const loginSchema = z.object({
         <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
           {isUnlock ? t('unlock') : androidSetup ? t('login') : t('welcome')}
         </h2>
+        {androidSetup && afterSignup && <p role="status" className="text-sm text-[rgb(var(--foreground))]">
+          {t('setupAccountReady')}
+        </p>}
         {!androidSetup && <p className="text-sm text-[rgb(var(--muted))]">
           {isUnlock
             ? t('unlockHint')

@@ -1,5 +1,6 @@
 'use client'
 
+import { SettingsPremiumCard } from '@/app/components/premium-offer'
 import { useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { useEffect } from 'react'
@@ -66,6 +67,7 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
       </Link>
       <h2 className="sr-only text-lg font-semibold text-[rgb(var(--foreground))] lg:not-sr-only">{t('settings')}</h2>
 
+      {pathname === '/settings/account' && <SettingsPremiumCard wideOnly />}
       <div className="lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
         <aside className="hidden lg:block">
           <SettingsNav variant="rail" pathname={pathname} />

@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
 import { ChevronDown, ChevronLeft, ChevronRight, Plus, PanelRightOpen, Search as SearchIcon, WifiOff } from 'lucide-react'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
-import { formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
+import { addMonths, formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useShownCalendars, useShownEventsOf } from '@/app/lib/birthday-calendar/shown'
@@ -495,11 +495,7 @@ function CalendarPageBody() {
       if (direction === 1) navigateForward()
       else navigateBackward()
     } else if (mobileCalendarMode === 'month') {
-      // Moving from the 31st must not roll past a shorter month.
-      const next = new Date(currentDate)
-      next.setMonth(next.getMonth() + direction + 1, 0)
-      next.setDate(Math.min(currentDate.getDate(), next.getDate()))
-      setCurrentDate(next)
+      setCurrentDate(addMonths(currentDate, direction))
     } else {
       setCurrentDate(addDays(currentDate, direction * (mobileCalendarMode === 'threeDay' ? 3 : 7)))
     }
@@ -654,7 +650,7 @@ function CalendarPageBody() {
       <div className={`flex md:hidden ${useMobileMenu ? 'shrink-0 flex-wrap items-center' : 'flex-col gap-2'}`}>
         <div className={`flex items-center justify-between ${useMobileMenu ? 'max-w-full grow basis-[max-content]' : ''}`}>
           {useMobileMenu && (
-            <h2 className="px-1 text-sm font-medium" title={customLabel ?? mobileDateLabel} aria-label={customLabel ?? mobileDateLabel}>
+            <h2 aria-live="polite" className="px-1 text-sm font-medium" title={customLabel ?? mobileDateLabel} aria-label={customLabel ?? mobileDateLabel}>
               {compactDateLabel}
             </h2>
           )}
@@ -709,7 +705,7 @@ function CalendarPageBody() {
               )}
             </select>
           ) : (
-            <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{customLabel ?? mobileDateLabel}</h2>
+            <h2 aria-live="polite" className="text-base font-semibold text-[rgb(var(--foreground))]">{customLabel ?? mobileDateLabel}</h2>
           )}
           {!useMobileMenu && !custom && mobileCalendarMode === 'agenda' && weekNumber !== null && (
             <span

@@ -100,7 +100,7 @@ export function AndroidDrawer({ email, close, signOut }: {
       onClick={event => { if (event.target === event.currentTarget) void dismiss() }}
       className="android-drawer m-0 h-full max-h-full w-[min(20rem,88vw)] max-w-none bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-[rgb(var(--background))]/80">
       <div className="flex min-h-full flex-col px-3 pb-[calc(1rem+var(--android-bottom,0px))] pt-2">
-        <div className="mb-3 flex items-center gap-3 border-b border-[rgb(var(--border))] pb-3 pl-2 pt-1">
+        <div className="mb-3 flex items-center gap-3 pb-[13px] pl-2 pt-1">
           <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[rgb(var(--primary))]/35 bg-[rgb(var(--primary))]/15 text-base font-bold text-[rgb(var(--primary-text))]">
             {email?.trim().charAt(0).toUpperCase() || 'S'}
           </span>
@@ -125,7 +125,7 @@ export function AndroidDrawer({ email, close, signOut }: {
               </a>
             )
           })}
-          <div className="my-2 border-t border-[rgb(var(--border))] pt-2">
+          <div className="my-2 pt-[9px]">
             <a href="/settings/" onClick={navigate} className={row} aria-current={pathname.startsWith('/settings') ? 'page' : undefined}>
               <Settings size={19} className="shrink-0" />{t('settings')}
             </a>
@@ -134,7 +134,7 @@ export function AndroidDrawer({ email, close, signOut }: {
         <a href="/settings/android/#system-sync" onClick={navigate} className={row + ' mt-1'}>
           <RefreshCw size={19} className="shrink-0" />{t('syncOverview')}
         </a>
-        <div className="mt-auto border-t border-[rgb(var(--border))] pt-2">
+        <div className="mt-auto pt-[9px]">
           <button type="button" className={row + ' text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'} onClick={async () => { if (!destination.current && await dismiss()) signOut() }}>
             <LogOut size={19} className="shrink-0" />{android('signOut')}
           </button>
