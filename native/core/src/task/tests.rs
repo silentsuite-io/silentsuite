@@ -573,3 +573,18 @@ fn a_kept_draft_takes_over_what_the_user_did_not_change() {
     };
     assert_eq!(typed, expected);
 }
+
+#[test]
+fn task_links_include_extra_components_and_trim_the_identity() {
+    let source = task(&[
+        "SUMMARY:Shown",
+        "END:VTODO",
+        "BEGIN:VTODO",
+        "UID:other",
+        "RELATED-TO;RELTYPE=PARENT: parent ",
+    ])
+    .replace("UID:task-1", "UID: task-1 ");
+    let stored = Task::read(&source).unwrap();
+    assert_eq!(stored.uid, "task-1");
+    assert_eq!(stored.related, ["parent"]);
+}

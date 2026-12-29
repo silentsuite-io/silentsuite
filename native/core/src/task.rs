@@ -37,13 +37,16 @@ impl Task {
         let item = CalendarItem::read(content, TODO)?;
         let (alarms, as_event) = Event::of_task(&item);
         let mut task = Self::of(&item.main);
-        for changed in &item.overrides {
+        // Even a second, unrelated VTODO in a malformed export may name
+        // another task as its parent. Do not detach that parent on a move.
+        let document = Document::read(content, TODO);
+        for changed in document.iter().flat_map(|doc| doc.siblings(TODO)) {
             for property in changed.properties().filter(|p| p.name == "RELATED-TO") {
                 task.related.push(property.text().trim().to_owned());
             }
         }
         Some(Self {
-            can_change: Document::read(content, TODO).is_some(),
+            can_change: document.is_some(),
             alarms,
             as_event: as_event.map(Box::new),
             ..task
@@ -73,7 +76,7 @@ impl Task {
         // The last of two equal properties counts.
         for property in component.properties() {
             match property.name.as_str() {
-                "UID" => uid = property.text(),
+                "UID" => uid = property.text().trim().to_owned(),
                 "RELATED-TO" => related.push(property.text().trim().to_owned()),
                 "SUMMARY" => draft.title = property.text(),
                 "DESCRIPTION" => draft.notes = property.text(),
