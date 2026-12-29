@@ -400,6 +400,11 @@ impl Http for TestServer {
             ["authentication", "login_challenge"] => challenge(&SALT),
             ["authentication", "login"] => login(),
             _ if self.has_ended.get() => refused(),
+            ["authentication", "mfa", "enroll" | "confirm" | "disable" | "regenerate"] => {
+                assert_eq!(request.method, crate::transport::Method::Post);
+                assert!(request.authorization.is_some() && !request.json);
+                self.protection.borrow().clone()
+            }
             ["authentication", "mfa", "status"] => {
                 assert_eq!(request.method, crate::transport::Method::Get);
                 assert!(request.body.is_empty() && !request.json);

@@ -91,7 +91,10 @@ function code(secret) {
   return String(number % 1000000).padStart(6, '0')
 }
 
-if (command === 'signup') {
+if (command === 'fixture-code') {
+  // Only for the disposable loopback account. No secret in argv, files or diagnostics.
+  process.stdout.write(code(readFileSync(0, 'utf8')))
+} else if (command === 'signup') {
   const { account } = await signUp(user, 'Fixture calendar')
   writeFileSync(session, await account.save())
 } else if (command === 'expire') {
