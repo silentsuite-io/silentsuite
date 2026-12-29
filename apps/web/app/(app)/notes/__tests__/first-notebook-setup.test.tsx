@@ -217,7 +217,12 @@ describe('an account that cannot create its first notebook yet', () => {
     expect(calls.create).toHaveBeenCalledTimes(2)
   })
 
-  const TRY_AGAIN: Record<AppLocale, RegExp> = { en: /try again/i, de: /erneut/i, it: /riprova/i }
+  const TRY_AGAIN: Record<AppLocale, RegExp> = {
+    en: /try again/i,
+    de: /erneut/i,
+    it: /riprova/i,
+    ru: /повторите попытку|попробуйте (?:снова|ещ[её] раз)|повторить/iu,
+  }
   it.each(SUPPORTED_LOCALES.flatMap(locale => [[locale, 'listing'], [locale, 'create']] as const))(
     'names the cause in %s, with no generic try again, when the %s fails', async (locale, step) => {
       if (step === 'listing') calls.reconcile.mockRejectedValueOnce(new Error('listing failed'))
