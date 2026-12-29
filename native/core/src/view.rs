@@ -577,6 +577,14 @@ impl View {
         }
     }
 
+    pub(crate) fn report_details(&self, owner: &SessionState) -> Result<String> {
+        if &self.session != owner || self.is_locked {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let queue = self.waiting.iter().map(|c| (c.state, c.waiting_reason));
+        Ok(crate::report::details(&self.sync, queue))
+    }
+
     pub(crate) fn waiting_changes(&self) -> Vec<WaitingChange> {
         let host = TimeZone::system();
         let shown = |change: &Change| WaitingChange {

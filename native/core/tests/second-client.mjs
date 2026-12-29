@@ -121,6 +121,29 @@ if (command === 'fixture-code') {
     await invitations.invite(collection, user, pubkey, Etebase.CollectionAccessLevel.ReadOnly)
     const received = await account.getInvitationManager().listIncoming()
     await account.getInvitationManager().accept(received.data[0])
+  } else if (command === 'links') {
+    // Independently check the binding with the SDK used by the web client.
+    const manager = account.getCollectionManager()
+    const roots = await manager.list('silentsuite.note-contact-links')
+    if (!roots.done || roots.data.length !== 1) throw new Error('Expected one private root')
+    const root = roots.data[0]
+    const crypto = account._getCryptoManager()
+    const utf8 = text => new TextEncoder().encode(text)
+    const fingerprint = Etebase.toBase64(root.encryptedCollection.getCryptoManager(crypto, 1)
+      .calculateMac(utf8('silentsuite.collection-key-pin.v1')))
+    const key = crypto.deriveSubkey(utf8('silentsuite.note-contact-links.v2'))
+    const mac = new Etebase.MinimalCollectionCryptoManager(key, 1)
+      .calculateMac(utf8(JSON.stringify([2, root.uid, fingerprint])))
+    const marker = await root.getContent(Etebase.OutputFormat.String)
+    if (marker !== String.fromCharCode(2) + JSON.stringify({ v: 2, mac: Etebase.toBase64(mac) })) {
+      throw new Error('Wrong private root marker')
+    }
+    const rows = await manager.getItemManager(root).list()
+    if (!rows.done || rows.data.length !== 1) throw new Error('Expected one link')
+    const item = rows.data[0]
+    const row = JSON.parse(await item.getContent(Etebase.OutputFormat.String))
+    if (row.v !== 1 || row.rootUid !== root.uid || row.itemUid !== item.uid) throw new Error('Wrong link binding')
+    console.log(row.counter, row.active)
   } else if (command === 'birthdays') {
     const marker = JSON.stringify({ type: 'silentsuite.birthdays', v: 1, state: uid })
     const manager = account.getCollectionManager()
