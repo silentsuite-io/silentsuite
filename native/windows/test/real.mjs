@@ -41,6 +41,12 @@ const proxy = createServer({
     const body = Buffer.concat(await Array.fromAsync(incoming))
     const what = existsSync(lose) && readFileSync(lose, 'utf8').trim()
     const { pathname } = new URL(incoming.url, proxied)
+    // The Settings tests stop before requesting any key or codes. Even a
+    // regression must never put a live setup response in the test window.
+    if (incoming.method === 'POST' && /^\/api\/v1\/authentication\/mfa\/(enroll|confirm|regenerate|disable)\/$/.test(pathname)) {
+      writeFileSync(path.join(work, 'unexpected-security-write'), '')
+      return answer.writeHead(403).end()
+    }
     if (incoming.method === 'GET' && pathname === '/api/v1/authentication/mfa/status/') {
       const failure = path.join(work, 'mfa-failure')
       if (existsSync(failure)) return answer.writeHead(readFileSync(failure, 'utf8').trim() === 'unsupported' ? 404 : 503).end()
@@ -132,6 +138,7 @@ try {
     },
   })
   const [status] = await once(test, 'exit')
+  if (existsSync(path.join(work, 'unexpected-security-write'))) throw new Error('Unexpected two-factor settings request')
   process.exitCode = status ?? 1
 } finally {
   proxy.close()

@@ -205,7 +205,10 @@ public sealed partial class MainWindow : Window
             if (main is not null && reminders.IsOn) await reminders.Turn(false);
             isBlockTold = false;
             Dates.Settings = null;
-            main = new MainPage(core, reminders, choices, SignInAgain, firstLogin: main is null && Body.Content is SignInView);
+            main = new MainPage(core, reminders, choices, SignInAgain, firstLogin: main is null && Body.Content is SignInView)
+            {
+                IsDemo = stored is null,
+            };
             main.Renamed += ShowTitle;
             main.Locked += ShowIfHidden;
             if (main.IsLocked) ShowIfHidden();
@@ -235,7 +238,7 @@ public sealed partial class MainWindow : Window
     {
         if (mayClose) return;
         // Close only the modal first, so its focus returns to the sharing page.
-        if (main?.DismissInvite() == true) { e.Cancel = true; return; }
+        if (main?.ChangingTwoFactor == true || main?.DismissInvite() == true) { e.Cancel = true; return; }
         main?.CancelPlanningQuestion();
         if (reminders.IsOn)
         {
@@ -274,7 +277,7 @@ public sealed partial class MainWindow : Window
         isClosing = false;
         // The same for what has happened meanwhile. Signing out has turned reminders off.
         isNews |= (Reasons.HasEnded && !before.HasEnded) || (Reasons.IsLocked && !before.IsLocked);
-        if (!isFree || isNews || isClosed || !reminders.IsOn) return;
+        if (!isFree || isNews || isClosed || !reminders.IsOn || main?.ChangingTwoFactor == true) return;
         main?.CloseEditor();
         AppWindow.Hide();
     }
@@ -282,7 +285,7 @@ public sealed partial class MainWindow : Window
     // What the core could not store is gone when it ends, and so is what was typed in an editor.
     private async void Quit()
     {
-        if (isClosed || main?.DismissInvite() == true) return;
+        if (isClosed || main?.ChangingTwoFactor == true || main?.DismissInvite() == true) return;
         main?.CancelPlanningQuestion();
         // Let the writer finish or remove its temporary file before disposing the core.
         main?.StopImport();
@@ -299,6 +302,7 @@ public sealed partial class MainWindow : Window
             BringForward();
             if (!await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Close anyway")) return;
         }
+        if (main?.ChangingTwoFactor == true) return;
         mayClose = true;
         Close();
     }

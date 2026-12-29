@@ -551,6 +551,12 @@
             </Grid>
             <TextBlock x:Name="TwoFactorMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
             <TextBlock x:Name="TwoFactorHint" Style="{StaticResource Label}" TextWrapping="Wrap" />
+            <StackPanel x:Name="TwoFactorActions" Visibility="Collapsed" Spacing="8">
+              <Button x:Name="EnableTwoFactor" Style="{StaticResource ManageButton}" />
+              <Button x:Name="ReplaceCodes" Style="{StaticResource ManageButton}" />
+              <Button x:Name="DisableTwoFactor" Style="{StaticResource ManageButton}" />
+              <TextBlock x:Name="TwoFactorWait" Style="{StaticResource Label}" />
+            </StackPanel>
           </StackPanel>
         </StackPanel>
       </Grid>

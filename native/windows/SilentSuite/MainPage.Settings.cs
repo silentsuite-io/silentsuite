@@ -93,10 +93,28 @@ public sealed partial class MainPage
     internal bool Importing { get; private set; }
     internal bool ChoosingFree { get; private set; }
     internal bool SendingInvite { get; private set; }
-    internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree || PlanningBusy || SendingInvite;
+    internal bool IsDemo { get; init; }
+    internal bool ChangingTwoFactor { get; private set; }
+    internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree || PlanningBusy || SendingInvite || ChangingTwoFactor;
 
-    internal bool CanInvite => CanManageLists && !IsLocked && !IsSaving && !SavingLabel && !writingList &&
+    private bool ReadyForAccountChange => CanManageLists && !IsLocked && !IsSaving && !SavingLabel && !writingList &&
         CopyStatus is { Phase: SyncPhase.Idle, WaitingChanges: 0 };
+
+    internal bool CanInvite => ReadyForAccountChange;
+    internal bool CanChangeTwoFactor => !IsDemo && ReadyForAccountChange && !IsEditing && CopyStatus?.LastSynced is not null;
+
+    internal bool BeginTwoFactor(SettingsPage source)
+    {
+        if (!CanChangeTwoFactor || !ReferenceEquals(SectionArea.Content, source)) return false;
+        ChangingTwoFactor = true;
+        return HoldSettings(source);
+    }
+
+    internal bool EndTwoFactor(SettingsPage source, SessionState.SignedIn owner)
+    {
+        ChangingTwoFactor = false;
+        return ReleaseSettings(source, owner);
+    }
 
     internal bool DismissInvite() => (SectionArea.Content as SettingsPage)?.DismissInvite() == true;
 

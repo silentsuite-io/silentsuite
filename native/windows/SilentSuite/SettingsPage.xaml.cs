@@ -110,6 +110,9 @@ public sealed partial class SettingsPage : UserControl
         {
             if (IsLoaded && ShowsEndedCard) page.OpenNoticeSettings(export: true);
         };
+        EnableTwoFactor.Click += (_, _) => StartSecurityChange(SecurityAction.Enable);
+        ReplaceCodes.Click += (_, _) => StartSecurityChange(SecurityAction.Replace);
+        DisableTwoFactor.Click += (_, _) => StartSecurityChange(SecurityAction.Disable);
         SetSession(session);
         Show();
         Unloaded += (_, _) =>
@@ -436,6 +439,8 @@ public sealed partial class SettingsPage : UserControl
     {
         detailRequest++;
         ClearSubscription();
+        securityStop?.Cancel();
+        ResetTwoFactorActions();
         checkingTwoFactor = false;
         TwoFactorCard.Visibility = Visibility.Collapsed;
         TwoFactorMessage.Text = TwoFactorHint.Text = "";
@@ -534,81 +539,6 @@ public sealed partial class SettingsPage : UserControl
             AccountDetails.Children.Add(reveal);
             AccountDetails.Children.Add(text);
             AccountDetails.Children.Add(copy);
-        });
-    }
-
-    private bool checkingTwoFactor;
-
-    private void OnRefreshTwoFactor(object sender, RoutedEventArgs e) => LoadTwoFactor();
-
-    private void LoadTwoFactor()
-    {
-        if (checkingTwoFactor || !IsLoaded || overview || selected != "Security" || !signedIn || page.IsLocked
-            || page.TaskSession is not SessionState.SignedIn owner) return;
-
-        TwoFactorCard.Visibility = Visibility.Visible;
-        TwoFactorTitle.Text = page.Translate("Two-factor authentication");
-        RefreshTwoFactor.Content = page.Translate("Refresh");
-        AutomationProperties.SetName(RefreshTwoFactor, page.Translate("Refresh two-factor status"));
-        RefreshTwoFactor.IsEnabled = owner.Access != AccountAccess.Unconfirmed;
-        TwoFactorHint.Visibility = Visibility.Collapsed;
-        TwoFactorHint.Text = "";
-        var failed = page.Translate("Couldn't check two-factor status.");
-        if (!RefreshTwoFactor.IsEnabled)
-        {
-            TwoFactorMessage.Text = failed;
-            return;
-        }
-
-        // Keep keyboard focus on Refresh while suppressing repeated requests.
-        checkingTwoFactor = true;
-        TwoFactorMessage.Text = page.Translate("Checking two-factor status…");
-        var request = detailRequest;
-        bool Current() => request == detailRequest && IsLoaded && !overview && selected == "Security"
-            && signedIn && !page.IsLocked && ReferenceEquals(page.TaskSession, owner);
-        page.Try(async () =>
-        {
-            var message = failed;
-            try
-            {
-                if (await core.SessionState() != owner || !Current()) return;
-                var status = await core.TwoFactorStatus(owner);
-                if (!Current() || (await core.SyncStatus()).CopyState == OfflineCopy.Locked
-                    || await core.SessionState() != owner || !Current()) return;
-                if (status is null)
-                {
-                    message = page.Translate("This server does not report two-factor status.");
-                    return;
-                }
-                message = page.Translate(status.Enabled ? "On" : "Off");
-                if (status.Enabled)
-                {
-                    var count = status.RecoveryCodesRemaining;
-                    var hint = count <= 2
-                        ? "Recovery codes left: {n}. Create new ones in the web app."
-                        : "Recovery codes left: {n}";
-                    TwoFactorHint.Text = page.Translate(hint).Replace("{n}", count.ToString(CultureInfo.CurrentCulture));
-                }
-                else
-                {
-                    TwoFactorHint.Text = page.Translate(status.EnrollmentAvailable
-                        ? "An authenticator code protects sign-in, and your password still unlocks your encrypted data."
-                        : "Two-factor setup is unavailable on this server.");
-                }
-                TwoFactorHint.Visibility = Visibility.Visible;
-            }
-            catch (CoreException)
-            {
-                message = failed;
-            }
-            finally
-            {
-                if (Current())
-                {
-                    checkingTwoFactor = false;
-                    TwoFactorMessage.Text = message;
-                }
-            }
         });
     }
 
@@ -761,7 +691,7 @@ public sealed partial class SettingsPage : UserControl
                 _ => $"{links[selected].Tag}. Open Settings in the web app to use this section.",
             };
         }
-        if (page.Importing || page.ChoosingFree || page.SendingInvite) return;
+        if (page.Importing || page.ChoosingFree || page.SendingInvite || page.ChangingTwoFactor) return;
         Scroll.ChangeView(null, 0, null, true);
         ShowDetails();
     }

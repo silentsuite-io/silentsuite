@@ -82,8 +82,18 @@ function Send-Password([string] $Password) {
 function Send-RecoveryCode([string] $Code) {
     Wait-Id 'CodeField' | Out-Null
     Invoke-Element (Wait-Name 'Use a recovery code')
+    Submit-FixtureCode $Code
+}
+
+function Submit-FixtureCode([string] $Code) {
+    # A failure while the sign-in field is populated must suppress screenshots
+    # and UI Automation dumps. Restore diagnostics only after the field is gone.
+    $before = $script:privateView
+    $script:privateView = $true
     Set-Text 'CodeField' $Code
     Invoke-Element (Wait-Id 'ConfirmButton')
+    Wait-For 'sign-in code field closed' { -not (Find-Id 'CodeField') } | Out-Null
+    $script:privateView = $before
 }
 
 function Save-As([string] $Title, [string] $Which) {
@@ -143,6 +153,23 @@ Check 'a real account from sign-in to sign-out' {
     Wait-Event 'Müller 日本' | Out-Null
     Wait-Name 'Fixture calendar' | Out-Null
     Save-Screenshot 'real-week'
+    Wait-Synced
+    $script:privateView = $true
+    Open-Preferences 'Security'
+    Wait-For 'enrollment is available after sync' { (Find-Id 'EnableTwoFactor').Current.IsEnabled } | Out-Null
+    Assert (-not (Find-Id 'ReplaceCodes') -and -not (Find-Id 'DisableTwoFactor')) 'only setup before enrollment'
+    (Wait-Id 'EnableTwoFactor').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Turn on two-factor authentication?' | Out-Null
+    Assert (-not (Find-Id 'SecurityFactor')) 'setup asks before requesting a key'
+    Send '{ESC}'
+    Wait-For 'setup cancelled before requesting a key' {
+        -not (Find-Name 'Turn on two-factor authentication?') -and (Find-Id 'EnableTwoFactor').Current.IsEnabled
+    } | Out-Null
+    Assert (-not (Test-Path "$env:SS_FIXTURE_WORK/unexpected-security-write")) 'no setup request'
+    Choose-Page 'Calendar'
+    Wait-Event 'Müller 日本' | Out-Null
+    $script:privateView = $false
     (Wait-Id 'NewButton').SetFocus()
     Send '^3' # The agenda has room for all events of a day.
 
@@ -248,10 +275,12 @@ Check 'a real account from sign-in to sign-out' {
     Assert ((Get-Text 'NameField') -eq $env:SS_FIXTURE_USER) 'the name filled in'
     Assert ((Get-Text 'ServerField') -eq $env:SS_FIXTURE_SERVER) 'the server filled in'
     Send-Password $env:SS_FIXTURE_PASSWORD
-    Send-RecoveryCode '0000-0000-0000-0000'
-    Wait-Name 'Wrong code.' | Out-Null
-    Set-Text 'CodeField' $script:codes[0]
+    Wait-Id 'CodeField' | Out-Null
+    Invoke-Element (Wait-Name 'Use a recovery code')
+    Set-Text 'CodeField' '0000-0000-0000-0000'
     Invoke-Element (Wait-Id 'ConfirmButton')
+    Wait-Name 'Wrong code.' | Out-Null
+    Submit-FixtureCode $script:codes[0]
     Wait-For 'the editor as it was' { (Get-Text 'TitleBox') -eq 'Kept' } | Out-Null
     # The core has to read the calendars again before it can save.
     Wait-For 'the editor to save' {
@@ -299,6 +328,10 @@ Check 'signing in to stay signed in' {
     Wait-For 'one edit queued without an offline copy' { (Get-Sync) -match '^Offline \(1 queued\)' } | Out-Null
     Wait-Event 'Kept' | Out-Null
     Assert (-not (Find-Id 'UnavailableText')) 'losing the connection keeps data loaded in this session'
+    Open-Preferences 'Security'
+    Wait-Name "Couldn't check two-factor status." | Out-Null
+    Assert (-not (Find-Id 'EnableTwoFactor') -and -not (Find-Id 'ReplaceCodes') -and
+        -not (Find-Id 'DisableTwoFactor')) 'no security actions while offline with pending changes'
 }
 
 $ready = { Wait-For 'offline restart with one edit' { (Get-Sync) -match '^Offline \(1 queued\)' } | Out-Null }
@@ -1866,10 +1899,29 @@ Check 'the next sign-in stores the session again' {
     Assert-Disk 'copy', 'session'
     Choose-Page 'Settings'
     Invoke-Element (Wait-Id 'SettingsSecurity')
+    $script:privateView = $true
     # This account has used the first six recovery codes for sign-in.
     $remaining = "Recovery codes left: $($script:codes.Count - 6)"
     Wait-Name $remaining | Out-Null
     Assert ((Wait-Id 'TwoFactorMessage').Current.Name -eq 'On') 'server confirms two-factor protection'
+    Assert (-not (Find-Id 'EnableTwoFactor')) 'no enrollment on an enabled account'
+    foreach ($action in 'ReplaceCodes', 'DisableTwoFactor') {
+        Wait-For 'security change enabled' { (Find-Id $action).Current.IsEnabled } | Out-Null
+        (Wait-Id $action).SetFocus()
+        Send '{ENTER}'
+        Wait-Id 'SecurityFactor' | Out-Null
+        Assert (-not (Wait-Name 'Confirm' $types::Button).Current.IsEnabled) 'no confirmation without an explicit factor'
+        (Wait-Name 'Use a recovery code' $types::Button).SetFocus()
+        Send ' '
+        Wait-Name 'Enter one of your recovery codes.' | Out-Null
+        Assert (-not (Wait-Name 'Confirm' $types::Button).Current.IsEnabled) 'switching factor never submits'
+        Send '{ESC}'
+        Wait-For 'security change cancelled' {
+            -not (Find-Id 'SecurityFactor') -and (Find-Id $action).Current.IsEnabled
+        } | Out-Null
+        Wait-Name $remaining | Out-Null
+    }
+    Assert (-not (Test-Path "$env:SS_FIXTURE_WORK/unexpected-security-write")) 'no security write on cancellation'
     $failure = "$env:SS_FIXTURE_WORK/mfa-failure"
     try {
         Set-Content $failure 'unsupported'
@@ -1881,11 +1933,11 @@ Check 'the next sign-in stores the session again' {
         Invoke-Element (Wait-Id 'RefreshTwoFactor')
         Wait-Name "Couldn't check two-factor status." | Out-Null
         Assert (-not (Find-Id 'TwoFactorHint')) 'a failed read does not imply disabled protection'
+        Assert (-not (Find-Id 'ReplaceCodes') -and -not (Find-Id 'DisableTwoFactor')) 'failed read clears prior actions'
     } finally { Remove-Item $failure }
     Invoke-Element (Wait-Id 'RefreshTwoFactor')
     Wait-Name $remaining | Out-Null
     Assert (-not (Find-Name 'Copy fingerprint')) 'copy unavailable before reveal'
-    $script:privateView = $true
     Invoke-Element (Wait-Name 'Reveal fingerprint' $types::Button)
     Wait-Name 'Copy fingerprint' $types::Button | Out-Null
     Invoke-Element (Wait-Name 'Hide fingerprint' $types::Button)

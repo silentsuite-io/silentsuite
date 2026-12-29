@@ -2461,6 +2461,7 @@ Check 'signing out and in again' {
     (Wait-Name 'Refresh two-factor status' $types::Button).SetFocus()
     Send ' '
     Wait-Name 'Recovery codes left: 10' | Out-Null
+    Assert (-not (Find-Id 'ReplaceCodes') -and -not (Find-Id 'DisableTwoFactor')) 'demo protection is status only'
     Save-Screenshot 'settings-security-enabled'
     Choose-Page 'Calendar'
     Wait-Event 'Stand-up' | Out-Null
@@ -3268,6 +3269,7 @@ Check 'Sharing distinguishes incoming access from confirmed and unknown lists' {
     Assert (-not (Find-Id 'ShowUnshared')) 'Security replaces sharing details'
     Wait-For 'two-factor off for the new account' { (Find-Id 'TwoFactorMessage').Current.Name -eq 'Off' } | Out-Null
     Assert (-not (Find-Name 'Recovery codes left: 10')) 'recovery count belongs to one account'
+    Assert (-not (Find-Id 'EnableTwoFactor')) 'self-hosted demo cannot request a setup key'
 
     Switch-Account 'offline'
     Wait-Event 'Stand-up' | Out-Null
