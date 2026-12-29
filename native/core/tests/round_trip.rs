@@ -620,7 +620,8 @@ fn check_invitations(client: &CoreClient) -> String {
     let ids: Vec<_> = lists.iter().map(|list| list.list_id.clone()).collect();
     assert!(ids.len() >= 3);
     let prepare = |targets, name: &str| {
-        let request = client.prepare_invite(owner.clone(), targets, name.to_owned(), SharingRole::Reader);
+        let request =
+            client.prepare_invite(owner.clone(), targets, name.to_owned(), SharingRole::Reader);
         block_on(request)
     };
     let pair = || ids[..2].to_vec();
@@ -631,7 +632,9 @@ fn check_invitations(client: &CoreClient) -> String {
     let replacement = prepare(pair(), recipient).unwrap();
     assert_ne!(first.check_id, replacement.check_id);
     assert!(block_on(client.send_invite(owner.clone(), first.check_id)).is_err());
-    assert!(block_on(client.sent_invitations(owner.clone())).unwrap().is_empty());
+    assert!(block_on(client.sent_invitations(owner.clone()))
+        .unwrap()
+        .is_empty());
     block_on(client.discard_invite(replacement.check_id.clone())).unwrap();
     assert!(block_on(client.send_invite(owner.clone(), replacement.check_id)).is_err());
     let check = prepare(pair(), recipient).unwrap();
@@ -644,7 +647,8 @@ fn check_invitations(client: &CoreClient) -> String {
     assert_eq!(sent.len(), 2);
     for id in pair() {
         assert!(sent.iter().any(|row| row.list_id == id
-            && row.username == recipient && row.role == SharingRole::Reader));
+            && row.username == recipient
+            && row.role == SharingRole::Reader));
     }
     assert!(prepare(pair(), recipient).is_err());
     prepare(vec![ids[2].clone()], recipient).unwrap().check_id
