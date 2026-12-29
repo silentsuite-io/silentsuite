@@ -672,7 +672,11 @@ impl RealAccount {
                 self.connected_page();
                 return;
             }
-            if open.birthday_watch.due.is_some_and(|at| at <= Instant::now()) {
+            if open
+                .birthday_watch
+                .due
+                .is_some_and(|at| at <= Instant::now())
+            {
                 self.refresh_birthdays();
                 return;
             }
