@@ -70,13 +70,23 @@ impl RealAccount {
         // counting, without holding the view lock during the network read.
         let id = id.clone();
         let items = open.items_of(&id)?;
-        let total = known.items.len();
+        let notes = lock(&self.view).notes("", std::slice::from_ref(&id))?;
+        if notes.len() != known.items.len() {
+            // Typed items (such as attachments) are not notes. A malformed
+            // metadata record, however, may hide a note that counts.
+            let typed = known.items.values().filter(|item| {
+                contained(|| item.meta_raw().ok())
+                    .flatten()
+                    .and_then(|bytes| crate::note::Fields::read(&bytes))
+                    .and_then(|fields| fields.kind)
+                    .is_some_and(|kind| !kind.is_empty())
+            });
+            if notes.len() + typed.count() != known.items.len() {
+                return Err(CoreError::AccessUnconfirmed);
+            }
+        }
         let checked = open.checked_contents(&items, known);
         if !checked.map_err(|e| self.report(&e))? {
-            return Err(CoreError::AccessUnconfirmed);
-        }
-        let notes = lock(&self.view).notes("", std::slice::from_ref(&id))?;
-        if notes.len() != total {
             return Err(CoreError::AccessUnconfirmed);
         }
         if notes.len() <= LIMIT {
