@@ -721,3 +721,49 @@ fn an_ended_notice_is_only_for_the_matching_read_only_login() {
         previous = Some(owner);
     }
 }
+
+#[test]
+fn planning_is_opt_in_and_only_places_open_non_repeating_tasks() {
+    let client = client();
+    let owner = block_on(client.session_state()).unwrap();
+    let today = day(2026, 6, 17);
+    let tasks = block_on(client.tasks(String::new(), today, BERLIN.to_owned())).unwrap();
+    let plan = |title: &str, action, start, minutes| {
+        let task = tasks.iter().find(|t| t.title == title).unwrap();
+        let slot = TaskPlacement {
+            calendar_id: "personal".to_owned(),
+            start,
+            zone: BERLIN.to_owned(),
+            minutes,
+            action,
+        };
+        block_on(client.plan_task(owner.clone(), task.id.clone(), task.revision.clone(), slot))
+    };
+    let complete = PlannedTaskAction::Complete;
+    let start = at(today, 9, 0);
+    assert!(plan("Tax return", complete, start, 30).is_err());
+    block_on(client.set_device_value("calendar.planning".to_owned(), Some("true".to_owned())))
+        .unwrap();
+    for title in [
+        "Water the plants",
+        "Order coffee",
+        "Bake bread",
+        "Sell the old bike",
+    ] {
+        assert!(plan(title, complete, start, 30).is_err());
+        assert!(titled(&client, title).is_empty());
+    }
+    for minutes in [4, 1441] {
+        assert!(plan("Tax return", complete, start, minutes).is_err());
+    }
+    for date in [day(2026, 3, 29), day(2026, 10, 25)] {
+        assert!(plan("Tax return", complete, at(date, 2, 30), 30).is_err());
+    }
+    let saved = plan("Tax return", complete, start, 30).unwrap();
+    assert_eq!(saved.event, SaveResult::Saved);
+    assert_eq!(saved.task, Some(SaveResult::Saved));
+    assert_eq!(titled(&client, "Tax return").len(), 1);
+    let id = tasks.iter().find(|t| t.title == "Tax return").unwrap();
+    let changed = block_on(client.task_details(id.id.clone())).unwrap();
+    assert_eq!(changed.draft.progress, TaskProgress::Completed);
+}

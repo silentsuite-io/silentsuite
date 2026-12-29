@@ -1188,3 +1188,98 @@ fn task_move_after_restart_only_removes_from_an_unchanged_list() {
         assert_eq!(data.device.other.contents(&to).len(), 1);
     }
 }
+
+fn placement(data: &Lists, action: PlannedTaskAction) -> TaskPlacement {
+    TaskPlacement {
+        calendar_id: data.device.calendar.clone(),
+        start: CivilDateTime {
+            date: TODAY,
+            hour: 10,
+            minute: 30,
+            second: 0,
+        },
+        zone: "Europe/Berlin".to_owned(),
+        minutes: 45,
+        action,
+    }
+}
+
+fn planning(data: &Lists) -> (crate::Account, SessionState, String) {
+    let mut account = data.device.start();
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let owner = lock(&account.view).session.clone();
+    let revision = task_now(&account, &data.task_id()).unwrap().revision;
+    account
+        .set_device_value("calendar.planning".to_owned(), Some("true".to_owned()))
+        .unwrap();
+    (crate::Account::Real(Box::new(account)), owner, revision)
+}
+
+#[test]
+fn placing_a_task_copies_its_fields_and_changes_only_the_original_revision() {
+    let data = lists();
+    let text = task(
+        "SUMMARY:Milk\r\nLOCATION:Market\r\nDESCRIPTION:Two\r\nURL:https://example.org\r\nCATEGORIES:Food",
+    );
+    data.device.other.edit(&data.list, &data.task, &text);
+    let (mut account, owner, revision) = planning(&data);
+    let slot = placement(&data, PlannedTaskAction::Label);
+    let id = data.task_id();
+    assert!(account
+        .plan_task(&SessionState::SignedOut, &id, &revision, slot.clone())
+        .is_err());
+    let stale = account.plan_task(&owner, &id, "old", slot.clone()).unwrap();
+    assert_eq!(stale.event, SaveResult::Conflict);
+    assert!(data.device.other.contents(&data.device.calendar).is_empty());
+    let result = account.plan_task(&owner, &id, &revision, slot).unwrap();
+    assert_eq!(result.event, SaveResult::Saved);
+    assert_eq!(result.task, Some(SaveResult::Saved));
+    assert!(data.task_text().contains("CATEGORIES:Food,Scheduled"));
+    assert!(data.task_text().contains("X-KEPT:yes"));
+    let events = data.device.other.contents(&data.device.calendar);
+    assert_eq!(events.len(), 1);
+    let event = events.values().next().unwrap();
+    assert!(event.contains("SUMMARY:Milk"));
+    assert!(event.contains("LOCATION:Market"));
+    assert!(event.contains("CATEGORIES:Food"));
+    assert!(event.contains("DESCRIPTION:Two\\n\\nhttps://example.org"));
+    assert!(event.contains("DTEND;TZID=Europe/Berlin:20260602T111500"));
+}
+
+#[test]
+fn a_lost_event_reply_never_queues_the_requested_task_deletion() {
+    let data = lists();
+    let before = data.task_text();
+    let (mut account, owner, revision) = planning(&data);
+    let slot = placement(&data, PlannedTaskAction::Delete);
+    data.device.line.loses.set(Loses::Answers);
+    let result = account
+        .plan_task(&owner, &data.task_id(), &revision, slot)
+        .unwrap();
+    assert!(matches!(result.event, SaveResult::Waiting { .. }));
+    assert_eq!(result.task, None);
+    drop(account);
+    data.device.line.loses.set(Loses::Nothing);
+    data.device.sync_once();
+    assert_eq!(data.device.other.contents(&data.device.calendar).len(), 1);
+    assert_eq!(data.task_text(), before);
+}
+
+#[test]
+fn planning_does_not_remove_a_task_changed_during_event_creation() {
+    let data = lists();
+    let (mut account, owner, revision) = planning(&data);
+    let slot = placement(&data, PlannedTaskAction::Delete);
+    let server = data.device.server.clone();
+    let (list, uid) = (data.list.clone(), data.task.clone());
+    *data.device.line.before_save.borrow_mut() = Some(Box::new(move || {
+        let peer = crate::test_server::Other::new(&server);
+        peer.edit(&list, &uid, &task("SUMMARY:Bread"));
+    }));
+    let result = account
+        .plan_task(&owner, &data.task_id(), &revision, slot)
+        .unwrap();
+    assert_eq!(result.event, SaveResult::Saved);
+    assert_eq!(result.task, Some(SaveResult::Conflict));
+    assert!(data.task_text().contains("SUMMARY:Bread"));
+}

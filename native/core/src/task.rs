@@ -96,7 +96,7 @@ impl Task {
                         .labels
                         .extend(labels.filter(|label| !label.is_empty()));
                 }
-                "RRULE" | "RDATE" => repeats |= !property.value.is_empty(),
+                "RRULE" | "RDATE" | "EXDATE" | "RECURRENCE-ID" => repeats = true,
                 _ => {}
             }
         }

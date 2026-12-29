@@ -47,6 +47,7 @@ mod export;
 mod importing;
 mod list_edit;
 mod plan;
+mod planning;
 mod reminders;
 mod settings;
 mod welcome;

@@ -1029,3 +1029,28 @@ pub struct ClearBatch {
     /// Only present when another batch is needed under the same confirmation.
     pub next_revision: Option<String>,
 }
+
+/// What happens to the original task after the server confirms the calendar event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum PlannedTaskAction {
+    Label,
+    Complete,
+    Delete,
+}
+
+#[derive(Clone, uniffi::Record)]
+pub struct TaskPlacement {
+    pub calendar_id: String,
+    pub start: CivilDateTime,
+    pub zone: String,
+    pub minutes: i32,
+    pub action: PlannedTaskAction,
+}
+
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TaskPlacementResult {
+    /// Never repeat a placement after Saved or Waiting, even if the task was not changed.
+    pub event: SaveResult,
+    /// None when the task was not attempted or its result could not be confirmed.
+    pub task: Option<SaveResult>,
+}
