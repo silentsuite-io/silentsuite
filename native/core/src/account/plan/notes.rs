@@ -44,42 +44,50 @@ impl RealAccount {
         let selection = self.free_selection(session)?;
         let allowed = selection.owned_destinations(true)?;
         let open = self.opened()?;
-        if !open.queue.is_empty() || open.copy.is_unread() || open.import.is_some() {
+        if open.copy.is_unread() || open.import.is_some() {
             return Err(CoreError::AccessUnconfirmed);
+        }
+        if !open.queue.is_empty() {
+            return Err(CoreError::WaitingChanges {
+                count: open.queue.count().max(1) as i32,
+            });
         }
         let mut result = FreeNotes {
             revision: selection.revision,
             note_revision: None,
             notes: Vec::new(),
         };
-        {
-            let view = lock(&self.view);
-            let mut ids = Vec::new();
-            for (id, row) in &view.collections {
-                if row.kind != Kind::Note || !allowed.contains(id) {
-                    continue;
-                }
-                let known = open.collections.get(id).ok_or(CoreError::AccessUnconfirmed)?;
-                if !known.unreadable.is_empty() || !known.unseen.is_empty() || !ids.is_empty() {
-                    return Err(CoreError::AccessUnconfirmed);
-                }
-                ids.push(id.clone());
-            }
-            let notes = view.notes("", &ids)?;
-            if notes.len() <= LIMIT {
-                return Ok((result, None));
-            }
-            for note in notes {
-                let (_, uid) = crate::view::items::read_item_id(&note.id)
-                    .ok_or(CoreError::AccessUnconfirmed)?;
-                result.notes.push(PlanNote {
-                    id: uid.to_owned(),
-                    title: note.title,
-                    selected: false,
-                });
-            }
+        let mut books = open.collections.iter().filter(|(id, known)| {
+            allowed.contains(*id) && kind_of(&known.collection) == Some(Kind::Note)
+        });
+        let Some((id, known)) = books.next() else {
+            return Ok((result, None));
+        };
+        if books.next().is_some() || !known.unseen.is_empty() {
+            return Err(CoreError::AccessUnconfirmed);
         }
-        let remote = open.read_records(settings::KIND).map_err(|e| self.report(&e))?;
+        // Sync can omit unreadable notes. Verify the complete inventory before
+        // counting, without holding the view lock during the network read.
+        let id = id.clone();
+        let items = open.items_of(&id)?;
+        let checked = open.checked_contents(&items, known);
+        if !checked.map_err(|e| self.report(&e))? {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let notes = lock(&self.view).notes("", std::slice::from_ref(&id))?;
+        if notes.len() <= LIMIT {
+            return Ok((result, None));
+        }
+        for note in notes {
+            let (_, uid) = crate::view::items::read_item_id(&note.id)
+                .ok_or(CoreError::AccessUnconfirmed)?;
+            result.notes.push(PlanNote {
+                id: uid.to_owned(),
+                title: note.title,
+                selected: false,
+            });
+        }
+        let remote = self.opened()?.read_records(settings::KIND).map_err(|e| self.report(&e))?;
         let root = remote.roots.into_iter()
             .find(|(id, _)| selection.owned_collections.contains(id))
             .map(|(_, root)| root)

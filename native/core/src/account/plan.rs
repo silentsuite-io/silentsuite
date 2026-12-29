@@ -415,21 +415,28 @@ mod tests {
         let initial = account.free_notes(&owner).unwrap();
         assert_eq!(initial.notes.len(), 11);
         let selected = vec![initial.notes[0].id.clone()];
-        let members = |done| {
+        let members = |done: bool, names: &[&str]| {
+            let rows: Vec<_> = names.iter().map(|name| serde_json::json!({
+                "username": name, "accessLevel": 1,
+            })).collect();
             *device.server.members.borrow_mut() = crate::sign_in::tests::encoded(
                 200,
-                &serde_json::json!({
-                    "data": [{"username": "ada", "accessLevel": 1}],
-                    "iterator": null, "done": done,
-                }),
+                &serde_json::json!({"data": rows, "iterator": null, "done": done}),
             );
         };
-        members(false);
-        assert_eq!(
-            account.choose_free_notes(&owner, 8, None, selected.clone()).unwrap(),
-            ListStatus::Refused
-        );
-        members(true);
+        for (done, names) in [
+            (false, vec!["ada"]),
+            (true, vec!["other"]),
+            (true, vec!["ada", "other"]),
+        ] {
+            members(done, &names);
+            assert_eq!(
+                account.choose_free_notes(&owner, 8, None, selected.clone()).unwrap(),
+                ListStatus::Refused
+            );
+        }
+        members(true, &["ada"]);
+        device.server.asked.borrow_mut().clear();
         assert_eq!(
             account.choose_free_notes(&owner, 8, None, selected).unwrap(),
             ListStatus::Done
@@ -438,6 +445,10 @@ mod tests {
             account.choose_free_notes(&owner, 8, None, vec![]).unwrap(),
             ListStatus::Conflict
         );
+        let transaction = format!("/collection/{prefs}/item/transaction/");
+        assert!(device.server.asked.borrow().iter().any(|url| {
+            url.contains(&transaction) && url.contains("stoken=")
+        }));
         let updated = account.free_notes(&owner).unwrap();
         assert!(updated.notes[0].selected);
         assert_eq!(
