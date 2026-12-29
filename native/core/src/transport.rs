@@ -402,13 +402,27 @@ impl Session {
         path: &str,
         body: &[u8],
     ) -> Result<Answer, NoAnswer> {
+        self.ask_with_format(method, path, body, true)
+    }
+
+    pub(crate) fn two_factor_status(&self) -> Result<Answer, NoAnswer> {
+        self.ask_with_format(Method::Get, "authentication/mfa/status/", &[], false)
+    }
+
+    fn ask_with_format(
+        &self,
+        method: Method,
+        path: &str,
+        body: &[u8],
+        json: bool,
+    ) -> Result<Answer, NoAnswer> {
         let send = || {
             self.send_to_server(&Request {
                 method,
                 url: self.api.join(path).expect("a relative path"),
                 authorization: Some(format!("Token {}", self.tokens.borrow().access)),
                 body,
-                json: true,
+                json,
                 timeout: SHORT_TIMEOUT,
             })
         };

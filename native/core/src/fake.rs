@@ -222,6 +222,28 @@ impl FakeAccount {
         }))
     }
 
+    pub(crate) fn two_factor_status(&self, owner: &SessionState) -> Result<Option<TwoFactorStatus>> {
+        if owner != &self.session || self.is_locked() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        match self.require_access() {
+            Ok(()) | Err(CoreError::ReadOnly) => {}
+            Err(error) => return Err(error),
+        }
+        if !self.is_online {
+            return Err(CoreError::ServerUnreachable {
+                detail: "could not check two-factor settings".into(),
+            });
+        }
+        let enabled =
+            matches!(owner, SessionState::SignedIn { username, .. } if username == "two-factor");
+        Ok(Some(TwoFactorStatus {
+            enabled,
+            recovery_codes_remaining: if enabled { 10 } else { 0 },
+            enrollment_available: !enabled,
+        }))
+    }
+
     pub(crate) fn check_server(&self) -> Result<bool> {
         self.require_session()?;
         Ok(self.is_online)
