@@ -31,7 +31,11 @@ struct FreePlanChoices: View {
                     .disabled(!account.canChoose(snapshot, model, state))
                 }
             }
-            if account.readFailed || account.writeFailed {
+            if model.planWaitMessage != nil {
+                Text(language.text("Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again."))
+                    .paragraph(.sm).foregroundStyle(Look.muted)
+                    .accessibilityIdentifier("free-plan-waiting")
+            } else if account.readFailed || account.writeFailed {
                 Text(language.text("Couldn’t confirm your choices. Check your connection and try again."))
                     .paragraph(.sm).foregroundStyle(Look.dangerText)
                     .accessibilityIdentifier("free-error")

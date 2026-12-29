@@ -346,17 +346,21 @@ final class WindowState {
     }
 
     func checkAgain(_ model: AppModel) async {
+        guard !isChecking, !model.isLocked else { return }
+        let owner = model.preferences
+        let session = model.session
         isChecking = true
-        let unanswered = await checkAll(model)
+        let unanswered = await checkAll(model, owner: owner, session: session)
         isChecking = false
+        guard model.preferences === owner, model.session == session, !model.isLocked else { return }
         if let unanswered, editor == nil { await NSAlert.say(unanswered) }
     }
 
-    /// Gives why there was no answer for some. What was not saved can be edited or discarded without a
-    /// connection as well.
-    private func checkAll(_ model: AppModel) async -> String? {
+    /// Report why a change is still pending. Refused changes can also be handled offline.
+    private func checkAll(_ model: AppModel, owner: AccountPreferences, session: SessionState?) async -> String? {
         var unanswered: String?
         for change in model.waiting {
+            guard model.preferences === owner, model.session == session, !model.isLocked else { return nil }
             var problem: SaveProblem? = switch change.state {
             case .conflict: .conflict
             case .refused(let reason): .refused(reason)
@@ -377,10 +381,16 @@ final class WindowState {
                     case .saved: continue
                     case .conflict: problem = .conflict
                     case .refused(let reason, _): problem = .refused(reason)
-                    case .waiting:
-                        // It waits again, also if it was refused before, and what waits cannot be edited.
+                    case .waiting(let id):
+                        // The retry may have learned a new reason or joined an older change.
+                        // Read the returned entry without submitting another attempt.
                         problem = nil
-                        unanswered = String(localized: "The server did not answer.")
+                        let pending = (try? await model.client.waitingChanges()) ?? model.waiting
+                        if let reason = pending.first(where: { $0.changeId == id })?.planWaitMessage {
+                            unanswered = language.string(reason)
+                        } else {
+                            unanswered = String(localized: "The server did not answer.")
+                        }
                     }
                 } catch CoreError.NotFound {
                     // Nothing is left to do for it, for example because a sync has sent it.
@@ -392,7 +402,8 @@ final class WindowState {
                     if now?.first(where: { $0.changeId == change.changeId })?.state == .waiting { problem = nil }
                 }
             }
-            // While the account is locked the core does not say what they are about.
+            // A retry or queue read can outlive the session that supplied the draft.
+            guard model.preferences === owner, model.session == session, !model.isLocked else { return nil }
             if change.state != .unreadable && (problem == nil || change.content == .unknown) { continue }
             // Nothing may come over an editor that was opened meanwhile. The change stays in the list.
             if await isEdited(change, problem, model) { return nil }

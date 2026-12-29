@@ -654,11 +654,64 @@ final class CalendarTests: AppTestCase {
         let shown = event("unconfirmed", in: app)
         XCTAssertTrue(shown.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(shown.label.contains("Not synced yet"), shown.label)
+        XCTAssertFalse(app.staticTexts["pending-plan-limit"].exists)
         screenshot(app, "waiting")
         app.buttons["Check Again"].click()
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(buttons("unconfirmed", in: app).count, 1)
         XCTAssertFalse(shown.label.contains("Not synced yet"), shown.label)
+    }
+
+    func testPlanLimitKeepsTheEventPendingAndExplainsFreeChoices() {
+        let app = launchDemo()
+        changeAccount(to: "free", in: app)
+        create("waiting for plan", in: app)
+        saveWithoutAnswer(in: app)
+        let reason = "A plan limit is keeping a change on this Mac. Sync will try again."
+        XCTAssertTrue(text(reason, in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Not confirmed by the server: waiting for plan", in: app).exists)
+        let shown = event("waiting for plan", in: app)
+        XCTAssertTrue(shown.waitForExistence(timeout: 5))
+        XCTAssertTrue(shown.label.contains("Not synced yet"))
+        screenshot(app, "waiting-plan-limit")
+
+        let check = app.buttons["Check Again"]
+        check.click()
+        XCTAssertTrue(app.windows.buttons["OK"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(text("The server did not answer.", in: app).exists)
+        XCTAssertFalse(app.windows.buttons["Discard"].firstMatch.exists)
+        choose("OK", in: app)
+        XCTAssertTrue(check.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(text(reason, in: app).exists)
+        XCTAssertEqual(buttons("waiting for plan", in: app).count, 1)
+
+        app.buttons["Settings"].firstMatch.click()
+        let subscription = app.buttons["settings-subscription"]
+        XCTAssertTrue(subscription.waitForExistence(timeout: 5))
+        subscription.click()
+        let help = "Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again."
+        XCTAssertTrue(text(help, in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["free-error"].exists)
+        for control in [app.popUpButtons["free-list-calendar"], app.checkBoxes["free-note-0"]] {
+            XCTAssertFalse(control.exists && control.isEnabled)
+        }
+        XCTAssertTrue(check.isHittable)
+        screenshot(app, "settings-free-waiting")
+    }
+
+    func testTemporaryPlanWaitStillWarnsBeforeQuit() {
+        let app = launchDemo()
+        changeAccount(to: "free", remember: false, in: app)
+        create("waiting for plan", in: app)
+        saveWithoutAnswer(in: app)
+        let message = "A plan limit is delaying sync. Sync will try again, but quitting now will lose this change."
+        XCTAssertTrue(text(message, in: app).waitForExistence(timeout: 5))
+        app.typeKey("q", modifierFlags: .command)
+        let question = text("Quit and delete changes?", in: app)
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text(message, in: app).exists)
     }
 
     /// The core keeps a change without an answer until the user says what to do with it.

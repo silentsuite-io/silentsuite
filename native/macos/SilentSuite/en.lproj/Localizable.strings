@@ -137,3 +137,6 @@
 "Notebook" = "Notebook";
 "Untitled" = "Untitled";
 "This choice doesn’t enable editing hosted notes on this Mac." = "This choice doesn’t enable editing hosted notes on this Mac.";
+"A plan limit is keeping a change on this Mac. Sync will try again." = "A plan limit is keeping a change on this Mac. Sync will try again.";
+"A plan limit is delaying sync. Sync will try again, but quitting now will lose this change." = "A plan limit is delaying sync. Sync will try again, but quitting now will lose this change.";
+"Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again." = "Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again.";

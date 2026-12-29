@@ -125,6 +125,11 @@ final class AppModel {
     /// How many changes are only in memory.
     var lostByQuitting: Int { waiting.count(where: { !$0.stored }) }
 
+    var planWaitMessage: LocalizedStringResource? {
+        guard case .signedIn = session, !isLocked else { return nil }
+        return waiting.lazy.compactMap(\.planWaitMessage).first
+    }
+
     var canCreate: Bool { calendars.contains(where: \.canWrite) }
 
     /// The window calls it when it appears. It goes on while the window is hidden.
@@ -391,6 +396,17 @@ private final class Listener: ChangeListener {
 
     func changed(change: CoreChange) {
         changes.yield(change)
+    }
+}
+
+extension WaitingChange {
+    // A pending edit can sync later. A final refusal has separate recovery controls.
+    var planWaitMessage: LocalizedStringResource? {
+        guard state == .waiting, waitingReason == .planLimit else { return nil }
+        if !stored {
+            return "A plan limit is delaying sync. Sync will try again, but quitting now will lose this change."
+        }
+        return "A plan limit is keeping a change on this Mac. Sync will try again."
     }
 }
 

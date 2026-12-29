@@ -137,3 +137,6 @@
 "Notebook" = "Notizbuch";
 "Untitled" = "Ohne Titel";
 "This choice doesn’t enable editing hosted notes on this Mac." = "Mit dieser Auswahl kannst du gehostete Notizen auf diesem Mac weiterhin nicht bearbeiten.";
+"A plan limit is keeping a change on this Mac. Sync will try again." = "Wegen einer Tarifgrenze bleibt eine Änderung vorerst auf diesem Mac. Die Synchronisierung versucht es erneut.";
+"A plan limit is delaying sync. Sync will try again, but quitting now will lose this change." = "Eine Tarifgrenze verzögert die Synchronisierung. Sie wird erneut versucht. Wenn du die App jetzt beendest, geht diese Änderung verloren.";
+"Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again." = "Du kannst deine Free-Auswahl erst ändern, wenn ausstehende Änderungen synchronisiert sind. Verwalte deinen Tarif oder schaffe Platz in der Web-App und synchronisiere dann erneut.";

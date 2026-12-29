@@ -122,7 +122,9 @@ private struct SyncState: View {
         }
     }
 
-    private var needsAnswer: Bool { model.waiting.contains { $0.state != .waiting } }
+    private var needsAnswer: Bool {
+        model.planWaitMessage != nil || model.waiting.contains { $0.state != .waiting }
+    }
 
     private var color: Color {
         switch model.sync?.phase {

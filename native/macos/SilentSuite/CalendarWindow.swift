@@ -416,17 +416,25 @@ private struct AccessBar: View {
                 }
             }
             if !model.waiting.isEmpty && !model.isLocked {
-                bar(.cloudOff) {
+                let reason = model.planWaitMessage
+                Banner(icon: .cloudOff, multiline: reason != nil) {
                     let titles = model.waiting.map(\.title).filter { !$0.isEmpty }
-                    Group {
-                        if titles.isEmpty {
-                            Text("Changes not confirmed by the server: \(model.waiting.count)")
-                        } else {
-                            Text("Not confirmed by the server: \(titles.formatted())")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Group {
+                            if titles.isEmpty {
+                                Text("Changes not confirmed by the server: \(model.waiting.count)")
+                            } else {
+                                Text("Not confirmed by the server: \(titles.formatted())")
+                            }
+                        }
+                        .lineLimit(1)
+                        if let reason {
+                            Text(state.language.text(reason)).accessibilityIdentifier("pending-plan-limit")
                         }
                     }
                     Spacer()
                     Button("Check Again") { Task { await state.checkAgain(model) } }
+                        .fixedSize()
                         .disabled(state.isChecking)
                 }
             }

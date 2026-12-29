@@ -137,3 +137,6 @@
 "Notebook" = "Blocco appunti";
 "Untitled" = "Senza titolo";
 "This choice doesn’t enable editing hosted notes on this Mac." = "Questa scelta non abilita la modifica delle note ospitate su questo Mac.";
+"A plan limit is keeping a change on this Mac. Sync will try again." = "Un limite del piano trattiene una modifica su questo Mac. La sincronizzazione riproverà.";
+"A plan limit is delaying sync. Sync will try again, but quitting now will lose this change." = "Un limite del piano ritarda la sincronizzazione. Verrà fatto un altro tentativo, ma se esci ora perderai questa modifica.";
+"Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again." = "Potrai modificare le scelte del piano Free dopo la sincronizzazione delle modifiche in sospeso. Gestisci il piano o libera spazio nell’app web, poi sincronizza di nuovo.";
