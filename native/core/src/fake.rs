@@ -597,6 +597,17 @@ impl FakeAccount {
                         replica: Some(ReplicaStatus {
                             state: state.into(),
                             last_confirmed_exchange: exchange.map(str::to_owned),
+                            proposals: vec![ReplicaProposal {
+                                title: "Design review".into(),
+                                action: "update".into(),
+                                state: "conflict".into(),
+                                paused: state != "active",
+                                occurrence: None,
+                                changes: vec![ReplicaField {
+                                    field: "LOCATION".into(),
+                                    proposed: Some("Room 2".into()),
+                                }],
+                            }],
                         }),
                         stale: false,
                         pending: 0,

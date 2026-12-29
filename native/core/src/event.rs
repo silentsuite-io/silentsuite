@@ -88,7 +88,7 @@ fn known_zone(name: &str) -> TimeZone {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Event {
     pub(crate) generated_uid: bool,
-    title: Option<String>,
+    pub(crate) title: Option<String>,
     location: Option<String>,
     pub(crate) labels: Vec<String>,
     has_guests: bool,
