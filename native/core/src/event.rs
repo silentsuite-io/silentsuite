@@ -87,6 +87,7 @@ fn known_zone(name: &str) -> TimeZone {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Event {
+    pub(crate) generated_uid: bool,
     title: Option<String>,
     location: Option<String>,
     pub(crate) labels: Vec<String>,
@@ -142,6 +143,7 @@ impl Event {
         // The last of two equal properties counts.
         let mut start = None;
         let mut event = Self {
+            generated_uid: false,
             title: None,
             location: None,
             labels: Vec::new(),
@@ -169,6 +171,7 @@ impl Event {
         for property in component.properties() {
             let value = property.value;
             match property.name.as_str() {
+                "UID" => event.generated_uid = crate::birthdays::generated(value),
                 "ATTENDEE" => event.has_guests = true,
                 "SUMMARY" => event.title = Some(property.text()),
                 "LOCATION" => event.location = Some(property.text()),

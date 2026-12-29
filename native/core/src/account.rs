@@ -39,6 +39,7 @@ use crate::view::{read_id, CollectionView, SharedView, StoredItem, View};
 use crate::wipe::Wipes;
 use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
+mod birthday_calendar;
 mod changes;
 pub(crate) mod connections;
 mod details;
@@ -90,6 +91,7 @@ pub(crate) struct RealAccount {
 }
 
 struct Open {
+    birthday_watch: birthday_calendar::Watch,
     enrollment: Option<security::Enrollment>,
     pending_invite: Option<sharing::PendingInvite>,
     inbox: BTreeMap<String, sharing::ReviewedInvitation>,
@@ -422,6 +424,7 @@ impl RealAccount {
         let file = files::account_file(&folder, &server.url, identity.pubkey());
         let hosted = server.hosted;
         Ok(Open {
+            birthday_watch: Default::default(),
             enrollment: None,
             pending_invite: None,
             inbox: BTreeMap::new(),
@@ -642,6 +645,7 @@ impl RealAccount {
         let check = check.map(|left| Instant::now() + left);
         let ordinary = open.due?;
         let next = check.map_or(ordinary, |time| ordinary.min(time));
+        let next = open.birthday_watch.due.map_or(next, |t| t.min(next));
         Some(self.connection_deadline(open).map_or(next, |t| t.min(next)))
     }
 
@@ -666,6 +670,10 @@ impl RealAccount {
             }
             if !open.downloads.is_empty() {
                 self.connected_page();
+                return;
+            }
+            if open.birthday_watch.due.is_some_and(|at| at <= Instant::now()) {
+                self.refresh_birthdays();
                 return;
             }
             if open.next_connections.is_some_and(|at| at <= Instant::now()) {
@@ -774,6 +782,7 @@ impl RealAccount {
         self.pause();
         if let Some(open) = &mut self.open {
             open.copy.set_last_synced(now());
+            open.schedule_birthdays(&lock(&self.view));
             if open.has_new {
                 open.due = Some(Instant::now());
             }
@@ -1020,6 +1029,8 @@ impl Open {
         } else {
             None
         };
+        view.premium = summary
+            .is_some_and(|a| matches!(a.plan, admission::Plan::Premium | admission::Plan::Legacy));
         view.trial = summary.and_then(|a| a.trial);
         view.ended = summary.and_then(|a| a.ended);
         view.sync.copy_state = if view.is_locked {
@@ -1420,9 +1431,19 @@ fn describe(collection: &Collection, shown: &mut CollectionView) -> bool {
     let name = text(meta.as_ref().and_then(|meta| meta.name()));
     let color = text(meta.as_ref().and_then(|meta| meta.color()));
     // The web app writes the birthdays anew and would overwrite a change.
-    let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly
-        && (shown.kind != Kind::Event || birthdays(collection).is_none());
-    let same = shown.name == name && shown.color == color && shown.can_write == can_write;
+    let marker = if shown.kind == Kind::Event {
+        birthdays(collection)
+    } else {
+        None
+    };
+    let can_write =
+        collection.access_level() != CollectionAccessLevel::ReadOnly && marker.is_none();
+    let generated = marker == Some(Birthdays::Active);
+    let same = shown.name == name
+        && shown.color == color
+        && shown.can_write == can_write
+        && shown.birthdays == generated;
+    shown.birthdays = generated;
     shown.name = name;
     shown.color = color;
     shown.can_write = can_write;
@@ -1432,6 +1453,8 @@ fn describe(collection: &Collection, shown: &mut CollectionView) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum Birthdays {
     Active,
+    /// Protect future formats against edits without inferring contact links.
+    Unknown,
     /// Turned off. Its events stay on the server, and the web app hides it.
     Retired,
 }
@@ -1447,8 +1470,10 @@ fn read_marker(content: &[u8]) -> Option<Birthdays> {
     let is_retired = marker["v"] == 1 && marker["state"] == "retired";
     (marker["type"] == BIRTHDAYS).then_some(if is_retired {
         Birthdays::Retired
-    } else {
+    } else if marker["v"] == 1 && marker["state"] == "active" {
         Birthdays::Active
+    } else {
+        Birthdays::Unknown
     })
 }
 
@@ -1849,6 +1874,16 @@ mod tests {
 
     #[test]
     fn a_birthdays_calendar_is_known_by_its_marker() {
+        let data = include_str!("../../../contracts/birthday-calendar/v1-vectors.json");
+        let vectors: serde_json::Value = serde_json::from_str(data).unwrap();
+        for row in vectors["marker"].as_array().unwrap() {
+            let state = match read_marker(row["content"].as_str().unwrap().as_bytes()) {
+                Some(Birthdays::Active) => Some("active"),
+                Some(Birthdays::Retired) => Some("retired"),
+                Some(Birthdays::Unknown) | None => None,
+            };
+            assert_eq!(state, row["state"].as_str());
+        }
         let marker = |v: &str, state: &str| {
             let text = format!(r#"{{"type":"silentsuite.birthdays","v":{v},"state":"{state}"}}"#);
             read_marker(text.as_bytes())
@@ -1856,7 +1891,7 @@ mod tests {
         assert_eq!(marker("1", "active"), Some(Birthdays::Active));
         assert_eq!(marker("1", "retired"), Some(Birthdays::Retired));
         // What this app does not know is shown, but not changed.
-        assert_eq!(marker("2", "retired"), Some(Birthdays::Active));
+        assert_eq!(marker("2", "retired"), Some(Birthdays::Unknown));
         for other in [
             "",
             "text",

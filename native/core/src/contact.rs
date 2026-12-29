@@ -312,7 +312,7 @@ fn add_labels(labels: &mut Vec<String>, more: Vec<String>) {
 }
 
 /// What is not a whole date is shown as it is written.
-fn birthday(property: &Property) -> Option<Birthday> {
+pub(crate) fn birthday(property: &Property) -> Option<Birthday> {
     let value = property.value.trim();
     if value.is_empty() {
         return None;

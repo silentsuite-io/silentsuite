@@ -35,6 +35,7 @@ const COLORS: [&str; 8] = [
 pub(crate) struct View {
     pub(crate) label_index: crate::labels::index::Index,
     pub(crate) session: SessionState,
+    pub(crate) premium: bool,
     pub(crate) trial: Option<(i64, u32)>,
     pub(crate) ended: Option<EndedNotice>,
     pub(crate) sync: SyncStatus,
@@ -65,6 +66,7 @@ pub(crate) struct CollectionView {
     pub(crate) color: String,
     /// What this user may do in it, whatever the account may do.
     pub(crate) can_write: bool,
+    pub(crate) birthdays: bool,
     /// By their Etebase UID.
     pub(crate) items: BTreeMap<String, StoredItem>,
 }
@@ -137,6 +139,7 @@ impl Shown<'_> {
             notes_start: occurrence.notes_start(),
             labels: occurrence.labels(),
             own_zone: occurrence.own_zone(),
+            birthday_of: None,
             can_move,
             span,
             repeats: occurrence.key.is_some(),
@@ -156,6 +159,7 @@ impl Default for View {
         Self {
             label_index: Default::default(),
             session: SessionState::SignedOut,
+            premium: false,
             trial: None,
             ended: None,
             sync: SyncStatus {
@@ -301,7 +305,9 @@ impl View {
             return Ok(Vec::new());
         }
         let collections = self.collections.iter();
-        let collections = collections.filter(|(_, collection)| collection.kind == kind);
+        let collections = collections.filter(|(_, collection)| {
+            collection.kind == kind && (!collection.birthdays || self.show_birthdays())
+        });
         let colors = collections
             .clone()
             .map(|(id, collection)| (id, read_color(&collection.color)));
@@ -351,6 +357,7 @@ impl View {
                 found.push(one.occurrence(self, &occurrence, &zone, display_zone));
             }
         }
+        self.link_birthdays(&mut found);
         found.sort_by_key(|one| crate::days::sort_key(&one.span).1);
         Ok(found)
     }
@@ -377,7 +384,53 @@ impl View {
                 shown.push(one.occurrence(self, &occurrence, &zone, display_zone));
             }
         }
+        self.link_birthdays(&mut shown);
         arrange(first, day_count, shown)
+    }
+
+    fn show_birthdays(&self) -> bool {
+        matches!(self.session, SessionState::SignedIn { hosted, .. } if !hosted || self.premium)
+    }
+
+    fn show_item(&self, list: &CollectionView, item: &StoredItem) -> bool {
+        !list.birthdays
+            || (self.show_birthdays()
+                && matches!(&item.parsed, Parsed::Event(event) if event.generated_uid))
+    }
+
+    fn link_birthdays(&self, shown: &mut [Occurrence]) {
+        if !self.show_birthdays() {
+            return;
+        }
+        // Build the index only if this window actually contains a generated event.
+        let contacts = std::cell::LazyCell::new(|| {
+            self.all(Kind::Contact)
+                .filter(|c| !c.item.is_damaged)
+                .map(|c| (crate::birthdays::uid(c.collection_id, c.uid), c))
+                .collect::<BTreeMap<_, _>>()
+        });
+        let link = |row: &Occurrence| {
+            let calendar = self
+                .collections
+                .get(&row.calendar_id)
+                .filter(|c| c.birthdays)?;
+            let (_, id, _) = read_id(&row.id)?;
+            let item = calendar.items.get(id).filter(|item| !item.is_damaged)?;
+            let event = crate::ical::CalendarItem::read(&item.content, "VEVENT")?;
+            if !event.overrides.is_empty() {
+                return None;
+            }
+            let uid = event.main.property("UID")?.value;
+            let contact = contacts.get(uid)?;
+            let card = crate::vcard::Card::read(&contact.item.content)?;
+            let entry = crate::birthdays::Entry::from_card(&card)?;
+            entry
+                .matches(uid, &event)
+                .then(|| items::item_id(contact.collection_id, contact.uid))
+        };
+        for row in shown {
+            row.birthday_of = link(row);
+        }
     }
 
     /// What has rung after `after`, but nothing that is late and over. `host` is this device's zone.
@@ -390,6 +443,9 @@ impl View {
     ) -> Vec<Reminder> {
         let mut due = Vec::new();
         for one in self.all(Kind::Event).chain(self.all(Kind::Task)) {
+            if !self.show_item(one.collection, one.item) {
+                continue;
+            }
             let (alarms, event, task) = match &one.item.parsed {
                 Parsed::Event(event) => (&event.alarms, Some(&**event), None),
                 Parsed::Task(task) => (&task.alarms, task.as_event.as_deref(), Some(task)),
@@ -464,7 +520,9 @@ impl View {
                 is_waiting: false,
             })
         });
-        self.all(Kind::Event).chain(providers)
+        self.all(Kind::Event)
+            .filter(|one| self.show_item(one.collection, one.item))
+            .chain(providers)
     }
 
     /// The items of one kind, as the user sees them.
@@ -784,6 +842,9 @@ impl View {
         } else {
             self.event(calendar_id, item)?
         };
+        if !self.show_item(calendar, stored) {
+            return Err(CoreError::NotFound);
+        }
         let occurrence = event.occurrence(key, device);
         let occurrence = occurrence.ok_or_else(|| self.absent(calendar_id))?;
         Ok(EventDetails {
@@ -839,6 +900,7 @@ mod tests {
             name: name.to_owned(),
             color: color.to_owned(),
             can_write: true,
+            birthdays: false,
             items: events
                 .iter()
                 .enumerate()
@@ -925,6 +987,65 @@ mod tests {
         assert_eq!(movable[0].own_zone, None);
         let guests = shown.iter().find(|one| one.title == "Guests").unwrap();
         assert_eq!(guests.own_zone.as_deref(), Some("UTC"));
+    }
+
+    #[test]
+    fn only_a_matching_generated_birthday_links_to_a_contact() {
+        let mut book = CollectionView {
+            kind: Kind::Contact,
+            ..Default::default()
+        };
+        let text = "BEGIN:VCARD\nVERSION:3.0\nUID:other\nFN:Alex\nBDAY:19990607\nEND:VCARD";
+        let contact = StoredItem::read(Kind::Contact, "r1".to_owned(), text.to_owned()).unwrap();
+        book.items.insert("person".to_owned(), contact);
+        let id = crate::birthdays::uid("calendar1", "person");
+        let entry =
+            crate::birthdays::Entry::from_card(&crate::vcard::Card::read(text).unwrap()).unwrap();
+        let event = StoredItem::read(Kind::Event, "r2".to_owned(), entry.content(&id)).unwrap();
+        let mut dates = calendar(
+            "Birthdays",
+            "",
+            &["SUMMARY:Unrelated\nDTSTART:20260607T100000Z"],
+        );
+        dates.items.insert("event".to_owned(), event);
+        let mut view = view(AccountAccess::ReadWrite, vec![dates, book]);
+        let find = |view: &View| {
+            view.search_events("Alex", june(7), BERLIN).unwrap()[0]
+                .birthday_of
+                .clone()
+        };
+        assert_eq!(find(&view), None);
+        view.collections.get_mut("calendar0").unwrap().birthdays = true;
+        assert_eq!(find(&view).as_deref(), Some("calendar1/person"));
+        let days = view.days(june(7), 1, BERLIN).unwrap();
+        assert_eq!(
+            days[0].occurrences[0].birthday_of.as_deref(),
+            Some("calendar1/person")
+        );
+        if let SessionState::SignedIn { hosted, .. } = &mut view.session {
+            *hosted = true;
+        }
+        assert!(view.calendars().unwrap().is_empty());
+        assert!(view
+            .search_events("Alex", june(7), BERLIN)
+            .unwrap()
+            .is_empty());
+        assert!(view.days(june(7), 1, BERLIN).unwrap()[0]
+            .occurrences
+            .is_empty());
+        assert!(matches!(
+            view.event_details(&days[0].occurrences[0].id, &TimeZone::UTC),
+            Err(CoreError::NotFound)
+        ));
+        view.premium = true;
+        assert_eq!(view.calendars().unwrap().len(), 1);
+        assert!(view
+            .search_events("Unrelated", june(7), BERLIN)
+            .unwrap()
+            .is_empty());
+        assert!(find(&view).is_some());
+        view.collections.get_mut("calendar1").unwrap().items.clear();
+        assert_eq!(find(&view), None);
     }
 
     #[test]

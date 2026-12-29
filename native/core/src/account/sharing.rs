@@ -51,7 +51,7 @@ impl RealAccount {
             .collect()
     }
 
-    fn sharing_read<T>(
+    pub(super) fn sharing_read<T>(
         &mut self,
         session: &SessionState,
         read: impl FnOnce(&Open) -> Attempt<T>,
@@ -86,33 +86,7 @@ impl RealAccount {
         };
         self.sharing_read(session, |open| {
             let root = &open.collections.get(id).ok_or(Failure::Other)?.collection;
-            let manager = open
-                .account
-                .collection_manager()
-                .and_then(|collections| collections.member_manager(root))
-                .map_err(|e| open.failure(&e))?;
-            let mut rows = Vec::new();
-            let mut own_role = None;
-            open.sharing_pages(|options| {
-                let page = manager.list(Some(options))?;
-                for member in page.data() {
-                    let username = member.username();
-                    if me == username {
-                        own_role = Some(member.access_level());
-                    } else {
-                        rows.push(SharingMember {
-                            username: username.to_owned(),
-                            role: role(member.access_level()),
-                        });
-                    }
-                }
-                Ok((page.done(), page.iterator().map(str::to_owned)))
-            })?;
-            // The signed-in admin must be present even on an otherwise private list.
-            if own_role != Some(CollectionAccessLevel::Admin) {
-                return Err(Failure::Other);
-            }
-            Ok(rows)
+            open.other_members(root, me)
         })
     }
 
@@ -151,6 +125,36 @@ impl RealAccount {
 type PageResult = std::result::Result<(bool, Option<String>), SdkError>;
 
 impl Open {
+    pub(super) fn other_members(&self, root: &Collection, me: &str) -> Attempt<Vec<SharingMember>> {
+        let manager = self
+            .account
+            .collection_manager()
+            .and_then(|collections| collections.member_manager(root))
+            .map_err(|e| self.failure(&e))?;
+        let mut rows = Vec::new();
+        let mut own_role = None;
+        self.sharing_pages(|options| {
+            let page = manager.list(Some(options))?;
+            for member in page.data() {
+                let username = member.username();
+                if me == username {
+                    own_role = Some(member.access_level());
+                } else {
+                    rows.push(SharingMember {
+                        username: username.to_owned(),
+                        role: role(member.access_level()),
+                    });
+                }
+            }
+            Ok((page.done(), page.iterator().map(str::to_owned)))
+        })?;
+        // The signed-in admin must be present even on an otherwise private list.
+        if own_role != Some(CollectionAccessLevel::Admin) {
+            return Err(Failure::Other);
+        }
+        Ok(rows)
+    }
+
     fn sharing_pages(&self, mut load: impl FnMut(&FetchOptions<'_>) -> PageResult) -> Attempt<()> {
         let mut token: Option<String> = None;
         let mut seen = HashSet::new();

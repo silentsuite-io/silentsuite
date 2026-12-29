@@ -26,6 +26,7 @@ const { decode, encode } = require('@msgpack/msgpack')
 const CALENDAR = 'etebase.vevent'
 const { SS_FIXTURE_USER: user, SS_FIXTURE_PASSWORD: password, SS_FIXTURE_WORK: work } = process.env
 const LISTS = {
+  generated: [CALENDAR, 'Birthdays'],
   tasks: ['etebase.vtodo', 'Fixture tasks'],
   contacts: ['etebase.vcard', 'Fixture contacts'],
   notes: ['etebase.md.note', 'Fixture notes'],
