@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotebookFilterLabel } from '../NotebookFilterLabel'
-import { resetHapticThrottleForTests } from '@/app/lib/haptics'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 
 vi.mock('next-intl', () => ({
   useTranslations: () => (key: string) => key,
@@ -11,7 +11,7 @@ describe('NotebookFilterLabel cross', () => {
   const vibrate = vi.fn(() => true)
 
   beforeEach(() => {
-    resetHapticThrottleForTests()
+    usePreferencesStore.setState({ hapticFeedback: true })
     vibrate.mockClear()
     vi.stubGlobal('navigator', { ...navigator, vibrate })
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
@@ -39,7 +39,7 @@ describe('NotebookFilterLabel cross', () => {
 
     // After release, a fresh press may tick again.
     fireEvent.keyUp(cross)
-    resetHapticThrottleForTests()
+    usePreferencesStore.setState({ hapticFeedback: true })
     fireEvent.click(cross)
     expect(vibrate).toHaveBeenCalledTimes(2)
   })

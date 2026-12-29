@@ -822,7 +822,8 @@ describe('Android Settings', () => {
     let logToFile = false
     const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
       result: command.operation === 'readDeviceSettings' ? { ...device, logToFile }
-        : command.operation === 'readAccountSettings' ? account : null }))
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readHapticFeedback' ? { phoneEnabled: false } : null }))
     install(bridge)
     renderSettings('diagnostics')
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Log to file' })).toBeEnabled())
@@ -1415,9 +1416,10 @@ describe('Android Settings', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle).toBeChecked())
     expect(bridge.commands.map(({ operation }) => operation)).toEqual([
-      'readReminders', 'readDeviceSettings', 'readAccountSettings', 'setChangeNotifications', 'readDeviceSettings', 'readAccountSettings',
+      'readReminders', 'readHapticFeedback', 'readDeviceSettings', 'readAccountSettings', 'setChangeNotifications', 'readDeviceSettings', 'readAccountSettings',
     ])
-    expect(bridge.commands[3]).toMatchObject({ version: 1, args: { enabled: true } })
+    expect(screen.getByRole('switch', { name: 'Haptic feedback' })).not.toBeChecked()
+    expect(bridge.commands[4]).toMatchObject({ version: 1, args: { enabled: true } })
   })
 
   it('settles an admitted write before hiding a domain and fences further writes until it returns', async () => {

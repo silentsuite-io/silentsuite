@@ -426,7 +426,9 @@
     "permissionDefault": "Attiva le notifiche dei promemoria per riceverli.",
     "permissionDenied": "Le notifiche dei promemoria sono bloccate in questo browser. Consenti le notifiche per questo sito nelle impostazioni del browser, poi riapri questa pagina.",
     "permissionUnsupported": "Questo browser non supporta le notifiche dei promemoria.",
-    "enableNotifications": "Attiva le notifiche"
+    "enableNotifications": "Attiva le notifiche",
+    "hapticFeedback": "Feedback aptico",
+    "hapticFeedbackDescription": "Una piccola vibrazione per le azioni deliberate, come completare un’attività."
   },
   "AppError": {
     "title": "Qualcosa è andato storto",

@@ -1,36 +1,18 @@
-/**
- * Haptic feedback, used sparingly and by meaning.
- *
- * The vocabulary is deliberately small so the same gesture always feels the
- * same across the app:
- *
- * - selection: a barely-there tick when a choice changes (navigation tab,
- *   view switch, pull-to-refresh arming). Never on scroll or typing.
- * - tap: a light confirmation for a primary action the user just committed
- *   to (the floating add button, completing a task).
- * - success: a soft double pulse when an outcome the user was waiting for
- *   lands well (a success toast).
- * - warning: a firmer double pulse for a destructive confirmation or a
- *   warning outcome.
- * - error: a distinct triple pulse for a failed outcome, so failure can be
- *   told apart from success without looking.
- * - longPress: one solid pulse when a long press engages (calendar drag).
- *
- * Rules that keep this professional rather than buzzy:
- * - Only outcomes and committed choices buzz. Ordinary taps, scrolling,
- *   typing and hovering never do.
- * - Calls are throttled, so a burst of toasts or rapid tab switches cannot
- *   turn into a continuous vibration.
- * - Nothing fires while the page is hidden.
- * - A reduced-motion preference suppresses haptics too: the web has no
- *   haptic-specific setting to read, and reduced motion is the closest
- *   signal that the user wants less sensory feedback. On Android the
- *   native side uses the system haptic setting directly.
- * - Platforms without the Vibration API (iOS Safari) are a silent no-op.
- *   In the Android app the WebView can vibrate because the host declares
- *   the normal VIBRATE permission.
- */
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { connectAndroidSettings, type AndroidSettingsClient } from '@/app/lib/android-settings-channel'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
 
+/**
+ * One cue for one deliberate action. Automatic messages never call this.
+ *
+ * The Settings switch starts from the phone on Android: until the person
+ * changes it, the stored choice is null and native performHapticFeedback
+ * follows Android touch feedback by itself. Turning the switch on in
+ * SilentSuite while the phone is off asks native for its explicit override.
+ * A browser cannot read the phone setting, so the website stays quiet until
+ * the person turns the switch on there.
+ */
 export type HapticKind = 'selection' | 'tap' | 'success' | 'warning' | 'error' | 'longPress'
 
 const PATTERNS: Record<HapticKind, number | number[]> = {
@@ -42,37 +24,70 @@ const PATTERNS: Record<HapticKind, number | number[]> = {
   longPress: 30,
 }
 
-/** Minimum gap between two haptics, so feedback never stacks into a buzz. */
-const MIN_INTERVAL_MS = 90
+let client: AndroidSettingsClient | null = null
+let clientEpoch = -1
 
-let lastFiredAt = 0
-
-function suppressed(): boolean {
-  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return true
-  if (typeof document !== 'undefined' && document.hidden) return true
-  if (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  ) {
-    return true
+function androidClient(): AndroidSettingsClient | null {
+  // The bridge client is bound to one account epoch and closes on pagehide.
+  // Reconnect instead of losing the first cue after an account switch or a
+  // page restore to a stale client.
+  if (client && clientEpoch !== getAccountEpoch()) {
+    client.close()
+    client = null
   }
-  return false
+  if (!client) {
+    client = connectAndroidSettings()
+    clientEpoch = getAccountEpoch()
+    if (client && typeof window !== 'undefined') {
+      const connected = client
+      window.addEventListener('pagehide', () => {
+        if (client === connected) client = null
+      }, { once: true })
+    }
+  }
+  return client
+}
+
+function forgetClient(used: AndroidSettingsClient | null) {
+  if (used && client === used) client = null
+}
+
+export async function readPhoneHapticFeedback(): Promise<boolean | null> {
+  if (!isAndroidBundle) return null
+  const bridge = androidClient()
+  try {
+    return (await bridge?.request({ operation: 'readHapticFeedback', args: {} }))?.phoneEnabled ?? null
+  } catch {
+    forgetClient(bridge)
+    return null
+  }
 }
 
 export function haptic(kind: HapticKind): void {
-  if (suppressed()) return
-  const now = Date.now()
-  if (now - lastFiredAt < MIN_INTERVAL_MS) return
-  lastFiredAt = now
+  if (typeof document !== 'undefined' && document.hidden) return
+
+  const choice = usePreferencesStore.getState().hapticFeedback
+  if (choice === false) return
+  // Reduced motion is only a proxy for wanting less feedback. Turning the
+  // switch on in SilentSuite is a direct choice, so it wins over the proxy;
+  // following the phone (no choice yet) still respects it.
+  if (choice !== true && typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+
+  if (isAndroidBundle) {
+    const bridge = androidClient()
+    if (!bridge) return
+    void bridge.request({
+      operation: 'performHaptic',
+      args: { kind, mode: choice === true ? 'on' : 'phone' },
+    }).catch(() => forgetClient(bridge))
+    return
+  }
+
+  if (choice !== true || typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return
   try {
     navigator.vibrate(PATTERNS[kind])
   } catch {
-    // A browser that refuses vibration must never break the action itself.
+    // Feedback must never break the action it confirms.
   }
-}
-
-/** Test hook: forget the throttle clock between cases. */
-export function resetHapticThrottleForTests(): void {
-  lastFiredAt = 0
 }

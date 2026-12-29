@@ -61,6 +61,8 @@ export interface AndroidSettingsArgs {
   syncSystemType: { type: Integration }
   openSystemApp: { type: Integration }
   readDeviceSettings: NoArgs
+  readHapticFeedback: NoArgs
+  performHaptic: { kind: 'selection' | 'tap' | 'success' | 'warning' | 'error' | 'longPress'; mode: 'phone' | 'on' }
   readAccountSettings: NoArgs
   readBirthdaysState: NoArgs
   refreshAfterInvitation: NoArgs
@@ -260,6 +262,7 @@ export const androidSettingsReadResults = {
     verboseLogging: z.boolean(),
   }).strict(),
   readCalendarWake: calendarWake,
+  readHapticFeedback: z.object({ phoneEnabled: z.boolean() }).strict(),
   readBirthdaysState: z.object({
     enabled: z.boolean().nullable(),
     blockedBy: z.enum(birthdaysBlockCodes).nullable(),

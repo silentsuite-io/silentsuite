@@ -59,6 +59,7 @@ import io.silentsuite.sync.ui.ClientCertificateSelection
 import io.silentsuite.sync.ui.NativeSyncSettings
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.HomeActivity
+import io.silentsuite.sync.ui.Haptics
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import io.silentsuite.sync.ui.UnsyncedNotesActivity
 import io.silentsuite.sync.ui.setup.SignInAgain
@@ -434,6 +435,12 @@ internal class WebSettingsActions(
                     done(openingNativeScreen)
                 }
                 WebSettingsProtocol.Operation.readDeviceSettings -> complete(deviceSnapshot(prefs), null)
+                WebSettingsProtocol.Operation.readHapticFeedback ->
+                    complete(JSONObject().put("phoneEnabled", Haptics.phoneEnabled(activity)), null)
+                WebSettingsProtocol.Operation.performHaptic -> {
+                    Haptics.perform(activity.window.decorView, request.string("kind"), request.string("mode"))
+                    done()
+                }
                 WebSettingsProtocol.Operation.readAccountSettings -> {
                     activity.lifecycleScope.launch {
                         val pendingNotes = withContext(Dispatchers.IO) {

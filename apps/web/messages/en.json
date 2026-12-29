@@ -426,7 +426,9 @@
     "permissionDefault": "Turn on reminder notifications so reminders can reach you.",
     "permissionDenied": "Reminder notifications are blocked in this browser. Allow notifications for this site in your browser settings, then reopen this page.",
     "permissionUnsupported": "This browser does not support reminder notifications.",
-    "enableNotifications": "Enable notifications"
+    "enableNotifications": "Enable notifications",
+    "hapticFeedback": "Haptic feedback",
+    "hapticFeedbackDescription": "A small buzz for deliberate actions, like finishing a task."
   },
   "AppError": {
     "title": "Something went wrong",

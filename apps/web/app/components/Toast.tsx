@@ -5,7 +5,6 @@ import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { AlertCircle, AlertTriangle, CheckCircle, X } from 'lucide-react'
 import { useToastStore, type ToastMessage } from '@/app/stores/use-toast-store'
-import { haptic } from '@/app/lib/haptics'
 
 const TOAST_DURATION = 5000
 
@@ -111,12 +110,7 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
     setTimeout(() => removeToast(toast.id), 300)
   }, [removeToast, toast.id])
 
-  // The outcome the user was waiting for, felt as well as seen. The haptic
-  // helper throttles, so a stack of toasts cannot buzz continuously.
-  useEffect(() => {
-    haptic(toast.variant)
-  }, [toast.variant])
-
+  // Toasts can arrive automatically, so they never buzz. Haptics stay with deliberate actions.
   useEffect(() => {
     if (toast.stay) return
     const fadeTimer = setTimeout(() => setFadeOut(true), TOAST_DURATION - 300)

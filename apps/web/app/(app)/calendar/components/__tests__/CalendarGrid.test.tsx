@@ -8,7 +8,6 @@ import { StrictMode, useSyncExternalStore, type ComponentProps } from 'react'
 import type { CalendarEvent } from '@silentsuite/core'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { CalendarGrid, scheduleXLocaleFor } from '../CalendarGrid'
-import { resetHapticThrottleForTests } from '@/app/lib/haptics'
 
 const packageJson = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
   dependencies: Record<string, string>
@@ -34,6 +33,7 @@ const mocks = vi.hoisted(() => {
     firstDayOfWeek: 'monday' as const,
     dayStartHour: 7,
     dayEndHour: 23,
+    hapticFeedback: true as boolean | null,
   }
   const calendar = {
     _setCustomComponentFn: () => {},
@@ -191,7 +191,7 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
 
 beforeEach(() => {
   vi.clearAllMocks()
-  resetHapticThrottleForTests()
+  mocks.preferencesState.hapticFeedback = true
   mocks.latestConfig = undefined
   mocks.projectedSegment = true
   mocks.calendarState.currentView = 'week'
