@@ -1023,10 +1023,20 @@ impl CoreClient {
         note_id: String,
         revision: String,
         notebook_id: String,
-    ) -> Result<MoveResult> {
-        self.save(move |account| match account {
-            Account::Fake(account) => account.move_note(&note_id, &revision, &notebook_id),
-            Account::Real(account) => account.move_note(&note_id, &revision, &notebook_id),
+    ) -> Result<NoteMoveResult> {
+        self.save(move |account| {
+            let outcome = match account {
+                Account::Fake(a) => a.move_note(&note_id, &revision, &notebook_id),
+                Account::Real(a) => a.move_note(&note_id, &revision, &notebook_id),
+            }?;
+            let links_confirmed = match (account, &outcome) {
+                (Account::Real(a), MoveResult::Saved { item_id }) => {
+                    a.remap_note_links(&note_id, item_id).unwrap_or(false)
+                }
+                (_, MoveResult::RemovalPending { .. } | MoveResult::CheckBoth { .. }) => false,
+                _ => true,
+            };
+            Ok(NoteMoveResult { outcome, links_confirmed })
         })
         .await
     }

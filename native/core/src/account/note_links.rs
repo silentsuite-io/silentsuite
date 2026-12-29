@@ -267,6 +267,24 @@ impl Open {
 }
 
 impl RealAccount {
+    // Only the worker handling a confirmed move can supply this pair of IDs.
+    // The note has already moved even if its private links cannot be updated.
+    pub(crate) fn remap_note_links(&mut self, from: &str, to: &str) -> Result<bool> {
+        let session = lock(&self.view).session.clone();
+        let SessionState::SignedIn { ref username, hosted: false, .. } = session else {
+            return Err(CoreError::AccessUnconfirmed);
+        };
+        let open = self.sharing_write(&session, true)?;
+        if !open.is_read || !open.queue.is_empty() || open.copy.is_unread() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let source = Endpoint::parse(from)?;
+        let destination = Endpoint::parse(to)?;
+        let revision = lock(&self.view).note_details(to)?.revision;
+        let result = open.remap_note_links(username, source, destination, &revision);
+        result.map_err(|failure| self.report(&failure))
+    }
+
     pub(crate) fn note_links(&mut self, session: &SessionState) -> Result<Vec<NoteContactLink>> {
         let SessionState::SignedIn { username, hosted: false, .. } = session else {
             return Err(CoreError::AccessUnconfirmed);
@@ -310,6 +328,29 @@ impl RealAccount {
 }
 
 impl Open {
+    fn remap_note_links(&self, me: &str, source: Endpoint, destination: Endpoint, revision: &str) -> Attempt<bool> {
+        let inventory = self.link_inventory(me)?;
+        let mut changes = Vec::new();
+        for row in inventory.records.values().filter(|row| row.active && row.note == source) {
+            changes.push((row.key(), false));
+            let pair = (destination.clone(), row.contact.clone());
+            if !inventory.records.get(&pair).is_some_and(|r| r.active) {
+                changes.push((pair, true));
+            }
+            // Never separate the old tombstone from its replacement.
+            if changes.len() > 200 {
+                return Ok(false);
+            }
+        }
+        if changes.is_empty() {
+            return Ok(true);
+        }
+        if !self.link_endpoint_current(&destination, Kind::Note, revision)? {
+            return Ok(false);
+        }
+        Ok(self.write_links(me, inventory, &changes)? == ListStatus::Done)
+    }
+
     fn link_endpoint_current(&self, end: &Endpoint, kind: Kind, revision: &str) -> Attempt<bool> {
         let manager = self.account.collection_manager().map_err(|e| self.failure(&e))?;
         let root = manager.fetch(&end.collection_uid, None).map_err(|e| self.failure(&e))?;
@@ -325,9 +366,17 @@ impl Open {
     }
 
     fn set_note_link(&self, me: &str, pair: Key, revisions: (String, String), active: bool) -> Attempt<ListStatus> {
-        let mut inventory = self.link_inventory(me)?;
+        let inventory = self.link_inventory(me)?;
+        if !self.link_endpoint_current(&pair.0, Kind::Note, &revisions.0)?
+            || !self.link_endpoint_current(&pair.1, Kind::Contact, &revisions.1)? {
+            return Ok(ListStatus::Conflict);
+        }
+        self.write_links(me, inventory, &[(pair, active)])
+    }
+
+    fn write_links(&self, me: &str, mut inventory: Inventory, changes: &[(Key, bool)]) -> Attempt<ListStatus> {
         let matches = |inventory: &Inventory| {
-            inventory.records.get(&pair).is_some_and(|r| r.active) == active
+            changes.iter().all(|(pair, active)| inventory.records.get(pair).is_some_and(|r| r.active) == *active)
         };
         if matches(&inventory) {
             return Ok(ListStatus::Done);
@@ -356,33 +405,33 @@ impl Open {
         if inventory.counter >= MAX_COUNTER {
             return Ok(ListStatus::Refused);
         }
-        if !self.link_endpoint_current(&pair.0, Kind::Note, &revisions.0)?
-            || !self.link_endpoint_current(&pair.1, Kind::Contact, &revisions.1)? {
-            return Ok(ListStatus::Conflict);
-        }
         let root = &target.root;
         if !self.other_members(root, me)?.is_empty() {
             return Ok(ListStatus::Refused);
         }
         let items = manager.item_manager(root).map_err(|e| self.failure(&e))?;
-        let mut item = match target.items.remove(&pair) {
-            Some(item) => item,
-            None => items.create(&ItemMetadata::new(), b"").map_err(|_| Failure::Other)?,
-        };
-        let row = Record {
-            note: pair.0.clone(),
-            contact: pair.1.clone(),
-            v: 1,
-            root_uid: root.uid().to_owned(),
-            item_uid: item.uid().to_owned(),
-            counter: inventory.counter + 1,
-            active,
-        };
-        let content = serde_json::to_vec(&row).map_err(|_| Failure::Other)?;
-        item.set_content(&content).map_err(|_| Failure::Other)?;
+        let mut batch = Vec::new();
+        for (pair, active) in changes {
+            let mut item = match target.items.remove(pair) {
+                Some(item) => item,
+                None => items.create(&ItemMetadata::new(), b"").map_err(|_| Failure::Other)?,
+            };
+            let row = Record {
+                note: pair.0.clone(),
+                contact: pair.1.clone(),
+                v: 1,
+                root_uid: root.uid().to_owned(),
+                item_uid: item.uid().to_owned(),
+                counter: inventory.counter + 1,
+                active: *active,
+            };
+            let content = serde_json::to_vec(&row).map_err(|_| Failure::Other)?;
+            item.set_content(&content).map_err(|_| Failure::Other)?;
+            batch.push(item);
+        }
         let dependency = root.item().map_err(|_| Failure::Other)?;
         let options = FetchOptions::new().stoken(root.stoken());
-        let reply = items.transaction_deps(std::iter::once(&item), std::iter::once(&dependency), Some(&options));
+        let reply = items.transaction_deps(batch.iter(), std::iter::once(&dependency), Some(&options));
         let outcome = self.outcome(root, reply)?.status;
         if outcome != ListStatus::Done {
             return Ok(outcome);

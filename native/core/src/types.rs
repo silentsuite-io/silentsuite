@@ -245,6 +245,13 @@ pub enum TwoFactorMethod {
     RecoveryCode,
 }
 
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct NoteMoveResult {
+    pub outcome: MoveResult,
+    /// False after a successful move means the user should check contact links.
+    pub links_confirmed: bool,
+}
+
 /// A move involves two lists. A partial result must not be retried as
 /// another creation. Show both lists and let the next sync settle it.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
