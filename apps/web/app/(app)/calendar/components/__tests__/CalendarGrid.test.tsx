@@ -410,14 +410,21 @@ describe('CalendarGrid timed-event integration', () => {
     expect(mocks.calendarState.setSelectedEvent).not.toHaveBeenCalled()
   })
 
-  it('opens the selected week on the phone without changing the desktop view', () => {
+  it.each(['onClickDate', 'onClickPlusEvents'])('opens the selected week on the phone via %s without changing the desktop view', (callback) => {
     const openWeek = vi.fn()
     render(<CalendarGrid events={[]} displayView="month" onOpenWeek={openWeek} />)
     expect(mocks.latestConfig?.defaultView).toBe('month-grid')
-    act(() => mocks.latestConfig?.callbacks.onClickDate(Temporal.PlainDate.from('2026-07-18')))
+    act(() => mocks.latestConfig?.callbacks[callback](Temporal.PlainDate.from('2026-07-18')))
     expect(mocks.calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2026, 6, 18))
     expect(openWeek).toHaveBeenCalledOnce()
     expect(mocks.calendarState.setCurrentView).not.toHaveBeenCalled()
+  })
+
+  it('opens the matching week from a desktop month overflow count', () => {
+    render(<CalendarGrid events={[]} displayView="month" />)
+    act(() => mocks.latestConfig?.callbacks.onClickPlusEvents(Temporal.PlainDate.from('2027-01-03')))
+    expect(mocks.calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2027, 0, 3))
+    expect(mocks.calendarState.setCurrentView).toHaveBeenCalledWith('week')
   })
 
   it('pushes live timezone and view changes through the Schedule-X signals', async () => {

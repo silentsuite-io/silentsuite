@@ -586,6 +586,8 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       onEventClick: handleEventClick,
       onClickDateTime: handleClickDateTime,
       onClickDate: handleClickDate,
+      // Schedule-X only handles the count itself when a Day view is registered.
+      onClickPlusEvents: handleClickDate,
     },
   })
 
