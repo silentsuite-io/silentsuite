@@ -9,14 +9,26 @@ const sidebar = page => page.getByRole('navigation', { name: 'Main navigation' }
 const event = (page, title) => page.locator('.sx__event:visible', { hasText: title }).first()
 const task = (page, title) => main(page).locator('div.group', { hasText: title }).first()
 async function addContactField(page, key, label, value, kind) {
-  const form = dialog(page)
+  const form = main(page)
   await button(form, 'More fields').click()
   await form.getByRole('combobox', { name: 'Add field', exact: true }).selectOption(key)
   if (kind) await form.getByRole('combobox', { name: 'Label', exact: true }).last().selectOption(kind)
   const field = form.getByRole('textbox', { name: label, exact: true }).last()
   await field.fill(value)
   await field.blur()
+  await form.getByRole('button', { name: 'Remove ' + label, exact: true }).last().waitFor()
   await button(form, 'More fields').scrollIntoViewIfNeeded()
+}
+
+// The edit pane saves on blur. Remove sample fields before the next width.
+async function removeContactFields(page, labels) {
+  for (const label of labels) {
+    const remove = button(main(page), 'Remove ' + label)
+    const count = await remove.count()
+    await remove.last().click()
+    await remove.nth(count - 1).waitFor({ state: 'detached' })
+  }
+  await button(main(page), 'Done').click()
 }
 
 const contact = (page, name) => main(page).getByRole('button', { name: new RegExp(`^(?!Add|Remove).*${name}`) }).first()
@@ -350,14 +362,14 @@ export const signedIn = [
       await addContactField(page, 'extended', 'Address line 2', 'Building B')
       await addContactField(page, 'department', 'Department', 'Design; Research')
       await addContactField(page, 'department', 'Department', 'Engines, East')
-    } },
+    }, after: page => removeContactFields(page, ['Department', 'Department', 'Address line 2', 'PO box', 'Middle name']) },
   { name: 'contacts-edit-more', path: '/contacts', what: 'Group member and website',
     open: async page => {
       await contact(page, 'Choir').click()
       await button(page, 'Edit contact').click()
       await addContactField(page, 'member', 'Group member', 'mailto:ada@example.org')
       await addContactField(page, 'website', 'Website', 'https://example.org/choir', 'work')
-    } },
+    }, after: page => removeContactFields(page, ['Website', 'Group member']) },
   { name: 'contacts-new', path: '/contacts', what: 'New contact', whole: true,
     open: page => button(main(page), 'New Contact').click() },
   { name: 'contacts-new-open', path: '/contacts', what: 'New contact with a row of each kind', whole: true,
