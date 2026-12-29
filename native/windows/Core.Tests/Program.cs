@@ -170,6 +170,22 @@ await Check("errors keep their type and fields", async () =>
     True((await core.Calendars()).Length > 0, "calendars after signing in");
 });
 
+await Check("trial countdown belongs only to the current hosted session", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var own = await core.SessionState();
+    True(await core.TrialCountdown(own) is null, "own server");
+    await core.SignOut(discardWaitingChanges: false);
+    await core.SignIn(new ServerChoice.Hosted(), "trial", "synthetic", remember: false);
+    var trial = await core.SessionState();
+    True(await core.TrialCountdown(trial) is { DaysLeft: 3, RefreshAfterMs: > 0 }, "demo countdown");
+    True(await core.TrialCountdown(own) is null, "old session");
+    await core.SignOut(discardWaitingChanges: false);
+    await core.SignIn(new ServerChoice.Hosted(), "another", "synthetic", remember: false);
+    True(await core.TrialCountdown(trial) is null, "stale trial");
+    True(await core.TrialCountdown(await core.SessionState()) is null, "no trial for the next account");
+});
+
 await Check("each save result arrives", async () =>
 {
     using var core = CoreClient.Fake(today);

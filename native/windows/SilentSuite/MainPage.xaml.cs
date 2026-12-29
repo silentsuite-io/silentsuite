@@ -64,8 +64,10 @@ public sealed partial class MainPage : UserControl
         Loaded += (_, _) =>
         {
             ReadSettings();
+            RefreshTrial();
             CheckWelcome();
         };
+        Unloaded += (_, _) => ClearTrial();
         Top.SyncRequested += () => Try(core.SyncNow);
         Top.ThemeChosen += theme => choices.Theme = theme;
         Top.SettingsRequested += () => Side.Choose(Place.Settings);
@@ -77,6 +79,7 @@ public sealed partial class MainPage : UserControl
     private void ShowSidebar(CalendarSection calendar)
     {
         Side.PlaceChosen += Navigate;
+        Side.TrialRequested += OpenTrial;
         Side.ListToggled += list =>
         {
             if (Current == Notes) Try(() => Notes.ChangeFilter(list, visibility: true));
@@ -141,6 +144,7 @@ public sealed partial class MainPage : UserControl
         {
             choices.Language = value;
             Side.Translate(choices.Translate);
+            ShowTrial();
             Skip.Content = Translate("Skip to content");
             Top.Title = Title;
             Renamed?.Invoke();
@@ -199,6 +203,7 @@ public sealed partial class MainPage : UserControl
 
     internal void SetSession(SessionState newSession, bool isNowStored)
     {
+        ClearTrial();
         var wasSignedIn = session is SessionState.SignedIn;
         welcomeRequest++;
         WelcomeEntry.Visibility = Visibility.Collapsed;
@@ -346,6 +351,8 @@ public sealed partial class MainPage : UserControl
                 current.RefreshSubscription(previous, status);
             }
         }
+        // A notice-only change may arrive as Sync with unchanged counters.
+        RefreshTrial();
         if (IsLocked || copyState == OfflineCopy.Failed) CloseWelcome();
         else WelcomePage?.ShowImportAccess();
         var changes = await core.WaitingChanges();
@@ -531,6 +538,7 @@ public sealed partial class MainPage : UserControl
 
     internal void OnTimeChanged()
     {
+        ClearTrial();
         foreach (var section in sections.Values) section.OnTimeChanged();
         LoadSync();
     }

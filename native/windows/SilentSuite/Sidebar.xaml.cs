@@ -38,11 +38,24 @@ public sealed partial class Sidebar : UserControl
         }
         admin = ButtonFor(Place.Admin);
         Bottom.Children.Insert(0, admin);
-        Bottom.Children.Insert(1, ButtonFor(Place.Settings));
+        Bottom.Children.Insert(Bottom.Children.IndexOf(TrialLink) + 1, ButtonFor(Place.Settings));
+        TrialLink.Click += (_, _) => TrialRequested?.Invoke();
+        Hint.Add(TrialLink, PlacementMode.Right, 8, null,
+            () => isCollapsed && TrialLink.Visibility == Visibility.Visible ? TrialWords.Text : null);
         SetCollapsed(false);
     }
 
     internal event Action<Place>? PlaceChosen;
+    internal event Action? TrialRequested;
+
+    internal void ShowTrial(string? label, string name)
+    {
+        TrialWords.Text = label ?? "";
+        AutomationProperties.SetName(TrialLink, name);
+        AutomationProperties.SetHelpText(TrialLink, label ?? "");
+        TrialLink.Visibility = label is null ? Visibility.Collapsed : Visibility.Visible;
+        if (label is null && ToolTipService.GetToolTip(TrialLink) is ToolTip tip) tip.IsOpen = false;
+    }
 
     internal event Action<Collection>? ListToggled;
     internal event Action? AllRequested;
@@ -271,6 +284,7 @@ public sealed partial class Sidebar : UserControl
     {
         isCollapsed = collapsed;
         Width = collapsed ? CollapsedWidth : OpenWidth;
+        TrialWords.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         Brand.Visibility = Block.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
         CollapseButton.Tag = collapsed ? "chevron-right" : "chevron-left";
         AutomationProperties.SetName(CollapseButton, translate(collapsed ? "Expand sidebar" : "Collapse sidebar"));

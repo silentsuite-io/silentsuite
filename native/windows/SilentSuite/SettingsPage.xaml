@@ -452,6 +452,7 @@
             <local:SettingsHeading x:Name="SectionTitle" FontWeight="SemiBold" UseSystemFocusVisuals="True"
                 AutomationProperties.AutomationId="SectionTitle" AutomationProperties.HeadingLevel="Level2"
                 AutomationProperties.AccessibilityView="Control" />
+            <TextBlock x:Name="TrialSummary" Visibility="Collapsed" TextWrapping="Wrap" />
             <StackPanel x:Name="AccountDetails" Spacing="8" />
             <TextBlock x:Name="Description" TextWrapping="Wrap" Foreground="{ThemeResource muted}" />
           </StackPanel>

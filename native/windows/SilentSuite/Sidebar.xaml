@@ -6,6 +6,18 @@
     Width="240"
     AutomationProperties.LandmarkType="Navigation"
     AutomationProperties.Name="Main navigation">
+  <UserControl.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="TrialForeground" Color="#B45309" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Default">
+          <SolidColorBrush x:Key="TrialForeground" Color="#FBBF24" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </UserControl.Resources>
   <Border Background="{ThemeResource surface}" BorderBrush="{ThemeResource border}" BorderThickness="0,0,1,0">
     <Grid>
       <Grid.RowDefinitions>
@@ -75,6 +87,21 @@
 
       <Border Grid.Row="2" BorderBrush="{ThemeResource border}" BorderThickness="0,1,0,0">
         <StackPanel x:Name="Bottom" Margin="8" Spacing="4">
+          <Button x:Name="TrialLink" Visibility="Collapsed" MinHeight="44" MinWidth="0"
+              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="8,0"
+              Style="{StaticResource QuietButton}" CornerRadius="{StaticResource radius-md}"
+              FocusVisualPrimaryBrush="{ThemeResource accent-line-500}" UseSystemFocusVisuals="True">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="20" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <local:Icon Symbol="info" FontSize="20" Foreground="{ThemeResource TrialForeground}" VerticalAlignment="Center" />
+              <TextBlock x:Name="TrialWords" Grid.Column="1" Margin="12,0,0,0" FontSize="14" FontWeight="Normal"
+                  VerticalAlignment="Center" Foreground="{ThemeResource TrialForeground}"
+                  TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+            </Grid>
+          </Button>
           <Button
               x:Name="CollapseButton"
               Height="36"

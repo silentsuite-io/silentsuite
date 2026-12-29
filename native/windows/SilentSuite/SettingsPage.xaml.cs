@@ -117,6 +117,7 @@ public sealed partial class SettingsPage : UserControl
         {
             page.WindowPreferences.ThemeChanged += ShowValues;
             ShowDetails();
+            if (selected == "Subscription" && !overview) SectionTitle.Focus(FocusState.Keyboard);
             page.ReadSettings();
             var zones = await core.TimeZones();
             if (!IsLoaded || fields["defaultTimezone"].Items.Count > 1) return;
@@ -444,6 +445,7 @@ public sealed partial class SettingsPage : UserControl
     {
         ShowValues();
         ClearDetails();
+        ShowTrial();
         if (administration is not null)
             administration.Visibility = narrow && signedIn && !page.IsLocked ? Visibility.Visible : Visibility.Collapsed;
         if (!IsLoaded || overview) return;

@@ -532,6 +532,32 @@ function Take-ManagedLists {
     Assert ($button.Width -gt 0 -and $button.Right -le $corner.Left + $width) 'file picker fits'
 }
 
+function Take-Trial {
+    Switch-Account 'trial'
+    Wait-Event 'Stand-up' | Out-Null
+    if ($width -eq 768 -and (Find-Name 'Collapse sidebar')) { Click-On 'Collapse sidebar' }
+    $name = 'Free trial, 3 days left. Subscription details'
+    Wait-For 'trial link fits above Settings' {
+        $link = Find-Name $name $types::Button
+        $box = $link.Current.BoundingRectangle
+        $settings = (Find-Id 'SettingsItem').Current.BoundingRectangle
+        $box.Height -ge 44 -and $box.Bottom -le $settings.Top -and $box.Left -eq $settings.Left -and
+            $box.Width -eq $settings.Width -and $link.Current.HelpText -eq 'Free trial · 3 days left' -and
+            (($width -eq 768 -and $box.Width -le 56) -or ($width -eq 1280 -and $box.Width -gt 200))
+    } | Out-Null
+    if ($width -eq 768) {
+        Point-At $name $types::Button -Hover
+        Take 'trial-status' -KeepsPointer
+    } else {
+        Take 'trial-status'
+    }
+    Click-On $name
+    Wait-For 'live trial in Subscription' { (Find-Id 'TrialSummary').Current.Name -eq 'Free trial · 3 days left' } | Out-Null
+    Wait-Name 'To manage billing, open Settings in the web app.' | Out-Null
+    Take 'settings-trial'
+    if ($width -eq 768) { Click-On 'Expand sidebar' }
+}
+
 function Take-FreePlan {
     Switch-Account 'free'
     Wait-Event 'Stand-up' | Out-Null
@@ -806,6 +832,7 @@ foreach ($theme in 'light', 'dark') {
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
     Check "free plan at $width, $theme" { Take-FreePlan }
+    Check "trial at $width, $theme" { Take-Trial }
 
     Check "calendar pointer interaction, $theme" {
         Wait-Name 'Week 52' | Out-Null
@@ -917,6 +944,7 @@ foreach ($theme in 'light', 'dark') {
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
     Check "free plan at $width, $theme" { Take-FreePlan }
+    Check "trial at $width, $theme" { Take-Trial }
     $width = 1280
 }
 

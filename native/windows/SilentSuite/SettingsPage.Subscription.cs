@@ -8,6 +8,26 @@ namespace SilentSuite;
 
 public sealed partial class SettingsPage
 {
+    internal void OpenSubscription()
+    {
+        if (!signedIn || !hostedSession || page.IsLocked || page.IsSaving ||
+            !links.TryGetValue("Subscription", out var link) || !link.IsEnabled) return;
+        // A newly mounted narrow Settings page would otherwise open its overview on first layout.
+        narrow = page.XamlRoot.Size.Width < 1024;
+        selected = "Subscription";
+        overview = false;
+        Show();
+        if (IsLoaded) SectionTitle.Focus(FocusState.Keyboard);
+    }
+
+    internal void ShowTrial()
+    {
+        // Do not repopulate the countdown from a delayed account-details response.
+        var text = selected == "Subscription" && !overview && signedIn && hostedSession ? page.TrialLabel : null;
+        TrialSummary.Text = text ?? "";
+        TrialSummary.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private const string ChoiceFailed = "Couldn’t confirm your choices. Check your connection and try again.";
     private readonly List<Control> freeControls = [];
     private bool choiceFailed;
@@ -129,8 +149,6 @@ public sealed partial class SettingsPage
             if (choiceFailed) Message(ChoiceFailed);
             if (account?.Plan is "premium" or "free")
                 Value(AccountDetails, page.Translate("Your plan"), account.Plan == "premium" ? "Premium" : "Free");
-            if (account?.TrialDaysLeft is { } days)
-                Value(AccountDetails, page.Translate("Trial days left"), days.ToString());
             if (account?.Plan == "premium")
             {
                 freeFocus = null;

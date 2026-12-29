@@ -2212,6 +2212,56 @@ function Test-View([string] $View, [string[]] $Ids) {
 
 function Assert-NoGaps { Assert (-not $script:gaps) "no gaps, not:`n    $($script:gaps -join "`n    ")" }
 
+Check 'hosted trial opens Subscription by keyboard and clears on account change' {
+    Assert (-not (Find-Id 'TrialLink')) 'no trial on an own server'
+    Switch-Account 'trial'
+    Wait-Event 'Stand-up' | Out-Null
+    if (Find-Name 'Expand sidebar') { Invoke-Element (Wait-Id 'CollapseButton') }
+    $link = Wait-Id 'TrialLink'
+    $label = 'Free trial · 3 days left'
+    Assert ($link.Current.Name -eq 'Free trial, 3 days left. Subscription details') 'named trial action'
+    Assert ($link.Current.HelpText -eq $label) 'expanded trial description'
+    $link.SetFocus()
+    Send '{ENTER}'
+    Wait-For 'trial details receive focus' {
+        $auto::FocusedElement.Current.AutomationId -eq 'SectionTitle' -and (Find-Id 'TrialSummary').Current.Name -eq $label
+    } | Out-Null
+    Show-SettingsSection 'Region'
+    try {
+        Choose-Page 'Deutsch'
+        Wait-Name 'Gratis-Testphase, noch 3 Tage. Details zum Abonnement' $types::Button | Out-Null
+        Choose-Page 'Italiano'
+        Wait-Name "Prova gratuita, restano 3 giorni. Dettagli dell’abbonamento" $types::Button | Out-Null
+    } finally { Choose-Page 'English' }
+    Invoke-Element (Wait-Name 'Collapse sidebar' $types::Button)
+    try {
+        Wait-For 'compact trial link' { (Find-Id 'TrialLink').Current.BoundingRectangle.Width -le 56 } | Out-Null
+        (Wait-Id 'TrialLink').SetFocus()
+        Send '{TAB}+{TAB}'
+        Assert ($auto::FocusedElement.Current.AutomationId -eq 'TrialLink' -and
+            $auto::FocusedElement.Current.HelpText -eq $label) 'compact keyboard help'
+        Send ' '
+        Wait-For 'compact link switches Settings sections' { (Find-Id 'TrialSummary').Current.Name -eq $label } | Out-Null
+    } finally { Invoke-Element (Wait-Name 'Expand sidebar' $types::Button) }
+    Switch-Account 'another'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Subscription'
+    Wait-Id 'CheckUsage' | Out-Null
+    Assert (-not (Find-Id 'TrialLink') -and -not (Find-Id 'TrialSummary')) 'the next account inherits no trial'
+}
+
+Check 'the trial link respects expanded task drafts' {
+    Switch-Account 'trial'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Section 'Tasks'
+    Expand-TaskRow 'Tax return'
+    Set-Text 'RowDescription' 'Unsaved change'
+    Invoke-Element (Wait-Id 'TrialLink')
+    Wait-Name 'Save or discard your task changes first.' | Out-Null
+    Assert ((Get-Text 'RowDescription') -eq 'Unsaved change' -and -not (Find-Id 'TrialSummary')) 'trial navigation keeps the draft'
+    Close-Losing 'The open task is not saved.'
+}
+
 Check 'hosted Free choices by keyboard use the confirmed calendar and ten personal notes' {
     Switch-Account 'free'
     Wait-Event 'Stand-up' | Out-Null
