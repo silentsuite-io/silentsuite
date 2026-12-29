@@ -64,6 +64,7 @@ final class PictureTests: AppTestCase {
             openTask("Tax return", in: app)
             let destination = app.buttons["task-list-work-tasks"]
             XCTAssertTrue(destination.waitForExistence(timeout: 5))
+            take("tasks-edit", width: width)
             destination.click()
             XCTAssertTrue(destination.isSelected)
             let summary = app.staticTexts["task-move-summary"]
