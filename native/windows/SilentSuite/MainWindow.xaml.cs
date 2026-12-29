@@ -234,6 +234,7 @@ public sealed partial class MainWindow : Window
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
         if (mayClose) return;
+        // Close only the modal first, so its focus returns to the sharing page.
         if (main?.DismissInvite() == true) { e.Cancel = true; return; }
         main?.CancelPlanningQuestion();
         if (reminders.IsOn)

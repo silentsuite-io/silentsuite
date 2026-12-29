@@ -230,6 +230,7 @@ internal sealed class WindowChoices
             "Not sent: {0}." => german ? "Nicht gesendet: {0}." : "Non inviato: {0}.",
             "Couldn’t verify the recipient and collections. Nothing was sent." => german ? "Empfänger und Sammlungen konnten nicht geprüft werden. Es wurde nichts gesendet." : "Impossibile verificare il destinatario e le raccolte. Non è stato inviato nulla.",
             "Sharing requires a server. Nothing was sent." => german ? "Zum Teilen ist ein Server nötig. Es wurde nichts gesendet." : "La condivisione richiede un server. Non è stato inviato nulla.",
+            "Invitations sent: {0}. Not sent: {1}. Unconfirmed: {2}." => german ? "Einladungen gesendet: {0}. Nicht gesendet: {1}. Unbestätigt: {2}." : "Inviti inviati: {0}. Non inviati: {1}. Non confermati: {2}.",
             "Delivery unconfirmed. Refresh and check before sending again." => german ? "Zustellung nicht bestätigt. Aktualisiere und prüfe die Liste, bevor du erneut sendest." : "Consegna non confermata. Aggiorna e verifica prima di inviare di nuovo.",
             "Sharing" => german ? "Freigaben" : "Condivisione",
             "Invitations & members" => german ? "Einladungen und Mitglieder" : "Inviti e membri",

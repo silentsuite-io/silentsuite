@@ -115,7 +115,7 @@ public sealed partial class SettingsPage
             {
                 var known = row.Recipients!.Contains(username);
                 box.IsEnabled = !known;
-                if (known) box.IsChecked = false;
+                // Keep the choice while typing. Selected excludes any disabled row.
                 var text = row.Name + (known ? " · " + T("already shared") : "");
                 ((TextBlock)box.Content).Text = text;
                 AutomationProperties.SetName(box, row.Title + (known ? " · " + T("already shared") : ""));
@@ -275,7 +275,8 @@ public sealed partial class SettingsPage
         {
             if (!await Messages.ShowDialog(dialog, stop.Token) || !Active() || check is not { } verified ||
                 pending is not { } offer || !matched || !page.BeginInvite(this)) return;
-            var message = T("Couldn’t verify the recipient and collections. Nothing was sent.");
+            var fallback = T("Couldn’t verify the recipient and collections. Nothing was sent.");
+            var message = fallback;
             try
             {
                 InviteReport.Text = T("Sending invitation…");
@@ -288,8 +289,13 @@ public sealed partial class SettingsPage
                     {
                         // Only the explicit confirmation consumes this check. Never resubmit after an uncertain result.
                         check = null;
-                        message = T("Delivery unconfirmed. Refresh and check before sending again.");
+                        fallback = message = T("Delivery unconfirmed. Refresh and check before sending again.");
                         var outcomes = await core.SendInvite(owner, id);
+                        // A reminder or renewed session may replace this page. Keep totals without names.
+                        var sent = outcomes.Count(o => o.Status == ListStatus.Done);
+                        var refused = outcomes.Count(o => o.Status is ListStatus.Refused or ListStatus.Conflict);
+                        fallback = string.Format(T("Invitations sent: {0}. Not sent: {1}. Unconfirmed: {2}."),
+                            sent, refused, offer.Targets.Length - sent - refused);
                         message = string.Join("\n", offer.Targets.Select(row =>
                         {
                             var result = outcomes.FirstOrDefault(o => o.Id == row.List.ListId);
@@ -315,7 +321,9 @@ public sealed partial class SettingsPage
                         InviteReport.Text = report;
                         InviteReport.Visibility = Visibility.Visible;
                     }
+                    else page.ShowImportSummary(fallback);
                 }
+                else page.ShowImportSummary(fallback);
             }
         }
         finally

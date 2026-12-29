@@ -195,8 +195,9 @@ public sealed partial class SettingsPage
         {
             if (!Current()) return;
             ClearSharing();
-            SharingStatus("Couldn’t load collections.");
-            if (Partial(error))
+            var reconnect = error is CoreException.AccessUnconfirmed;
+            SharingStatus(reconnect ? "Connect and sync to see sharing details." : "Couldn’t load collections.");
+            if (reconnect || Partial(error))
                 RefreshSharing.Visibility = Visibility.Visible;
         }
         finally
