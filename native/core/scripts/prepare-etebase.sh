@@ -64,4 +64,11 @@ tr -d '\r' < "$repo/native/core/scripts/etebase-rs-links.patch" > "$file"
 expected="1cebb120c9c618b4f77361c34b837193829a2ac32dcaa20c6d5823c9b574fe20"
 [[ "$(sha256 "$file")" == "$expected" ]] || { echo "error: unexpected desktop link patch" >&2; exit 1; }
 git -C "$target" apply "$file"
-echo "etebase-rs $revision with five patches is in $target"
+
+# Mirrored calendars require an explicit collection type, never a legacy metadata fallback.
+file="$patches/replica.patch"
+tr -d '\r' < "$repo/native/core/scripts/etebase-rs-replica.patch" > "$file"
+expected="7fb38e988e6c8b410421f8190e205fd8e138f450b523ca6aeecab2fd97a5cf2c"
+[[ "$(sha256 "$file")" == "$expected" ]] || { echo "error: unexpected desktop replica patch" >&2; exit 1; }
+git -C "$target" apply "$file"
+echo "etebase-rs $revision with six patches is in $target"

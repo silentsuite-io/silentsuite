@@ -14,6 +14,11 @@ talk to a server: three versions of that code could each damage the same data in
 - No call blocks. Each is `async` in Rust and Swift and returns a `Task` in C#.
 - `ChangeListener` is called on a thread of the core. Move to the UI thread, then read again what
   it names.
+- Call `calendar_connections` after the first successful sync. On an own server this also starts
+  discovery of private calendar mirrors, even if the server has no hosted calendar endpoint.
+  Read `calendars` again on a calendar change. A calendar with `provider` is view-only.
+  Use its entire ID for visibility because reconnecting can change its generation. Mirrors stay
+  in memory and do not participate in editing, export, reminders or offline storage.
 - A save is one of four things: saved, waiting, a conflict or refused. The core keeps a waiting
   change with its draft in `waiting_changes` until it is saved, replaced or discarded, and sends it
   by itself. Never save it a second time.
@@ -79,4 +84,5 @@ certificates that `native-core.yml` sets up on its runners.
 ## Etebase
 
 `scripts/prepare-etebase.sh` puts etebase-rs in `vendor/`, at the revision and with the patches the
-Android app uses, followed by desktop patches to preview invitation types, address members and sign two-factor settings requests. Run it once before the first `cargo` command. etebase-rs is LGPL-2.1-only; its notices stay in that copy.
+Android app uses, followed by desktop patches for sharing, two-factor settings, note links and
+checking explicit calendar collection types. Run it once before the first `cargo` command. etebase-rs is LGPL-2.1-only; its notices stay in that copy.

@@ -428,7 +428,10 @@ impl CoreClient {
     /// None means this server has not confirmed support for calendar connections.
     pub async fn calendar_connections(&self) -> Result<Option<CalendarConnections>> {
         self.save(|account| match account {
-            Account::Real(account) => account.calendar_connections(),
+            Account::Real(account) => {
+                account.discover_replicas();
+                account.calendar_connections()
+            }
             Account::Fake(account) => account.calendar_connections(),
         })
         .await

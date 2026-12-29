@@ -11,6 +11,7 @@ use pages::Pages;
 
 pub(crate) struct Connected {
     pub(crate) list: CollectionView,
+    replica: Option<ReplicaStatus>,
     revision: u64,
     loaded: bool,
     pending: u32,
@@ -20,12 +21,26 @@ pub(crate) struct Connected {
 }
 
 impl Connected {
+    pub(super) fn replica(list: CollectionView, status: ReplicaStatus) -> Self {
+        Self {
+            list,
+            replica: Some(status),
+            revision: 0,
+            loaded: true,
+            pending: 0,
+            stale: false,
+            until: None,
+            stale_at: i64::MAX,
+        }
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.until.is_none_or(|end| now() < end)
     }
 
     pub(crate) fn status(&self) -> ProviderStatus {
         ProviderStatus {
+            replica: self.replica.clone(),
             stale: self.stale,
             pending: self.pending,
         }
@@ -88,6 +103,7 @@ impl Open {
                     ..CollectionView::default()
                 },
                 until,
+                replica: None,
                 stale_at: 0,
                 revision: 0,
                 loaded: false,

@@ -59,6 +59,30 @@ fn connected_calendar_examples_do_not_need_a_provider() {
 }
 
 #[test]
+fn mirrored_calendars_are_separate_from_hosted_sources() {
+    let client = CoreClient::fake(june(17)).unwrap();
+    block_on(client.sign_out(false)).unwrap();
+    let server = ServerChoice::SelfHosted {
+        url: "https://sync.example.com/Team/".to_owned(),
+    };
+    let password = std::process::id().to_string();
+    let step = client.sign_in(server, "replica".to_owned(), password, true);
+    assert_eq!(block_on(step), Ok(SignInStep::Done));
+    let sources = block_on(client.calendar_connections()).unwrap().unwrap();
+    assert!(sources.sources.is_empty());
+    let calendars = block_on(client.calendars()).unwrap();
+    let mirrors: Vec<_> = calendars.iter().filter(|c| c.provider.is_some()).collect();
+    assert_eq!(mirrors.len(), 2);
+    assert!(mirrors.iter().all(|c| !c.can_write));
+    let status = |i: usize| {
+        let source = mirrors[i].provider.as_ref().unwrap();
+        source.replica.as_ref().unwrap()
+    };
+    assert_eq!(status(0).state, "active");
+    assert_eq!(status(1).state, "paused");
+}
+
+#[test]
 fn self_hosted_demo_can_go_offline() {
     let client = CoreClient::fake(june(17)).unwrap();
     assert_eq!(block_on(client.check_server()), Ok(true));

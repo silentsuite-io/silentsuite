@@ -51,6 +51,7 @@ mod note_links;
 mod plan;
 mod planning;
 mod reminders;
+mod replica;
 mod security;
 mod settings;
 mod sharing;
@@ -127,6 +128,7 @@ struct Open {
     collections: BTreeMap<String, Synced>,
     round: Option<Round>,
     downloads: Vec<connections::Download>,
+    replicas: replica::Watch,
     next_connections: Option<Instant>,
     /// Changes the server has not confirmed or not taken.
     queue: Queue,
@@ -508,6 +510,7 @@ impl RealAccount {
             collections: BTreeMap::new(),
             round: None,
             downloads: Vec::new(),
+            replicas: Default::default(),
             next_connections: None,
             queue: Queue::default(),
             accepted: BTreeMap::new(),
@@ -750,7 +753,9 @@ impl RealAccount {
     /// When [`Self::step`] is to be called next.
     pub(crate) fn due(&self) -> Option<Instant> {
         let open = self.open.as_ref()?;
-        if open.due.is_some() && (!open.downloads.is_empty() || !open.label_uses.is_empty()) {
+        if open.due.is_some()
+            && (!open.downloads.is_empty() || !open.label_uses.is_empty() || open.replicas.ready())
+        {
             return Some(Instant::now());
         }
         let check = open.next_check.as_ref().map(NextCheck::left);
@@ -794,6 +799,10 @@ impl RealAccount {
             }
             if open.next_connections.is_some_and(|at| at <= Instant::now()) {
                 let _ = self.calendar_connections();
+                return;
+            }
+            if open.replicas.ready() {
+                self.replica_page();
                 return;
             }
         }
@@ -899,6 +908,7 @@ impl RealAccount {
         if let Some(open) = &mut self.open {
             open.copy.set_last_synced(now());
             open.schedule_birthdays(&lock(&self.view));
+            open.replicas.after_sync();
             if open.has_new {
                 open.due = Some(Instant::now());
             }
@@ -914,6 +924,13 @@ impl RealAccount {
 
     fn stop(&mut self, failure: &Failure) {
         self.pause();
+        if let Some(open) = &mut self.open {
+            open.replicas.stop();
+        }
+        let removed = std::mem::take(&mut lock(&self.view).replicas);
+        if !removed.is_empty() {
+            self.tell(&[CoreChange::Calendars, CoreChange::Events]);
+        }
         match failure {
             Failure::Offline => {
                 if let Some(open) = &mut self.open {
@@ -1127,6 +1144,7 @@ impl Open {
         if self.due.is_some() {
             view.is_locked = self.is_locked();
             if view.is_locked {
+                view.replicas.clear();
                 view.connected.clear();
             }
         }
