@@ -826,7 +826,7 @@ fn contacts_are_found_and_changed() {
     let fixed: Vec<ContactEntry> = app.contacts("");
     let fixed = fixed.iter().filter(|contact| !contact.can_write);
     let fixed: Vec<&str> = fixed.map(|contact| contact.name.as_str()).collect();
-    assert_eq!(fixed, ["Old Card", "Choir", "Front Desk"]);
+    assert_eq!(fixed, ["Old Card", "Front Desk"]);
 
     let ada = app.contacts("Ada").remove(0);
     assert!(ada.has_photo && ada.favorite);

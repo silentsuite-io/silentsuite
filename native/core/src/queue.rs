@@ -320,7 +320,21 @@ impl Queue {
                 ..change
             });
             queue.last = queue.last.max(id);
-            let change = change.unwrap_or_else(|| Change::unreadable(id));
+            let mut change = change.unwrap_or_else(|| Change::unreadable(id));
+            if change.kind == Kind::Contact {
+                let mut origins = std::mem::take(&mut change.origins);
+                // A follower's positions refer to the version the user edited,
+                // even if its predecessor subsequently failed.
+                let base = if change.after.is_some() {
+                    change.edited.as_deref().or_else(|| change.base())
+                } else {
+                    change.base()
+                };
+                if let (Some(before), Some(after)) = (base, change.left()) {
+                    origins.upgrade(before, after);
+                }
+                change.origins = origins;
+            }
             queue.changes.insert(id, change);
         }
         let ids: Vec<u32> = queue.changes.keys().copied().collect();

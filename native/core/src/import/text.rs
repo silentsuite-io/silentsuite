@@ -1,11 +1,10 @@
 //! File previews only. Import identities are assigned across the entire selection.
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 
 use super::Entry;
-use crate::export::Export;
-use crate::types::ListKind;
 use crate::vcard::Card;
 
 pub(super) fn markdown(
@@ -58,9 +57,7 @@ fn export_header(text: &str) -> Option<(String, Option<i64>, &str)> {
     let body = rest.strip_prefix("---\n")?;
     // Our quoted scalar is a JSON string, but JSON accepts other spellings too.
     // Only strip a header the exporter would have written byte for byte.
-    let mut export = Export::new(ListKind::Note, None);
-    export.note("", title.as_deref(), modified, b"");
-    let header = export.finish().files.pop()?.bytes;
+    let header = crate::export::note_header(title.as_deref(), modified);
     let end = text.len() - body.len();
     if header.as_slice() != &text.as_bytes()[..end] {
         return None;
@@ -108,8 +105,15 @@ fn contact(content: String) -> Option<Entry> {
         let text = match property.name.as_str() {
             "FN" | "N" | "ORG" | "TITLE" | "CATEGORIES" | "NOTE" | "TEL" | "EMAIL" | "ADR" => true,
             "X-ABLABEL" => {
-                let used = labels.get_or_insert_with(|| card.labels());
-                used.contains_key(&property.group)
+                // Import reads only the labels consumed by the web parser.
+                // Other groups stay opaque even when their labels cannot be decoded.
+                let used = labels.get_or_insert_with(|| {
+                    card.properties()
+                        .filter(|(_, p)| matches!(p.name.as_str(), "TEL" | "EMAIL" | "ADR"))
+                        .map(|(_, p)| p.group)
+                        .collect::<BTreeSet<_>>()
+                });
+                !property.group.is_empty() && used.contains(&property.group)
             }
             _ => false,
         };

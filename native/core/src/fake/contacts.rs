@@ -62,6 +62,7 @@ impl FakeAccount {
             revision,
             can_write: self.can_change(contact),
             draft: contact.draft.clone(),
+            other_fields: Vec::new(),
         })
     }
 
@@ -80,7 +81,7 @@ impl FakeAccount {
     }
 
     pub(super) fn can_change(&self, contact: &FakeContact) -> bool {
-        !contact.is_group && contact.can_change && self.can_write(&contact.draft.book_id)
+        contact.can_change && self.can_write(&contact.draft.book_id)
     }
 
     /// With its number and revision.
@@ -126,7 +127,7 @@ impl FakeAccount {
         let contact = FakeContact {
             photo: new_photo(&photo, None)?,
             draft: numbered(&typed),
-            is_group: false,
+            is_group: typed.is_group(),
             can_change: true,
         };
         let id = self.number();
@@ -155,6 +156,7 @@ impl FakeAccount {
             });
         }
         contact.photo = new_photo(&photo, contact.photo)?;
+        contact.is_group = typed.is_group();
         contact.draft = numbered(&typed);
         self.write(edit(id, Some(contact_id), contact, typed, photo), replaces)
     }
@@ -252,5 +254,6 @@ pub(super) fn trace(older: &WaitingContent, newer: &mut WaitingContent) {
         rows(&older.phones, &mut newer.phones);
         rows(&older.emails, &mut newer.emails);
         rows(&older.addresses, &mut newer.addresses);
+        rows(&older.more, &mut newer.more);
     }
 }

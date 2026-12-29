@@ -542,6 +542,8 @@ pub struct AddressRow {
     pub stored_row: Option<i32>,
     /// See `ContactRow::kind`.
     pub kind: String,
+    pub po_box: String,
+    pub second_line: String,
     pub street: String,
     pub city: String,
     pub region: String,
@@ -560,6 +562,16 @@ pub enum Birthday {
     Text { words: String },
 }
 
+/// A property keeps its original spelling and parameters when edited in place.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContactField {
+    pub stored_row: Option<i32>,
+    /// Stable field key shared with the web client.
+    pub field: String,
+    pub kind: String,
+    pub value: String,
+}
+
 /// What the contact editor shows and saves.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ContactDraft {
@@ -569,17 +581,26 @@ pub struct ContactDraft {
     pub shown_name: String,
     pub prefix: String,
     pub given: String,
+    pub middle: String,
     pub family: String,
     pub suffix: String,
     pub company: String,
+    pub departments: Vec<String>,
     pub job_title: String,
     pub notes: String,
     pub phones: Vec<ContactRow>,
     pub emails: Vec<ContactRow>,
     pub addresses: Vec<AddressRow>,
+    pub more: Vec<ContactField>,
     pub born: Option<Birthday>,
     pub labels: Vec<String>,
     pub favorite: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OtherContactField {
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -588,6 +609,7 @@ pub struct ContactDetails {
     pub revision: String,
     pub can_write: bool,
     pub draft: ContactDraft,
+    pub other_fields: Vec<OtherContactField>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -845,12 +867,17 @@ pub enum DuplicateChoice {
 
 #[derive(uniffi::Record)]
 pub struct ExportFile {
+    /// Single notebook directory component. Never a path.
+    pub folder: Option<String>,
     pub name: String,
     pub bytes: Vec<u8>,
 }
 
 #[derive(uniffi::Record)]
 pub struct ExportData {
+    pub suggested_name: String,
+    /// Also includes notebooks without notes.
+    pub folders: Vec<String>,
     pub files: Vec<ExportFile>,
     /// Successfully included items, not occurrences or files.
     pub count: u32,

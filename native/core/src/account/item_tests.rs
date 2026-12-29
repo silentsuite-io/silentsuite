@@ -351,12 +351,12 @@ fn what_cannot_be_changed_is_refused() {
 
     let id = format!("{book}/{group}");
     let opened = contact_now(&account, &id).unwrap();
-    assert!(!opened.can_write && contacts(&account, "team")[0].is_group);
+    assert!(opened.can_write && contacts(&account, "team")[0].is_group);
     let revision = opened.revision.as_str();
-    assert!(is_unsupported(
-        account.set_contact_favorite(&id, revision, true)
-    ));
-    assert!(is_unsupported(account.delete_contact(&id, revision, None)));
+    assert_eq!(account.set_contact_favorite(&id, revision, true), SAVED);
+    assert!(contacts(&account, "team")[0].is_group);
+    let current = contact_now(&account, &id).unwrap();
+    assert_eq!(account.delete_contact(&id, &current.revision, None), SAVED);
     let id = lists.task_id();
     let opened = task_now(&account, &id).unwrap();
     let moved = new_task(&work, "Milk");
@@ -580,7 +580,7 @@ fn the_rows_of_a_chain_are_found_again_after_the_first_was_saved() {
 #[test]
 fn a_kept_contact_that_was_deleted_can_be_made_anew() {
     let lists = lists();
-    let custom = "item1.TEL:333\r\nitem1.X-ABLabel:Boat";
+    let custom = "item1.TEL:333\r\nitem1.X-ABLabel:Boat\r\nLABEL;TYPE=home:Main Street\\nTown";
     let content = ada(custom, HOME);
     lists
         .device
@@ -608,7 +608,10 @@ fn a_kept_contact_that_was_deleted_can_be_made_anew() {
     let saved = account.create_contact(draft, &kept.photo, Some(&kept.change));
     assert_eq!(saved, SAVED);
     assert!(entries(&account).is_empty());
-    assert_eq!(contacts(&account, "lovelace").len(), 1);
+    let restored = contacts(&account, "lovelace");
+    assert_eq!(restored.len(), 1);
+    let opened = contact_now(&account, &restored[0].id).unwrap();
+    assert_eq!(opened.draft.more[0].value, "Main Street\nTown");
 }
 
 #[test]
@@ -1438,7 +1441,9 @@ fn a_newly_read_only_task_stays_intact_after_the_event_is_saved() {
 fn isolated_recurrence_properties_block_task_placement() {
     for line in ["EXDATE:20260603T100000Z", "RECURRENCE-ID:20260602T100000Z"] {
         let data = lists();
-        let text = task(&format!("SUMMARY:Milk\r\nDTSTART:20260602T100000Z\r\n{line}"));
+        let text = task(&format!(
+            "SUMMARY:Milk\r\nDTSTART:20260602T100000Z\r\n{line}"
+        ));
         data.device.other.edit(&data.list, &data.task, &text);
         let (mut account, owner, revision) = planning(&data);
         let slot = placement(&data, PlannedTaskAction::Complete);
