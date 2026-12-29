@@ -10,6 +10,7 @@ import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import type { EndedHistory } from '@/app/lib/account-notice'
 
@@ -97,6 +98,9 @@ export function ReadOnlyBanner() {
  */
 export function DegradedModeBanner() {
   const t = useTranslations('SharedAccess')
+  const copy = useTranslations('SettingsExperimental.OfflineCopy')
+  // The Android app opened from its offline copy and no server has answered yet: more than billing is out of reach.
+  const fromCopy = useEtebaseStore((s) => isAndroidBundle && s.offlineReplayBlocked === true)
   const retryBillingConnection = useAuthStore((s) => s.retryBillingConnection)
   const isOnline = useSyncStore((s) => s.isOnline)
   const [isRetrying, setIsRetrying] = useState(false)
@@ -116,7 +120,7 @@ export function DegradedModeBanner() {
     <div className="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm text-blue-800 dark:text-blue-200 md:mx-4">
       <WifiOff className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
       <span className="flex-1">
-        {t('billingUnavailable')}
+        {fromCopy ? copy('offline') : t('billingUnavailable')}
       </span>
       <button
         onClick={handleRetry}

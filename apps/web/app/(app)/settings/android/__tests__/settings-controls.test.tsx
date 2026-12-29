@@ -878,6 +878,17 @@ describe('Android Settings', () => {
     expect(bridge.commands.filter(c => c.operation === 'confirmWebDataDeletion')).toHaveLength(1)
   })
 
+  it('keeps background refresh under Sync and reaches the web app data from Diagnostics', async () => {
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? device : { ...account, useWebHome: true, backgroundRefresh: true } }))
+    install(bridge)
+    const view = renderSettings('sync')
+    expect(await screen.findByRole('switch', { name: 'Background refresh' })).toBeChecked()
+    view.unmount()
+    renderSettings('diagnostics')
+    expect(await screen.findByRole('link', { name: 'Review web app data' })).toHaveAttribute('href', expect.stringMatching(/^\/settings\/android\/?#android-home$/))
+  })
+
   it('reads complete APK notices on demand as text and leaves links to the system browser', async () => {
     const first = 'First 📄 <img src="https://example.org/a"> '
     const website = 'https://example.org/project'

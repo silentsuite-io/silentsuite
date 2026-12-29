@@ -1806,7 +1806,7 @@ jobs:
         if: steps.mtls.outcome != 'success' && steps.mtlsagain.outcome != 'success'
         run: exit 1
 
-      # Reported, not required: see run-mtls-runtime.sh. Own servers stay off in release builds until this passes.
+      # Reported, not required: see run-mtls-runtime.sh. The emulator can die here, so check the result before a release.
       - name: Drive the packaged web app on an own server (not required)
         id: ownserverweb
         continue-on-error: true

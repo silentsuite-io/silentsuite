@@ -88,6 +88,15 @@ class WebSignInBundleRuntimeTest {
 
             awaitLanguage(scenario) { it.startsWith("\"android-web-language:") }
         }
+        // No page within the limit: the native sign-in takes over instead of an empty screen.
+        WebSignInActivity.startTimeoutForTesting = 0L
+        try {
+            ActivityScenario.launchActivityForResult(WebSignInActivity::class.java).use {
+                assertEquals(WebSignInActivity.RESULT_FAILED, it.result.resultCode)
+            }
+        } finally {
+            WebSignInActivity.startTimeoutForTesting = null
+        }
         val original = AppCompatDelegate.getApplicationLocales()
         // The language only changes from a live screen; the next launch reads it.
         fun choose(locales: LocaleListCompat) = ActivityScenario.launch(WebSignInActivity::class.java).use { scenario ->
