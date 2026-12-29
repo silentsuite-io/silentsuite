@@ -104,6 +104,7 @@ impl RealAccount {
             return Err(CoreError::AccessUnconfirmed);
         }
         let mut lists = Vec::new();
+        let mut selected_groups = Vec::new();
         for (id, row) in &view.collections {
             let list = open.collections.get(id).ok_or(CoreError::AccessUnconfirmed)?;
             if row.kind == Kind::Event && birthdays(&list.collection).is_some() {
@@ -119,12 +120,20 @@ impl RealAccount {
                 Kind::Contact => ListKind::Contact,
                 Kind::Note => ListKind::Note,
             };
+            let selected = editable.contains(id);
+            if selected {
+                let group = (!incoming).then_some(kind);
+                if selected_groups.contains(&group) {
+                    return Err(CoreError::AccessUnconfirmed);
+                }
+                selected_groups.push(group);
+            }
             lists.push(PlanList {
                 id: id.clone(),
                 name: row.name.clone(),
                 kind,
                 incoming,
-                selected: editable.contains(id),
+                selected,
             });
         }
         Ok(FreeLists { revision: selection.revision, lists })
@@ -260,6 +269,45 @@ mod tests {
             let fresh = account.free_lists(&owner).unwrap();
             assert!(fresh.lists.iter().any(|row| row.id == device.calendar && row.selected));
         }
+    }
+
+    #[test]
+    fn ambiguous_group_or_unlisted_share_cannot_be_chosen() {
+        let (device, mut account, owner, work) = free_pair();
+        for (incoming, editable) in [
+            (vec![], vec![&device.calendar, &work]),
+            (vec!["unlisted"], vec![&device.calendar]),
+        ] {
+            *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
+                status: 200,
+                body: serde_json::to_vec(&serde_json::json!({
+                    "revision": 8, "ownedCollections": [device.calendar, work],
+                    "incomingCollections": incoming, "editableCollections": editable,
+                }))
+                .unwrap(),
+                retry_after: None,
+            });
+            assert!(account.choose_free_list(&owner, 8, &work).is_err());
+        }
+        assert!(device.server.choices.borrow().is_empty());
+    }
+
+    #[test]
+    fn switching_lists_waits_for_an_import_review_to_close() {
+        let (device, mut account, owner, work) = free_pair();
+        let file = ImportFile {
+            name: "work.ics".into(),
+            bytes: crate::account::offline_tests::event("Planning").into_bytes(),
+            modified_ms: None,
+        };
+        account
+            .preview_import(ListKind::Event, device.calendar.clone(), vec![file], false)
+            .unwrap();
+        assert!(matches!(
+            account.choose_free_list(&owner, 8, &work),
+            Err(CoreError::WaitingChanges { .. })
+        ));
+        assert!(device.server.choices.borrow().is_empty());
     }
 
     #[test]
