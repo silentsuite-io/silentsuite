@@ -170,7 +170,18 @@ final class PictureTests: AppTestCase {
                 XCTAssertTrue(row.label.hasSuffix("Shared with you · Read-only"))
                 XCTAssertTrue(window.frame.contains(row.frame))
             }
+            let share = app.buttons["sharing-new"]
+            XCTAssertTrue(share.waitForExistence(timeout: 5))
             take("settings-sharing", width: width)
+            share.click()
+            let recipient = app.textFields["invite-recipient"]
+            XCTAssertTrue(recipient.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.popUpButtons["invite-role"].value as? String, "Read-only")
+            XCTAssertFalse(app.buttons["invite-continue"].isEnabled)
+            XCTAssertTrue(app.checkBoxes["invite-list-work-notes"].isHittable)
+            take("settings-sharing-new", width: width)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
             all.click()
             XCTAssertTrue(personal.waitForExistence(timeout: 5))
             XCTAssertTrue(personal.wait(for: \.label, toEqual: "Personal · Only you", timeout: 5))

@@ -164,7 +164,7 @@ private struct MenuCommands: Commands {
             .disabled(isOff)
             SettingsLink { Text(state.language.string("Reminders") + "…") }
                 .keyboardShortcut(",", modifiers: [.command, .option])
-                .disabled(state.planningBusy || model.importID != nil || state.firstImport != nil)
+                .disabled(state.planningBusy || state.sendingInvitation || model.importID != nil || state.firstImport != nil)
         }
         CommandGroup(replacing: .appTermination) {
             Button("Quit \(AppInfo.name)") { delegate.quit() }

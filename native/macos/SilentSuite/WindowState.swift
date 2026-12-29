@@ -95,7 +95,8 @@ final class WindowState {
     var settingsTopic: SettingsTopic?
     var choosingFreePlan = false
     var planningBusy = false
-    var navigationBlocked: Bool { choosingFreePlan || planningBusy }
+    var sendingInvitation = false
+    var navigationBlocked: Bool { choosingFreePlan || planningBusy || sendingInvitation }
     var hasQuickTaskDraft = false
     var area = WindowArea.calendar {
         didSet {

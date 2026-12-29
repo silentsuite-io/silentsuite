@@ -27,6 +27,9 @@ private struct SharingRow: Identifiable {
     var invites: SharingRead<SentInvitation> = .loading
     var id: String { list.listId }
     var administered: Bool { list.role == .admin && !list.managed }
+    var canInvite: Bool {
+        administered && !people.isLoading && !people.didFail && !invites.isLoading && !invites.didFail
+    }
 
     enum Group { case shared, checking, unknown, unshared }
 
@@ -51,6 +54,14 @@ struct SharingSettings: View {
         let refresh: Int
     }
 
+    private struct Presentation: Identifiable {
+        let id = UUID()
+        let key: Request
+        let targets: [InviteTarget]
+        let single: Bool
+    }
+
+    @State private var invite: Presentation?
     @State private var refresh = 0
     @State private var displayed: Request?
     @State private var rows: [SharingRow] = []
@@ -66,6 +77,35 @@ struct SharingSettings: View {
               case .signedIn(_, _, _, let access, _) = session, access != .unconfirmed else { return nil }
         return Request(session: session, owner: ObjectIdentifier(model.preferences),
                        generation: model.listGeneration, refresh: refresh)
+    }
+
+    private var writable: Bool {
+        guard case .signedIn(_, _, false, .readWrite, _) = model.session else { return false }
+        return !loading && !failed && request != nil && displayed == request &&
+            model.sync?.phase == .idle && !model.failed && state.canOpenAccountSettings(model)
+    }
+
+    private func startInvite(only selected: SharingRow? = nil) {
+        guard let key = request, writable, invite == nil, !state.navigationBlocked else { return }
+        var targets: [InviteTarget] = []
+        var used: [ListKind: Set<String>] = [:]
+        for row in rows where row.canInvite {
+            let kind = row.list.kind
+            let base = name(row)
+            var title = base
+            var number = 1
+            while !used[kind, default: []].insert(title).inserted {
+                number += 1
+                title = "\(base) (\(number))"
+            }
+            if let selected, selected.id != row.id { continue }
+            let existing = row.people.items.map(\.username) + row.invites.items.map(\.username)
+            targets.append(InviteTarget(id: row.id, kind: kind, name: title,
+                                        label: title + " · " + language.string(label(kind, plural: false)),
+                                        existing: Set(existing.map { $0.lowercased() })))
+        }
+        guard !targets.isEmpty else { return }
+        invite = Presentation(key: key, targets: targets, single: selected != nil)
     }
 
     private func load(_ key: Request?) async {
@@ -127,6 +167,29 @@ struct SharingSettings: View {
                 .accessibilityIdentifier("sharing-security")
             }
             if let key {
+                if writable && rows.contains(where: \.canInvite) {
+                    Button { startInvite() } label: {
+                        HStack(spacing: 6) {
+                            Icon(.plus, 14)
+                            Text(language.text("sharing.share"))
+                        }
+                    }
+                    .buttonStyle(WebButton(kind: .main, isSmall: true))
+                    .accessibilityIdentifier("sharing-new")
+                }
+                if !model.preferences.invitationResults.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(model.preferences.invitationResults.enumerated()), id: \.offset) { index, result in
+                            Text(language.text(result)).paragraph(.sm)
+                                .accessibilityIdentifier("sharing-result-\(index)")
+                        }
+                        Button { model.preferences.invitationResults = [] } label: {
+                            Text(language.text("sharing.close"))
+                        }.buttonStyle(WebButton(isSmall: true))
+                    }
+                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .panel(Look.surface, radius: 8)
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         heading("sharing.shared")
@@ -181,6 +244,17 @@ struct SharingSettings: View {
             }
         }
         .task(id: key) { await load(key) }
+        .sheet(item: $invite) { item in
+            InviteSheet(model: model, state: state, session: item.key.session,
+                        targets: item.targets, single: item.single,
+                        current: { invite?.id == item.id && request == item.key && displayed == item.key },
+                        ready: { writable },
+                        finish: { reload in
+                            guard invite?.id == item.id else { return }
+                            invite = nil
+                            if reload { refresh += 1 }
+                        })
+        }
     }
 
     private func heading(_ title: LocalizedStringResource) -> some View {
@@ -269,9 +343,13 @@ struct SharingSettings: View {
         return ""
     }
 
-    @ViewBuilder private func collection(_ row: SharingRow) -> some View {
+    private func name(_ row: SharingRow) -> String {
         let fallback = language.string(label(row.list.kind, plural: false)) + (row.number > 1 ? " \(row.number)" : "")
-        let name = row.list.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : row.list.name
+        return row.list.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : row.list.name
+    }
+
+    @ViewBuilder private func collection(_ row: SharingRow) -> some View {
+        let name = self.name(row)
         let open = expanded == row.id
         let description = summary(row) + incompleteRead(row)
         Button { expanded = open ? nil : row.id } label: {
@@ -319,6 +397,13 @@ struct SharingSettings: View {
                         } else if row.invites.isLoading {
                             Text(language.text("sharing.loading")).paragraph(.sm)
                         }
+                    }
+                    if writable && row.canInvite {
+                        Button { startInvite(only: row) } label: {
+                            Text(language.text("sharing.addSomeone"))
+                        }
+                        .buttonStyle(WebButton(isSmall: true))
+                        .accessibilityIdentifier("sharing-add")
                     }
                 }
             }

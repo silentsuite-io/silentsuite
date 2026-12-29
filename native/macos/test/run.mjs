@@ -27,6 +27,8 @@ const settings = {
   SS_FIXTURE_FIRST_NOTE_USER: 'macos-first-note@example.test',
   SS_FIXTURE_TASK_MOVE_USER: 'macos-task-move@example.test',
   SS_FIXTURE_NOTE_MOVE_USER: 'macos-note-move@example.test',
+  SS_FIXTURE_SHARE_USER: 'macos-sharing@example.test',
+  SS_FIXTURE_RECIPIENT: 'macos-recipient@example.test',
   SS_FIXTURE_MOVE_USER: 'macos-move@example.test',
   SS_FIXTURE_ZONE_USER: 'macos-zone@example.test',
   SS_FIXTURE_SPLIT_USER: 'macos-split@example.test',
@@ -110,6 +112,14 @@ try {
   taskClient('tasks add', unchanged)
   taskClient('tasks add', task('Parent'))
   taskClient('tasks add', task('Child').replace('END:VTODO', 'RELATED-TO:Parent\r\nEND:VTODO'))
+  const sharing = (command, input) => otherClient(command, input, settings.SS_FIXTURE_SHARE_USER)
+  sharing('signup')
+  sharing('birthdays active')
+  sharing('tasks make')
+  sharing('tasks add', task('Share setup'))
+  sharing('notes make')
+  otherClient('signup', '', settings.SS_FIXTURE_RECIPIENT)
+  settings.SS_FIXTURE_RECIPIENT_PRINT = otherClient('fingerprint', '', settings.SS_FIXTURE_RECIPIENT).replace(/\s/g, '')
   const noteClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_NOTE_MOVE_USER)
   noteClient('signup')
   noteClient('notes make')
@@ -163,6 +173,11 @@ try {
   otherClient('add', event('First', 10).replace('END:VEVENT',
     'CATEGORIES:Money,Quarterly\r\n' + imported + '\r\nEND:VEVENT'))
   const before = requests().length
+  const invites = () => String(requests().slice(before).filter(request =>
+    request.method === 'POST' && request.path.endsWith('/invitation/outgoing/')).length)
+  for (const step of ['cancelled', 'verified', 'sent', 'multiple', 'refreshed']) {
+    actions.set(prefix + 'sharing-' + step, invites)
+  }
   actions.set(prefix + 'note-open', () => { noteClient('notes edit ' + noteID, 'Changed by another client') })
   actions.set(prefix + 'link-task', () => {
     taskClient('tasks add', task('Follow up').replace('END:VTODO', 'RELATED-TO:Errand\r\nEND:VTODO'))

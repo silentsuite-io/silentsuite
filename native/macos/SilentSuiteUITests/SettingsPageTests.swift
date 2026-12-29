@@ -771,10 +771,33 @@ final class SettingsPageTests: AppTestCase {
         }
         let personal = app.buttons["sharing-row-personal"]
         XCTAssertFalse(personal.exists)
+        activate("sharing-new")
+        let field = app.textFields["invite-recipient"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        let next = app.buttons["invite-continue"]
+        XCTAssertFalse(next.isEnabled)
+        XCTAssertEqual(app.popUpButtons["invite-role"].value as? String, "Read-only")
+        for id in ["holidays", "team", "shared-tasks"] {
+            XCTAssertFalse(app.checkBoxes["invite-list-" + id].exists)
+        }
+        type("DEMO@example.com", into: field)
+        activate("invite-list-personal")
+        XCTAssertEqual(app.checkBoxes["invite-list-personal"].value as? Int, 1)
+        XCTAssertFalse(next.isEnabled)
+        type("reader@example.test", into: field)
+        XCTAssertTrue(next.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        activate("invite-continue")
+        // The demo can never issue a confirmation or send an invitation.
+        XCTAssertTrue(app.staticTexts["invite-error"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Invitations are unavailable in the demo. Nothing was sent.", in: app).exists)
+        XCTAssertFalse(app.buttons["invite-send"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         activate("sharing-row-holidays")
         let detail = app.staticTexts["sharing-incoming"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Leave"].exists)
+        XCTAssertFalse(app.buttons["sharing-add"].exists)
         activate("sharing-row-holidays")
         XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
         activate("sharing-all")
@@ -783,6 +806,7 @@ final class SettingsPageTests: AppTestCase {
         activate("sharing-row-personal")
         XCTAssertTrue(text("You · Admin", in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Invite"].exists)
+        XCTAssertTrue(app.buttons["sharing-add"].exists)
         app.buttons["sharing-refresh"].click()
         XCTAssertTrue(personal.waitForNonExistence(timeout: 5))
         XCTAssertTrue(all.waitForExistence(timeout: 5))
@@ -803,6 +827,10 @@ final class SettingsPageTests: AppTestCase {
             app.typeKey(",", modifierFlags: .command)
             app.buttons["settings-sharing"].click()
         }
+        open("hosted")
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(refresh.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertFalse(app.buttons["sharing-new"].exists)
         open("read-only")
         XCTAssertTrue(all.waitForExistence(timeout: 5))
         XCTAssertTrue(all.wait(for: \.label, toEqual: "Not shared (8)", timeout: 10))
@@ -810,6 +838,9 @@ final class SettingsPageTests: AppTestCase {
         let personal = app.buttons["sharing-row-personal"]
         XCTAssertTrue(personal.waitForExistence(timeout: 5))
         XCTAssertTrue(personal.wait(for: \.label, toEqual: "Personal · Only you", timeout: 5))
+        XCTAssertFalse(app.buttons["sharing-new"].exists)
+        personal.click()
+        XCTAssertFalse(app.buttons["sharing-add"].exists)
         refresh.click()
         open("offline")
         XCTAssertTrue(refresh.waitForExistence(timeout: 5))
@@ -820,6 +851,8 @@ final class SettingsPageTests: AppTestCase {
         personal.click()
         XCTAssertTrue(app.staticTexts["sharing-members-error"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["sharing-invites-error"].exists)
+        XCTAssertFalse(app.buttons["sharing-new"].exists)
+        XCTAssertFalse(app.buttons["sharing-add"].exists)
         refresh.click()
         XCTAssertTrue(app.staticTexts["sharing-members-error"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(refresh.waitForExistence(timeout: 5))

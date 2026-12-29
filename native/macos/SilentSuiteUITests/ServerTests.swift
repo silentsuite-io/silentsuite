@@ -221,15 +221,15 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
 
-    private var notebookMoveOwner: String?
+    private var isolatedOwner: String?
 
     override func tearDown() async throws {
         try await super.tearDown() // Capture the original failure before leaving the fixture.
-        guard let notebookMoveOwner, notebookMoveOwner.hasSuffix("@example.test"),
+        guard let isolatedOwner, isolatedOwner.hasSuffix("@example.test"),
               let testRun, testRun.totalFailureCount > 0 else { return }
-        // A failed move can leave a menu open and a remembered account for the next server test.
+        // A failed test can leave a menu open and a remembered account for the next server test.
         let app = launch()
-        guard app.menuBars.menuItems[notebookMoveOwner].firstMatch.waitForExistence(timeout: 10) else { return }
+        guard app.menuBars.menuItems[isolatedOwner].firstMatch.waitForExistence(timeout: 10) else { return }
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
@@ -281,7 +281,7 @@ final class ServerTests: AppTestCase {
         }
 
         XCTAssertTrue(noteRow("fixture", in: app).waitForExistence(timeout: 60))
-        notebookMoveOwner = owner
+        isolatedOwner = owner
         app.buttons["Add notebook"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -416,6 +416,101 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(event("Rescheduled", in: app).waitForNonExistence(timeout: 30))
         XCTAssertEqual(buttons("Workshop", in: app).count, 1)
         XCTAssertEqual(buttons("Earlier", in: app).count, 1)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
+    func testVerifySharingInvitations() throws {
+        let owner = try setting("SHARE_USER")
+        let recipient = try setting("RECIPIENT")
+        let expected = try setting("RECIPIENT_PRINT")
+        XCTAssertFalse(expected.isEmpty)
+        let app = launch()
+        try signIn(app, user: "SHARE_USER")
+        XCTAssertTrue(app.buttons["Tasks"].firstMatch.waitForExistence(timeout: 60))
+        isolatedOwner = owner
+        app.buttons["Tasks"].firstMatch.click()
+        XCTAssertTrue(text("Share setup", in: app).waitForExistence(timeout: 60))
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-sharing"].click()
+        let share = app.buttons["sharing-new"]
+        XCTAssertTrue(share.waitForExistence(timeout: 60))
+        app.buttons["sharing-all"].click()
+        let calendar = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'sharing-row-' AND label BEGINSWITH 'Fixture calendar · '")).firstMatch
+        XCTAssertTrue(calendar.waitForExistence(timeout: 10))
+        calendar.click()
+        app.buttons["sharing-add"].click()
+        let field = app.textFields["invite-recipient"]
+        let role = app.popUpButtons["invite-role"]
+        let fingerprint = app.staticTexts["invite-fingerprint"]
+        let send = app.buttons["invite-send"]
+        func verify(_ label: String) {
+            XCTAssertFalse(send.exists)
+            app.buttons["invite-continue"].click()
+            XCTAssertTrue(fingerprint.waitForExistence(timeout: 30))
+            let value = fingerprint.value as? String ?? fingerprint.label
+            XCTAssertEqual(value.filter { !$0.isWhitespace }, expected)
+            XCTAssertEqual(send.label, label)
+            XCTAssertFalse(field.exists)
+            XCTAssertFalse(send.isEnabled)
+            let compared = app.checkBoxes["invite-compared"]
+            XCTAssertTrue(compared.waitForExistence(timeout: 5))
+            XCTAssertEqual(compared.value as? Int, 0)
+            compared.click()
+            XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        }
+
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(role.value as? String, "Read-only")
+        type(recipient, into: field)
+        verify("Fingerprint matches, send invitation")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertFalse(fingerprint.exists)
+        try signal("sharing-cancelled", expecting: "0")
+        pick("Read/write", from: "invite-role", in: app)
+        verify("Fingerprint matches, send invitation")
+        XCTAssertTrue(text("Sharing Fixture calendar · Calendar with \(recipient) as Read/write.", in: app).exists)
+        try signal("sharing-verified", expecting: "0")
+        send.click()
+        let result = app.staticTexts["sharing-result-0"]
+        XCTAssertTrue(result.waitForExistence(timeout: 60))
+        XCTAssertTrue(text("Shared Fixture calendar · Calendar with \(recipient).", in: app).exists)
+        XCTAssertTrue(share.waitForExistence(timeout: 30))
+        XCTAssertTrue(calendar.label.contains(recipient))
+        calendar.click()
+        XCTAssertTrue(text("\(recipient) · Read/write", in: app).waitForExistence(timeout: 10))
+        try signal("sharing-sent", expecting: "1")
+
+        share.click()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertEqual(role.value as? String, "Read-only")
+        type(recipient, into: field)
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.checkBoxes["Fixture tasks"].waitForExistence(timeout: 10))
+        XCTAssertFalse(sheet.checkBoxes["Birthdays"].exists)
+        let existing = sheet.checkBoxes["Fixture calendar"]
+        XCTAssertTrue(existing.waitForExistence(timeout: 5))
+        XCTAssertTrue(existing.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        XCTAssertEqual(existing.value as? Int, 1)
+        XCTAssertFalse(app.buttons["invite-continue"].isEnabled)
+        sheet.checkBoxes["Fixture tasks"].click()
+        sheet.checkBoxes["Fixture notes"].click()
+        verify("Fingerprint matches, send invitations")
+        try signal("sharing-multiple", expecting: "1")
+        send.click()
+        XCTAssertTrue(app.staticTexts["sharing-result-1"].waitForExistence(timeout: 60))
+        XCTAssertTrue(text("Shared Fixture tasks · Task list with \(recipient).", in: app).exists)
+        XCTAssertTrue(text("Shared Fixture notes · Notebook with \(recipient).", in: app).exists)
+        XCTAssertTrue(share.waitForExistence(timeout: 30))
+        let pending = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'sharing-row-' AND label CONTAINS %@", recipient))
+        XCTAssertEqual(pending.count, 3)
+        app.buttons["sharing-refresh"].click()
+        XCTAssertTrue(share.waitForExistence(timeout: 30))
+        XCTAssertEqual(pending.count, 3)
+        try signal("sharing-refreshed", expecting: "3")
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
