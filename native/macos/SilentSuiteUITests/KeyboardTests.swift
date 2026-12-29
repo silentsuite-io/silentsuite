@@ -470,13 +470,20 @@ final class KeyboardTests: AppTestCase {
             app.typeKey("n", modifierFlags: .command)
             XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
             problems += try look(through: place, of: app)
-            // Escape dismisses an open suggestion list before it closes the editor.
-            let suggestions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'label-suggestion-'")).firstMatch
-            if suggestions.exists {
-                app.typeKey(.escape, modifierFlags: [])
-                XCTAssertTrue(suggestions.waitForNonExistence(timeout: 5))
-                XCTAssertTrue(titleField(app).exists)
+            // The Tab walk can finish just as suggestions are disappearing on blur.
+            // Exercise Escape with the label field focused in every editor.
+            let label = "identifier: 'label'"
+            for _ in 0..<controls().count + 10 {
+                if controls().contains(where: { $0.hasFocus && $0.text.contains(label) }) { break }
+                app.typeKey(.tab, modifierFlags: [])
             }
+            waitForFocus(label)
+            let suggestions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'label-suggestion-'")).firstMatch
+            XCTAssertTrue(suggestions.waitForExistence(timeout: 5), place)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(suggestions.waitForNonExistence(timeout: 5), place)
+            XCTAssertTrue(titleField(app).exists, place)
+            waitForFocus(label)
             app.typeKey(.escape, modifierFlags: [])
             XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
         }

@@ -8,6 +8,13 @@ final class NoteTests: AppTestCase {
         return element.label
     }
 
+    private func assertPreviewHeading(_ expected: String, in app: XCUIApplication,
+                                      file: StaticString = #filePath, line: UInt = #line) {
+        let heading = app.staticTexts["note-text"]
+        XCTAssertTrue(heading.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        XCTAssertEqual(displayedText(heading).trimmingCharacters(in: .newlines), expected, file: file, line: line)
+    }
+
     func testFirstNotebookUsesTheLanguageAtCreationOnly() {
         let app = launchDemo()
         openEmptyCalendar(app)
@@ -213,9 +220,7 @@ final class NoteTests: AppTestCase {
         app.typeKey(.home, modifierFlags: [])
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(row.exists)
-        let reading = app.staticTexts["note-text"]
-        XCTAssertTrue(reading.waitForExistence(timeout: 5))
-        XCTAssertEqual(displayedText(reading).trimmingCharacters(in: .newlines), "Agenda draft")
+        assertPreviewHeading("Agenda draft", in: app)
         XCTAssertTrue(problem(app).exists)
         app.buttons["Show source"].click()
         XCTAssertEqual(app.textViews["note-body"].value as? String, "## Agenda draft")
@@ -819,8 +824,7 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(app.buttons["Sign In"].firstMatch.waitForExistence(timeout: 8))
         type("## Unsent agenda", into: body)
         app.buttons["Preview"].click()
-        let unsent = text("Unsent agenda", in: app)
-        XCTAssertTrue(unsent.waitForExistence(timeout: 5))
+        assertPreviewHeading("Unsent agenda", in: app)
         XCTAssertFalse(app.buttons["Save"].isEnabled)
         app.buttons["Show source"].click()
         XCTAssertEqual(body.value as? String, "## Unsent agenda")
@@ -829,7 +833,9 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.click()
         XCTAssertTrue(text("Room 2 or the big one?", in: app).waitForExistence(timeout: 5))
-        XCTAssertFalse(unsent.exists)
+        assertPreviewHeading("Agenda", in: app)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(
+            format: "value CONTAINS %@ OR label CONTAINS %@", "Unsent agenda", "Unsent agenda")).firstMatch.exists)
         XCTAssertTrue(app.buttons["Sign In"].firstMatch.exists)
     }
 
@@ -949,7 +955,7 @@ final class NoteTests: AppTestCase {
         XCTAssertEqual(body.value as? String, original)
         type("## Replacement", into: body)
         app.buttons["Preview"].click()
-        XCTAssertTrue(text("Replacement", in: app).waitForExistence(timeout: 5))
+        assertPreviewHeading("Replacement", in: app)
         XCTAssertFalse(castle.exists)
     }
 

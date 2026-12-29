@@ -342,8 +342,8 @@ final class TaskTests: AppTestCase {
 
         // The list may keep the selection when the task is out of sight. Space does not take it back.
         let tax = text("Tax return", in: app)
-        // Opening Completed scrolls the first task behind the search field.
-        plants.scroll(byDeltaX: 0, deltaY: 160)
+        // After reopening a task, its checkbox can be outside the visible outline.
+        app.outlines["Tasks"].scroll(byDeltaX: 0, deltaY: 360)
         XCTAssertTrue(tax.wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
         // The row also handles double-clicks. Wait for the single click to select it.
         _ = expand("Tax return", in: app)
