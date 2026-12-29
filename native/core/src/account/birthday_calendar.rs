@@ -102,8 +102,12 @@ impl RealAccount {
         let answer = open.birthday_step(username, action);
         if let Some(open) = &mut self.open {
             open.birthday_watch.due = None;
+            open.birthday_watch.remaining = 0;
         }
-        let progress = answer.map_err(|error| self.report(&error))?;
+        let progress = answer.map_err(|error| match error {
+            Failure::Other => internal("the birthday calendar could not be checked"),
+            _ => self.report(&error),
+        })?;
         if !matches!(progress, BirthdayProgress::Done | BirthdayProgress::Refused) {
             // Publish Syncing before returning. Otherwise a caller that sees
             // Idle can submit its next batch just as the refresh begins.
@@ -170,11 +174,11 @@ impl Open {
                 let (token, rows) = self.birthday_items(&items, &book)?;
                 for (id, item) in rows {
                     let text = readable(&item)?;
-                    let card = crate::vcard::Card::read(&text).ok_or(Failure::Other)?;
-                    if !card.is_whole() || card.properties().any(|(_, p)| !p.is_readable()) {
-                        return Err(Failure::Other);
-                    }
-                    if let Some(entry) = BirthdayEntry::from_card(&card) {
+                    // Binary photos and extensions need not be decodable as text.
+                    if let Some(entry) = crate::vcard::Card::read(&text)
+                        .as_ref()
+                        .and_then(BirthdayEntry::from_card)
+                    {
                         wanted.insert(birthdays::uid(&book, &id), entry);
                     }
                 }
@@ -220,10 +224,13 @@ impl Open {
                 return Err(Failure::Other);
             };
             let (_, rows) = self.birthday_items(&items, root.uid())?;
-            let contents = rows
+            let contents: BTreeMap<_, _> = rows
                 .iter()
                 .map(|(id, item)| (id.clone(), readable(item).ok()))
                 .collect();
+            if disabling && contents.values().any(Option::is_none) {
+                return Err(Failure::Other);
+            }
             let snapshot = plan::Snapshot {
                 active: current,
                 complete: true,
@@ -372,6 +379,7 @@ fn readable(item: &Item) -> Attempt<String> {
 #[derive(Default)]
 pub(super) struct Watch {
     pub(super) due: Option<Instant>,
+    remaining: u8,
     books: BTreeMap<String, Option<String>>,
     active: BTreeSet<String>,
 }
@@ -415,6 +423,10 @@ impl Open {
         if active != watch.active || books != watch.books {
             watch.active = active;
             watch.books = books;
+            watch.remaining = 3;
+            watch.due = None;
+        }
+        if watch.remaining > 0 && watch.due.is_none() {
             watch.due = Some(Instant::now() + Duration::from_secs(3));
         }
     }
@@ -426,13 +438,18 @@ impl RealAccount {
             return;
         };
         open.birthday_watch.due = None;
+        let remaining = open.birthday_watch.remaining;
         let owner = lock(&self.view).session.clone();
-        // Only a confirmed batch can schedule a continuation. A failed
-        // read or uncertain write must not become a periodic retry.
-        if self.set_birthdays(&owner, BirthdayAction::Refresh) == Ok(BirthdayProgress::More) {
-            if let Some(open) = &mut self.open {
-                open.birthday_watch.due = Some(Instant::now() + Duration::from_secs(3));
-            }
+        let result = self.set_birthdays(&owner, BirthdayAction::Refresh);
+        if let Some(open) = &mut self.open {
+            // Only a completed sync can schedule another attempt. Reconcile
+            // from fresh reads, never repeat a previous write or enable.
+            open.birthday_watch.remaining = match result {
+                Ok(BirthdayProgress::Done | BirthdayProgress::Refused) => 0,
+                Ok(BirthdayProgress::More) => 3,
+                Err(CoreError::AccessUnconfirmed) => remaining,
+                _ => remaining.saturating_sub(1),
+            };
         }
     }
 }
