@@ -35,7 +35,7 @@ struct EventEditor: View {
     private var lostConnection: Bool {
         guard connected, let details else { return false }
         let model = editor.model
-        return model.isLocked || model.hasEnded || owner !== model.preferences ||
+        return model.failed || model.isLocked || model.hasEnded || owner !== model.preferences ||
             !model.isProvider(details.draft.calendarId)
     }
 
@@ -131,7 +131,7 @@ struct EventEditor: View {
                 await editor.load {
                     let event = try await client.eventDetails(occurrenceId: id)
                     if snapshot.contains(where: { $0.id == event.draft.calendarId && $0.provider != nil }),
-                       !editor.model.isProvider(event.draft.calendarId) {
+                       editor.model.failed || !editor.model.isProvider(event.draft.calendarId) {
                         return editor.close()
                     }
                     await show(event)

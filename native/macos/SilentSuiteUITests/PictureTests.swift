@@ -738,9 +738,10 @@ final class PictureTests: AppTestCase {
             if toggle.exists { toggle.click() }
             XCTAssertTrue(window.frame.contains(status.frame))
             XCTAssertLessThan(status.frame.maxY, app.textFields["search"].frame.minY)
-            take("calendar-connected", width: width)
+            app.buttons["Today"].click()
             let visit = event("Studio visit", in: app)
             XCTAssertTrue(visit.waitForExistence(timeout: 5))
+            take("calendar-connected", width: width)
             visit.click()
             XCTAssertTrue(text("Connected event · View only", in: app).waitForExistence(timeout: 5))
             take("calendar-connected-event", width: width)
