@@ -710,7 +710,10 @@ impl CoreClient {
         .await
     }
 
-    pub async fn received_invitations(&self, session: SessionState) -> Result<Vec<ReceivedInvitation>> {
+    pub async fn received_invitations(
+        &self,
+        session: SessionState,
+    ) -> Result<Vec<ReceivedInvitation>> {
         self.save(move |account| match account {
             Account::Real(a) => a.received_invitations(session),
             Account::Fake(_) => Ok(Vec::new()),
