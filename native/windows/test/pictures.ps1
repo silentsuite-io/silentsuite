@@ -791,6 +791,19 @@ foreach ($theme in 'light', 'dark') {
         Show-SettingsSection 'Import'
         Wait-Import
         Take 'settings-import'
+        # Shrink the available slot after both actions have appeared.
+        Click-On 'Expand sidebar'
+        Wait-Name 'Collapse sidebar' | Out-Null
+        Wait-For 'both import actions still fit after expanding the sidebar' {
+            $guide = (Find-Id 'ImportGuide').Current.BoundingRectangle
+            $resume = (Find-Id 'ResumeWelcome').Current.BoundingRectangle
+            $viewport = (Find-Id 'SettingsScroll').Current.BoundingRectangle
+            $viewport.Width -lt 600 -and $guide.Width -gt 0 -and $resume.Width -gt 0 -and
+                $guide.Right -le $viewport.Right + 1 -and $resume.Right -le $viewport.Right + 1 -and
+                ($guide.Right -lt $resume.Left -or $guide.Bottom -lt $resume.Top)
+        } | Out-Null
+        Click-On 'Collapse sidebar'
+        Wait-Import
         Take-ImportGuide
         Take-ManagedLists
         Click-On 'Expand sidebar'

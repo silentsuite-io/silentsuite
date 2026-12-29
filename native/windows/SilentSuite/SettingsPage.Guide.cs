@@ -29,7 +29,8 @@ public sealed partial class SettingsPage
         ImportGuide.Measure(unlimited);
         ResumeWelcome.Measure(unlimited);
         var needed = ImportGuide.DesiredSize.Width + ResumeWelcome.DesiredSize.Width + ImportActions.Spacing;
-        ImportActions.Orientation = needed <= ImportActions.ActualWidth ? Orientation.Horizontal : Orientation.Vertical;
+        // A horizontal stack can report its full desired width even when clipped.
+        ImportActions.Orientation = needed <= StandardImport.ActualWidth ? Orientation.Horizontal : Orientation.Vertical;
     }
 
     private void ShowImportActions() => ImportActions.Visibility =

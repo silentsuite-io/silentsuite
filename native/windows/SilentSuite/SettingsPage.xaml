@@ -303,8 +303,8 @@
               <TextBlock x:Name="WelcomeNotice" TextWrapping="Wrap" Visibility="Collapsed"
                   AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
-            <StackPanel x:Name="StandardImport" Spacing="24">
-              <StackPanel x:Name="ImportActions" SizeChanged="OnImportActionsSizeChanged" Spacing="12">
+            <StackPanel x:Name="StandardImport" SizeChanged="OnImportActionsSizeChanged" Spacing="24">
+              <StackPanel x:Name="ImportActions" Spacing="12">
                 <Button x:Name="ImportGuide" SizeChanged="OnImportActionsSizeChanged"
                     AutomationProperties.Name="Guide me through importing my data" MinHeight="44" FontSize="16" Foreground="{ThemeResource primary-text}"
                     Visibility="Collapsed" Click="OnGuideStart">
