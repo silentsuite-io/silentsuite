@@ -151,10 +151,7 @@ impl RealAccount {
 type PageResult = std::result::Result<(bool, Option<String>), SdkError>;
 
 impl Open {
-    fn sharing_pages(
-        &self,
-        mut load: impl FnMut(&FetchOptions<'_>) -> PageResult,
-    ) -> Attempt<()> {
+    fn sharing_pages(&self, mut load: impl FnMut(&FetchOptions<'_>) -> PageResult) -> Attempt<()> {
         let mut token: Option<String> = None;
         let mut seen = HashSet::new();
         for _ in 0..100 {

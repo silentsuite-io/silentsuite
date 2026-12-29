@@ -506,7 +506,10 @@ fn tasks_and_contacts_go_both_ways() {
     wait_until("the restored account", || phase(&client) == SyncPhase::Idle);
     let owner = block_on(client.session_state()).unwrap();
     let sharing = block_on(client.sharing_lists(owner.clone())).unwrap();
-    let book = sharing.iter().find(|row| row.list_id == lists[0].id).unwrap();
+    let book = sharing
+        .iter()
+        .find(|row| row.list_id == lists[0].id)
+        .unwrap();
     assert_eq!(book.role, SharingRole::Admin);
     let members = client.sharing_members(owner.clone(), book.list_id.clone());
     assert!(block_on(members).unwrap().is_empty());
