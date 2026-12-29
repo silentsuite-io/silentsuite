@@ -5,6 +5,7 @@ import { RefreshCw } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useSyncStore } from '@/app/stores/use-sync-store'
+import { haptic } from '@/app/lib/haptics'
 
 const PULL_THRESHOLD = 80
 const MAX_PULL = 120
@@ -17,6 +18,7 @@ export function PullToRefresh({ children }: { children: React.ReactNode }) {
   const [ariaStatus, setAriaStatus] = useState('')
   const startY = useRef(0)
   const pulling = useRef(false)
+  const armed = useRef(false)
   const simulateSyncCycle = useSyncStore((s) => s.simulateSyncCycle)
 
   const handleTouchStart = useCallback((e: TouchEvent) => {
@@ -39,6 +41,14 @@ export function PullToRefresh({ children }: { children: React.ReactNode }) {
     // Apply resistance
     const distance = Math.min(deltaY * 0.5, MAX_PULL)
     setPullDistance(distance)
+    // One tick the moment the pull arms, so release-to-refresh can be felt
+    // without watching the spinner. Re-arms only after dropping back below.
+    if (distance >= PULL_THRESHOLD && !armed.current) {
+      armed.current = true
+      haptic('selection')
+    } else if (distance < PULL_THRESHOLD) {
+      armed.current = false
+    }
     if (distance > 10) {
       e.preventDefault()
     }
@@ -47,6 +57,7 @@ export function PullToRefresh({ children }: { children: React.ReactNode }) {
   const handleTouchEnd = useCallback(() => {
     if (!pulling.current) return
     pulling.current = false
+    armed.current = false
 
     if (pullDistance >= PULL_THRESHOLD) {
       setIsRefreshing(true)

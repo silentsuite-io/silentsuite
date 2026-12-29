@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => {
     firstDayOfWeek: 'monday' as const,
     dayStartHour: 7,
     dayEndHour: 23,
+    hapticFeedback: true as boolean | null,
   }
   const calendar = {
     _setCustomComponentFn: () => {},
@@ -190,6 +191,7 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.preferencesState.hapticFeedback = true
   mocks.latestConfig = undefined
   mocks.projectedSegment = true
   mocks.calendarState.currentView = 'week'
@@ -770,7 +772,7 @@ describe('CalendarGrid timed-event integration', () => {
       })
       act(() => vi.advanceTimersByTime(500))
       expect(document.body.classList.contains('is-drag-moving')).toBe(true)
-      expect(navigator.vibrate).toHaveBeenCalledWith(50)
+      expect(navigator.vibrate).toHaveBeenCalledWith(30)
 
       fireEvent.touchMove(target, {
         touches: [{ clientX: 25, clientY: 1590, target }],

@@ -433,7 +433,9 @@
     "permissionDefault": "Aktivieren Sie Erinnerungsbenachrichtigungen, damit Erinnerungen Sie erreichen.",
     "permissionDenied": "Erinnerungsbenachrichtigungen sind in diesem Browser blockiert. Erlauben Sie Benachrichtigungen für diese Website in den Browsereinstellungen und öffnen Sie diese Seite erneut.",
     "permissionUnsupported": "Dieser Browser unterstützt keine Erinnerungsbenachrichtigungen.",
-    "enableNotifications": "Benachrichtigungen aktivieren"
+    "enableNotifications": "Benachrichtigungen aktivieren",
+    "hapticFeedback": "Haptisches Feedback",
+    "hapticFeedbackDescription": "Ein kleines Vibrieren bei bewussten Aktionen, zum Beispiel beim Abschließen einer Aufgabe."
   },
   "AppError": {
     "title": "Etwas ist schiefgelaufen",

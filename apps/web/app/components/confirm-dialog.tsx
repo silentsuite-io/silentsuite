@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
+import { haptic } from '@/app/lib/haptics'
 
 interface ConfirmDialogProps {
   title: string
@@ -108,7 +109,7 @@ export function ConfirmDialog({
             {cancelLabel ?? t('cancel')}
           </button>
           <button
-            onClick={onConfirm}
+            onClick={() => { haptic('warning'); onConfirm() }}
             className={`rounded-lg px-4 py-2 max-md:min-h-[44px] text-sm font-medium text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 ${
               variant === 'danger'
                 ? 'bg-red-600 hover:bg-red-500 focus-visible:ring-red-500'

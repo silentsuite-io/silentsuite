@@ -38,6 +38,7 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { TaskDateInput } from './components/TaskDateInput'
 import { TimeInput } from '@/app/components/time-input'
 import { NotificationPrompt } from '@/app/components/notification-prompt'
+import { haptic } from '@/app/lib/haptics'
 import { isRepeatingTask, requiresTimedDue, taskAlarmBlocks, taskDatesPatch, taskReminder, taskTime, withTaskReminder } from '@/app/lib/task-dates'
 import type { Task, TaskStatus, Priority } from '@silentsuite/core'
 
@@ -1365,7 +1366,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
         {/* Checkbox */}
         <button
           type="button"
-          onClick={() => canWrite && toggleComplete(task.id)}
+          onClick={() => { if (!canWrite) return; haptic(task.completed ? 'selection' : 'tap'); toggleComplete(task.id) }}
           disabled={!canWrite}
           className={`max-md:min-h-[44px] max-md:min-w-[44px] flex shrink-0 items-center justify-center ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
           aria-label={task.completed ? tp('markIncomplete') : tp('markComplete')}

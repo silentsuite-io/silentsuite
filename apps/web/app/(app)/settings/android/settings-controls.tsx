@@ -1,6 +1,8 @@
 'use client'
 
 import { useSyncStore } from '@/app/stores/use-sync-store'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { haptic } from '@/app/lib/haptics'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
@@ -125,6 +127,11 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [wake, setWake] = useState<AndroidSettingsResult<'readCalendarWake'> | null>(null)
   const [transfers, setTransfers] = useState<(AndroidSettingsResult<'readTransfers'> & { offset: number }) | null>(null)
   const notes = useTranslations('AndroidNotes')
+  const tNotifications = useTranslations('Notifications')
+  const hapticChoice = usePreferencesStore(s => s.hapticFeedback)
+  const setHapticFeedback = usePreferencesStore(s => s.setHapticFeedback)
+  // null while the phone setting is still being read, undefined if it could not be read.
+  const [phoneHaptics, setPhoneHaptics] = useState<boolean | null | undefined>(null)
   const [busy, setBusy] = useState(false)
   const router = useRouter()
   const notesVisible = useAndroidNotesVisible()
@@ -177,6 +184,9 @@ export function AndroidSettingsControls({ topic, plan }: {
         void readReminders(client).then(state => {
           if (currentRead()) setReminders(state)
         })
+        void client.request({ operation: 'readHapticFeedback', args: {} }).then(state => {
+          if (currentRead()) setPhoneHaptics(state.phoneEnabled)
+        }, () => { if (currentRead()) setPhoneHaptics(undefined) })
       }
       if (extras) {
         void client.request({ operation: 'readBirthdaysState', args: {} }).then(state => {
@@ -594,6 +604,9 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           <Row label={t('notifications')} value={device && !device.notificationsAllowed ? navigation('off') : undefined}
             onClick={open({ operation: 'openNotificationSettings', args: {} })} />
+          <SwitchRow label={tNotifications('hapticFeedback')} note={tNotifications('hapticFeedbackDescription')}
+            checked={hapticChoice ?? phoneHaptics ?? false} disabled={hapticChoice === null && phoneHaptics === null}
+            onChange={enabled => { setHapticFeedback(enabled); if (enabled) haptic('tap') }} />
           <SwitchRow label={t('showChangeNotifications')} checked={device?.showChangeNotification} onChange={enabled => void run({ operation: 'setChangeNotifications', args: { enabled } })} />
         </Group>
         {account?.useWebHome && reminders === null && (

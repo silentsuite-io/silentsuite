@@ -26,6 +26,7 @@ import { useUserTimezone } from '@/app/hooks/use-user-timezone'
 import { instantFromWallClock } from '@/app/lib/tz'
 import { bindMonthScroll } from '../lib/month-scroll'
 import { addMonths, startOfWeek, endOfWeek } from '@/app/lib/date'
+import { haptic } from '@/app/lib/haptics'
 import {
   expandGridEventsForRange,
   floatingFromDisplay,
@@ -1615,8 +1616,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         }
         isDragMovingRef.current = true
         document.body.classList.add('is-drag-moving')
-        // Haptic feedback if available
-        if (navigator.vibrate) navigator.vibrate(50)
+        haptic('longPress')
       }, 500)
     },
     [effectiveView, getTimeFromY, userTz],

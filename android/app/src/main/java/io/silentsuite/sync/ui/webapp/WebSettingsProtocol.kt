@@ -30,7 +30,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM, COUNT }
+    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM, COUNT, HAPTIC }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -40,7 +40,7 @@ internal object WebSettingsProtocol {
         readGuideStatus(Shape.GUIDE_STATUS), reviewGuide(Shape.GUIDE_PAGE),
         startGuide(Shape.GUIDE_START), decideGuide(Shape.GUIDE_DECIDE),
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
-        readPresentation(Shape.PRESENTATION), takeDestination, readNavigation, readDeviceSettings, readAccountSettings, readBirthdaysState,
+        readPresentation(Shape.PRESENTATION), takeDestination, readNavigation, readDeviceSettings, readHapticFeedback, performHaptic(Shape.HAPTIC), readAccountSettings, readBirthdaysState,
         openSignInAgain,
         readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
         refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription,
@@ -163,6 +163,9 @@ internal object WebSettingsProtocol {
                     (type && args.keys == setOf("type", "uid") && uid != null && transferUid.matches(uid)) ||
                         (args.keys == setOf("type") && (type || args["type"] == "zip"))
                 }
+                Shape.HAPTIC -> args.keys == setOf("kind", "mode") &&
+                    args["kind"] in setOf("selection", "tap", "success", "warning", "error", "longPress") &&
+                    args["mode"] in setOf("phone", "on")
                 Shape.EMPTY -> args.isEmpty()
                 Shape.PRESENTATION -> args.isEmpty() || args == mapOf("restored" to true)
                 // The page's own unsynced count (-1: unknown) and, without a shared session, its own token.
@@ -225,7 +228,8 @@ internal object WebSettingsProtocol {
         fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
             Operation.readPresentation, Operation.takeDestination, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
-            Operation.readSignOutCount, Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
+            Operation.readSignOutCount, Operation.reviewDeviceSignOut, Operation.awaitDeviceSync,
+            Operation.readHapticFeedback, Operation.performHaptic -> true
             // Also from the reminder of an open event or task, which must not have to be left for it.
             Operation.setReminders, Operation.openNotificationSettings, Operation.removePhoneCopies -> true
             Operation.readSystemSync, Operation.syncSystemType -> path == "/${args["type"]}/"
