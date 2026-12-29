@@ -313,6 +313,8 @@ pub struct WaitingChange {
     /// saved, replaced, undone, discarded, or taken in by the entry it was based on.
     pub change_id: String,
     pub state: WaitingState,
+    /// Why an ordinary pending edit could not be sent yet. It remains eligible for sync.
+    pub waiting_reason: Option<RefusalReason>,
     /// False means that it is lost when the app closes. Ask before quitting only for these.
     pub stored: bool,
     /// Of what was changed or deleted. Empty while `OfflineCopy` is `Locked`.

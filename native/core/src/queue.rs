@@ -111,6 +111,8 @@ pub(crate) struct Change {
     /// The change to the same item that has to be saved first.
     pub(crate) after: Option<u32>,
     pub(crate) state: WaitingState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting_reason: Option<RefusalReason>,
     /// The entry whose kept draft this is. It goes when this one is stored or saved.
     pub(crate) replaces: Option<u32>,
     /// Goes up when the change takes in another one.
@@ -139,6 +141,7 @@ impl Change {
             items: Vec::new(),
             after: None,
             state: WaitingState::Unreadable,
+            waiting_reason: None,
             replaces: None,
             edits: 0,
             tries: 0,

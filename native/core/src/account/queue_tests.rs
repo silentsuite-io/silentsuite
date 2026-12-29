@@ -450,6 +450,52 @@ fn a_chain_fails_together_also_after_a_restart() {
 }
 
 #[test]
+fn hosted_plan_limits_keep_online_and_offline_edits_pending_across_restart() {
+    for offline in [false, true] {
+        let device = Device::new(true);
+        device.sync_once();
+        let mut account = if offline {
+            device.start_offline()
+        } else {
+            started(&device)
+        };
+        device.server.refuses.set(Some((403, "hosted_limit")));
+        let id = waits(create(&mut account, &device.calendar, "Swim"));
+        let check = |account: &RealAccount| {
+            let pending = entries(account);
+            assert_eq!(pending.len(), 1);
+            let one = &pending[0];
+            assert_eq!(one.change_id, id);
+            assert_eq!(one.state, WaitingState::Waiting);
+            assert_eq!(one.waiting_reason, Some(RefusalReason::PlanLimit));
+            assert!(one.stored);
+            assert_eq!(titles(account), ["Swim"]);
+            let open = account.opened().unwrap();
+            assert_eq!(open.queue.waiting().next().unwrap().tries, 0);
+        };
+        if !offline {
+            check(&account);
+        }
+        device.line.loses.set(Loses::Nothing);
+        for _ in 0..4 {
+            assert_eq!(sync(&mut account), SyncPhase::Idle);
+            check(&account);
+        }
+        drop(account);
+        let mut account = device.start_offline();
+        check(&account);
+        device.line.loses.set(Loses::Nothing);
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        device.server.refuses.set(None);
+        assert_eq!(create(&mut account, &device.calendar, "Walk"), SAVED);
+        assert_eq!(on_server(&device), ["Walk"]);
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        assert!(entries(&account).is_empty());
+        assert_eq!(on_server(&device), ["Swim", "Walk"]);
+    }
+}
+
+#[test]
 fn what_the_server_refuses_can_be_sent_again() {
     let device = Device::new(false);
     device.sync_once();
