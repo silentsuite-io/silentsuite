@@ -30,6 +30,12 @@ describe('Schedule-X week hour labels', () => {
 })
 
 describe('Schedule-X mobile multi-day CSS', () => {
+  it('lets the last row scroll clear of the floating button inside the calendar viewport', () => {
+    const tail = globalsCss.match(/\.mobile-calendar-grid-scroll \.sx__view-container::after\s*\{([^}]*)\}/)
+    expect(tail?.[1]).toContain('display: block')
+    expect(tail?.[1]).toContain('height: 5rem')
+  })
+
   it('fits the 7-day view to the screen instead of a wider sideways-scrolling grid', () => {
     const rule = globalsCss.match(/\.sx-silentsuite-calendar\[data-mobile-days="7"\]\s*\{([^}]*)\}/)
     expect(rule).not.toBeNull()

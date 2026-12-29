@@ -480,6 +480,7 @@ describe('CalendarPage mobile reachability', () => {
       expect(screen.getByTestId('mobile-agenda')).toHaveAttribute('data-mode', '14')
       fireEvent.change(picker, { target: { value: 'week' } })
       expect(screen.getByTestId('mobile-week-grid')).toBeInTheDocument()
+      expect(screen.getByTestId('mobile-week-grid').closest('.mobile-calendar-grid-scroll')).not.toHaveClass('pb-20')
       fireEvent.change(picker, { target: { value: 'month' } })
       expect(screen.getByText('Dec 2026')).toBeInTheDocument()
     } finally {
