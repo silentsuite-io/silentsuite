@@ -1511,3 +1511,47 @@ fn incomplete_membership_never_looks_like_a_private_calendar() {
     assert_eq!(complete[0].username, "sam");
     assert_eq!(complete[0].role, SharingRole::Reader);
 }
+
+#[test]
+fn incomplete_invitation_pages_are_not_an_empty_sent_list() {
+    use serde_json::json;
+
+    let device = Device::new(false);
+    let mut account = started(&device);
+    let owner = lock(&account.view).session.clone();
+    let mut sent = |body| {
+        *device.server.outgoing.borrow_mut() = crate::sign_in::tests::encoded(200, &body);
+        account.sent_invitations(&owner)
+    };
+    assert!(sent(json!({"data": [], "done": false, "iterator": null})).is_err());
+    assert!(sent(json!({"data": [], "done": false, "iterator": "again"})).is_err());
+    let rows = sent(json!({"data": [], "done": true})).unwrap();
+    assert!(rows.is_empty());
+}
+
+#[test]
+fn a_free_or_unconfirmed_hosted_plan_cannot_prepare_an_invitation() {
+    use crate::admission::Plan;
+
+    let device = Device::new(true);
+    let mut account = started(&device);
+    let owner = lock(&account.view).session.clone();
+    for (plan, proven) in [(Plan::Free, true), (Plan::Premium, false)] {
+        let open = account.open.as_mut().unwrap();
+        let mut admission = crate::admission::tests::admission(false);
+        admission.plan = plan;
+        open.kept.set_admission(Some(admission));
+        open.is_proven = proven;
+        let result = account.prepare_invite(
+            owner.clone(),
+            vec![device.calendar.clone()],
+            "sam".into(),
+            SharingRole::Reader,
+        );
+        assert!(matches!(
+            result,
+            Err(CoreError::ReadOnly | CoreError::AccessUnconfirmed)
+        ));
+        assert!(account.opened().unwrap().pending_invite.is_none());
+    }
+}

@@ -627,6 +627,8 @@ fn check_invitations(client: &CoreClient) -> String {
     let pair = || ids[..2].to_vec();
     assert!(prepare(pair(), LISTER).is_err());
     assert!(prepare(vec![ids[0].clone(); 2], recipient).is_err());
+    let missing = prepare(pair(), "missing@example.test");
+    assert_eq!(missing, Err(CoreError::NotFound));
     let first = prepare(pair(), recipient).unwrap();
     assert_eq!(first.fingerprint, fingerprint);
     let replacement = prepare(pair(), recipient).unwrap();
@@ -651,12 +653,22 @@ fn check_invitations(client: &CoreClient) -> String {
             && row.role == SharingRole::Reader));
     }
     assert!(prepare(pair(), recipient).is_err());
-    let expires = prepare(vec![ids[2].clone()], recipient).unwrap().check_id;
-    check_received(recipient, &pair());
-    expires
+    let single = || prepare(vec![ids[2].clone()], recipient).unwrap().check_id;
+    let send_one = || block_on(client.send_invite(owner.clone(), single())).unwrap();
+    assert_eq!(send_one()[0].status, ListStatus::Done);
+    let cancel = |row| block_on(client.cancel_invitation(owner.clone(), row));
+    let sent = block_on(client.sent_invitations(owner.clone())).unwrap();
+    let third = sent.iter().find(|row| row.list_id == ids[2]).unwrap();
+    let mut stale = third.clone();
+    stale.role = SharingRole::Admin;
+    assert_eq!(cancel(stale), Ok(ListStatus::Conflict));
+    assert_eq!(cancel(third.clone()), Ok(ListStatus::Done));
+    assert_eq!(cancel(third.clone()), Ok(ListStatus::Conflict));
+    check_received(client, recipient, &pair());
+    single()
 }
 
-fn check_received(recipient: &str, ids: &[String]) {
+fn check_received(client: &CoreClient, recipient: &str, ids: &[String]) {
     let peer = open(&data_folder(recipient), &Arc::default());
     let login = sign_in(&peer, recipient, setting("SS_FIXTURE_PASSWORD"));
     assert_eq!(login, Ok(SignInStep::Done));
@@ -689,6 +701,48 @@ fn check_received(recipient: &str, ids: &[String]) {
     assert_eq!(Some(accepted.kind), current[1].kind);
     assert_eq!(accepted.role, SharingRole::Reader);
     assert!(shared.next().is_none());
+    let admin = block_on(client.session_state()).unwrap();
+    let id = accepted.list_id.clone();
+    let members = || block_on(client.sharing_members(admin.clone(), id.clone())).unwrap();
+    let change = |member, role| {
+        block_on(client.change_member(admin.clone(), id.clone(), member, role))
+    };
+    let reader = members().pop().unwrap();
+    assert_eq!(reader.username, recipient);
+    assert_eq!(reader.role, SharingRole::Reader);
+    let edit = Some(SharingRole::Editor);
+    assert_eq!(change(reader.clone(), edit), Ok(ListStatus::Done));
+    assert_eq!(change(reader.clone(), None), Ok(ListStatus::Conflict));
+    let editor = members().pop().unwrap();
+    assert_eq!(editor.role, SharingRole::Editor);
+    let leave = |row| block_on(peer.leave_list(owner.clone(), row));
+    assert_eq!(leave(accepted.clone()), Ok(ListStatus::Conflict));
+    let read = Some(SharingRole::Reader);
+    assert_eq!(change(editor, read), Ok(ListStatus::Done));
+    assert_eq!(leave(accepted.clone()), Ok(ListStatus::Done));
+    wait_until("left list", || phase(&peer) == SyncPhase::Idle);
+    let remaining = block_on(peer.sharing_lists(owner.clone())).unwrap();
+    assert!(remaining.iter().all(|list| list.list_id != id));
+    assert!(members().is_empty());
+
+    // A second share exercises removal from the administering account.
+    let offer = client.prepare_invite(
+        admin.clone(),
+        vec![id.clone()],
+        recipient.into(),
+        SharingRole::Reader,
+    );
+    let check = block_on(offer).unwrap();
+    let send = client.send_invite(admin.clone(), check.check_id);
+    assert_eq!(block_on(send).unwrap()[0].status, ListStatus::Done);
+    assert_eq!(answer(&inbox()[0], true), Ok(ListStatus::Done));
+    wait_until("shared again", || phase(&peer) == SyncPhase::Idle);
+    assert_eq!(change(reader, None), Ok(ListStatus::Done));
+    assert!(members().is_empty());
+    block_on(peer.sync_now()).unwrap();
+    wait_until("removed member", || phase(&peer) == SyncPhase::Idle);
+    let remaining = block_on(peer.sharing_lists(owner.clone())).unwrap();
+    assert!(remaining.iter().all(|list| list.list_id != id));
     block_on(peer.sign_out(false)).unwrap();
 }
 
