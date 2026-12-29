@@ -11,6 +11,7 @@ import type { SyncStatus } from '@silentsuite/core'
 import { isFullRefreshPending, oweReplay, replayAfterEngineRecovery, replayAfterServerAnswered, runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
 import { logger } from '@/app/lib/logger'
 import { contactSource } from '@/app/lib/contact-source'
+import { AUTOMATIC_CONTACT_CLEANUP, cleanUpDeletedContacts } from '@/app/lib/deleted-contact-cleanup'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
 import { androidDomainVisible, captureAndroidNotesAccess } from '@/app/lib/android-presentation'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -235,6 +236,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             // A refresh that failed while the server was away left the queue waiting for permissions.
             if (!offlineDefault && useEtebaseStore.getState().offlineReplayBlocked === true) oweReplay(accountEpoch)
             void replayAfterServerAnswered(accountEpoch, () => !wiring.disposed)
+            if (AUTOMATIC_CONTACT_CLEANUP && startupComplete.current && !wiring.disposed) void cleanUpDeletedContacts(accountEpoch)
           },
         })
         assertCurrentAccountEpoch(accountEpoch)
@@ -281,7 +283,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         startupComplete.current = true
         const initialized = useEtebaseStore.getState()
         if (initialized.syncEngine) {
-          publishEngineStatus(initialized.syncEngine.getStatus())
+          const status = initialized.syncEngine.getStatus()
+          publishEngineStatus(status)
+          // The engine does not report its first poll as a successful one, and a short visit may see no second.
+          if (AUTOMATIC_CONTACT_CLEANUP && status === 'synced' && !wiring.disposed) void cleanUpDeletedContacts(accountEpoch)
         } else if (initialized.accountFingerprint) {
           recordSyncOutcome(accountEpoch, 'sync_init_failed')
           publishEngineStatus('error')

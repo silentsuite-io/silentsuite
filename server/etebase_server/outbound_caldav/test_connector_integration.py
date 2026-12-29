@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 from collections import Counter
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -23,6 +24,7 @@ def test_pinned_caldiy_scheduler(transactional_db, settings, monkeypatch, versio
     import uvicorn
 
     from etebase_server.fastapi.main import create_application
+    from etebase_server.fastapi.routers import collection as collection_routes
 
     prepared = Path(os.environ["CALDAV_CONNECTOR_PREPARED"])
     certificate = Path(os.environ["CALDAV_CONNECTOR_CERTIFICATE"])
@@ -84,6 +86,9 @@ def test_pinned_caldiy_scheduler(transactional_db, settings, monkeypatch, versio
         settings.ETEBASE_OUTBOUND_CALDAV_ENABLED = True
         settings.ETEBASE_OUTBOUND_CALDAV_SAFE_INGRESS = True
         settings.ETEBASE_OUTBOUND_CALDAV_ORIGIN = origin
+
+        # The scenario also cleans up a deleted contact; count every deletion as old enough.
+        monkeypatch.setattr(collection_routes, "DELETED_ITEM_RETENTION", timedelta(0))
 
         extra = {}
         if version == "v2":
