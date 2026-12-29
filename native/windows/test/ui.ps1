@@ -90,7 +90,11 @@ Check 'calendar pills select the destination and a zone change alone needs confi
     Wait-For 'keyboard selects Work' {
         (Get-Pattern $work ([Windows.Automation.SelectionItemPattern]::Pattern)).Current.IsSelected
     } | Out-Null
+    Assert (-not (Wait-Id 'SaveButton').Current.IsEnabled) 'no empty event title'
+    Set-Text 'TitleBox' '   '
+    Assert (-not (Wait-Id 'SaveButton').Current.IsEnabled) 'no whitespace-only event title'
     Set-Text 'TitleBox' 'Work appointment'
+    Wait-For 'Done enabled with an event title' { (Find-Id 'SaveButton').Current.IsEnabled } | Out-Null
     Save-Editor
     Assert ((Wait-Event 'Work appointment').Current.Name -match ', Work$') 'saved in Work'
 

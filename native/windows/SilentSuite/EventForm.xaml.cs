@@ -55,6 +55,7 @@ public sealed partial class EventForm : EditorForm
 
         LabelChips.Fill(draft.Labels ?? original.Labels ?? [], CanWrite);
         title = new TextField(TitleBox, draft.Title);
+        TitleBox.TextChanged += (_, _) => SaveStateChanged?.Invoke();
         location = new TextField(LocationBox, draft.Location);
         description = new TextField(DescriptionBox, draft.Description);
 
@@ -136,6 +137,7 @@ public sealed partial class EventForm : EditorForm
     internal override bool IsNew => opened is null;
     internal override bool CanWrite => opened?.CanWrite ?? true;
     internal override string? Revision => opened?.Revision;
+    internal bool HasTitle => !string.IsNullOrWhiteSpace(title.Value);
     internal override Control FirstField => TitleBox;
 
     private bool IsAllDay => AllDayBox.IsChecked == true;

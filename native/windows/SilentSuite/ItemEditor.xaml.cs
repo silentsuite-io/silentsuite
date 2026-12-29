@@ -53,7 +53,8 @@ public sealed partial class ItemEditor : UserControl
             Heading.FontSize = 16;
             WhenText.Visibility = Visibility.Visible;
             calendar.ShowSchedule(summary => WhenText.Text = summary);
-            calendar.DestinationChanged += () => ShowMoveAction(calendar);
+            ShowEventAction(calendar);
+            calendar.SaveStateChanged += () => ShowEventAction(calendar);
             calendar.MoveRequested += draft => Move(calendar, draft);
         }
         SaveButton.Visibility = VisibleIf(form.CanWrite);
@@ -120,10 +121,10 @@ public sealed partial class ItemEditor : UserControl
         else form.Delete(DeleteButton, Submit);
     }
 
-    private void ShowMoveAction(EventForm calendar)
+    private void ShowEventAction(EventForm calendar)
     {
         SaveButton.Content = calendar.Moving ? "Move" : "Done";
-        SaveButton.IsEnabled = !isBusy && (!calendar.Moving || calendar.CanSubmitMove);
+        SaveButton.IsEnabled = !isBusy && calendar.HasTitle && (!calendar.Moving || calendar.CanSubmitMove);
         DeleteButton.IsEnabled = !isBusy && !calendar.Moving;
     }
 
@@ -359,7 +360,7 @@ public sealed partial class ItemEditor : UserControl
     {
         isBusy = busy;
         Fields.IsEnabled = SaveButton.IsEnabled = DeleteButton.IsEnabled = CloseButton.IsEnabled = !busy;
-        if (form is EventForm calendar) ShowMoveAction(calendar);
+        if (form is EventForm calendar) ShowEventAction(calendar);
         if (!busy && form is NoteForm) RefreshNoteMoves();
         if (Result.ActionButton is { } button) button.IsEnabled = !busy;
     }

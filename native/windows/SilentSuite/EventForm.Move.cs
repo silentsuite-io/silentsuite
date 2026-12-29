@@ -12,7 +12,7 @@ public sealed partial class EventForm
     private bool? ready;
     private int moveRequest;
     private readonly HashSet<string> allowed = [];
-    internal event Action? DestinationChanged;
+    internal event Action? SaveStateChanged;
     internal event Action<EventDraft>? MoveRequested;
 
     internal bool Moving => !IsNew && CalendarId != original.CalendarId;
@@ -112,7 +112,7 @@ public sealed partial class EventForm
             : !MoveReady ? "Finish syncing your changes before moving events."
             : "To move events, you need two fully synced calendars you own.";
         MoveHint.Visibility = VisibleIf(MoveHint.Text.Length != 0);
-        DestinationChanged?.Invoke();
+        SaveStateChanged?.Invoke();
     }
 
     private async void ConfirmMove(Button at, EventDraft draft)
