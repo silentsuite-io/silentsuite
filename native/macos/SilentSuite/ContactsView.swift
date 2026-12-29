@@ -79,8 +79,8 @@ struct ContactsView: View {
                                         },
                                         edit: { open(contact) }, toggleFavorite: { toggleFavorite(contact) })
                                 .id(contact.id)
+                                // The card's ScrollView already reserves space for a non-overlay scroller.
                                 .padding(.leading, split ? 24 : 0)
-                                .padding(.trailing, 10)
                                 .focusSection()
                         } else if split {
                             EmptyPage(.users, state.language.text("Select a contact"),

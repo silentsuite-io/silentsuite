@@ -241,6 +241,7 @@ struct InviteSheet: View {
                 TextField("", text: $draft.username, prompt: Text(language.text("sharing.example")))
                     .autocorrectionDisabled().focused($fieldFocused)
                     .field(isFocused: fieldFocused)
+                    .onExitCommand { cancel() }
                     .task {
                         // Cancel recreates this field. Wait for it to be mounted before requesting focus.
                         await Task.yield()

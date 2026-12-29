@@ -229,12 +229,17 @@ final class PictureTests: AppTestCase {
             share.click()
             let recipient = app.textFields["invite-recipient"]
             XCTAssertTrue(recipient.waitForExistence(timeout: 5))
+            XCTAssertTrue(recipient.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+            let cancel = app.buttons["invite-cancel"]
+            XCTAssertTrue(cancel.isEnabled)
+            XCTAssertTrue(cancel.isHittable)
             XCTAssertEqual(app.popUpButtons["invite-role"].value as? String, "Read-only")
             XCTAssertFalse(app.buttons["invite-continue"].isEnabled)
             XCTAssertTrue(app.checkBoxes["invite-list-work-notes"].isHittable)
             take("settings-sharing-new", width: width)
             app.typeKey(.escape, modifierFlags: [])
             XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(all.wait(for: \.isHittable, toEqual: true, timeout: 5))
             all.click()
             XCTAssertTrue(personal.waitForExistence(timeout: 5))
             XCTAssertTrue(personal.wait(for: \.label, toEqual: "Personal · Only you", timeout: 5))

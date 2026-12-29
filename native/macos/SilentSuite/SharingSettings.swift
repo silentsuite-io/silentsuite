@@ -73,8 +73,15 @@ struct SharingSettings: View {
         let warning: SharingChange.Warning
     }
 
+    // The sheet can open without another render of Settings. Its callbacks must read the
+    // live presentation ID, not the value captured when the Share button was drawn.
+    @MainActor @Observable
+    private final class InvitePresentation {
+        var item: Presentation?
+    }
+
     @State private var review: Review?
-    @State private var invite: Presentation?
+    @State private var invite = InvitePresentation()
     @State private var refresh = 0
     @State private var displayed: Request?
     @State private var receivedFor: Request?
@@ -134,7 +141,7 @@ struct SharingSettings: View {
     }
 
     private func propose(_ change: SharingChange, on row: SharingRow) {
-        guard !state.navigationBlocked, review == nil, invite == nil, allowed(change, on: row) else { return }
+        guard !state.navigationBlocked, review == nil, invite.item == nil, allowed(change, on: row) else { return }
         if let warning = change.warning(row.name) {
             review = Review(row: row, change: change, warning: warning)
         } else {
@@ -191,7 +198,7 @@ struct SharingSettings: View {
     }
 
     private func startInvite(only selected: SharingRow? = nil) {
-        guard let key = request, writable, invite == nil, !state.navigationBlocked else { return }
+        guard let key = request, writable, invite.item == nil, !state.navigationBlocked else { return }
         var targets: [InviteTarget] = []
         for row in rows where row.canInvite {
             let kind = row.list.kind
@@ -203,7 +210,7 @@ struct SharingSettings: View {
                                         existing: Set(existing.map { $0.lowercased() })))
         }
         guard !targets.isEmpty else { return }
-        invite = Presentation(key: key, targets: targets, single: selected != nil)
+        invite.item = Presentation(key: key, targets: targets, single: selected != nil)
     }
 
     private func load(_ read: InventoryRead) async {
@@ -215,7 +222,7 @@ struct SharingSettings: View {
             receivedFor = nil
             inbox = .loading
             displayed = nil
-            invite = nil
+            invite.item = nil
             review = nil
             rows = []
             return
@@ -229,7 +236,7 @@ struct SharingSettings: View {
            inventory.sorted(by: { $0.listId < $1.listId }) == rows.map(\.list).sorted(by: { $0.listId < $1.listId }) {
             return
         }
-        invite = nil
+        invite.item = nil
         review = nil
         expanded = nil
         showAll = false
@@ -275,6 +282,7 @@ struct SharingSettings: View {
     }
 
     var body: some View {
+        @Bindable var presentation = invite
         let key = request
         let read = InventoryRead(request: key, generation: model.listGeneration)
         let inboxRequest = canShare ? key : nil
@@ -304,6 +312,7 @@ struct SharingSettings: View {
                         }
                     }
                     .buttonStyle(WebButton(kind: .main, isSmall: true))
+                    .disabled(invite.item != nil)
                     .accessibilityIdentifier("sharing-new")
                 }
                 if !model.preferences.invitationResults.isEmpty {
@@ -405,14 +414,14 @@ struct SharingSettings: View {
         }
         .task(id: read) { await load(read) }
         .task(id: inboxRequest) { await readInbox(inboxRequest) }
-        .sheet(item: $invite) { item in
+        .sheet(item: $presentation.item) { item in
             InviteSheet(model: model, state: state, session: item.key.session,
                         targets: item.targets, single: item.single,
-                        current: { invite?.id == item.id && request == item.key && displayed == item.key },
+                        current: { invite.item?.id == item.id && request == item.key && displayed == item.key },
                         ready: { writable },
                         finish: { reload in
-                            guard invite?.id == item.id else { return }
-                            invite = nil
+                            guard invite.item?.id == item.id else { return }
+                            invite.item = nil
                             if reload { refresh += 1 }
                         })
         }
