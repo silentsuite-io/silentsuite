@@ -1452,10 +1452,15 @@ describe('TasksPage tasks in a list shared read-only', () => {
     expect(screen.getByRole('button', { name: 'Delete task' })).toBeInTheDocument()
   })
 
-  it('creates new tasks only in a writable list, even when the default list is read-only', async () => {
+  it.each([false, true])('creates new tasks only in a writable list (cached lists: %s)', async (cached) => {
+    if (cached) {
+      storeMock.syncState.isOnline = false
+      useEtebaseStore.setState({ offlineCopy: { generation: 'test', saved: {} } })
+      onTestFinished(() => { storeMock.syncState.isOnline = true })
+    }
     storeMock.taskListState.lists = [
       { id: 'shared', name: 'Shared', color: '#ef4444', visible: true, accessLevel: 0 },
-      { id: 'work', name: 'Work', color: '#3b82f6', visible: true, accessLevel: 2 },
+      { id: 'work', name: 'Work', color: '#3b82f6', visible: true, accessLevel: cached ? 0 : 2, offlineCreate: cached },
     ]
     storeMock.taskListState.activeListId = 'shared'
     storeMock.taskState.tasks = []

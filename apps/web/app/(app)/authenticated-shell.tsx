@@ -102,7 +102,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
               {!isSelfHosted && degraded && <DegradedModeBanner />}
               {!isSelfHosted && readOnly && <ReadOnlyBanner />}
               <PendingSyncBanner />
-              <main id="main-content" data-android-shell={isAndroidBundle || undefined} className={`relative z-0 flex-1 overflow-auto page-transition ${isAndroidBundle ? 'p-2 pb-[max(0.5rem,var(--android-bottom,env(safe-area-inset-bottom)))] md:p-4' : 'p-3 pb-[max(5rem,var(--bottom-nav-height,0px))] md:p-4 md:pb-4 [[data-note-fit=on]_&]:pb-2'}`}>
+              <main id="main-content" data-android-shell={isAndroidBundle || undefined} className={`relative z-0 flex-1 overflow-auto page-transition ${isAndroidBundle ? 'p-2 pb-[max(0.5rem,var(--android-bottom,env(safe-area-inset-bottom)))] md:p-4' : 'p-3 pb-[var(--bottom-nav-height,5rem)] md:p-4 md:pb-4 [[data-note-fit=on]_&]:pb-2'}`}>
                 {children}
               </main>
             </div>

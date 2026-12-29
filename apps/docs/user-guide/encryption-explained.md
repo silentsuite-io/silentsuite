@@ -118,7 +118,7 @@ How to remove it:
 - **Turning the switch off** and **Log out** remove the copy.
 - **A session that ends without logging out** removes it too, except in the cases above where you stay signed in or the saved session stays.
 
-The Android app's web home has its own [offline copy](./apps/android.md#web-home), which is on by default.
+The Android app has its own [offline copy](./apps/android.md#offline-copy), which is on by default.
 
 ## The Etebase Protocol
 

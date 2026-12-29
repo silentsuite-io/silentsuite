@@ -12,7 +12,8 @@ import { useTaskStore, type TaskMoveOutcome, type TaskSaveError } from '@/app/st
 import { useTakesWrites } from '@/app/hooks/use-takes-writes'
 import { useDomainInitializing, useTaskListsLoading } from '@/app/hooks/use-domain-initializing'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { useTaskListStore } from '@/app/stores/use-task-list-store'
+import { collectionPaused, currentUsage, useFreeSelection } from '@/app/lib/hosted-plan'
+import { useTaskListStore, type TaskList } from '@/app/stores/use-task-list-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
@@ -425,6 +426,16 @@ function QuickDueControl({
   )
 }
 
+// Cached permissions allow creation only. Edits and moves still need live access.
+function useTakesNewTasks() {
+  const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
+  const free = useAuthStore((s) => s.hostedPlan === 'free')
+  const usage = useFreeSelection(() => currentUsage())
+  return useCallback((list: Pick<TaskList, 'id' | 'accessLevel' | 'offlineCreate'>) =>
+    (canWriteCollection(list) || (hasOfflineCopy && list.offlineCreate === true))
+      && !(free && collectionPaused(list.id, usage)), [hasOfflineCopy, free, usage])
+}
+
 function TaskQuickAdd() {
   const t = useTranslations('TasksWorkspace')
   const tp = useTranslations('TasksPage')
@@ -444,8 +455,8 @@ function TaskQuickAdd() {
   const listsLoading = useTaskListsLoading(taskLists)
 
   // A new task never goes to a list shared read-only or paused on Free.
-  const takesWrites = useTakesWrites()
-  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesWrites), [activeListId, taskLists, takesWrites])
+  const takesNewTasks = useTakesNewTasks()
+  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesNewTasks), [activeListId, taskLists, takesNewTasks])
   const canWrite = canWriteAccount && defaultListId !== undefined
   const readOnlyTitle = listsLoading ? undefined : !canWriteAccount ? tp('subscriptionRequired') : tp('listReadOnly')
 
@@ -567,9 +578,9 @@ function TaskDialog({
   useFocusTrap(dialogRef)
 
   // Only lists the account may write to are offered for a new task, and the default is one of them.
-  const takesWrites = useTakesWrites()
-  const writableLists = useMemo(() => taskLists.filter(takesWrites), [taskLists, takesWrites])
-  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesWrites), [activeListId, taskLists, takesWrites])
+  const takesNewTasks = useTakesNewTasks()
+  const writableLists = useMemo(() => taskLists.filter(takesNewTasks), [taskLists, takesNewTasks])
+  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesNewTasks), [activeListId, taskLists, takesNewTasks])
 
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
@@ -599,6 +610,7 @@ function TaskDialog({
   const canWrite = canWriteAccount && listWritable
   const readOnlyTitle = !canWriteAccount ? tp('subscriptionRequired') : tp('listReadOnly')
   // An edit offers the task's own list and every list it can move to.
+  const takesWrites = useTakesWrites()
   const moveLists = taskLists.filter(takesWrites)
   const listOptions = mode === 'create' ? writableLists : moveLists
   const showLists = mode === 'create'
@@ -1567,7 +1579,8 @@ export default function TasksPage() {
   const tp = useTranslations('TasksPage')
   const canWriteAccount = useAuthStore((s) => s.canWrite())
   // A new task needs a list the account may write to.
-  const hasWritableList = useTaskListStore((s) => s.lists.some(canWriteCollection))
+  const takesNewTasks = useTakesNewTasks()
+  const hasWritableList = useTaskListStore((s) => s.lists.some(takesNewTasks))
   const canWrite = canWriteAccount && hasWritableList
   const tasks = useTaskStore((s) => s.tasks)
   const isLoading = useDomainInitializing('tasks') && tasks.length === 0
@@ -1575,7 +1588,6 @@ export default function TasksPage() {
   // unfinished load (for example offline with nothing cached) the account may still have tasks.
   const tasksLoaded = useEtebaseStore((s) => s.domainLoadState.tasks === 'loaded')
   const isOnline = useSyncStore((s) => s.isOnline)
-  // Edits to existing tasks are kept offline only with the offline copy on, and once a list is writable.
   const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const taskLists = useTaskListStore((s) => s.lists)
   const listsLoading = useTaskListsLoading(taskLists)
@@ -1628,7 +1640,7 @@ export default function TasksPage() {
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          {isAndroidBundle ? android('offline') : tp(hasOfflineCopy && canWrite ? 'offlineWithCopy' : 'offline')}
+          {isAndroidBundle && !hasOfflineCopy ? android('offline') : tp(hasOfflineCopy && canWrite ? 'offlineWithCopy' : 'offline')}
         </div>
       )}
 

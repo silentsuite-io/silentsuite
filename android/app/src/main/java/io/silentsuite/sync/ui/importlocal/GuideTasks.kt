@@ -39,21 +39,50 @@ internal fun readGuideTasks(reader: Reader, missingUid: (String) -> String): Lis
     if ("TYPE" !in header || "CONTENT" !in header || header.distinct().size != header.size) invalidCsv()
     val tasks = mutableListOf<Task>()
     val occurrences = mutableMapOf<String, Int>()
+    val descriptionBuffer = StringBuilder()
+    var pendingType: String? = null
+
+    // Todoist puts comments after the task. Include them in the retry ID only once the description is complete.
+    fun finishTask() {
+        val type = pendingType ?: return
+        tasks.last().apply {
+            description = descriptionBuffer.toString()
+            // Count equal imported values, independent of ignored columns or unrelated rows.
+            val key = listOf(type, summary, description, priority, due?.value, due?.timeZone?.id)
+                .joinToString("\u0000").replace("\r\n", "\n")
+            val index = occurrences.getOrDefault(key, 0)
+            occurrences[key] = index + 1
+            uid = missingUid("todoist\u0000$index\u0000$key")
+        }
+        pendingType = null
+        descriptionBuffer.clear()
+    }
+
     while (true) {
         val row = input.csvRecord() ?: break
         if (row.all { it.isBlank() }) continue
         if (row.size != header.size) invalidCsv()
         fun field(name: String) = row.getOrNull(header.indexOf(name)).orEmpty()
         val type = field("TYPE").trim().lowercase()
-        if (type == "section" || type == "note" || type == "meta") continue
+        if (type == "note") {
+            val comment = field("CONTENT")
+            if (pendingType != null && comment.isNotEmpty()) {
+                if (descriptionBuffer.isNotEmpty()) descriptionBuffer.append("\n\n")
+                descriptionBuffer.append(comment)
+            }
+            continue
+        }
+        finishTask()
+        if (type == "section" || type == "meta") continue
         if (type != "task" && type != "completed") invalidCsv()
         if (field("CONTENT").isBlank()) invalidCsv()
         // Even a small file can expand into over a million in-memory Task objects.
         if (tasks.size >= 50_000) invalidCsv()
+        pendingType = type
+        descriptionBuffer.append(field("DESCRIPTION"))
         tasks += Task().apply {
             sequence = 0
             summary = field("CONTENT")
-            description = field("DESCRIPTION")
             status = if (type == "completed") Status.VTODO_COMPLETED else Status.VTODO_NEEDS_ACTION
             priority = when (field("PRIORITY").trim()) {
                 "1" -> 1
@@ -62,15 +91,9 @@ internal fun readGuideTasks(reader: Reader, missingUid: (String) -> String): Lis
                 else -> 0
             }
             due = todoistDue(field("DATE").trim(), field("TIMEZONE").trim())
-
-            // Count equal imported values, independent of ignored columns or unrelated rows.
-            val key = listOf(type, summary, description, priority, due?.value, due?.timeZone?.id)
-                .joinToString("\u0000").replace("\r\n", "\n")
-            val index = occurrences.getOrDefault(key, 0)
-            occurrences[key] = index + 1
-            uid = missingUid("todoist\u0000$index\u0000$key")
         }
     }
+    finishTask()
     return tasks
 }
 

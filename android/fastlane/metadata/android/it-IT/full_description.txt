@@ -13,7 +13,7 @@ Il telefono cifra ogni voce, il nostro server conserva la copia cifrata e gli al
 Durante la configurazione scegli dove vedere calendario, contatti e attività: in SilentSuite o nelle app compatibili del telefono. Le app a cui dai il permesso possono leggere le copie sul telefono. Su Windows, macOS e Linux, SilentSuite Bridge collega Thunderbird, Calendario Apple e altre app per calendari e contatti. Puoi anche aprire SilentSuite nel browser. L'app per iPhone arriverà presto.
 
 <b>Open source</b>
-Chiunque può leggere il codice e verificare come funziona la crittografia. Usa il nostro servizio o installa SilentSuite sul tuo server. Con il tuo server, calendario, contatti e attività appaiono nelle app compatibili del telefono.
+Chiunque può leggere il codice e verificare come funziona la crittografia. Usa il nostro servizio o installa SilentSuite sul tuo server. Entrambi funzionano in questa app e con le app compatibili del telefono.
 
 <b>Piano Free</b>
 Il piano Free del nostro servizio non ha limiti di tempo e non richiede una carta. Include un calendario, una rubrica, un elenco di attività, un blocco appunti con un massimo di 10 note, spazio limitato e Bridge per il computer.
