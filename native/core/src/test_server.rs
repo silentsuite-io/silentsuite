@@ -76,6 +76,8 @@ pub(crate) struct TestServer {
     pub(crate) billing: RefCell<Reply>,
     pub(crate) premium: Cell<bool>,
     pub(crate) selection: RefCell<Reply>,
+    /// Publish this revision and the next created root, simulating a hosted slot.
+    pub(crate) revision_after_create: Cell<Option<u64>>,
     pub(crate) choice_reply: RefCell<Reply>,
     pub(crate) members: RefCell<Reply>,
     pub(crate) choices: RefCell<Vec<serde_json::Value>>,
@@ -107,6 +109,7 @@ impl TestServer {
             billing: RefCell::new(summary(false)),
             premium: Cell::new(false),
             selection: RefCell::new(missing()),
+            revision_after_create: Cell::new(None),
             choice_reply: RefCell::new(missing()),
             members: RefCell::new(missing()),
             choices: RefCell::default(),
@@ -285,12 +288,24 @@ impl TestServer {
         let collection: SentCollection = decode(body).unwrap();
         let mut state = self.state.borrow_mut();
         state.clock += 1;
-        let stored = StoredCollection {
+        let mut stored = StoredCollection {
             changed: state.clock,
             items: BTreeMap::new(),
             collection,
         };
         let uid = stored.collection.item.uid.clone();
+        if let Some(revision) = self.revision_after_create.take() {
+            let mut selection = self.selection.borrow_mut();
+            let reply = selection.as_mut().unwrap();
+            let mut body: serde_json::Value = serde_json::from_slice(&reply.body).unwrap();
+            body["revision"] = revision.into();
+            for key in ["ownedCollections", "editableCollections"] {
+                body[key].as_array_mut().unwrap().push(uid.clone().into());
+            }
+            reply.body = serde_json::to_vec(&body).unwrap();
+            stored.collection.access_level = 1;
+            stored.collection.stoken = Some(state.clock.to_string());
+        }
         state.collections.insert(uid, stored);
         answer(201, &[])
     }

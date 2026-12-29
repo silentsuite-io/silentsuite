@@ -70,11 +70,15 @@ impl RealAccount {
         // counting, without holding the view lock during the network read.
         let id = id.clone();
         let items = open.items_of(&id)?;
+        let total = known.items.len();
         let checked = open.checked_contents(&items, known);
         if !checked.map_err(|e| self.report(&e))? {
             return Err(CoreError::AccessUnconfirmed);
         }
         let notes = lock(&self.view).notes("", std::slice::from_ref(&id))?;
+        if notes.len() != total {
+            return Err(CoreError::AccessUnconfirmed);
+        }
         if notes.len() <= LIMIT {
             return Ok((result, None));
         }
@@ -153,8 +157,10 @@ impl RealAccount {
             let Some(target) = target else {
                 return Ok(ListStatus::Conflict);
             };
+            // The hosted server advances the selection revision once when
+            // this root becomes live. Any further change needs a new review.
             if target.root.uid() != created.id
-                || !fresh.accepts(revision, previous.as_deref(), &ids)
+                || !fresh.accepts(revision + 1, previous.as_deref(), &ids)
             {
                 return Ok(ListStatus::Conflict);
             }
