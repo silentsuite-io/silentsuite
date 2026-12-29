@@ -354,3 +354,14 @@ describe('Experimental invitation card', () => {
     expect(screen.queryByRole('switch', { name: 'Invite a friend' })).toBeNull()
   })
 })
+
+it('offers public holidays in Experimental and starts with no country selected', () => {
+  renderSettings('ru')
+  const country = screen.getByRole('combobox', { name: 'Праздничные дни' })
+  expect(country).toHaveValue('')
+  fireEvent.change(country, { target: { value: 'DE' } })
+  expect(country).toHaveValue('DE')
+  expect(screen.getByText(/^Ближайший праздник:/)).toBeVisible()
+  fireEvent.change(country, { target: { value: '' } })
+  expect(screen.queryByText(/^Ближайший праздник:/)).toBeNull()
+})

@@ -7,17 +7,13 @@ import type { CalendarEvent } from '@silentsuite/core'
  * Dates are computed on this device from the rules below. Nothing is fetched,
  * nothing is synced, and no holiday ever becomes a stored event: the grid
  * draws these next to the user's own events and every edit path ignores
- * them. Only dates with a fixed Gregorian rule are shown. Holidays without
- * such a rule are left out for now rather than guessed, since a calculated
- * date can mislead. They can return if a license compatible published
- * dataset with announced dates is adopted.
+ * them. Only offer calendars with predictable rules or published dates.
+ * Regional closures and employer-selected replacement days are excluded.
  */
 export const PUBLIC_HOLIDAY_CALENDAR_ID = 'public-holidays'
 
 export const HOLIDAY_COUNTRIES = [
-  { code: 'AU', name: 'Australia' },
   { code: 'AT', name: 'Austria' },
-  { code: 'BD', name: 'Bangladesh' },
   { code: 'BE', name: 'Belgium' },
   { code: 'CA', name: 'Canada' },
   { code: 'CZ', name: 'Czechia' },
@@ -25,9 +21,7 @@ export const HOLIDAY_COUNTRIES = [
   { code: 'FI', name: 'Finland' },
   { code: 'FR', name: 'France' },
   { code: 'DE', name: 'Germany' },
-  { code: 'GR', name: 'Greece' },
   { code: 'HU', name: 'Hungary' },
-  { code: 'IN', name: 'India' },
   { code: 'IE', name: 'Ireland' },
   { code: 'IT', name: 'Italy' },
   { code: 'JP', name: 'Japan' },
@@ -38,7 +32,6 @@ export const HOLIDAY_COUNTRIES = [
   { code: 'PT', name: 'Portugal' },
   { code: 'ES', name: 'Spain' },
   { code: 'SE', name: 'Sweden' },
-  { code: 'CH', name: 'Switzerland' },
   { code: 'GB', name: 'United Kingdom (England and Wales)' },
   { code: 'US', name: 'United States' },
 ] as const
@@ -113,19 +106,6 @@ function weekdayOnOrBefore(year: number, month: number, day: number, weekday: nu
   return [date.subtract({ days: (date.dayOfWeek - weekday + 7) % 7 }), name]
 }
 
-/** Orthodox Easter Sunday, Julian computus shifted to the Gregorian calendar. */
-function orthodoxEasterOffset(year: number, days: number, name: string): [PlainDate, string] {
-  const a = year % 4
-  const b = year % 7
-  const c = year % 19
-  const d = (19 * c + 15) % 30
-  const e = (2 * a + 4 * b - d + 34) % 7
-  const month = Math.floor((d + e + 114) / 31)
-  const day = ((d + e + 114) % 31) + 1
-  // Julian to Gregorian shift is 13 days for 1900 to 2099.
-  return [plain(year, month, day).add({ days: 13 + days }), name]
-}
-
 /** Ireland: first Monday in February, or 1 February itself when that is a Friday. */
 function stBrigidsDay(year: number): [PlainDate, string] {
   const feb1 = plain(year, 2, 1)
@@ -157,7 +137,7 @@ function japanEquinox(year: number, season: 'vernal' | 'autumnal'): [PlainDate, 
  * a fixed-date holiday falls on a weekend. The actual date stays listed and
  * the substitute is added beside it, named as a substitute, so neither day
  * is invented and the weekday off is not hidden. Countries without a
- * statutory substitute (most of Europe, Bangladesh, India) get none.
+ * statutory substitute get none.
  */
 function substituteAfterWeekend(
   year: number,
@@ -170,28 +150,6 @@ function substituteAfterWeekend(
   if (date.dayOfWeek < 6) return []
   // The substitute is the following Monday, or Tuesday when that Monday is
   // already taken, as when Christmas and Boxing Day share a weekend.
-  let substitute = date.add({ days: date.dayOfWeek === 6 ? 2 : 1 })
-  while (taken.has(substitute.toString()) || substitute.dayOfWeek >= 6) {
-    substitute = substitute.add({ days: 1 })
-  }
-  taken.add(substitute.toString())
-  return substitute.year === year ? [[substitute, `${name} (substitute day)`]] : []
-}
-
-/**
- * Mondayisation: either weekend day moves to the following Monday, or the
- * next free weekday when that Monday is already a holiday. New Zealand uses
- * it for Waitangi Day and ANZAC Day, Australia for its fixed-date holidays.
- */
-function mondayised(
-  year: number,
-  month: number,
-  day: number,
-  name: string,
-  taken: Set<string> = new Set(),
-): [PlainDate, string][] {
-  const date = plain(year, month, day)
-  if (date.dayOfWeek < 6) return []
   let substitute = date.add({ days: date.dayOfWeek === 6 ? 2 : 1 })
   while (taken.has(substitute.toString()) || substitute.dayOfWeek >= 6) {
     substitute = substitute.add({ days: 1 })
@@ -280,28 +238,6 @@ function matariki(year: number): [PlainDate, string][] {
 
 function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string][] {
   switch (country) {
-
-    case 'AU': {
-      const base: [PlainDate, string][] = [
-        fixed(year, 1, 1, "New Year's Day"),
-        fixed(year, 1, 26, 'Australia Day'),
-        easterOffset(year, -2, 'Good Friday'),
-        easterOffset(year, 1, 'Easter Monday'),
-        fixed(year, 4, 25, 'ANZAC Day'),
-        nthWeekday(year, 6, 1, 2, "King's Birthday"),
-        fixed(year, 12, 25, 'Christmas Day'),
-        fixed(year, 12, 26, 'Boxing Day'),
-      ]
-      const taken = new Set(base.map(([date]) => date.toString()))
-      return [
-        ...base,
-        ...mondayised(year, 1, 1, "New Year's Day", taken),
-        ...mondayised(year, 1, 26, 'Australia Day', taken),
-        ...mondayised(year, 4, 25, 'ANZAC Day', taken),
-        ...mondayised(year, 12, 25, 'Christmas Day', taken),
-        ...mondayised(year, 12, 26, 'Boxing Day', taken),
-      ]
-    }
     case 'AT':
       return [
         fixed(year, 1, 1, "New Year's Day"),
@@ -331,8 +267,9 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
         fixed(year, 11, 11, 'Armistice Day'),
         fixed(year, 12, 25, 'Christmas Day'),
       ]
-    case 'CA': {
-      const base: [PlainDate, string][] = [
+    case 'CA':
+      // Federal general holidays. Replacement days depend on the work schedule.
+      return [
         fixed(year, 1, 1, "New Year's Day"),
         easterOffset(year, -2, 'Good Friday'),
         weekdayOnOrBefore(year, 5, 24, 1, 'Victoria Day'),
@@ -343,29 +280,6 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
         fixed(year, 11, 11, 'Remembrance Day'),
         fixed(year, 12, 25, 'Christmas Day'),
         fixed(year, 12, 26, 'Boxing Day'),
-      ]
-      const taken = new Set(base.map(([date]) => date.toString()))
-      return [
-        ...base,
-        ...mondayised(year, 1, 1, "New Year's Day", taken),
-        ...mondayised(year, 7, 1, 'Canada Day', taken),
-        ...mondayised(year, 9, 30, 'Truth and Reconciliation Day', taken),
-        ...mondayised(year, 11, 11, 'Remembrance Day', taken),
-        ...mondayised(year, 12, 25, 'Christmas Day', taken),
-        ...mondayised(year, 12, 26, 'Boxing Day', taken),
-      ]
-    }
-    case 'CH':
-      return [
-        fixed(year, 1, 1, "New Year's Day"),
-        fixed(year, 1, 2, "Berchtold's Day"),
-        easterOffset(year, -2, 'Good Friday'),
-        easterOffset(year, 1, 'Easter Monday'),
-        easterOffset(year, 39, 'Ascension Day'),
-        easterOffset(year, 50, 'Pentecost Monday'),
-        fixed(year, 8, 1, 'National Day'),
-        fixed(year, 12, 25, 'Christmas Day'),
-        fixed(year, 12, 26, "St Stephen's Day"),
       ]
     case 'CZ':
       return [
@@ -388,11 +302,11 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
         fixed(year, 1, 1, "New Year's Day"),
         easterOffset(year, -3, 'Maundy Thursday'),
         easterOffset(year, -2, 'Good Friday'),
+        easterOffset(year, 0, 'Easter Sunday'),
         easterOffset(year, 1, 'Easter Monday'),
         easterOffset(year, 39, 'Ascension Day'),
+        easterOffset(year, 49, 'Pentecost Sunday'),
         easterOffset(year, 50, 'Pentecost Monday'),
-        fixed(year, 6, 5, 'Constitution Day'),
-        fixed(year, 12, 24, 'Christmas Eve'),
         fixed(year, 12, 25, 'Christmas Day'),
         fixed(year, 12, 26, 'Second Day of Christmas'),
       ]
@@ -401,42 +315,31 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
         fixed(year, 1, 1, "New Year's Day"),
         fixed(year, 1, 6, 'Epiphany'),
         easterOffset(year, -2, 'Good Friday'),
+        easterOffset(year, 0, 'Easter Sunday'),
         easterOffset(year, 1, 'Easter Monday'),
         fixed(year, 5, 1, 'May Day'),
         easterOffset(year, 39, 'Ascension Day'),
+        easterOffset(year, 49, 'Pentecost Sunday'),
         weekdayOnOrAfter(year, 6, 20, 6, 'Midsummer Day'),
         weekdayOnOrAfter(year, 10, 31, 6, "All Saints' Day"),
         fixed(year, 12, 6, 'Independence Day'),
-        fixed(year, 12, 24, 'Christmas Eve'),
         fixed(year, 12, 25, 'Christmas Day'),
         fixed(year, 12, 26, "St Stephen's Day"),
-      ]
-    case 'GR':
-      return [
-        fixed(year, 1, 1, "New Year's Day"),
-        fixed(year, 1, 6, 'Epiphany'),
-        orthodoxEasterOffset(year, -48, 'Clean Monday'),
-        fixed(year, 3, 25, 'Independence Day'),
-        orthodoxEasterOffset(year, -2, 'Good Friday'),
-        orthodoxEasterOffset(year, 1, 'Easter Monday'),
-        fixed(year, 5, 1, 'Labour Day'),
-        orthodoxEasterOffset(year, 50, 'Pentecost Monday'),
-        fixed(year, 8, 15, 'Assumption Day'),
-        fixed(year, 10, 28, 'Ohi Day'),
-        fixed(year, 12, 25, 'Christmas Day'),
-        fixed(year, 12, 26, 'Second Day of Christmas'),
       ]
     case 'HU':
       return [
         fixed(year, 1, 1, "New Year's Day"),
         fixed(year, 3, 15, 'National Day'),
         easterOffset(year, -2, 'Good Friday'),
+        easterOffset(year, 0, 'Easter Sunday'),
         easterOffset(year, 1, 'Easter Monday'),
         fixed(year, 5, 1, 'Labour Day'),
+        easterOffset(year, 49, 'Pentecost Sunday'),
         easterOffset(year, 50, 'Pentecost Monday'),
         fixed(year, 8, 20, "St Stephen's Day"),
         fixed(year, 10, 23, 'Republic Day'),
         fixed(year, 11, 1, "All Saints' Day"),
+        ...(year >= 2026 ? [fixed(year, 12, 24, 'Christmas Eve')] : []),
         fixed(year, 12, 25, 'Christmas Day'),
         fixed(year, 12, 26, 'Second Day of Christmas'),
       ]
@@ -452,14 +355,6 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
         lastWeekday(year, 10, 1, 'October bank holiday'),
         fixed(year, 12, 25, 'Christmas Day'),
         fixed(year, 12, 26, "St Stephen's Day"),
-      ]
-    case 'IN':
-      return [
-        fixed(year, 1, 26, 'Republic Day'),
-        fixed(year, 8, 15, 'Independence Day'),
-        fixed(year, 10, 2, 'Gandhi Jayanti'),
-        easterOffset(year, -2, 'Good Friday'),
-        fixed(year, 12, 25, 'Christmas Day'),
       ]
     case 'JP': {
       const base: [PlainDate, string][] = [
@@ -487,10 +382,12 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
         fixed(year, 1, 1, "New Year's Day"),
         easterOffset(year, -3, 'Maundy Thursday'),
         easterOffset(year, -2, 'Good Friday'),
+        easterOffset(year, 0, 'Easter Sunday'),
         easterOffset(year, 1, 'Easter Monday'),
         fixed(year, 5, 1, 'Labour Day'),
         fixed(year, 5, 17, 'Constitution Day'),
         easterOffset(year, 39, 'Ascension Day'),
+        easterOffset(year, 49, 'Pentecost Sunday'),
         easterOffset(year, 50, 'Pentecost Monday'),
         fixed(year, 12, 25, 'Christmas Day'),
         fixed(year, 12, 26, 'Second Day of Christmas'),
@@ -514,8 +411,8 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
         ...base,
         ...substituteAfterWeekend(year, 1, 1, "New Year's Day", taken),
         ...substituteAfterWeekend(year, 1, 2, 'Day after New Year', taken),
-        ...mondayised(year, 2, 6, 'Waitangi Day', taken),
-        ...mondayised(year, 4, 25, 'ANZAC Day', taken),
+        ...substituteAfterWeekend(year, 2, 6, 'Waitangi Day', taken),
+        ...substituteAfterWeekend(year, 4, 25, 'ANZAC Day', taken),
         ...substituteAfterWeekend(year, 12, 25, 'Christmas Day', taken),
         ...substituteAfterWeekend(year, 12, 26, 'Boxing Day', taken),
       ]
@@ -524,9 +421,11 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
       return [
         fixed(year, 1, 1, "New Year's Day"),
         fixed(year, 1, 6, 'Epiphany'),
+        easterOffset(year, 0, 'Easter Sunday'),
         easterOffset(year, 1, 'Easter Monday'),
         fixed(year, 5, 1, 'Labour Day'),
         fixed(year, 5, 3, 'Constitution Day'),
+        easterOffset(year, 49, 'Pentecost Sunday'),
         easterOffset(year, 60, 'Corpus Christi'),
         fixed(year, 8, 15, 'Assumption Day'),
         fixed(year, 11, 1, "All Saints' Day"),
@@ -539,6 +438,7 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
       return [
         fixed(year, 1, 1, "New Year's Day"),
         easterOffset(year, -2, 'Good Friday'),
+        easterOffset(year, 0, 'Easter Sunday'),
         fixed(year, 4, 25, 'Freedom Day'),
         fixed(year, 5, 1, 'Labour Day'),
         easterOffset(year, 60, 'Corpus Christi'),
@@ -555,24 +455,16 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
         fixed(year, 1, 1, "New Year's Day"),
         fixed(year, 1, 6, 'Epiphany'),
         easterOffset(year, -2, 'Good Friday'),
+        easterOffset(year, 0, 'Easter Sunday'),
         easterOffset(year, 1, 'Easter Monday'),
         fixed(year, 5, 1, 'May Day'),
         easterOffset(year, 39, 'Ascension Day'),
         fixed(year, 6, 6, 'National Day'),
-        weekdayOnOrAfter(year, 6, 19, 5, "Midsummer Eve"),
+        easterOffset(year, 49, 'Pentecost Sunday'),
+        weekdayOnOrAfter(year, 6, 20, 6, 'Midsummer Day'),
         weekdayOnOrAfter(year, 10, 31, 6, "All Saints' Day"),
-        fixed(year, 12, 24, 'Christmas Eve'),
         fixed(year, 12, 25, 'Christmas Day'),
         fixed(year, 12, 26, 'Second Day of Christmas'),
-      ]
-    case 'BD':
-      return [
-        fixed(year, 2, 21, 'Language Martyrs Day'),
-        fixed(year, 3, 26, 'Independence Day'),
-        fixed(year, 4, 14, 'Bengali New Year'),
-        fixed(year, 5, 1, 'May Day'),
-        fixed(year, 12, 16, 'Victory Day'),
-        fixed(year, 12, 25, 'Christmas Day'),
       ]
     case 'DE':
       return [
@@ -636,11 +528,13 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
       return [
         fixed(year, 1, 1, "New Year's Day"),
         fixed(year, 1, 6, 'Epiphany'),
+        easterOffset(year, 0, 'Easter Sunday'),
         easterOffset(year, 1, 'Easter Monday'),
         fixed(year, 4, 25, 'Liberation Day'),
         fixed(year, 5, 1, 'Labour Day'),
         fixed(year, 6, 2, 'Republic Day'),
         fixed(year, 8, 15, 'Assumption Day'),
+        ...(year >= 2026 ? [fixed(year, 10, 4, 'St Francis of Assisi')] : []),
         fixed(year, 11, 1, "All Saints' Day"),
         fixed(year, 12, 8, 'Immaculate Conception'),
         fixed(year, 12, 25, 'Christmas Day'),
@@ -650,9 +544,12 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
       return [
         fixed(year, 1, 1, "New Year's Day"),
         easterOffset(year, -2, 'Good Friday'),
+        easterOffset(year, 0, 'Easter Sunday'),
         easterOffset(year, 1, 'Easter Monday'),
         kingsDay(year),
+        fixed(year, 5, 5, 'Liberation Day'),
         easterOffset(year, 39, 'Ascension Day'),
+        easterOffset(year, 49, 'Pentecost Sunday'),
         easterOffset(year, 50, 'Pentecost Monday'),
         fixed(year, 12, 25, 'Christmas Day'),
         fixed(year, 12, 26, 'Second Day of Christmas'),
@@ -661,7 +558,7 @@ function holidaysFor(country: HolidayCountry, year: number): [PlainDate, string]
       return [
         fixed(year, 1, 1, "New Year's Day"),
         nthWeekday(year, 1, 1, 3, 'Martin Luther King Jr. Day'),
-        nthWeekday(year, 2, 1, 3, "Presidents' Day"),
+        nthWeekday(year, 2, 1, 3, "Washington's Birthday"),
         lastWeekday(year, 5, 1, 'Memorial Day'),
         fixed(year, 6, 19, 'Juneteenth'),
         fixed(year, 7, 4, 'Independence Day'),

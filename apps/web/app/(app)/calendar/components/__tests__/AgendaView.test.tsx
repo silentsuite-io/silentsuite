@@ -301,32 +301,33 @@ it('orders a named agenda by displayed date, then puts all-day events first with
 
 describe('AgendaView public holidays', () => {
   it('shows a holiday as read-only content beside user events, never instead of them', () => {
-    prefs.holidayCountry = 'BD'
+    prefs.holidayCountry = 'DE'
     try {
       const events = Array.from({ length: 8 }, (_, index) => makeEvent(
         `event-${index}`,
         `Event ${index}`,
-        new Date(Date.UTC(2026, 11, 14 + index, 9)),
-        new Date(Date.UTC(2026, 11, 14 + index, 10)),
+        new Date(Date.UTC(2026, 9, 1 + index, 9)),
+        new Date(Date.UTC(2026, 9, 1 + index, 10)),
       ))
-      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-12-14T12:00:00Z')} events={events} />)
-      // Victory Day 16 December joins the list, all six user events stay,
+      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-10-01T12:00:00Z')} events={events} />)
+      // German Unity Day 3 October joins the list, all six user events stay,
       // and the holiday is not a button that would open an editor.
-      expect(screen.getByText('Victory Day')).toBeInTheDocument()
+      expect(screen.getByText('German Unity Day')).toBeInTheDocument()
       expect(screen.getByText('Public holidays')).toBeInTheDocument()
-      expect(screen.getByText('Event 5')).toBeInTheDocument()
+      expect(screen.getByText('Event 4').closest('button')).not.toHaveClass('max-[389px]:hidden')
+      expect(screen.getByText('Event 5').closest('button')).toHaveClass('max-[389px]:hidden')
       expect(screen.queryByText('Event 6')).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /Victory Day/ })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /German Unity Day/ })).not.toBeInTheDocument()
     } finally {
       prefs.holidayCountry = null
     }
   })
 
   it('shows the next holidays alone when there are no user events', () => {
-    prefs.holidayCountry = 'BD'
+    prefs.holidayCountry = 'DE'
     try {
-      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-12-14T12:00:00Z')} events={[]} />)
-      expect(screen.getByText('Victory Day')).toBeInTheDocument()
+      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-10-01T12:00:00Z')} events={[]} />)
+      expect(screen.getByText('German Unity Day')).toBeInTheDocument()
       expect(screen.getByText('Christmas Day')).toBeInTheDocument()
     } finally {
       prefs.holidayCountry = null

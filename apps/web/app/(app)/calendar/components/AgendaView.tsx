@@ -163,6 +163,11 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
     return [...userEvents, ...shownHolidays].sort(compareEvents)
   }, [events, currentDate, mode, userTz, holidayCountry, showHolidays])
 
+  // A holiday before an appointment must not push it out of the five phone slots.
+  const sixthAppointment = mode === 'upcoming'
+    ? agendaEvents.filter(event => !isPublicHolidayCalendar(event.calendarId))[5]
+    : undefined
+
   if (agendaEvents.length === 0) {
     if (typeof mode === 'number') return <p className="p-4 text-center text-sm text-[rgb(var(--muted))]">{customText('empty')}</p>
     return <CalendarEmptyState canWrite={canWrite} />
@@ -175,7 +180,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
           {t('nextEvents')}
         </p>
       )}
-      {agendaEvents.map((event, index) => {
+      {agendaEvents.map((event) => {
         const calendarId = event.calendarId ?? 'default'
         const collection = calendarMeta.get(calendarId) ?? { name: collectionFallback(calendarId, t('personal')), color: '#10b981' }
         const eventTz = event.timezone ? resolveTimeZone(event.timezone) : undefined
@@ -184,7 +189,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
         // not offered a button that does nothing.
         const isHoliday = isPublicHolidayCalendar(calendarId)
         const rowClassName = `w-full min-h-[48px] text-left rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3.5 ${
-          mode === 'upcoming' && index === 5 ? 'max-[389px]:hidden' : ''
+          event === sixthAppointment ? 'max-[389px]:hidden' : ''
         }`
         const rowContent = (
           <>

@@ -439,12 +439,11 @@
     "collapseSidebar": "Seitenleiste einklappen",
     "expandSidebar": "Seitenleiste ausklappen",
     "publicHolidays": "Feiertage",
-    "publicHolidaysDescription": "Zeigen Sie die wichtigsten landesweiten Feiertage eines Landes. Regionale Feiertage sind nicht enthalten, und einige Termine unterscheiden sich je nach Region. Die Namen der Feiertage werden auf Englisch angezeigt. Fällt ein Feiertag auf ein Wochenende, zeigen manche Länder zusätzlich den Ersatzwochentag. Die Daten werden auf diesem Gerät berechnet und verlassen es nie. Einige Feiertage sind noch nicht enthalten.",
+    "publicHolidaysDescription": "Auf Englisch · Nur auf diesem Gerät",
     "publicHolidaysNone": "Keine",
     "publicHolidaysNext": "Als Nächstes: {name}, {date}",
     "publicHolidaysScopeEnglandWales": "England und Wales",
-    "publicHolidaysScopeFederal": "Bundesfeiertage",
-    "publicHolidaysScopeVaries": "je nach Region unterschiedlich"
+    "publicHolidaysScopeFederal": "Bundesfeiertage"
   },
   "Notifications": {
     "snooze10Minutes": "10 Min. schlummern",

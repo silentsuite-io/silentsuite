@@ -25,13 +25,36 @@ describe('public holidays', () => {
     expect(holidays).toContainEqual({ date: '2027-11-25', name: 'Thanksgiving' })
   })
 
-  it('includes Bangladesh and India national days inside the year', () => {
-    const holidays = publicHolidays('BD', 2027)
-    expect(holidays).toContainEqual({ date: '2027-03-26', name: 'Independence Day' })
-    expect(holidays).toContainEqual({ date: '2027-12-16', name: 'Victory Day' })
-    for (const holiday of holidays) expect(holiday.date.startsWith('2027-')).toBe(true)
-    // India keeps its fixed rule days, including Good Friday.
-    expect(publicHolidays('IN', 2027)).toContainEqual({ date: '2027-03-26', name: 'Good Friday' })
+  it('only offers countries with predictable national or federal dates', () => {
+    for (const code of ['AU', 'BD', 'CH', 'GR', 'IN']) expect(isHolidayCountry(code)).toBe(false)
+    expect(HOLIDAY_COUNTRIES).toHaveLength(21)
+  })
+
+  it.each([
+    [2026, '04-05', '05-24', '06-20'],
+    [2027, '03-28', '05-16', '06-26'],
+  ] as const)('includes named Sundays and national holidays in %i', (year, easter, pentecost, midsummer) => {
+    for (const code of ['DK', 'FI', 'HU', 'NL', 'NO', 'PL', 'SE', 'PT', 'IT'] as const) {
+      const days = publicHolidays(code, year)
+      expect(days).toContainEqual({ date: year + '-' + easter, name: 'Easter Sunday' })
+      if (code !== 'PT' && code !== 'IT') {
+        expect(days).toContainEqual({ date: year + '-' + pentecost, name: 'Pentecost Sunday' })
+      }
+    }
+    expect(publicHolidays('NL', year)).toContainEqual({ date: year + '-05-05', name: 'Liberation Day' })
+    expect(publicHolidays('SE', year)).toContainEqual({ date: year + '-' + midsummer, name: 'Midsummer Day' })
+    expect(publicHolidays('IT', year)).toContainEqual({ date: year + '-10-04', name: 'St Francis of Assisi' })
+    expect(publicHolidays('HU', year)).toContainEqual({ date: year + '-12-24', name: 'Christmas Eve' })
+    expect(publicHolidays('CA', year)).toHaveLength(10)
+    expect(publicHolidays('DK', year)).toHaveLength(10)
+    for (const code of ['DK', 'FI', 'SE'] as const) {
+      expect(publicHolidays(code, year).some(day => day.name.endsWith(' Eve'))).toBe(false)
+    }
+  })
+
+  it('does not backdate the 2026 holidays', () => {
+    expect(publicHolidays('IT', 2025).some(day => day.date === '2025-10-04')).toBe(false)
+    expect(publicHolidays('HU', 2025).some(day => day.date === '2025-12-24')).toBe(false)
   })
 
   it('keeps every supported country sorted with unique dates per name', () => {
@@ -44,17 +67,17 @@ describe('public holidays', () => {
   })
 
   it('shapes grid events as read-only all-day rows that never look stored', () => {
-    const events = holidayGridEvents('BD', 2027, 2027)
-    const victory = events.find((event) => event.title === 'Victory Day')
-    expect(victory).toBeDefined()
-    expect(victory?.allDay).toBe(true)
-    expect(victory?.calendarId).toBe(PUBLIC_HOLIDAY_CALENDAR_ID)
-    expect(isPublicHolidayCalendar(victory?.calendarId)).toBe(true)
-    expect(victory?.id.startsWith('holiday:BD:2027-12-16')).toBe(true)
-    expect(victory?.alarms).toEqual([])
-    expect(victory?.recurrenceRule).toBeNull()
+    const events = holidayGridEvents('DE', 2027, 2027)
+    const unity = events.find((event) => event.title === 'German Unity Day')
+    expect(unity).toBeDefined()
+    expect(unity?.allDay).toBe(true)
+    expect(unity?.calendarId).toBe(PUBLIC_HOLIDAY_CALENDAR_ID)
+    expect(isPublicHolidayCalendar(unity?.calendarId)).toBe(true)
+    expect(unity?.id.startsWith('holiday:DE:2027-10-03')).toBe(true)
+    expect(unity?.alarms).toEqual([])
+    expect(unity?.recurrenceRule).toBeNull()
     // All-day end is the next local day, the iCal exclusive convention.
-    expect(victory?.endDate.getDate()).toBe(17)
+    expect(unity?.endDate.getDate()).toBe(4)
   })
 
   it('computes many years past and future from rules, not a hardcoded year list', () => {
@@ -96,7 +119,6 @@ describe('public holidays', () => {
     expect(publicHolidays('DE', 2020)).toContainEqual({ date: '2020-04-10', name: 'Good Friday' })
     expect(publicHolidays('DE', 2030)).toContainEqual({ date: '2030-04-22', name: 'Easter Monday' })
     expect(publicHolidays('US', 2040)).toContainEqual({ date: '2040-11-22', name: 'Thanksgiving' })
-    expect(publicHolidays('BD', 2040)).toContainEqual({ date: '2040-12-16', name: 'Victory Day' })
   })
 
   it('matches known real dates, never invented ones', () => {
@@ -114,20 +136,13 @@ describe('public holidays', () => {
     expect(publicHolidays('JP', 2027)).toContainEqual({ date: '2027-03-21', name: 'Vernal Equinox Day' })
     expect(publicHolidays('JP', 2026)).toContainEqual({ date: '2026-03-20', name: 'Vernal Equinox Day' })
     expect(publicHolidays('JP', 2024)).toContainEqual({ date: '2024-09-22', name: 'Autumnal Equinox Day' })
-    // Greece follows Orthodox Easter: Clean Monday 15 March 2027.
-    expect(publicHolidays('GR', 2027)).toContainEqual({ date: '2027-03-15', name: 'Clean Monday' })
-    expect(publicHolidays('GR', 2026)).toContainEqual({ date: '2026-04-13', name: 'Easter Monday' })
     // Poland Christmas Eve is statutory only from 2025.
     expect(publicHolidays('PL', 2026)).toContainEqual({ date: '2026-12-24', name: 'Christmas Eve' })
     expect(publicHolidays('PL', 2024).some((holiday) => holiday.name === 'Christmas Eve')).toBe(false)
     // Weekday and fixed anchors in other countries and years.
     expect(publicHolidays('CA', 2027)).toContainEqual({ date: '2027-05-24', name: 'Victoria Day' })
     expect(publicHolidays('GB', 2027)).toContainEqual({ date: '2027-08-30', name: 'Summer bank holiday' })
-    expect(publicHolidays('AU', 2027)).toContainEqual({ date: '2027-01-26', name: 'Australia Day' })
-    expect(publicHolidays('IN', 2027)).toContainEqual({ date: '2027-01-26', name: 'Republic Day' })
-    expect(publicHolidays('BD', 2027)).toContainEqual({ date: '2027-02-21', name: 'Language Martyrs Day' })
     expect(publicHolidays('FR', 2027)).toContainEqual({ date: '2027-07-14', name: 'Bastille Day' })
-    expect(publicHolidays('SE', 2027)).toContainEqual({ date: '2027-06-25', name: 'Midsummer Eve' })
   })
 
   it('adds weekend substitute days where the country has them', () => {
@@ -146,10 +161,6 @@ describe('public holidays', () => {
     expect(publicHolidays('NZ', 2027)).toContainEqual({ date: '2027-12-28', name: 'Boxing Day (substitute day)' })
     expect(publicHolidays('NZ', 2028)).toContainEqual({ date: '2028-01-03', name: "New Year's Day (substitute day)" })
     expect(publicHolidays('NZ', 2028)).toContainEqual({ date: '2028-01-04', name: 'Day after New Year (substitute day)' })
-    // Australia and Canada move to Monday.
-    expect(publicHolidays('AU', 2027)).toContainEqual({ date: '2027-12-27', name: 'Christmas Day (substitute day)' })
-    expect(publicHolidays('AU', 2027)).toContainEqual({ date: '2027-12-28', name: 'Boxing Day (substitute day)' })
-    expect(publicHolidays('CA', 2023)).toContainEqual({ date: '2023-07-03', name: 'Canada Day (substitute day)' })
     // United States federal observance: Friday before, Monday after, and
     // the Saturday 1 January 2028 observance lands in the 2027 list.
     expect(publicHolidays('US', 2026)).toContainEqual({ date: '2026-07-03', name: 'Independence Day (observed)' })
@@ -158,7 +169,6 @@ describe('public holidays', () => {
     expect(publicHolidays('US', 2028).some((holiday) => holiday.date === '2027-12-31')).toBe(false)
     // Countries without a statutory substitute get none invented.
     expect(publicHolidays('DE', 2027).some((holiday) => holiday.name.includes('substitute'))).toBe(false)
-    expect(publicHolidays('BD', 2027).some((holiday) => holiday.name.includes('substitute'))).toBe(false)
   })
 
   it('includes Matariki on its statutory Friday dates', () => {
@@ -195,17 +205,16 @@ describe('public holidays', () => {
 
   it('never breaks on unknown countries or wild ranges', () => {
     expect(publicHolidays('XX' as never, 2027)).toEqual([])
-    expect(publicHolidays('BD', Number.NaN)).toEqual([])
+    expect(publicHolidays('DE', Number.NaN)).toEqual([])
     expect(holidayGridEvents('XX' as never, 2027, 2027)).toEqual([])
-    expect(holidayGridEvents('BD', 2028, 2027)).toEqual([])
-    expect(holidayGridEvents('BD', 2027, 2200)).toEqual([])
-    expect(nextPublicHoliday('BD', '2026-12-17')).toEqual({ date: '2026-12-25', name: 'Christmas Day' })
-    expect(nextPublicHoliday('BD', '2026-12-26')?.date.startsWith('2027-')).toBe(true)
+    expect(holidayGridEvents('DE', 2028, 2027)).toEqual([])
+    expect(holidayGridEvents('DE', 2027, 2200)).toEqual([])
+    expect(nextPublicHoliday('DE', '2026-12-17')).toEqual({ date: '2026-12-25', name: 'Christmas Day' })
+    expect(nextPublicHoliday('DE', '2026-12-27')?.date.startsWith('2027-')).toBe(true)
   })
 
   it('rejects unknown countries', () => {
-    expect(isHolidayCountry('BD')).toBe(true)
-    expect(HOLIDAY_COUNTRIES.length).toBeGreaterThanOrEqual(25)
+    expect(isHolidayCountry('DE')).toBe(true)
     expect(isHolidayCountry('XX')).toBe(false)
     expect(isHolidayCountry(null)).toBe(false)
     expect(isHolidayCountry(undefined)).toBe(false)

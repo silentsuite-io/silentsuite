@@ -439,12 +439,11 @@
     "collapseSidebar": "Collapse sidebar",
     "expandSidebar": "Expand sidebar",
     "publicHolidays": "Public holidays",
-    "publicHolidaysDescription": "Show the main national public holidays for one country. Regional or state holidays are not included, and some dates vary by region. Holiday names are shown in English. When a holiday falls on a weekend, some countries also show the substitute weekday. Dates are worked out on this device and never leave it. Some holidays are not included yet.",
+    "publicHolidaysDescription": "English names · This device only",
     "publicHolidaysNone": "None",
     "publicHolidaysNext": "Next: {name}, {date}",
     "publicHolidaysScopeEnglandWales": "England and Wales",
-    "publicHolidaysScopeFederal": "federal holidays",
-    "publicHolidaysScopeVaries": "varies by region"
+    "publicHolidaysScopeFederal": "federal holidays"
   },
   "Notifications": {
     "snooze10Minutes": "Snooze 10 min",

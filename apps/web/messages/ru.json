@@ -437,7 +437,13 @@
     "skipToContent": "К содержимому",
     "collapse": "Свернуть",
     "collapseSidebar": "Свернуть боковую панель",
-    "expandSidebar": "Развернуть боковую панель"
+    "expandSidebar": "Развернуть боковую панель",
+    "publicHolidays": "Праздничные дни",
+    "publicHolidaysDescription": "На английском · Без синхронизации",
+    "publicHolidaysNone": "Не показывать",
+    "publicHolidaysNext": "Ближайший праздник: {name}, {date}",
+    "publicHolidaysScopeEnglandWales": "Англия и Уэльс",
+    "publicHolidaysScopeFederal": "федеральные праздники"
   },
   "Notifications": {
     "snooze10Minutes": "Отложить на 10 мин",
