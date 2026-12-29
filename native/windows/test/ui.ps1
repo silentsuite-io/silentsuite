@@ -3016,6 +3016,22 @@ Check 'file import requires synced writable destinations and explicit Markdown o
     Wait-For 'setting saved' { (Find-Id 'MarkdownImport').Current.IsEnabled } | Out-Null
 }
 
+function Cancel-ExportPicker([string] $FilePattern) {
+    # The native picker reuses 1001 for its address bar and can expose Cancel
+    # without the WinUI button role. Wait for the complete foreground dialog.
+    Wait-For "the native save dialog matching $FilePattern" {
+        if ($script:window.Current.IsEnabled -or [Native]::Foreground() -ne $script:process.Id) { return $false }
+        $items = @(Search ([Windows.Automation.Condition]::TrueCondition) |
+            ForEach-Object { "$($_.Current.AutomationId)|$($_.Current.Name)" })
+        ($items -match $FilePattern) -and ($items -contains '2|Cancel')
+    } | Out-Null
+    Send '{ESC}'
+    Wait-Name 'Export cancelled.' | Out-Null
+    Wait-For 'export available again' {
+        $script:window.Current.IsEnabled -and (Find-Id 'ExportEvent').Current.IsEnabled
+    } | Out-Null
+}
+
 Check 'export from Settings shows counts and cancelling the save picker writes nothing' {
     Choose-Page 'Settings'
     Invoke-Element (Wait-Id 'SettingsExport')
@@ -3025,19 +3041,31 @@ Check 'export from Settings shows counts and cancelling the save picker writes n
     }
     Select-Item 'ExportEventList' 'Personal'
     Invoke-Element (Wait-Id 'ExportEvent')
-    # The native picker reuses 1001 for its address bar and can expose Cancel
-    # without the WinUI button role. Wait for the complete foreground dialog.
-    Wait-For 'the native save dialog for the Personal calendar' {
-        if ($script:window.Current.IsEnabled -or [Native]::Foreground() -ne $script:process.Id) { return $false }
-        $items = @(Search ([Windows.Automation.Condition]::TrueCondition) |
-            ForEach-Object { "$($_.Current.AutomationId)|$($_.Current.Name)" })
-        ($items -match '^1001\|silentsuite-calendar-personal(\.ics)?$') -and ($items -contains '2|Cancel')
+    Cancel-ExportPicker '^1001\|silentsuite-calendar-personal(\.ics)?$'
+    Select-Item 'ExportNoteList' 'Personal Notes'
+    Invoke-Element (Wait-Id 'ExportNote')
+    Cancel-ExportPicker '^1001\|silentsuite-notes-personal-notes(\.zip)?$'
+    Invoke-Element (Wait-Id 'ExportAll')
+    Cancel-ExportPicker '^1001\|silentsuite-export(\.zip)?$'
+}
+
+Check 'an empty notebook can be saved as a folder in its own ZIP' {
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Set-Text 'ListName' 'Empty Book'
+    Invoke-Element (Wait-Name 'Create' $types::Button)
+    Wait-Name 'Open Empty Book actions' $types::Button | Out-Null
+    Choose-Page 'Settings'
+    Invoke-Element (Wait-Id 'SettingsExport')
+    Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
+    Select-Item 'ExportNoteList' 'Empty Book'
+    Wait-For 'empty notebook export enabled' {
+        $button = (Find-Id 'ExportNote').Current
+        $button.Name -eq 'Export Notes (0 notes)' -and $button.IsEnabled
     } | Out-Null
-    Send '{ESC}'
-    Wait-Name 'Export cancelled.' | Out-Null
-    Wait-For 'export available again' {
-        $script:window.Current.IsEnabled -and (Find-Id 'ExportEvent').Current.IsEnabled
-    } | Out-Null
+    Invoke-Element (Wait-Id 'ExportNote')
+    Cancel-ExportPicker '^1001\|silentsuite-notes-empty-book(\.zip)?$'
 }
 
 Check 'offline copy is opt-in and does not lose queued edits' {

@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using SilentSuite.Core;
+using ExportWriter = SilentSuite.ExportWriter;
 using FreeChoice = SilentSuite.FreeChoice;
 using NoteDocument = SilentSuite.NoteDocument;
 
@@ -775,7 +776,7 @@ await Check("import reads basenames and timestamps and enforces limits before pr
     finally { Directory.Delete(folder, recursive: true); }
 });
 
-await Check("export includes every demo list and uses flat Markdown names", async () =>
+await Check("export includes every demo list and uses flat Markdown names within notebook folders", async () =>
 {
     using var core = CoreClient.Fake(today);
     foreach (var kind in Enum.GetValues<ListKind>())
@@ -794,16 +795,35 @@ await Check("export includes every demo list and uses flat Markdown names", asyn
         Equal(count, result.Count + result.Skipped);
         if (kind == ListKind.Note)
         {
+            Equal("silentsuite-notes.zip", result.SuggestedName);
+            Equal(ids.Length, result.Folders.Length);
+            True(result.Files.All(f => f.Folder is { } folder && result.Folders.Contains(folder)), "every note in a declared folder");
             Equal((int)result.Count, result.Files.Length);
             True(result.Files.All(f => f.Name == Path.GetFileName(f.Name) && f.Name.EndsWith(".md")), "flat note names");
         }
-        else Equal(1, result.Files.Length);
+        else
+        {
+            Equal(1, result.Files.Length);
+            Equal(0, result.Folders.Length);
+            True(result.Files[0].Folder is null, "calendar, tasks and contacts stay at the root");
+            Equal(result.SuggestedName, result.Files[0].Name);
+        }
     }
-    foreach (var book in await core.Notebooks())
+    await core.CreateList(ListKind.Note, "Empty Book", "#10B981");
+    var books = await core.Notebooks();
+    True(books.Any(book => book.Name == "Empty Book"), "empty notebook created");
+    foreach (var book in books)
     {
         var listed = await core.ListControls(book.Id);
         var notes = await core.ExportData(ListKind.Note, book.Id);
         Equal(listed.Count, notes.Count);
+        Equal(book.Name, notes.Folders.Single());
+        True(notes.Files.All(f => f.Folder == book.Name), "only the selected notebook");
+        if (book.Name == "Empty Book")
+        {
+            Equal("silentsuite-notes-empty-book.zip", notes.SuggestedName);
+            Equal(0, notes.Files.Length);
+        }
     }
 });
 
@@ -814,28 +834,71 @@ await Check("export preserves earlier files and removes incomplete archives", as
     {
         var path = Path.Combine(folder, "notes.zip");
         File.WriteAllText(path, "previous");
-        (string Name, byte[] Bytes)[] files = [("Grüße.md", "Hello"u8.ToArray()), ("Other.md", [65])];
+        ExportFile[] files = [new("Work", "Grüße.md", "Hello"u8.ToArray()), new("Work", "Other.md", [65])];
         Task<bool> Current() => Task.FromResult(true);
-        Equal(false, await SilentSuite.ExportWriter.Write(path, true, true, files, () => Task.FromResult(false)));
-        try
-        {
-            await SilentSuite.ExportWriter.Write(path, false, true, files, Current);
-            throw new Exception("replaced without confirmation");
-        }
-        catch (IOException) { }
-        try
-        {
-            await SilentSuite.ExportWriter.Write(path, true, true, [("../outside.md", [1])], Current);
-            throw new Exception("accepted a path");
-        }
-        catch (InvalidDataException) { }
+        Task<bool> Notes(ExportFile[] entries, string[] books) =>
+            ExportWriter.Write(path, true, ListKind.Note, entries, books, Current);
+        Equal(false, await ExportWriter.Write(path, true, ListKind.Note, files, ["Work"], () => Task.FromResult(false)));
+        await ThrowsAsync<IOException>(ExportWriter.Write(path, false, ListKind.Note, files, ["Work"], Current));
+        foreach (var bad in new[] { "", ".", "..", "../outside", "a/b", @"a\b", "C:", "a:b", "end.", "end ", "NUL", "a／b" })
+            await ThrowsAsync<InvalidDataException>(Notes([], [bad]));
+        await ThrowsAsync<InvalidDataException>(Notes([new("Work", "../outside.md", [1])], ["Work"]));
+        await ThrowsAsync<InvalidDataException>(Notes([new("Work", @"a\b.md", [1])], ["Work"]));
+        await ThrowsAsync<InvalidDataException>(Notes([new("Work", "a:b.md", [1])], ["Work"]));
+        await ThrowsAsync<InvalidDataException>(Notes([new(null, "outside.md", [1])], ["Work"]));
+        await ThrowsAsync<InvalidDataException>(Notes([new("../Work", "safe.md", [1])], ["Work"]));
+        await ThrowsAsync<InvalidDataException>(Notes([new("Work", "other.exe", [1])], ["Work"]));
+        await ThrowsAsync<InvalidDataException>(Notes(files, ["work"]));
+        await ThrowsAsync<InvalidDataException>(Notes(files, ["Work", "work"]));
+        await ThrowsAsync<InvalidDataException>(Notes([.. files, new("Work", "OTHER.md", [1])], ["Work"]));
+        await ThrowsAsync<InvalidDataException>(Notes([], []));
+        Throws<InvalidDataException>(() => ExportWriter.Extension(ListKind.Note, "../outside.zip"));
+        Throws<InvalidDataException>(() => ExportWriter.Extension(ListKind.Note, "notes.exe"));
         Equal("previous", File.ReadAllText(path));
-        Equal(true, await SilentSuite.ExportWriter.Write(path, true, true, files, Current));
         Equal(1, Directory.GetFiles(folder).Length);
-        using var archive = System.IO.Compression.ZipFile.OpenRead(path);
-        Equal(2, archive.Entries.Count);
-        using var reader = new StreamReader(archive.GetEntry("Grüße.md")!.Open());
-        Equal("Hello", reader.ReadToEnd());
+        Equal(true, await Notes(files, ["Work"]));
+        Equal(1, Directory.GetFiles(folder).Length);
+        using (var archive = System.IO.Compression.ZipFile.OpenRead(path))
+        {
+            Equal(2, archive.Entries.Count(e => e.Name.Length > 0));
+            Equal(3, archive.Entries.Count);
+            True(archive.GetEntry("Work/") is not null, "notebook folder");
+            using var reader = new StreamReader(archive.GetEntry("Work/Grüße.md")!.Open());
+            Equal("Hello", reader.ReadToEnd());
+        }
+        Equal(true, await Notes([], ["Empty"]));
+        using (var empty = System.IO.Compression.ZipFile.OpenRead(path))
+            Equal("Empty/", empty.Entries.Single().FullName);
+
+        ExportFile[] all =
+        [
+            new(null, "silentsuite-calendar.ics", [1]), new(null, "silentsuite-tasks.ics", [2]),
+            new(null, "silentsuite-contacts.vcf", []), .. files, new("Personal", "Other.md", [66]),
+        ];
+        string[] folders = ["Empty", "Personal", "Work"];
+        await ThrowsAsync<InvalidDataException>(ExportWriter.Write(path, true, null, files, folders, Current));
+        await ThrowsAsync<InvalidDataException>(ExportWriter.Write(path, true, null, [.. all, all[0]], folders, Current));
+        await ThrowsAsync<InvalidDataException>(ExportWriter.Write(path, true, null,
+            [.. all, new(null, "../other.md", [1])], folders, Current));
+        Equal(true, await ExportWriter.Write(path, true, null, all, folders, Current));
+        using var combined = System.IO.Compression.ZipFile.OpenRead(path);
+        string[] expected =
+        [
+            "silentsuite-calendar.ics", "silentsuite-tasks.ics", "silentsuite-contacts.vcf", "silentsuite-notes/",
+            "silentsuite-notes/Empty/", "silentsuite-notes/Work/", "silentsuite-notes/Personal/",
+            "silentsuite-notes/Work/Grüße.md", "silentsuite-notes/Work/Other.md", "silentsuite-notes/Personal/Other.md",
+        ];
+        Equal(expected.Length, combined.Entries.Count);
+        foreach (var name in expected) True(combined.GetEntry(name) is not null, name);
+        Equal(1, Directory.GetFiles(folder).Length);
+
+        var calendar = Path.Combine(folder, all[0].Name);
+        await ThrowsAsync<InvalidDataException>(ExportWriter.Write(calendar, false, ListKind.Event, files, [], Current));
+        Equal(false, await ExportWriter.Write(calendar, false, ListKind.Event, [all[0]], [], () => Task.FromResult(false)));
+        True(!File.Exists(calendar), "no file after an account change");
+        Equal(true, await ExportWriter.Write(calendar, false, ListKind.Event, [all[0]], [], Current));
+        True(File.ReadAllBytes(calendar).SequenceEqual(all[0].Bytes), "uncompressed calendar bytes");
+        Equal(2, Directory.GetFiles(folder).Length);
     }
     finally { Directory.Delete(folder, recursive: true); }
 });

@@ -44,6 +44,7 @@ public sealed partial class SettingsPage
                 counts.Add((await core.ListControls(list.Id)).Count);
             }
             if (request != detailRequest) return;
+            if (kind == ListKind.Note && lists.Length == 0) continue;
             available |= lists.Length > 0;
             AddExport(kind, lists, counts);
         }
@@ -86,7 +87,7 @@ public sealed partial class SettingsPage
             var count = index < 0 ? counts.Sum() : counts[index];
             caption.Text = $"Export {title} ({count} {unit}{(count == 1 ? "" : "s")})";
             AutomationProperties.SetName(button, caption.Text);
-            // Notes are read again online. An empty local copy can have remote notes.
+            // A notebook with no notes still has a folder in the ZIP.
             button.IsEnabled = count > 0 || (kind == ListKind.Note && lists.Length > 0);
         };
         box.SelectedIndex = 0;
@@ -96,30 +97,32 @@ public sealed partial class SettingsPage
         if (kind == ListKind.Note)
             row.Children.Add(new TextBlock
             {
-                Text = "One Markdown file per note in a ZIP. Counts are estimates. Synced notes require a connection.",
+                Text = "Saved as a .zip with one folder per notebook and one Markdown (.md) file per note. " +
+                    "Counts are estimates. Synced notes require a connection.",
                 Style = (Style)Resources["Label"], TextWrapping = TextWrapping.Wrap,
             });
         ExportRows.Children.Add(row);
     }
 
-
     private async void Export(ListKind? kind, string? id)
     {
-        if (exporting || page.WritingExport || !signedIn || page.IsLocked || selected != "Export") return;
+        if (exporting || page.WritingExport || !signedIn || page.IsLocked || selected != "Export"
+            || page.TaskSession is not SessionState.SignedIn owner) return;
         var request = detailRequest;
         exporting = true;
         ExportArea.IsEnabled = false;
         ExportMessage = "Preparing export…";
         try
         {
-            if (await core.SessionState() is not SessionState.SignedIn owner) return;
             async Task<bool> Current()
             {
                 var state = await core.SessionState();
-                return request == detailRequest && IsLoaded && !page.IsLocked && signedIn
-                    && state is SessionState.SignedIn user && user.Username == owner.Username && user.ServerUrl == owner.ServerUrl;
+                return request == detailRequest && IsLoaded && selected == "Export" && !page.IsLocked && signedIn
+                    && page.TaskSession == owner && state == owner;
             }
-            var files = new List<(string Name, byte[] Bytes)>();
+            var files = new List<ExportFile>();
+            string[] folders = [];
+            var name = "silentsuite-export.zip";
             long count = 0, skipped = 0;
             ListKind[] kinds = kind is { } one ? [one] : Enum.GetValues<ListKind>();
             foreach (var part in kinds)
@@ -129,14 +132,19 @@ public sealed partial class SettingsPage
                 if (request != detailRequest) return;
                 count += result.Count;
                 skipped += result.Skipped;
-                if (result.Count > 0) files.AddRange(result.Files.Select(f => (f.Name, f.Bytes)));
+                if (kind is not null) name = result.SuggestedName;
+                if (part == ListKind.Note) folders = result.Folders;
+                // Export All includes all three root files, even for empty collections.
+                files.AddRange(result.Files);
             }
             var totals = $"{count} included, {skipped} skipped.";
-            if (count == 0) { ExportMessage = $"Nothing to save. {totals}"; return; }
             if (!await Current()) return;
-            var zip = kind is null or ListKind.Note;
-            var name = kind is null ? "silentsuite-export.zip" : zip ? "silentsuite-notes.zip" : files.Single().Name;
-            var extension = Path.GetExtension(name);
+            if (kind is not null && count == 0 && folders.Length == 0)
+            {
+                ExportMessage = $"Nothing to save. {totals}";
+                return;
+            }
+            var extension = ExportWriter.Extension(kind, name);
             var picker = new FileSavePicker(XamlRoot.ContentIslandEnvironment.AppWindowId)
             {
                 SuggestedFileName = Path.GetFileNameWithoutExtension(name),
@@ -160,7 +168,7 @@ public sealed partial class SettingsPage
             page.WritingExport = true;
             try
             {
-                if (await ExportWriter.Write(picked.Path, replace, zip, files, Current))
+                if (await ExportWriter.Write(picked.Path, replace, kind, files, folders, Current))
                     ExportMessage = $"Export saved. {totals}";
             }
             finally { page.WritingExport = false; }
