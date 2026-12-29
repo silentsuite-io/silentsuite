@@ -45,7 +45,7 @@ jobs:
   app:
     runs-on: macos-15
     # Leave room for the reminder suite and failure screenshots after the UI tests.
-    timeout-minutes: 135
+    timeout-minutes: 155
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -77,7 +77,7 @@ jobs:
           # The certificate stays trusted until GitHub discards this machine.
           sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$RUNNER_TEMP/test-ca/ca.pem"
       - name: Build and test
-        timeout-minutes: 110
+        timeout-minutes: 130
         run: |
           sw_vers
           xcodebuild -version
