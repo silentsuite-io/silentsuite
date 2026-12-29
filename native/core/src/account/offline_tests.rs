@@ -114,6 +114,10 @@ fn only_file(folder: &std::path::Path) -> PathBuf {
 /// Until the sync ends in some way.
 pub(super) fn sync(account: &mut RealAccount) -> SyncPhase {
     account.sync_now().unwrap();
+    finish_sync(account)
+}
+
+pub(super) fn finish_sync(account: &mut RealAccount) -> SyncPhase {
     for _ in 0..100 {
         account.step();
         account.show_state();
