@@ -387,10 +387,13 @@ impl Queue {
     pub(crate) fn plan_destination(&self) -> Option<&str> {
         let id = self.changes.values().next()?.calendar.as_str();
         let same_target = self.changes.values().all(|change| {
-            change.calendar == id
-                && change.is_waiting()
-                && change.waiting_reason == Some(RefusalReason::PlanLimit)
-                && !change.was_sent()
+            // Followers cannot be sent before their parent. Require an
+            // earlier parent in this same queue so every chain has a root.
+            let blocked = match change.after {
+                Some(parent) => parent < change.id && self.changes.contains_key(&parent),
+                None => change.waiting_reason == Some(RefusalReason::PlanLimit),
+            };
+            change.calendar == id && change.is_waiting() && !change.was_sent() && blocked
         });
         same_target.then_some(id)
     }

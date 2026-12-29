@@ -314,6 +314,53 @@ mod tests {
     }
 
     #[test]
+    fn choosing_the_list_releases_a_series_and_its_dependent_edit() {
+        use crate::account::offline_tests::sync;
+        use crate::account::queue_tests::{details, draft, entries, shown, waits};
+
+        let (device, mut account, owner, work) = free_pair();
+        device.server.refuses.set(Some((403, "hosted_limit")));
+        let mut series = draft(&work, "Swim");
+        series.repeat = RepeatRule::Every {
+            frequency: RepeatFrequency::Weekly,
+            interval: 1,
+            weekdays: Vec::new(),
+            ends: RepeatEnd::AfterCount { count: 4 },
+        };
+        waits(account.create_event(&series, None));
+        let one = shown(&account, "Swim");
+        let mut changed = details(&account, &one.id).unwrap().draft;
+        changed.title = "Dive".into();
+        waits(account.update_event(
+            &one.id,
+            &one.revision,
+            &changed,
+            EditScope::ThisOccurrence,
+            None,
+        ));
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        let pending = entries(&account);
+        assert_eq!(pending.len(), 2);
+        assert!(pending
+            .iter()
+            .all(|c| c.waiting_reason == Some(RefusalReason::PlanLimit)));
+        let choices = account.free_lists(&owner).unwrap();
+        assert_eq!(choices.limited_to.as_ref(), Some(&work));
+        *device.server.choice_reply.borrow_mut() = crate::transport::script::answer(204, &[]);
+        assert_eq!(
+            account.choose_free_list(&owner, 8, &work).unwrap(),
+            ListStatus::Done
+        );
+        device.server.refuses.set(None);
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        assert!(entries(&account).is_empty());
+        let events = device.other.contents(&work);
+        assert_eq!(events.len(), 2);
+        assert!(events.values().any(|text| text.contains("SUMMARY:Swim")));
+        assert!(events.values().any(|text| text.contains("SUMMARY:Dive")));
+    }
+
+    #[test]
     fn a_choice_must_not_pause_other_pending_work() {
         use crate::account::queue_tests::{create, waits};
 
