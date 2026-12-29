@@ -910,8 +910,8 @@ pub struct DesktopSettings {
 pub struct PlanList {
     pub id: String,
     pub name: String,
-    pub kind: ListKind,
-    pub incoming: bool,
+    /// All incoming shares compete for one slot, even when their type is hidden.
+    pub owned_kind: Option<ListKind>,
     /// Selection never gives extra permissions to a read-only member.
     pub selected: bool,
 }
