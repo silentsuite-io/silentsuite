@@ -45,6 +45,11 @@ internal object SharedSessionRows {
         e.storedCreationId != null && e.storedCreationId == e.expectedCreationId &&
             e.phase in COMMITTED_PHASES && isShared(e.marker) && e.homeChoice != null
 
+    /** The same for a row on the user's own server. Its session belongs to Android alone, so it has no marker. */
+    fun committedOwnServer(e: Evidence): Boolean =
+        e.storedCreationId != null && e.storedCreationId == e.expectedCreationId &&
+            e.phase in COMMITTED_PHASES && e.marker == null && e.homeChoice != null
+
     /** Native sync for a shared row. Rows without the marker are not decided here. */
     fun allowsNativeSync(e: Evidence): Boolean = committed(e)
 

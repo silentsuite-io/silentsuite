@@ -52,7 +52,7 @@ internal data class WidgetBinding(val id: Int, val token: String) {
                 val events = runCatching { calendar(context, options, kind) }
                     .getOrElse { listOf(SuiteRow(unavailable, context.getString(R.string.widget_agenda_title))) }
                 val tasks = runCatching { WidgetTasks.rows(context, options, true) }
-                    .getOrElse { listOf(SuiteRow(unavailable, context.getString(R.string.widget_tasks))) }
+                    .getOrElse { listOf(SuiteRow(context.getString(WidgetTasks.unavailable(it)), context.getString(R.string.widget_tasks))) }
                 events + tasks
             }
             WidgetKind.PINNED -> WidgetNotes.rows(context, options, true)
@@ -137,7 +137,7 @@ private class SuiteFactory(val context: Context, val binding: WidgetBinding) : R
         try {
             val revision = WidgetSettings.dataRevision.get()
             val rows = runCatching { binding.rows(context) }.getOrElse {
-                listOf(SuiteRow(context.getString(R.string.widget_source_unavailable)))
+                listOf(SuiteRow(context.getString(WidgetTasks.unavailable(it))))
             }
             if (revision == WidgetSettings.dataRevision.get() &&
                 WidgetKind.placed(context, binding.id) == WidgetKind.NEXT &&

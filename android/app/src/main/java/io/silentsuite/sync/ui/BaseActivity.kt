@@ -89,7 +89,7 @@ open class BaseActivity : AppCompatActivity() {
 
     protected open fun onWebBottomInset(pixels: Int) = Unit
 
-    /** First-run screens have no navy bar: their status bar takes the page colour. */
+    /** First-run screens and the pages beside the web app have no navy bar: their status bar takes the page colour. */
     protected open val statusBarMatchesPage: Boolean get() = false
 
     /** Resolves colours for the bundled page, whose light or dark choice can differ from Android's. */

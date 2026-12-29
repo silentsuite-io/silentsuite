@@ -1,6 +1,5 @@
 package io.silentsuite.sync.ui
 
-import io.silentsuite.sync.ui.account.AccountActivity
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentResolver
@@ -22,6 +21,7 @@ import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.requestSyncDispatchOverride
 import io.silentsuite.sync.syncadapter.syncRequestId
+import io.silentsuite.sync.ui.webapp.WebRecoveryActivity
 import io.silentsuite.sync.ui.setup.PostLoginSetupActivity
 import io.silentsuite.sync.ui.setup.PostLoginSyncConfigurator
 
@@ -36,6 +36,7 @@ import io.silentsuite.sync.ui.setup.PostLoginStartupOutcome
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
 import io.silentsuite.sync.ui.setup.StartupDiagnosticReport
 import io.silentsuite.sync.ui.setup.StartupDiagnosticReportDialog
+import io.silentsuite.sync.ui.webapp.WebSignInActivity
 import io.silentsuite.sync.utils.AndroidCompat
 import io.silentsuite.sync.utils.NotificationUtils
 import at.bitfire.ical4android.TaskProvider
@@ -48,6 +49,10 @@ import java.lang.reflect.Modifier
 
 @RunWith(AndroidJUnit4::class)
 class PostLoginSetupRuntimeTest {
+    /** The device's WebView must not decide which sign-in a test gets. */
+    @org.junit.Before fun useNativeSignIn() { WebSignInActivity.entryAllowedForTesting = false }
+    @org.junit.After fun restoreSignIn() { WebSignInActivity.entryAllowedForTesting = null }
+
     @Test fun accountCreatedSyncConfigurationEnablesCoreAuthoritiesWithoutRecovery() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext; val manager=AccountManager.get(context)
         val account=Account("sync-${System.nanoTime()}@example.invalid",App.accountType); val id="sync-generation"
@@ -276,7 +281,7 @@ class PostLoginSetupRuntimeTest {
         }
     }
 
-    @Test fun noNetworkDashboardShellRoutesExactAccountAfterReadyDone() {
+    @Test fun noNetworkHomeRoutesExactAccountAfterReadyDone() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val notificationPreferences = context.getSharedPreferences(
@@ -303,17 +308,10 @@ class PostLoginSetupRuntimeTest {
         check(ActiveAccountManager.setActiveAccount(context, sibling))
         val previousBootstrap=App.postLoginBootstrapSucceeded
         App.postLoginBootstrapSucceeded=true
-        AccountInfoViewModel.accountLoaderOverride = { _, exact, creationId ->
-            check(exact == target)
-            check(creationId == "target-generation")
-            AccountInfo()
-        }
         PostLoginSetupViewModel.inventoryOverride={ candidate ->
             check(candidate==target)
             PostLoginSetupViewModel.InventoryOutcome.Usable to emptySet()
         }
-        val previousPermissionRequestOverride = AccountActivity.permissionRequestOverride
-        var dashboardPermissionRequests = 0
         var scenario: ActivityScenario<HomeActivity>? = null
         val registryPreferences = context.getSharedPreferences(
             "account_creation_registry", android.content.Context.MODE_PRIVATE,
@@ -324,17 +322,13 @@ class PostLoginSetupRuntimeTest {
             if (previousRegistry == null) editor.remove("rows") else editor.putString("rows", previousRegistry)
             check(editor.commit())
         }
-        var dashboardMonitor: android.app.Instrumentation.ActivityMonitor? = null
+        var homeMonitor: android.app.Instrumentation.ActivityMonitor? = null
         try {
             check(
                 notificationPreferences.edit()
                     .putBoolean("post_notifications_requested", true)
                     .commit()
             )
-            AccountActivity.permissionRequestOverride = { activity ->
-                check(activity is AccountActivity)
-                dashboardPermissionRequests += 1
-            }
             val row = ExactAccountIdentity(target.type, target.name, "target-generation")
             val login = instrumentation.addMonitor(LoginActivity::class.java.name, null, true)
             try {
@@ -360,18 +354,18 @@ class PostLoginSetupRuntimeTest {
                 recreated.findViewById<android.widget.Button>(R.id.setup_done).performClick()
             }
             val deadline=android.os.SystemClock.uptimeMillis()+5000
-            var dashboard: AccountActivity?=null
+            var home: WebRecoveryActivity?=null
             while (android.os.SystemClock.uptimeMillis()<deadline) {
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                    dashboard = ActivityLifecycleMonitorRegistry.getInstance()
+                    home = ActivityLifecycleMonitorRegistry.getInstance()
                         .getActivitiesInStage(Stage.RESUMED)
-                        .filterIsInstance<AccountActivity>()
+                        .filterIsInstance<WebRecoveryActivity>()
                         .singleOrNull()
-                        ?.takeIf { it.title.toString() == target.name }
+                        ?.takeIf { it.rowForTesting == row }
                 }
                 if (AccountSettings.setupState(manager,target,true)==PostLoginSetupState.COMPLETE &&
-                    ActiveAccountManager.getActiveAccount(context)==target && dashboard != null) {
+                    ActiveAccountManager.getActiveAccount(context)==target && home != null) {
                     break
                 }
                 android.os.SystemClock.sleep(25)
@@ -379,18 +373,15 @@ class PostLoginSetupRuntimeTest {
             assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, target, true))
             assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, sibling, true))
             assertEquals(target, ActiveAccountManager.getActiveAccount(context))
-            val exactDashboard=requireNotNull(dashboard) { "Exact target dashboard did not resume before the deadline" }
-            assertEquals(target.name, exactDashboard.title.toString())
-            assertEquals(1, dashboardPermissionRequests)
-            org.junit.Assert.assertTrue(exactDashboard.findViewById<android.view.View>(R.id.drawer_layout).isShown)
+            val exactHome=requireNotNull(home) { "Exact target way in did not resume before the deadline" }
 
-            // A real production bootstrap failure must not cycle back to the dashboard.
-            // Block unexpected dashboard launches so the broken version fails boundedly.
-            instrumentation.runOnMainSync { exactDashboard.finish() }
+            // A real production bootstrap failure must not cycle back to the way in.
+            // Block unexpected launches so the broken version fails boundedly.
+            instrumentation.runOnMainSync { exactHome.finish() }
             check(registryPreferences.edit().putString("rows", "invalid-registry").commit())
             App.postLoginBootstrapSucceeded = io.silentsuite.sync.ui.setup.PostLoginSetupMigration.bootstrap(context)
             org.junit.Assert.assertFalse(App.postLoginBootstrapSucceeded)
-            dashboardMonitor = instrumentation.addMonitor(AccountActivity::class.java.name, null, true)
+            homeMonitor = instrumentation.addMonitor(WebRecoveryActivity::class.java.name, null, true)
             ActivityScenario.launch<PostLoginSetupActivity>(
                 PostLoginSetupActivity.newIntent(context, target, "target-generation"),
             ).use { recovery ->
@@ -407,7 +398,7 @@ class PostLoginSetupRuntimeTest {
                     }
                     recovery.recreate()
                 }
-                assertEquals(0, requireNotNull(dashboardMonitor).hits)
+                assertEquals(0, requireNotNull(homeMonitor).hits)
                 recovery.onActivity { activity ->
                     activity.findViewById<android.widget.Button>(R.id.setup_retry_inventory).performClick()
                 }
@@ -421,7 +412,7 @@ class PostLoginSetupRuntimeTest {
                 }
                 org.junit.Assert.assertTrue("Failed startup retry did not settle", retryFinished)
                 org.junit.Assert.assertFalse(App.postLoginBootstrapSucceeded)
-                assertEquals(0, requireNotNull(dashboardMonitor).hits)
+                assertEquals(0, requireNotNull(homeMonitor).hits)
                 assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, target, true))
                 assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, sibling, true))
                 assertEquals("target-generation", manager.getUserData(target, AccountSettings.KEY_CREATION_ID))
@@ -429,42 +420,38 @@ class PostLoginSetupRuntimeTest {
                 assertEquals(target, ActiveAccountManager.getActiveAccount(context))
 
                 // Remove only the injected fixture fault. Retry must execute the real
-                // bootstrap and return to the exact dashboard without resetting setup.
+                // bootstrap and return to the exact way in without resetting setup.
                 restoreRegistry()
-                instrumentation.removeMonitor(requireNotNull(dashboardMonitor))
-                dashboardMonitor = null
+                instrumentation.removeMonitor(requireNotNull(homeMonitor))
+                homeMonitor = null
                 recovery.onActivity { activity ->
                     activity.findViewById<android.widget.Button>(R.id.setup_retry_inventory).performClick()
                 }
                 val recoveryDeadline = android.os.SystemClock.uptimeMillis() + 5_000
-                var recoveredDashboard: AccountActivity? = null
-                while (recoveredDashboard == null && android.os.SystemClock.uptimeMillis() < recoveryDeadline) {
+                var recoveredHome: WebRecoveryActivity? = null
+                while (recoveredHome == null && android.os.SystemClock.uptimeMillis() < recoveryDeadline) {
                     instrumentation.runOnMainSync {
-                        recoveredDashboard = ActivityLifecycleMonitorRegistry.getInstance()
+                        recoveredHome = ActivityLifecycleMonitorRegistry.getInstance()
                             .getActivitiesInStage(Stage.RESUMED)
-                            .filterIsInstance<AccountActivity>()
+                            .filterIsInstance<WebRecoveryActivity>()
                             .singleOrNull()
-                            ?.takeIf { it.title.toString() == target.name }
+                            ?.takeIf { it.rowForTesting == row }
                     }
-                    if (recoveredDashboard == null) android.os.SystemClock.sleep(25)
+                    if (recoveredHome == null) android.os.SystemClock.sleep(25)
                 }
                 org.junit.Assert.assertTrue(App.postLoginBootstrapSucceeded)
                 instrumentation.runOnMainSync {
-                    val recovered = requireNotNull(recoveredDashboard) { "Startup retry did not restore the exact dashboard" }
-                    org.junit.Assert.assertTrue(recovered.findViewById<View>(R.id.drawer_layout).isShown)
-                    recovered.finish()
+                    requireNotNull(recoveredHome) { "Startup retry did not restore the exact way in" }.finish()
                 }
                 assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, target, true))
                 assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, sibling, true))
                 assertEquals(target, ActiveAccountManager.getActiveAccount(context))
-                assertDestroyedAfterRouting(recovery, "opening the dashboard")
+                assertDestroyedAfterRouting(recovery, "opening the way in")
             }
         } finally {
-            dashboardMonitor?.let(instrumentation::removeMonitor)
+            homeMonitor?.let(instrumentation::removeMonitor)
             restoreRegistry()
             runCatching { scenario?.close() }
-            AccountActivity.permissionRequestOverride = previousPermissionRequestOverride
-            AccountInfoViewModel.accountLoaderOverride = null
             PostLoginSetupViewModel.inventoryOverride=null
             App.postLoginBootstrapSucceeded=previousBootstrap
             val notificationRestore = notificationPreferences.edit()
@@ -496,7 +483,7 @@ class PostLoginSetupRuntimeTest {
             "Allow access",
             "Starting your first sync…",
             "SilentSuite is ready",
-            "Opening sync overview…",
+            "Opening SilentSuite…",
         )
         val states = listOf(
             PostLoginSetupState.CREATING,
@@ -933,7 +920,7 @@ class PostLoginSetupRuntimeTest {
         val retryEntered = java.util.concurrent.CountDownLatch(1)
         val releaseRetry = java.util.concurrent.CountDownLatch(1)
         val sharedIntents = mutableListOf<android.content.Intent>()
-        var dashboardMonitor: android.app.Instrumentation.ActivityMonitor? = null
+        var homeMonitor: android.app.Instrumentation.ActivityMonitor? = null
         try {
             check(registryPreferences.edit().putString("rows", hostileRegistry).commit())
             PostLoginStartupChecks.resetForTest()
@@ -945,7 +932,7 @@ class PostLoginSetupRuntimeTest {
                 PostLoginStartupChecks.snapshot().outcome,
             )
             assertEquals(PostLoginStartupChecks.snapshot().outcome, PostLoginStartupChecks.snapshot().launchOutcome)
-            dashboardMonitor = instrumentation.addMonitor(AccountActivity::class.java.name, null, true)
+            homeMonitor = instrumentation.addMonitor(WebRecoveryActivity::class.java.name, null, true)
             ActivityScenario.launch<PostLoginSetupActivity>(
                 PostLoginSetupActivity.newIntent(context, target, targetId),
             ).use { scenario ->
@@ -1014,7 +1001,7 @@ class PostLoginSetupRuntimeTest {
                 assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, sibling, true))
                 assertEquals(targetId, manager.getUserData(target, AccountSettings.KEY_CREATION_ID))
                 assertEquals(siblingId, manager.getUserData(sibling, AccountSettings.KEY_CREATION_ID))
-                assertEquals(0, requireNotNull(dashboardMonitor).hits)
+                assertEquals(0, requireNotNull(homeMonitor).hits)
 
                 instrumentation.waitForIdleSync()
                 val settledReport = reportText(scenario)
@@ -1071,15 +1058,15 @@ class PostLoginSetupRuntimeTest {
                 assertEquals(1, sharedIntents.size)
 
                 // Removing only the injected fault lets the same retry run the real bootstrap
-                // and route to the exact dashboard without resetting setup.
+                // and route to the exact way in without resetting setup.
                 scenario.onActivity { reportFragment(it).dismissNow() }
                 restoreRegistry()
                 scenario.onActivity { it.findViewById<android.widget.Button>(R.id.setup_retry_inventory).performClick() }
                 val recoveryDeadline = android.os.SystemClock.uptimeMillis() + 5_000
-                while (requireNotNull(dashboardMonitor).hits == 0 && android.os.SystemClock.uptimeMillis() < recoveryDeadline) {
+                while (requireNotNull(homeMonitor).hits == 0 && android.os.SystemClock.uptimeMillis() < recoveryDeadline) {
                     android.os.SystemClock.sleep(25)
                 }
-                assertEquals(1, requireNotNull(dashboardMonitor).hits)
+                assertEquals(1, requireNotNull(homeMonitor).hits)
                 assertTrue(App.postLoginBootstrapSucceeded)
                 val recovered = PostLoginStartupChecks.snapshot()
                 assertEquals(PostLoginStartupOutcome.SUCCEEDED, recovered.outcome)
@@ -1089,13 +1076,13 @@ class PostLoginSetupRuntimeTest {
                 assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, sibling, true))
                 assertEquals(targetId, manager.getUserData(target, AccountSettings.KEY_CREATION_ID))
                 assertEquals(siblingId, manager.getUserData(sibling, AccountSettings.KEY_CREATION_ID))
-                assertDestroyedAfterRouting(scenario, "opening the dashboard")
+                assertDestroyedAfterRouting(scenario, "opening the way in")
             }
         } finally {
             releaseRetry.countDown()
             PostLoginStartupChecks.beforeRetryBootstrapForTest = null
             StartupDiagnosticReportDialog.shareStarterForTest = null
-            dashboardMonitor?.let(instrumentation::removeMonitor)
+            homeMonitor?.let(instrumentation::removeMonitor)
             restoreRegistry()
             App.postLoginBootstrapSucceeded = previousBootstrap
             PostLoginStartupChecks.resetForTest()
@@ -1199,9 +1186,10 @@ class PostLoginSetupRuntimeTest {
             assertEquals(v1Record, statusPreferences.getString(recordKey, null))
             assertEquals(v1Fault, statusPreferences.getString(faultKey, null))
 
-            // The launcher never opens the dashboard for a recovery row.
+            // The launcher never opens the way in for a recovery row.
             setupMonitor = instrumentation.addMonitor(PostLoginSetupActivity::class.java.name, null, true)
-            ActivityScenario.launch<AccountActivity>(AccountActivity.newIntent(context, account, creationId)).use { scenario ->
+            ActivityScenario.launch<HomeActivity>(HomeActivity.newIntent(context,
+                ExactAccountIdentity(account.type, account.name, requireNotNull(creationId)))).use { scenario ->
                 instrumentation.waitForIdleSync()
                 assertEquals(1, requireNotNull(setupMonitor).hits)
                 assertEquals(androidx.lifecycle.Lifecycle.State.DESTROYED, scenario.state)

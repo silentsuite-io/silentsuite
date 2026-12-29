@@ -20,7 +20,6 @@ import android.view.View
 import androidx.annotation.IdRes
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
-import at.bitfire.ical4android.TaskProvider.Companion.TASK_PROVIDERS
 import at.bitfire.ical4android.TaskProvider.ProviderName
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.Constants
@@ -133,22 +132,6 @@ class PermissionsActivity : BaseActivity() {
         private val REQUEST_CODE_ASK_MULTIPLE_PERMISSIONS = 124
         private const val STATE_SETTINGS_NEEDED = "permissionsSettingsNeeded"
 
-        fun requestAllPermissions(activity: Activity) {
-            val taskPermissions = TASK_PROVIDERS
-                .filter { LocalTaskList.tasksProviderAvailable(activity, it) }
-                .flatMap { it.permissions.toList() }
-            ActivityCompat.requestPermissions(
-                activity,
-                arrayOf(
-                    Manifest.permission.READ_CALENDAR,
-                    Manifest.permission.WRITE_CALENDAR,
-                    Manifest.permission.READ_CONTACTS,
-                    Manifest.permission.WRITE_CONTACTS
-                ) + taskPermissions,
-                REQUEST_CODE_ASK_MULTIPLE_PERMISSIONS
-            )
-        }
-
         @Volatile
         internal var accountPermissionRequestForTesting: ((Activity, List<String>) -> Unit)? = null
             set(value) {
@@ -156,9 +139,13 @@ class PermissionsActivity : BaseActivity() {
                 field = value
             }
 
-        internal fun requestForAccount(activity: Activity, account: Account, creationId: String) {
+        /**
+         * [asked] is kept by a caller whose button must still lead somewhere once Android no longer asks.
+         * True when Android now shows a question or its settings.
+         */
+        internal fun requestForAccount(activity: Activity, account: Account, creationId: String, asked: MutableSet<String>? = null): Boolean {
             val policy = SystemSyncPolicy(activity)
-            val types = policy.read(account, creationId)?.types ?: return
+            val types = policy.read(account, creationId)?.types ?: return false
             val missing = types.filterValues { it.mode.allowsAndroid && it.providerAvailable }.keys.flatMap { type ->
                 when (type) {
                     SystemSyncPolicy.Type.CALENDAR -> ContextualPermissionPlan.CALENDAR
@@ -167,10 +154,18 @@ class PermissionsActivity : BaseActivity() {
                         TaskProviderHandling.getWantedTaskSyncProvider(activity)?.permissions?.toList().orEmpty()
                 }
             }.distinct().filterNot { SystemSyncPolicy.hasRuntimePermission(activity, it) }
+            if (asked != null && missing.any {
+                    it in asked && !ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
+                }) {
+                activity.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${activity.packageName}")))
+                return true
+            }
+            asked?.addAll(missing)
             if (missing.isNotEmpty()) {
                 accountPermissionRequestForTesting?.invoke(activity, missing)
                     ?: ActivityCompat.requestPermissions(activity, missing.toTypedArray(), REQUEST_CODE_ASK_MULTIPLE_PERMISSIONS)
             }
+            return missing.isNotEmpty()
         }
     }
 }

@@ -1,24 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <issues format="6" by="lint 8.5.2">
     <issue
-        id="OnClick"
-        severity="Error"
-        message="Corresponding method handler &apos;`public void onAddMemberClicked(android.view.View)`&apos; not found">
-        <location
-            file="src/main/res/layout/view_collection_members.xml"
-            line="31"
-            column="9"/>
-    </issue>
-    <issue
-        id="NewApi"
-        severity="Error"
-        message="Call requires API level 22 (current min is 21): `android.accounts.AccountManager#removeAccountExplicitly`">
-        <location
-            file="src/main/java/io/silentsuite/sync/ui/account/AccountActivity.kt"
-            line="545"
-            column="40"/>
-    </issue>
-    <issue
         id="NewApi"
         severity="Error"
         message="`android:windowLightStatusBar` requires API level 23 (current min is 21)">

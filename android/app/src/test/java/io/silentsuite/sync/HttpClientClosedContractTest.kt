@@ -16,10 +16,7 @@ class HttpClientClosedContractTest {
 
     private val callers = listOf(
             "ui/setup/BaseConfigurationFinder.kt",
-            "ui/etebase/CollectionActivity.kt",
-            "ui/AppSettingsActivity.kt",
             "ui/ChangeEncryptionPasswordActivity.kt",
-            "ui/account/AccountActivity.kt",
             "ui/AccountInfoViewModel.kt"
     )
 
@@ -31,8 +28,7 @@ class HttpClientClosedContractTest {
 
     @Test
     fun shortLivedCallersCloseTheClientWhenTheirWorkEnds() {
-        for (path in listOf("ui/setup/BaseConfigurationFinder.kt", "ui/AppSettingsActivity.kt",
-                "ui/ChangeEncryptionPasswordActivity.kt"))
+        for (path in listOf("ui/setup/BaseConfigurationFinder.kt", "ui/ChangeEncryptionPasswordActivity.kt"))
             assertTrue(path, Regex("""HttpClient\.Builder\([^\n]*\)(\.setForeground\(true\))?\.build\(\)\.use \{ httpClient ->""")
                     .containsMatchIn(source(path)))
 
@@ -43,15 +39,10 @@ class HttpClientClosedContractTest {
     }
 
     @Test
-    fun collectionModelKeepsTheClientOpenUntilCleared() {
-        // The held Etebase account uses the client for the model's whole life.
-        val model = source("ui/etebase/CollectionActivity.kt")
-                .substringAfter("class AccountViewModel").substringBefore("data class AccountHolder")
-        val cleared = model.substringAfter("override fun onCleared()").substringBefore("fun initialize(")
-        assertTrue(cleared.contains("cleared = true"))
-        assertTrue(cleared.contains("httpClient?.close()"))
-        // A client built after the model was cleared is closed at once instead of being kept.
-        assertTrue(Regex("""if \(cleared\) \{\s*httpClient\.close\(\)\s*return@withContext null""").containsMatchIn(model))
-        assertTrue(model.contains("this@AccountViewModel.httpClient = httpClient"))
+    fun signInShowsTheCertificateQuestionWithoutNotifications() {
+        // In the background the certificate service only posts a notification, and refuses when it may not.
+        for (path in listOf("ui/setup/BaseConfigurationFinder.kt", "ui/setup/WebSessionAdmission.kt"))
+            assertTrue(path, Regex("""HttpClient\.Builder\([^\n]*\)\.setForeground\(true\)\.build\(\)""")
+                    .containsMatchIn(source(path)))
     }
 }

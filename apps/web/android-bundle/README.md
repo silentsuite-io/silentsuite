@@ -91,11 +91,11 @@ allows scripts from the bundled origin.
   files are checked into `app/fonts/inter/`.
 - Reminders do not come from this view; Android's calendar sync provides them.
 - Opening the web app offline shows no items until you reconnect, unless the
-  offline copy is on in the web home. Creating and editing items and changing
+  web home holds its offline copy. Creating and editing items and changing
   Favorites need a connection. Deletions saved offline are sent when you’re back
   online with the web app open.
-- The offline copy (**Settings → Experimental → Keep an offline copy on this
-  device**, off by default) is offered in the web home only. It opens read-only.
+- The offline copy (**Settings → Sync → Keep an offline copy on this device**)
+  is kept in the web home only, and by default. Turned off, it stays off. It opens read-only.
 - The copy's key also needs a value that the app derives from this installation,
   the Android account and the WebView profile, so a copied WebView profile alone
   cannot open it. The profile still holds the remembered web sign-in, which can

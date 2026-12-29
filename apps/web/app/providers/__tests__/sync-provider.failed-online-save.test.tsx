@@ -7,6 +7,12 @@ import type { EnqueuedEntry } from '@/app/lib/offline-queue'
 import { SyncProvider } from '../sync-provider'
 
 const queue = vi.hoisted(() => ({ listeners: new Set<(entry: EnqueuedEntry) => void>() }))
+const app = vi.hoisted(() => ({ android: false, keepCopy: vi.fn(async (_active: () => boolean) => {}) }))
+vi.mock('@/app/lib/android-bundle', async original => ({
+  ...await original<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return app.android },
+}))
+vi.mock('@/app/lib/offline-default', () => ({ keepOfflineCopyByDefault: app.keepCopy }))
 /** The queue tells every enqueue listener of a new entry. */
 const enqueued = (entry: EnqueuedEntry) => { for (const listener of queue.listeners) listener(entry) }
 vi.mock('@/app/stores/connected-calendars', () => ({ refreshConnectedCalendars: vi.fn() }))
@@ -39,6 +45,8 @@ describe('a successful poll after a note save failed while the browser was onlin
 
   beforeEach(async () => {
     _resetOwedReplayForTests()
+    app.android = false
+    app.keepCopy.mockReset().mockResolvedValue()
     onSuccessfulPoll = undefined
     const account = { getCollectionManager: () => ({ fetch: async () => ({ uid: 'notebook' }), getItemManager: () => ({ list: async () => ({ data: [], done: true, stoken: 's' }) }) }) }
     engine = new SyncEngine({ serverUrl: 'https://example.test' }, undefined, { owns: () => true, begin: () => async () => {} })
@@ -73,6 +81,26 @@ describe('a successful poll after a note save failed while the browser was onlin
     await waitFor(() => expect(replay).toHaveBeenCalledOnce(), { timeout: 5000 })
     await waitFor(() => expect(cycle).toHaveBeenCalledOnce(), { timeout: 5000 })
     expect(replay.mock.invocationCallOrder[0]!).toBeLessThan(cycle.mock.invocationCallOrder[0]!)
+  })
+
+  it('starts the offline copy at a poll in the Android app only, and gives up after three tries', async () => {
+    const poll = () => act(async () => {
+      onSuccessfulPoll!()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+    await poll()
+    expect(app.keepCopy).not.toHaveBeenCalled()
+
+    app.android = true
+    app.keepCopy.mockRejectedValue(new Error('synthetic: storage full'))
+    await poll()
+    expect(app.keepCopy).toHaveBeenCalledOnce()
+    const active = app.keepCopy.mock.calls[0]![0]
+    expect(active()).toBe(true)
+    for (let i = 0; i < 4; i++) await poll()
+    expect(app.keepCopy).toHaveBeenCalledTimes(3)
+    unmount()
+    expect(active()).toBe(false)
   })
 
   it('does not replay at a poll when nothing is owed', async () => {

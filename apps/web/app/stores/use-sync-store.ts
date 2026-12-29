@@ -105,11 +105,11 @@ export function replayAfterEngineRecovery(engine: object, accountEpoch: number, 
 }
 
 /**
- * A note save that fails while the browser says it is online is queued, and no online event
- * follows to send it. This tab then owes the queue a replay while a note edit waits in it: each
- * successful poll replays, at most AUTOMATIC_REPLAYS times, and so does a full refresh with no
- * source (Sync now). Another such failed change in Notes, a held note edit made one replay
- * sends again (heldEditRetried), or a replay that left a note edit waiting (settleAfterReplay)
+ * A change that fails while the browser says it is online (a stopped server, a dropped VPN) is
+ * queued, and no online event follows to send it. This tab then owes the queue a replay while a
+ * change waits in it: each successful poll replays, at most AUTOMATIC_REPLAYS times, and so does a
+ * full refresh with no source (Sync now). Another such failed change, a held note edit made one
+ * replay sends again (heldEditRetried), or a replay that left a change waiting (settleAfterReplay)
  * allows that many again. In memory and for one account epoch; a page start replays anyway.
  */
 const AUTOMATIC_REPLAYS = 3
@@ -127,14 +127,14 @@ function markReplayEnded() {
   setTimeout(() => { replayJustEnded = false }, 0)
 }
 
-function owesReplay(collectionType: EnqueuedEntry['collectionType'], accountEpoch: number) {
+function owesReplay(accountEpoch: number) {
   // A change queued while the browser says it is offline waits for the online event, as before.
-  if (collectionType !== 'notes' || typeof navigator === 'undefined' || !navigator.onLine || !isCurrentAccountEpoch(accountEpoch)) return
+  if (typeof navigator === 'undefined' || !navigator.onLine || !isCurrentAccountEpoch(accountEpoch)) return
   owedReplay = { accountEpoch, automaticLeft: AUTOMATIC_REPLAYS }
 }
 
-function noteQueuedWhileOnline(entry: EnqueuedEntry) {
-  owesReplay(entry.collectionType, getAccountEpoch())
+function queuedWhileOnline() {
+  owesReplay(getAccountEpoch())
 }
 
 /**
@@ -145,31 +145,36 @@ function noteQueuedWhileOnline(entry: EnqueuedEntry) {
  * while it is current.
  */
 export function heldEditRetried(collectionType: EnqueuedEntry['collectionType'], accountEpoch: number) {
-  owesReplay(collectionType, accountEpoch)
+  if (collectionType === 'notes') owesReplay(accountEpoch)
+}
+
+/** After a refresh failed before it could discover permissions: this tab owes the queue a replay, unless it does already. */
+export function oweReplay(accountEpoch: number) {
+  if (!replayOwed(accountEpoch)) owesReplay(accountEpoch)
 }
 
 function replayOwed(accountEpoch: number) {
   return owedReplay !== null && owedReplay.accountEpoch === accountEpoch && isCurrentAccountEpoch(accountEpoch)
 }
 
-/** The note edits in this account's queue that replay would send. Other apps' changes do not count. */
-async function waitingNoteEdits(guard: OfflineQueueAccountGuard): Promise<QueueEntry[]> {
+/** The changes in this account's queue that replay would send. */
+async function waitingChanges(guard: OfflineQueueAccountGuard): Promise<QueueEntry[]> {
   const entries = await getAll(guard)
   assertCurrentAccountEpoch(guard.accountEpoch)
-  return entries.filter((entry) => entry.collectionType === 'notes' && queueCounts([entry]).pendingQueueCount > 0)
+  return entries.filter((entry) => queueCounts([entry]).pendingQueueCount > 0)
 }
 
-async function noteEditWaits(guard: OfflineQueueAccountGuard): Promise<boolean> {
-  return (await waitingNoteEdits(guard)).length > 0
+async function changeWaits(guard: OfflineQueueAccountGuard): Promise<boolean> {
+  return (await waitingChanges(guard)).length > 0
 }
 
-/** Forgets the owed replay `owed` once no note edit waits, unless a later one took its place. */
+/** Forgets the owed replay `owed` once no change waits, unless a later one took its place. */
 function forgetOwedReplay(owed: typeof owedReplay) {
   if (owedReplay === owed) owedReplay = null
 }
 
 /**
- * After a replay: forgets the owed replay once no note edit waits that replay would send. While one
+ * After a replay: forgets the owed replay once no change waits that replay would send. While one
  * still waits, no online event follows to send it, so this tab owes the queue the automatic replays:
  * - when a newer save replaced an edit this replay tried to send (another `rev`, and no failed try
  *   counted on it): that send was overtaken, it did not fail;
@@ -178,20 +183,20 @@ function forgetOwedReplay(owed: typeof owedReplay) {
  */
 async function settleAfterReplay(guard: OfflineQueueAccountGuard, owed: typeof owedReplay, results: ReplayResult[]) {
   try {
-    const waiting = await waitingNoteEdits(guard)
+    const waiting = await waitingChanges(guard)
     if (waiting.length === 0) {
       forgetOwedReplay(owed)
       return
     }
     const overtaken = results.some(({ entry }) => waiting.some((now) => now.id === entry.id && now.rev !== entry.rev && now.retryCount === 0))
-    if (overtaken || !replayOwed(guard.accountEpoch) || reconnectEpoch === guard.accountEpoch) owesReplay('notes', guard.accountEpoch)
+    if (overtaken || !replayOwed(guard.accountEpoch) || reconnectEpoch === guard.accountEpoch) owesReplay(guard.accountEpoch)
   } catch (err) {
     if (!(err instanceof AccountBoundaryChangedError)) logger.warn('[sync-store] Failed to read the queue after a replay', getSafeErrorDetails(err))
   }
 }
 
 /**
- * After a successful poll: the server answers again, so a replay owed by a note save that failed
+ * After a successful poll: the server answers again, so a replay owed by a change that failed
  * while online runs once, with no Sync now and no reload, then a full refresh lists what it sent.
  * Each run spends one of the automatic replays before it reads the queue, so a replay or a read
  * that throws, or a replay that confirms nothing, still counts. One run at a time in this tab, and
@@ -207,12 +212,21 @@ export function replayAfterServerAnswered(accountEpoch: number, active: () => bo
     try {
       const { useEtebaseStore } = await import('@/app/stores/use-etebase-store')
       if (owedReplay !== owed || !replayOwed(accountEpoch) || owed.automaticLeft <= 0) return 0
+      if (!useSyncStore.getState().isOnline) return 0
       // As every replay caller: not while an offline start still has to discover permissions.
-      if (useEtebaseStore.getState().offlineReplayBlocked === true || !useSyncStore.getState().isOnline) return 0
+      if (useEtebaseStore.getState().offlineReplayBlocked === true) {
+        // With a running engine only a refresh that failed during the outage (Sync now) left it so,
+        // and no later poll discovers them: list the collections again, then that refresh replays.
+        if (useEtebaseStore.getState().syncEngine && active()) {
+          owed.automaticLeft -= 1
+          useSyncStore.getState().simulateSyncCycle('background-recovery')
+        }
+        return 0
+      }
       owed.automaticLeft -= 1
       const guard = await captureQueueGuard(true)
       // A record that never replays (refused note text kept here) owes nothing.
-      if (!await noteEditWaits(guard)) {
+      if (!await changeWaits(guard)) {
         if (owedReplay === owed) owedReplay = null
         return 0
       }
@@ -348,7 +362,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       }
     }
     const unsubQueue = onCountChange(() => { void refreshCounts() })
-    const unsubEnqueue = onEnqueue(noteQueuedWhileOnline)
+    const unsubEnqueue = onEnqueue(queuedWhileOnline)
 
     void refreshCounts()
 
@@ -519,6 +533,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       // First reconcile collection membership so manual sync notices calendars,
       // task lists, or address books deleted or created on another device.
       const syncEngineBeforeReconcile = etebase.syncEngine
+      const undiscovered = etebase.offlineReplayBlocked === true
       await etebase.reconcileCollections()
       assertCurrentAccountEpoch(accountEpoch)
       if (current && !current()) return
@@ -527,15 +542,16 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
 
       // If reconciliation recovered the engine, finish its replay before
       // reading domain snapshots. Without a provider, this call owns the replay.
-      // A cycle of a running engine with no source (Sync now) also replays while a note
-      // save that failed online is owed one and a note edit waits, unless it follows a replay of
+      // A cycle of a running engine with no source (Sync now) also replays while a change
+      // that failed online is owed one and a change waits, unless it follows a replay of
       // this store or permissions are still to be discovered. A replay of the poll already
       // running is awaited. A queue that cannot be read owes nothing, as before.
       const engine = reconciledEtebase.syncEngine
-      let owed = !source && !afterReplay && replayOwed(accountEpoch) && reconciledEtebase.offlineReplayBlocked !== true
+      // A refresh that found permissions still undiscovered also sends what waited for them.
+      let owed = !source && !afterReplay && (replayOwed(accountEpoch) || undiscovered) && reconciledEtebase.offlineReplayBlocked !== true
       if (owed && !automaticReplay) {
         const mark = owedReplay
-        const waits = await noteEditWaits(guard).catch(() => null)
+        const waits = await changeWaits(guard).catch(() => null)
         assertCurrentAccountEpoch(accountEpoch)
         if (waits === false) forgetOwedReplay(mark)
         owed = waits === true

@@ -9,7 +9,6 @@ import java.io.File
 /** A saved WiFi network name can never be matched without location access (#971). */
 class WifiOnlySyncConditionsTest {
     private val sourceRoot = File("src/main/java/io/silentsuite/sync")
-    private val resRoot = File("src/main/res")
 
     @Test
     fun savedNetworkNameBlocksAutomaticSyncWithoutReadingTheNetwork() {
@@ -64,18 +63,7 @@ class WifiOnlySyncConditionsTest {
     }
 
     @Test
-    fun settingsShowAndClearASavedNameButAcceptNoNewOne() {
-        val syncXml = File(resRoot, "xml/settings_sync.xml").readText()
-        val row = syncXml.substringAfter("android:key=\"sync_wifi_only_ssid\"").substringBefore("/>")
-        assertTrue(syncXml.contains("<Preference android:key=\"sync_wifi_only_ssid\""))
-        assertFalse(row.contains("dialogMessage"))
-
-        val activity = File(sourceRoot, "ui/AppSettingsActivity.kt").readText()
-        val writes = Regex("syncWifiOnlySSID = (\\w+)").findAll(activity).map { it.groupValues[1] }.toList()
-        assertEquals("Settings can only clear the saved name", listOf("null"), writes)
-        assertFalse(activity.contains("EditTextPreference>(\"sync_wifi_only_ssid\")"))
-        assertTrue(activity.contains("isVisible = ssid != null"))
-
+    fun theAppNeverAsksForLocation() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertFalse("no location permission", manifest.contains("_LOCATION"))
     }

@@ -55,7 +55,7 @@ internal object NotesRemovalNotice {
     fun post(context: Context, kind: Kind) {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         val text = context.getString(text(kind))
-        val open = AppSettingsActivity.newUnsyncedNotesIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val open = UnsyncedNotesActivity.newIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val notification = NotificationUtils.newBuilder(context, NotificationUtils.CHANNEL_GENERAL)
             .setSmallIcon(R.drawable.ic_error_light)
             .setContentTitle(context.getString(R.string.notes_removal_refused_title))

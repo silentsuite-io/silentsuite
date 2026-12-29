@@ -1,6 +1,9 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { collectionHref } from '@/app/lib/collection-link'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useConnectedCalendars, resolveConnectedConflict, dismissUnrestoredConnectedDraft, toggleConnectedVisibility, type Proposal, type UnrestoredDraft } from '@/app/stores/connected-calendars'
@@ -79,6 +82,7 @@ function PendingChange({ proposal, title, paused }: { proposal: Proposal; title:
 
 export function ConnectedCalendarStatus() {
   const t = useTranslations('CalendarViewsConnected')
+  const details = useTranslations('CollectionDetails')
   const locale = useLocale()
   const hour12 = usePreferencesStore((s) => s.timeFormat) !== '24h'
   const { calendars, proposals, events, unrestoredDrafts, unavailable } = useConnectedCalendars()
@@ -92,6 +96,8 @@ export function ConnectedCalendarStatus() {
         <span className="ml-2 text-[rgb(var(--muted))]">{calendar.control.state === 'active'
           ? calendar.control.lastConfirmedExchange ? t('lastConfirmed', { date: new Date(calendar.control.lastConfirmedExchange).toLocaleString(formatLocale(locale), { hour12 }) }) : t('awaitingFirst')
           : t(`controlStates.${calendar.control.state}`)}</span>
+        {/* Changes a calendar app made on this phone are held by Android, not by this page. */}
+        {isAndroidBundle && <Link className="ml-2 underline" href={collectionHref({ type: 'calendar', uid: calendar.id.replace(/^caldav:/, '') })}>{details('title')}</Link>}
         {unrestoredDrafts.filter(draft => draft.calendarId === calendar.id).map(draft =>
           <UnrestoredDraftNotice key={draft.id} draft={draft} />)}
         {changes.length > 0 && <ul>{changes.map(p => <PendingChange key={p.uid} proposal={p}

@@ -87,10 +87,11 @@ internal object WebCalendarPrompts {
         offer: WebCalendarOffer,
         row: ExactAccountIdentity?,
         onClose: () -> Unit,
+        current: () -> Boolean = { true },
     ) {
         val calendar = WebCalendar.get()
         val profile = calendar.records()?.singleOrNull { offer.matches(it) && it.state == WebCalendarProfileState.KEPT }
-        if (profile == null) {
+        if (profile == null || !current()) {
             changed(activity)
             onClose()
             return
@@ -107,21 +108,45 @@ internal object WebCalendarPrompts {
                 activity.getString(R.string.web_calendar_earlier_data, row.name)
             else -> activity.getString(R.string.web_calendar_kept_body)
         }
+        val notes = calendar.notesLossWarning(profile)
+        // The confirmation applies only to the same copy and the loss warning just shown.
+        fun stillCurrent() = current() && calendar.notesLossWarning(profile) == notes
         var confirmingOpen = false
         choiceDialog(
             activity,
-            body = if (calendar.notesLossWarning(profile)) "$body\n\n${activity.getString(R.string.web_notes_delete_warning)}" else body,
+            body = buildString {
+                // Identify a retained copy from the ledger even after the account was removed.
+                // Its former owner is a label, never a destination for reopening the copy.
+                if (row == null || row == profile.owner)
+                    profile.owner?.let { appendLine(activity.getString(R.string.web_settings_account_scope, it.name)) }
+                append(body)
+                if (notes) append("\n\n").append(activity.getString(R.string.web_notes_delete_warning))
+            },
             kept = true,
             canOpen = canOpen,
             onOpen = {
-                confirmingOpen = true
-                confirmRecovery(activity, offer, requireNotNull(row), onClose)
+                if (stillCurrent()) {
+                    confirmingOpen = true
+                    confirmRecovery(activity, offer, requireNotNull(row), onClose, ::stillCurrent)
+                } else changed(activity)
             },
-            onDelete = { if (!calendar.deleteKept(offer)) changed(activity) },
-        ).apply {
-            setOnDismissListener { if (!confirmingOpen) onClose() }
-            show()
+            onDelete = { if (!stillCurrent() || !calendar.deleteKept(offer)) changed(activity) },
+        ).showUntilDestroyed(activity) { if (!confirmingOpen) onClose() }
+    }
+
+    private fun AlertDialog.showUntilDestroyed(activity: AppCompatActivity, onClose: () -> Unit) {
+        val observer = object : DefaultLifecycleObserver {
+            override fun onDestroy(owner: LifecycleOwner) {
+                setOnDismissListener(null)
+                dismiss()
+            }
         }
+        activity.lifecycle.addObserver(observer)
+        setOnDismissListener {
+            activity.lifecycle.removeObserver(observer)
+            onClose()
+        }
+        show()
     }
 
     private fun choiceDialog(
@@ -164,25 +189,26 @@ internal object WebCalendarPrompts {
         offer: WebCalendarOffer,
         row: ExactAccountIdentity,
         onClose: () -> Unit,
+        current: () -> Boolean = { true },
     ) {
         dialogBuilder(activity)
             .setTitle(R.string.web_calendar_open_kept)
             .setMessage(R.string.web_calendar_recovery_confirmation)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.web_calendar_open_kept) { _, _ ->
-                if (WebCalendar.get().recover(offer, row)) open(activity, row)
+                if (current() && WebCalendar.get().recover(offer, row)) open(activity, row)
                 else changed(activity)
             }
             .create().apply {
-                setOnDismissListener { onClose() }
-                show()
+                showUntilDestroyed(activity, onClose)
                 getButton(AlertDialog.BUTTON_NEGATIVE).setAllCaps(false)
                 getButton(AlertDialog.BUTTON_POSITIVE).setAllCaps(false)
             }
     }
 
+    /** Every way to open the web copy is an explicit tap, so it also becomes this account's home. */
     fun open(activity: AppCompatActivity, row: ExactAccountIdentity) {
-        if (!WebCalendar.get().open(activity, row)) changed(activity)
+        if (!WebHome.enter(activity, row)) changed(activity)
     }
 
     fun changed(activity: AppCompatActivity) {

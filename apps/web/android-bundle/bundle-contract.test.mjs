@@ -47,7 +47,7 @@ test('only the exact login, data and Settings routes and payloads are bundled', 
     'calendar/index.html', 'tasks/index.html', 'tasks/index.txt', 'contacts/index.html', 'contacts/index.txt',
     'notes/index.html', 'notes/index.txt', 'setup/index.html', 'setup/index.txt',
     'settings/index.html', 'settings/index.txt',
-    ...['account', 'security', 'sharing', 'experimental', 'android'].flatMap(page => [
+    ...['account', 'security', 'sharing', 'collection', 'experimental', 'android'].flatMap(page => [
       `settings/${page}/index.html`, `settings/${page}/index.txt`,
     ]),
     'favicon.ico', 'logo-shield.svg', 'manifest.json',
@@ -76,7 +76,7 @@ test('route code of left-out pages stays out, shared code stays in', () => {
     '(app)/tasks/error-1.js', '(app)/contacts/page-1.js', '(app)/contacts/error-1.js', '(app)/notes/page-1.js',
     'setup/page-1.js',
     '(app)/settings/layout-1.js', '(app)/settings/page-1.js',
-    ...['account', 'security', 'sharing', 'experimental', 'android'].map(page => `(app)/settings/${page}/page-1.js`),
+    ...['account', 'security', 'sharing', 'collection', 'experimental', 'android'].map(page => `(app)/settings/${page}/page-1.js`),
   ]) {
     assert.equal(isBundledPath(chunk(kept)), true, kept)
   }
@@ -102,6 +102,7 @@ const STUBBED_MODULES = [
   'app/(app)/settings/experimental/appearance-setting',
   'app/(app)/settings/experimental/browser-experiments',
   'app/(app)/settings/security/delete-account-section',
+  'app/components/import/NoteImport',
   'app/lib/outbound-caldav/mount',
   'app/lib/outbound-caldav/settings-entry',
   'app/lib/outbound-caldav/sharing-page',
@@ -204,6 +205,7 @@ test('every runtime export app code imports from a stubbed module is exported by
   const webDir = fileURLToPath(new URL('..', import.meta.url))
   const stubSource = readFileSync(join(webDir, 'android-bundle', 'hidden-settings.tsx'), 'utf8')
   const stubbed = new Set([...stubSource.matchAll(/^export\s+(?:async\s+)?(?:function|const|let|class)\s+(\w+)/gm)].map(match => match[1]))
+  if (/^export default /m.test(stubSource)) stubbed.add('default')
   const sourceFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const path = join(dir, entry.name)
     if (entry.isDirectory()) return entry.name === 'node_modules' || entry.name === '__tests__' ? [] : sourceFiles(path)

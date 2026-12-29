@@ -247,15 +247,17 @@ class UnsyncedNotesRemovalContractTest {
     }
 
     @Test fun `only account removal and Notes custody may hold and check a store`() {
-        // Account removal alone may accept an absent answer. A Notes handoff requires Clean and
-        // checks recovery before committing while the hold is still active.
+        // Account removal alone may accept an absent answer. A Notes handoff requires Clean, or only text
+        // no run sends, and checks recovery before committing while the hold is still active.
         assertEquals(listOf("NativeNotesCustody.kt", "PendingNotesRemovalGuard.kt", "PendingNotesStore.kt"),
             naming(Regex("""\bremovalCheck\b""")))
         assertEquals(listOf("PendingNotesRemovalGuard.kt", "PendingNotesStore.kt"),
             naming(Regex("""\bUnlistedAbsent\b""")))
         val custody = code(File(ui, "../notes/NativeNotesCustody.kt"))
-        val clean = custody.indexOf("store.removalCheck(hold) != PendingNotesStore.RemovalCheck.Clean")
-        val recovery = custody.indexOf("!store.handoffRecoveryClear()")
+        assertTrue(custody.contains("val check = store.removalCheck(hold)"))
+        val clean = custody.indexOf(
+            "if (check != PendingNotesStore.RemovalCheck.Clean && !store.onlyHeldText(check, neverSent)) return false")
+        val recovery = custody.indexOf("if (!store.handoffRecoveryClear()) return false")
         val commit = custody.indexOf("commit()")
         val release = custody.indexOf("hold.release()")
         assertTrue(clean >= 0 && clean < recovery && recovery < commit && commit < release)
@@ -380,7 +382,7 @@ class UnsyncedNotesRemovalContractTest {
             assertFalse(name, text.contains("%"))
         }
         // While the accounts can't be read, the guard may still allow a removal, so that heading claims no refusal.
-        assertTrue(fragment.contains("setTitle(if (section.accountsUnread) " +
+        assertTrue(fragment.contains("setText(if (section.accountsUnread) " +
             "R.string.notes_removal_section_title_unread\n" +
             "                else R.string.notes_removal_section_title)"))
         val unread = stringText("notes_removal_section_title_unread")
@@ -595,7 +597,7 @@ class UnsyncedNotesRemovalContractTest {
             "fun clear(context: Context)"), Regex("""fun \w+\([^)]*\)""").findAll(notice).map { it.value }.toList())
         for (said in listOf("if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return",
                 ".setVisibility(NotificationCompat.VISIBILITY_PUBLIC)", ".setAutoCancel(true)",
-                "AppSettingsActivity.newUnsyncedNotesIntent(context)",
+                "UnsyncedNotesActivity.newIntent(context)",
                 "PendingIntent.getActivity(context, Constants.NOTIFICATION_NOTES_REMOVAL_REFUSED, open,",
                 "PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE",
                 "NotificationUtils.notify(context, Constants.NOTIFICATION_NOTES_REMOVAL_REFUSED, notification)")) {

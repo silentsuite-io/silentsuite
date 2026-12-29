@@ -211,7 +211,7 @@ class NotePushPolicyTest {
     }
 
     @Test fun `only permanent refusals move text to the holding area`() {
-        for (kind in listOf(FailureKind.CONFLICT, FailureKind.AUTHENTICATION, FailureKind.TRANSIENT, FailureKind.LOCAL, FailureKind.CANCELLED)) {
+        for (kind in listOf(FailureKind.CONFLICT, FailureKind.AUTHENTICATION, FailureKind.TRANSIENT, FailureKind.PLAN_LIMIT, FailureKind.LOCAL, FailureKind.CANCELLED)) {
             assertFalse(kind.name, NotePushPolicy.needsNotebookCheck(kind))
             assertNull(kind.name, NotePushPolicy.heldReasonFor(kind))
             assertNull(kind.name, NotePushPolicy.heldReasonFor(kind, previousFailure = kind.name))

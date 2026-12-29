@@ -161,9 +161,20 @@ class DebugInfoReportTest {
     fun screenTextDescribesWhatSharingDoes() {
         // Sharing hands only the report text to an app the user picks: nothing goes to developers
         // automatically and nothing is attached.
-        val share = File("src/main/java/io/silentsuite/sync/ui/DebugInfoActivity.kt").readText()
-                .substringAfter("fun onShare(").substringBefore("class ReportViewModel")
+        val host = File("src/main/java/io/silentsuite/sync/ui/DebugInfoActivity.kt").readText()
+        assertTrue(host.contains("DiagnosticsPreview(this, ::current)"))
+        assertTrue(host.contains("diagnostics.showReport(text, ::finish)"))
+        assertTrue(host.contains("ExactAccountRouting.validate("))
+        val webReports = File("src/main/java/io/silentsuite/sync/ui/webapp/WebReports.kt").readText()
+        assertTrue(webReports.contains("DebugInfoActivity.ReportBuilder(app).buildReport(null)"))
+        assertTrue(host.contains("if (!deviceOnly) appendAccounts(report, now)"))
+        assertFalse(host.contains("activity_debug_info"))
+        val preview = File("src/main/java/io/silentsuite/sync/ui/DiagnosticsPreview.kt").readText()
+        assertTrue(preview.contains("R.string.debug_info_more_data_shared"))
+        assertTrue(preview.contains("setTextIsSelectable(true)"))
+        val share = preview.substringAfter("BUTTON_POSITIVE")
         assertFalse(share.contains("EXTRA_STREAM"))
+        assertTrue(share.contains("putExtra(Intent.EXTRA_TEXT, text)"))
         assertTrue(share.contains("Intent.createChooser("))
 
         val strings = File("src/main/res/values/strings.xml").readText()

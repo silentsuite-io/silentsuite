@@ -1,0 +1,1 @@
+Calendario, contatti, attività e note sincronizzati con crittografia end-to-end

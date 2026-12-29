@@ -918,6 +918,7 @@ class NotePushStepTest {
         run()
         assertEquals(pending.revision, entry("a").revision)
         assertEquals(pending.state, entry("a").state)
+        assertEquals(FailureKind.PLAN_LIMIT.name, entry("a").lastFailureCategory)
         assertTrue(pending.blob.contentEquals(entry("a").blob))
         server.uploadError = { null }
         assertEquals(1, run().pushed)
@@ -1796,7 +1797,7 @@ class NotePushStepTest {
         val first = Item("n1", "srv-0", revision(), false, "mine")
         assertTrue(store.saveLocal(follower, "n1", "b1", first.revision, first.blob(), isCreate = false) is SaveOutcome.Saved)
         // The copy is made and lands in one run. The editor follows its text there; the item it pinned is the original's,
-        // so it has no pinned item of the copy (NoteEditorViewModel.attempt), only the copy's entry or landed record.
+        // so it has no pinned item of the copy, only the copy's entry or landed record.
         assertTrue(run().succeeded)
         assertEquals("copy-1", follower.noteUid)
         assertNotNull("the copy's upload landed while the follower was open", store.landed("copy-1"))
@@ -1908,7 +1909,7 @@ class NotePushStepTest {
     }
 
     // The follower's Delete and Move with no entry, no landed record and no pin take the item the delete replaced only when it
-    // holds the follower's own text (NoteEditorViewModel.baseWithoutEntry); these build them as the editor does.
+    // holds the follower's own text (the old editor kept it as its base); these build them as the editor does.
 
     @Test fun `a follower's Delete over its own item of a deleted copy is recorded, and the next run finds it done with nothing sent over the copy`() {
         val follower = followerOfADeletedCopy()

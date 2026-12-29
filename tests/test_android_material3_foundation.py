@@ -180,8 +180,8 @@ def test_foundation_dimensions_and_component_previews_use_accessible_semantic_to
 
 
 def test_updated_androidx_nullability_keeps_event_invitation_attachment_failure_safe():
-    fragment = read("android/app/src/main/java/io/silentsuite/sync/ui/etebase/CollectionItemFragment.kt")
+    actions = read("android/app/src/main/java/io/silentsuite/sync/ui/webapp/WebSettingsActions.kt")
     invitation = read("android/app/src/main/java/io/silentsuite/sync/utils/EventEmailInvitation.kt")
 
     assert "fun createIntent(event: Event, icsContent: String): Intent?" in invitation
-    assert "intent?.let(::startActivity)" in fragment
+    assert "if (intent == null || openingNativeScreen) unavailable()" in actions

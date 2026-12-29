@@ -6,7 +6,8 @@ import android.content.ContentUris
 import android.view.WindowManager
 import android.widget.EditText
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import io.silentsuite.sync.ui.notes.NotesActivity
+import io.silentsuite.sync.ui.AppRoutes
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.dmfs.tasks.contract.TaskContract.Tasks
 import kotlin.coroutines.resume
@@ -66,20 +67,19 @@ class SuiteActionActivity : BaseActivity() {
                         return@launch
                     }
                     row.note != null || row.create == "note" -> {
-                        val note = row.note ?: run {
-                            val books = withContext(Dispatchers.IO) {
-                                WidgetNotes.read(applicationContext, options, books = true).filter {
-                                    WidgetKind.placed(applicationContext, binding.id) == WidgetKind.QUICK ||
-                                        options.choices.isEmpty() || opaqueKey(it.book) in options.choices
-                                }
-                            }
-                            books[choose(R.string.widget_book, books.map { it.name }) ?: return@launch]
+                        val generation = checkNotNull(WidgetOptions.generation(applicationContext, account))
+                        // The web editor picks its usual notebook. Ask only when the widget is limited to some.
+                        val books = if (row.note != null || options.choices.isEmpty() ||
+                            WidgetKind.placed(applicationContext, binding.id) != WidgetKind.RECENT) emptyList()
+                        else withContext(Dispatchers.IO) {
+                            WidgetNotes.read(applicationContext, options, books = true)
+                                .filter { opaqueKey(it.book) in options.choices }
                         }
+                        val book = if (books.isEmpty()) null
+                            else books[choose(R.string.widget_book, books.map { it.name }) ?: return@launch].book
                         check(binding.options(applicationContext) == options && WidgetNotes.enabled(applicationContext, options))
-                        NotesActivity.newIntent(applicationContext, account,
-                            checkNotNull(WidgetOptions.generation(applicationContext, account)))
-                            .putExtra(NotesActivity.EXTRA_BOOK, note.book)
-                            .putExtra(NotesActivity.EXTRA_NOTE, note.uid)
+                        AppRoutes.note(applicationContext, ExactAccountIdentity(account.type, account.name, generation),
+                            row.note?.uid, book)
                     }
                     row.create == "event" -> Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI).apply {
                         putExtra(CalendarContract.Calendars.ACCOUNT_NAME, account.name)

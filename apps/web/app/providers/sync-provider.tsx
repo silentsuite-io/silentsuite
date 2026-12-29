@@ -8,7 +8,7 @@ import { useEffect, useRef } from 'react'
 import { recordActivity, recordSyncOutcome, recordWebHistoryFailure } from '@/app/lib/sync-activity'
 import * as Sentry from '@sentry/nextjs'
 import type { SyncStatus } from '@silentsuite/core'
-import { isFullRefreshPending, replayAfterEngineRecovery, replayAfterServerAnswered, runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
+import { isFullRefreshPending, oweReplay, replayAfterEngineRecovery, replayAfterServerAnswered, runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
 import { logger } from '@/app/lib/logger'
 import { contactSource } from '@/app/lib/contact-source'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -231,6 +231,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
           },
           onSuccessfulPoll: () => {
             recoverFailedReads()
+            keepOfflineCopy()
+            // A refresh that failed while the server was away left the queue waiting for permissions.
+            if (!offlineDefault && useEtebaseStore.getState().offlineReplayBlocked === true) oweReplay(accountEpoch)
             void replayAfterServerAnswered(accountEpoch, () => !wiring.disposed)
           },
         })
@@ -291,6 +294,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         }
         safeLogSyncTiming('initial-sync-complete', initStartedAt)
         if (replayed && initialized.syncEngine) useSyncStore.getState().simulateSyncCycle()
+        keepOfflineCopy()
       } catch (err) {
         if (!isCurrentAccountEpoch(accountEpoch)) return
         if (err instanceof AccountBoundaryChangedError) return
@@ -418,6 +422,19 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       const refresh = refreshVisibleDomain(domain).finally(() => recoveringDomains.delete(domain))
       recoveringDomains.set(domain, refresh)
       return refresh
+    }
+
+    // The Android app's default. A start without a connection tries at the first polls instead.
+    let offlineDefault: Promise<void> | null = null
+    let offlineDefaultTries = 0
+    function keepOfflineCopy() {
+      if (!isAndroidBundle || offlineDefault || offlineDefaultTries >= 3 || wiring.disposed || !startupComplete.current
+        || !useEtebaseStore.getState().syncEngine) return
+      offlineDefaultTries += 1
+      offlineDefault = import('@/app/lib/offline-default')
+        .then(({ keepOfflineCopyByDefault }) => keepOfflineCopyByDefault(() => !wiring.disposed && isCurrentAccountEpoch(accountEpoch)))
+        .catch(err => logger.warn('[sync-provider] Could not start the offline copy', getSafeErrorDetails(err)))
+        .finally(() => { offlineDefault = null })
     }
 
     function recoverFailedReads() {

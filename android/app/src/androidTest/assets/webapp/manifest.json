@@ -67,14 +67,20 @@
       "sha256": "9252560f2fb7b966fa07fc8500aaef309ddb3fcab542eab243720861925ad5e7"
     },
     "/overlay-back.js": {
-      "asset": "files/dd2905b40f42d8cf4efb3d7edfee3359f66513446c3abfaf378843cd3930c024.js",
+      "asset": "files/9a947fb20c08df5aab191423092f248fc34c8369fe4b1f3bec5f3f95135cffa7.js",
       "contentType": "text/javascript",
-      "sha256": "dd2905b40f42d8cf4efb3d7edfee3359f66513446c3abfaf378843cd3930c024"
+      "sha256": "9a947fb20c08df5aab191423092f248fc34c8369fe4b1f3bec5f3f95135cffa7"
     },
     "/probe.js": {
       "asset": "files/4a5ea2c15fd829a949f9be75d036ab52f90381ed8bbec1b0a64ba5d16c4226b5.js",
       "contentType": "text/javascript",
       "sha256": "4a5ea2c15fd829a949f9be75d036ab52f90381ed8bbec1b0a64ba5d16c4226b5"
+    },
+    "/settings/account/": {
+      "asset": "files/bd7e5a4e015f76396d1362cecfda4eca9873cb76603eb4cd8f365832db902d97.html",
+      "contentType": "text/html",
+      "sha256": "bd7e5a4e015f76396d1362cecfda4eca9873cb76603eb4cd8f365832db902d97",
+      "contentSecurityPolicy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha256-8R2OruAU0dzq3+qPHHU0vyG2N9jKl2+Jhcyjrmj8FGY='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: https://server.silentsuite.io wss://server.silentsuite.io https://api.silentsuite.io; worker-src 'self' blob:; manifest-src 'self'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
     },
     "/settings/android/": {
       "asset": "files/bd7e5a4e015f76396d1362cecfda4eca9873cb76603eb4cd8f365832db902d97.html",

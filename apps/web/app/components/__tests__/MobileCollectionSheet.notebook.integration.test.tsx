@@ -5,6 +5,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
+import { NotebookSheetCloseContext } from '../NotebookListPanel'
 import { MobileCollectionSheet } from '../MobileCollectionSheet'
 
 // Real notebook panel, row, and confirmation. deleteCollection is a spy on the
@@ -14,6 +15,10 @@ vi.mock('../CalendarListPanel', () => ({ CalendarListPanel: () => null }))
 vi.mock('../TaskListPanel', () => ({ TaskListPanel: () => null }))
 vi.mock('../ContactListPanel', () => ({ ContactListPanel: () => null }))
 
+const build = vi.hoisted(() => ({ android: false }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+vi.mock('@/app/lib/android-bundle', () => ({ get isAndroidBundle() { return build.android } }))
+
 const deleteCollection = vi.fn()
 
 function SheetHarness() {
@@ -21,7 +26,9 @@ function SheetHarness() {
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>Open collections</button>
-      <MobileCollectionSheet type="notes" open={open} onClose={() => setOpen(false)} />
+      <NotebookSheetCloseContext.Provider value={() => setOpen(false)}>
+        <MobileCollectionSheet type="notes" open={open} onClose={() => setOpen(false)} />
+      </NotebookSheetCloseContext.Provider>
     </>
   )
 }
@@ -61,6 +68,24 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     expect(sheet).toHaveClass('has-[[role=dialog]]:z-[70]')
     return { confirmation, sheet }
   }
+
+  it('uses Android Back to cancel deletion before closing the notebook popup', async () => {
+    build.android = true
+    try {
+      window.history.replaceState({ page: 'notes' }, '', '/notes/')
+      const { confirmation, sheet } = await openDelete()
+      await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(2))
+      window.history.back()
+      await waitFor(() => expect(confirmation).not.toBeInTheDocument())
+      expect(sheet).toBeInTheDocument()
+      expect(deleteCollection).not.toHaveBeenCalled()
+      window.history.back()
+      await waitFor(() => expect(sheet).not.toBeInTheDocument())
+      expect(window.history.state).toEqual({ page: 'notes' })
+    } finally {
+      build.android = false
+    }
+  })
 
   it('cancels only the confirmation on Escape and restores the row actions button', async () => {
     const { confirmation } = await openDelete()
@@ -147,7 +172,19 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     expect(other).toHaveFocus()
   })
 
-  it('wraps Tab past the last menu item when Delete is disabled, not into the hidden color input', () => {
+  it('keeps the popup still until a tap on Close completes', () => {
+    renderWithIntl(<SheetHarness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Personal actions' }))
+    const close = screen.getByRole('button', { name: 'Close notebooks' })
+    screen.getByRole('menuitem', { name: 'Rename' }).focus()
+    fireEvent.mouseDown(close.querySelector('svg')!)
+    act(() => close.focus())
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    fireEvent.click(close)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('wraps Tab from Sharing and skips the hidden color input when Delete is disabled', () => {
     // The only notebook cannot be deleted, so Change color is the last item a user can reach.
     useNotebookStore.setState({ lists: [{ id: 'nb-1', name: 'Personal', color: '#f59e0b', visible: true, accessLevel: 1 }] })
     renderWithIntl(<SheetHarness />)
@@ -157,8 +194,10 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     const close = screen.getByRole('button', { name: 'Close notebooks' })
 
     changeColor.focus()
-    // Its own precondition: focus starts on the last reachable item, inside the sheet.
-    expect(changeColor).toHaveFocus()
+    // The browser can tab from the last menu item to Sharing before the sheet wraps.
+    expect(fireEvent.keyDown(document, { key: 'Tab' })).toBe(true)
+    const sharing = screen.getByRole('link', { name: 'Sharing' })
+    act(() => sharing.focus())
     fireEvent.keyDown(document, { key: 'Tab' })
     expect(close).toHaveFocus()
     // Focus left the row, so its menu closed.

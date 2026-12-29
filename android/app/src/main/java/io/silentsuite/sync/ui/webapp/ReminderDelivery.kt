@@ -26,6 +26,7 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.utils.NotificationUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +125,25 @@ internal object ReminderDelivery {
             error("Reminder owner changed")
         }
     }
+
+    /** Only the choice of the person. A sign-out or a removed profile revokes without being one. */
+    private fun declined(app: Context) = app.getSharedPreferences("local-reminders-off", Context.MODE_PRIVATE)
+
+    fun choose(app: Context, owner: Owner, enabled: Boolean) {
+        check(declined(app).edit().apply { if (enabled) remove(owner.key) else putBoolean(owner.key, true) }.commit())
+        if (enabled) enable(app, owner) else revoke(app, owner.key)
+    }
+
+    /** On until the person turns it off: events kept only here would otherwise never ring, and nothing says so. */
+    fun enableByDefault(app: Context, owner: Owner) {
+        if (owner.installation(app) != null || declined(app).getBoolean(owner.key, false)) return
+        val policy = SystemSyncPolicy(app)
+        if (kept(policy, owner.row).isNotEmpty()) enable(app, owner)
+    }
+
+    /** The types whose Android copy is switched off, so only SilentSuite can ring for them. */
+    fun kept(policy: SystemSyncPolicy, row: ExactAccountIdentity): List<Type> =
+        types.filter { policy.reminderOwner(Account(row.name, row.type), row.creationId, it) != null }
 
     fun revoke(app: Context, key: String) {
         val id = prefs(app).getString(key, null) ?: return
@@ -314,7 +334,7 @@ internal object ReminderDelivery {
     }
 
     fun notification(app: Context, id: String, type: Type, entry: ReminderEntry): Notification {
-        val launch = Intent(app, ReminderOpenActivity::class.java).setData(Uri.parse("reminder://open/$id/${type.name}"))
+        val launch = Intent(app, ReminderOpenActivity::class.java).setData(Uri.parse("reminder://open/$id/${type.name}/${entry.item}/${entry.at}"))
         val label = app.getString(if (type == Type.CALENDAR) R.string.settings_caldav else R.string.settings_taskdav)
         return NotificationUtils.newBuilder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_event_light)
@@ -351,24 +371,27 @@ internal object ReminderDelivery {
         }
     }
 
-    private var destination: Pair<String, Type>? = null
-    fun takeDestination(id: String): String? = destination?.takeIf { it.first == id }?.let {
-        destination = null
-        it.second.name.lowercase()
-    }
+    /** Where a tapped reminder leads: [item] is the digest the page published, and [at] tells which occurrence. */
+    data class Destination(val id: String, val type: Type, val item: String?, val at: Long?)
 
-    fun open(activity: Activity, id: String, type: Type) {
+    private var destination: Destination? = null
+    fun takeDestination(id: String): Destination? = destination?.takeIf { it.id == id }?.also { destination = null }
+
+    fun open(activity: Activity, to: Destination) {
+        val (id, type) = to
         scope.launch {
             val app = activity.applicationContext
             val row = runCatching {
                 val owner = owners()?.singleOrNull { it.installation(app) == id } ?: return@runCatching null
                 val saved = ReminderStorage(app, id, type.name).read() ?: return@runCatching null
                 if (revision(app, owner, type) != saved.modeRevision) return@runCatching null
-                destination = id to type
+                destination = to
                 owner.row
             }.getOrNull()
             withContext(Dispatchers.Main) {
-                if (row != null && !activity.isDestroyed) WebHome.open(activity, row)
+                // A reminder must open something even while this home cannot: recovery or the way in.
+                if (row != null && !activity.isDestroyed && !WebHome.open(activity, row))
+                    activity.startActivity(HomeActivity.newIntent(activity, row))
                 activity.finish()
             }
         }
@@ -387,6 +410,9 @@ class ReminderOpenActivity : Activity() {
         super.onCreate(savedInstanceState)
         val parts = intent.data?.pathSegments
         val type = ReminderDelivery.types.firstOrNull { it.name == parts?.getOrNull(1) }
-        if (parts == null || type == null) finish() else ReminderDelivery.open(this, parts.first(), type)
+        // A notification of an earlier version names no item. It opens the page only.
+        val item = parts?.getOrNull(2)?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
+        if (parts == null || type == null) finish() else ReminderDelivery.open(this,
+            ReminderDelivery.Destination(parts.first(), type, item, parts.getOrNull(3)?.toLongOrNull()))
     }
 }

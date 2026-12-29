@@ -9,7 +9,6 @@
 package io.silentsuite.sync.ui.webapp
 
 import android.accounts.Account
-import android.accounts.AccountManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -21,10 +20,9 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
-import io.silentsuite.sync.ui.account.AccountActivity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.CurrentAccountSignOutState
@@ -32,15 +30,14 @@ import io.silentsuite.sync.ui.CurrentAccountSignOutViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.UnsyncedNotesSignOutPolicy
 import io.silentsuite.sync.ui.finishSignOut
-import io.silentsuite.sync.ui.setup.ExactAccountRouting
-import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
-import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A private confirmation surface that can also resume an interrupted removal without a renderer. */
 class DeviceSignOutActivity : BaseActivity() {
+    override val statusBarMatchesPage get() = true
+
     private val model: CurrentAccountSignOutViewModel by viewModels()
     private var dialog: AlertDialog? = null
     internal val showingQuestion get() = dialog?.isShowing == true
@@ -62,12 +59,8 @@ class DeviceSignOutActivity : BaseActivity() {
         generation = intent.getLongExtra(GENERATION, -1)
         // Rotation during cleanup can happen after Android has already removed the row.
         if (!model.owns(account, id) || !model.hasStarted()) {
-            val manager = AccountManager.get(this)
-            if (ExactAccountRouting.validate(account, id, App.accountType, manager) == null ||
-                !App.postLoginBootstrapSucceeded ||
-                AccountSettings.setupState(manager, account, PostLoginSetupMigration.isBootstrapped(this)) !=
-                    PostLoginSetupState.COMPLETE ||
-                !bound() || !ActiveAccountManager.setActiveAccount(this, row)) return finish()
+            if (!DeviceSignOut.ready(this, row) || !bound() ||
+                !ActiveAccountManager.setActiveAccount(this, row)) return finish()
             model.initialize(account, id, DeviceSignOut.Seams(applicationContext, row, profile, generation))
         }
         setContentView(FrameLayout(this).apply {
@@ -80,7 +73,7 @@ class DeviceSignOutActivity : BaseActivity() {
         model.state.observe(this) { state ->
             if (isFinishing || state !== model.currentState()) return@observe
             when (state) {
-                is CurrentAccountSignOutState.Complete -> finishSignOut(state, openHome = true)
+                is CurrentAccountSignOutState.Complete -> finishSignOut(state)
                 is CurrentAccountSignOutState.ChangesFound, is CurrentAccountSignOutState.Refused,
                 is CurrentAccountSignOutState.WebCalendarBlocked -> {
                     model.acknowledgeRefusal()
@@ -97,8 +90,7 @@ class DeviceSignOutActivity : BaseActivity() {
     private fun bound(): Boolean {
         val marker = DeviceSignOut.readMarker(this)?.takeIf { it.row == row }
         if (marker != null) return marker.profile == profile && marker.generation == generation
-        val current = runCatching { WebCalendar.get().reminderProfile(row) }.getOrNull() ?: return false
-        return current.name == profile && current.generation == generation
+        return runCatching { DeviceSignOut.target(row) }.getOrNull() == DeviceSignOut.Marker(row, profile, generation)
     }
 
     private fun ask() = lifecycleScope.launch {
@@ -108,8 +100,12 @@ class DeviceSignOutActivity : BaseActivity() {
         if (isFinishing || !model.ownsCurrentGeneration() || !bound()) return@launch finish()
         // The page's token and count never enter the intent or saved state. After process death the count is unknown.
         val interrupted = DeviceSignOut.readMarker(this@DeviceSignOutActivity)?.takeIf { it.row == row }
-        // An interrupted review may predate newer offline edits.
-        val web = if (interrupted == null) DeviceSignOut.review(row)?.takeIf { it.profile == profile }?.webCount else null
+        // An interrupted review may predate newer offline edits. A row without a profile has no page to edit in.
+        val web = when {
+            profile == DeviceSignOut.NO_PROFILE -> 0L
+            interrupted == null -> DeviceSignOut.review(row)?.takeIf { it.profile == profile }?.webCount
+            else -> null
+        }
         val unknown = keys == null || web == null || notes.unreadable
         val total = if (unknown) 0 else (web!! + keys!!.size + notes.count).toInt()
         val stopped = interrupted?.notesClearing == true
@@ -151,7 +147,7 @@ class DeviceSignOutActivity : BaseActivity() {
         if (isFinishing || !model.ownsCurrentGeneration() || !bound()) return finish()
         if (syncFirst) {
             DeviceSignOut.requestSyncs(applicationContext, row)
-            DeviceSignOut.requestSyncFirst(row, profile)
+            if (profile != DeviceSignOut.NO_PROFILE) DeviceSignOut.requestSyncFirst(row, profile)
         } else {
             // A previous Sync now may still be waiting for this profile to resume after recovery.
             DeviceSignOut.takeSyncFirst(row, profile)
@@ -165,7 +161,7 @@ class DeviceSignOutActivity : BaseActivity() {
         } else if (!WebCalendar.get().open(this, row, home = true)) {
             val reason = WebHome.recoveryReason(this, row)
             startActivity(if (reason != null) WebRecoveryActivity.newIntent(this, row, reason)
-                else AccountActivity.newIntent(this, Account(row.name, row.type), row.creationId))
+                else HomeActivity.newIntent(this, row))
         }
         finish()
     }

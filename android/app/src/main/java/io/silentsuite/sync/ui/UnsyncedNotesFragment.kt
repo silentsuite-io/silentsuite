@@ -5,6 +5,10 @@ import android.app.Dialog
 import android.content.Context
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import androidx.annotation.StringRes
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
@@ -12,20 +16,15 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
-import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
-import androidx.preference.Preference
-import androidx.preference.PreferenceCategory
-import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import io.silentsuite.sync.R
 import io.silentsuite.sync.notes.edit.UnsyncedNotes
-import io.silentsuite.sync.ui.UnsyncedNotesDiscardPolicy.HubRemoval
+import io.silentsuite.sync.ui.notes.StoredTextsFragment
 import io.silentsuite.sync.ui.UnsyncedNotesDiscardPolicy.Result
 import io.silentsuite.sync.ui.UnsyncedNotesDiscardPolicy.Step
 import io.silentsuite.sync.ui.UnsyncedNotesSignOutPolicy.Text
-import io.silentsuite.sync.ui.settings.AppPreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,7 +32,8 @@ import kotlinx.coroutines.withContext
 /**
  * Settings, Unsynced Notes: one row per Notes store on this device that holds unsynced text, cannot be read, or has a
  * discard that did not finish, a present account's by its name and any other as not matched to an account, in
- * folder-name order. A row opens the confirmation for that one store ([UnsyncedNotesDiscardDialogFragment]), and the
+ * folder-name order. A row opens that store's texts ([StoredTextsFragment]), whose Discard all, like the row of a
+ * store that cannot be listed, opens the confirmation for that one store ([UnsyncedNotesDiscardDialogFragment]), and the
  * result shows in a Snackbar. No row opens one while a confirmation runs, and the row of a store whose discard did not
  * finish opens none: it goes on only by Retry, the Snackbar's while the screen holds that result, else the row's own,
  * from the store's state, which outlives the screen ([UnsyncedNotesRow.stopped]). It works offline and without a
@@ -45,7 +45,7 @@ import kotlinx.coroutines.withContext
  * remove right now, with what stands in the way. A tap on one checks again, and for files only the confirmation can
  * get past opens it ([NotesRemovalDialogFragment]); what that came to shows in a Snackbar, and the screen reads again.
  */
-class UnsyncedNotesFragment : PreferenceFragmentCompat() {
+class UnsyncedNotesFragment : Fragment(R.layout.fragment_unsynced_notes) {
     /** Kept across a rotation and cleared once the screen is left, so a result never shows on a later visit. */
     private val model: UnsyncedNotesViewModel by viewModels()
 
@@ -55,15 +55,14 @@ class UnsyncedNotesFragment : PreferenceFragmentCompat() {
     /** The Snackbar with Retry of a discard that did not finish, while it shows. */
     private var retryBar: Snackbar? = null
 
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        preferenceManager.sharedPreferencesName = AppPreferences.PREFERENCES_NAME
-        preferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
-    }
-
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         model.listing.observe(viewLifecycleOwner, ::showListing)
         model.result.observe(viewLifecycleOwner, ::showResult)
+        // Discard all, chosen below the store's texts: the store is counted again, and the confirmation shows for that.
+        parentFragmentManager.setFragmentResultListener(StoredTextsFragment.DISCARD_ALL, viewLifecycleOwner) { _, chosen ->
+            chosen.getString(StoredTextsFragment.ARG_DIRECTORY)?.let(model::askAgain)
+        }
         removal.opened.observe(viewLifecycleOwner, ::showConfirmation)
         removal.result.observe(viewLifecycleOwner) { result ->
             if (result != null) {
@@ -100,15 +99,16 @@ class UnsyncedNotesFragment : PreferenceFragmentCompat() {
     }
 
     private fun showListing(listing: UnsyncedNotesListing) {
-        val screen = preferenceScreen
-        screen.removeAll()
-        for (row in listing.rows) screen.addPreference(Preference(requireContext()).apply {
-            key = KEY_ROW + row.directory
-            title = row.owner?.name ?: getString(R.string.notes_store_unmatched)
+        val screen = requireView().findViewById<ViewGroup>(R.id.unsynced_stores)
+        screen.removeAllViews()
+        requireView().findViewById<ViewGroup>(R.id.unsynced_removal).removeAllViews()
+        requireView().findViewById<TextView>(R.id.unsynced_heading).isVisible = false
+        for (row in listing.rows) {
+            val title = row.owner?.name ?: getString(R.string.notes_store_unmatched)
             // A discard of this store that did not finish goes on only by a Retry: the Snackbar's while the screen
             // holds its result, else the row's own, from the store's state, which outlives the screen.
             val stopped = UnsyncedNotesDiscardPolicy.notFinished(row.directory, model.result.value)
-            summary = if (stopped) {
+            val summary = if (stopped) {
                 getString(R.string.notes_discard_not_finished)
             } else if (row.stopped && row.answer != null) {
                 getString(R.string.notes_discard_not_finished_row)
@@ -119,22 +119,23 @@ class UnsyncedNotesFragment : PreferenceFragmentCompat() {
                 Text.Uncounted -> getString(R.string.notes_store_uncounted)
                 Text.Unlisted -> getString(R.string.notes_store_unlisted)
             }
-            isPersistent = false
             // A store whose read threw has nothing to confirm, and no Retry until it reads again, since the Retry's
             // discard counts first. When a discard of it stopped, its row still says that the discard did not finish.
             val answer = row.answer
-            isEnabled = answer != null && !stopped
-            if (answer != null) setOnPreferenceClickListener {
+            val card = screen.addRow(rowKey(row.directory), title, summary, actionable = answer != null && !stopped)
+            if (answer != null && !stopped) card.setOnClickListener {
                 // Asked again at the tap: the result can change before the rows are read again.
                 if (UnsyncedNotesDiscardPolicy.rowOpens(row.directory, model.result.value, model.answering)) {
                     // A store whose discard stopped is never asked anew, and never for an acknowledgement: the screen
                     // may no longer hold the confirmation the user gave, and the store may have deleted already.
                     if (row.stopped) model.retryStopped(row.directory, row.owner?.name)
+                    // Its texts, one by one, with the whole store's discard below them. A store that cannot be
+                    // listed has none to show.
+                    else if (answer.listed) showTexts(row.directory)
                     else ask(row.directory, row.owner?.name, answer)
                 }
-                true
             }
-        })
+        }
         // Read with the stores, in the same load, so "Nothing to show" never sits beside a row of the section.
         val section = model.section.value
         when {
@@ -145,39 +146,35 @@ class UnsyncedNotesFragment : PreferenceFragmentCompat() {
         if (section != null && !section.empty) addSection(section)
     }
 
+    private fun showTexts(directory: String) {
+        if (parentFragmentManager.isStateSaved) return
+        parentFragmentManager.beginTransaction()
+            .replace(android.R.id.content, StoredTextsFragment.newInstance(directory))
+            .addToBackStack(null)
+            .commit()
+    }
+
     /**
      * The removal section, last: the accounts Android settings can't remove right now, each with what stands in the
      * way, or one row when the accounts can't be read, under a heading that claims no refusal, as the guard may still
      * allow a removal then. A tap checks again.
      */
     private fun addSection(section: NotesRemovalSection.Section) {
-        val category = PreferenceCategory(requireContext()).apply {
-            key = KEY_REMOVAL
-            setTitle(if (section.accountsUnread) R.string.notes_removal_section_title_unread
+        requireView().findViewById<TextView>(R.id.unsynced_heading).apply {
+            setText(if (section.accountsUnread) R.string.notes_removal_section_title_unread
                 else R.string.notes_removal_section_title)
-            isPersistent = false
+            ViewCompat.setAccessibilityHeading(this, true)
+            isVisible = true
         }
-        preferenceScreen.addPreference(category)
-        if (section.accountsUnread) category.addPreference(Preference(requireContext()).apply {
-            key = KEY_REMOVAL_ACCOUNTS
-            setTitle(R.string.notes_removal_section_accounts)
-            isSingleLineTitle = false
-            isPersistent = false
-            setOnPreferenceClickListener {
-                model.load()
-                true
-            }
-        })
-        for (row in section.rows) category.addPreference(Preference(requireContext()).apply {
-            key = removalKey(row.name)
-            title = row.name
-            setSummary(NotesRemovalSection.summary(row.kind))
-            isPersistent = false
-            setOnPreferenceClickListener {
-                removal.open(row.type, row.name)
-                true
-            }
-        })
+        val category = requireView().findViewById<ViewGroup>(R.id.unsynced_removal)
+        if (section.accountsUnread) {
+            category.addRow(KEY_REMOVAL_ACCOUNTS, getString(R.string.notes_removal_section_accounts))
+                .setOnClickListener { model.load() }
+        }
+        for (row in section.rows) {
+            category.addRow(removalKey(row.name), row.name, getString(NotesRemovalSection.summary(row.kind)))
+                .setOnClickListener { removal.open(row.type, row.name) }
+        }
     }
 
     /** A new confirmation of the removal section, unless the screen's state is saved; it shows once. */
@@ -207,14 +204,24 @@ class UnsyncedNotesFragment : PreferenceFragmentCompat() {
 
     /** A last row with no action. */
     private fun addNote(key: String, @StringRes text: Int) {
-        preferenceScreen.addPreference(Preference(requireContext()).apply {
-            this.key = key
-            setTitle(text)
-            isSingleLineTitle = false
-            // Not selectable rather than disabled, so the text keeps full contrast (disabled rows dim).
-            isSelectable = false
-            isPersistent = false
-        })
+        requireView().findViewById<ViewGroup>(R.id.unsynced_stores).addRow(key, getString(text), actionable = false)
+    }
+
+    private fun ViewGroup.addRow(key: String, title: String, summary: String? = null, actionable: Boolean = true): View {
+        val card = layoutInflater.inflate(R.layout.unsynced_notes_row, this, false)
+        card.tag = key
+        // Every resume reads the device again. Never restore one store's text into another row.
+        card.isSaveFromParentEnabled = false
+        card.findViewById<TextView>(R.id.unsynced_title).text = title
+        card.findViewById<TextView>(R.id.unsynced_summary).apply {
+            text = summary
+            isVisible = summary != null
+        }
+        card.findViewById<View>(R.id.unsynced_next).isVisible = actionable
+        card.isFocusable = actionable
+        card.isClickable = actionable
+        addView(card)
+        return card
     }
 
     /** Shows the confirmation of [shown] for one store, unless that store's dialog of that step shows already. */
@@ -256,7 +263,6 @@ class UnsyncedNotesFragment : PreferenceFragmentCompat() {
         private const val KEY_ROW = "unsynced_notes:"
         internal const val KEY_OTHERS = "unsynced_notes_others"
         internal const val KEY_NONE = "unsynced_notes_none"
-        internal const val KEY_REMOVAL = "unsynced_notes_removal"
         internal const val KEY_REMOVAL_ACCOUNTS = "unsynced_notes_removal_accounts"
         private const val KEY_REMOVAL_ROW = "unsynced_notes_removal:"
 
@@ -264,14 +270,13 @@ class UnsyncedNotesFragment : PreferenceFragmentCompat() {
 
         internal fun removalKey(name: String) = KEY_REMOVAL_ROW + name
 
-        /** The stores and the removal section, read off the main thread, for the hub row and the sign-in item. */
+        /** The stores and the removal section, read off the main thread, for the entries that lead here. */
         private suspend fun readHub(app: Context) = withContext(Dispatchers.IO) {
             UnsyncedNotesStores.read(app) to NotesRemovalSection.read(app)
         }
 
         /**
-         * Whether the screen has anything to show: the rule that shows the Settings hub row ([refreshHubRow]), so
-         * false only when no store holds anything, can't be read or has a discard that did not finish, no other Notes
+         * Whether the screen has anything to show: false only when no store holds anything, can't be read or has a discard that did not finish, no other Notes
          * file was left unread, and no account is refused removal or the accounts can't be read
          * ([UnsyncedNotesEntry]).
          */
@@ -279,34 +284,6 @@ class UnsyncedNotesFragment : PreferenceFragmentCompat() {
             val (listing, removal) = readHub(app)
             val summary = UnsyncedNotesDiscardPolicy.hubSummary(listing)
             return summary != null || UnsyncedNotesDiscardPolicy.hubRemoval(summary, removal) != null
-        }
-
-        /**
-         * Reads the stores and the removal section off the main thread and shows the Settings hub's [row] only while
-         * some store holds anything, cannot be read, or has a discard that did not finish, with how many changes there
-         * are, or that not all of them could be counted; or, with no such store, while Android settings can't remove
-         * an account now or the accounts can't be read ([UnsyncedNotesDiscardPolicy.hubRemoval]), saying which.
-         * [fragment] calls it whenever it resumes, so a return from the screen shows what is there now.
-         */
-        internal fun refreshHubRow(fragment: Fragment, row: Preference) {
-            val app = fragment.requireContext().applicationContext
-            fragment.viewLifecycleOwner.lifecycleScope.launch {
-                val (listing, removal) = readHub(app)
-                if (!fragment.isAdded) return@launch
-                val summary = UnsyncedNotesDiscardPolicy.hubSummary(listing)
-                val removalOnly = UnsyncedNotesDiscardPolicy.hubRemoval(summary, removal)
-                row.isVisible = summary != null || removalOnly != null
-                row.summary = when (summary) {
-                    null -> when (removalOnly) {
-                        HubRemoval.REFUSED -> fragment.getString(R.string.settings_unsynced_notes_removal)
-                        HubRemoval.ACCOUNTS_UNREAD -> fragment.getString(R.string.settings_unsynced_notes_accounts)
-                        null -> null
-                    }
-                    is Text.Counted -> fragment.resources
-                        .getQuantityString(R.plurals.settings_unsynced_notes_summary, summary.count, summary.count)
-                    else -> fragment.getString(R.string.settings_unsynced_notes_uncounted)
-                }
-            }
         }
     }
 }
@@ -486,6 +463,9 @@ internal class UnsyncedNotesViewModel(app: Application) : AndroidViewModel(app) 
      */
     fun retryStopped(directory: String, label: String?) =
         discard(directory, label, UnsyncedNotes.NOTHING, retry = true)
+
+    /** The store in [directory] is counted now, and its confirmation shows for what it holds. */
+    fun askAgain(directory: String) = countAgain(directory)
 
     /**
      * An answer from a dialog made in another app process: the store in [directory] is read again, and

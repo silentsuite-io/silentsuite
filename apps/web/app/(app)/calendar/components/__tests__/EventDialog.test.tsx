@@ -6,6 +6,8 @@ import type { CalendarEvent } from '@silentsuite/core'
 import { deserializeCalendarEvent, serializeCalendarEvent } from '@silentsuite/core'
 import { expandEventRecurrence, fromVEvent, parseICalDateValue } from '@silentsuite/core'
 import { EventDialog, formatEventDateInput, formatEventTimeInput, parseEventDateInput, parseEventTimeInput } from '../EventDialog'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 const build = vi.hoisted(() => ({ android: false }))
@@ -17,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   deleteEvent: vi.fn(),
   updateRecurringEvent: vi.fn(),
   deleteRecurringEvent: vi.fn(),
+  hostedPlan: null as 'free' | null,
   onClose: vi.fn(),
   showErrorToast: vi.fn(),
   requestPermission: vi.fn(),
@@ -54,8 +57,8 @@ vi.mock('@/app/stores/use-calendar-store', () => ({
 }))
 
 vi.mock('@/app/stores/use-auth-store', () => ({
-  useAuthStore: function useAuthStore<T>(selector: (state: { canWrite: () => boolean }) => T): T {
-    return selector({ canWrite: () => true })
+  useAuthStore: function useAuthStore<T>(selector: (state: { canWrite: () => boolean; hostedPlan: 'free' | null }) => T): T {
+    return selector({ canWrite: () => true, hostedPlan: mocks.hostedPlan })
   },
 }))
 
@@ -160,9 +163,16 @@ describe('Android event editor Back', () => {
     expect(screen.getByPlaceholderText('Event title')).toHaveValue('Unsaved event title')
     expect(window.location.pathname).toBe('/calendar/')
 
-    window.history.back()
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit event' })).toBeNull())
-    expect(window.history.state).toEqual(calendarState)
+    // Back asks before the typed title is dropped, and asks again after it was kept.
+    for (const answer of ['Cancel', 'Discard']) {
+      window.history.back()
+      const question = await screen.findByRole('dialog', { name: 'Discard changes?' })
+      await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(2))
+      expect(screen.getByPlaceholderText('Event title')).toHaveValue('Unsaved event title')
+      fireEvent.click(within(question).getByRole('button', { name: answer }))
+      await waitFor(() => expect(window.history.state).toEqual(answer === 'Cancel' ? editorState : calendarState))
+    }
+    expect(screen.queryByRole('dialog', { name: 'Edit event' })).toBeNull()
   })
 
   it('rewinds the history entry when the editor is dismissed on screen', async () => {
@@ -186,6 +196,70 @@ describe('Android event editor Back', () => {
     await Promise.resolve()
     expect(window.history.length).toBe(length)
     expect(window.history.state).toEqual(calendarState)
+  })
+})
+
+describe('EventDialog typed text', () => {
+  beforeEach(() => { mocks.onClose.mockReset() })
+
+  it.each(['Escape', 'a click beside the form'])('asks before %s drops it', (way) => {
+    renderWithIntl(<EventDialog mode="create" onClose={mocks.onClose} />)
+    const go = () => way === 'Escape' ? fireEvent.keyDown(document, { key: 'Escape' })
+      : fireEvent.click(document.querySelector('[aria-hidden="true"].fixed')!)
+    const question = () => screen.queryByRole('dialog', { name: 'Discard changes?' })
+    fireEvent.change(screen.getByPlaceholderText('Event title'), { target: { value: 'Dentist' } })
+    go()
+    expect(question()).toBeVisible()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(question()).toBeNull()
+    expect(mocks.onClose).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByPlaceholderText('Event title'), { target: { value: '' } })
+    go()
+    expect(question()).toBeNull()
+    expect(mocks.onClose).toHaveBeenCalledOnce()
+  })
+})
+
+describe('EventDialog with calendars paused on Free', () => {
+  const settings = 'Free · Read-only. Choose the calendar you use in Settings.'
+  const paused = () => screen.queryByText((_, node) => node?.tagName === 'P' && node.textContent === settings)
+  const use = (editableCollections: string[]) => useFreeSelection.setState({ epoch: getAccountEpoch(), notes: null,
+    usage: { revision: 1, storagePercent: 1, editableCollections, ownedCollections: ['cal-a', 'cal-b'], incomingCollections: [] } })
+
+  beforeEach(() => {
+    mocks.hostedPlan = 'free'
+    mocks.createEvent.mockReset().mockResolvedValue({})
+  })
+  afterEach(() => {
+    mocks.hostedPlan = null
+    useFreeSelection.setState({ epoch: -1, usage: null, notes: null })
+  })
+
+  it('offers only the calendar in use, and saves there though the default is paused', async () => {
+    use(['cal-b'])
+    renderWithIntl(<EventDialog mode="create" onClose={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Work' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Family' })).toBeVisible()
+    expect(paused()).toBeNull()
+    fireEvent.change(screen.getByPlaceholderText('Event title'), { target: { value: 'Dentist' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(mocks.createEvent).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'cal-b' })))
+  })
+
+  it('opens an event of a paused calendar read-only, with delete, and says why', () => {
+    use(['cal-b'])
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={vi.fn()} />)
+    expect(screen.getByPlaceholderText('Event title')).toHaveAttribute('readonly')
+    expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled()
+    expect(paused()).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Delete event' })).toBeEnabled()
+  })
+
+  it('cannot save a new event while no calendar is chosen', () => {
+    use([])
+    renderWithIntl(<EventDialog mode="create" onClose={vi.fn()} />)
+    expect(screen.getByRole('button', { name: 'Done' })).toBeDisabled()
+    expect(paused()).toBeVisible()
   })
 })
 
@@ -1045,8 +1119,8 @@ describe('EventDialog details fit narrow screens', () => {
     expect(labelsCell.querySelector('svg[class*="lucide-tag"]'), 'labels field icon').not.toBeNull()
     expect(within(labelsCell).getAllByRole('textbox').length).toBeGreaterThan(0)
 
-    // Two columns from sm stay as they are.
-    expect(grid.className).toContain('sm:grid-cols-[minmax(0,1fr)_auto]')
+    // Equal columns from sm keep the location readable with large text.
+    expect(grid.className).toContain('sm:grid-cols-2')
     // Below sm the single column is explicit and may shrink to the card width.
     expect(grid.className).toMatch(/(^|\s)(grid-cols-1|grid-cols-\[minmax\(0,1fr\)\])(\s|$)/)
   })

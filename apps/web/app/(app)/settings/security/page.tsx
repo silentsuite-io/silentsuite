@@ -17,6 +17,8 @@ import { normalizeServerUrl } from '@/app/lib/server-url'
 import { withSessionLock } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { DeleteAccountSection } from '@/app/(app)/settings/security/delete-account-section'
 import { TwoFactorSection, useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
 import { MfaCodeField, mfaFactor, useMfaErrorText, useReauthFailureText } from '@/app/components/mfa-code-field'
@@ -60,19 +62,20 @@ function useAccountMode(user: User | null): AccountMode {
 // Validation (same rules as signup)
 // ---------------------------------------------------------------------------
 
+// The messages are keys of SettingsSecurity.
 const passwordSchema = z
   .object({
-    currentPassword: z.string().min(1, 'Current password is required'),
+    currentPassword: z.string().min(1, 'passwordRequired'),
     newPassword: z
       .string()
-      .min(8, 'Password must be at least 8 characters')
-      .regex(/[A-Z]/, 'Must contain an uppercase letter')
-      .regex(/[a-z]/, 'Must contain a lowercase letter')
-      .regex(/[0-9]/, 'Must contain a number'),
+      .min(8, 'passwordLength')
+      .regex(/[A-Z]/, 'passwordUpper')
+      .regex(/[a-z]/, 'passwordLower')
+      .regex(/[0-9]/, 'passwordNumber'),
     confirmNewPassword: z.string(),
   })
   .refine((data) => data.newPassword === data.confirmNewPassword, {
-    message: 'Passwords do not match',
+    message: 'passwordMismatch',
     path: ['confirmNewPassword'],
   })
 
@@ -191,6 +194,7 @@ function recoveryAvailable(status: MfaStatus | null, listed: MfaMethod[] | undef
 }
 
 function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: MfaStatus | null; onRecoveryCodeSent: () => void }) {
+  const t = useTranslations('SettingsSecurity')
   const [success, setSuccess] = useState(false)
   const [apiError, setApiError] = useState<string | null>(null)
   const [mfaAsked, setMfaAsked] = useState(false)
@@ -251,17 +255,17 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
       const liveUsername = liveAccount?.user?.username
       const email = user && typeof liveUsername === 'string' && liveUsername ? liveUsername : null
       if (!email) {
-        throw new Error('Unable to determine your account email. Please sign in again.')
+        throw new Error(t('noEmail'))
       }
       const mode = classifyAccountMode(user)
       const serverUrl = resolveAccountServerUrl(mode, liveAccount?.serverUrl)
       if (!serverUrl) {
-        throw new Error("We couldn't confirm which server this account uses. Please sign in again.")
+        throw new Error(t('noServer'))
       }
       // Every later step must still act for this account; another login or a
       // logout in another tab can happen while this flow is waiting.
       const owner = captureAccountOwner()
-      const accountChanged = () => new Error('Your account changed during the password update. Please sign in again.')
+      const accountChanged = () => new Error(t('accountChanged'))
 
       const core = await import('@silentsuite/core')
 
@@ -285,8 +289,8 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
           }
           const failure = reauthFailure(err)
           if (failure.kind === 'account-changed') throw accountChanged()
-          if (failure.kind === 'wrong-password') throw new Error('Current password is incorrect')
-          throw new Error(reauthFailureText(failure) ?? 'Failed to change password. Please try again.')
+          if (failure.kind === 'wrong-password') throw new Error(t('wrongPassword'))
+          throw new Error(reauthFailureText(failure) ?? t('changeFailed'))
         }
       }
 
@@ -310,7 +314,7 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
           showMfaError(stepUp)
           return
         }
-        throw new Error('Failed to change password. Please try again.')
+        throw new Error(t('changeFailed'))
       } finally {
         // A recovery code may now be used up: refresh the count on the 2FA card.
         if (factor?.method === 'recovery') onRecoveryCodeSent()
@@ -365,47 +369,47 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
       // confirmed, the warning alone reports the changed password.
       setSuccess(!billingWarning)
       if (billingWarning) {
-        setApiError('Password changed, but other sessions may not have been signed out.')
+        setApiError(t('passwordSessions'))
       }
       reset()
       setMfaCode('')
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : 'Something went wrong')
+      setApiError(err instanceof Error ? err.message : t('somethingWrong'))
     }
   }
 
   return (
     <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4">
-      <h2 className="text-sm font-semibold text-[rgb(var(--foreground))]">Change Password</h2>
+      <h2 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('changePassword')}</h2>
 
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-3">
         <div className="space-y-1">
           <label htmlFor="currentPassword" className="block text-xs text-[rgb(var(--muted))]">
-            Current password
+            {t('currentPassword')}
           </label>
           <Input id="currentPassword" type="password" {...register('currentPassword')} />
           {errors.currentPassword && (
-            <p className="text-xs text-red-400">{errors.currentPassword.message}</p>
+            <p className="text-xs text-red-400">{t(errors.currentPassword.message as string)}</p>
           )}
         </div>
 
         <div className="space-y-1">
           <label htmlFor="newPassword" className="block text-xs text-[rgb(var(--muted))]">
-            New password
+            {t('newPassword')}
           </label>
           <Input id="newPassword" type="password" {...register('newPassword')} />
           {errors.newPassword && (
-            <p className="text-xs text-red-400">{errors.newPassword.message}</p>
+            <p className="text-xs text-red-400">{t(errors.newPassword.message as string)}</p>
           )}
         </div>
 
         <div className="space-y-1">
           <label htmlFor="confirmNewPassword" className="block text-xs text-[rgb(var(--muted))]">
-            Confirm new password
+            {t('confirmPassword')}
           </label>
           <Input id="confirmNewPassword" type="password" {...register('confirmNewPassword')} />
           {errors.confirmNewPassword && (
-            <p className="text-xs text-red-400">{errors.confirmNewPassword.message}</p>
+            <p className="text-xs text-red-400">{t(errors.confirmNewPassword.message as string)}</p>
           )}
         </div>
 
@@ -422,12 +426,39 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
         )}
         {mfaError && <p role="alert" className="text-xs text-red-400">{mfaErrorText(mfaError)}</p>}
         {apiError && <p className="text-xs text-red-400">{apiError}</p>}
-        {success && <p className="text-xs text-[rgb(var(--success-text))]">Password updated successfully. Other sessions have been signed out.</p>}
+        {success && <p className="text-xs text-[rgb(var(--success-text))]">{t('passwordUpdated')}</p>}
 
         <Button type="submit" disabled={isSubmitting} size="sm" className="max-md:min-h-[44px]">
-          {isSubmitting ? 'Updating...' : 'Update password'}
+          {isSubmitting ? t('updating') : t('updatePassword')}
         </Button>
       </form>
+    </section>
+  )
+}
+
+/** Opens Android's own password screen for exactly this account. */
+function AndroidPasswordSection() {
+  const t = useTranslations('SettingsSecurity')
+  const mfa = useTranslations('TwoFactor')
+  const [failed, setFailed] = useState(false)
+  const open = async () => {
+    setFailed(false)
+    const client = connectAndroidSettings()
+    try {
+      if (!client) throw new Error('unavailable')
+      await client.request({ operation: 'openPasswordChange', args: {} })
+    } catch {
+      setFailed(true)
+    } finally {
+      client?.close()
+    }
+  }
+  return (
+    <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-2">
+      <Button type="button" variant="outline" size="sm" className="max-md:min-h-[44px]" onClick={() => { void open() }}>
+        {t('changePassword')}
+      </Button>
+      {failed && <p role="alert" className="text-xs text-red-400">{mfa('errFailed')}</p>}
     </section>
   )
 }
@@ -492,7 +523,9 @@ function WebSecurityPage() {
       <TwoFactorSection {...mfa} />
       <RestoreDiagnosticsSection />
       {/* A status that is not confirmed counts as unknown: the server asks for a code if needed. */}
-      <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />
+      {/* On the user's own server Android holds the session, which a change made here would replace. */}
+      {isAndroidOwnServer() ? <AndroidPasswordSection />
+        : <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />}
       {!isAndroidBundle && accountMode !== 'unresolved' && (
         // Remount on a mode or account change so an open dialog never carries over.
         <DeleteAccountSection key={`${accountMode}:${user?.id ?? 'none'}`} mode={accountMode} mfaEnabled={mfa.check === 'known' && mfa.status?.enabled} />

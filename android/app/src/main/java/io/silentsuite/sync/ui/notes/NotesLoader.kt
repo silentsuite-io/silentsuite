@@ -18,15 +18,12 @@ import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.InvalidAccountException
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.FreeNotes
-import io.silentsuite.sync.notes.NotesNetwork
-import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.edit.HeldReason
 import io.silentsuite.sync.notes.edit.NoteMetaCodec
 import io.silentsuite.sync.notes.edit.NotePushPolicy
 import io.silentsuite.sync.notes.edit.PendingEntry
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.resource.LocalCalendar
-import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import java.io.IOException
 import java.util.logging.Level
@@ -112,12 +109,6 @@ data class NotebookContents(
 )
 
 /**
- * What decides whether a new note can be made in a notebook: [writable], [discardUnfinished] and [pending] as
- * [NotebookContents] has them.
- */
-data class NewNoteOffer(val writable: Boolean, val discardUnfinished: Boolean, val pending: PendingUnavailable?)
-
-/**
  * One row of the Unsynced text screen: local text the notebook list does not show, as one entry file.
  * [noteUid] is null when the file names no note. [version] is the entry's version as read, or null when
  * the file cannot be read; a discard is checked against it ([PendingNotesStore.discard]). [held] is the
@@ -129,7 +120,8 @@ data class NewNoteOffer(val writable: Boolean, val discardUnfinished: Boolean, v
  * it ([PendingNotesStore.Snapshot.permitUnreadable]). [mayStillSync]: a Notes run can still send this text
  * ([NotesOverlay.mayStillSync]). [digest] names the text shown ([PendingNotesStore.digestOf]), for a discard to
  * check. [damaged]: for a file that cannot be read, its whole-file checksum fails
- * ([PendingNotesStore.Read.Unreadable.damaged]).
+ * ([PendingNotesStore.Read.Unreadable.damaged]). [unserved]: no Notes run can send from this store, because its
+ * account is gone or uses the web editor ([StoredNotes]).
  */
 internal data class HeldTextRow(
     val file: String,
@@ -145,6 +137,7 @@ internal data class HeldTextRow(
     val digest: String? = null,
     val damaged: Boolean = false,
     val permitUnchecked: Boolean = false,
+    val unserved: Boolean = false,
 ) {
     /** Copy needs the text, decrypted here. */
     val canCopy: Boolean get() = body != null
@@ -153,7 +146,7 @@ internal data class HeldTextRow(
      * Try again ([PendingNotesStore.release]) applies only to held text the user can see, that no unfinished discard
      * covers, and that the permit does not hold back.
      */
-    val canTryAgain: Boolean get() = held != null && version != null && body != null && !discardConfirmed && !permitUnchecked
+    val canTryAgain: Boolean get() = !unserved && held != null && version != null && body != null && !discardConfirmed && !permitUnchecked
 
     /**
      * One note's own file goes on its own only when the user can see what goes and no run will ever send it, the rule
@@ -165,8 +158,11 @@ internal data class HeldTextRow(
     val canDiscard: Boolean get() {
         val uid = noteUid ?: return false
         if (file != "$uid.note" || !PendingNotesStore.isNoteUid(uid)) return false
-        return if (version == null) damaged else body != null && digest != null && (held != null || discardConfirmed || permitUnchecked)
+        return if (version == null) damaged else body != null && digest != null && (held != null || discardConfirmed || permitUnchecked || unserved)
     }
+
+    /** A move ends with this text's discard, so it needs both the text and the right to discard it. */
+    val canMove: Boolean get() = canCopy && canDiscard
 }
 
 /**
@@ -186,29 +182,6 @@ sealed class NotesLoad<out T> {
     object Failed : NotesLoad<Nothing>()
 }
 
-/**
- * What the notebook list's network line is decided on: the account's two Notes network settings,
- * the account's own Wi-Fi rule, and one reading of the network the device reports. Not a data class
- * on purpose: the account rule holds the saved network name, and nothing should print it.
- */
-internal class NotesNetworkState(
-    val settings: NotesNetworkPolicy.Settings,
-    val account: NotesNetworkPolicy.AccountRule,
-    val reading: NotesNetworkPolicy.Reading,
-)
-
-/** Process-local presentation data used by runtime tests; never persisted. */
-internal data class NotesRuntimeFixture(
-    val notebooks: List<NotebookRow>,
-    val notes: Map<String, List<NoteContent>>,
-    val unsyncedText: Int = 0,
-    val unreadable: Map<String, Int> = emptyMap(),
-    val held: List<HeldTextRow> = emptyList(),
-)
-
-@Volatile
-internal var notesFixtureOverride: ((Context, Account, String) -> NotesRuntimeFixture?)? = null
-
 /** Device tests only: runs in each load after the local changes were read and before the cache is, with no lock held. */
 @VisibleForTesting
 internal var afterLocalChangesReadForTesting: (() -> Unit)? = null
@@ -221,10 +194,6 @@ internal var afterLocalChangesReadForTesting: (() -> Unit)? = null
  */
 internal object NotesLoader {
     fun notebooks(context: Context, account: Account, creationId: String): NotesLoad<NotebookOverview> {
-        notesFixtureOverride?.let { fixture ->
-            return fixture(context, account, creationId)?.let { NotesLoad.Loaded(NotebookOverview(it.notebooks, it.unsyncedText)) }
-                ?: NotesLoad.Stale
-        }
         // Headers are enough to count, so no blob is kept and nothing is decrypted for the list. A store
         // that cannot be read, or whose discard stopped, is read as such, never as empty: the list then
         // says so (load). When anything after the store read fails, the local changes were still read, so
@@ -253,12 +222,6 @@ internal object NotesLoader {
     }
 
     fun notebook(context: Context, account: Account, creationId: String, notebookUid: String): NotesLoad<NotebookContents> {
-        notesFixtureOverride?.let { fixture ->
-            val data = fixture(context, account, creationId) ?: return NotesLoad.Stale
-            val row = data.notebooks.firstOrNull { it.uid == notebookUid } ?: return NotesLoad.Failed
-            val notes = data.notes[notebookUid].orEmpty().map { NoteRow(it.uid, it.title, previewOf(it.body), it.editedAt, it.sync) }
-            return NotesLoad.Loaded(NotebookContents(row, sortNotes(notes), data.unreadable[notebookUid] ?: 0))
-        }
         // One snapshot under the pending lock. This notebook's changes are read whole, so one whose blob
         // is damaged is marked here instead of counting by its header alone; only edits are decrypted. A pending
         // delete needs no blob: its header hides the row, and its whole-file checksum is still checked.
@@ -313,10 +276,6 @@ internal object NotesLoader {
     }
 
     fun note(context: Context, account: Account, creationId: String, notebookUid: String, noteUid: String): NotesLoad<NoteContent> {
-        notesFixtureOverride?.let { fixture ->
-            val data = fixture(context, account, creationId) ?: return NotesLoad.Stale
-            return data.notes[notebookUid]?.firstOrNull { it.uid == noteUid }?.let { NotesLoad.Loaded(it) } ?: NotesLoad.Failed
-        }
         val readPending = { store: PendingNotesStore ->
             val observed = store.observe(noteUid)
             val needsCopy = (observed.read as? PendingNotesStore.Read.Present)?.entry?.state == PendingEntry.State.UPSERT
@@ -348,27 +307,6 @@ internal object NotesLoader {
     }
 
     /**
-     * What the note list and a new note's editor decide New note on ([NoteEditing.offersNewNote]): whether the notebook
-     * accepts writes, and whether a discard of the whole pending store is unfinished, read from headers only.
-     */
-    fun newNote(context: Context, account: Account, creationId: String, notebookUid: String): NotesLoad<NewNoteOffer> {
-        notesFixtureOverride?.let { fixture ->
-            val data = fixture(context, account, creationId) ?: return NotesLoad.Stale
-            // The fixtures are presentation data for the read-only screens: no note is made over them.
-            data.notebooks.firstOrNull { it.uid == notebookUid } ?: return NotesLoad.Failed
-            return NotesLoad.Loaded(NewNoteOffer(writable = false, discardUnfinished = false, pending = null))
-        }
-        return load(context, account, creationId, { store -> store.snapshot { false } }) { cache, colMgr, pending ->
-            val collection = cache.collectionGet(colMgr, notebookUid)
-            val snapshot = (pending as? Pending.Read)?.value
-            val plan = HostedPlan.forId(creationId).free.value
-            val allowed = plan == null || (notebookUid in plan.editable &&
-                (notebookUid in plan.incoming || !FreeNotes.atLimit(plan, cache, colMgr, snapshot?.headers.orEmpty())))
-            NewNoteOffer(isWritable(collection.col) && allowed, snapshot?.discardUnfinished ?: false, pending.unavailable())
-        }
-    }
-
-    /**
      * What the Unsynced text screen shows: every local change the notebook list counts there ([NotesOverlay.unsynced]),
      * with its text where it can be read. Held text is read whole in the first store read; a change whose notebook
      * turns out not to accept writes is read after the cache, one entry at a time, so the other entries' blobs are
@@ -376,9 +314,6 @@ internal object NotesLoader {
      * stand-in, and the account's local keys: no network and no request.
      */
     fun heldText(context: Context, account: Account, creationId: String): NotesLoad<HeldTexts> {
-        notesFixtureOverride?.let { fixture ->
-            return fixture(context, account, creationId)?.let { NotesLoad.Loaded(HeldTexts(it.held)) } ?: NotesLoad.Stale
-        }
         val readPending = { store: PendingNotesStore -> store to store.snapshot { it.state == PendingEntry.State.HELD } }
         // With no notebook read, every change is listed. [colMgr] is there when only the notebooks failed, so the
         // text can still be decrypted through the stored notebook copies.
@@ -431,35 +366,6 @@ internal object NotesLoader {
                 }
             }
         }
-    }
-
-    /** Whether a Notes sync has ever succeeded for this account generation. Reads storage: call off the main thread. */
-    fun everSynced(context: Context, account: Account, creationId: String): Boolean {
-        val store = SyncStatusStore(context.applicationContext)
-        return store.status(store.identity(account, creationId), SyncStatusStore.Service.NOTES).lastSuccessAt != null
-    }
-
-    /**
-     * What the notebook list's network line is decided on (NotesNetworkPolicy.notice), or null when
-     * the account row is gone or the platform's answer could not be read; the list then shows no
-     * line. Reads account data and asks the platform which network it reports: call off the main
-     * thread. It sends nothing. The account data is read by account name, so the caller keeps the
-     * result only for the exact account generation it has checked itself. The Wi-Fi name is never
-     * read, as in a run (NotesNetwork.read).
-     */
-    fun network(context: Context, account: Account): NotesNetworkState? = try {
-        val appContext = context.applicationContext
-        val accountSettings = AccountSettings(appContext, account)
-        val rule = NotesNetworkPolicy.AccountRule(accountSettings.syncWifiOnly, accountSettings.syncWifiOnlySSID)
-        NotesNetworkState(AccountSettings.notesNetworkSettings(AccountManager.get(appContext), account), rule,
-            NotesNetwork.read(appContext))
-    } catch (_: InvalidAccountException) {
-        // The account row is gone. The load made with this reading ends as stale.
-        null
-    } catch (e: RuntimeException) {
-        // The class only: a platform message could name a network.
-        Logger.log.warning("The network could not be read for the notebook list: ${e.javaClass.name}")
-        null
     }
 
     /** What the notebook screen read under the pending lock, with the stored notebook copy. */

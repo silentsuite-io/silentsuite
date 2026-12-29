@@ -119,7 +119,6 @@ class LoginLifecycleContractTest {
         assertTrue(source.contains("openSetup() { startActivity(PostLoginSetupActivity.newIntent(requireContext(), account, expectedId)) }"))
         assertTrue(source.contains("val row = ExactAccountIdentity(account.type, account.name, expectedId)"))
         assertTrue(source.contains("startActivity(HomeActivity.newIntent(requireContext(), row))"))
-        assertFalse(source.contains("AccountActivity"))
         assertTrue(source.contains("creationId = if (savedInstanceState == null)"))
         assertTrue(source.contains("savedInstanceState.getString(KEY_CREATION_ID)?.takeIf"))
         assertTrue(source.contains("java.util.UUID.fromString(value)"))
@@ -180,9 +179,9 @@ class LoginLifecycleContractTest {
         val runnerReference = Regex("ReactiveCircus/android-emulator-runner@([0-9a-f]{40})").find(job)
 
         assertTrue(job.contains("contents: read"))
-        assertEquals(5, Regex("""api-level: 29\n\s+arch: x86""").findAll(job).count())
+        assertEquals(4, Regex("""api-level: 29\n\s+arch: x86""").findAll(job).count())
         assertEquals(
-            listOf("mixed", "account-dashboard", "first-run-setup", "status-routes", "sibling-routes"),
+            listOf("account-dashboard", "first-run-setup", "status-routes", "sibling-routes"),
             Regex("""api-level: 29\n\s+arch: x86\n\s+shard: (\S+)""").findAll(job).map { it.groupValues[1] }.toList()
         )
         assertEquals(1, Regex("""api-level: 35\n\s+arch: x86_64""").findAll(job).count())
@@ -191,7 +190,6 @@ class LoginLifecycleContractTest {
         assertEquals(1, Regex("""api-level: 36\n\s+arch: x86_64\n\s+shard: launcher-recovery""").findAll(job).count())
         assertEquals(1, Regex("""api-level: 36\n\s+arch: x86_64\n\s+shard: status-routes""").findAll(job).count())
         assertEquals(1, Regex("""api-level: 36\n\s+arch: x86_64\n\s+shard: sibling-routes""").findAll(job).count())
-        assertEquals(1, Regex("shard: mixed").findAll(job).count())
         assertEquals(0, Regex("shard: remaining").findAll(job).count())
         assertEquals(1, Regex("shard: all").findAll(job).count())
         assertTrue(job.contains("""name: Account recreation (API ${'$'}{{ matrix.api-level }}, ${'$'}{{ matrix.arch }}, ${'$'}{{ matrix.shard }})"""))
@@ -206,7 +204,7 @@ class LoginLifecycleContractTest {
         assertTrue(navigationWrapper.contains("settings get secure navigation_mode"))
         assertTrue(job.contains("""name: account-recreation-androidTest-api${'$'}{{ matrix.api-level }}-${'$'}{{ matrix.arch }}-${'$'}{{ matrix.shard }}-${'$'}{{ github.sha }}"""))
         listOf(
-            "app:connectedDebugAndroidTest", "focused-runtime-ledger-v1.json", "len(set(tests)) != 520",
+            "app:connectedDebugAndroidTest", "focused-runtime-ledger-v1.json", "len(set(tests)) != 432",
             "-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true",
             "-PrequireEtebase16Kb=true", "--no-daemon"
         ).forEach { command -> assertTrue(runtimeScript.contains(command)) }
@@ -224,24 +222,18 @@ class LoginLifecycleContractTest {
     fun api36BackContractsUseDebugOnlyWebViewContentAndDispatcherCallbacks() {
         val appBuild = File("build.gradle").readText()
         val webView = File("src/main/java/io/silentsuite/sync/ui/WebViewActivity.kt").readText()
-        val importActivity = File("src/main/java/io/silentsuite/sync/ui/importlocal/ImportActivity.kt").readText()
         val runtime = File("src/androidTest/java/io/silentsuite/sync/ui/SiblingRoutesRuntimeTest.kt").readText()
 
         assertTrue(appBuild.contains("targetSdkVersion 36"))
-        listOf(webView, importActivity).forEach { source ->
-            assertFalse(source.contains("KeyEvent"))
-            assertFalse(source.contains("onKeyDown("))
-            assertTrue(source.contains("OnBackPressedCallback"))
-            assertTrue(source.contains("onBackPressedDispatcher.addCallback(this"))
-        }
+        assertFalse(webView.contains("KeyEvent"))
+        assertFalse(webView.contains("onKeyDown("))
+        assertTrue(webView.contains("OnBackPressedCallback"))
+        assertTrue(webView.contains("onBackPressedDispatcher.addCallback(this"))
         assertTrue(webView.contains("BuildConfig.DEBUG"))
         assertTrue(webView.contains("EXTRA_DEBUG_INITIAL_HTML"))
         assertTrue(webView.contains("debugWebViewClientOverride"))
         assertTrue(webView.contains("Constants.registrationUrl"))
         listOf(
-            "importDispatcherBackPopsNestedStackThenFinishesWithCanceledResult",
-            "importToolbarUpPopsNestedStackThenFinishesWithCanceledResult",
-            "importSystemBackPopsNestedStackThenFinishesWithCanceledResult",
             "webViewDispatcherBackConsumesLocalHistoryThenFinishes",
             "webViewToolbarUpFinishesInsteadOfTraversingLocalHistory",
             "webViewSystemBackConsumesLocalHistoryThenFinishes",
@@ -265,120 +257,26 @@ class LoginLifecycleContractTest {
     }
 
     @Test
-    fun dashboardRuntimePhaseControlIsPublishedAcrossInstrumentationAndLoaderThreads() {
-        val source = File("src/androidTest/java/io/silentsuite/sync/ui/AccountDashboardRuntimeTest.kt").readText()
-        val test = source.substringAfter(
-            "@Test fun requestedQueuedRunningSettlingAndTerminalStatesNeverFlashGenericAttention()"
-        ).substringBefore("@Test fun freshContactsGenerationFinishesBeforeChildDispatchOrCompletion()")
-
-        assertTrue(test.contains("val phase = AtomicInteger(0)"))
-        assertTrue(test.contains("phase.get() == 1"))
-        assertTrue(test.contains("phase.get() == 2"))
-        listOf(1, 2, 3).forEach { phase ->
-            assertTrue(test.contains("phase.set($phase)"))
-        }
-        assertFalse(test.contains("var phase = 0"))
-    }
-
-    @Test
     fun freshEmulatorShardsAreBoundedDisjointAndExactlyCoverRuntimeMethods() {
         val runtimeScript = File("../scripts/run-focused-runtime-tests.sh").readText()
         assertTrue(runtimeScript.contains("focused-runtime-ledger-v1.json"))
-        assertTrue(runtimeScript.contains("if len(set(tests)) != 520 or len(tests) != len(set(tests))"))
+        assertTrue(runtimeScript.contains("if len(set(tests)) != 432 or len(tests) != len(set(tests))"))
         listOf(
-            "\"29:mixed\": 1", "\"29:requested\": 1", "\"29:account-dashboard\": 41",
-            "\"35:all\": 520", "\"36:account-dashboard\": 36", "\"36:launcher-recovery\": 7",
-            "\"36:first-run-setup\": 41", "\"36:sibling-routes\": 158", "\"36:status-routes\": 278",
-            "[1, 1, 41, 41, 158, 278]", "API 29 execution shards are not a disjoint cover of the canonical runtime ledger",
+            "\"29:account-dashboard\": 30",
+            "\"35:all\": 432", "\"36:account-dashboard\": 22", "\"36:launcher-recovery\": 8",
+            "\"36:first-run-setup\": 41", "\"36:sibling-routes\": 136", "\"36:status-routes\": 225",
+            "[30, 41, 136, 225]", "API 29 execution shards are not a disjoint cover of the canonical runtime ledger",
         ).forEach { assertTrue(runtimeScript.contains(it)) }
         assertTrue(runtimeScript.contains("api29_account_dashboard_selectors=\"\$(ledger_selectors '29:account-dashboard')\""))
         assertFalse(runtimeScript.contains("remaining_selectors"))
         assertTrue(runtimeScript.contains("all_selectors=\"\$(ledger_selectors '35:all')\""))
         assertFalse(runtimeScript.contains("other77_selectors"))
         assertFalse(runtimeScript.contains("focused_classes="))
-        assertEquals(listOf("600", "600", "1500", "1500", "1800", "1500", "2400", "1800", "1800", "1800", "1800", "1800"),
+        assertEquals(listOf("1500", "1500", "1800", "1500", "2400", "1800", "1800", "1800", "1800", "1800"),
             Regex("""timeout --signal=TERM --kill-after=10s (\d+)s""")
                 .findAll(runtimeScript).map { it.groupValues[1] }.toList())
-        assertTrue(600 + 1500 < 45 * 60 && 2400 < 45 * 60)
-        assertTrue(runtimeScript.indexOf("trap restore_requested_results EXIT") <
-            runtimeScript.indexOf("""class="${'$'}{requested_selector}""""))
-        assertTrue(runtimeScript.indexOf("\n  save_requested_results",
-            runtimeScript.indexOf("""class="${'$'}{requested_selector}""")) <
-            runtimeScript.indexOf("""class="${'$'}{api29_account_dashboard_selectors}""""))
-        assertTrue(runtimeScript.contains("connected/api29-requested"))
+        assertTrue(2400 < 45 * 60)
         assertFalse(runtimeScript.contains("api21_batch_"))
-        assertTrue(runtimeScript.contains("""if [[ "${'$'}{status}" -eq 0 && "${'$'}{restore_status}" -ne 0 ]]"""))
     }
 
-    @Test
-    fun dashboardLifecycleObservationAvoidsRepeatedActivityScenarioPolling() {
-        val source = File("src/androidTest/java/io/silentsuite/sync/ui/AccountDashboardRuntimeTest.kt").readText()
-        // Ends at the next test method, so this is exactly the lifecycle method's body.
-        val lifecycle = source.substringAfter(
-            "@Test fun requestedQueuedRunningSettlingAndTerminalStatesNeverFlashGenericAttention()"
-        ).substringBefore("@Test fun ")
-        val observerPoll = source.substringAfter("private fun waitForObservedText(")
-            .substringBefore("private fun waitForText(")
-
-        assertEquals(6, Regex("scenario\\.onActivity").findAll(lifecycle).count())
-        assertEquals(1, Regex("addTextChangedListener").findAll(lifecycle).count())
-        assertTrue(lifecycle.contains("observe(R.id.dashboard_overall_status, overallText)"))
-        assertTrue(lifecycle.contains("observe(R.id.caldav_status, caldavText)"))
-        assertTrue(lifecycle.contains("waitForObservedText("))
-        assertFalse(lifecycle.contains("waitForText(scenario"))
-        assertFalse(lifecycle.contains("assertNoGenericAttention(scenario)"))
-        assertTrue(lifecycle.contains("SyncLifecycleWindows(interruptionAfterMillis = Long.MAX_VALUE)"))
-        assertFalse(lifecycle.contains("lifecycle-diagnostic"))
-        assertTrue(observerPoll.contains("AtomicReference<String>"))
-        assertTrue(observerPoll.contains("System.nanoTime()"))
-        assertFalse(observerPoll.contains("scenario.onActivity"))
-    }
-
-    @Test
-    fun mixedDashboardObserversPrecedeMutationAndAvoidPostRefreshBarriers() {
-        val source = File("src/androidTest/java/io/silentsuite/sync/ui/AccountDashboardRuntimeTest.kt").readText()
-        val mixed = source.substringAfter(
-            "@Test fun mixedActiveAndSiblingActionableOrTransientIssuesKeepCurrentHeadlineAndSecondaryIssue()"
-        ).substringBefore("@Test fun futureLifecycleRebasesAndNearestDeadlineExpiresWithoutAnotherPlatformEvent()")
-
-        assertEquals(1, Regex("scenario\\.onActivity").findAll(mixed).count())
-        assertEquals(1, Regex("addTextChangedListener").findAll(mixed).count())
-        assertTrue(mixed.indexOf("scenario.onActivity") < mixed.indexOf("val store = SyncStatusStore(context)"))
-        assertTrue(mixed.contains("observe(R.id.dashboard_overall_status, overallText)"))
-        assertTrue(mixed.contains("observe(R.id.caldav_status, caldavText)"))
-        assertTrue(mixed.contains("observe(R.id.carddav_status, carddavText)"))
-        assertEquals(4, Regex("waitForObservedText\\(").findAll(mixed).count())
-        assertFalse(mixed.contains("waitForText(scenario"))
-        assertTrue(mixed.contains("val dashboardActivity = AtomicReference<AccountActivity>()"))
-        assertTrue(mixed.contains("dashboardActivity.set(activity)"))
-        assertTrue(mixed.contains("activity.runOnUiThread { activity.refresh() }"))
-        assertFalse(mixed.substringAfter("val store = SyncStatusStore(context)").contains("scenario.onActivity"))
-        assertTrue(mixed.contains("assertEquals(syncing, overallText.get())"))
-        assertTrue(mixed.contains("assertEquals(syncing, caldavText.get())"))
-        assertTrue(mixed.contains("assertEquals(issue, carddavText.get())"))
-        assertTrue(mixed.contains("val calendarRefreshing = AtomicBoolean(false)"))
-        assertTrue(mixed.contains("it.refreshing = calendarRefreshing.get()"))
-        assertTrue(mixed.indexOf("calendarRefreshing.set(true)") <
-            mixed.indexOf("val store = SyncStatusStore(context)"))
-        assertTrue(mixed.contains("calendarRefreshing.set(false)"))
-        assertTrue(mixed.indexOf("calendarRefreshing.set(false)") >
-            mixed.indexOf("categories.forEachIndexed"))
-        assertTrue(mixed.contains("dashboard_status_never_synced"))
-        assertFalse(mixed.contains("mixed-diagnostic"))
-        assertFalse(source.contains("helper-diagnostic"))
-    }
-
-    @Test
-    fun sharedDashboardTextWaitUsesOneActivityScenarioBarrierAndEventDrivenPolling() {
-        val source = File("src/androidTest/java/io/silentsuite/sync/ui/AccountDashboardRuntimeTest.kt").readText()
-        val helper = source.substringAfter("private fun waitForText(")
-            .substringBefore("private fun assertNoGenericAttention")
-
-        assertEquals(1, Regex("scenario\\.onActivity").findAll(helper).count())
-        assertTrue(helper.contains("addTextChangedListener"))
-        assertTrue(helper.contains("AtomicReference<String>"))
-        assertTrue(helper.contains("System.nanoTime()"))
-        assertTrue(helper.contains("SystemClock.sleep(50)"))
-        assertFalse(helper.contains("repeat(200)"))
-    }
 }

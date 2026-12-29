@@ -413,7 +413,7 @@ describe('Security page account action on the hosted frontend with a self-hosted
       </NextIntlClientProvider>,
     )
 
-    expect(html).toContain('Change Password')
+    expect(html).toContain('Change password')
     expect(html).not.toContain('Delete my account')
     expect(html).not.toContain('This action is permanent')
     expect(html).not.toContain('Sign out of this device')

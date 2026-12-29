@@ -1,7 +1,11 @@
 package io.silentsuite.sync.ui.account
 
+import io.silentsuite.sync.notes.NotesNetworkPolicy.Blocker
 import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.ui.AccountInfo
+import io.silentsuite.sync.ui.webapp.notesNetworkHold
+import io.silentsuite.sync.ui.webapp.notesSyncLabel
 import io.silentsuite.sync.ui.webapp.reduceWebHomeState
 import io.silentsuite.sync.ui.webapp.webHomePresentation
 import org.junit.Assert.assertEquals
@@ -63,6 +67,33 @@ class AccountDashboardStateTest {
             reduceAccountDashboardState(input(status = historicalFailure, pending = true)).state)
         assertEquals(AccountDashboardState.QUEUED,
             reduceAccountDashboardState(input(status = SyncStatusStore.Status(), pending = true)).state)
+    }
+
+    @Test fun `Notes settings show real work before an automatic network hold`() {
+        val notes = AccountInfo.ServiceInfo()
+        fun label() = notesSyncLabel(notes, master = true, loadFailed = false)
+        val wifi = setOf(Blocker.NOTES_SETTING)
+        assertEquals(AccountDashboardLabel.CHECKING, notesSyncLabel(null, true, false))
+        assertEquals(AccountDashboardLabel.STORAGE, notesSyncLabel(null, true, true))
+        assertEquals(AccountDashboardLabel.NEVER_SYNCED, label())
+        assertEquals("wifi", notesNetworkHold(label(), wifi))
+        notes.status = SyncStatusStore.Status(lastSuccessAt = 1)
+        assertEquals(AccountDashboardLabel.SYNCED, label())
+        assertEquals("wifi", notesNetworkHold(label(), setOf(Blocker.ACCOUNT_WIFI_ONLY)))
+        assertEquals("savedWifi", notesNetworkHold(label(), wifi + Blocker.ACCOUNT_NETWORK_NAME))
+        assertNull(notesNetworkHold(label(), emptySet()))
+        notes.pending = true
+        assertEquals(AccountDashboardLabel.QUEUED, label())
+        assertNull(notesNetworkHold(label(), wifi))
+        notes.refreshing = true
+        assertEquals(AccountDashboardLabel.SYNCING, label())
+        assertNull(notesNetworkHold(label(), wifi))
+        notes.refreshing = false
+        notes.pending = false
+        notes.status = SyncStatusStore.Status(lastFailureAt = 2,
+            lastFailureCategory = SyncStatusStore.FailureCategory.NETWORK)
+        assertEquals(AccountDashboardLabel.NETWORK, label())
+        assertNull(notesNetworkHold(label(), wifi))
     }
 
     @Test fun `work that only waits keeps the last result on the web home`() {
@@ -259,43 +290,6 @@ class AccountDashboardStateTest {
             it.serviceIndex == 0 && it.state == AccountDashboardState.INTERRUPTED &&
                 it.category == SyncStatusStore.FailureCategory.INTERRUPTED
         })
-    }
-
-    @Test fun `headline explains the missing task app only while no other issue takes its detail line`() {
-        val success = AccountDashboardModel(AccountDashboardState.SUCCESS)
-        val offline = AccountDashboardModel(AccountDashboardState.TRANSIENT,
-            failure = SyncStatusStore.FailureCategory.NETWORK)
-        val noTaskApp = AccountDashboardModel(AccountDashboardState.BLOCKED, AccountDashboardBlock.PROVIDER)
-        fun headline(vararg services: AccountDashboardModel) =
-            presentAccountDashboard(aggregateAccountDashboard(services.toList()), null)
-
-        assertTrue(headline(success, success, noTaskApp).explainsTaskApp)
-        assertEquals(AccountDashboardLabel.TASK_APP_NEEDED, headline(offline, success, noTaskApp).label)
-        assertFalse(headline(offline, success, noTaskApp).explainsTaskApp)
-        assertFalse(headline(success, success, success).explainsTaskApp)
-    }
-
-    @Test fun `a network hold replaces an up to date headline and nothing else`() {
-        fun headline(vararg services: AccountDashboardModel) =
-            presentAccountDashboard(aggregateAccountDashboard(services.toList()), 5)
-        val success = AccountDashboardModel(AccountDashboardState.SUCCESS)
-        val offline = AccountDashboardModel(AccountDashboardState.TRANSIENT,
-            failure = SyncStatusStore.FailureCategory.NETWORK)
-        val current = headline(success, success, success, success)
-        val notesHeld = listOf(false, false, false, true)
-
-        assertEquals(3, heldServiceIndex(current, notesHeld))
-        assertNull(heldServiceIndex(current, List(4) { false }))
-        assertNull(heldServiceIndex(headline(offline, success, success, success), notesHeld))
-
-        val held = current.heldByNetwork()
-        assertEquals(AccountDashboardIcon.PAUSED, held.icon)
-        assertEquals(AccountDashboardTone.NEUTRAL, held.tone)
-        assertEquals(AccountDashboardAction.SYNC_NOW, held.action)
-        val deduper = MeaningfulDashboardTransitionDeduper()
-        assertTrue(deduper.shouldAnnounce(current))
-        assertTrue(deduper.shouldAnnounce(held))
-        assertFalse(deduper.shouldAnnounce(held))
     }
 
     @Test fun `restored aggregate safety never reports success for incomplete service sets`() {

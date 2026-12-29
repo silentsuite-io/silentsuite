@@ -39,17 +39,14 @@ tests = sorted(
     for class_name, methods in ledger["classes"].items()
     for method in methods
 )
-if len(set(tests)) != 520 or len(tests) != len(set(tests)):
+if len(set(tests)) != 432 or len(tests) != len(set(tests)):
     raise SystemExit(f"bad canonical runtime ledger size: {len(tests)}")
-
-mixed = [tuple(pair) for pair in ledger["shards"]["29:mixed"]]
-requested = [pair for pair in tests if pair[1] == "requestedQueuedRunningSettlingAndTerminalStatesNeverFlashGenericAttention"]
 
 def owned(key):
     owners = set(ledger["shards"][key])
     return [pair for pair in tests if pair[0] in owners]
 
-# API 29 runs canonical-minus-mixed on fresh emulators split by the API 36 class owners.
+# API 29 runs the whole ledger on fresh emulators split by the API 36 class owners.
 api29_groups = {
     "29:first-run-setup": "36:first-run-setup",
     "29:sibling-routes": "36:sibling-routes",
@@ -57,21 +54,15 @@ api29_groups = {
 }
 # API 36 runs the launcher recovery class on its own fresh emulator; API 29 keeps it with the dashboard.
 api29_dashboard_owners = set(ledger["shards"]["36:account-dashboard"]) | set(ledger["shards"]["36:launcher-recovery"])
-api29_account_dashboard = [pair for pair in tests if pair[0] in api29_dashboard_owners and pair not in set(mixed + requested)]
-api29_partition = [mixed, requested, api29_account_dashboard] + [owned(api29_groups[key]) for key in sorted(api29_groups)]
+api29_account_dashboard = [pair for pair in tests if pair[0] in api29_dashboard_owners]
+api29_partition = [api29_account_dashboard] + [owned(api29_groups[key]) for key in sorted(api29_groups)]
 api29_pairs = [pair for part in api29_partition for pair in part]
-if ledger["shards"]["29:remaining"] != "canonical-minus-mixed":
-    raise SystemExit("unsupported API 29 coverage contract")
-if [len(part) for part in api29_partition] != [1, 1, 41, 41, 158, 278]:
+if [len(part) for part in api29_partition] != [30, 41, 136, 225]:
     raise SystemExit(f"bad API 29 partition sizes: {[len(part) for part in api29_partition]}")
 if len(api29_pairs) != len(set(api29_pairs)) or set(api29_pairs) != set(tests):
     raise SystemExit("API 29 execution shards are not a disjoint cover of the canonical runtime ledger")
 
-if mode == "29:mixed":
-    selected = mixed
-elif mode == "29:requested":
-    selected = requested
-elif mode == "29:account-dashboard":
+if mode == "29:account-dashboard":
     selected = api29_account_dashboard
 elif mode == "35:all":
     selected = tests
@@ -82,15 +73,13 @@ else:
     raise SystemExit(f"unsupported ledger selector mode: {mode}")
 
 expected = {
-    "29:mixed": 1,
-    "29:requested": 1,
-    "29:account-dashboard": 41,
-    "35:all": 520,
-    "36:account-dashboard": 36,
+    "29:account-dashboard": 30,
+    "35:all": 432,
+    "36:account-dashboard": 22,
     "36:first-run-setup": 41,
-    "36:launcher-recovery": 7,
-    "36:sibling-routes": 158,
-    "36:status-routes": 278,
+    "36:launcher-recovery": 8,
+    "36:sibling-routes": 136,
+    "36:status-routes": 225,
 }[mode]
 if len(selected) != expected:
     raise SystemExit(f"bad selector count for {mode}: {len(selected)}")
@@ -98,8 +87,6 @@ print(",".join(f"{class_name}#{method}" for class_name, method in selected))
 PY
 }
 
-mixed_selector="$(ledger_selectors '29:mixed')"
-requested_selector="$(ledger_selectors '29:requested')"
 api29_account_dashboard_selectors="$(ledger_selectors '29:account-dashboard')"
 all_selectors="$(ledger_selectors '35:all')"
 api36_account_dashboard_selectors="$(ledger_selectors '36:account-dashboard')"
@@ -170,12 +157,9 @@ import json, pathlib, re, subprocess, sys
 ledger_path, mode, nonce, output, run, attempt, job, checkout = sys.argv[1:]
 ledger=json.loads(pathlib.Path(ledger_path).read_text(encoding="utf-8"))
 tests=sorted((c,m) for c, methods in ledger["classes"].items() for m in methods)
-mixed=[tuple(pair) for pair in ledger["shards"]["29:mixed"]]
-requested=[pair for pair in tests if pair[1] == "requestedQueuedRunningSettlingAndTerminalStatesNeverFlashGenericAttention"]
 api29_groups={"29:first-run-setup":"36:first-run-setup","29:sibling-routes":"36:sibling-routes","29:status-routes":"36:status-routes"}
-if mode == "29:mixed": selected=mixed
-elif mode == "29:account-dashboard":
-    owners=set(ledger["shards"]["36:account-dashboard"]) | set(ledger["shards"]["36:launcher-recovery"]); selected=[pair for pair in tests if pair[0] in owners and pair not in set(mixed + requested)]
+if mode == "29:account-dashboard":
+    owners=set(ledger["shards"]["36:account-dashboard"]) | set(ledger["shards"]["36:launcher-recovery"]); selected=[pair for pair in tests if pair[0] in owners]
 elif mode in api29_groups:
     owners=set(ledger["shards"][api29_groups[mode]]); selected=[pair for pair in tests if pair[0] in owners]
 elif mode == "35:all": selected=tests
@@ -306,55 +290,8 @@ prepare_api29_runtime() {
   fi
 }
 
-if [[ "${api_level}:${shard}" == "29:mixed" ]]; then
-  timeout --signal=TERM --kill-after=10s 600s \
-    ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${mixed_selector}" "${scenario_args[@]}"
-elif [[ "${api_level}:${shard}" == "29:account-dashboard" ]]; then
+if [[ "${api_level}:${shard}" == "29:account-dashboard" ]]; then
   prepare_api29_runtime
-  temp_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
-  mkdir -p "${temp_root}"
-  requested_results="$(mktemp -d "${temp_root%/}/pr567-api29-requested.XXXXXX")"
-  requested_saved=0
-
-  save_requested_results() {
-    if [[ -d "app/build/outputs/androidTest-results/connected" ]]; then
-      cp -R "app/build/outputs/androidTest-results/connected/." "${requested_results}/" || return $?
-    fi
-    requested_saved=1
-  }
-
-  restore_requested_results() {
-    status=$?
-    set +e
-    trap - EXIT
-    if [[ "${requested_saved}" -eq 0 ]]; then
-      save_requested_results
-      save_status=$?
-      if [[ "${status}" -eq 0 && "${save_status}" -ne 0 ]]; then
-        status="${save_status}"
-      fi
-    fi
-    mkdir -p "app/build/outputs/androidTest-results/connected/api29-requested"
-    mkdir_status=$?
-    if [[ "${status}" -eq 0 && "${mkdir_status}" -ne 0 ]]; then
-      status="${mkdir_status}"
-    fi
-    cp -R "${requested_results}/." "app/build/outputs/androidTest-results/connected/api29-requested/"
-    restore_status=$?
-    if [[ "${status}" -eq 0 && "${restore_status}" -ne 0 ]]; then
-      status="${restore_status}"
-    fi
-    device_profile "exit-${status}"
-    exit "${status}"
-  }
-  trap restore_requested_results EXIT
-
-  device_profile before || true
-  timeout --signal=TERM --kill-after=10s 600s \
-    ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${requested_selector}" "${scenario_args[@]}"
-  save_requested_results
-  device_profile between || true
-
   timeout --signal=TERM --kill-after=10s 1500s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api29_account_dashboard_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:first-run-setup" ]]; then

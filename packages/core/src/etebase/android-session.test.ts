@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 
 // Only synthetic keys and fake bearers. Never point this transport at a network.
 const root = 'https://etebase-fake.invalid/';
+let expectedServer = root;
 const asset = new URL('../../../../android/app/src/androidTest/assets/web-session.json', import.meta.url);
 const type = 'etebase.vevent';
 const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
@@ -18,7 +19,7 @@ class Transport {
   onload?: () => void;
 
   open(method: string, url: string) {
-    const prefix = root + 'api/v1/';
+    const prefix = expectedServer + 'api/v1/';
     if (!url.startsWith(prefix)) throw new Error('Unexpected SDK destination');
     this.route = method + ' ' + url.slice(prefix.length);
   }
@@ -45,7 +46,7 @@ beforeAll(async () => {
 });
 afterAll(() => vi.unstubAllGlobals());
 
-async function generate(name: string) {
+async function generate(name: string, server = root) {
   const username = name + '@example.invalid';
   const token = 'synthetic-login-' + name;
   let signup: any;
@@ -75,10 +76,10 @@ async function generate(name: string) {
       default: throw new Error('Unexpected generation request');
     }
   };
-  await core.signUp(root, username, 'synthetic-password');
-  const login = await core.logIn(root, username, 'synthetic-password');
+  await core.signUp(server, username, 'synthetic-password');
+  const login = await core.logIn(server, username, 'synthetic-password');
   const saved = await core.saveSession(login);
-  const replacement = await core.restoreSession(root, saved);
+  const replacement = await core.restoreSession(server, saved);
   replacement.authToken = 'synthetic-rotated';
   const rotated = await core.saveSession(replacement);
   const collections = login.getCollectionManager();
@@ -166,3 +167,27 @@ it('restores and decrypts Android\'s own save of a handed-over session with the 
   expect(native.saved !== first.saved).toBe(true);
   await verify('first', { ...first, saved: native.saved }, second);
 });
+
+
+// Match the Android client's bounded list request on a server behind a path prefix.
+// A root-relative SDK request would silently bypass the selected installation.
+it('keeps the custom port and path for a collection read after restoring a saved account', async () => {
+  const server = 'https://sync.example.invalid:8443/work/one/';
+  expectedServer = server;
+  try {
+    const vector = await generate('prefix', server);
+    const restored = await core.restoreSession(server, vector.saved);
+    expect(restored.serverUrl).toBe(server);
+    const requests: string[] = [];
+    respond = (route, _auth, body) => {
+      requests.push(route);
+      expect(Object.keys(decode(body) as object)).toEqual(['collectionTypes']);
+      return [200, { data: [], done: true, stoken: 'empty' }];
+    };
+    const result = await restored.getCollectionManager().list(type, { limit: 1 });
+    expect(result.data).toEqual([]);
+    expect(requests).toEqual(['POST collection/list_multi/?limit=1']);
+  } finally {
+    expectedServer = root;
+  }
+}, 60_000);

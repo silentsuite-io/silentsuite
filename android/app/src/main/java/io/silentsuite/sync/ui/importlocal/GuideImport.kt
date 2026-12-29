@@ -4,10 +4,13 @@ import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentProviderClient
 import android.content.Context
+import android.content.ContentResolver
+import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.ContactsContract
 import at.bitfire.ical4android.AndroidCalendar
+import at.bitfire.ical4android.TaskProvider
 import com.etebase.client.CollectionAccessLevel
 import com.etebase.client.FetchOptions
 import io.silentsuite.sync.AccountSettings
@@ -20,6 +23,9 @@ import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.birthdays.BirthdayCollections
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.resource.LocalTaskList
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
+import io.silentsuite.sync.utils.TaskProviderHandling
 import io.silentsuite.sync.syncadapter.SessionTokenCapture
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
@@ -34,7 +40,7 @@ internal class GuideImport(
     private val context: Context,
     private val account: Account,
     private val generation: String,
-    val calendar: Boolean,
+    private val domain: Type,
 ) {
     companion object {
         fun deviceReady(snapshot: SystemSyncPolicy.Snapshot, type: SystemSyncPolicy.Type): Boolean {
@@ -58,10 +64,14 @@ internal class GuideImport(
         }
     }
     data class Review(val targets: List<Target>, val sources: List<Source>, val phoneOnly: Int,
-                      val hosted: Boolean, val free: FreePlan?)
+                      val hosted: Boolean, val free: FreePlan?, val file: Boolean, val revision: Long)
 
-    private val type = if (calendar) Constants.ETEBASE_TYPE_CALENDAR else Constants.ETEBASE_TYPE_ADDRESS_BOOK
-    private val domain = if (calendar) SystemSyncPolicy.Type.CALENDAR else SystemSyncPolicy.Type.CONTACTS
+    private val calendar = domain == Type.CALENDAR
+    private val type = when (domain) {
+        Type.CALENDAR -> Constants.ETEBASE_TYPE_CALENDAR
+        Type.CONTACTS -> Constants.ETEBASE_TYPE_ADDRESS_BOOK
+        Type.TASKS -> Constants.ETEBASE_TYPE_TASKS
+    }
     private val policy = SystemSyncPolicy(context)
     private val store = SyncStatusStore(context)
     private val owner = store.identity(account, generation)
@@ -76,7 +86,7 @@ internal class GuideImport(
             WebTransfers.complete(store.status(owner, SyncStatusStore.Service.valueOf(domain.name)))
     }
 
-    private fun provider() = checkNotNull(resolver.acquireContentProviderClient(uri))
+    private fun provider() = if (domain == Type.TASKS) null else checkNotNull(resolver.acquireContentProviderClient(uri))
 
     private fun bookId(book: LocalAddressBook): String {
         check(AccountManager.get(context).getUserData(book.account, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_IDENTITY)
@@ -84,16 +94,30 @@ internal class GuideImport(
         return checkNotNull(book.importGeneration(context))
     }
 
-    private fun targetId(client: ContentProviderClient, uid: String): String? =
-        if (calendar) {
+    private fun targetId(client: ContentProviderClient?, uid: String): String? {
+        if (domain == Type.TASKS) {
+            val name = TaskProviderHandling.getWantedTaskSyncProvider(context) ?: return null
+            return TaskProvider.acquire(context, name)?.use { provider ->
+                val list = LocalTaskList.findByName(account, provider, LocalTaskList.Factory, uid) ?: return null
+                val cache = EtebaseLocalCache.getInstance(context, account.name)
+                val token = synchronized(cache) { cache.collectionLoadStoken(uid) }
+                // A reinstalled or switched task app may not have applied the shared cursor.
+                if (!token.isNullOrBlank() && list.completedListing().needsReplay(token)) return null
+                "${name.authority}:${list.id}"
+            }
+        }
+        checkNotNull(client)
+        return if (calendar) {
             val result = DeviceImporter.destinationCalendar(account, client, uid)
             if (result is DeviceImporter.Destination.Ready) result.collection.id.toString() else null
         } else {
             val result = DeviceImporter.destinationAddressBook(context, account, client, uid)
             if (result is DeviceImporter.Destination.Ready) bookId(result.collection) else null
         }
+    }
 
-    private fun sources(): List<Source> {
+    fun sources(): List<Source> {
+        check(domain != Type.TASKS)
         if (!calendar) return DeviceImporter.contactSources(resolver).map {
             Source(it, null, "${it.name} · ${it.type}", false)
         }
@@ -108,7 +132,8 @@ internal class GuideImport(
             }
     }
 
-    fun review(selected: Target? = null): Review {
+    fun review(selected: Target? = null, file: Boolean = false): Review {
+        require(file || domain != Type.TASKS)
         check(ready())
         val settings = AccountSettings(context, account)
         val url = checkNotNull(settings.uri?.toString()?.toHttpUrlOrNull())
@@ -119,8 +144,9 @@ internal class GuideImport(
         HttpClient.Builder(context, settings).build().use { client ->
             val capture = SessionTokenCapture()
             val http = client.okHttpClient
+            // Capture before an interceptor can answer the authenticated request locally.
             val manager = EtebaseLocalCache.getEtebase(context,
-                http.newBuilder().addInterceptor(capture).build(), settings).collectionManager
+                http.newBuilder().apply { interceptors().add(0, capture) }.build(), settings).collectionManager
             val remote = selected?.let { manager.fetch(it.uid) }
             if (remote != null) {
                 check(remote.uid == selected?.uid && remote.verify() && !remote.isDeleted &&
@@ -161,38 +187,49 @@ internal class GuideImport(
                         }
                     }
                 }
-            } finally { provider.release() }
-            val options = if (targets.isEmpty()) emptyList() else sources()
-            val phoneOnly = if (calendar) 0 else DeviceImporter.phoneOnlyContactCount(resolver)
+            } finally { provider?.release() }
+            val options = if (file || targets.isEmpty()) emptyList() else sources()
+            val phoneOnly = if (file || calendar) 0 else DeviceImporter.phoneOnlyContactCount(resolver)
             check(ready() && revision == cache.collectionWrites())
-            return Review(targets, options, phoneOnly, hosted, free)
+            return Review(targets, options, phoneOnly, hosted, free, file, revision)
         }
     }
 
     suspend fun copy(review: Review, target: Target, chosen: List<Source>, choose: suspend () -> DuplicateChoice,
-                     progress: (Int, Int) -> Unit, firstWrite: () -> Unit): ResultFragment.ImportResult {
-        require(chosen.isNotEmpty() && chosen.all { it in review.sources } && target in review.targets)
-        require(chosen.size == 1 || calendar && review.free != null)
+                     progress: (Int, Int) -> Unit, firstWrite: () -> Unit,
+                     file: Uri?, routeCurrent: () -> Boolean): ImportResult {
+        require(target in review.targets && review.file == (file != null))
+        if (file != null) {
+            require(file.scheme == ContentResolver.SCHEME_CONTENT && chosen.isEmpty())
+        } else {
+            require(chosen.isNotEmpty() && chosen.all { it in review.sources })
+            require(chosen.size == 1 || calendar && review.free != null)
+        }
         val cache = EtebaseLocalCache.getInstance(context, account.name)
         val revision = cache.collectionWrites()
+        if (file != null) check(revision == review.revision)
         val provider = provider()
-        val written = ResultFragment.ImportResult()
+        val written = ImportResult()
         val job = coroutineContext
         var confirmed = false
         var admitted = false
-        fun current(): Boolean {
+        fun localCurrent(): Boolean {
             job.ensureActive()
+            return routeCurrent() && ready() && cache.collectionWrites() == revision &&
+                (file == null || synchronized(cache) { cache.collectionLoadStoken(target.uid).isNullOrBlank() } == target.needsEmptyListing) &&
+                (!review.hosted || plan.free.value == review.free && !plan.limited.value) &&
+                targetId(provider, target.uid) == target.providerId
+        }
+        fun current(): Boolean {
+            // importBatch reaches this after parsing, duplicate inspection and any native confirmation.
             if (!confirmed) {
-                // importBatch calls this after duplicate inspection and any user prompt.
-                val fresh = this@GuideImport.review(target)
+                if (!localCurrent()) return false
+                val fresh = this@GuideImport.review(target, review.file)
                 check(fresh.hosted == review.hosted && fresh.free == review.free &&
                     fresh.targets.singleOrNull() == target && chosen.all { it in fresh.sources })
                 confirmed = true
             }
-            job.ensureActive()
-            return ready() && cache.collectionWrites() == revision &&
-                (!review.hosted || plan.free.value == review.free && !plan.limited.value) &&
-                targetId(provider, target.uid) == target.providerId
+            return localCurrent()
         }
         fun admitRow(): Boolean {
             if (!current()) return false
@@ -200,13 +237,23 @@ internal class GuideImport(
             if (!admitted) {
                 firstWrite()
                 admitted = true
-                job.ensureActive()
+                return current()
             }
             return true
         }
         try {
             check(ready())
-            if (calendar) {
+            if (file != null) {
+                check(localCurrent())
+                val identity = CollectionLifecycleIdentity.existing(account, generation, target.uid, type)
+                val input = checkNotNull(resolver.openInputStream(file))
+                input.use { it.guideReader(domain) { job.ensureActive() } }.use { reader ->
+                    importFileEntries(context, identity, null, reader, written, choose, progress, ::admitRow,
+                        GuideFileAccess(target, ::localCurrent, ::current))
+                }
+                written.e?.let { throw it }
+            } else if (calendar) {
+                checkNotNull(provider)
                 val destination = DeviceImporter.destinationCalendar(account, provider, target.uid)
                 check(destination is DeviceImporter.Destination.Ready && destination.collection.id.toString() == target.providerId)
                 val sources = chosen.map {
@@ -215,6 +262,7 @@ internal class GuideImport(
                 DeviceImporter.copyCalendars(GuideEvent.installation(context), sources, destination.collection,
                     ::admitRow, choose, written, progress)
             } else {
+                checkNotNull(provider)
                 val destination = DeviceImporter.destinationAddressBook(context, account, provider, target.uid)
                 check(destination is DeviceImporter.Destination.Ready && bookId(destination.collection) == target.providerId)
                 val source = LocalAddressBook(context, chosen.single().account, provider)
@@ -223,9 +271,9 @@ internal class GuideImport(
             check(current())
             return written
         } finally {
-            provider.release()
+            provider?.release()
             if (written.changed && CollectionLifecycleIdentity.existing(account, generation, target.uid, type).validate(context))
-                ResultFragment.syncAfterImport(context, account, written)
+                ImportResult.syncAfterImport(context, account, written)
         }
     }
 }

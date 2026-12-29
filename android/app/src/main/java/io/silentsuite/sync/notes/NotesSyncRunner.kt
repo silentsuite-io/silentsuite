@@ -36,6 +36,7 @@ import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SyncNotification
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
+import io.silentsuite.sync.widgets.WidgetNotes
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.UUID
@@ -121,13 +122,19 @@ internal object NotesSyncRunner {
         // off), Notes is off, or the exact account generation is gone: a same-name account that
         // replaced this one shares the cache directory, its cursors, and the discovery key.
         fun cancelled() = Thread.currentThread().isInterrupted || !request.stillScheduled()
-        fun stillWanted() = !cancelled() && NativeNotesCustody.canWrite(manager, account, creationId) &&
+        // Decided once: a run that starts under the web editor only fetches for the note widgets, and a run
+        // stops when the owner changes under it.
+        val owned = NativeNotesCustody.canWrite(manager, account, creationId)
+        fun stillWanted() = !cancelled() && if (owned) NativeNotesCustody.canWrite(manager, account, creationId) &&
             AccountSettings.notesEnabled(manager, account)
+            else NativeNotesCustody.webOwns(manager, account, creationId)
         val guard = SyncRunGuard(appContext, account, creationId, ::stillWanted)
         var listedCollections = false
         var push: NotePushStep.Result? = null
         try {
-            if (!AccountSettings.notesEnabled(manager, account)) {
+            val enabled = if (owned) AccountSettings.notesEnabled(manager, account)
+                else WidgetNotes.needsCopy(appContext, account, creationId)
+            if (!enabled) {
                 Logger.log.info("Notes sync skipped: Notes is off for this account")
                 finishWithoutOutcome()
                 return false
@@ -261,7 +268,8 @@ internal object NotesSyncRunner {
         guard: SyncRunGuard,
         choicesReady: Boolean,
     ): NotePushStep.Result? {
-        if (!guard.mayWrite()) return null
+        if (!guard.mayWrite() ||
+            !NativeNotesCustody.canWrite(AccountManager.get(context), account, creationId)) return null
         val store = PendingNotesStore.forIdentity(context, account.type, account.name, creationId)
         val waiting = waitingIn(store) ?: return null
         if (nothingToPush(waiting)) return null
@@ -417,7 +425,7 @@ internal object NotesSyncRunner {
      * are UNKNOWN, never PERMISSION, which means an Android permission the dashboard offers to grant.
      */
     internal fun pushFailureCategory(kind: String): SyncStatusStore.FailureCategory = when (kind) {
-        NotePushPolicy.FailureKind.TRANSIENT.name -> SyncStatusStore.FailureCategory.NETWORK
+        NotePushPolicy.FailureKind.TRANSIENT.name, NotePushPolicy.FailureKind.PLAN_LIMIT.name -> SyncStatusStore.FailureCategory.NETWORK
         NotePushPolicy.FailureKind.AUTHENTICATION.name -> SyncStatusStore.FailureCategory.AUTHENTICATION
         // The pending store or the Etebase cache, or a pending change this device could not read. A
         // change that cannot be built for its upload is held, not failed.

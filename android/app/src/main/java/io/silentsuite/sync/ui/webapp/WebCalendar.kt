@@ -55,6 +55,8 @@ internal class WebCalendar private constructor(private val context: Context) {
 
         override fun writeConsent(row: ExactAccountIdentity, value: String?) =
             AccountSettings.writeVerified(manager, row.account(), AccountSettings.KEY_WEB_CALENDAR_ENABLED, value)
+
+        override fun server(row: ExactAccountIdentity) = customServer(row, null)?.base?.toString()
     }
     private val profiles = WebCalendarProfiles(ledger::read, ledger::save, accounts, ::closeViews)
     private val listener = OnAccountsUpdateListener { reconcileRows() }
@@ -80,7 +82,7 @@ internal class WebCalendar private constructor(private val context: Context) {
                     manager.getUserData(row.account(), AccountSettings.KEY_URI),
                     Constants.etebaseServiceUrl,
                     bundle.syncServerOrigin,
-                ) -> Availability.HOSTED_ACCOUNT_REQUIRED
+                ) && customServer(row, bundle) == null -> Availability.HOSTED_ACCOUNT_REQUIRED
                 else -> Availability.AVAILABLE
             }
         }
@@ -154,6 +156,28 @@ internal class WebCalendar private constructor(private val context: Context) {
     fun ownProfile(row: ExactAccountIdentity): WebCalendarProfile? =
         records()?.singleOrNull { it.owner == row && it.live }
 
+    /** Check the hosted server independently of WebView support. On rollback only the owner qualifies. */
+    fun keptFor(row: ExactAccountIdentity, profile: WebCalendarProfile, bundle: WebAppBundle?): Boolean {
+        if (profile.state != WebCalendarProfileState.KEPT || !profile.sameAccount(row)) return false
+        if (bundle == null) return profile.owner == row
+        return webCalendarOperation(false) {
+            profile.server == accounts.server(row) &&
+                (WebAppAccountBinding.isHostedAccount(manager.getUserData(row.account(), AccountSettings.KEY_URI),
+                    Constants.etebaseServiceUrl, bundle.syncServerOrigin) || customServer(row, bundle) != null)
+        }
+    }
+
+    private fun customServer(row: ExactAccountIdentity, bundle: WebAppBundle?): CustomSyncServer? =
+        CustomServerHome.server(manager.getUserData(row.account(), AccountSettings.KEY_URI), bundle)
+
+    fun canReviewKept(row: ExactAccountIdentity, offer: WebCalendarOffer): Boolean {
+        if (!current(row)) return false
+        val copies = records() ?: return false
+        if (copies.any { it.owner == row && it.live && it.state != WebCalendarProfileState.KEPT }) return false
+        val kept = copies.singleOrNull(offer::matches) ?: return false
+        return keptFor(row, kept, if (canOpenInBuild()) bundle() else null)
+    }
+
     fun allowsRemoval(row: ExactAccountIdentity): Boolean = webCalendarOperation(false) {
         !accounts.current(row) || profiles.records().none { it.owner == row && it.live }
     }
@@ -174,6 +198,7 @@ internal class WebCalendar private constructor(private val context: Context) {
      * Restores the web-home profile of an account made by the web sign-in when consent was
      * interrupted, following [io.silentsuite.sync.ui.setup.SharedSessionRows.profileAction].
      * Kept data of another row with the same name is left for the user to review.
+     * A row on the user's own server has no marker; there only a sign-in that has not finished setup is repaired.
      */
     @MainThread
     fun repairShared(row: ExactAccountIdentity) {
@@ -199,6 +224,11 @@ internal class WebCalendar private constructor(private val context: Context) {
                     io.silentsuite.sync.ui.setup.SharedSessionRows.ProfileAction.ENABLE -> enable(row)
                     else -> Unit
                 }
+            } else if (marker == null && WebHome.setupPending(context, row) == true && profiles.enabledProfile(row) == null &&
+                bundle()?.let { customServer(row, it) } != null) {
+                val kept = profiles.records().filter { it.state == WebCalendarProfileState.KEPT && it.sameAccount(row) }
+                if (kept.isEmpty()) enable(row)
+                else kept.singleOrNull()?.takeIf { it.owner == row }?.let { recover(it.offer(), row) }
             }
         }
     }
@@ -223,12 +253,17 @@ internal class WebCalendar private constructor(private val context: Context) {
         }
 
     @MainThread
-    fun open(context: Context, row: ExactAccountIdentity, home: Boolean = false, upgrade: Boolean = false): Boolean {
+    fun open(context: Context, row: ExactAccountIdentity, home: Boolean = false, upgrade: Boolean = false,
+        path: String? = null): Boolean {
         val profile = enabledProfile(row) ?: return false
         val existing = views[profile.name]?.firstOrNull { it.isInternalView() }
         if (existing != null) {
-            if (upgrade) return false // Leave an existing Calendar window and its navigation alone.
-            if (existing === context) return true
+            // Leave an existing Calendar window and its navigation alone.
+            if (upgrade && !existing.isUpgrading) return false
+            if (existing === context) {
+                path?.let(existing::openDestination)
+                return true
+            }
             // Reordering matches the activity class, ignoring account extras. With several homes
             // in one task, reopen just the requested writer from its retained profile instead.
             val shared = views.values.any { group ->
@@ -238,6 +273,8 @@ internal class WebCalendar private constructor(private val context: Context) {
                 if (existing.isSetup) return false
                 existing.closeProfile()
             } else {
+                // The live page takes it when it resumes. An open editor there keeps its draft.
+                path?.let(existing::openDestination)
                 val reopen = Intent(existing.intent).apply { flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT }
                 if (context is Activity && context.taskId == existing.taskId) {
                     context.startActivity(reopen)
@@ -254,6 +291,7 @@ internal class WebCalendar private constructor(private val context: Context) {
         val intent = if (home || existing?.isHome == true) WebAppActivity.homeIntent(context, row.account(), row.creationId)
             else WebAppActivity.newIntent(context, row.account(), row.creationId)
         if (upgrade) intent.putExtra(WebAppActivity.EXTRA_UPGRADE, true)
+        if (path != null) intent.putExtra(WebAppActivity.EXTRA_DESTINATION, path)
         // Keep the launcher and web home together in Recents. claimView still owns writer exclusion.
         context.startActivity(intent)
         return true

@@ -83,6 +83,83 @@
             android:visibility="gone" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_browser"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/web_recovery_browser"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/web_recovery_summary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_sign_in"
+            style="@style/Widget.AppTheme.Material3.Button.Outlined"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/sign_in_again"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_certificate"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/app_settings_client_certificate"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_password"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/change_encryption_password_title" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_modes"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_permissions"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/dashboard_fix_permissions"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_interval"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/web_recovery_wifi"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="@dimen/touch_target_min"
+            android:saveEnabled="false"
+            android:text="@string/settings_sync_wifi_only"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_network"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_sync_wifi_only_ssid"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/web_recovery_sync"
             style="@style/Widget.AppTheme.Material3.Button.Outlined"
             android:layout_width="wrap_content"
@@ -98,6 +175,22 @@
             android:visibility="gone" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_data"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/web_calendar_data_title"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_notes"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/settings_unsynced_notes"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/web_recovery_report"
             style="@style/Widget.AppTheme.Material3.Button.Text"
             android:layout_width="wrap_content"
@@ -105,18 +198,24 @@
             android:text="@string/debug_info_title" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_switch"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/web_account_switch" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/web_recovery_add"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/navigation_drawer_add_account" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/web_recovery_sign_out"
             style="@style/Widget.AppTheme.Material3.Button.Text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/navigation_drawer_logout" />
-
-        <!-- Remove together with the native overview. -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/web_recovery_native"
-            style="@style/Widget.AppTheme.Material3.Button.Text"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/web_home_keep_android" />
     </LinearLayout>
 </ScrollView>

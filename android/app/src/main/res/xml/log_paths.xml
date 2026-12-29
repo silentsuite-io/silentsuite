@@ -10,5 +10,7 @@
 <paths>
     <!-- debug info can be deleted after it has been used, so let's use a cache dir -->
     <cache-path name="debug-info" path="debug-info/"/>
+    <!-- The log files, only while "Log to file" is on; see Logger. -->
+    <external-files-path name="debug" path="debug/"/>
     <cache-path name="calendar-invitations" path="calendar-invitations/"/>
 </paths>

@@ -26,20 +26,23 @@ internal var requestSyncDispatchOverride: ((Account?, String, Bundle) -> Unit)? 
 fun putSyncRequestId(extras: Bundle, requestId: String) = extras.putString(EXTRA_SYNC_REQUEST_ID, requestId)
 fun syncRequestId(extras: Bundle): String? = extras.getString(EXTRA_SYNC_REQUEST_ID)?.takeIf { it.isNotBlank() }
 
+/** True when at least one Android adapter or native Notes job accepted a request. */
 fun requestSync(
     context: Context,
     account: Account?,
     forceCollectionRefresh: Boolean = false,
     explicitRequestId: String? = null,
-    notesOnly: Boolean = false,
     userInitiated: Boolean = true,
-) {
-    // Notes alone, with no adapter recorded or dispatched: Sync now while an adapter sync runs.
-    val authorities = if (notesOnly) linkedMapOf<String, SyncStatusStore.Service>() else systemAuthorities(context)
+    expectedCreationId: String? = null,
+): Boolean {
+    val authorities = systemAuthorities(context)
     val policy = SystemSyncPolicy(context)
     val requestId = explicitRequestId ?: UUID.randomUUID().toString()
     val statusStore = account?.let { SyncStatusStore(context) }
-    val requestedIdentity = account?.let { statusStore?.identity(it) }
+    val requestedIdentity = account?.let {
+        if (expectedCreationId == null) statusStore?.identity(it)
+        else statusStore?.identity(it, expectedCreationId)
+    }
     // Notes is an in-app job without an authority; it joins the request only while enabled.
     val accountManager = AccountManager.get(context)
     val notesEnabled = account != null && AccountSettings.notesEnabled(accountManager, account)
@@ -47,7 +50,12 @@ fun requestSync(
         ?.let { accountManager.getUserData(it, AccountSettings.KEY_CREATION_ID) }
         ?.takeIf { account != null && NativeNotesCustody.canWrite(accountManager, account, it) }
 
-    policy.whileScheduling {
+    var dispatched = false
+    val current = policy.whileScheduling {
+        // A recovery screen can outlive removal and re-addition of the same account name.
+        if (expectedCreationId != null && (account == null || expectedCreationId.isBlank() ||
+                accountManager.getUserData(account, AccountSettings.KEY_CREATION_ID) != expectedCreationId))
+            return@whileScheduling false
         if (account != null)
             authorities.keys.retainAll { policy.allowsRequest(account, it, userInitiated) }
 
@@ -70,16 +78,23 @@ fun requestSync(
                 putSyncRequestId(extras, requestId)
                 putSyncMainIdentity(extras, it)
             }
-            val dispatch = { dispatchSync(account, authority, extras) }
+            val dispatch = {
+                dispatchSync(account, authority, extras)
+                dispatched = true
+            }
             if (account == null) dispatch()
             else policy.dispatch(account, authority, extras, userInitiated, dispatch)
         }
+        true
     }
+    if (!current) return false
 
-    if (account != null && notesCreationId != null) {
-        NotesSyncCoordinator.request(context, account, notesCreationId, NotesSyncPolicy.Trigger.MANUAL, requestId,
+    if (account != null && notesCreationId != null && (expectedCreationId == null || notesCreationId == expectedCreationId)) {
+        val notes = NotesSyncCoordinator.request(context, account, notesCreationId, NotesSyncPolicy.Trigger.MANUAL, requestId,
             forceRefresh = forceCollectionRefresh)
+        return dispatched || notes != NotesSyncPolicy.Decision.DROPPED
     }
+    return dispatched
 }
 
 private fun systemAuthorities(context: Context) = linkedMapOf(

@@ -41,6 +41,8 @@ internal class WebSettingsChannel(
     private val guide: WebGuideImport?,
     private val offerReady: () -> Boolean,
     private val upgradeSession: ((Boolean) -> Unit)? = null,
+    /** Runs when a document of this view was verified, whether or not the screen is in front. */
+    private val documentVerified: () -> Unit = {},
 ) {
     private val protectedPaths = if (setup) setOf(SETUP_PATH) else appPaths
 
@@ -60,8 +62,10 @@ internal class WebSettingsChannel(
     private var adoptedLoad = -1L
 
     private lateinit var scope: CoroutineScope
-    private var guideRevision = 0L
+    @Volatile private var guideRevision = 0L
     private var onTransfers = false
+    private var onStorage = false
+    private var reportPage: String? = null
 
     private fun invalidateGuide() {
         guideRevision++
@@ -98,18 +102,25 @@ internal class WebSettingsChannel(
     }
 
     fun navigationStarted() {
+        actions.leaveStorageReview()
+        onStorage = false
         invalidateGuide()
         onTransfers = false
         actions.invalidateReminders()
         navigation++
         committed = null
-        actions.invalidateNotesAttempt()
         actions.dismissConfirmation()
     }
 
     fun locationChanged(url: String) {
         val path = path(url)
         // Fragment changes stay in this document. Never invalidate unrelated notes or permission flows.
+        val storage = storageRoute(url)
+        if (onStorage && !storage) actions.leaveStorageReview()
+        onStorage = storage
+        val page = reportFragment(url)
+        if (reportPage != null && page != reportPage) actions.leaveReport()
+        reportPage = page
         val transfers = guideRoute(url)
         if (onTransfers && !transfers) invalidateGuide()
         onTransfers = transfers
@@ -120,7 +131,6 @@ internal class WebSettingsChannel(
         if (hadPath) {
             actions.invalidateReminders()
             routeRevision++
-            actions.invalidateNotesAttempt()
             actions.dismissConfirmation()
         }
     }
@@ -168,6 +178,7 @@ internal class WebSettingsChannel(
                 proof.load == loads.get() && isShippedPage(view.url, documentPaths) && currentRow() &&
                 served.compareAndSet(proof, null)) {
                 committed = proof
+                documentVerified()
                 refresh()
             }
         }
@@ -184,19 +195,26 @@ internal class WebSettingsChannel(
     }
 
     fun pause() {
-        invalidateGuide()
+        if (guide?.survivesPause != true) invalidateGuide()
         actions.invalidateReminders()
         resumed = false
-        actions.invalidateNotesAttempt()
+        actions.stopWaitingForNotes()
         actions.dismissConfirmation()
     }
 
     fun close() {
         closed = true
         contactsWriterObserver?.cancel()
+        actions.stopWaitingForNotes()
         navigationRefused()
         runCatching { WebViewCompat.removeWebMessageListener(view, WebSettingsProtocol.BRIDGE) }
     }
+
+    /** The page reads its presentation again and finds the waiting destination. */
+    fun destinationChanged() = refresh()
+
+    /** Android's part of the page state changed without the app leaving the screen. */
+    fun presentationChanged() = refresh()
 
     fun systemSyncChanged() {
         val document = committed ?: return
@@ -271,10 +289,16 @@ internal class WebSettingsChannel(
             send(reply, id, error = if (settings) Error.INVALID else Error.UNAVAILABLE)
             return
         }
-        if (!request.allowedOn(route, settings)) {
+        if (!request.allowedOn(route, settings) ||
+            (request.operation.reporting && !reportRoute(view.url, request))) {
             send(reply, id, error = Error.UNAVAILABLE)
             return
         }
+        val storage = request.operation == Operation.reviewWebAppData || request.operation == Operation.confirmWebDataDeletion
+        if (storage && !storageRoute(view.url)) return send(reply, id, error = Error.UNAVAILABLE)
+        if (storage) onStorage = true
+        if (request.operation == Operation.setAppLanguage && view.url?.substringAfter('#', "") != "appearance")
+            return send(reply, id, error = Error.UNAVAILABLE)
         if (request.operation.guide) {
             if (guide == null || !guideRoute(view.url)) return send(reply, id, error = Error.UNAVAILABLE)
             onTransfers = true
@@ -283,7 +307,10 @@ internal class WebSettingsChannel(
             scope.launch {
                 if (!current()) return@launch
                 try {
-                    val response = guide.run(request)
+                    val response = guide.run(request, ::current) {
+                        // Worker guard excludes focus, but navigation still revokes an approved copy.
+                        revision == guideRevision && document.load == loads.get()
+                    }
                     if (current()) send(reply, id, response)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -296,22 +323,31 @@ internal class WebSettingsChannel(
         // A permission confirmation must not survive a change of tab, mode or account.
         val systemType = request.systemTypeOn(settings)
         val androidSettings = route == "/settings/android/"
-        val pinned = systemType != null || request.operation.transfer || request.operation.syncRepair ||
-            request.operation == Operation.beginNotesHandoff || request.operation == Operation.openIntegrationPermissions ||
-            request.operation == Operation.readAccountSettings || request.operation == Operation.openAccountPicker
+        val accountPrompt = request.operation == Operation.openSignInAgain
+        val syncReport = reportFragment(view.url) == "system-sync" &&
+            (request.operation.reporting || request.operation == Operation.readAccountSettings)
+        val reportUrl = if (request.operation.reporting || syncReport) view.url else null
+        val pinned = accountPrompt || request.operation.reporting || systemType != null || request.operation.transfer || request.operation.syncRepair ||
+            request.operation == Operation.openIntegrationPermissions ||
+            request.operation == Operation.readAccountSettings || request.operation == Operation.openAccountPicker ||
+            request.operation == Operation.setCalendarWake || request.operation == Operation.openSystemApp
         val revision = routeRevision
         fun sameRoute() = admitted(document) &&
+            (!storage || (storageRoute(view.url) && revision == routeRevision)) &&
+            (reportUrl == null || reportUrl == view.url) &&
             (!pinned || (route == path(view.url) && revision == routeRevision)) &&
             (!settings || path(view.url) in settingsPaths)
+        val requiresRepairs = request.operation.syncRepair || (syncReport && request.operation.reporting)
         fun sameMode() = (systemType == null || actions.systemOnly(row, systemType)) &&
-            (!request.operation.syncRepair || actions.repairsEnabled(row))
-        actions.run(row, request, androidSettings, { sameRoute() && sameMode() }) { result, error ->
+            (!requiresRepairs || actions.repairsEnabled(row))
+        actions.run(row, request, androidSettings, { sameRoute() && sameMode() }, syncReport) { result, error ->
             if (sameRoute()) {
                 if (sameMode()) {
                     // A shipped URL alone does not establish that the account restored.
                     if (error == null && request.operation == Operation.readPresentation && request.args["restored"] == true) {
                         upgradeSession?.invoke(true)
-                        if (guide != null && result != null && offerReady() && ImportGuide.takeOffer(row.creationId))
+                        // Called for every restored session: Android's permission questions wait for it.
+                        if (offerReady() && guide != null && result != null && ImportGuide.takeOffer(row.creationId))
                             result.put("guideOffer", true)
                     }
                     send(reply, id, result, error)
@@ -319,6 +355,20 @@ internal class WebSettingsChannel(
                 else send(reply, id, error = Error.UNAVAILABLE)
             }
         }
+    }
+
+    /** The verified document on screen, also after a change of route inside it. Null from the next load on. */
+    fun verifiedLoad(): Long? = committed?.load?.takeIf { !closed && loads.get() == it && path(view.url) != null }
+
+    fun onStartPage(): Boolean = path(view.url) == bundle.startPath
+
+    fun canEnableMasterSync() = currentRow() && actions.canEnableMasterSync(row)
+
+    fun currentRouteGuard(): () -> Boolean {
+        val load = loads.get()
+        val revision = routeRevision
+        val url = view.url
+        return { !closed && loads.get() == load && routeRevision == revision && view.url == url }
     }
 
     fun onAppPage(): Boolean = committed?.let(::admitted) == true
@@ -360,6 +410,30 @@ internal class WebSettingsChannel(
                 field = value
             }
 
+        internal fun storageRoute(url: String?): Boolean = url != null && runCatching {
+            val uri = URI(url)
+            uri.rawPath == "/settings/android/" && uri.rawQuery == null && uri.rawFragment == "android-home"
+        }.getOrDefault(false)
+
+        internal fun reportFragment(url: String?): String? = runCatching {
+            val uri = URI(requireNotNull(url))
+            uri.rawFragment?.takeIf { uri.rawPath == "/settings/android/" && uri.rawQuery == null &&
+                (it == "help" || it == "system-sync") }
+        }.getOrNull()
+
+        private fun reportRoute(url: String?, request: WebSettingsProtocol.Request): Boolean {
+            val uri = url?.let { runCatching { URI(it) }.getOrNull() } ?: return false
+            if (uri.rawQuery != null) return false
+            val page = reportFragment(url)
+            return when {
+                request.operation == Operation.saveReportDraft || request.operation == Operation.readReportDraft -> page != null
+                "failure" in request.args || "includeSync" in request.args || request.args["action"] == "clear" ->
+                    page == "system-sync"
+                request.operation == Operation.useReport || request.args["scope"] == "report" -> page == "help"
+                else -> uri.rawFragment == "diagnostics" || uri.rawFragment == "advanced"
+            }
+        }
+
         internal fun guideRoute(url: String?): Boolean = url != null && runCatching {
             val uri = URI(url)
             uri.rawPath == "/settings/android/" && uri.rawQuery == null && uri.rawFragment == "transfers"
@@ -369,7 +443,7 @@ internal class WebSettingsChannel(
         internal fun refreshesBirthdays(path: String?) = path == "/settings/android/"
 
         private val settingsPaths = setOf("/settings/", "/settings/account/", "/settings/security/",
-            "/settings/sharing/", "/settings/experimental/", "/settings/android/")
+            "/settings/sharing/", "/settings/collection/", "/settings/experimental/", "/settings/android/")
         private val appPaths = settingsPaths + setOf("/calendar/", "/tasks/", "/contacts/", "/notes/")
         const val SETUP_PATH = "/setup/"
     }

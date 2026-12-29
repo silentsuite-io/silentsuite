@@ -1,6 +1,5 @@
 package io.silentsuite.sync.ui
 
-import io.silentsuite.sync.ui.account.AccountActivity
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
@@ -8,19 +7,18 @@ import android.app.Instrumentation
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
-import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.ui.setup.PostLoginSetupActivity
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.ui.setup.PostLoginStartupChecks
 import io.silentsuite.sync.ui.setup.PostLoginStartupOutcome
+import io.silentsuite.sync.ui.webapp.WebRecoveryActivity
 import io.silentsuite.sync.utils.AndroidCompat
 import java.net.URI
 import java.util.concurrent.CountDownLatch
@@ -46,32 +44,30 @@ class LauncherActiveAccountRuntimeTest {
         removeAccountAndWait(saved.account)
         assertOnlyRows(sibling.account)
 
-        launchFromLauncher { dashboard, login, setup ->
+        launchFromLauncher { entrance, login, setup ->
             assertEquals("Launcher routed to sign-in instead of the sole remaining account", 0, login.hits)
             assertEquals("A COMPLETE sibling must not be sent to setup", 0, setup.hits)
-            val activity = requireNotNull(dashboard)
+            val activity = requireNotNull(entrance)
             instrumentation.runOnMainSync {
                 assertEquals(Lifecycle.State.RESUMED, activity.lifecycle.currentState)
-                assertEquals(sibling.account.name, activity.title.toString())
-                assertEquals(sibling.account.name,
-                    activity.findViewById<TextView>(R.id.dashboard_account_identity).text.toString())
+                assertEquals(exact(sibling), activity.rowForTesting)
             }
         }
         assertSaved("The sole sibling's original generation must be persisted", sibling.account.name, sibling.generation)
         assertEquals(sibling.generation, manager.getUserData(sibling.account, AccountSettings.KEY_CREATION_ID))
     }
 
-    @Test fun launcherAfterExternalRemovalToRecoverySiblingRoutesToSetupNotDashboard() = withHarness { rows ->
+    @Test fun launcherAfterExternalRemovalToRecoverySiblingRoutesToSetupNotHome() = withHarness { rows ->
         val saved = rows.add("recovery-saved")
         val sibling = rows.add("recovery-sibling", state = PostLoginSetupState.RECOVERY_REQUIRED)
         saveExact(saved)
         removeAccountAndWait(saved.account)
         assertOnlyRows(sibling.account)
 
-        launchFromLauncher { dashboard, login, setup ->
+        launchFromLauncher { entrance, login, setup ->
             assertEquals("Launcher routed to sign-in instead of the sole remaining account", 0, login.hits)
             assertEquals("A recovery sibling must be routed to setup", 1, setup.hits)
-            assertNull("A recovery sibling must never open the dashboard", dashboard)
+            assertNull("A recovery sibling must never open the way in", entrance)
         }
         assertSaved("The recovery sibling's original generation must be persisted", sibling.account.name, sibling.generation)
         assertEquals(PostLoginSetupState.RECOVERY_REQUIRED, AccountSettings.setupState(manager, sibling.account, true))
@@ -91,10 +87,10 @@ class LauncherActiveAccountRuntimeTest {
                 manager, sibling.account, AccountSettings.KEY_CREATION_ID, replacementGeneration))
         }
 
-        launchFromLauncher { dashboard, login, _ ->
+        launchFromLauncher { entrance, login, _ ->
             assertEquals("The fallback commit was not witnessed by afterExactSetCommitForTest", 1, hookCalls)
-            assertEquals("A sibling replaced after the commit must not open a dashboard", 1, login.hits)
-            assertNull(dashboard)
+            assertEquals("A sibling replaced after the commit must not open the way in", 1, login.hits)
+            assertNull(entrance)
         }
         assertNotEquals("The replacement generation must never be persisted",
             replacementGeneration, savedCreationId())
@@ -110,10 +106,10 @@ class LauncherActiveAccountRuntimeTest {
         removeAccountAndWait(saved.account)
         assertOnlyRows(first.account, second.account)
 
-        launchFromLauncher { dashboard, login, setup ->
+        launchFromLauncher { entrance, login, setup ->
             assertEquals("Two eligible siblings must not be chosen between", 1, login.hits)
             assertEquals(0, setup.hits)
-            assertNull(dashboard)
+            assertNull(entrance)
         }
         assertSaved("An ambiguous launch must leave the saved identity unchanged", saved.account.name, saved.generation)
     }
@@ -125,10 +121,10 @@ class LauncherActiveAccountRuntimeTest {
         removeAccountAndWait(replaced.account)
         val replacement = rows.add("same-name", generation = "same-name-replacement", name = replaced.account.name)
         assertOnlyRows(replacement.account)
-        launchFromLauncher { dashboard, login, setup ->
+        launchFromLauncher { entrance, login, setup ->
             assertEquals("A same-name replacement generation must not be adopted", 1, login.hits)
             assertEquals(0, setup.hits)
-            assertNull(dashboard)
+            assertNull(entrance)
         }
         assertSaved("A same-name replacement must leave the saved identity unchanged",
             replaced.account.name, replaced.generation)
@@ -139,10 +135,10 @@ class LauncherActiveAccountRuntimeTest {
         val sibling = rows.add("same-name-sibling")
         assertOnlyRows(generationless.account, sibling.account)
         assertNull(manager.getUserData(generationless.account, AccountSettings.KEY_CREATION_ID))
-        launchFromLauncher { dashboard, login, setup ->
+        launchFromLauncher { entrance, login, setup ->
             assertEquals("A generationless same-name row must block the sibling fallback", 1, login.hits)
             assertEquals(0, setup.hits)
-            assertNull(dashboard)
+            assertNull(entrance)
         }
         assertSaved("A generationless same-name row must leave the saved identity unchanged",
             replaced.account.name, replaced.generation)
@@ -156,21 +152,92 @@ class LauncherActiveAccountRuntimeTest {
         assertOnlyRows(sibling.account)
 
         withMonitors { login, setup ->
-            ActivityScenario.launch<AccountActivity>(
-                AccountActivity.newIntent(context, saved.account, requireNotNull(saved.generation))
-            ).use { scenario ->
+            ActivityScenario.launch<HomeActivity>(HomeActivity.newIntent(context, exact(saved))).use { scenario ->
                 instrumentation.waitForIdleSync()
-                assertEquals("A stale explicit route must not open any dashboard", Lifecycle.State.DESTROYED, scenario.state)
+                assertEquals("A stale explicit route must not open anything", Lifecycle.State.DESTROYED, scenario.state)
                 assertEquals(0, setup.hits)
                 assertTrue(login.hits <= 1)
             }
         }
-        launchFromLauncher(saved) { dashboard, login, setup ->
-            assertNull("An old shortcut must not open another account", dashboard)
+        launchFromLauncher(saved) { entrance, login, setup ->
+            assertNull("An old shortcut must not open another account", entrance)
             assertEquals(1, login.hits)
             assertEquals(0, setup.hits)
         }
+        // A notification or widget posted for the removed account.
+        val gone = exact(saved)
+        val overview = instrumentation.addMonitor(WebRecoveryActivity::class.java.name, null, true)
+        try {
+            withMonitors { login, setup ->
+                for (route in listOf(AppRoutes.page(context, gone, AppRoutes.Page.ACCOUNT), AppRoutes.signOut(context, gone),
+                    AppRoutes.exact(context, saved.account, null, AppRoutes.Page.SYNC))) {
+                    ActivityScenario.launch<HomeActivity>(route).use { entry ->
+                        instrumentation.waitForIdleSync()
+                        assertEquals(Lifecycle.State.DESTROYED, entry.state)
+                    }
+                }
+                assertEquals("A stale route opens nothing while another account exists", 0,
+                    login.hits + setup.hits + overview.hits)
+            }
+        } finally {
+            instrumentation.removeMonitor(overview)
+        }
         assertSaved("A stale explicit route must leave the saved identity unchanged", saved.account.name, saved.generation)
+    }
+
+    /** Notifications of earlier versions still name the removed screens. The manifest keeps those names. */
+    @Test fun intentsForRemovedScreensLeadToTheirPlaceForExactlyThatAccount() = withHarness { rows ->
+        val row = rows.add("earlier")
+        val sibling = rows.add("earlier-sibling")
+        saveExact(sibling)
+        fun intent(name: String, extras: Intent.() -> Unit = {}) =
+            Intent().setClassName(context, "io.silentsuite.sync.ui.$name").apply(extras)
+        fun settings(category: String?, extras: Intent.() -> Unit = {}) = intent("AppSettingsActivity") {
+            putExtra("settings_category", category)
+            extras()
+        }
+        fun Intent.owner(id: String?, key: String = HomeActivity.EXTRA_CREATION_ID) {
+            putExtra(HomeActivity.EXTRA_ACCOUNT, row.account)
+            putExtra(key, id)
+        }
+        fun destination(intent: Intent) = AppRoutes.earlier(context, intent)?.let(AppRoutes::destination)
+        for (name in listOf("AppSettingsActivity", "etebase.CollectionActivity")) {
+            val info = context.packageManager.getActivityInfo(requireNotNull(intent(name).component), 0)
+            assertEquals(HomeActivity::class.java.name, info.targetActivity)
+            assertFalse("$name stays private", info.exported)
+        }
+        assertEquals(AppRoutes.Page.SYNC.path, destination(settings("sync") { owner(row.generation) }))
+        assertEquals(AppRoutes.Page.HELP.path, destination(settings("help")))
+        assertEquals(AppRoutes.Page.SYNC.path,
+            destination(intent("etebase.CollectionActivity") { owner(row.generation, "creationId") }))
+        assertEquals(UnsyncedNotesActivity::class.java.name, AppRoutes.earlier(context,
+            intent("AppSettingsActivity") { putExtra("unsynced_notes", true) })?.component?.className)
+        assertNull("the launcher name is no earlier screen", AppRoutes.earlier(context, intent("AccountActivity")))
+
+        fun open(intent: Intent, expected: Row?) = withMonitors { login, setup ->
+            val monitor = instrumentation.addMonitor(WebRecoveryActivity::class.java.name, null, false)
+            var opened: WebRecoveryActivity? = null
+            try {
+                ActivityScenario.launch<HomeActivity>(intent).use {
+                    instrumentation.waitForIdleSync()
+                    if (expected != null) {
+                        opened = monitor.waitForActivityWithTimeout(10_000) as? WebRecoveryActivity
+                        assertEquals(exact(expected), requireNotNull(opened).rowForTesting)
+                    } else assertEquals("a stale intent opens nothing", 0, monitor.hits)
+                    assertEquals(0, login.hits + setup.hits)
+                }
+            } finally {
+                instrumentation.removeMonitor(monitor)
+                instrumentation.runOnMainSync { opened?.finish() }
+                instrumentation.waitForIdleSync()
+            }
+        }
+        open(settings("sync") { owner("replaced-generation") }, null)
+        open(intent("etebase.CollectionActivity") { owner(null, "creationId") }, null)
+        assertSaved("A stale intent must leave the saved identity unchanged", sibling.account.name, sibling.generation)
+        open(settings("help"), sibling)
+        open(settings("sync") { owner(row.generation) }, row)
+        assertSaved("The named account becomes the active one", row.account.name, row.generation)
     }
 
     @Test fun existingInstallBootstrapThenLauncherAfterExternalRemovalOpensSoleSibling() = withHarness { rows ->
@@ -194,13 +261,13 @@ class LauncherActiveAccountRuntimeTest {
             assertEquals(PostLoginSetupState.COMPLETE, AccountSettings.setupState(manager, sibling.account, true))
             assertEquals(sibling.generation, manager.getUserData(sibling.account, AccountSettings.KEY_CREATION_ID))
 
-            launchFromLauncher { dashboard, login, setup ->
+            launchFromLauncher { entrance, login, setup ->
                 assertEquals("Launcher routed to sign-in instead of the sole remaining account", 0, login.hits)
                 assertEquals(0, setup.hits)
-                val activity = requireNotNull(dashboard)
+                val activity = requireNotNull(entrance)
                 instrumentation.runOnMainSync {
                     assertEquals(Lifecycle.State.RESUMED, activity.lifecycle.currentState)
-                    assertEquals(sibling.account.name, activity.title.toString())
+                    assertEquals(exact(sibling), activity.rowForTesting)
                 }
             }
             assertSaved("The sole sibling's original generation must be persisted", sibling.account.name, sibling.generation)
@@ -254,25 +321,11 @@ class LauncherActiveAccountRuntimeTest {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             instrumentation.uiAutomation
                 .executeShellCommand("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}").close()
-        AccountInfoViewModel.accountLoaderOverride = { _, _, _ -> AccountInfo() }
-        AccountInfoViewModel.billingStatusOverride = { _, _, _ ->
-            io.silentsuite.sync.billing.BillingManager.SubscriptionStatus("active", null, null, null, null)
-        }
-        AccountActivity.syncRequestOverride = { _, _ -> }
-        AccountActivity.syncActiveOverride = { false }
-        AccountActivity.fingerprintLoaderOverride = { _, _, _ -> null }
-        AccountActivity.permissionRequestOverride = { }
         val rows = Rows()
         try {
             block(rows)
         } finally {
             ActiveAccountManager.afterExactSetCommitForTest = null
-            AccountInfoViewModel.accountLoaderOverride = null
-            AccountInfoViewModel.billingStatusOverride = null
-            AccountActivity.syncRequestOverride = null
-            AccountActivity.syncActiveOverride = null
-            AccountActivity.fingerprintLoaderOverride = null
-            AccountActivity.permissionRequestOverride = null
             App.postLoginBootstrapSucceeded = previousBootstrap
             rows.close()
         }
@@ -292,45 +345,46 @@ class LauncherActiveAccountRuntimeTest {
 
     private fun launchFromLauncher(
         shortcut: Row? = null,
-        block: (AccountActivity?, Instrumentation.ActivityMonitor, Instrumentation.ActivityMonitor) -> Unit,
+        block: (WebRecoveryActivity?, Instrumentation.ActivityMonitor, Instrumentation.ActivityMonitor) -> Unit,
     ) {
         val intent = requireNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
         assertEquals("io.silentsuite.sync.ui.AccountActivity", intent.component?.className)
         assertEquals(HomeActivity::class.java.name, context.packageManager.getActivityInfo(
             requireNotNull(intent.component), 0).targetActivity)
         assertEquals(Intent.ACTION_MAIN, intent.action)
-        assertNull("The launcher intent names no account", intent.getParcelableExtra<Account>(AccountActivity.EXTRA_ACCOUNT))
-        assertNull("The launcher intent names no generation", intent.getStringExtra(AccountActivity.EXTRA_CREATION_ID))
+        assertNull("The launcher intent names no account", intent.getParcelableExtra<Account>(HomeActivity.EXTRA_ACCOUNT))
+        assertNull("The launcher intent names no generation", intent.getStringExtra(HomeActivity.EXTRA_CREATION_ID))
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName)
         assertEquals(1, context.packageManager.queryIntentActivities(launcher, 0).size)
         if (shortcut != null) {
-            intent.putExtra(AccountActivity.EXTRA_ACCOUNT, shortcut.account)
-            intent.putExtra(AccountActivity.EXTRA_CREATION_ID, requireNotNull(shortcut.generation))
+            intent.putExtra(HomeActivity.EXTRA_ACCOUNT, shortcut.account)
+            intent.putExtra(HomeActivity.EXTRA_CREATION_ID, requireNotNull(shortcut.generation))
         }
         withMonitors { login, setup ->
-            val overview = instrumentation.addMonitor(AccountActivity::class.java.name, null, false)
-            var dashboard: AccountActivity? = null
+            val overview = instrumentation.addMonitor(WebRecoveryActivity::class.java.name, null, false)
+            var entrance: WebRecoveryActivity? = null
             try {
                 ActivityScenario.launch<HomeActivity>(intent).use { entry ->
                     instrumentation.waitForIdleSync()
                     assertEquals(Lifecycle.State.DESTROYED, entry.state)
                     if (overview.hits > 0) {
-                        dashboard = requireNotNull(overview.waitForActivityWithTimeout(10_000) as? AccountActivity)
+                        entrance = requireNotNull(overview.waitForActivityWithTimeout(10_000) as? WebRecoveryActivity)
                         instrumentation.waitForIdleSync()
                     }
-                    block(dashboard, login, setup)
+                    block(entrance, login, setup)
                 }
             } finally {
                 instrumentation.removeMonitor(overview)
-                instrumentation.runOnMainSync { dashboard?.finish() }
+                instrumentation.runOnMainSync { entrance?.finish() }
                 instrumentation.waitForIdleSync()
             }
         }
     }
 
+    private fun exact(row: Row) = ExactAccountIdentity(row.account.type, row.account.name, requireNotNull(row.generation))
+
     private fun saveExact(row: Row) {
-        assertTrue(ActiveAccountManager.setActiveAccount(
-            context, ExactAccountIdentity(row.account.type, row.account.name, requireNotNull(row.generation))))
+        assertTrue(ActiveAccountManager.setActiveAccount(context, exact(row)))
         assertSaved("Precondition: the exact identity is saved", row.account.name, row.generation)
     }
 

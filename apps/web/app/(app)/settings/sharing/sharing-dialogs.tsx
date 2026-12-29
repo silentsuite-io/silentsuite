@@ -166,6 +166,7 @@ export function SheetDialog({
   children: ReactNode
   footer?: ReactNode
 }) {
+  const t = useTranslations('SettingsInvitations')
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -218,7 +219,7 @@ export function SheetDialog({
             type="button"
             onClick={onClose}
             disabled={!canClose}
-            aria-label="Close"
+            aria-label={t('close')}
             className="max-md:min-h-[44px] max-md:min-w-[44px] inline-flex items-center justify-center rounded-lg p-2 text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] disabled:opacity-50"
           >
             <X className="h-4 w-4" />

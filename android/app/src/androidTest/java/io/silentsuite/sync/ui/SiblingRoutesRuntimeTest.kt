@@ -1,14 +1,10 @@
 package io.silentsuite.sync.ui
 
-import io.silentsuite.sync.ui.account.AccountActivity
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
-import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import android.webkit.WebView
@@ -19,8 +15,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
-import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
-import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.UiDevice
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
@@ -29,18 +23,13 @@ import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.lifecycle.Lifecycle
-import androidx.appcompat.app.AlertDialog
-import com.google.android.material.tabs.TabLayout
 import com.google.android.material.textfield.TextInputLayout
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
-import io.silentsuite.sync.ui.etebase.*
-import io.silentsuite.sync.ui.importlocal.ImportActivity
-import io.silentsuite.sync.ui.importlocal.ImportFragment
-import io.silentsuite.sync.ui.importlocal.ResultFragment
-import io.silentsuite.sync.model.CollectionInfo
+import io.silentsuite.sync.ui.webapp.WebLicenses
+import io.silentsuite.sync.ui.webapp.WebSettingsProtocol
 import io.silentsuite.sync.utils.AndroidCompat
 import android.content.ContentResolver
 import android.content.ContentUris
@@ -53,7 +42,6 @@ import android.provider.ContactsContract
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.notes.FakeEtebaseServer
-import io.silentsuite.sync.notes.TestMsgPack
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.CalendarSyncManager
@@ -88,13 +76,11 @@ class SiblingRoutesRuntimeTest {
     private val localPageTwoHtml = "<html><head><title>runtime page two</title></head><body>two</body></html>"
 
     /** Creates a fully-owned fixture row in one AccountManager transaction. */
-    private fun addAccount(manager: AccountManager, namePrefix: String, creationId: String, setupComplete: Boolean = false): Account {
+    private fun addAccount(manager: AccountManager, namePrefix: String, creationId: String): Account {
         val account = Account("$namePrefix-${System.nanoTime()}@example.invalid", App.accountType)
         val userdata = Bundle().apply {
             putString(AccountSettings.KEY_CREATION_ID, creationId)
             putString(AccountSettings.KEY_SETTINGS_VERSION, AccountSettings.CURRENT_VERSION.toString())
-            if (setupComplete) putString(AccountSettings.KEY_POST_LOGIN_SETUP_STATE,
-                io.silentsuite.sync.ui.setup.PostLoginSetupState.COMPLETE.name)
         }
         check(manager.addAccountExplicitly(account, null, userdata))
 
@@ -152,35 +138,6 @@ class SiblingRoutesRuntimeTest {
             SystemClock.sleep(25)
         }
         assertTrue("Timed out waiting for $description", predicate())
-    }
-
-
-    private fun enterLocalCalendarPicker(scenario: ActivityScenario<ImportActivity>) {
-        waitUntil("import chooser") {
-            var ready = false
-            scenario.onActivity { activity ->
-                ready = activity.findViewById<View>(R.id.import_account)?.isShown == true
-            }
-            ready
-        }
-        scenario.onActivity { it.findViewById<View>(R.id.import_account).performClick() }
-        waitUntil("local calendar picker") {
-            var selected = false
-            scenario.onActivity { activity ->
-                selected = activity.supportFragmentManager.fragments.any {
-                    it is io.silentsuite.sync.ui.importlocal.LocalCalendarImportFragment
-                }
-            }
-            selected
-        }
-    }
-
-    private fun assertImportChooser(scenario: ActivityScenario<ImportActivity>) {
-        scenario.onActivity { activity ->
-            assertEquals(activity.getString(R.string.import_dialog_title), activity.title)
-            assertTrue(activity.supportFragmentManager.fragments.any { it is ImportActivity.SelectImportFragment })
-        }
-        assertEquals(Lifecycle.State.RESUMED, scenario.state)
     }
 
     private fun localWebViewIntent(context: Context) = android.content.Intent(context, WebViewActivity::class.java).apply {
@@ -349,86 +306,6 @@ class SiblingRoutesRuntimeTest {
     }
 
     @Test
-    fun importDispatcherBackPopsNestedStackThenFinishesWithCanceledResult() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "import-cancel", "import-cancel-generation")
-        val info = CollectionInfo().apply {
-            uid = "collection-uid"
-            enumType = CollectionInfo.Type.CALENDAR
-        }
-
-        try {
-            ActivityScenario.launchActivityForResult<ImportActivity>(
-                ImportActivity.newIntent(context, account, "import-cancel-generation", info)
-            ).use { scenario ->
-                scenario.recreate()
-                enterLocalCalendarPicker(scenario)
-                scenario.onActivity { activity ->
-                    activity.onBackPressedDispatcher.onBackPressed()
-                }
-                assertImportChooser(scenario)
-                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                waitUntil("import cancel return") { scenario.state == Lifecycle.State.DESTROYED }
-                assertEquals(Lifecycle.State.DESTROYED, scenario.state)
-                assertEquals(android.app.Activity.RESULT_CANCELED, scenario.result.resultCode)
-            }
-        } finally {
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun importToolbarUpPopsNestedStackThenFinishesWithCanceledResult() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "import-toolbar", "import-toolbar-generation")
-        val info = CollectionInfo().apply { uid = "toolbar-collection-uid"; enumType = CollectionInfo.Type.CALENDAR }
-
-        try {
-            ActivityScenario.launchActivityForResult<ImportActivity>(
-                ImportActivity.newIntent(context, account, "import-toolbar-generation", info)
-            ).use { scenario ->
-                enterLocalCalendarPicker(scenario)
-                scenario.onActivity { activity ->
-                    assertTrue(activity.onOptionsItemSelected(MenuBuilder(activity).add(0, android.R.id.home, 0, "Up")))
-                }
-                assertImportChooser(scenario)
-                scenario.onActivity { activity ->
-                    assertTrue(activity.onOptionsItemSelected(MenuBuilder(activity).add(0, android.R.id.home, 0, "Up")))
-                }
-                waitUntil("import toolbar root return") { scenario.state == Lifecycle.State.DESTROYED }
-                assertEquals(android.app.Activity.RESULT_CANCELED, scenario.result.resultCode)
-            }
-        } finally {
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun importSystemBackPopsNestedStackThenFinishesWithCanceledResult() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "import-system-back", "import-system-back-generation")
-        val info = CollectionInfo().apply { uid = "system-back-collection-uid"; enumType = CollectionInfo.Type.CALENDAR }
-
-        try {
-            ActivityScenario.launchActivityForResult<ImportActivity>(
-                ImportActivity.newIntent(context, account, "import-system-back-generation", info)
-            ).use { scenario ->
-                enterLocalCalendarPicker(scenario)
-                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
-                assertImportChooser(scenario)
-                UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
-                waitUntil("import system Back root return") { scenario.state == Lifecycle.State.DESTROYED }
-                assertEquals(android.app.Activity.RESULT_CANCELED, scenario.result.resultCode)
-            }
-        } finally {
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
     fun webViewDispatcherBackConsumesLocalHistoryThenFinishes() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val pageOneLoaded = CountDownLatch(1)
@@ -499,1312 +376,52 @@ class SiblingRoutesRuntimeTest {
     }
 
     @Test
-    fun importCompletionShowsResultAndReturnsToCallerForExactCollection() {
-        // File imports catch storage errors per entry. Sync also needs the specific row failure.
-        val accepted = mutableListOf<String>()
-        for (text in listOf("x".repeat(550_000), "next")) {
-            val row = android.content.ContentValues().apply { put("description", text) }
-            try {
-                at.bitfire.ical4android.checkProviderRow(row)
-                accepted.add("event:$text")
-            } catch (e: at.bitfire.ical4android.CalendarStorageException) {
-                assertTrue(e is at.bitfire.ical4android.ProviderRowTooLargeException)
-            }
-            try {
-                at.bitfire.vcard4android.checkProviderRow(row)
-                accepted.add("contact:$text")
-            } catch (e: at.bitfire.vcard4android.ContactsStorageException) {
-                assertTrue(e is at.bitfire.vcard4android.ProviderRowTooLargeException)
-            }
-        }
-        assertEquals(listOf("event:next", "contact:next"), accepted)
-
+    fun licencePagesHoldTheFullTextsAndRefuseOutOfRangeRequests() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "import-complete", "import-complete-generation")
-        val info = CollectionInfo().apply { uid = "import-uid"; enumType = CollectionInfo.Type.CALENDAR }
-        var completions = 0
-        val syncRequests = java.util.concurrent.CopyOnWriteArrayList<Pair<Account?, String>>()
-        io.silentsuite.sync.syncadapter.requestSyncDispatchOverride = { requested, authority, _ -> syncRequests += requested to authority }
-        ImportFragment.importCompletionOverride = { identity ->
-            assertEquals(account, identity.account)
-            assertEquals("import-complete-generation", identity.creationId)
-            assertEquals("import-uid", identity.collectionUid)
-            assertEquals(Constants.ETEBASE_TYPE_CALENDAR, identity.collectionType)
-            completions++
-            ResultFragment.ImportResult().apply { total = 3; added = 2; updated = 1 }
+        val viewer = WebLicenses(context)
+        val credits = viewer.credits()
+        val id = java.util.UUID.randomUUID().toString()
+        assertTrue(WebSettingsProtocol.reply(id, credits) != null)
+        val components = LicenseCatalog.visibleComponents(context.assets)
+        val items = credits.getJSONArray("components")
+        assertEquals(components.size, items.length())
+        components.forEachIndexed { index, info ->
+            val item = items.getJSONObject(index)
+            assertEquals(listOfNotNull(info.title, info.version).joinToString(" "), item.getString("title"))
+            assertEquals(info.copyright, item.getString("copyright"))
+            assertEquals(info.website, item.getString("website"))
+            assertTrue(info.website.startsWith("https://"))
+            val text = StringBuilder()
+            do {
+                val page = viewer.page(index, text.length)
+                assertTrue(WebSettingsProtocol.reply(id, page) != null)
+                assertTrue(page.getString("text").isNotEmpty())
+                text.append(page.getString("text"))
+            } while (page.getBoolean("more"))
+            val notice = if (index == 0) LicenseCatalog.read(context.assets, "NOTICE.txt").toString() + "\n\n" else ""
+            val terms = LicenseCatalog.read(context.assets, info.licenseTextFile).toString()
+            assertTrue(terms.isNotBlank())
+            assertEquals(notice + terms, text.toString())
         }
-        try {
-            ActivityScenario.launchActivityForResult<ImportActivity>(
-                ImportActivity.newIntent(context, account, "import-complete-generation", info)
-            ).use { scenario ->
-                scenario.recreate()
-                scenario.onActivity { it.findViewById<View>(R.id.import_file).performClick() }
-                val expectedMessage = context.getString(R.string.import_dialog_success, 3L, 2L, 1L, 0L) +
-                    "\n\n" + context.getString(R.string.import_dialog_after_sync)
-                waitUntil("import result dialog") {
-                    var shown = false
-                    scenario.onActivity { activity ->
-                        val dialog = (activity.supportFragmentManager.findFragmentByTag("importResult")
-                            as? androidx.fragment.app.DialogFragment)?.dialog as? AlertDialog
-                        shown = dialog?.isShowing == true &&
-                            dialog.findViewById<TextView>(android.R.id.message)?.text?.toString() == expectedMessage
-                    }
-                    shown
-                }
-                scenario.onActivity { activity ->
-                    val dialog = (activity.supportFragmentManager.findFragmentByTag("importResult")
-                        as androidx.fragment.app.DialogFragment).dialog as AlertDialog
-                    assertEquals(expectedMessage,
-                        dialog.findViewById<TextView>(android.R.id.message)?.text?.toString())
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-                }
-                waitUntil("import caller return") { scenario.state == Lifecycle.State.DESTROYED }
-                assertEquals(android.app.Activity.RESULT_CANCELED, scenario.result.resultCode)
-            }
-            assertEquals(1, completions)
-            assertTrue("imported entries are uploaded without waiting for the periodic sync: $syncRequests",
-                (account to android.provider.CalendarContract.AUTHORITY) in syncRequests)
-        } finally {
-            ImportFragment.importCompletionOverride = null
-            io.silentsuite.sync.syncadapter.requestSyncDispatchOverride = null
-            removeAccountAndWait(manager, account)
-        }
+        assertTrue(runCatching { viewer.page(components.size, 0) }.isFailure)
+        assertTrue(runCatching { viewer.page(0, Int.MAX_VALUE) }.isFailure)
     }
 
     @Test
-    fun fingerprintCopyRevalidatesGenerationBeforeWritingClipboard() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "fingerprint", "fingerprint-generation")
-        lateinit var clipboard: ClipboardManager
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("sentinel", "sentinel"))
-        }
-        FingerprintDialogFragment.fingerprintProviderOverride = { _, _ -> "test fingerprint" }
-
-        try {
-            ActivityScenario.launch<AboutActivity>(android.content.Intent(context, AboutActivity::class.java)).use { scenario ->
-                scenario.onActivity { activity ->
-                    FingerprintDialogFragment.newInstance(account, "fingerprint-generation")
-                        .show(activity.supportFragmentManager, FingerprintDialogFragment.TAG)
-                    activity.supportFragmentManager.executePendingTransactions()
-                }
-                check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "replacement-generation"))
-                scenario.onActivity { activity ->
-                    val fragment = activity.supportFragmentManager
-                        .findFragmentByTag(FingerprintDialogFragment.TAG) as FingerprintDialogFragment
-                    (fragment.dialog as AlertDialog).getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
-                }
-                scenario.onActivity {
-                    assertEquals("sentinel", clipboard.primaryClip!!.getItemAt(0).text)
-                }
-            }
-        } finally {
-            FingerprintDialogFragment.fingerprintProviderOverride = null
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun fingerprintCopyCompletesAfterRecreationForItsExactGeneration() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "fingerprint-complete", "fingerprint-complete-generation")
-        lateinit var clipboard: ClipboardManager
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        }
-        FingerprintDialogFragment.fingerprintProviderOverride = { _, _ -> "completed fingerprint" }
-
-        try {
-            ActivityScenario.launch<AboutActivity>(android.content.Intent(context, AboutActivity::class.java)).use { scenario ->
-                scenario.onActivity { activity ->
-                    FingerprintDialogFragment.newInstance(account, "fingerprint-complete-generation")
-                        .show(activity.supportFragmentManager, FingerprintDialogFragment.TAG)
-                }
-                scenario.recreate()
-                scenario.onActivity { activity ->
-                    val fragment = activity.supportFragmentManager
-                        .findFragmentByTag(FingerprintDialogFragment.TAG) as FingerprintDialogFragment
-                    (fragment.dialog as AlertDialog).getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
-                }
-                scenario.onActivity {
-                    assertEquals("completed fingerprint", clipboard.primaryClip!!.getItemAt(0).text)
-                }
-            }
-        } finally {
-            FingerprintDialogFragment.fingerprintProviderOverride = null
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun fingerprintCancelAfterRecreationReturnsToExactDashboard() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "fingerprint-dashboard", "fingerprint-dashboard-generation", setupComplete = true)
-        val reads = mutableListOf<Pair<Account, String>>()
-        val previousBootstrap = App.postLoginBootstrapSucceeded
-        App.postLoginBootstrapSucceeded = true
-        AccountInfoViewModel.accountLoaderOverride = { _, exact, creationId ->
-            AccountInfo().also { check(exact == account); check(creationId == "fingerprint-dashboard-generation") }
-        }
-        FingerprintDialogFragment.fingerprintProviderOverride = { _, exact ->
-            reads += exact to requireNotNull(manager.getUserData(exact, AccountSettings.KEY_CREATION_ID))
-            "dashboard fingerprint"
-        }
-        try {
-            ActivityScenario.launch<AccountActivity>(
-                AccountActivity.newIntent(context, account, "fingerprint-dashboard-generation")
-            ).use { scenario ->
-                val originalActivity = AtomicReference<AccountActivity>()
-                waitUntil("rendered dashboard") {
-                    var rendered = false
-                    scenario.onActivity {
-                        originalActivity.set(it)
-                        rendered = it.findViewById<TextView>(R.id.dashboard_account_identity).text.toString() == account.name
-                    }
-                    rendered
-                }
-                scenario.onActivity { activity ->
-                    val fingerprint = activity.findViewById<androidx.appcompat.widget.Toolbar>(R.id.toolbar)
-                        .menu.findItem(R.id.account_show_fingerprint)
-                    assertTrue(activity.onOptionsItemSelected(requireNotNull(fingerprint)))
-                }
-                waitUntil("fingerprint dialog") {
-                    var shown = false
-                    scenario.onActivity { activity ->
-                        shown = (activity.supportFragmentManager.findFragmentByTag(FingerprintDialogFragment.TAG)
-                            as? FingerprintDialogFragment)?.dialog?.isShowing == true
-                    }
-                    shown
-                }
-                InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                    originalActivity.get().recreate()
-                }
-                val recreatedActivity = AtomicReference<AccountActivity>()
-                waitUntil("retained fingerprint dialog") {
-                    var retained = false
-                    InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                        val activity = (ActivityLifecycleMonitorRegistry.getInstance()
-                            .getActivitiesInStage(Stage.PAUSED) +
-                            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED))
-                            .filterIsInstance<AccountActivity>()
-                            .firstOrNull { it !== originalActivity.get() }
-                        if (activity != null) {
-                            retained = (activity.supportFragmentManager
-                                .findFragmentByTag(FingerprintDialogFragment.TAG)
-                                as? FingerprintDialogFragment)?.dialog?.isShowing == true
-                            if (retained) recreatedActivity.set(activity)
-                        }
-                    }
-                    retained
-                }
-                InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                    val activity = recreatedActivity.get()
-                    val fragment = activity.supportFragmentManager
-                        .findFragmentByTag(FingerprintDialogFragment.TAG) as FingerprintDialogFragment
-                    fragment.dialog!!.cancel()
-                    assertFalse(activity.isFinishing)
-                    assertEquals(account.name, activity.findViewById<TextView>(R.id.dashboard_account_identity).text.toString())
-                }
-                assertEquals(listOf(account to "fingerprint-dashboard-generation"), reads)
-            }
-        } finally {
-            FingerprintDialogFragment.fingerprintProviderOverride = null
-            AccountInfoViewModel.accountLoaderOverride = null
-            App.postLoginBootstrapSucceeded = previousBootstrap
-            removeAccountAndWait(manager, account)
-            ActiveAccountManager.clearActiveAccount(context)
-        }
-    }
-
-    @Test
-    fun collectionCreateLaunchRecreateAndBackPreserveExactRoute() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "collection-create", "collection-create-generation")
-        val state = fixture()
-        runtimeFixtureOverride = exactFixture(account, "collection-create-generation", null,
-            Constants.ETEBASE_TYPE_CALENDAR) { state }
-        try {
-            ActivityScenario.launch<CollectionActivity>(
-                CollectionActivity.newCreateCollectionIntent(context, account, "collection-create-generation", Constants.ETEBASE_TYPE_CALENDAR)
-            ).use { scenario ->
-                scenario.recreate()
-                scenario.onActivity { activity ->
-                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)!!
-                    assertEquals("collection-create-generation", fragment.arguments!!.getString("collection.identity.creationId"))
-                    activity.onBackPressedDispatcher.onBackPressed()
-                }
-                waitUntil("collection create cancel return") { scenario.state == Lifecycle.State.DESTROYED }
-                assertEquals(Lifecycle.State.DESTROYED, scenario.state)
-            }
-        } finally {
-            runtimeFixtureOverride = null
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun invitationsLaunchRecreateAndBackKeepsExactGenerationRoute() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "invitations", "invitations-generation")
-        invitationsOverride = { emptyList() }
-        try {
-            ActivityScenario.launch<InvitationsActivity>(
-                InvitationsActivity.newIntent(context, account, "invitations-generation")
-            ).use { scenario ->
-                scenario.recreate()
-                scenario.onActivity { activity ->
-                    assertEquals("invitations-generation", activity.intent.getStringExtra("creationId"))
-                    activity.onBackPressedDispatcher.onBackPressed()
-                }
-                waitUntil("invitations cancel return") { scenario.state == Lifecycle.State.DESTROYED }
-                assertEquals(Lifecycle.State.DESTROYED, scenario.state)
-            }
-        } finally {
-            invitationsOverride = null
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun exactGenerationRoutesLaunchRealActivitiesAndRejectReplacement() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "routes", "route-generation")
-
-        try {
-            val info = CollectionInfo().apply {
-                uid = "collection-uid"
-                enumType = CollectionInfo.Type.CALENDAR
-            }
-            fun launchAndFinish(route: android.content.Intent) {
-                ActivityScenario.launch<android.app.Activity>(route).use { scenario ->
-                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                    scenario.onActivity { it.finish() }
-                    waitUntil("exact route finish") { scenario.state == Lifecycle.State.DESTROYED }
-                    assertEquals(Lifecycle.State.DESTROYED, scenario.state)
-                }
-            }
-            listOf(
-                ChangeEncryptionPasswordActivity.newIntent(context, account, "route-generation"),
-                ImportActivity.newIntent(context, account, "route-generation", info)
-            ).forEach(::launchAndFinish)
-        } finally {
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun aboutHelpRemainsReadableAndSelectedAcrossRecreation() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        ActivityScenario.launch<AboutActivity>(android.content.Intent(context, AboutActivity::class.java)).use { scenario ->
-            scenario.onActivity { activity -> activity.findViewById<androidx.viewpager.widget.ViewPager>(R.id.viewpager).currentItem = 1 }
-            scenario.recreate()
-            scenario.onActivity { activity ->
-                assertEquals(1, activity.findViewById<androidx.viewpager.widget.ViewPager>(R.id.viewpager).currentItem)
-                val tabs = activity.findViewById<TabLayout>(R.id.tabs)
-                assertTrue(tabs.tabCount > 1)
-                assertEquals(1, tabs.selectedTabPosition)
-            }
-        }
-    }
-
-    @Test
-    fun staleSameNameGenerationRoutesFailClosedBeforeRendering() {
+    fun aStaleEncryptionPasswordRouteFailsClosedBeforeRendering() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = AccountManager.get(context)
         val account = addAccount(manager, "stale-routes", "old-generation")
-        val info = CollectionInfo().apply {
-            uid = "collection-uid"
-            enumType = CollectionInfo.Type.CALENDAR
-        }
-        val staleRoutes = listOf(
-            ChangeEncryptionPasswordActivity.newIntent(context, account, "old-generation"),
-            InvitationsActivity.newIntent(context, account, "old-generation"),
-            CollectionActivity.newIntent(context, account, "old-generation", "collection-uid"),
-            ImportActivity.newIntent(context, account, "old-generation", info)
-        )
+        val stale = ChangeEncryptionPasswordActivity.newIntent(context, account, "old-generation")
         check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "replacement-generation"))
 
         try {
-            staleRoutes.forEach { intent ->
-                ActivityScenario.launch<android.app.Activity>(intent).use { scenario ->
-                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                    waitUntil("stale route rejected") { scenario.state == Lifecycle.State.DESTROYED }
-                    assertEquals(Lifecycle.State.DESTROYED, scenario.state)
-                }
-            }
-        } finally {
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    private fun fixture(uid: String = "ac41-uid", name: String = "AC41 calendar", members: List<RuntimeMember> = emptyList()) =
-        RuntimeCollectionFixture(uid, Constants.ETEBASE_TYPE_CALENDAR, name, "AC41 description", 0xff336699.toInt(),
-            com.etebase.client.CollectionAccessLevel.Admin, listOf("one", "two"), members)
-
-    private fun exactFixture(
-        account: Account,
-        creationId: String,
-        routeUid: String?,
-        routeType: String?,
-        fixture: () -> RuntimeCollectionFixture,
-    ): (Context, Account, String, String?, String?) -> RuntimeCollectionFixture? =
-        { _, actualAccount, actualCreationId, actualUid, actualType ->
-            val current = fixture()
-            assertEquals(account, actualAccount)
-            assertEquals(creationId, actualCreationId)
-            assertTrue("Unexpected collection UID $actualUid", actualUid == routeUid ||
-                (routeUid == null && actualUid == current.uid))
-            assertTrue("Unexpected collection type $actualType", actualType == routeType ||
-                (routeType == null && actualType == current.type))
-            current
-        }
-
-    private fun memberListView(activity: CollectionActivity): android.widget.ListView? =
-        (activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
-            as? CollectionMembersFragment)
-            ?.view
-            ?.findViewById(android.R.id.list)
-
-    @Test
-    fun collectionExportCompletionReturnsToExactRenderedCollection() = withNativeStore("collection-export") { f ->
-        f.book("Export calendar", emptyList(), Constants.ETEBASE_TYPE_CALENDAR)
-        val account = requireNotNull(f.main)
-        val uid = f.colUid
-        val state = fixture().copy(uid = uid, name = "Export calendar", itemContents = emptyList())
-        val cached = synchronized(f.cache) { f.cache.collectionGet(f.colMgr, uid) }
-        val itemMgr = f.colMgr.getItemManager(cached.col)
-        fun item(name: String, content: String) = itemMgr.create(com.etebase.client.ItemMetadata().apply {
-            this.name = name
-            mtime = 2_000L
-        }, content)
-        val live = listOf(item("live-first", "First live entry"), item("live-second", "Second live entry"))
-        val tombstone = item("old-entry", "Deleted entry").also { it.delete() }
-        synchronized(f.cache) {
-            (live + tombstone).forEach { f.cache.itemSet(itemMgr, uid, it) }
-        }
-
-        val uri = android.net.Uri.parse("content://ac41/collection")
-        val writes = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
-        val completion = AtomicInteger()
-        val failures = AtomicInteger()
-        val picker = AtomicInteger()
-        // The route fixture keeps the display list unloaded. The export receives a real account holder
-        // below and must read that holder's cache for every document result.
-        runtimeFixtureOverride = exactFixture(account, f.generation, uid, null) { state }
-        ViewCollectionFragment.collectionExportDocumentLauncherOverride = { _, intent, code ->
-            assertEquals(6385, code)
-            assertEquals(android.content.Intent.ACTION_CREATE_DOCUMENT, intent.action)
-            assertTrue(intent.hasCategory(android.content.Intent.CATEGORY_OPENABLE))
-            assertEquals("text/calendar", intent.type)
-            assertTrue(requireNotNull(intent.getStringExtra(android.content.Intent.EXTRA_TITLE)).matches(Regex("Export-calendar-\\d{8}\\.ics")))
-            picker.incrementAndGet()
-        }
-        ViewCollectionFragment.collectionExportOverride = { _, identity, type, contents, destination ->
-            assertEquals(CollectionLifecycleIdentity.existing(account, f.generation, uid, state.type), identity)
-            assertEquals(state.type, type)
-            assertEquals(uri, destination)
-            writes += contents.sorted()
-            true
-        }
-        ViewCollectionFragment.collectionExportCompletionOverride = { completion.incrementAndGet() }
-        ViewCollectionFragment.collectionExportFailureOverride = { failures.incrementAndGet() }
-        try {
-            ActivityScenario.launchActivityForResult<CollectionActivity>(
-                CollectionActivity.newIntent(f.context, account, f.generation, uid),
-            ).use { scenario ->
-                fun fragment(a: CollectionActivity) =
-                    a.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
-                fun export(recreate: Boolean = false) {
-                    scenario.onActivity { a ->
-                        fragment(a).onOptionsItemSelected(MenuBuilder(a).add(0, R.id.on_export, 0, "Export"))
-                    }
-                    if (recreate) scenario.recreate()
-                    scenario.onActivity { a ->
-                        assertEquals(null, androidx.lifecycle.ViewModelProvider(a)[ItemsViewModel::class.java].value)
-                        fragment(a).onActivityResult(6385, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
-                    }
-                }
-
-                waitUntil("fixture view") {
-                    var visible = false
-                    scenario.onActivity { a -> visible = a.supportFragmentManager.findFragmentById(R.id.fragment_container) is ViewCollectionFragment }
-                    visible
-                }
-                export()
-                waitUntil("missing holder export failure") { failures.get() == 1 }
-                assertTrue(writes.isEmpty())
-                assertEquals(0, completion.get())
-
-                scenario.onActivity { a ->
-                    androidx.lifecycle.ViewModelProvider(a)[AccountViewModel::class.java].loadAccount(a, account, f.generation)
-                }
-                waitUntil("real account holder") {
-                    var available = false
-                    scenario.onActivity { a -> available = androidx.lifecycle.ViewModelProvider(a)[AccountViewModel::class.java].value != null }
-                    available
-                }
-                export(recreate = true)
-                waitUntil("cached export") { completion.get() == 1 }
-                assertEquals(listOf(listOf("First live entry", "Second live entry")), writes.toList())
-
-                synchronized(f.cache) { live.forEach { f.cache.itemUnset(itemMgr, uid, it.uid) } }
-                export()
-                waitUntil("empty export") { completion.get() == 2 }
-                assertEquals(emptyList<String>(), writes.last())
-
-                val unreadable = item("unreadable", "Unreadable live entry").also {
-                    // A numeric name cannot be decoded by the typed Etebase metadata reader.
-                    it.setMetaRaw(TestMsgPack.encode(linkedMapOf("name" to 7L, "mtime" to 100L)))
-                }
-                synchronized(f.cache) {
-                    f.cache.itemSet(itemMgr, uid, unreadable)
-                    var skipped = 0
-                    assertTrue(f.cache.decodableItemList(itemMgr, uid) { _, _ -> skipped++ }.isEmpty())
-                    assertEquals(1, skipped)
-                }
-                export()
-                waitUntil("unreadable live cache export failure") { failures.get() == 2 }
-                synchronized(f.cache) { f.cache.collectionUnset(f.colMgr, uid) }
-                export()
-                waitUntil("missing collection export failure") { failures.get() == 3 }
-                assertEquals(5, picker.get())
-                assertEquals(2, writes.size)
-                assertEquals(2, completion.get())
-
-                scenario.onActivity {
-                    assertEquals(Lifecycle.State.RESUMED, it.lifecycle.currentState)
-                    assertEquals(state.name, it.findViewById<TextView>(R.id.display_name).text.toString())
-                    it.onBackPressedDispatcher.onBackPressed()
-                }
-                waitUntil("collection export return") { scenario.state == Lifecycle.State.DESTROYED }
-                assertEquals(android.app.Activity.RESULT_CANCELED, scenario.result.resultCode)
-            }
-        } finally {
-            ViewCollectionFragment.collectionExportCompletionOverride = null
-            ViewCollectionFragment.collectionExportFailureOverride = null
-            ViewCollectionFragment.collectionExportOverride = null
-            ViewCollectionFragment.collectionExportDocumentLauncherOverride = null
-            runtimeFixtureOverride = null
-        }
-    }
-
-    /**
-     * A notebook on the generic collection screen shows its header but no heading, count or item list: they read
-     * the cache without the Notes overlay, so they would show the server's text where the device has newer local
-     * text. The menu offers neither import nor export, as before. Both hold again after a recreation.
-     */
-    @Test
-    fun aNotebookOnTheCollectionScreenShowsNoItemListOrCount() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "notes-collection-view", "notes-collection-view-generation")
-        val state = RuntimeCollectionFixture("notebook-uid", Constants.ETEBASE_TYPE_NOTES, "Handrun notebook", "Notebook description",
-            0xff996633.toInt(), com.etebase.client.CollectionAccessLevel.Admin, listOf("one", "two", "three"), emptyList())
-        runtimeFixtureOverride = exactFixture(account, "notes-collection-view-generation", state.uid, null) { state }
-        fun assertNoItems(activity: CollectionActivity) {
-            assertEquals(state.name, activity.findViewById<TextView>(R.id.display_name).text.toString())
-            assertEquals(state.description, activity.findViewById<TextView>(R.id.description).text.toString())
-            for ((what, id) in listOf("heading" to R.id.recent_activity_title, "count row" to R.id.stats_row, "count" to R.id.stats,
-                    "progress" to R.id.progressBar, "item list" to R.id.list_entries_container)) {
-                assertEquals("no $what for a notebook", View.GONE, activity.findViewById<View>(id).visibility)
-            }
-            val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
-            val menu = MenuBuilder(activity)
-            activity.menuInflater.inflate(R.menu.fragment_view_collection, menu)
-            fragment.onPrepareOptionsMenu(menu)
-            assertFalse("no import for a notebook", menu.findItem(R.id.on_import).isVisible)
-            assertFalse("no export for a notebook", menu.findItem(R.id.on_export).isVisible)
-        }
-        try {
-            ActivityScenario.launchActivityForResult<CollectionActivity>(
-                CollectionActivity.newIntent(context, account, "notes-collection-view-generation", state.uid)).use { s ->
-                waitUntil("notebook view") {
-                    var ok = false
-                    s.onActivity { ok = it.findViewById<TextView>(R.id.display_name)?.text?.toString() == state.name }
-                    ok
-                }
-                s.onActivity { assertNoItems(it) }
-                s.recreate()
-                waitUntil("notebook view after recreation") {
-                    var ok = false
-                    s.onActivity { ok = it.findViewById<TextView>(R.id.display_name)?.text?.toString() == state.name }
-                    ok
-                }
-                s.onActivity { assertNoItems(it) }
-            }
-        } finally {
-            runtimeFixtureOverride = null
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun collectionViewRendersRecreatesAndReturnsForExactCollection() {
-        val context=InstrumentationRegistry.getInstrumentation().targetContext; val manager=AccountManager.get(context); val account=addAccount(manager,"ac41-view","ac41-view-generation"); val state=fixture()
-        runtimeFixtureOverride=exactFixture(account,"ac41-view-generation",state.uid,null) { state }
-        try { ActivityScenario.launchActivityForResult<CollectionActivity>(CollectionActivity.newIntent(context,account,"ac41-view-generation",state.uid)).use { s -> waitUntil("view") { var ok=false;s.onActivity { ok=it.findViewById<TextView>(R.id.display_name).text.toString()==state.name && it.findViewById<TextView>(R.id.owner).visibility==View.GONE && it.findViewById<TextView>(R.id.stats).text.toString()==it.resources.getQuantityString(R.plurals.collection_recent_activity_items,2,2) };ok };s.recreate();s.onActivity { val f=it.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment;assertEquals(account,f.arguments!!.getParcelable("collection.identity.account"));assertEquals("ac41-view-generation",f.arguments!!.getString("collection.identity.creationId"));assertEquals(state.uid,f.arguments!!.getString("collection.identity.uid"));assertEquals(state.type,f.arguments!!.getString("collection.identity.type"));assertEquals(state.description,it.findViewById<TextView>(R.id.description).text.toString());it.onBackPressedDispatcher.onBackPressed() };waitUntil("collection view return") { s.state == Lifecycle.State.DESTROYED };assertEquals(Lifecycle.State.DESTROYED,s.state);assertEquals(android.app.Activity.RESULT_CANCELED,s.result.resultCode) }} finally { runtimeFixtureOverride=null;removeAccountAndWait(manager,account) }
-    }
-
-    /**
-     * Contacts recovery over real Etebase objects in the account's real cache (made against the
-     * in-process stand-in server) and a real local address book in the contacts provider.
-     */
-    @Test
-    fun contactsRecoveryListsOnlyDeletedConfirmsRestoreAndKeepsSiblingHistory() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val generation = "contacts-recovery-generation"
-        val fake = io.silentsuite.sync.notes.FakeEtebaseServer()
-        val client = com.etebase.client.Client.create(okhttp3.OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
-        val session = com.etebase.client.Account.signup(client,
-            com.etebase.client.User("contacts-recovery-${System.nanoTime()}", "contacts-recovery@example.invalid"),
-            "stand-in-server-only").save(null)
-        val colMgr = com.etebase.client.Account.restore(client, session, null).collectionManager
-        val account = addAccount(manager, "contacts-recovery", generation)
-        val contacts = android.provider.ContactsContract.AUTHORITY
-        val children = mutableListOf<Account>()
-        try {
-            listOf(App.addressBooksAuthority, android.provider.CalendarContract.AUTHORITY).forEach {
-                android.content.ContentResolver.setIsSyncable(account, it, 0)
-            }
-            AccountSettings.setUserData(manager, account, java.net.URI(fake.baseUrl), account.name)
-            check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, generation))
-            AccountSettings(context, account).etebaseSession = session
-            val cache = io.silentsuite.sync.EtebaseLocalCache.getInstance(context, account.name)
-            fun vcard(uid: String, name: String) = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:$uid\r\nFN:$name\r\nEND:VCARD\r\n"
-            /** One live and one deleted entry, uploaded, then cached the way a sync caches them. */
-            fun collection(type: String, name: String, live: String, deleted: String, readOnly: Boolean = false): String {
-                val created = colMgr.create(type, com.etebase.client.ItemMetadata().apply { this.name = name }, "")
-                colMgr.upload(created)
-                val itemMgr = colMgr.getItemManager(created)
-                val kept = itemMgr.create(com.etebase.client.ItemMetadata().apply { this.name = "kept"; mtime = 2_000L }, live)
-                val gone = itemMgr.create(com.etebase.client.ItemMetadata().apply { this.name = "gone"; mtime = 1_000L }, deleted)
-                itemMgr.batch(arrayOf(kept, gone))
-                gone.delete()
-                itemMgr.batch(arrayOf(gone))
-                val entries = mutableListOf(kept, gone)
-                if (type == Constants.ETEBASE_TYPE_ADDRESS_BOOK) {
-                    // The 30-day cleanup removed this deleted contact's details, so no address book list shows it.
-                    val emptied = itemMgr.create(com.etebase.client.ItemMetadata().apply { this.name = "emptied"; mtime = 0L }, "")
-                    emptied.delete()
-                    itemMgr.batch(arrayOf(emptied))
-                    entries += emptied
-                }
-                if (readOnly) fake.setAccessLevel(created.uid, 0L)
-                val current = colMgr.fetch(created.uid)
-                synchronized(cache) {
-                    cache.collectionSet(colMgr, current)
-                    entries.forEach { cache.itemSet(colMgr.getItemManager(current), current.uid, it) }
-                }
-                return current.uid
-            }
-            val book = collection(Constants.ETEBASE_TYPE_ADDRESS_BOOK, "Recovery contacts",
-                vcard("kept-contact", "Kept Person"), vcard("deleted-contact", "Deleted Person"))
-            val sharedBook = collection(Constants.ETEBASE_TYPE_ADDRESS_BOOK, "Shared contacts",
-                vcard("shared-kept", "Shared Kept"), vcard("shared-deleted", "Shared Deleted"), readOnly = true)
-            val malformed = "Unreadable contact fixture\r\n  Raw text stays as written.\r\n"
-            val unreadableBook = collection(Constants.ETEBASE_TYPE_ADDRESS_BOOK, "Unreadable contact",
-                vcard("other-contact", "Other Person"), malformed)
-            val siblings = mapOf(
-                Constants.ETEBASE_TYPE_CALENDAR to collection(Constants.ETEBASE_TYPE_CALENDAR, "Recovery calendar",
-                    "BEGIN:VCALENDAR\r\nSUMMARY:Kept event\r\nEND:VCALENDAR\r\n", "BEGIN:VCALENDAR\r\nSUMMARY:Gone event\r\nEND:VCALENDAR\r\n"),
-                Constants.ETEBASE_TYPE_TASKS to collection(Constants.ETEBASE_TYPE_TASKS, "Recovery tasks",
-                    "BEGIN:VCALENDAR\r\nSUMMARY:Kept task\r\nEND:VCALENDAR\r\n", "BEGIN:VCALENDAR\r\nSUMMARY:Gone task\r\nEND:VCALENDAR\r\n"),
-                Constants.ETEBASE_TYPE_NOTES to collection(Constants.ETEBASE_TYPE_NOTES, "Recovery notes", "Kept note", "Gone note")
-            )
-            val provider = context.contentResolver.acquireContentProviderClient(contacts)!!
-            val childOf = try {
-                listOf(book, sharedBook, unreadableBook).associateWith { uid ->
-                    val cached = cache.collectionGet(colMgr, uid)
-                    io.silentsuite.sync.resource.LocalAddressBook.create(context, provider, account, cached)
-                    Account(io.silentsuite.sync.resource.LocalAddressBook.accountName(account, cached), App.addressBookAccountType).also {
-                        children += it
-                        android.content.ContentResolver.setSyncAutomatically(it, contacts, false)
-                        android.content.ContentResolver.setIsSyncable(it, contacts, 0)
-                    }
-                }
-            } finally { provider.release() }
-            fun dirtyFlags(child: Account): List<Int> = context.contentResolver.query(
-                android.provider.ContactsContract.RawContacts.CONTENT_URI,
-                arrayOf(android.provider.ContactsContract.RawContacts.DIRTY),
-                "${android.provider.ContactsContract.RawContacts.ACCOUNT_NAME}=? AND " +
-                    "${android.provider.ContactsContract.RawContacts.ACCOUNT_TYPE}=? AND " +
-                    "${android.provider.ContactsContract.RawContacts.DELETED}=0",
-                arrayOf(child.name, child.type), null)!!.use { cursor ->
-                generateSequence { if (cursor.moveToNext()) cursor.getInt(0) else null }.toList()
-            }
-            fun shownItems(activity: CollectionActivity) =
-                androidx.lifecycle.ViewModelProvider(activity)[ItemsViewModel::class.java].value
-
-            // The ordinary screen leaves the deleted contact out; calendars and tasks keep theirs. A notebook shows no
-            // item list or count at all, over the real cache: no load is started for it, since the list would read the
-            // cache without the Notes overlay. Loads are counted as they are started, on the main thread before the
-            // header shows, so the count is final once the header is there; the other collections are the control.
-            val loads = java.util.concurrent.CopyOnWriteArrayList<String>()
-            ItemsViewModel.loadsForTesting = { loads += it }
-            try {
-            ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation,
-                siblings.getValue(Constants.ETEBASE_TYPE_NOTES))).use { s ->
-                waitUntil("the notebook's header") {
-                    var ok = false
-                    s.onActivity { a -> ok = a.findViewById<TextView>(R.id.display_name)?.text?.toString() == "Recovery notes" }
-                    ok
-                }
-                s.onActivity { a ->
-                    assertEquals("no load is started for a notebook", emptyList<String>(), loads.toList())
-                    assertEquals("no item is loaded for a notebook", null, shownItems(a))
-                    for (id in listOf(R.id.recent_activity_title, R.id.stats_row, R.id.stats, R.id.progressBar, R.id.list_entries_container)) {
-                        assertEquals(a.resources.getResourceEntryName(id), View.GONE, a.findViewById<View>(id).visibility)
-                    }
-                }
-            }
-            (mapOf(Constants.ETEBASE_TYPE_ADDRESS_BOOK to book) + siblings.filterKeys { it != Constants.ETEBASE_TYPE_NOTES }).forEach { (type, uid) ->
-                ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation, uid)).use { s ->
-                    val expected = if (type == Constants.ETEBASE_TYPE_ADDRESS_BOOK) 1 else 2
-                    waitUntil("ordinary list of $type") {
-                        var ok = false
-                        s.onActivity { a ->
-                            ok = shownItems(a)?.size == expected && a.findViewById<TextView>(R.id.stats).text.toString() ==
-                                a.resources.getQuantityString(R.plurals.collection_recent_activity_items, expected, expected)
-                        }
-                        ok
-                    }
-                    s.onActivity { a ->
-                        val items = shownItems(a)!!
-                        assertEquals(type, if (type == Constants.ETEBASE_TYPE_ADDRESS_BOOK) 0 else 1, items.count { it.item.isDeleted })
-                        if (type == Constants.ETEBASE_TYPE_ADDRESS_BOOK) assertTrue(items.single().content.contains("Kept Person"))
-                    }
-                }
-                assertTrue("a load was started for $type", uid in loads)
-            }
-            } finally {
-                ItemsViewModel.loadsForTesting = null
-            }
-            // The recovery route is for address books only.
-            ActivityScenario.launch<CollectionActivity>(CollectionActivity.newRecoveryIntent(context, account, generation,
-                siblings.getValue(Constants.ETEBASE_TYPE_CALENDAR))).use { s ->
-                waitUntil("calendar recovery route to close") { s.state == Lifecycle.State.DESTROYED }
-            }
-
-            fun itemScreen(a: CollectionActivity) =
-                a.supportFragmentManager.findFragmentById(R.id.fragment_container) as? CollectionItemFragment
-            fun restoreMenuItem(a: CollectionActivity): android.view.MenuItem {
-                val menu = MenuBuilder(a)
-                itemScreen(a)!!.onCreateOptionsMenu(menu, a.menuInflater)
-                return menu.findItem(R.id.on_restore_item)
-            }
-            /** The Main tab of the current item screen, once it shows [name] in its own attached view. */
-            fun renderedContact(a: CollectionActivity, name: String): PrettyFragment? {
-                val screen = itemScreen(a) ?: return null
-                if (screen.view?.findViewById<androidx.viewpager.widget.ViewPager>(R.id.viewpager)?.adapter?.count != 3) return null
-                val main = screen.childFragmentManager.fragments.filterIsInstance<PrettyFragment>().singleOrNull() ?: return null
-                val shown = main.view?.takeIf { main.isAdded && it.isAttachedToWindow } ?: return null
-                val rendered = shown.findViewById<TextView>(R.id.display_name).text.toString() == name &&
-                    shown.findViewById<View>(R.id.content_container).visibility == View.VISIBLE &&
-                    shown.findViewById<View>(R.id.loading_msg).visibility == View.GONE
-                return main.takeIf { rendered }
-            }
-            fun awaitItemScreen(s: ActivityScenario<CollectionActivity>, name: String) = waitUntil("deleted contact $name shown") {
-                var ok = false
-                s.onActivity { a -> ok = renderedContact(a, name) != null }
-                ok
-            }
-            fun openDeletedContact(uid: String, name: String? = null): ActivityScenario<CollectionActivity> {
-                val s = ActivityScenario.launch<CollectionActivity>(CollectionActivity.newRecoveryIntent(context, account, generation, uid))
-                waitUntil("recovery list of $uid") {
-                    var ok = false
-                    s.onActivity { a ->
-                        val list = a.supportFragmentManager.findFragmentById(R.id.fragment_container) as? ListEntriesFragment
-                        ok = list?.listAdapter?.count == 1
-                    }
-                    ok
-                }
-                s.onActivity { a ->
-                    val list = a.supportFragmentManager.findFragmentById(R.id.fragment_container) as ListEntriesFragment
-                    assertTrue("the recovery list shows only the deleted contact",
-                        (list.listAdapter!!.getItem(0) as io.silentsuite.sync.CachedItem).item.isDeleted)
-                    list.onItemClick(list.listView, list.listView, 0, 0L)
-                }
-                if (name != null) awaitItemScreen(s, name)
-                return s
-            }
-            fun dialogButton(id: Int) = onView(androidx.test.espresso.matcher.ViewMatchers.withId(id)).inRoot(isDialog())
-            // The Restore confirmation tests action completion, not touch injection: activate its
-            // actual button and witness that the listener ran and closed this exact confirmation.
-            fun answerRestoreConfirmation(id: Int, label: String) = dialogButton(id)
-                .perform(object : androidx.test.espresso.ViewAction {
-                    override fun getConstraints(): org.hamcrest.Matcher<View> = isDisplayed()
-                    override fun getDescription() = "activate the real contact Restore confirmation button $id"
-                    override fun perform(controller: androidx.test.espresso.UiController, view: View) {
-                        val confirmation = requireNotNull(view.rootView.findViewById<TextView>(android.R.id.message))
-                        assertEquals(context.getString(R.string.contact_restore_confirm_body), confirmation.text.toString())
-                        assertEquals(id, view.id)
-                        assertEquals(label, (view as TextView).text.toString())
-                        assertTrue("Restore confirmation button must be enabled", view.isEnabled)
-                        assertTrue("Restore confirmation button must handle the click", view.performClick())
-                        controller.loopMainThreadUntilIdle()
-                        assertFalse("the Restore confirmation must be closed by its listener", confirmation.isAttachedToWindow)
-                    }
-                })
-            val restoreLabel = context.getString(R.string.journal_item_restore_action)
-            val cancelLabel = context.getString(android.R.string.cancel)
-            val child = childOf.getValue(book)
-
-            openDeletedContact(unreadableBook).use { s ->
-                fun awaitUnreadable() = waitUntil("unreadable contact error") {
-                    var shown = false
-                    s.onActivity { a ->
-                        val pretty = itemScreen(a)?.childFragmentManager?.fragments
-                            ?.filterIsInstance<PrettyFragment>()?.singleOrNull()?.view
-                        val error = pretty?.findViewById<TextView>(R.id.journal_item_loading_text)
-                        shown = error?.isShown == true && error.text.toString() == a.getString(R.string.journal_item_unreadable)
-                        if (shown && pretty != null) {
-                            assertEquals(View.GONE, pretty.findViewById<View>(R.id.event_info_progress_bar).visibility)
-                            assertEquals(View.GONE, pretty.findViewById<View>(R.id.content_container).visibility)
-                        }
-                    }
-                    shown
-                }
-                fun assertRawText() {
-                    s.onActivity { a ->
-                        itemScreen(a)!!.requireView().findViewById<androidx.viewpager.widget.ViewPager>(R.id.viewpager)
-                            .setCurrentItem(1, false)
-                    }
-                    waitUntil("unchanged text in Raw") {
-                        var shown = false
-                        s.onActivity { a ->
-                            val raw = itemScreen(a)?.childFragmentManager?.fragments
-                                ?.filterIsInstance<TextFragment>()?.singleOrNull()?.view
-                            shown = raw?.findViewById<TextView>(R.id.content)?.text?.toString() == malformed
-                        }
-                        shown
-                    }
-                }
-                awaitUnreadable()
-                // Raw loads Revisions. Returning to Main detaches it before recreation.
-                assertRawText()
-                s.onActivity { a ->
-                    itemScreen(a)!!.requireView().findViewById<androidx.viewpager.widget.ViewPager>(R.id.viewpager)
-                        .setCurrentItem(0, false)
-                }
-                awaitUnreadable()
-                s.recreate()
-                awaitUnreadable()
-                assertRawText()
-                s.onActivity { a -> itemScreen(a)!!.onOptionsItemSelected(restoreMenuItem(a)) }
-                answerRestoreConfirmation(android.R.id.button1, restoreLabel)
-                onView(withText(R.string.journal_item_restore_unreadable)).inRoot(isDialog()).check(matches(isDisplayed()))
-                onView(withText(R.string.journal_item_restore_dialog_body))
-                    .check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
-                dialogButton(android.R.id.button1).perform(click())
-                s.onActivity { a -> assertTrue(itemScreen(a)?.isAdded == true) }
-                assertEquals(emptyList<Int>(), dirtyFlags(childOf.getValue(unreadableBook)))
-                assertEquals(emptyList<Int>(), dirtyFlags(child))
-            }
-
-            openDeletedContact(book, "Deleted Person").use { s ->
-                // A rotation keeps the opened contact shown and usable, with its exact identity and
-                // Restore; the Main tab is rebuilt in a new view rather than reusing the old one.
-                var beforeRotation: PrettyFragment? = null
-                s.onActivity { a -> beforeRotation = renderedContact(a, "Deleted Person") }
-                assertTrue("the deleted contact is shown before rotation", beforeRotation != null)
-                s.recreate()
-                awaitItemScreen(s, "Deleted Person")
-                s.onActivity { a ->
-                    assertTrue(renderedContact(a, "Deleted Person") !== beforeRotation)
-                    assertFalse(beforeRotation!!.isAdded)
-                }
-                s.onActivity { a ->
-                    val identity = CollectionLifecycleIdentity.from(itemScreen(a)!!.arguments)!!
-                    assertEquals(CollectionLifecycleIdentity.existing(account, generation, book, Constants.ETEBASE_TYPE_ADDRESS_BOOK), identity)
-                    assertTrue(restoreMenuItem(a).isVisible)
-                }
-
-                // Cancelling the confirmation writes nothing.
-                s.onActivity { a -> itemScreen(a)!!.onOptionsItemSelected(restoreMenuItem(a)) }
-                onView(withText(R.string.contact_restore_confirm_body)).inRoot(isDialog()).check(matches(isDisplayed()))
-                answerRestoreConfirmation(android.R.id.button2, cancelLabel)
-                assertEquals(emptyList<Int>(), dirtyFlags(child))
-
-                // A generation replaced while the confirmation is open gets nothing written.
-                s.onActivity { a -> itemScreen(a)!!.onOptionsItemSelected(restoreMenuItem(a)) }
-                onView(withText(R.string.contact_restore_confirm_body)).inRoot(isDialog()).check(matches(isDisplayed()))
-                check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "contacts-recovery-replaced"))
-                answerRestoreConfirmation(android.R.id.button1, restoreLabel)
-                assertEquals(emptyList<Int>(), dirtyFlags(child))
-                check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, generation))
-
-                // With the parent generation current again, a child address book that records a
-                // previous owner generation, or no owner, is never the destination.
-                val ownerKey = io.silentsuite.sync.resource.LocalAddressBook.USER_DATA_MAIN_ACCOUNT_IDENTITY
-                val statusStore = io.silentsuite.sync.syncadapter.SyncStatusStore(context)
-                val currentOwner = manager.getUserData(child, ownerKey)
-                assertEquals(statusStore.identity(account, generation).storageKey, currentOwner)
-                try {
-                    listOf(statusStore.identity(account, "contacts-recovery-previous").storageKey, null).forEach { staleOwner ->
-                        manager.setUserData(child, ownerKey, staleOwner)
-                        s.onActivity { a -> itemScreen(a)!!.onOptionsItemSelected(restoreMenuItem(a)) }
-                        onView(withText(R.string.contact_restore_confirm_body)).inRoot(isDialog()).check(matches(isDisplayed()))
-                        answerRestoreConfirmation(android.R.id.button1, restoreLabel)
-                        onView(withText(R.string.journal_item_restore_dialog_body))
-                            .check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
-                        assertEquals("owner $staleOwner", emptyList<Int>(), dirtyFlags(child))
-                    }
-                } finally {
-                    manager.setUserData(child, ownerKey, currentOwner)
-                }
-                assertEquals(currentOwner, manager.getUserData(child, ownerKey))
-
-                // Confirming writes the contact into its exact address book, marked for upload.
-                s.onActivity { a -> itemScreen(a)!!.onOptionsItemSelected(restoreMenuItem(a)) }
-                onView(withText(R.string.contact_restore_confirm_body)).inRoot(isDialog()).check(matches(isDisplayed()))
-                assertEquals("restore needs confirmation", emptyList<Int>(), dirtyFlags(child))
-                answerRestoreConfirmation(android.R.id.button1, restoreLabel)
-                onView(withText(R.string.journal_item_restore_dialog_body)).inRoot(isDialog()).check(matches(isDisplayed()))
-                dialogButton(android.R.id.button1).perform(click())
-                assertEquals(listOf(1), dirtyFlags(child))
-                assertEquals(emptyList<Int>(), dirtyFlags(childOf.getValue(sharedBook)))
-                val restoredNames = context.contentResolver.query(
-                    android.provider.ContactsContract.Data.CONTENT_URI,
-                    arrayOf(android.provider.ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME),
-                    "${android.provider.ContactsContract.Data.MIMETYPE}=? AND " +
-                        "${android.provider.ContactsContract.RawContacts.ACCOUNT_NAME}=? AND " +
-                        "${android.provider.ContactsContract.RawContacts.ACCOUNT_TYPE}=?",
-                    arrayOf(android.provider.ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE, child.name, child.type),
-                    null)!!.use { cursor -> generateSequence { if (cursor.moveToNext()) cursor.getString(0) else null }.toList() }
-                assertEquals("the restored contact is the deleted one", listOf("Deleted Person"), restoredNames)
-            }
-
-            // A read-only address book offers no Restore and its operation refuses the write.
-            openDeletedContact(sharedBook, "Shared Deleted").use { s ->
-                s.onActivity { a ->
-                    assertFalse(restoreMenuItem(a).isVisible)
-                    itemScreen(a)!!.restoreItem(androidx.lifecycle.ViewModelProvider(a)[AccountViewModel::class.java].value!!)
-                }
-                onView(withText(R.string.contact_restore_read_only)).inRoot(isDialog()).check(matches(isDisplayed()))
-                dialogButton(android.R.id.button1).perform(click())
-            }
-            val sharedIdentity = CollectionLifecycleIdentity.existing(account, generation, sharedBook, Constants.ETEBASE_TYPE_ADDRESS_BOOK)
-            assertFalse(CollectionItemFragment.restoreContact(context, sharedIdentity,
-                cache.collectionGet(colMgr, sharedBook), vcard("shared-deleted", "Shared Deleted")))
-            assertEquals(emptyList<Int>(), dirtyFlags(childOf.getValue(sharedBook)))
-            // The local address book's own read-only mark is checked at the write as well.
-            val bookIdentity = CollectionLifecycleIdentity.existing(account, generation, book, Constants.ETEBASE_TYPE_ADDRESS_BOOK)
-            io.silentsuite.sync.resource.LocalAddressBook(context, child, null).readOnly = true
-            assertFalse(CollectionItemFragment.restoreContact(context, bookIdentity,
-                cache.collectionGet(colMgr, book), vcard("second-contact", "Second Person")))
-            assertEquals(listOf(1), dirtyFlags(child))
-        } finally {
-            children.forEach { removeAccountAndWait(manager, it) }
-            removeAccountAndWait(manager, account)
-            io.silentsuite.sync.EtebaseLocalCache.clearUserCache(context, account.name)
-        }
-    }
-
-    /**
-     * For a calendar, a task list, an address book and a notebook in turn: a collection delete whose upload
-     * fails, then a rename and Save on the same edit screen, then a delete that goes through, over the real
-     * Etebase binding against the in-process stand-in server and the account's real cache. Each kind gets its
-     * own collection and screen, and only that collection's uploads are counted or dropped. A kind that fails
-     * is recorded under its name and the next kind still runs, so one run shows every kind that fails.
-     */
-    @Test
-    fun collectionSaveAfterAFailedDeleteRenamesAndKeepsEachKindOfCollection() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val generation = "delete-then-save-generation"
-        val fake = io.silentsuite.sync.notes.FakeEtebaseServer()
-        val client = com.etebase.client.Client.create(
-            okhttp3.OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
-        val session = com.etebase.client.Account.signup(client,
-            com.etebase.client.User("delete-then-save-${System.nanoTime()}", "delete-then-save@example.invalid"),
-            "stand-in-server-only").save(null)
-        val colMgr = com.etebase.client.Account.restore(client, session, null).collectionManager
-        val account = addAccount(manager, "delete-then-save", generation)
-        io.silentsuite.sync.HttpClient.testInterceptor = fake
-        io.silentsuite.sync.syncadapter.requestSyncDispatchOverride = { _, _, _ -> }
-        try {
-            (at.bitfire.ical4android.TaskProvider.TASK_PROVIDERS.map { it.authority } +
-                listOf(android.provider.CalendarContract.AUTHORITY, App.addressBooksAuthority)).forEach {
-                android.content.ContentResolver.setIsSyncable(account, it, 0)
-            }
-            AccountSettings.setUserData(manager, account, java.net.URI(fake.baseUrl), account.name)
-            check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, generation))
-            AccountSettings(context, account).etebaseSession = session
-            // Notes stays off, so the requestSync after a notebook's Save or delete starts no Notes run.
-            assertFalse("Notes is off", AccountSettings.notesEnabled(manager, account))
-            val cache = io.silentsuite.sync.EtebaseLocalCache.getInstance(context, account.name)
-            fun screen(a: CollectionActivity) = a.supportFragmentManager.findFragmentById(R.id.fragment_container)
-            fun showing(s: ActivityScenario<CollectionActivity>, type: Class<*>): Boolean {
-                var shown = false
-                s.onActivity { shown = type.isInstance(screen(it)) }
-                return shown
-            }
-            fun select(s: ActivityScenario<CollectionActivity>, id: Int) = s.onActivity {
-                val item = MenuBuilder(it).add(0, id, 0, "")
-                when (val shown = screen(it)) {
-                    is ViewCollectionFragment -> shown.onOptionsItemSelected(item)
-                    is EditCollectionFragment -> shown.onOptionsItemSelected(item)
-                    else -> throw AssertionError("menu item $id with ${shown?.javaClass?.simpleName} shown")
-                }
-            }
-            fun dialogShown(title: Int) =
-                runCatching { onView(withText(title)).inRoot(isDialog()).check(matches(isDisplayed())) }.isSuccess
-            fun dialogButton(id: Int) =
-                onView(androidx.test.espresso.matcher.ViewMatchers.withId(id)).inRoot(isDialog())
-            // The delete confirmation tests action completion, not touch injection: activate its actual
-            // Yes button and witness that the listener ran and closed the confirmation for [name].
-            fun answerDeleteConfirmation(name: String) = dialogButton(android.R.id.button1)
-                .perform(object : androidx.test.espresso.ViewAction {
-                    override fun getConstraints(): org.hamcrest.Matcher<View> = isDisplayed()
-                    override fun getDescription() = "activate the real collection delete confirmation Yes button"
-                    override fun perform(controller: androidx.test.espresso.UiController, view: View) {
-                        val confirmation = requireNotNull(view.rootView.findViewById<TextView>(android.R.id.message))
-                        assertEquals(context.getString(R.string.delete_collection_confirm_warning, name),
-                            confirmation.text.toString())
-                        assertEquals(context.getString(android.R.string.yes), (view as TextView).text.toString())
-                        assertTrue("Delete confirmation button must be enabled", view.isEnabled)
-                        assertTrue("Delete confirmation button must handle the click", view.performClick())
-                        controller.loopMainThreadUntilIdle()
-                        assertFalse("the delete confirmation must be closed by its listener", confirmation.isAttachedToWindow)
-                    }
-                })
-
-            /** One kind of collection; [color] is null for the address book, whose edit screen has no color. */
-            class Kind(val label: String, val type: String, val color: String?)
-
-            fun deleteFailsThenSave(kind: Kind) {
-                val original = "Delete then save ${kind.label}"
-                val created = colMgr.create(kind.type, com.etebase.client.ItemMetadata().apply {
-                    name = original
-                    kind.color?.let { color = it }
-                }, "")
-                colMgr.upload(created)
-                val uid = created.uid
-                synchronized(cache) { cache.collectionSet(colMgr, colMgr.fetch(uid)) }
-                val renamed = "Renamed ${kind.label} after a failed delete"
-                // This collection's uploads only, so an answer a failed kind left unused never reaches the next kind.
-                val uploadPath = Regex("collection/${Regex.escape(uid)}/item/(batch|transaction)/")
-                fun uploads() = fake.requests.count { it.startsWith("POST ") && uploadPath.containsMatchIn(it) }
-
-                val intent = CollectionActivity.newIntent(context, account, generation, uid)
-                ActivityScenario.launch<CollectionActivity>(intent).use { s ->
-                    waitUntil("collection view") { showing(s, ViewCollectionFragment::class.java) }
-                    s.onActivity {
-                        val loaded = androidx.lifecycle.ViewModelProvider(it)[CollectionViewModel::class.java].value
-                        assertEquals("the kind on the screen", kind.type, loaded?.collectionType)
-                    }
-                    select(s, R.id.on_edit)
-                    waitUntil("edit screen") { showing(s, EditCollectionFragment::class.java) }
-
-                    // Delete, confirm with the upload dropped once: the error shows and the server copy is untouched.
-                    val before = uploads()
-                    fake.answer("POST", uploadPath, null)
-                    select(s, R.id.on_delete)
-                    waitUntil("delete confirmation") { dialogShown(R.string.delete_collection_confirm_title) }
-                    answerDeleteConfirmation(original)
-                    waitUntil("the delete upload", 20_000) { uploads() > before }
-                    waitUntil("delete error", 20_000) { dialogShown(R.string.exception) }
-                    assertEquals("one delete upload was tried", before + 1, uploads())
-                    assertFalse("the failed delete deleted nothing on the server", colMgr.fetch(uid).isDeleted)
-                    activateDialogButton(android.R.id.button1)
-                    onView(withText(R.string.exception)).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
-
-                    // The edit screen stays; rename and Save.
-                    assertTrue("the edit screen stays", showing(s, EditCollectionFragment::class.java))
-                    s.onActivity { it.findViewById<android.widget.EditText>(R.id.display_name).setText(renamed) }
-                    select(s, R.id.on_save)
-                    waitUntil("collection view after Save", 20_000) { showing(s, ViewCollectionFragment::class.java) }
-                    assertEquals("the Save made one more upload", before + 2, uploads())
-                    val onServer = colMgr.fetch(uid)
-                    assertFalse("the Save after a failed delete deleted the collection on the server",
-                        onServer.isDeleted)
-                    assertEquals("the new name on the server", renamed, onServer.meta.name)
-                    if (kind.color != null) assertEquals("the color on the server", kind.color, onServer.meta.color)
-                    else assertTrue("no color on the server", onServer.meta.color.isNullOrEmpty())
-                    assertFalse("the cache marks the collection deleted",
-                        synchronized(cache) { cache.collectionGet(colMgr, uid) }.col.isDeleted)
-
-                    // A delete that goes through still deletes it, and closes the screen.
-                    select(s, R.id.on_edit)
-                    waitUntil("edit screen again") { showing(s, EditCollectionFragment::class.java) }
-                    select(s, R.id.on_delete)
-                    waitUntil("delete confirmation again") { dialogShown(R.string.delete_collection_confirm_title) }
-                    answerDeleteConfirmation(renamed)
-                    waitUntil("the delete upload again", 20_000) { uploads() > before + 2 }
-                    waitUntil("the screen to close after the delete", 20_000) { s.state == Lifecycle.State.DESTROYED }
-                    assertEquals("the delete made one more upload", before + 3, uploads())
-                }
-                assertTrue("the delete reached the server", colMgr.fetch(uid).isDeleted)
-                assertTrue("the cache marks it deleted",
-                    synchronized(cache) { cache.collectionGet(colMgr, uid) }.col.isDeleted)
-            }
-
-            val failures = listOf(
-                Kind("calendar", Constants.ETEBASE_TYPE_CALENDAR, "#3366CC"),
-                Kind("task list", Constants.ETEBASE_TYPE_TASKS, "#339966"),
-                Kind("address book", Constants.ETEBASE_TYPE_ADDRESS_BOOK, null),
-                Kind("notebook", Constants.ETEBASE_TYPE_NOTES, "#996633"),
-            ).mapNotNull { kind ->
-                runCatching { deleteFailsThenSave(kind) }.exceptionOrNull()
-                    ?.let { AssertionError("${kind.label}: ${it.toString().lineSequence().first()}", it) }
-            }
-            // One failure names every kind that failed; each kind's own failure and stack trace stay attached.
-            if (failures.isNotEmpty()) {
-                throw AssertionError(failures.joinToString("; ") { it.message.orEmpty() })
-                    .apply { failures.forEach { addSuppressed(it) } }
-            }
-        } finally {
-            io.silentsuite.sync.HttpClient.testInterceptor = null
-            io.silentsuite.sync.syncadapter.requestSyncDispatchOverride = null
-            removeAccountAndWait(manager, account)
-            io.silentsuite.sync.EtebaseLocalCache.clearUserCache(context, account.name)
-        }
-    }
-
-    @Test
-    fun collectionCreateCompletionRendersCreatedCollectionAndPreservesReturn() {
-        val context=InstrumentationRegistry.getInstrumentation().targetContext;val manager=AccountManager.get(context);val account=addAccount(manager,"ac41-create","ac41-create-generation");val state=AtomicReference(fixture("created-uid",""));val calls=AtomicInteger()
-        runtimeFixtureOverride=exactFixture(account,"ac41-create-generation",null,Constants.ETEBASE_TYPE_CALENDAR) { state.get() };collectionMutationOverride={ _,id,m -> assertEquals(account,id.account);assertEquals("ac41-create-generation",id.creationId);assertEquals(null,id.collectionUid);assertEquals(Constants.ETEBASE_TYPE_CALENDAR,id.collectionType);assertTrue(m.creating);assertEquals("created",m.name);assertEquals("created description",m.description);state.set(state.get().copy(name=m.name,description=m.description));calls.incrementAndGet();"created-uid" }
-        try { ActivityScenario.launchActivityForResult<CollectionActivity>(CollectionActivity.newCreateCollectionIntent(context,account,"ac41-create-generation",Constants.ETEBASE_TYPE_CALENDAR)).use { s -> waitUntil("editor") { var ok=false;s.onActivity { ok=it.supportFragmentManager.findFragmentById(R.id.fragment_container) is EditCollectionFragment };ok };s.onActivity { it.findViewById<android.widget.EditText>(R.id.display_name).setText("created");it.findViewById<android.widget.EditText>(R.id.description).setText("created description");assertFalse(it.findViewById<android.widget.EditText>(R.id.display_name).isSaveEnabled);assertFalse(it.findViewById<android.widget.EditText>(R.id.description).isSaveEnabled);it.recreate() };s.onActivity { assertEquals("created description",it.findViewById<android.widget.EditText>(R.id.description).text.toString());val f=it.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment;f.onOptionsItemSelected(MenuBuilder(it).add(0, R.id.on_save, 0, "Save")) };waitUntil("created view") { var ok=false;s.onActivity { ok=it.supportFragmentManager.findFragmentById(R.id.fragment_container) is ViewCollectionFragment };ok };assertEquals(1,calls.get());s.onActivity { val f=it.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment;assertEquals("created-uid",f.arguments!!.getString("collection.identity.uid"));assertEquals(Constants.ETEBASE_TYPE_CALENDAR,f.arguments!!.getString("collection.identity.type"));it.onBackPressedDispatcher.onBackPressed() };assertEquals(android.app.Activity.RESULT_CANCELED,s.result.resultCode) }} finally { collectionMutationOverride=null;runtimeFixtureOverride=null;removeAccountAndWait(manager,account) }
-    }
-
-    /**
-     * The fixture twin of a Create whose Save returns after the app was left: the screen is stopped and its state is
-     * saved while the Save is held, so opening the created collection at once would throw from the fragment manager.
-     * It opens when the screen is shown again.
-     */
-    @Test
-    fun aFixtureCreateThatFinishesWhileTheScreenIsStoppedOpensTheCreatedCollectionWhenItIsShownAgain() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val creationId = "ac41-stopped-create-generation"
-        val account = addAccount(manager, "ac41-stopped-create", creationId)
-        val state = AtomicReference(fixture("created-uid", ""))
-        val held = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        runtimeFixtureOverride = exactFixture(account, creationId, null, Constants.ETEBASE_TYPE_CALENDAR) { state.get() }
-        collectionMutationOverride = { _, _, mutation ->
-            state.set(state.get().copy(name = mutation.name, description = mutation.description))
-            held.countDown()
-            check(release.await(60, TimeUnit.SECONDS)) { "the held Save was never released" }
-            "created-uid"
-        }
-        try {
-            ActivityScenario.launchActivityForResult<CollectionActivity>(
-                CollectionActivity.newCreateCollectionIntent(context, account, creationId, Constants.ETEBASE_TYPE_CALENDAR)).use { scenario ->
-                waitUntil("the editor") {
-                    var shown = false
-                    scenario.onActivity { shown = it.supportFragmentManager.findFragmentById(R.id.fragment_container) is EditCollectionFragment }
-                    shown
-                }
-                scenario.onActivity { activity ->
-                    activity.findViewById<android.widget.EditText>(R.id.display_name).setText("created while stopped")
-                    val editor = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment
-                    editor.onOptionsItemSelected(MenuBuilder(activity).add(0, R.id.on_save, 0, "Save"))
-                }
-                assertTrue("the Save reached the held mutation", held.await(30, TimeUnit.SECONDS))
-                scenario.moveToState(Lifecycle.State.CREATED)
-                var saved = false
-                scenario.onActivity { saved = it.supportFragmentManager.isStateSaved }
-                assertTrue("PREREQUISITE: the screen is stopped and its state is saved while the Save is held", saved)
-
-                release.countDown()
-                // The Save returns on the main thread while the state is still saved; give it time to run.
-                SystemClock.sleep(1_000)
+            ActivityScenario.launch<android.app.Activity>(stale).use { scenario ->
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                scenario.onActivity { activity ->
-                    assertTrue("the state is still saved", activity.supportFragmentManager.isStateSaved)
-                    assertTrue("the editor waits while the screen is stopped",
-                        activity.supportFragmentManager.findFragmentById(R.id.fragment_container) is EditCollectionFragment)
-                }
-
-                scenario.moveToState(Lifecycle.State.RESUMED)
-                waitUntil("the created collection to open once the screen is shown again") {
-                    var opened = false
-                    scenario.onActivity { opened = it.supportFragmentManager.findFragmentById(R.id.fragment_container) is ViewCollectionFragment }
-                    opened
-                }
-            }
-        } finally {
-            release.countDown()
-            collectionMutationOverride = null
-            runtimeFixtureOverride = null
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun collectionEditCompletionReturnsToUpdatedCollection() {
-        val context=InstrumentationRegistry.getInstrumentation().targetContext;val manager=AccountManager.get(context);val account=addAccount(manager,"ac41-edit","ac41-edit-generation");val initialState=fixture();val state=AtomicReference(initialState);val calls=AtomicInteger()
-        runtimeFixtureOverride=exactFixture(account,"ac41-edit-generation",initialState.uid,null) { state.get() };collectionMutationOverride={ _,id,m -> assertEquals(account,id.account);assertEquals("ac41-edit-generation",id.creationId);assertEquals(state.get().uid,id.collectionUid);assertEquals(state.get().type,id.collectionType);assertFalse(m.creating);assertEquals("updated description",m.description);state.set(state.get().copy(name=m.name,description=m.description));calls.incrementAndGet();state.get().uid }
-        try { ActivityScenario.launchActivityForResult<CollectionActivity>(CollectionActivity.newIntent(context,account,"ac41-edit-generation",initialState.uid)).use { s -> waitUntil("view") { var ok=false;s.onActivity {ok=it.supportFragmentManager.findFragmentById(R.id.fragment_container) is ViewCollectionFragment};ok };s.onActivity { val f=it.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment;f.onOptionsItemSelected(MenuBuilder(it).add(0, R.id.on_edit, 0, "Edit")) };waitUntil("edit") { var ok=false;s.onActivity {ok=it.supportFragmentManager.findFragmentById(R.id.fragment_container) is EditCollectionFragment};ok };s.onActivity { it.findViewById<android.widget.EditText>(R.id.display_name).setText("updated");it.findViewById<android.widget.EditText>(R.id.description).setText("updated description");it.recreate() };s.onActivity { assertEquals("updated description",it.findViewById<android.widget.EditText>(R.id.description).text.toString());(it.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment).onOptionsItemSelected(MenuBuilder(it).add(0, R.id.on_save, 0, "Save")) };waitUntil("updated") { var ok=false;s.onActivity {ok=it.supportFragmentManager.findFragmentById(R.id.fragment_container) is ViewCollectionFragment&&it.findViewById<TextView>(R.id.display_name).text.toString()=="updated"};ok };assertEquals(1,calls.get());s.onActivity {it.onBackPressedDispatcher.onBackPressed()};assertEquals(android.app.Activity.RESULT_CANCELED,s.result.resultCode) }} finally {collectionMutationOverride=null;runtimeFixtureOverride=null;removeAccountAndWait(manager,account)}
-    }
-
-    @Test
-    fun collectionMembersRenderRemoveAndReturnToExactCollection() {
-        val context=InstrumentationRegistry.getInstrumentation().targetContext;val manager=AccountManager.get(context);val account=addAccount(manager,"ac41-members","ac41-members-generation");val initialState=fixture(members=listOf(RuntimeMember("admin",com.etebase.client.CollectionAccessLevel.Admin),RuntimeMember("writer",com.etebase.client.CollectionAccessLevel.ReadWrite)));val state=AtomicReference(initialState);val calls=AtomicInteger()
-        runtimeFixtureOverride=exactFixture(account,"ac41-members-generation",initialState.uid,null) { state.get() };memberRemoveOverride={ _,id,user -> assertEquals(account,id.account);assertEquals("ac41-members-generation",id.creationId);assertEquals(initialState.uid,id.collectionUid);assertEquals(initialState.type,id.collectionType);assertEquals("writer",user);state.set(state.get().copy(members=state.get().members.filter {it.username!=user}));calls.incrementAndGet();true }
-        try { ActivityScenario.launchActivityForResult<CollectionActivity>(CollectionActivity.newIntent(context,account,"ac41-members-generation",initialState.uid)).use { s -> waitUntil("view") {var ok=false;s.onActivity {ok=it.supportFragmentManager.findFragmentById(R.id.fragment_container) is ViewCollectionFragment};ok};s.onActivity { (it.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment).onOptionsItemSelected(MenuBuilder(it).add(0, R.id.on_manage_members, 0, "Members")) };waitUntil("members") {var ok=false;s.onActivity {ok=it.supportFragmentManager.findFragmentById(R.id.fragment_container) is CollectionMembersFragment};ok};waitUntil("member rows laid out") { var ok=false;s.onActivity { val list=memberListView(it);ok=list!=null&&list.adapter?.count==2&&list.childCount>=2&&list.getChildAt(0)!=null&&list.getChildAt(1)!=null&&it.findViewById<TextView>(R.id.display_name).text.toString()==initialState.name };ok };s.recreate();waitUntil("recreated member rows laid out") { var ok=false;s.onActivity { val list=memberListView(it);ok=list!=null&&list.adapter?.count==2&&list.childCount>=2&&list.getChildAt(0)!=null&&list.getChildAt(1)!=null };ok };s.onActivity { val list=requireNotNull(memberListView(it));assertTrue(list.performItemClick(requireNotNull(list.getChildAt(0)),0,0)) };onView(withText(R.string.collection_members_remove_admin)).inRoot(isDialog()).check(matches(isDisplayed()));activateDialogButton(android.R.id.button2);onView(withText(R.string.collection_members_remove_admin)).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist());assertEquals("admin cannot be removed",0,calls.get());assertEquals(initialState.members,state.get().members);s.onActivity { val list=requireNotNull(memberListView(it));assertTrue(list.performItemClick(requireNotNull(list.getChildAt(1)),1,1)) };onView(withText(context.getString(R.string.collection_members_remove,"writer"))).inRoot(isDialog()).check(matches(isDisplayed()));assertEquals("writer removal needs confirmation",0,calls.get());activateDialogButton(android.R.id.button1);onView(withText(context.getString(R.string.collection_members_remove,"writer"))).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist());waitUntil("writer absent") {var ok=false;s.onActivity { val list=memberListView(it);ok=list?.adapter?.let { adapter -> adapter.count==1&&(adapter.getItem(0) as RuntimeMember).username=="admin" }==true };ok};assertEquals(1,calls.get());s.onActivity {it.onBackPressedDispatcher.onBackPressed()};waitUntil("parent collection") {var ok=false;s.onActivity {ok=it.supportFragmentManager.findFragmentById(R.id.fragment_container) is ViewCollectionFragment};ok};s.onActivity { val f=it.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment;assertEquals(account,f.arguments!!.getParcelable("collection.identity.account"));assertEquals("ac41-members-generation",f.arguments!!.getString("collection.identity.creationId"));assertEquals(initialState.uid,f.arguments!!.getString("collection.identity.uid"));assertEquals(initialState.type,f.arguments!!.getString("collection.identity.type"));it.onBackPressedDispatcher.onBackPressed()};assertEquals(android.app.Activity.RESULT_CANCELED,s.result.resultCode) }} finally {memberRemoveOverride=null;runtimeFixtureOverride=null;removeAccountAndWait(manager,account)}
-    }
-
-    @Test
-    fun invitationAcceptCompletionReturnsToCallerForExactGeneration() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "ac41-accept", "ac41-accept-generation")
-        val row = RuntimeInvitation("invite-a", "alice", com.etebase.client.CollectionAccessLevel.ReadWrite, "AA:BB")
-        val calls = AtomicInteger()
-        invitationsOverride = { listOf(row) }
-        invitationActionOverride = { _, identity, key, action ->
-            assertEquals(account, identity.account)
-            assertEquals("ac41-accept-generation", identity.creationId)
-            assertEquals("invite-a", key)
-            assertEquals(RuntimeInvitationAction.ACCEPT, action)
-            calls.incrementAndGet()
-            Result.success(Unit)
-        }
-        try {
-            ActivityScenario.launchActivityForResult<InvitationsActivity>(
-                InvitationsActivity.newIntent(context, account, "ac41-accept-generation")
-            ).use { scenario ->
-                scenario.recreate()
-                waitUntil("invitation row laid out") {
-                    var ready = false
-                    scenario.onActivity { activity ->
-                        val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
-                            as? InvitationsListFragment
-                        ready = fragment?.listAdapter?.count == 1 && fragment.listView.getChildAt(0) != null
-                    }
-                    ready
-                }
-                scenario.onActivity { activity ->
-                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
-                        as InvitationsListFragment
-                    assertEquals("ac41-accept-generation", fragment.arguments!!.getString("invitation.identity.creationId"))
-                    assertEquals("Invitation from alice", (fragment.listAdapter!!.getItem(0) as InvitationRow)
-                        .let { row -> context.getString(R.string.invitations_from, row.runtime.fromUsername) })
-                    fragment.onItemClick(fragment.listView, requireNotNull(fragment.listView.getChildAt(0)), 0, 0)
-                }
-                onView(withText("AA:BB")).inRoot(isDialog()).check(matches(isDisplayed()))
-                // Opening the confirmation accepts nothing and keeps the exact caller open.
-                assertEquals("accept needs confirmation", 0, calls.get())
-                assertEquals(Lifecycle.State.RESUMED, scenario.state)
-                // This tests action completion, not touch injection during window recreation.
-                // Activate the actual dialog button and witness its listener, never invoke the
-                // invitation override directly or dismiss the dialog on the fixture's behalf.
-                onView(withText(R.string.invitations_accept)).inRoot(isDialog())
-                    .perform(object : androidx.test.espresso.ViewAction {
-                        override fun getConstraints(): org.hamcrest.Matcher<View> = isDisplayed()
-                        override fun getDescription() = "activate the real Accept dialog button"
-                        override fun perform(controller: androidx.test.espresso.UiController, view: View) {
-                            assertEquals(android.R.id.button1, view.id)
-                            assertTrue("Accept button must be enabled", view.isEnabled)
-                            assertTrue("Accept button must handle the click", view.performClick())
-                            controller.loopMainThreadUntilIdle()
-                            // The dialog's own button handler dismisses it only after running the listener.
-                            assertFalse("Accept listener must dismiss its dialog", view.isAttachedToWindow)
-                        }
-                    })
-                waitUntil("accept return") { scenario.state == Lifecycle.State.DESTROYED }
-                assertEquals(1, calls.get())
+                waitUntil("stale route rejected") { scenario.state == Lifecycle.State.DESTROYED }
                 assertEquals(Lifecycle.State.DESTROYED, scenario.state)
-                assertEquals(android.app.Activity.RESULT_CANCELED, scenario.result.resultCode)
             }
         } finally {
-            invitationActionOverride = null
-            invitationsOverride = null
-            removeAccountAndWait(manager, account)
-        }
-    }
-
-    @Test
-    fun invitationRejectCompletionUpdatesListAndReturnsForExactGeneration() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = addAccount(manager, "ac41-reject", "ac41-reject-generation")
-        val rows = AtomicReference(listOf(RuntimeInvitation("invite-r", "bob",
-            com.etebase.client.CollectionAccessLevel.ReadOnly, "CC:DD")))
-        val calls = AtomicInteger()
-        invitationsOverride = { rows.get() }
-        invitationActionOverride = { _, identity, key, action ->
-            assertEquals(account, identity.account)
-            assertEquals("ac41-reject-generation", identity.creationId)
-            assertEquals("invite-r", key)
-            assertEquals(RuntimeInvitationAction.REJECT, action)
-            rows.set(emptyList())
-            calls.incrementAndGet()
-            Result.success(Unit)
-        }
-        try {
-            ActivityScenario.launchActivityForResult<InvitationsActivity>(
-                InvitationsActivity.newIntent(context, account, "ac41-reject-generation")
-            ).use { scenario ->
-                scenario.recreate()
-                waitUntil("invitation row laid out") {
-                    var ready = false
-                    scenario.onActivity { activity ->
-                        val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
-                            as? InvitationsListFragment
-                        ready = fragment?.listAdapter?.count == 1 && fragment.listView.getChildAt(0) != null
-                    }
-                    ready
-                }
-                scenario.onActivity { activity ->
-                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
-                        as InvitationsListFragment
-                    assertEquals("ac41-reject-generation", fragment.arguments!!.getString("invitation.identity.creationId"))
-                    fragment.onItemClick(fragment.listView, requireNotNull(fragment.listView.getChildAt(0)), 0, 0)
-                }
-                onView(withText("CC:DD")).inRoot(isDialog()).check(matches(isDisplayed()))
-                // This tests action completion, not touch injection during window recreation.
-                // Activate the actual dialog button and witness its listener, never invoke the
-                // invitation override directly or dismiss the dialog on the fixture's behalf.
-                onView(withText(R.string.invitations_reject)).inRoot(isDialog())
-                    .perform(object : androidx.test.espresso.ViewAction {
-                        override fun getConstraints(): org.hamcrest.Matcher<View> = isDisplayed()
-                        override fun getDescription() = "activate the real Reject dialog button"
-                        override fun perform(controller: androidx.test.espresso.UiController, view: View) {
-                            assertEquals(android.R.id.button2, view.id)
-                            assertTrue("Reject button must be enabled", view.isEnabled)
-                            assertTrue("Reject button must handle the click", view.performClick())
-                            controller.loopMainThreadUntilIdle()
-                        }
-                    })
-                onView(withText("CC:DD"))
-                    .check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
-                waitUntil("rendered rejection") {
-                    var rendered = false
-                    scenario.onActivity { activity ->
-                        val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
-                            as? InvitationsListFragment
-                        rendered = calls.get() == 1 && fragment?.listAdapter?.count == 0
-                    }
-                    rendered
-                }
-                scenario.onActivity { activity ->
-                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
-                        as InvitationsListFragment
-                    assertEquals(0, fragment.listAdapter!!.count)
-                    assertEquals(Lifecycle.State.RESUMED, activity.lifecycle.currentState)
-                    activity.onBackPressedDispatcher.onBackPressed()
-                }
-                waitUntil("reject return") { scenario.state == Lifecycle.State.DESTROYED }
-                assertEquals(1, calls.get())
-                assertEquals(Lifecycle.State.DESTROYED, scenario.state)
-                assertEquals(android.app.Activity.RESULT_CANCELED, scenario.result.resultCode)
-            }
-        } finally {
-            invitationActionOverride = null
-            invitationsOverride = null
             removeAccountAndWait(manager, account)
         }
     }
@@ -1936,10 +553,17 @@ class SiblingRoutesRuntimeTest {
             itemMgr.batch(arrayOf(item))
         }
 
-        /** The recovery screen's Restore of a deleted contact into the native address book. */
-        fun restoreContact(vcard: String): Boolean = CollectionItemFragment.restoreContact(context,
-            CollectionLifecycleIdentity.existing(requireNotNull(main), generation, colUid, Constants.ETEBASE_TYPE_ADDRESS_BOOK),
-            synchronized(cache) { cache.collectionGet(colMgr, colUid) }, vcard)
+        /** Puts a deleted contact back into the native address book, as the import does: a new row without a source id. */
+        fun restoreContact(native: Account, vcard: String) {
+            val provider = requireNotNull(context.contentResolver.acquireContentProviderClient(ContactsContract.RawContacts.CONTENT_URI))
+            try {
+                val contact = at.bitfire.vcard4android.Contact.fromReader(java.io.StringReader(vcard), null).single()
+                io.silentsuite.sync.resource.LocalContact(LocalAddressBook(context, native, provider), contact,
+                    requireNotNull(contact.uid), null).createAsDirty()
+            } finally {
+                provider.release()
+            }
+        }
 
         fun recache() = synchronized(cache) { cache.collectionSet(colMgr, colMgr.fetch(colUid)) }
         fun cursor(): String? = synchronized(cache) { cache.collectionLoadStoken(colUid) }
@@ -3424,9 +2048,8 @@ class SiblingRoutesRuntimeTest {
         assertEquals("emptied-contact", emptied.meta.name)
         assertEquals(0L, emptied.meta.mtime)
         // An ordinary deletion made on the web is empty too, and stays recoverable from its history.
-        assertEquals(listOf(vector.getString("webDeletionUid")), ItemPresentation.DELETED_CONTACTS.select(
-            Constants.ETEBASE_TYPE_ADDRESS_BOOK, entries, { it.item.isDeleted },
-            { isEmptiedDeletion(it.item.isDeleted, it.content, it.meta.mtime) }).map { it.item.uid })
+        val deletedOnTheWeb = entries.single { it.item.uid == vector.getString("webDeletionUid") }
+        assertTrue("only the cleanup writes mtime 0", deletedOnTheWeb.meta.mtime != 0L)
     }
 
     /** A restored contact is a new item, so the emptied deletion of its old item never touches it. */
@@ -3443,7 +2066,7 @@ class SiblingRoutesRuntimeTest {
             val run = f.syncInBackground(native)
             try {
                 hold.awaitArrival()
-                assertTrue(f.restoreContact(nativeVcard("a", "Person a")))
+                f.restoreContact(native, nativeVcard("a", "Person a"))
             } finally {
                 hold.release()
             }
@@ -3451,7 +2074,7 @@ class SiblingRoutesRuntimeTest {
             assertTrue("the restored contact still waits for its upload", f.dirty(f.rawId(native, "a")))
             assertEquals(success, f.sync(native))
         } else {
-            assertTrue(f.restoreContact(nativeVcard("a", "Person a")))
+            f.restoreContact(native, nativeVcard("a", "Person a"))
             assertEquals(success, f.sync(native))
             f.emptyRemote("a")
         }

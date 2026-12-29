@@ -82,10 +82,12 @@ class PostLoginSetupActivity : BaseActivity() {
             )
             evidence?.let { integration to it }
         }.toMap()
+        model.markPermissionsAnswered()
         if (returned.isEmpty()) {
             model.clearPermissionLaunchWithoutResult()
             model.clearUserDecision()
             render()
+            if (webSetup()) resumeSetupWork()
             return@registerForActivityResult
         }
         model.recordReturnedPermissionEvidence(returned)
@@ -306,6 +308,8 @@ class PostLoginSetupActivity : BaseActivity() {
             } else {
                 emptyMap()
             },
+            webSetup = ownership == PostLoginSetupOrchestrator.Ownership.EXACT && webSetup(),
+            permissionsAnswered = model.permissionsAnswered,
             initialSyncRequestId =
                 if (ownership == PostLoginSetupOrchestrator.Ownership.EXACT) {
                     AccountSettings.initialSyncRequestId(accountManager, account)
@@ -517,6 +521,7 @@ class PostLoginSetupActivity : BaseActivity() {
             .distinct()
             .filterNot(::permissionGranted)
         if (wanted.isEmpty()) {
+            model.markPermissionsAnswered()
             model.clearUserDecision()
             resumeSetupWork()
             return
@@ -527,6 +532,8 @@ class PostLoginSetupActivity : BaseActivity() {
             permissionLauncher.launch(wanted.toTypedArray())
         } catch (_: RuntimeException) {
             model.clearPermissionLaunchWithoutResult()
+            model.markPermissionsAnswered()
+            if (webSetup()) resumeSetupWork()
         }
     }
 
@@ -713,7 +720,8 @@ class PostLoginSetupActivity : BaseActivity() {
             renderBootstrapFailure()
             return
         }
-        findViewById<View>(R.id.setup_stepper).visibility = View.VISIBLE
+        val web = webSetup()
+        findViewById<View>(R.id.setup_stepper).visibility = visible(!web)
         findViewById<View>(R.id.setup_view_diagnostic_report).visibility = View.GONE
         findViewById<Button>(R.id.setup_retry_inventory).apply {
             setText(R.string.post_login_setup_retry_inventory)
@@ -749,18 +757,18 @@ class PostLoginSetupActivity : BaseActivity() {
         renderSetupStepper(presentation)
         renderIntegrationAccess(permissions)
         findViewById<View>(R.id.setup_integration_details).visibility = visible(
-            current == PostLoginSetupState.PERMISSIONS &&
+            !web && current == PostLoginSetupState.PERMISSIONS &&
                 condition != PostLoginSetupPresentationCondition.INVENTORY_LOADING &&
                 condition != PostLoginSetupPresentationCondition.INVENTORY_RECOVERY
         )
 
         val exact = ownership() == PostLoginSetupOrchestrator.Ownership.EXACT
-        val permitsContinue = exact && SetupContinuationPolicy.permits(
+        val permitsContinue = exact && !web && SetupContinuationPolicy.permits(
             current,
             model.inventoryOutcome,
             SetupContinuationPolicy.Action.Continue,
         )
-        val permitsSkip = exact && SetupContinuationPolicy.permits(
+        val permitsSkip = exact && !web && SetupContinuationPolicy.permits(
             current,
             model.inventoryOutcome,
             SetupContinuationPolicy.Action.SkipIntegrations,
@@ -773,8 +781,8 @@ class PostLoginSetupActivity : BaseActivity() {
             }
         )
         findViewById<Button>(R.id.setup_done).visibility =
-            visible(exact && current == PostLoginSetupState.READY)
-        // The sync overview asks for notification permission right after this step; say why first.
+            visible(exact && !web && current == PostLoginSetupState.READY)
+        // The web home asks for notification permission right after this step; say why first.
         findViewById<View>(R.id.setup_notification_hint).visibility = visible(
             current == PostLoginSetupState.READY && NotificationUtils.shouldRequestPermission(this)
         )
@@ -808,7 +816,7 @@ class PostLoginSetupActivity : BaseActivity() {
         findViewById<Button>(R.id.setup_resolve_ambiguity).visibility = visible(
             ownership() == PostLoginSetupOrchestrator.Ownership.GENERATION_MISMATCH ||
                 ownership() == PostLoginSetupOrchestrator.Ownership.MISSING_GENERATION ||
-                condition == PostLoginSetupPresentationCondition.PERMISSION_BLOCKED
+                (!web && condition == PostLoginSetupPresentationCondition.PERMISSION_BLOCKED)
         )
 
         val status = findViewById<TextView>(R.id.setup_status)
@@ -838,6 +846,17 @@ class PostLoginSetupActivity : BaseActivity() {
         )
         findViewById<View>(R.id.setup_action_bar).visibility =
             visible(actionButtons.any { it.visibility == View.VISIBLE })
+        renderWebProgress(web && condition != PostLoginSetupPresentationCondition.INVENTORY_RECOVERY &&
+            actionButtons.none { it.visibility == View.VISIBLE })
+    }
+
+    /** After the setup page there is nothing to read or tap here unless something went wrong. */
+    private fun renderWebProgress(working: Boolean) {
+        findViewById<View>(R.id.setup_progress).visibility = visible(working)
+        if (!working) return
+        findViewById<TextView>(R.id.setup_title).setText(R.string.post_login_web_progress)
+        listOf(R.id.setup_body, R.id.setup_status, R.id.setup_notification_hint)
+            .forEach { findViewById<View>(it).visibility = View.GONE }
     }
 
     /** Startup failure is not incomplete-account recovery: never offer account removal. */
@@ -846,6 +865,7 @@ class PostLoginSetupActivity : BaseActivity() {
         findViewById<TextView>(R.id.setup_body).setText(R.string.post_login_bootstrap_failed_body)
         listOf(
             R.id.setup_stepper,
+            R.id.setup_progress,
             R.id.setup_integration_details,
             R.id.setup_notification_hint,
             R.id.setup_done,
@@ -1189,6 +1209,12 @@ class PostLoginSetupActivity : BaseActivity() {
         PostLoginSetupPresentation.Body.REMOVAL_FAILED ->
             R.string.post_login_removal_failed_body
         PostLoginSetupPresentation.Body.AMBIGUOUS -> R.string.post_login_ambiguous_body
+    }
+
+    /** Every choice was made on web home's setup page; what is left here needs no screen of its own. */
+    private fun webSetup(): Boolean {
+        val row = ExactAccountIdentity(account.type, account.name, accountCreationId ?: return false)
+        return WebHome.choice(this, row) == true && SystemSyncPolicy(applicationContext).hasManagedModes(account)
     }
 
     private fun choseAppOnly(): Boolean =

@@ -8,6 +8,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.utils.NotificationUtils
 
 internal object WebCalendarNotice {
@@ -74,11 +75,30 @@ internal object WebCalendarNotice {
         val type = activity.intent.getStringExtra("accountType")
         val name = activity.intent.getStringExtra("account")
         val creationId = activity.intent.getStringExtra("creationId")
-        val row = if (type != null && name != null && creationId != null) ExactAccountIdentity(type, name, creationId) else null
+        val row = when {
+            type == null && name == null && creationId == null -> null
+            type.isNullOrBlank() || name.isNullOrBlank() || creationId.isNullOrBlank() -> return activity.finish()
+            else -> ExactAccountIdentity(type, name, creationId)
+        }
         when (paths[3].toIntOrNull()) {
-            ID_KEPT -> WebCalendarPrompts.kept(activity, offer, row, activity::finish)
+            ID_KEPT -> {
+                val calendar = WebCalendar.get()
+                if (row != null && calendar.canReviewKept(row, offer)) {
+                    activity.startActivity(HomeActivity.newKeptDataIntent(activity, row, offer))
+                    activity.finish()
+                } else {
+                    // The notice may outlive its account. Keep and Delete belong to the exact
+                    // copy, but a replacement row must never inherit permission to reopen it.
+                    val writer = row?.takeIf { calendar.current(it) && calendar.ownProfile(it)?.allowsCalendar == true }
+                    WebCalendarPrompts.kept(activity, offer, writer, activity::finish)
+                }
+            }
             ID_REMOVAL -> {
                 if (row == null) return activity.finish()
+                // One sign-out question settles the web data and the account together. Unfinished setup keeps
+                // the data choice, after which its removal can be tried again.
+                if (WebCalendar.get().ownProfile(row)?.let(offer::matches) == true && DeviceSignOut.start(activity, row))
+                    return activity.finish()
                 WebCalendarPrompts.endUse(activity, row, offer, onDelete = {
                     android.widget.Toast.makeText(activity, R.string.web_calendar_try_removal_again,
                         android.widget.Toast.LENGTH_LONG).show()

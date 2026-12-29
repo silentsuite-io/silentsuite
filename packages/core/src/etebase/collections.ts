@@ -289,6 +289,18 @@ export async function listItems(
   };
 }
 
+/** The stored versions of an item, newest first. Pass the last answer's iterator for the next page. */
+export async function listItemRevisions(
+  account: Etebase.Account,
+  collection: Etebase.Collection,
+  item: Etebase.Item,
+  iterator?: string | null,
+): Promise<{ items: Etebase.Item[]; iterator: string | null; done: boolean }> {
+  const itemManager = account.getCollectionManager().getItemManager(collection);
+  const response = await itemManager.itemRevisions(item, { iterator: iterator ?? undefined, limit: 50 });
+  return { items: response.data, iterator: response.iterator ?? null, done: response.done };
+}
+
 /**
  * Update an existing item's content and optionally its metadata.
  */

@@ -90,7 +90,7 @@ internal object GuideEvent {
                      val preserve: Boolean = false)
 
     /** Prefer a known source, then an equivalent old copy. UID equality alone never authorizes Update. */
-    fun resolve(entries: List<Entry>, destination: LocalCalendar, result: ResultFragment.ImportResult): List<Entry> =
+    fun resolve(entries: List<Entry>, destination: LocalCalendar, result: ImportResult): List<Entry> =
         entries.groupBy { it.uid }.flatMap { (uid, group) ->
             // The individual picker retains its existing handling of stable IDs.
             if (group.all { it.key == null }) return@flatMap group

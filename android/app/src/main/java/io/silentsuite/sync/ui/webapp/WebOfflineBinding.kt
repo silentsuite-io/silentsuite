@@ -35,6 +35,8 @@ internal object WebOfflineBinding {
         val creation = checkNotNull(WebAppAccountBinding.profileName(row.type, row.name, row.creationId, profile.generation))
         val mac = Mac.getInstance("HmacSHA256")
         mac.init(SecretKeySpec(nonce, "HmacSHA256"))
-        return mac.doFinal("offline-v1:$creation:${profile.name}".toByteArray()).joinToString("") { "%02x".format(it) }
+        // Hosted copies keep the value they were made with. A copy from the user's own server is also tied to it.
+        val server = profile.server?.let { ":$it" }.orEmpty()
+        return mac.doFinal("offline-v1:$creation:${profile.name}$server".toByteArray()).joinToString("") { "%02x".format(it) }
     }
 }

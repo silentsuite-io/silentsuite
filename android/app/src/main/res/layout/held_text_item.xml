@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- One entry of Unsynced text. The body is not selectable: the only copy is the Copy button, which marks
      the clip as sensitive. -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginTop="@dimen/spacing_16"
-    android:background="@color/semantic_surface_variant"
+    android:layout_marginBottom="10dp"
+    app:cardBackgroundColor="@color/semantic_surface"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="0dp">
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
     android:orientation="vertical"
     android:padding="@dimen/spacing_16">
 
@@ -51,7 +57,21 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/notes_held_copy" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/held_move"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/notes_stored_move"
+            android:visibility="gone" />
 
+    </LinearLayout>
+    <!-- Two rows, so the longer German words fit a phone. -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="end"
+        android:orientation="horizontal">
         <com.google.android.material.button.MaterialButton
             android:id="@+id/held_try_again"
             style="@style/Widget.Material3.Button.TextButton"
@@ -67,3 +87,4 @@
             android:text="@string/notes_discard" />
     </LinearLayout>
 </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

@@ -11,28 +11,82 @@ import org.w3c.dom.Element
 class WebCalendarChoiceContractTest {
     @Test
     fun systemCommandsRequireTheMatchingTypeRoute() {
-        val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp", "createCollection")
-        val transfers = setOf("readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide")
-        val shared = setOf("readPresentation", "readNavigation", "syncAll", "readReminders", "beginReminders",
-            "stageReminder", "commitReminders", "revokeReminders", "reviewDeviceSignOut", "awaitDeviceSync")
+        val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp")
+        val androidOnly = setOf("setAppLanguage", "readCredits", "readLicense", "reviewWebAppData", "confirmWebDataDeletion",
+            "readTransfers", "importCollection", "exportData", "readGuideStatus", "reviewGuide", "startGuide", "decideGuide",
+            "readReportPreview", "useReport", "useDebugInfo", "saveReportDraft", "readReportDraft")
+        val shared = setOf("readPresentation", "takeDestination", "readNavigation", "syncAll", "readReminders", "beginReminders",
+            "stageReminder", "commitReminders", "revokeReminders", "readSignOutCount", "reviewDeviceSignOut", "awaitDeviceSync",
+            "setReminders", "openNotificationSettings", "removePhoneCopies")
         for (op in WebSettingsProtocol.Operation.entries) {
             val request = WebSettingsProtocol.Request("id", op, mapOf("type" to "calendar"))
             val global = op.name in shared
             val system = op.name in commands || op.name == "openIntegrationPermissions"
+            // A linked calendar is read and settled, and guests are emailed, only on the page that shows them.
+            val linked = op == WebSettingsProtocol.Operation.readLinkedCalendar || op == WebSettingsProtocol.Operation.settleLinkedCalendar ||
+                op == WebSettingsProtocol.Operation.emailEventGuests
             // The first-open choice runs only on the setup channel, never on an app or Settings page.
             val setup = op == WebSettingsProtocol.Operation.saveSetupModes
+            val accountOnly = op == WebSettingsProtocol.Operation.openSignInAgain
             assertEquals(if (system) "calendar" else null, request.systemTypeOn(settings = false))
-            assertEquals(global || system,
+            val refresh = op == WebSettingsProtocol.Operation.refreshAfterInvitation
+            assertEquals(global || system || refresh,
                 request.allowedOn("/calendar/", settings = false))
-            assertEquals(global, request.allowedOn("/contacts/", settings = false))
+            assertEquals(global || refresh, request.allowedOn("/contacts/", settings = false))
             assertEquals(global, request.allowedOn("/notes/", settings = false))
-            assertEquals(!setup && op.name !in commands && op.name !in transfers && !op.syncRepair && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair && !linked && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/", settings = true))
-            assertEquals(!setup && op.name !in commands && op.name !in transfers && !op.syncRepair, request.allowedOn("/settings/sharing/", settings = true))
-            assertEquals(!setup && op.name !in commands && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair && !linked, request.allowedOn("/settings/sharing/", settings = true))
+            assertEquals(!setup && !accountOnly && op.name !in commands && op.name !in androidOnly && !op.syncRepair, request.allowedOn("/settings/collection/", settings = true))
+            assertEquals(!setup && !accountOnly && (op.name !in commands || op.name == "openSystemApp") && !linked &&
+                op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/android/", settings = true))
+            if (op.name == "openSystemApp") assertEquals(null, request.systemTypeOn(settings = true))
+            if (accountOnly) {
+                assertTrue(request.allowedOn("/settings/account/", settings = true))
+                assertFalse(request.allowedOn("/settings/account/", settings = false))
+                assertFalse(request.allowedOn("/settings/security/", settings = true))
+                assertTrue(op.accepts(emptyMap()))
+                for (field in listOf("account", "username", "password", "session", "creationId"))
+                    assertFalse(op.accepts(mapOf(field to "other")))
+            }
             if (setup) assertFalse(request.allowedOn("/setup/", settings = false))
         }
+    }
+
+    @Test
+    fun appLanguageAcceptsOnlyNativeChoices() {
+        val operation = WebSettingsProtocol.Operation.setAppLanguage
+        for (language in listOf("system", "en", "de", "it"))
+            assertTrue(operation.accepts(mapOf("language" to language)))
+        for (language in listOf("", "fr", "de-DE", "en,de"))
+            assertFalse(operation.accepts(mapOf("language" to language)))
+        assertFalse(operation.accepts(mapOf("language" to "de", "account" to "other")))
+        assertFalse(operation.accepts(emptyMap()))
+    }
+
+    @Test
+    fun everyCalendarWakeStatusHasItsOwnWireName() {
+        val names = io.silentsuite.sync.wake.WakeStatus.entries.map(WebCalendarWake::wire)
+        assertEquals(names.size, names.toSet().size)
+        assertFalse("offline" in names)
+        assertEquals("push.example.org", WebCalendarWake.host("https://push.example.org"))
+        val operation = WebSettingsProtocol.Operation.setCalendarWake
+        assertTrue(operation.accepts(mapOf("enabled" to true)))
+        assertFalse(operation.accepts(mapOf("enabled" to true, "origin" to "https://other.example")))
+    }
+
+    @Test
+    fun licenseReadsAcceptOnlyAnIndexAndOffset() {
+        val page = WebSettingsProtocol.Operation.readLicense
+        val args = mapOf("index" to 0L, "offset" to 0L)
+        assertTrue(WebSettingsProtocol.Operation.readCredits.accepts(emptyMap()))
+        assertFalse(WebSettingsProtocol.Operation.readCredits.accepts(args))
+        assertTrue(page.accepts(args))
+        assertFalse(page.accepts(args + ("file" to "other.txt")))
+        assertFalse(page.accepts(args + ("index" to -1L)))
+        assertFalse(page.accepts(args + ("offset" to Long.MAX_VALUE)))
+        assertFalse(page.accepts(args - "index"))
     }
 
     @Test
@@ -77,10 +131,10 @@ class WebCalendarChoiceContractTest {
         assertTrue(choice.contains("ContextThemeWrapper(activity, theme)"))
         assertTrue(choice.contains("applyStyle(R.style.AppTheme_Material3, true)"))
 
-        for (host in listOf("AppSettingsActivity.kt", "account/AccountActivity.kt", "setup/PostLoginSetupActivity.kt", "webapp/WebCalendarNotice.kt")) {
+        for (host in listOf("setup/PostLoginSetupActivity.kt", "webapp/WebCalendarNotice.kt")) {
             assertTrue("$host must use the shared end-use choice", ui.resolve(host).readText().contains("WebCalendarPrompts.endUse("))
         }
-        for (host in listOf("AppSettingsActivity.kt", "webapp/WebCalendarNotice.kt")) {
+        for (host in listOf("HomeActivity.kt", "webapp/WebCalendarNotice.kt")) {
             assertTrue("$host must use the shared kept-data choice", ui.resolve(host).readText().contains("WebCalendarPrompts.kept("))
         }
     }

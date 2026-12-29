@@ -37,13 +37,15 @@ class DisabledTextContractTest {
     @Test
     fun messageRowsStayReadable() {
         val notes = source("java/io/silentsuite/sync/ui/UnsyncedNotesFragment.kt")
-        val addNote = notes.substring(notes.indexOf("private fun addNote("), notes.indexOf("private fun addNote(") + 400)
-        assertTrue(addNote.contains("isSelectable = false"))
-        assertFalse(addNote.contains("isEnabled = false"))
-
-        val settings = source("java/io/silentsuite/sync/ui/AppSettingsActivity.kt")
-        val none = settings.substring(settings.indexOf("key = RECOVERY_NONE_KEY"), settings.indexOf("key = RECOVERY_NONE_KEY") + 250)
-        assertTrue(none.contains("isSelectable = false"))
-        assertFalse(none.contains("isEnabled = false"))
+        val addNote = notes.substringAfter("private fun addNote(").substringBefore("private fun ViewGroup.addRow(")
+        assertTrue(addNote.contains("addRow(key, getString(text), actionable = false)"))
+        val row = notes.substringAfter("private fun ViewGroup.addRow(").substringBefore("return card")
+        assertTrue(row.contains("card.isFocusable = actionable"))
+        assertTrue(row.contains("card.isClickable = actionable"))
+        assertTrue(row.contains("R.id.unsynced_next).isVisible = actionable"))
+        assertFalse((addNote + row).contains("isEnabled = false"))
+        val layout = source("res/layout/unsynced_notes_row.xml")
+        assertTrue(layout.contains("android:textColor=\"@color/semantic_on_surface\""))
+        assertFalse(layout.contains("android:enabled=\"false\""))
     }
 }

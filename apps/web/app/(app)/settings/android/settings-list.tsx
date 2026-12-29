@@ -2,12 +2,13 @@
 
 import { useSyncExternalStore } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import {
   Activity, ArrowDownUp, CalendarClock, CalendarDays, ChevronLeft, CircleHelp, CircleUser, FlaskConical,
   House, LayoutGrid, Network, RefreshCw, Shield, StickyNote, SunMoon, Users,
 } from 'lucide-react'
+import { parseCollectionHash } from '@/app/lib/collection-link'
 import { Group, Row } from './rows'
 
 /**
@@ -16,7 +17,9 @@ import { Group, Row } from './rows'
  */
 const hashTopics = {
   '#system-sync': 'sync',
+  '#calendar-sync': 'sync',
   '#contacts-sync': 'sync',
+  '#tasks-sync': 'sync',
   '#date-time': 'date-time',
   '#extras': 'extras',
   '#caldav-connections': 'transfers',
@@ -33,7 +36,14 @@ const hashTopics = {
 } as const
 export type AndroidSettingsTopic = typeof hashTopics[keyof typeof hashTopics]
 
+/** One collection, addressed by Android (AppRoutes.collection): #collection/<type>/<uid>. */
+export function androidCollectionRoute(hash: string): { type: 'calendar' | 'contacts' | 'tasks' | 'notes'; uid: string } | null {
+  const [, type, uid] = /^#collection\/(calendar|contacts|tasks|notes)\/([A-Za-z0-9_-]{1,128})$/.exec(hash) ?? []
+  return uid ? { type: type as 'calendar' | 'contacts' | 'tasks' | 'notes', uid } : null
+}
+
 export function androidSettingsTopic(hash: string): AndroidSettingsTopic | null {
+  if (androidCollectionRoute(hash)) return 'sync'
   return Object.hasOwn(hashTopics, hash) ? hashTopics[hash as keyof typeof hashTopics] : null
 }
 
@@ -132,6 +142,21 @@ export function AndroidSettingsBar() {
   const android = useTranslations('AndroidSettings')
   const current = useCurrentHref()
   const page = useGroups().flat().find(link => link.href === current)
+  const details = useTranslations('CollectionDetails')
+  const guide = useTranslations('AndroidImportGuide')
+  const router = useRouter()
+  const collection = parseCollectionHash(useAndroidSettingsHash())
+  const deleted = collection?.deleted ? collection : null
+  // Details open from a list, a setting or a notification, so they lead back there. Their overlays close first.
+  if (current === '/settings/collection/') return (
+    <div className="flex min-h-11 items-center gap-1">
+      <button type="button" aria-label={guide('back')} onClick={() => window.history.length > 1 ? router.back() : router.replace('/settings/')}
+        className={`-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-md ${focusRing}`}>
+        <ChevronLeft aria-hidden="true" className="h-5 w-5" />
+      </button>
+      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{deleted ? details('deletedTitle', { type: deleted.type }) : details('title')}</h2>
+    </div>
+  )
   return (
     <div className="flex min-h-11 items-center gap-1">
       <Link href="/settings/" aria-label={t('settings')}

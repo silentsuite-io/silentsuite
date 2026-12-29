@@ -2,6 +2,7 @@
 package io.silentsuite.sync.syncadapter
 
 import android.accounts.AccountManager
+import android.app.Activity
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
@@ -24,7 +25,6 @@ import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Mode
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Result
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
-import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.AccountInfoViewModel
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.ChangeEncryptionPasswordActivity
@@ -36,6 +36,7 @@ import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.ui.webapp.WebCalendarProfileState
 import io.silentsuite.sync.ui.webapp.WebHome
 import io.silentsuite.sync.ui.webapp.WebHomeGateOverride
+import io.silentsuite.sync.ui.webapp.WebRecoveryActivity
 import io.silentsuite.sync.ui.webapp.offer
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.widgets.WidgetSettings
@@ -127,15 +128,17 @@ class SystemSyncUpgradeRuntimeTest {
         assertTrue(hosted in manager.getAccountsByType(hosted.type))
         assertEquals(WEB_HOME_UPGRADE_GENERATION, manager.getUserData(hosted, AccountSettings.KEY_CREATION_ID))
         assertNull(WebHome.choice(context, hostedRow))
-        assertLaunchDestination(expectWeb = false)
+        // This test build carries no web app. The renderer-free way in explains that for the exact row.
+        assertLaunchDestination(WebRecoveryActivity::class.java)
         withWebHomeAssets {
             instrumentation.runOnMainSync {
                 assertTrue(WebHome.eligible(hostedRow))
                 assertTrue(WebHome.setChoice(context, hostedRow, enabled = true))
             }
-            assertLaunchDestination(expectWeb = true)
+            assertLaunchDestination(WebAppActivity::class.java)
+            // A build that switches the web home off keeps the choice and explains itself.
             WebHomeGateOverride.forceOff = true
-            assertLaunchDestination(expectWeb = false)
+            assertLaunchDestination(WebRecoveryActivity::class.java)
             assertEquals(true, WebHome.choice(context, hostedRow))
         }
     }
@@ -230,9 +233,9 @@ class SystemSyncUpgradeRuntimeTest {
             checkCalendarWakeAfterUpgrade(context, account, generation)
             assertCalendarStillPresent()
             // The marker is durable, but a fresh process without a bundled home
-            // can still open the exact native dashboard.
+            // still opens recovery for the exact row.
             assertEquals(true, WebHome.choice(context, hostedRow))
-            assertLaunchDestination(expectWeb = false)
+            assertLaunchDestination(WebRecoveryActivity::class.java)
         } finally {
             context.contentResolver.delete(systemSyncFixtureCalendars(calendar), null, null)
             SyncStatusStore(context).clear(account)
@@ -260,7 +263,7 @@ class SystemSyncUpgradeRuntimeTest {
         }
     }
 
-    private fun assertLaunchDestination(expectWeb: Boolean) {
+    private fun assertLaunchDestination(expected: Class<out Activity>) {
         NotificationUtils.markPermissionRequested(context)
         val getBilling = AccountInfoViewModel.billingStatusOverride
         AccountInfoViewModel.billingStatusOverride = { _, _, _ ->
@@ -270,13 +273,15 @@ class SystemSyncUpgradeRuntimeTest {
             assertTrue(ActiveAccountManager.setActiveAccount(context, hostedRow))
             val launcher = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName))
             instrumentation.runOnMainSync { context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            awaitSystemSync(if (expectWeb) "the upgraded web home" else "the exact Android dashboard") {
+            awaitSystemSync("the launcher to open ${expected.simpleName} for the exact row") {
                 var matched = false
                 instrumentation.runOnMainSync {
                     val current = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                    val destination = if (expectWeb)
-                        current.filterIsInstance<WebAppActivity>().singleOrNull { it.matchesBoundRow(hostedRow) }
-                    else current.filterIsInstance<AccountActivity>().singleOrNull { it.title == hosted.name }
+                    val destination = current.singleOrNull { expected.isInstance(it) && when (it) {
+                        is WebAppActivity -> it.matchesBoundRow(hostedRow)
+                        is WebRecoveryActivity -> it.rowForTesting == hostedRow
+                        else -> it.title == hosted.name
+                    } }
                     if (destination != null) {
                         matched = true
                         destination.finish()

@@ -103,19 +103,19 @@ The SilentSuite Android app is a fork of the [EteSync Android app](https://githu
 ## Set Up
 
 1. Open the **SilentSuite** app.
-2. Tap **Sign in**, then enter your email and password.
+2. Enter your email and password, or tap **Sign up** to create an account in your browser.
 
-For a self-hosted server, tap **Own server or classic app** instead. Then tap **Use a custom server** and enter your server URL (e.g. `https://sync.your-domain.com`). If you don't see that button, tap **Sign in**.
+For a self-hosted server, tap **Own server**, enter its URL (e.g. `https://sync.your-domain.com`) and tap **Continue**. Then sign in. If you see a **Sign in** button first, tap it, then **Use a custom server**.
 
 If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
 
 - **Use the recommended setup** syncs calendars, contacts and tasks with your phone's apps.
   Notes stay in SilentSuite, and so do tasks if this phone has no
   [task app](#choosing-a-task-app); you can switch them later in **Settings → Sync**.
-  A few screens explain each one. Then grant the requested permissions. Other apps
-  with permission can also read these copies.
-- **Choose yourself** asks separately for contacts, calendar and tasks. Pick
-  **SilentSuite** each time to keep everything in SilentSuite on this phone.
+  Then grant the requested permissions. Other apps with permission can also read
+  these copies. Tap **How it works** to read more first.
+- **Choose yourself** shows contacts, calendar and tasks separately. Pick
+  **SilentSuite** for each to keep everything in SilentSuite on this phone.
   You can still sync across devices without granting calendar or contacts access.
 
 For anything you sync with your phone's apps, view, add, change and delete it
@@ -141,8 +141,8 @@ web app in your browser.
 
 ### Web home
 
-Hosted accounts you add with **Sign in** open the new overview. Accounts you add with
-**Own server or classic app** open the classic overview.
+Hosted accounts open the new overview. Accounts on your **own server** open the
+classic overview.
 After an update, if you already enabled the in-app screens and the app can
 restore your hosted account, you’ll see a short tour the first time you open
 the new overview. You can skip it. Your sync settings stay the same.
@@ -153,9 +153,9 @@ the classic overview, open **Settings → Android home** and turn off
 To switch back from the classic overview, use **Settings → Experimental →
 Web home**. You may need to sign in separately.
 
-The web home can keep an offline copy (Experimental). It is off by default. In
-the web home, open **Settings → Experimental** and turn on **Keep an offline
-copy on this device**.
+The web home keeps an encrypted offline copy, so it also opens without a
+connection. To turn it off, open **Settings → Sync** in the web home and turn
+off **Keep an offline copy on this device**. It then stays off for this account.
 
 - **Where the switch appears:** only in the web home, and only while the app remembers your web sign-in.
 - **What it holds:** the sections you use in the web home.

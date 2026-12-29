@@ -13,6 +13,7 @@ internal object WebSettingsProtocol {
     const val BRIDGE = "silentSuiteAndroidSettings"
     private const val VERSION = 1
     private const val REQUEST_BYTES = 4096
+    private const val REPORT_BYTES = 32 * 1024
     private const val REPLY_BYTES = 8192
     private val idPattern = Regex(
         "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}" +
@@ -29,7 +30,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, PRESENTATION, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP }
+    private enum class Shape { PROFILE, SAVE_DRAFT, READ_DRAFT, PREVIEW, REPORT, DEBUG, EMPTY, PRESENTATION, ENABLED, NETWORK, MODE, TYPE, INTERVAL, THEME, LANGUAGE, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, LICENSE, IMPORT, EXPORT, DEVICE_REVIEW, GUIDE_STATUS, GUIDE_PAGE, GUIDE_START, GUIDE_DECIDE, SETUP, LINKED_PAGE, LINKED_CHOICE, ENTRY_ITEM, COUNT }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -39,55 +40,107 @@ internal object WebSettingsProtocol {
         readGuideStatus(Shape.GUIDE_STATUS), reviewGuide(Shape.GUIDE_PAGE),
         startGuide(Shape.GUIDE_START), decideGuide(Shape.GUIDE_DECIDE),
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
-        readPresentation(Shape.PRESENTATION), readNavigation, readDeviceSettings, readAccountSettings, readBirthdaysState,
-        readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE), createCollection(Shape.TYPE),
-        refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
-        reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
+        readPresentation(Shape.PRESENTATION), takeDestination, readNavigation, readDeviceSettings, readAccountSettings, readBirthdaysState,
+        openSignInAgain,
+        readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
+        refreshAfterInvitation, syncAll, openAccountPicker, addAccount, openSubscription,
+        reviewWebAppData(Shape.PAGE), confirmWebDataDeletion(Shape.PROFILE), syncNativeNotesForHandoff,
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
         setConnectedCalendarsEnabled(Shape.ENABLED), setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
         openIntegrationPermissions(Shape.TYPE), setSyncInterval(Shape.INTERVAL), setSyncWifiOnly(Shape.ENABLED),
         setBackgroundRefresh(Shape.ENABLED), setNewSync(Shape.ENABLED),
         clearLegacyWifiNetwork, setPreferTasksOrg(Shape.ENABLED), openNotificationSettings,
-        setChangeNotifications(Shape.ENABLED), setTheme(Shape.THEME), resetHints, recoverDeletedContacts,
-        openUnsyncedNotes, reportProblem, requestFeature, openLicenses,
+        setChangeNotifications(Shape.ENABLED), setTheme(Shape.THEME), setAppLanguage(Shape.LANGUAGE), resetHints,
+        saveReportDraft(Shape.SAVE_DRAFT), readReportDraft(Shape.READ_DRAFT),
+        openUnsyncedNotes, readReportPreview(Shape.PREVIEW), useReport(Shape.REPORT), useDebugInfo(Shape.DEBUG), readCredits, readLicense(Shape.LICENSE),
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
-        openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount, adoptSession,
-        reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
+        reviewRemoveAccount, adoptSession,
+        readSignOutCount(Shape.COUNT), reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
+        readCalendarWake, setCalendarWake(Shape.ENABLED), openClientCertificate, openPasswordChange,
+        readLinkedCalendar(Shape.LINKED_PAGE), settleLinkedCalendar(Shape.LINKED_CHOICE), readRemovedCalendars,
+        emailEventGuests(Shape.ENTRY_ITEM),
+        shareLog,
+        removePhoneCopies(Shape.TYPE),
         // Only the setup channel admits it; see WebSettingsChannel.
         saveSetupModes(Shape.SETUP);
+
+        val reporting: Boolean get() = this == saveReportDraft || this == readReportDraft ||
+            this == readReportPreview || this == useReport || this == useDebugInfo
 
         val syncRepair: Boolean get() = when (this) {
             resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings -> true
             else -> false
         }
 
-        val guide: Boolean get() = this == readGuideStatus || this == reviewGuide || this == startGuide || this == decideGuide
+        val guide: Boolean get() = this == importCollection || this == readGuideStatus || this == reviewGuide || this == startGuide || this == decideGuide
 
-        val transfer: Boolean get() = this == readTransfers || this == importCollection || this == exportData
+        val transfer: Boolean get() = this == readTransfers || this == exportData
 
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
-            if (guide && args["type"] != "calendar" && args["type"] != "contacts") return false
+            val collection = guide && "uid" in args
+            val guideFile = guide && !collection && args["file"] == true
+            if (guide && (!type || !collection && !guideFile && args["type"] == "tasks")) return false
+            if (collection && !transferUid.matches(args["uid"] as? String ?: return false)) return false
+            val guideKeys = when {
+                collection -> args.keys - "uid"
+                guideFile -> args.keys - "file"
+                else -> args.keys
+            }
             return when (shape) {
-                Shape.GUIDE_STATUS -> args.keys == setOf("type")
+                Shape.GUIDE_STATUS -> guideKeys == setOf("type")
+                Shape.IMPORT -> {
+                    val offset = args["offset"] as? Long ?: return false
+                    collection && guideKeys == setOf("type", "offset", "id", "file") && args["file"] is Boolean &&
+                        offset in 0L..Int.MAX_VALUE.toLong() && offset % 6 == 0L &&
+                        (if (offset == 0L) args["id"] == "" else id(args["id"]) != null) &&
+                        (if (args["file"] == true) offset == 0L else args["type"] != "tasks")
+                }
+                Shape.SAVE_DRAFT -> args.keys == setOf("owner", "text") &&
+                    ((args["owner"] as? String)?.length ?: 0) in 1..1024 && args["text"] is String
+                Shape.READ_DRAFT -> args.keys == setOf("owner", "offset") &&
+                    ((args["owner"] as? String)?.length ?: 0) in 1..1024 && (args["offset"] as? Long ?: -1L) in 0L..32768L
+                Shape.PREVIEW -> args.keys - "failure" == setOf("scope", "preview", "offset") &&
+                    ("failure" !in args || (args["scope"] == "report" && id(args["failure"]) != null)) &&
+                    args["scope"] in setOf("report", "debug", "scheduling") &&
+                    (if (args["offset"] == 0L) args["preview"] == ""
+                    else id(args["preview"]) != null && (args["offset"] as? Long ?: -1L) in 1L..Int.MAX_VALUE.toLong())
+                Shape.DEBUG -> args.keys == setOf("preview", "action") && id(args["preview"]) != null &&
+                    args["action"] in setOf("copy", "share")
+                Shape.REPORT -> if (args["action"] == "clear") {
+                    args.keys == setOf("preview", "action") && id(args["preview"]) != null
+                } else args.keys - "includeSync" == setOf("preview", "action", "kind", "summary", "description", "email", "include") &&
+                    ("includeSync" !in args || args["includeSync"] is Boolean &&
+                        (args["includeSync"] == false || args["kind"] == "problem")) &&
+                    id(args["preview"]) != null && args["action"] in setOf("copy", "email", "send") &&
+                    args["kind"] in setOf("problem", "feature") && args["include"] is Boolean &&
+                    args["summary"] is String && args["description"] is String && args["email"] is String
                 Shape.GUIDE_PAGE -> {
                     val offset = args["offset"] as? Long ?: return false
-                    args.keys == setOf("type", "offset", "id") && offset in 0L..510L && offset % 6 == 0L &&
+                    !collection && guideKeys == setOf("type", "offset", "id") && offset in 0L..510L && offset % 6 == 0L &&
                         (if (offset == 0L) args["id"] == "" else id(args["id"]) != null)
                 }
                 Shape.GUIDE_START -> {
                     val sources = args["sources"] as? String ?: return false
+                    if (collection) {
+                        if (guideKeys != setOf("type", "id", "target", "sources") || id(args["id"]) == null ||
+                            args["target"] != 0L) return false
+                        return sources == "file" || args["type"] != "tasks" &&
+                            sources.toIntOrNull()?.let { it >= 0 && it.toString() == sources } == true
+                    }
+                    if (guideKeys != setOf("type", "id", "target", "sources") || id(args["id"]) == null ||
+                        (args["target"] as? Long ?: -1L) !in 0L..511L) return false
+                    if (guideFile) return sources == "file"
                     if (sources.length !in 1..2047) return false
                     val indices = sources.split(',')
-                    args.keys == setOf("type", "id", "target", "sources") && id(args["id"]) != null &&
-                        (args["target"] as? Long ?: -1L) in 0L..511L && indices.size <= 512 &&
+                    indices.size <= 512 &&
                         indices.distinct().size == indices.size && indices.all {
                             val index = it.toIntOrNull()
                             index != null && index in 0..511 && index.toString() == it
                         }
                 }
-                Shape.GUIDE_DECIDE -> args.keys == setOf("type", "id", "choice") && id(args["id"]) != null &&
+                Shape.GUIDE_DECIDE -> guideKeys == setOf("type", "id", "choice") && id(args["id"]) != null &&
                     args["choice"] in setOf("skip", "copy", "update", "cancel")
                 Shape.STATUS -> args.keys == setOf("takeRoute") && args["takeRoute"] is Boolean
                 Shape.START -> args.keys == setOf("type", "count", "item", "limited", "revision") &&
@@ -100,11 +153,15 @@ internal object WebSettingsProtocol {
                     ((args["wall"] as? String)?.length ?: -1) in 0..23 &&
                     ((args["title"] as? String)?.toByteArray()?.size ?: -1) in 0..512
                 Shape.COMMIT -> args.keys == setOf("lease") && id(args["lease"]) != null
+                Shape.PROFILE -> args.keys == setOf("offer") && id(args["offer"]) != null
+                Shape.LICENSE -> args.keys == setOf("index", "offset") &&
+                    (args["index"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
+                    (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true
                 Shape.PAGE -> args.keys == setOf("offset") && (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true
-                Shape.IMPORT, Shape.EXPORT -> {
+                Shape.EXPORT -> {
                     val uid = args["uid"] as? String
                     (type && args.keys == setOf("type", "uid") && uid != null && transferUid.matches(uid)) ||
-                        (shape == Shape.EXPORT && args.keys == setOf("type") && (type || args["type"] == "zip"))
+                        (args.keys == setOf("type") && (type || args["type"] == "zip"))
                 }
                 Shape.EMPTY -> args.isEmpty()
                 Shape.PRESENTATION -> args.isEmpty() || args == mapOf("restored" to true)
@@ -113,19 +170,32 @@ internal object WebSettingsProtocol {
                     args.keys == setOf("webCount", "webToken") &&
                     ((args["webToken"] as? String)?.toByteArray()?.size ?: -1) in 1..512)
                 Shape.ENABLED -> args.keys == setOf("enabled") && args["enabled"] is Boolean
-                Shape.OWNER -> args.keys == setOf("owner") && (args["owner"] == "native" || args["owner"] == "web")
-                Shape.HANDOFF -> args.keys == setOf("attemptId", "result") &&
-                    id(args["attemptId"]) != null && (args["result"] == "clean" || args["result"] == "blocked")
                 Shape.NETWORK -> args.keys == setOf("policy") && (args["policy"] == "wifiOnly" || args["policy"] == "any")
                 Shape.MODE -> args.keys == setOf("type", "mode") && type &&
                     (args["mode"] as? String) in setOf("both", "androidOnly", "webOnly")
                 Shape.TYPE -> args.keys == setOf("type") && type
                 Shape.SETUP -> args.keys == setOf("calendar", "contacts", "tasks") &&
                     args.values.all { it == "androidOnly" || it == "webOnly" }
+                Shape.LINKED_PAGE -> {
+                    val offset = args["offset"] as? Long ?: return false
+                    args.keys == setOf("uid", "id", "offset") && transferUid.matches(args["uid"] as? String ?: return false) &&
+                        offset in 0L..Int.MAX_VALUE.toLong() && offset % WebLinkedCalendar.CHUNK == 0L &&
+                        (if (offset == 0L) args["id"] == "" else id(args["id"]) != null)
+                }
+                Shape.ENTRY_ITEM -> args.keys == setOf("uid", "item") &&
+                    args.values.all { it is String && transferUid.matches(it) }
+                // Everything a sign-out would drop, or what waits in one collection, or for one of its entries.
+                Shape.COUNT -> args.isEmpty() || type && args.keys - "item" == setOf("type", "uid") &&
+                    (args - "type").values.all { it is String && transferUid.matches(it) }
+                Shape.LINKED_CHOICE -> args.keys == setOf("uid", "id", "line", "choice") &&
+                    transferUid.matches(args["uid"] as? String ?: return false) && id(args["id"]) != null &&
+                    (args["line"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
+                    args["choice"] in setOf("DISCARD_DRAFT", "KEEP_PROVIDER", "APPLY_MINE", "CONFIRM")
                 Shape.SYSTEM_PAGE -> args.keys == setOf("type", "offset", "revision") && type &&
                     (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
                     (args["revision"] as? Long)?.let { it >= 0L } == true
                 Shape.INTERVAL -> args.keys == setOf("seconds") && (args["seconds"] as? Long) in intervals
+                Shape.LANGUAGE -> args.keys == setOf("language") && (args["language"] as? String) in setOf("system", "en", "de", "it")
                 Shape.THEME -> args.keys == setOf("mode") && (args["mode"] as? String) in setOf("system", "light", "dark")
                 Shape.PROXY -> args["enabled"] is Boolean &&
                     (args.keys == setOf("enabled") || args.keys == setOf("enabled", "endpoint") && endpoint(args["endpoint"]) != null)
@@ -147,20 +217,32 @@ internal object WebSettingsProtocol {
     data class Request(val id: String, val operation: Operation, val args: Map<String, Any>) {
         // Reminder publication also carries a type, but runs on any protected page.
         fun systemTypeOn(settings: Boolean): String? = when (operation) {
-            Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp, Operation.createCollection -> string("type")
-            Operation.openIntegrationPermissions -> if (settings) null else string("type")
+            Operation.readSystemSync, Operation.syncSystemType -> string("type")
+            Operation.openSystemApp, Operation.openIntegrationPermissions -> if (settings) null else string("type")
             else -> null
         }
 
         fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
-            Operation.readPresentation, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
+            Operation.readPresentation, Operation.takeDestination, Operation.readNavigation, Operation.syncAll, Operation.readReminders, Operation.beginReminders,
             Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders,
-            Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
-            Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp, Operation.createCollection -> path == "/${args["type"]}/"
+            Operation.readSignOutCount, Operation.reviewDeviceSignOut, Operation.awaitDeviceSync -> true
+            // Also from the reminder of an open event or task, which must not have to be left for it.
+            Operation.setReminders, Operation.openNotificationSettings, Operation.removePhoneCopies -> true
+            Operation.readSystemSync, Operation.syncSystemType -> path == "/${args["type"]}/"
+            // A type kept in both places has no page of its own on the phone side, so Sync settings opens its app.
+            Operation.openSystemApp -> path == "/${args["type"]}/" || (settings && path == "/settings/android/")
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
+            Operation.reviewWebAppData, Operation.confirmWebDataDeletion,
             Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
+            Operation.setAppLanguage, Operation.readCredits, Operation.readLicense,
+            Operation.saveReportDraft, Operation.readReportDraft,
+            Operation.readReportPreview, Operation.useReport, Operation.useDebugInfo,
             Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
-            Operation.refreshAfterInvitation -> settings && path == "/settings/sharing/"
+            Operation.openSignInAgain -> settings && path == "/settings/account/"
+            // Also after a collection was created, changed or deleted in the page: beside its own list, or on its details.
+            Operation.refreshAfterInvitation -> path in setOf("/settings/sharing/", "/settings/collection/",
+                "/calendar/", "/contacts/", "/tasks/")
+            Operation.readLinkedCalendar, Operation.settleLinkedCalendar, Operation.emailEventGuests -> settings && path == "/settings/collection/"
             Operation.saveSetupModes -> false
             else -> settings && (!operation.syncRepair || path == "/settings/android/")
         }
@@ -173,7 +255,10 @@ internal object WebSettingsProtocol {
 
     /** If the request has no unambiguous bounded ID, callers cannot reply. */
     fun decode(raw: String): Pair<String, Request?>? {
-        if (raw.length > REQUEST_BYTES || raw.toByteArray(Charsets.UTF_8).size > REQUEST_BYTES) return null
+        // Only a report draft can contain a 4,000-code-point description.
+        if (raw.length > REPORT_BYTES) return null
+        val size = raw.toByteArray(Charsets.UTF_8).size
+        if (size > REPORT_BYTES) return null
         var offset = 0
         for (token in wireToken.findAll(raw)) {
             if (token.range.first != offset) return null
@@ -191,6 +276,7 @@ internal object WebSettingsProtocol {
         }
         val id = id(fields["id"]) ?: return null
         val operation = Operation.entries.firstOrNull { it.name == fields["operation"] }
+        if (size > REQUEST_BYTES && operation != Operation.useReport && operation != Operation.saveReportDraft) return null
         @Suppress("UNCHECKED_CAST") // readObject constructs all nested maps.
         val args = fields["args"] as? Map<String, Any>
         val request = if (fields.keys == setOf("version", "id", "operation", "args") &&

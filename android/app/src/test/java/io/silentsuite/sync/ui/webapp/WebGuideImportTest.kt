@@ -8,6 +8,7 @@ import io.silentsuite.sync.ui.importlocal.ImportDuplicates
 import io.silentsuite.sync.ui.importlocal.ImportTarget
 import io.silentsuite.sync.ui.webapp.WebGuideImport.Batch
 import io.silentsuite.sync.ui.webapp.WebGuideImport.Review
+import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -16,6 +17,52 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebGuideImportTest {
+    @Test fun onlyExplicitFileRequestsMayChooseFileSourcesWithoutACollection() {
+        val id = java.util.UUID.randomUUID().toString()
+        for (type in Type.entries) {
+            val domain = mapOf("type" to type.name.lowercase(), "file" to true)
+            val page = domain + mapOf("offset" to 0L, "id" to "")
+            val start = domain + mapOf("id" to id, "sources" to "file", "target" to 511L)
+            assertTrue(Operation.readGuideStatus.accepts(domain))
+            assertTrue(Operation.reviewGuide.accepts(page))
+            assertTrue(Operation.reviewGuide.accepts(page + mapOf("offset" to 510L, "id" to id)))
+            assertTrue(Operation.startGuide.accepts(start))
+            assertTrue(Operation.decideGuide.accepts(domain + mapOf("id" to id, "choice" to "cancel")))
+            assertFalse(Operation.readGuideStatus.accepts(domain + ("file" to false)))
+            assertFalse(Operation.reviewGuide.accepts(page + ("uid" to "book")))
+            assertFalse(Operation.startGuide.accepts(start - "file"))
+            assertFalse(Operation.startGuide.accepts(start + ("sources" to "0")))
+            assertFalse(Operation.startGuide.accepts(start + ("target" to 512L)))
+            assertFalse(Operation.startGuide.accepts(start + ("uid" to "book")))
+            assertFalse(Operation.startGuide.accepts(start + ("uri" to "content://other")))
+            assertEquals(type != Type.TASKS, Operation.reviewGuide.accepts(page - "file"))
+        }
+    }
+
+    @Test fun accountAndFileReviewsCannotShareTicketsResultsOrInterruptionMarkers() {
+        for (type in Type.entries) {
+            val ticket = Review(type, file = true)
+            assertThrows(IllegalStateException::class.java) { ticket.consume(type, ticket.id) }
+            ticket.consume(type, ticket.id, fromFile = true)
+            val batch = Batch(type, ticket.id, file = true)
+            assertTrue(batch.requiresConfirmation)
+            assertEquals(ticket.domain, batch.domain)
+            for (other in listOf(Batch(type, "account"), Batch(type, "collection", "file"))) {
+                assertNotEquals(batch.domain, other.domain)
+                assertNotEquals(batch.domain.pending("one"), other.domain.pending("one"))
+            }
+            assertNotEquals(batch.domain.pending("one"), batch.domain.pending("two"))
+        }
+    }
+
+    @Test fun collectionReviewCannotBecomeAGuideOrSwitchDestinations() {
+        val ticket = Review(Type.TASKS, "work")
+        assertThrows(IllegalStateException::class.java) { ticket.consume(Type.TASKS, ticket.id) }
+        assertThrows(IllegalStateException::class.java) { ticket.consume(Type.TASKS, ticket.id, "personal") }
+        ticket.consume(Type.TASKS, ticket.id, "work")
+        assertThrows(IllegalStateException::class.java) { ticket.consume(Type.TASKS, ticket.id, "work") }
+    }
+
     @Test fun onlyTheReviewedDomainCanConsumeTheTicketOnce() {
         val ticket = Review(Type.CALENDAR)
         val newer = Review(Type.CALENDAR)

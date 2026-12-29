@@ -4,10 +4,15 @@ import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, ListChecks, Plus, RefreshCw, Users } from 'lucide-react'
+import { PRESET_COLORS } from '@/app/components/CollectionColorPicker'
+import { NewCollectionForm } from '@/app/components/NewCollectionForm'
+import { collectionHref } from '@/app/lib/collection-link'
+import { useNewCollectionOffer } from '@/app/lib/new-collection-offer'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { AndroidSettingsError, connectAndroidSettings, type AndroidSettingsResult } from '@/app/lib/android-settings-channel'
 
 type Snapshot = AndroidSettingsResult<'readSystemSync'>
-type Action = 'openSystemApp' | 'openIntegrationPermissions' | 'createCollection'
+type Action = 'openSystemApp' | 'openIntegrationPermissions'
 
 export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   const t = useTranslations('SystemSync')
@@ -91,7 +96,7 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   )
   return <SystemSyncPage data={snapshot} busy={busy} settingsHref="/settings/android/#system-sync"
     error={actionError ? actionError === 'openSystemApp' ? t('noApp') : settings('changeFailed') : null}
-    onOpen={() => controls.current?.run('openSystemApp')} onAdd={() => controls.current?.run('createCollection')}
+    onOpen={() => controls.current?.run('openSystemApp')}
     onRepair={() => controls.current?.run('openIntegrationPermissions')} onMore={() => controls.current?.more()} />
 }
 
@@ -100,15 +105,24 @@ const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-l
 const secondary = button + ' border border-[rgb(var(--border))] hover:bg-[rgb(var(--background))]'
 const muted = 'text-sm text-[rgb(var(--muted))]'
 
-/** One read-only view for a type whose data is maintained by the device. */
-export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onAdd, onRepair, onMore }: {
+const nameLabels = {
+  calendar: 'CalendarViewsCalendarList.namePlaceholder', contacts: 'ContactsLists.nameLabel', tasks: 'TasksLists.nameLabel',
+} as const
+
+/** One view for a type whose data is maintained by the device. Its collections are created and changed here. */
+export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepair, onMore }: {
   data: Snapshot; busy: boolean; error: string | null; settingsHref: string
-  onOpen: () => void; onAdd: () => void; onRepair: () => void; onMore: () => void
+  onOpen: () => void; onRepair: () => void; onMore: () => void
 }) {
   const t = useTranslations('SystemSync')
   const settings = useTranslations('AndroidSettings')
   const locale = useLocale()
+  const texts = useTranslations()
   const Icon = icons[data.type]
+  const offer = useNewCollectionOffer(data.type)
+  const createCollection = useEtebaseStore(state => state.createCollection)
+  const [adding, setAdding] = useState(false)
+  const add = useRef<HTMLButtonElement>(null)
   const active = ['CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED'].includes(data.label)
   const repair = data.permissionRequired || data.label === 'PERMISSION_NEEDED'
   const last = data.lastSuccessAt ? new Date(data.lastSuccessAt) : null
@@ -168,17 +182,24 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onAdd,
       <div className="px-1">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="font-semibold">{t(`collections.${data.type}`)}{data.total !== null && <span className={muted}> · {data.total}</span>}</h3>
-          <button type="button" className={secondary} disabled={busy} onClick={onAdd}><Plus aria-hidden size={16} className="shrink-0" />{t(`add.${data.type}`)}</button>
+          <button ref={add} type="button" className={secondary} aria-expanded={adding} onClick={() => { if (!offer()) setAdding(true) }}><Plus aria-hidden size={16} className="shrink-0" />{t(`add.${data.type}`)}</button>
         </div>
+        {adding && <NewCollectionForm placeholder={texts(nameLabels[data.type])} initialColor={PRESET_COLORS[(data.total ?? 0) % PRESET_COLORS.length]!}
+          onCreate={(name, color) => createCollection(data.type, name, color)}
+          onClose={restore => { setAdding(false); if (restore) add.current?.focus() }} />}
         {data.total === null ? <p className={muted}>{data.label === 'CHECKING' ? t('status.CHECKING') : t('loadFailed')}</p>
           : data.total === 0 ? <p className={muted}>{t('empty')}</p> : (
             <ul className="space-y-1">
               {data.collections.map((item, index) => (
-                <li key={index} className="flex min-h-12 items-center gap-3 py-3 text-sm">
+                <li key={index} className="relative flex min-h-12 items-center gap-3 py-3 text-sm">
                   <Icon aria-hidden style={{ color: item.color }} size={17} className="shrink-0 text-[rgb(var(--muted))]" />
-                  <bdi className="flex-1 [overflow-wrap:anywhere]">{item.name || t('untitled')}</bdi>
+                  {/* The link covers its row, so the whole row opens the details. */}
+                  <bdi className="flex-1 [overflow-wrap:anywhere]">{item.uid
+                    ? <Link href={collectionHref({ type: data.type, uid: item.uid })} className="after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-[rgb(var(--focus-ring))]">{item.name || t('untitled')}</Link>
+                    : item.name || t('untitled')}</bdi>
                   {item.itemCount !== undefined && <span className={muted + ' tabular-nums'}>{item.itemCount.toLocaleString(locale)}</span>}
                   {(item.removed || item.readOnly) && <span className={muted}>{item.removed ? t('removed') : t('readOnly')}</span>}
+                  {item.uid && <ChevronRight aria-hidden size={16} className="shrink-0 text-[rgb(var(--muted))]" />}
                 </li>
               ))}
             </ul>

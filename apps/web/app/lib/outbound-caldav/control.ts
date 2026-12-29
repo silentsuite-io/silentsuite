@@ -2,6 +2,7 @@ import { checkCalendarColors, type CalendarColors } from './calendar-colors'
 import type { CalendarNames } from './calendar-names'
 import { calendarControl } from './grants-v2'
 import { z } from 'zod'
+import { serverFetch } from '@/app/lib/android-server-transport'
 import { fetchWithSessionRenewal } from '@/app/lib/session-renewal'
 import { verifiedNativeOrigin } from '../native-origin'
 import {
@@ -207,7 +208,7 @@ export function publishBody(g: Grant, snapshot: Snapshot) {
   return { generation: g.generation, sourceToken: g.sourceToken, ...wire }
 }
 
-export function createOwnerControl(scope: ControlScope, send: typeof fetch = (...args) => fetch(...args)) {
+export function createOwnerControl(scope: ControlScope, send: (url: string, init?: RequestInit) => Promise<Response> = serverFetch) {
   const origin = verifiedNativeOrigin(scope.account.serverUrl)
 
   async function request<T>(path: string, method: 'GET' | 'POST' | 'DELETE', schema?: z.ZodType<T>, body?: unknown, expectedStatus?: number, legacyScheduler = false): Promise<T> {

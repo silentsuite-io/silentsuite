@@ -5,6 +5,7 @@ import android.accounts.AccountManager
 import android.content.Context
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.AccountSettings.Companion.NotesEditor
+import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.ui.ExactAccountIdentity
 
@@ -34,9 +35,18 @@ internal object NativeNotesCustody {
         }
     }
 
+    /** The web editor owns this row's Notes. Android then only reads them, for the note widgets. */
+    fun webOwns(manager: AccountManager, account: Account, creationId: String): Boolean = synchronized(lock) {
+        identity(account, creationId) !in frozen &&
+            AccountSettings.notesEditor(manager, account, creationId) == NotesEditor.WEB
+    }
+
     /**
      * The caller commits under the store hold. A busy row can retry once the admitted work
      * finishes. Even a clean editor can have a closing save, so its admission lasts through close.
+     * Clean means that no change waits to be sent. Held text is never sent by itself and stays in
+     * Unsynced Notes under either owner, so it does not keep the row on the old editor. Text no run can
+     * send does not either: the plan refused it, Notes is off here, or the subscription ended.
      */
     fun withCleanStore(context: Context, account: Account, creationId: String, commit: () -> Unit): Boolean {
         val manager = AccountManager.get(context)
@@ -49,7 +59,11 @@ internal object NativeNotesCustody {
         try {
             if (NotesSyncCoordinator.isActive(identity) || NotesSyncCoordinator.isPending(identity)) return false
             val store = PendingNotesStore.forIdentity(context, account.type, account.name, creationId)
-            if (store.removalCheck(hold) != PendingNotesStore.RemovalCheck.Clean || !store.handoffRecoveryClear()) return false
+            val neverSent = !AccountSettings.notesEnabled(manager, account) ||
+                !BillingManager.getInstance().getSubscriptionStatus(context, account).isSyncAllowed
+            val check = store.removalCheck(hold)
+            if (check != PendingNotesStore.RemovalCheck.Clean && !store.onlyHeldText(check, neverSent)) return false
+            if (!store.handoffRecoveryClear()) return false
             if (AccountSettings.notesEditor(manager, account, creationId) != NotesEditor.NATIVE) return false
             try {
                 commit()

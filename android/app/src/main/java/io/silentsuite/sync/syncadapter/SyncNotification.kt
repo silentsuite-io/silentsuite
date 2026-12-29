@@ -2,6 +2,7 @@ package io.silentsuite.sync.syncadapter
 
 import android.accounts.AccountManager
 import android.app.Activity
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.accounts.Account
 import android.content.Context
@@ -15,12 +16,17 @@ import at.bitfire.ical4android.CalendarStorageException
 import at.bitfire.vcard4android.ContactsStorageException
 import com.etebase.client.exceptions.*
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
-import io.silentsuite.sync.ui.AppSettingsActivity
+import io.silentsuite.sync.resource.LocalAddressBook
+import io.silentsuite.sync.ui.AppRoutes
+import io.silentsuite.sync.ui.ClientCertificateActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.HomeActivity
 import io.silentsuite.sync.ui.WebViewActivity
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.setup.SharedSessionRows
@@ -31,7 +37,9 @@ import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.ui.settings.SettingsCategory
 import java.util.logging.Level
 
-class SyncNotification(internal val context: Context, internal val notificationTag: String, internal val notificationId: Int) {
+/** [accountName] is the main account's name; [cancelAccount] removes what was posted for it at sign-out. */
+class SyncNotification(internal val context: Context, internal val notificationTag: String, internal val notificationId: Int,
+    private var accountName: String? = null) {
 
     internal val notificationManager: NotificationManagerCompat
     lateinit var detailsIntent: Intent
@@ -77,7 +85,8 @@ class SyncNotification(internal val context: Context, internal val notificationT
     /** Uses the generation captured when the sync began; never rereads a mutable account row. */
     fun setAccount(account: Account, capturedCreationId: String?) {
         detailsIntent.putExtra(Constants.KEY_ACCOUNT, account)
-        detailsIntent.putExtra(AppSettingsActivity.EXTRA_CREATION_ID, capturedCreationId)
+        detailsIntent.putExtra(HomeActivity.EXTRA_CREATION_ID, capturedCreationId)
+        accountName = mainName(context, account)
     }
 
     /** After an unauthorized answer: whether it ended a shared row's current session, see [SharedSessionRows]. */
@@ -126,6 +135,8 @@ class SyncNotification(internal val context: Context, internal val notificationT
                 .setContentIntent(PendingIntent.getActivity(context, if (invitation) notificationId else 0,
                         intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
 
+        accountName?.let { builder.addExtras(ownedBy(it)) }
+
         if (bigText != null)
             builder.setStyle(NotificationCompat.BigTextStyle()
                     .bigText(bigText))
@@ -157,15 +168,16 @@ class SyncNotification(internal val context: Context, internal val notificationT
             }
             val detailsIntent: Intent
             if (e is UnauthorizedException || e is PermissionDeniedException) {
-                detailsIntent = settingsIntent(this, extras)
+                // Signing in again is part of the account page. A refused collection is repaired in Sync.
+                detailsIntent = settingsIntent(this, extras,
+                    if (e is UnauthorizedException) SettingsCategory.ACCOUNT else SettingsCategory.SYNC)
             } else if (e is AccountSettings.AccountMigrationException) {
                 WebViewActivity.openUrl(this, Constants.faqUri.buildUpon().encodedFragment("account-migration-error").build())
                 return
             } else {
                 detailsIntent = DebugInfoActivity.newIntent(this)
-            }
-            if (detailsIntent.component?.className != AppSettingsActivity::class.java.name)
                 detailsIntent.putExtras(extras)
+            }
             startActivity(detailsIntent)
         }
 
@@ -177,37 +189,58 @@ class SyncNotification(internal val context: Context, internal val notificationT
 
     companion object {
         internal const val EXTRA_SESSION_ENDED = "io.silentsuite.sync.session_ended"
+        /** Which main account a posted notification is about, as a hash of its name. */
+        private const val EXTRA_OWNER = "io.silentsuite.sync.notification_owner"
 
-        /** The full sign-out for the exact row. Without its home profile the usual settings route is used. */
+        private fun ownedBy(accountName: String) = Bundle().apply {
+            putString(EXTRA_OWNER, EtebaseLocalCache.sha256Hex(accountName))
+        }
+
+        /** An address book's sync runs on its own account, which belongs to a main one. */
+        private fun mainName(context: Context, account: Account): String =
+            if (account.type != App.addressBookAccountType) account.name
+            else runCatching {
+                AccountManager.get(context).getUserData(account, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_NAME)
+            }.getOrNull() ?: account.name
+
+        /** Removes a signed-out account's notifications: they name the account, its calendars and its lists. */
+        internal fun cancelAccount(context: Context, accountName: String) {
+            runCatching {
+                val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val owner = EtebaseLocalCache.sha256Hex(accountName)
+                for (posted in manager.activeNotifications)
+                    if (posted.notification.extras.getString(EXTRA_OWNER) == owner) manager.cancel(posted.tag, posted.id)
+                // It names no account, and what it calls kept may have gone with this one. Another account's sync posts it again.
+                cancelUnsentChanges(context)
+            }
+        }
+
+        /** The full sign-out for the exact row. Malformed extras use the settings route, which refuses them. */
         private fun openDeviceSignOut(context: Context, extras: Bundle): Boolean {
             val account = extras.getParcelable<Account>(Constants.KEY_ACCOUNT) ?: return false
-            val creationId = extras.getString(AppSettingsActivity.EXTRA_CREATION_ID)?.takeIf { it.isNotBlank() } ?: return false
+            val creationId = extras.getString(HomeActivity.EXTRA_CREATION_ID)?.takeIf { it.isNotBlank() } ?: return false
             val row = ExactAccountIdentity(account.type, account.name, creationId)
-            val profile = WebCalendar.get().enabledProfile(row)?.name ?: return false
+            val profile = WebCalendar.get().enabledProfile(row)?.name ?: run {
+                // Without a live web copy the entry decides: kept data first, then the same sign-out question.
+                context.startActivity(AppRoutes.signOut(context, row))
+                return true
+            }
             // A native sync knows neither the web page's count nor its token.
             return DeviceSignOut.open(context, DeviceSignOut.Review(row, profile, webCount = null, webToken = null))
         }
 
         internal fun settingsIntent(context: Context, extras: Bundle,
-            category: SettingsCategory = SettingsCategory.SYNC): Intent {
-            val account = extras.getParcelable<Account>(Constants.KEY_ACCOUNT)
-            val creationId = extras.getString(AppSettingsActivity.EXTRA_CREATION_ID)
-            if (account != null && !creationId.isNullOrBlank())
-                return AppSettingsActivity.newIntent(context, account, creationId, category)
-            return Intent(context, AppSettingsActivity::class.java).apply {
-                // Notification routes are explicit even when malformed, and must fail closed.
-                account?.let { putExtra(AppSettingsActivity.EXTRA_ACCOUNT, it) }
-                putExtra(AppSettingsActivity.EXTRA_CREATION_ID, creationId)
-                putExtra(AppSettingsActivity.EXTRA_CATEGORY, category.route)
-            }
-        }
+            category: SettingsCategory = SettingsCategory.SYNC): Intent =
+            // Notification routes are explicit even when malformed, and must fail closed.
+            AppRoutes.exact(context, extras.getParcelable<Account>(Constants.KEY_ACCOUNT),
+                extras.getString(HomeActivity.EXTRA_CREATION_ID), AppRoutes.page(category))
 
         private fun clientCertificateTag(account: Account) = "client-certificate:${account.type}:${account.name}"
 
         /**
          * One notification per account that its server asked for a client certificate or rejected the
-         * selected one. Each new failure replaces it. Tapping it opens Settings › Advanced of the account
-         * generation the sync started with, where the certificate is chosen.
+         * selected one. Each new failure replaces it. Tapping it opens the device certificate panel
+         * for the exact account generation the sync started with.
          */
         internal fun notifyClientCertificate(context: Context, account: Account, creationId: String?,
             alert: LoginFailureMessagePolicy.Message) {
@@ -217,12 +250,10 @@ class SyncNotification(internal val context: Context, internal val notificationT
                 else -> return
             })
             val tag = clientCertificateTag(account)
-            val intent = settingsIntent(context, Bundle().apply {
-                putParcelable(Constants.KEY_ACCOUNT, account)
-                putString(AppSettingsActivity.EXTRA_CREATION_ID, creationId)
-            }, SettingsCategory.ADVANCED).apply {
-                // Distinct per account, so one account's notification never redirects another's.
-                data = Uri.parse("uri://" + SyncNotification::class.java.name + "/" + Uri.encode(tag))
+            val intent = ClientCertificateActivity.newIntent(context, account, creationId).apply {
+                // PendingIntent identity ignores extras. Never retarget an older generation's tap.
+                data = Uri.Builder().scheme("uri").authority(SyncNotification::class.java.name)
+                    .appendPath(tag).appendPath(creationId.orEmpty()).build()
             }
             val notification = NotificationUtils.newBuilder(context, NotificationUtils.CHANNEL_SYNC_ERRORS)
                 .setSmallIcon(R.drawable.ic_error_light)
@@ -231,6 +262,7 @@ class SyncNotification(internal val context: Context, internal val notificationT
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setCategory(NotificationCompat.CATEGORY_ERROR)
                 .setAutoCancel(true)
+                .addExtras(ownedBy(mainName(context, account)))
                 .setContentIntent(PendingIntent.getActivity(context, 0, intent,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 .build()

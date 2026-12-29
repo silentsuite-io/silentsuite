@@ -25,6 +25,7 @@ import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChang
 import type { PageNoteText } from '@/app/stores/use-note-store'
 import { clearToasts, showErrorToast } from '@/app/stores/use-toast-store'
 import { androidBoundAccount, checkAndroidSession, isAndroidBundle, rememberAndroidLoginFingerprint } from '@/app/lib/android-bundle'
+import { androidServer, isAndroidOwnServer, matchesAndroidServer } from '@/app/lib/android-server-transport'
 import { clearIOSReminders } from '@/app/lib/ios-reminders'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { markNewSignup } from '@/app/lib/import-guide'
@@ -2173,6 +2174,8 @@ async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSig
 }
 
 async function endExplicitServerSessions(departing: DepartingSyncSession | null | Promise<DepartingSyncSession | null>): Promise<void> {
+  // Android owns that session and its one logout, and the page holds no token to end it with.
+  if (isAndroidOwnServer()) return
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<void>(resolve => {
@@ -2390,6 +2393,29 @@ type SubscriptionReadOutcome = 'published' | 'same-account-replaced' | 'not-publ
  * and account boundary, publishes. It reports a discard caused solely by a fresh user object
  * for the same account and boundary, so the expiry claim can make its single continuation.
  */
+/**
+ * The Android web home of an account on the user's own server. A stored session is shown only after
+ * Android named exactly its server, user and key. Until then it stays signed in without a name, which
+ * hides the content and offers to try again. Nothing is cleared, and neither Billing nor the server is asked.
+ */
+async function restoreOwnServerSession(set: (partial: Partial<AuthState>) => void, current: () => boolean): Promise<boolean> {
+  const server = await androidServer()
+  if (!current()) return false
+  settleSessionMaterial({ kind: 'device' })
+  const savedSession = await secureGet('etebase_session')
+  const proven = !!server && !!savedSession && await matchesAndroidServer(savedSession)
+  if (!current()) return false
+  if (!savedSession) {
+    syncAdminCookie(false)
+    set({ user: null, isAuthenticated: false, isLoading: false, error: server ? null : AUTH_REFRESH_RETRY_MESSAGE, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+    return false
+  }
+  if (proven) localStorage.setItem('silentsuite-server-url', server.server)
+  syncAdminCookie(true)
+  set({ user: { id: 'self-hosted', email: proven ? server.username : '', planId: 'self-hosted', isAdmin: true, onboardedAt: null }, isAuthenticated: true, isLoading: false, subscriptionStatus: 'active', hostedAccess: null, ...clearedAccountNotice })
+  return proven
+}
+
 async function readSubscription(
   set: (partial: Partial<AuthState>) => void,
   get: () => AuthState,
@@ -2406,7 +2432,7 @@ async function readSubscription(
       : 'not-published'
   }
   const storedServerUrl = typeof window !== 'undefined' ? localStorage.getItem('silentsuite-server-url') : null
-  if (isSelfHosted || isCustomServer(storedServerUrl ?? undefined)) {
+  if (isSelfHosted || isAndroidOwnServer() || isCustomServer(storedServerUrl ?? undefined)) {
     set({ subscriptionStatus: 'active', hostedAccess: null, ...clearedAccountNotice })
     return 'not-published'
   }
@@ -3506,6 +3532,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         else localStorage.removeItem('silentsuite-server-url')
         syncAdminCookie(true)
         clearSignupInProgressMarker()
+        if (isAndroidBundle) rememberAndroidLoginFingerprint(owner.epoch, accountFingerprint)
         set({
           user: { id: 'self-hosted', email, planId: 'self-hosted', isAdmin: true, onboardedAt: null },
           isAuthenticated: true,
@@ -3760,6 +3787,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const current = () => generation() && getAccountEpoch() === epoch && get().user === originalUser
     const signedOut = (boundary: number) => generation() && get().user === null && getAccountEpoch() === boundary
     if (!current()) return false
+    if (isAndroidOwnServer()) return restoreOwnServerSession(set, current)
     const storedServerUrl = typeof window !== 'undefined' ? localStorage.getItem('silentsuite-server-url') : null
     if (isSelfHosted || isCustomServer(storedServerUrl ?? undefined)) {
       settleSessionMaterial({ kind: 'device' })
@@ -3914,6 +3942,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
       return
     }
+
+    if (isAndroidOwnServer()) { await restoreOwnServerSession(set, current); return }
 
     const storedServerUrl = typeof window !== 'undefined' ? localStorage.getItem('silentsuite-server-url') : null
     if (isSelfHosted || isCustomServer(storedServerUrl ?? undefined)) {
@@ -4455,7 +4485,8 @@ let refusedSessionKeptSignedInEpoch: number | null = null
  * read-only if this device cannot store its text, even after access is revoked.
  */
 export function endSessionAfterSyncRefusal(accountEpoch = getAccountEpoch()): boolean {
-  if (typeof window === 'undefined') return false
+  // Android renews or replaces that session and asks for the sign-in itself; this page only waits.
+  if (typeof window === 'undefined' || isAndroidOwnServer()) return false
   const epoch = getAccountEpoch()
   if (epoch !== accountEpoch || hasLostLogoutGeneration() || readPendingSignOut() !== null) return false
   if (isDesktopBundle) {

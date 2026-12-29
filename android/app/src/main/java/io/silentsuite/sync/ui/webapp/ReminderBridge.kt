@@ -3,12 +3,14 @@ package io.silentsuite.sync.ui.webapp
 
 import android.os.SystemClock
 import androidx.lifecycle.lifecycleScope
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZoneId
 import java.util.UUID
@@ -55,6 +57,8 @@ internal class ReminderBridge(private val activity: WebAppActivity, private val 
                 if (state?.modeRevision == revision && state.truncated) limited = true
             }
         }
+        result.put("kept", JSONArray(runCatching { ReminderDelivery.kept(SystemSyncPolicy(app), owner.row) }
+            .getOrDefault(emptyList()).map { it.name.lowercase() }))
         return result.put("limited", limited).put("retrying", id != null && ReminderDelivery.retrying(id))
     }
 
@@ -75,14 +79,18 @@ internal class ReminderBridge(private val activity: WebAppActivity, private val 
                 withContext(ReminderDelivery.writer) {
                     check(expected == generation.get())
                     when (request.operation) {
-                        Operation.readReminders -> status(owner).apply {
+                        Operation.readReminders -> status(owner.also {
+                            runCatching { ReminderDelivery.enableByDefault(app, it) }
+                        }).apply {
                             if (request.args["takeRoute"] == true && getBoolean("enabled")) {
-                                owner.installation(app)?.let { put("destination", ReminderDelivery.takeDestination(it)) }
+                                owner.installation(app)?.let(ReminderDelivery::takeDestination)?.let {
+                                    put("destination", it.type.name.lowercase())
+                                    if (it.item != null && it.at != null) put("item", it.item).put("at", it.at)
+                                }
                             }
                         }
                         Operation.setReminders -> {
-                            if (request.enabled) ReminderDelivery.enable(app, owner)
-                            else ReminderDelivery.revoke(app, owner.key)
+                            ReminderDelivery.choose(app, owner, request.enabled)
                             null
                         }
                         Operation.beginReminders -> {

@@ -11,7 +11,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
-import { COLLECTION_LABELS, COLLECTION_TYPES, collectionName } from '@/app/(app)/settings/sharing/sharing-model'
+import { COLLECTION_TYPES, collectionName } from '@/app/(app)/settings/sharing/sharing-model'
 
 export function FreePlanSync() {
   const plan = useAuthStore(s => s.hostedPlan)
@@ -47,13 +47,15 @@ function useFreeChoices() {
   const selection = useFreeSelection()
   const collections = useEtebaseStore(s => s.collections)
   const notes = useNoteStore(s => s.notes)
+  const t = useTranslations('Premium')
+  const sharing = useTranslations('SettingsInvitations')
   const hidden = useHiddenCalendarIds()
   const usage = selection.epoch === getAccountEpoch() ? selection.usage : null
   const groups = COLLECTION_TYPES.map(type => ({
-    name: COLLECTION_LABELS[type],
+    name: sharing('kind', { type }),
     ids: collections[type].map(c => c.uid as string).filter(uid => usage?.ownedCollections.includes(uid) && !hidden.includes(uid)),
   }))
-  groups.push({ name: 'Shared with you', ids: usage?.incomingCollections ?? [] })
+  groups.push({ name: t('sharedWithYou'), ids: usage?.incomingCollections ?? [] })
   const choices = groups.filter(group => group.ids.length > 1 || (group.ids.length === 1 && !usage?.editableCollections.includes(group.ids[0]!)))
   const noteChoices = ownNotes(notes, usage).filter(note => usage?.editableCollections.includes(note.notebookId ?? ''))
   return { selection, collections, notes, usage, choices, noteChoices }
@@ -98,7 +100,7 @@ export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
   const all = COLLECTION_TYPES.flatMap(type => collections[type])
   return (
     <div className="space-y-3 text-sm text-[rgb(var(--foreground))]">
-      {preview && <p>Free includes one calendar, one task list, one address book, one notebook with up to 10 notes, and one encrypted collection shared with you.</p>}
+      {preview && <p>{t('includes')}</p>}
       {!preview && (usage && usage.storagePercent !== null ? (
         <div>
           <p className="flex justify-between gap-3">
@@ -110,23 +112,23 @@ export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
             <div className={`h-full rounded-full ${usage.storagePercent >= 80 ? 'bg-amber-500' : 'bg-[rgb(var(--primary-text))] text-[rgb(var(--background))]'}`} style={{ width: usage.storagePercent + '%' }} />
           </div>
         </div>
-      ) : <button type="button" className="underline" disabled={busy} onClick={() => void choose()}>Check storage and collections</button>)}
-      {choices.length > 0 && <p>Choose which collections to use on Free. Your other collections stay available to read and export. Extra incoming shares are paused.</p>}
+      ) : <button type="button" className="underline" disabled={busy} onClick={() => void choose()}>{t('checkUsage')}</button>)}
+      {choices.length > 0 && <p>{t('chooseCollections')}</p>}
       {choices.map(group => (
         <label key={group.name} className="block">
           {group.name}
           <select className="mt-1 block w-full rounded border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-2"
             value={group.ids.find(id => usage?.editableCollections.includes(id)) ?? ''} disabled={busy}
             onChange={event => void choose(event.target.value)}>
-            <option value="" disabled>Choose a collection</option>
+            <option value="" disabled>{t('chooseCollection')}</option>
             {group.ids.map((id, i) => <option key={id} value={id}>{collectionName(all.find(c => c.uid === id), group.name + ' ' + (i + 1))}</option>)}
           </select>
         </label>
       ))}
-      {failed && <p role="alert">Couldn’t confirm your choices. Check your connection and try again.</p>}
+      {failed && <p role="alert">{t('choiceFailed')}</p>}
       {noteChoices.length > FREE_NOTES && (
         <fieldset>
-          <legend>Choose up to 10 notes to edit on Free. The rest stay readable.</legend>
+          <legend>{t('chooseNotes')}</legend>
           <div className="max-h-60 overflow-auto">
             {noteChoices.map(note => (
               <label key={note.id} className="flex min-h-11 items-center gap-2">

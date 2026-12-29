@@ -26,11 +26,23 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.syncadapter.AccountAuthenticatorService
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.externalcaldav.UnsentDrafts
 import io.silentsuite.sync.resource.LocalAddressBook
+import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.resource.LocalContact
+import io.silentsuite.sync.resource.LocalEvent
+import io.silentsuite.sync.resource.LocalTask
+import io.silentsuite.sync.resource.UPLOAD_MARKER_PATTERN
+import io.silentsuite.sync.resource.pendingUpload
 import io.silentsuite.sync.ui.CurrentAccountSignOutCoordinator
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.setup.ExactAccountRouting
+import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
+import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -60,6 +72,8 @@ internal object DeviceSignOut {
     private val reviews = mutableMapOf<ExactAccountIdentity, Review>()
     private val syncFirst = mutableSetOf<Pair<ExactAccountIdentity, String>>()
 
+    /** The marker's profile for a row that never had one, for example on another server. No real name is empty. */
+    internal const val NO_PROFILE = ""
     private const val MARKER_FILE = "device_sign_out_v1"
     private const val WEB_LOGOUT_MS = 5_000L
     /** The hosted Billing API, whose session cookie the web home holds; only hosted rows have one. */
@@ -79,6 +93,43 @@ internal object DeviceSignOut {
             context.startActivity(DeviceSignOutActivity.newIntent(context, target))
         }.onFailure { dropReview(review.row) }.isSuccess
     }
+
+    /**
+     * Opens the same question for any set-up row without its page, main thread: from a notification, or when the
+     * page cannot run. False when this row cannot be signed out this way now; nothing was opened then.
+     */
+    fun start(context: Context, row: ExactAccountIdentity): Boolean {
+        val target = target(row) ?: return false
+        if (!ready(context, row)) return false
+        dropReview(row)
+        return runCatching {
+            context.startActivity(DeviceSignOutActivity.newIntent(context, target))
+        }.isSuccess
+    }
+
+    /**
+     * What signing out [row] would remove from the web app: its one live profile, kept data included, or
+     * [NO_PROFILE]. Null while that is unclear. An unreadable ledger can hold unsent edits and is never "none".
+     */
+    fun target(row: ExactAccountIdentity): Marker? {
+        val calendar = WebCalendar.get()
+        if (!calendar.current(row)) return null
+        val live = calendar.records()?.filter { it.owner == row && it.live } ?: return null
+        if (live.isEmpty()) return Marker(row, NO_PROFILE, 0)
+        return live.singleOrNull()?.takeIf { it.allowsCalendar || it.state == WebCalendarProfileState.KEPT }
+            ?.let { Marker(row, it.name, it.generation) }
+    }
+
+    /** The exact row still exists and finished setup, so its removal is a sign-out and not a setup cancellation. */
+    fun ready(context: Context, row: ExactAccountIdentity): Boolean {
+        val manager = AccountManager.get(context)
+        val account = Account(row.name, row.type)
+        return ExactAccountRouting.validate(account, row.creationId, App.accountType, manager) != null &&
+            App.postLoginBootstrapSucceeded &&
+            AccountSettings.setupState(manager, account, PostLoginSetupMigration.isBootstrapped(context)) ==
+                PostLoginSetupState.COMPLETE
+    }
+
     fun review(row: ExactAccountIdentity): Review? = reviews[row]
     fun dropReview(row: ExactAccountIdentity) { reviews.remove(row) }
 
@@ -140,12 +191,13 @@ internal object DeviceSignOut {
     /**
      * One key per local copy of [row] that removing the account would drop and that has not been sent: dirty or
      * deleted rows of every calendar, task list and address book the row owns in a [countedTypes] type, recurring
-     * exceptions included. Null when any provider that exists cannot be read.
+     * exceptions included, rows whose upload was interrupted (no longer dirty, but still marked), and connected-calendar
+     * changes that wait or were kept back. Null when any provider that exists, or a kept change, cannot be read.
      */
-    fun nativeKeys(context: Context, row: ExactAccountIdentity): Set<String>? = runCatching {
+    fun nativeKeys(context: Context, row: ExactAccountIdentity, only: SystemSyncPolicy.Type? = null): Set<String>? = runCatching {
         val resolver = context.contentResolver
         val account = Account(row.name, row.type)
-        val counted = countedTypes(runCatching { SystemSyncPolicy(context).read(account, row.creationId) }.getOrNull())
+        val counted = if (only != null) setOf(only) else countedTypes(runCatching { SystemSyncPolicy(context).read(account, row.creationId) }.getOrNull())
         val keys = mutableSetOf<String>()
         fun collect(prefix: String, uri: Uri, selection: String, args: Array<String>?) {
             resolver.query(uri, arrayOf("_id"), selection, args, null)!!.use { cursor ->
@@ -156,14 +208,20 @@ internal object DeviceSignOut {
             uri.buildUpon().appendQueryParameter("caller_is_syncadapter", "true")
                 .appendQueryParameter(paramName, owner.name).appendQueryParameter(paramType, owner.type).build()
 
-        val calendars = mutableListOf<Long>()
-        if (SystemSyncPolicy.Type.CALENDAR in counted) resolver.query(asAdapter(CalendarContract.Calendars.CONTENT_URI, account), arrayOf(CalendarContract.Calendars._ID),
+        val calendars = mutableMapOf<Long, Boolean>()
+        if (SystemSyncPolicy.Type.CALENDAR in counted) resolver.query(asAdapter(CalendarContract.Calendars.CONTENT_URI, account), arrayOf(CalendarContract.Calendars._ID, CalendarContract.Calendars.CAL_SYNC3),
             "${CalendarContract.Calendars.ACCOUNT_NAME}=? AND ${CalendarContract.Calendars.ACCOUNT_TYPE}=?",
-            arrayOf(row.name, row.type), null)!!.use { while (it.moveToNext()) calendars += it.getLong(0) }
-        for (calendar in calendars)
+            arrayOf(row.name, row.type), null)!!.use {
+                while (it.moveToNext()) calendars[it.getLong(0)] = it.getString(1) == LocalCalendar.HOSTED_MARKER
+            }
+        for ((calendar, hosted) in calendars) {
+            // A connected calendar's row holds a change that was kept back, or its operation until it is confirmed.
+            val kept = if (hosted) " OR ${CalendarContract.Events.SYNC_DATA4} LIKE 'held:%' OR ${CalendarContract.Events.SYNC_DATA5} IS NOT NULL" else ""
             collect("cal", asAdapter(CalendarContract.Events.CONTENT_URI, account),
-                "${CalendarContract.Events.CALENDAR_ID}=? AND (${CalendarContract.Events.DIRTY}!=0 OR ${CalendarContract.Events.DELETED}!=0)",
-                arrayOf(calendar.toString()))
+                "${CalendarContract.Events.CALENDAR_ID}=? AND (${CalendarContract.Events.DELETED}!=0 OR " +
+                    "${pendingUpload(CalendarContract.Events.DIRTY, LocalEvent.COLUMN_UPLOAD)}$kept)",
+                arrayOf(calendar.toString(), UPLOAD_MARKER_PATTERN))
+        }
         val manager = AccountManager.get(context)
         for (child in manager.getAccountsByType(App.addressBookAccountType)) {
             if (SystemSyncPolicy.Type.CONTACTS !in counted) break
@@ -171,7 +229,8 @@ internal object DeviceSignOut {
                 manager.getUserData(child, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_TYPE) != row.type) continue
             collect("con", asAdapter(ContactsContract.RawContacts.CONTENT_URI, child,
                 ContactsContract.RawContacts.ACCOUNT_NAME, ContactsContract.RawContacts.ACCOUNT_TYPE),
-                "${ContactsContract.RawContacts.DIRTY}!=0 OR ${ContactsContract.RawContacts.DELETED}!=0", null)
+                "${ContactsContract.RawContacts.DELETED}!=0 OR ${pendingUpload(ContactsContract.RawContacts.DIRTY, LocalContact.COLUMN_UPLOAD)}",
+                arrayOf(UPLOAD_MARKER_PATTERN))
             collect("grp", asAdapter(ContactsContract.Groups.CONTENT_URI, child,
                 ContactsContract.Groups.ACCOUNT_NAME, ContactsContract.Groups.ACCOUNT_TYPE),
                 "${ContactsContract.Groups.DIRTY}!=0 OR ${ContactsContract.Groups.DELETED}!=0", null)
@@ -182,8 +241,10 @@ internal object DeviceSignOut {
             if (context.packageManager.resolveContentProvider(provider.authority, 0) == null) continue
             collect("task:${provider.authority}",
                 asAdapter(Uri.parse("content://${provider.authority}/tasks"), account),
-                "_dirty!=0 OR _deleted!=0", null)
+                "_deleted!=0 OR ${pendingUpload("_dirty", LocalTask.COLUMN_UPLOAD)}", arrayOf(UPLOAD_MARKER_PATTERN))
         }
+        val server = manager.getUserData(account, AccountSettings.KEY_URI)?.toHttpUrlOrNull()?.toString()
+        keys += UnsentDrafts.keys(context, row.name, server, row.creationId)
         keys
     }.getOrNull()
 
@@ -239,8 +300,12 @@ internal object DeviceSignOut {
         }.getOrNull() ?: return
         if (present) return
         Thread {
+            // The account service does this as Android reports a removal. A kill right after the removal loses that report.
+            runCatching { AccountAuthenticatorService.cleanupAccounts(context) }
+                .onFailure { Logger.log.warning("Address books of a signed-out account remain: ${it.javaClass.name}") }
             if (!departProfile(context, marker)) return@Thread
-            ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(marker.row, marker.profile))
+            if (marker.profile != NO_PROFILE)
+                ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(marker.row, marker.profile))
             val sameName = runCatching { manager.getAccountsByType(marker.row.type).any { it.name == marker.row.name } }
                 .getOrDefault(true)
             if (!sameName) runCatching { io.silentsuite.sync.EtebaseLocalCache.clearUserCache(context, marker.row.name) }
@@ -369,6 +434,8 @@ internal object DeviceSignOut {
         // ledger refuses and only a ledger without another live profile of the row proves nothing new is bound.
         override fun writeMarker(main: ExactAccountIdentity) = main == row && stillBound() &&
             DeviceSignOut.writeMarker(context, marker)
+        private fun ownServer() = DeviceSignOut.onMain { WebCalendar.get().records() }.orEmpty()
+            .any { it.name == profile && it.generation == generation && it.server != null }
         private fun stillBound() = runCatching {
             DeviceSignOut.onMain { WebCalendar.get().records() }!!.filter { it.owner == row && it.live }
                 .all { it.name == profile && it.generation == generation }
@@ -377,15 +444,20 @@ internal object DeviceSignOut {
             writeMarker(context, marker.copy(notesClearing = true))
         override fun nativeKeys(main: ExactAccountIdentity) = DeviceSignOut.nativeKeys(context, main)
         override fun endSessions(main: ExactAccountIdentity): Boolean {
+            // An account on the user's own server has one session, which the coordinator ends with the
+            // account's own HTTPS client. Its page holds no token, and the hosted service is never asked.
+            if (ownServer()) return true
             cookies = DeviceSignOut.onMain { DeviceSignOut.billingCookies(profile) }
             val review = DeviceSignOut.onMain { DeviceSignOut.review(main)?.takeIf { it.profile == profile } }
             // Recovery and process death can leave us unable to verify a separate web session.
             val ended = DeviceSignOut.endSessions(context, main, review, server, cookies)
-            return ended && review != null
+            return ended && (review != null || profile == NO_PROFILE)
         }
         override fun departProfile(main: ExactAccountIdentity) = DeviceSignOut.departProfile(context, marker)
-        override fun disableReminders(main: ExactAccountIdentity) =
-            ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(main, profile))
+        override fun disableReminders(main: ExactAccountIdentity) {
+            if (profile != NO_PROFILE)
+                ReminderDelivery.disable(context.applicationContext, ReminderDelivery.Owner(main, profile))
+        }
         override fun deleteMarker(main: ExactAccountIdentity) {
             DeviceSignOut.deleteMarker(context, main)
             DeviceSignOut.onMain { DeviceSignOut.dropReview(main) }

@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.res.Resources
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -19,32 +18,34 @@ import android.provider.CalendarContract
 import android.service.notification.StatusBarNotification
 import android.system.Os
 import android.system.OsConstants
+import android.view.View
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.view.menu.MenuBuilder
 import androidx.core.app.NotificationManagerCompat
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
-import androidx.preference.ListPreference
-import androidx.preference.Preference
-import androidx.preference.PreferenceCategory
+import androidx.core.view.children
 import androidx.preference.PreferenceManager
-import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.Espresso.pressBackUnconditionally
+import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import at.bitfire.ical4android.TaskProvider
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
@@ -62,15 +63,16 @@ import io.silentsuite.sync.syncadapter.SyncNotification
 import io.silentsuite.sync.ui.UnsyncedNotesDiscardPolicy.Step
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.MigrationCommitStage
-import io.silentsuite.sync.ui.settings.SettingsCategory
 import io.silentsuite.sync.ui.setup.AuthenticatorResponseController
 import io.silentsuite.sync.ui.setup.GuardedRecoveryRemoval
 import io.silentsuite.sync.ui.webapp.WebAppActivity
 import io.silentsuite.sync.ui.webapp.WebCalendar
+import io.silentsuite.sync.ui.report.ProblemReport
 import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.ui.setup.LoginFlowOwnerRegistry
 import io.silentsuite.sync.ui.setup.SetupSecretHolder
 import io.silentsuite.sync.ui.setup.SignupContinuationRegistry
+import io.silentsuite.sync.ui.webapp.WebSignInActivity
 import io.silentsuite.sync.utils.AccountRowChanges
 import io.silentsuite.sync.utils.AndroidCompat
 import io.silentsuite.sync.utils.NotificationUtils
@@ -83,6 +85,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
+import org.hamcrest.CoreMatchers.containsString
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -95,207 +98,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Preference key of the approved Settings → Recover deleted contacts entry. */
-private const val RECOVER_DELETED_CONTACTS_KEY = "recover_deleted_contacts"
-
 /** The token of an app process that is not this one, for a removal confirmation restored as in a new process. */
 private const val ANOTHER_PROCESS = "another-process"
 
 @RunWith(AndroidJUnit4::class)
 class SettingsRuntimeTest {
-    @Test
-    fun languagePickerAppliesBothLanguagesAndRestoresSystemDefault() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        val intent = AppSettingsActivity.newIntent(context, SettingsCategory.APPEARANCE)
-        fun picker(activity: AppSettingsActivity): ListPreference? {
-            activity.supportFragmentManager.executePendingTransactions()
-            val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
-                as? AppSettingsActivity.CategoryFragment
-            return fragment?.findPreference<ListPreference>("app_language")
-        }
-        data class PickerState(val tags: String, val value: String?, val summary: String, val language: String)
-        fun readState(activity: AppSettingsActivity, row: ListPreference) = PickerState(
-            AppCompatDelegate.getApplicationLocales().toLanguageTags(),
-            row.value,
-            row.summary.toString(),
-            activity.resources.configuration.locales[0].language
-        )
-        fun awaitState(expected: (AppSettingsActivity) -> PickerState) {
-            val deadline = SystemClock.uptimeMillis() + 10_000
-            while (true) {
-                var want: PickerState? = null
-                var actual: PickerState? = null
-                // There may be no resumed Settings activity between the old and new configurations.
-                instrumentation.runOnMainSync {
-                    val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-                        .filterIsInstance<AppSettingsActivity>().singleOrNull() ?: return@runOnMainSync
-                    want = expected(activity)
-                    picker(activity)?.let { actual = readState(activity, it) }
-                }
-                if (actual != null && actual == want) return
-                if (SystemClock.uptimeMillis() >= deadline) {
-                    assertNotNull("Timed out waiting for the language picker on a resumed Settings screen", actual)
-                    assertEquals("Language picker after locale change", want, actual)
-                }
-                SystemClock.sleep(50)
-            }
-        }
-        ActivityScenario.launch<AppSettingsActivity>(intent).use { scenario ->
-            val original = AppCompatDelegate.getApplicationLocales()
-            lateinit var originalState: PickerState
-            scenario.onActivity { activity -> originalState = readState(activity, requireNotNull(picker(activity))) }
-            val systemLanguage = Resources.getSystem().configuration.locales[0].language
-            try {
-                lateinit var systemDefault: String
-                scenario.onActivity { activity ->
-                    systemDefault = activity.getString(R.string.settings_theme_system)
-                    requireNotNull(picker(activity)).performClick()
-                }
-                for (label in listOf(systemDefault, "English", "Deutsch")) {
-                    onView(withText(label)).inRoot(isDialog()).check(matches(isDisplayed()))
-                }
-                pressBack()
-
-                for (tag in listOf("de", "en", "")) {
-                    scenario.onActivity { activity ->
-                        val row = requireNotNull(picker(activity))
-                        // Apply the dialog's selection callback directly after checking its entries above.
-                        if (row.callChangeListener(tag)) row.value = tag
-                    }
-                    awaitState { activity ->
-                        val summary = when (tag) {
-                            "de" -> "Deutsch"
-                            "en" -> "English"
-                            else -> activity.getString(R.string.settings_theme_system)
-                        }
-                        PickerState(tag, tag, summary, tag.ifEmpty { systemLanguage })
-                    }
-                }
-            } finally {
-                instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(original) }
-                awaitState { originalState }
-            }
-        }
-    }
+    /** The device's WebView must not decide which sign-in a test gets. */
+    @org.junit.Before fun useNativeSignIn() { WebSignInActivity.entryAllowedForTesting = false }
+    @org.junit.After fun restoreSignIn() { WebSignInActivity.entryAllowedForTesting = null }
 
     @Test
-    fun exactAccountSyncSettingAndCategorySurviveRecreationWithoutChangingSibling() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val first = Account("settings-first-${System.nanoTime()}@example.invalid", App.accountType)
-        val second = Account("settings-second-${System.nanoTime()}@example.invalid", App.accountType)
-        listOf(first, second).forEachIndexed { index, account ->
-            check(manager.addAccountExplicitly(account, null, null))
-            AccountSettings.setUserData(manager, account, URI("https://example.invalid/"), account.name)
-            check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "settings-$index"))
-        }
-        try {
-            ActivityScenario.launch<AppSettingsActivity>(
-                AppSettingsActivity.newIntent(context, second, "settings-1", SettingsCategory.SYNC)
-            ).use { scenario ->
-                scenario.onActivity { activity ->
-                    assertEquals(second, activity.selectedAccount)
-                    assertEquals("settings-1", activity.selectedCreationId)
-                    assertEquals(SettingsCategory.SYNC, activity.currentCategory)
-                    activity.supportFragmentManager.executePendingTransactions()
-                    val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
-                        as AppSettingsActivity.CategoryFragment
-                    fragment.findPreference<SwitchPreferenceCompat>("sync_wifi_only")!!.performClick()
-                }
-                assertFalse(AccountSettings(context, first).syncWifiOnly)
-                assertTrue(AccountSettings(context, second).syncWifiOnly)
-                scenario.recreate()
-                scenario.onActivity { activity ->
-                    assertEquals(second, activity.selectedAccount)
-                    assertEquals("settings-1", activity.selectedCreationId)
-                    assertEquals(SettingsCategory.SYNC, activity.currentCategory)
-                }
-            }
-        } finally {
-            removeAccountAndWait(manager, first)
-            removeAccountAndWait(manager, second)
-            ActiveAccountManager.clearActiveAccount(context)
-        }
-    }
-
-    @Test
-    fun savedWifiNetworkNameIsExplainedAndRemovableButNotEnterable() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val context = instrumentation.targetContext
-        val manager = AccountManager.get(context)
-        val saved = Account("settings-ssid-${System.nanoTime()}@example.invalid", App.accountType)
-        val plain = Account("settings-nossid-${System.nanoTime()}@example.invalid", App.accountType)
-        listOf(saved, plain).forEachIndexed { index, account ->
-            check(manager.addAccountExplicitly(account, null, null))
-            AccountSettings.setUserData(manager, account, URI("https://example.invalid/"), account.name)
-            check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "ssid-$index"))
-            AccountSettings(context, account).setSyncWiFiOnly(true)
-        }
-        AccountSettings(context, saved).syncWifiOnlySSID = "Home Net"
-        fun fragmentOf(activity: AppSettingsActivity): AppSettingsActivity.CategoryFragment {
-            activity.supportFragmentManager.executePendingTransactions()
-            return activity.supportFragmentManager.findFragmentById(android.R.id.content)
-                as AppSettingsActivity.CategoryFragment
-        }
-        fun rowOf(activity: AppSettingsActivity) = fragmentOf(activity).findPreference<Preference>("sync_wifi_only_ssid")!!
-        try {
-            ActivityScenario.launch<AppSettingsActivity>(
-                AppSettingsActivity.newIntent(context, plain, "ssid-1", SettingsCategory.SYNC)
-            ).use { scenario ->
-                scenario.onActivity { activity -> assertFalse(rowOf(activity).isVisible) }
-            }
-            ActivityScenario.launch<AppSettingsActivity>(
-                AppSettingsActivity.newIntent(context, saved, "ssid-0", SettingsCategory.SYNC)
-            ).use { scenario ->
-                scenario.onActivity { activity ->
-                    val row = rowOf(activity)
-                    assertTrue(row.isVisible)
-                    assertTrue(row.isEnabled)
-                    assertTrue(row.summary.toString().contains("Home Net"))
-                    row.performClick()
-                }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { activity ->
-                    val dialog = fragmentOf(activity).savedNetworkDialog!!
-                    assertTrue(dialog.isShowing)
-                    dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
-                }
-                instrumentation.waitForIdleSync()
-                assertEquals("Home Net", AccountSettings(context, saved).syncWifiOnlySSID)
-                // Recreated while the dialog is open: it closes, and the name stays saved.
-                scenario.onActivity { activity -> rowOf(activity).performClick() }
-                instrumentation.waitForIdleSync()
-                var openDialog: AlertDialog? = null
-                scenario.onActivity { activity -> openDialog = fragmentOf(activity).savedNetworkDialog }
-                assertTrue(openDialog!!.isShowing)
-                scenario.recreate()
-                instrumentation.waitForIdleSync()
-                instrumentation.runOnMainSync { assertFalse(openDialog!!.isShowing) }
-                assertEquals("Home Net", AccountSettings(context, saved).syncWifiOnlySSID)
-                scenario.onActivity { activity ->
-                    assertNull(fragmentOf(activity).savedNetworkDialog)
-                    assertTrue(rowOf(activity).isVisible)
-                    rowOf(activity).performClick()
-                }
-                instrumentation.waitForIdleSync()
-                scenario.onActivity { activity ->
-                    fragmentOf(activity).savedNetworkDialog!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
-                }
-                instrumentation.waitForIdleSync()
-                assertNull(AccountSettings(context, saved).syncWifiOnlySSID)
-                assertTrue(AccountSettings(context, saved).syncWifiOnly)
-                scenario.onActivity { activity -> assertFalse(rowOf(activity).isVisible) }
-            }
-        } finally {
-            removeAccountAndWait(manager, saved)
-            removeAccountAndWait(manager, plain)
-            ActiveAccountManager.clearActiveAccount(context)
-        }
-    }
-
-    @Test
-    fun staleNotificationAndLegacyRoutesRejectReaddedSameNameAcrossProcessStyleRelaunch() {
+    fun staleNotificationAndCertificateRoutesRejectReaddedSameName() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = AccountManager.get(context)
         val account = Account("settings-stale-${System.nanoTime()}@example.invalid", App.accountType)
@@ -305,17 +118,29 @@ class SettingsRuntimeTest {
         }))
         val currentAccount = manager.getAccountsByType(account.type).single { it == account }
         assertEquals(oldGeneration, manager.getUserData(currentAccount, AccountSettings.KEY_CREATION_ID))
-        val directIntent = AppSettingsActivity.newIntent(context, currentAccount, oldGeneration, SettingsCategory.SYNC)
+        val certificateIntent = ClientCertificateActivity.newIntent(context, currentAccount, oldGeneration)
+        assertEquals(setOf("account", "creationId"), certificateIntent.extras?.keySet())
         val notificationIntent = SyncNotification.settingsIntent(context, Bundle().apply {
             putParcelable(Constants.KEY_ACCOUNT, currentAccount)
-            putString(AppSettingsActivity.EXTRA_CREATION_ID, oldGeneration)
+            putString(HomeActivity.EXTRA_CREATION_ID, oldGeneration)
         })
-        val legacyIntent = AccountSettingsActivity.redirectIntent(
-            context,
-            AccountSettingsActivity.newIntent(context, currentAccount, SettingsCategory.SYNC)
-        )
 
         try {
+            val server = URI("https://certificate.example.invalid:8443/")
+            AccountSettings.setUserData(manager, currentAccount, server, currentAccount.name)
+            val original = ExactAccountIdentity(currentAccount.type, currentAccount.name, oldGeneration)
+            val selection = checkNotNull(ClientCertificateSelection.read(context, original))
+            val settings = AccountSettings(context, currentAccount)
+            settings.uri = URI("https://certificate.example.invalid:9443/")
+            assertFalse(selection.current(context))
+            for (excluded in listOf("http://certificate.example.invalid/", "https://server.silentsuite.io/",
+                "https://user@certificate.example.invalid/")) {
+                settings.uri = URI(excluded)
+                assertNull(ClientCertificateSelection.read(context, original))
+            }
+            settings.uri = server
+            assertTrue(selection.current(context))
+
             removeAccountAndWait(manager, account)
             check(manager.addAccountExplicitly(account, null, Bundle().apply {
                 putString(AccountSettings.KEY_CREATION_ID, "settings-new")
@@ -327,20 +152,23 @@ class SettingsRuntimeTest {
                 SystemClock.uptimeMillis() < deadline) SystemClock.sleep(25)
             assertEquals("settings-new", manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
 
-            listOf(directIntent, notificationIntent, legacyIntent).forEach { staleIntent ->
-                ActivityScenario.launch<AppSettingsActivity>(Intent(staleIntent)).use { scenario ->
-                    scenario.onActivity { activity ->
-                        assertEquals(null, activity.selectedAccount)
-                        assertEquals(null, activity.selectedCreationId)
-                        assertEquals(SettingsCategory.SYNC, activity.currentCategory)
-                    }
-                }
-                // A new Activity instance models framework relaunch from the durable Intent,
-                // rather than same-process ActivityScenario.recreate().
-                ActivityScenario.launch<AppSettingsActivity>(Intent(staleIntent)).use { relaunched ->
-                    relaunched.onActivity { activity -> assertEquals(null, activity.selectedAccount) }
+            // The replacement is eligible and active. Neither an old nor an incomplete alert may select it.
+            AccountSettings.setUserData(manager, replacement, server, replacement.name)
+            assertFalse(selection.current(context))
+            check(ActiveAccountManager.setActiveAccount(context, replacement))
+            val current = ExactAccountIdentity(replacement.type, replacement.name, "settings-new")
+            assertNotNull(ClientCertificateSelection.read(context, current))
+            for (route in listOf(certificateIntent, ClientCertificateActivity.newIntent(context, replacement, null))) {
+                ActivityScenario.launch<ClientCertificateActivity>(route).use { scenario ->
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                    assertEquals(Lifecycle.State.DESTROYED, scenario.state)
                 }
             }
+
+            // It opens Sync in the app and keeps the generation it captured for the check at the tap.
+            assertEquals(HomeActivity::class.java.name, notificationIntent.component?.className)
+            assertEquals(AppRoutes.Page.SYNC.path, AppRoutes.destination(notificationIntent))
+            assertEquals(oldGeneration, notificationIntent.getStringExtra(HomeActivity.EXTRA_CREATION_ID))
         } finally {
             removeAccountAndWait(manager, account)
             ActiveAccountManager.clearActiveAccount(context)
@@ -348,7 +176,7 @@ class SettingsRuntimeTest {
     }
 
     @Test
-    fun loggerNotificationRouteKeepsAdvancedExactGenerationAcrossRecreationAndRejectsReplacement() {
+    fun loggerNotificationRouteKeepsExactGenerationAcrossRecreationAndRejectsReplacement() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = AccountManager.get(context)
         val account = Account("settings-logger-${System.nanoTime()}@example.invalid", App.accountType)
@@ -362,285 +190,71 @@ class SettingsRuntimeTest {
         val loggerIntent = Logger.notificationSettingsIntent(context)
 
         try {
-            ActivityScenario.launch<AppSettingsActivity>(Intent(loggerIntent)).use { scenario ->
-                scenario.onActivity { activity ->
-                    assertEquals(currentAccount, activity.selectedAccount)
-                    assertEquals(oldGeneration, activity.selectedCreationId)
-                    assertEquals(SettingsCategory.ADVANCED, activity.currentCategory)
-                }
-                scenario.recreate()
-                scenario.onActivity { activity ->
-                    assertEquals(currentAccount, activity.selectedAccount)
-                    assertEquals(oldGeneration, activity.selectedCreationId)
-                    assertEquals(SettingsCategory.ADVANCED, activity.currentCategory)
-                }
-            }
+            val prefs = AppPreferences(context)
+            val file = prefs.logToFile
+            val verbose = prefs.verboseLogging
+            val scope = context.getString(R.string.web_settings_device_scope)
+            fun question(warning: Int) = onView(withText(scope + "\n\n" + context.getString(warning)))
+                .inRoot(isDialog()).check(matches(isDisplayed()))
 
-            removeAccountAndWait(manager, account)
-            val replacementGeneration = "logger-new"
-            check(manager.addAccountExplicitly(account, null, Bundle().apply {
-                putString(AccountSettings.KEY_CREATION_ID, replacementGeneration)
-            }))
-            val replacement = manager.getAccountsByType(account.type).single { it == account }
-            assertEquals(replacementGeneration, manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
-
-            ActivityScenario.launch<AppSettingsActivity>(Intent(loggerIntent)).use { scenario ->
+            // Global controls work independently of the selected account.
+            ActivityScenario.launch<LoggingControlsActivity>(LoggingControlsActivity.newIntent(context, null)).use { scenario ->
                 scenario.onActivity { activity ->
-                    assertEquals(null, activity.selectedAccount)
-                    assertEquals(null, activity.selectedCreationId)
-                    assertEquals(SettingsCategory.ADVANCED, activity.currentCategory)
+                    val control = activity.findViewById<MaterialSwitch>(R.id.logging_file)
+                    assertEquals(file, control.isChecked)
+                    control.performClick()
+                    assertEquals(file, control.isChecked)
                 }
-            }
-        } finally {
-            removeAccountAndWait(manager, account)
-            ActiveAccountManager.clearActiveAccount(context)
-        }
-    }
-
-    @Test
-    fun retainedSettingsRejectSameNameReplacementBeforeAccountMutation() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val account = Account("settings-replacement-${System.nanoTime()}@example.invalid", App.accountType)
-        check(manager.addAccountExplicitly(account, null, null))
-        AccountSettings.setUserData(manager, account, URI("https://example.invalid/"), account.name)
-        check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "settings-generation-a"))
-        var replacement: Account? = null
-        try {
-            ActivityScenario.launch<AppSettingsActivity>(
-                AppSettingsActivity.newIntent(context, account, "settings-generation-a", SettingsCategory.SYNC)
-            ).use { scenario ->
-                scenario.onActivity { it.supportFragmentManager.executePendingTransactions() }
-                // The SYNC screen's Birthdays state check revalidates the account when it ends and finishes the screen
-                // for a removed one, so it must end before the removal: only the listener below may finish the screen.
-                awaitBirthdaysIdle(scenario)
-                removeAccountAndWait(manager, account)
-                val replacementAccount = Account(account.name, account.type)
-                replacement = replacementAccount
-                check(manager.addAccountExplicitly(replacementAccount, null, Bundle().apply {
-                    putString(AccountSettings.KEY_CREATION_ID, "settings-generation-b")
-                    putString(AccountSettings.KEY_SETTINGS_VERSION, AccountSettings.CURRENT_VERSION.toString())
-                }))
-                scenario.onActivity { activity ->
-                    val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
-                        as AppSettingsActivity.CategoryFragment
-                    val wifiOnly = fragment.findPreference<SwitchPreferenceCompat>("sync_wifi_only")!!
-                    assertFalse("the screen was finishing before the listener ran", activity.isFinishing)
-                    assertFalse(wifiOnly.callChangeListener(true))
-                    assertTrue(activity.isFinishing)
-                }
-                assertFalse(AccountSettings(context, replacementAccount).syncWifiOnly)
-            }
-        } finally {
-            removeAccountAndWait(manager, replacement ?: account)
-            ActiveAccountManager.clearActiveAccount(context)
-        }
-    }
-
-    @Test
-    fun recoverDeletedContactsEntryOpensExactAccountDestinationAndRejectsStaleRoute() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val manager = AccountManager.get(context)
-        val active = Account("settings-recovery-active-${System.nanoTime()}@example.invalid", App.accountType)
-        val selected = Account("settings-recovery-selected-${System.nanoTime()}@example.invalid", App.accountType)
-        val selectedGeneration = "recovery-selected"
-        listOf(active to "recovery-active", selected to selectedGeneration).forEach { (account, generation) ->
-            check(manager.addAccountExplicitly(account, null, null))
-            AccountSettings.setUserData(manager, account, URI("https://example.invalid/"), account.name)
-            check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, generation))
-        }
-        // A different active account proves the stale explicit route below does not fall back to it.
-        check(ActiveAccountManager.setActiveAccount(context, active))
-        val exactIntent = AppSettingsActivity.newIntent(context, selected, selectedGeneration)
-        fun shown(activity: AppSettingsActivity) =
-            activity.supportFragmentManager.findFragmentById(android.R.id.content)
-        fun recoveryEntry(activity: AppSettingsActivity): Preference? {
-            activity.supportFragmentManager.executePendingTransactions()
-            val home = shown(activity) as AppSettingsActivity.HomeFragment
-            return home.findPreference(RECOVER_DELETED_CONTACTS_KEY)
-        }
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val listed = java.util.Collections.synchronizedList(mutableListOf<Pair<Account, String>>())
-        AppSettingsActivity.recoveryAddressBooksOverride = { _, account, creationId ->
-            listed += account to creationId
-            listOf(RecoveryAddressBook("recovery-book-a", "Recovery book A"),
-                RecoveryAddressBook("recovery-book-b", "Recovery book B"))
-        }
-        val collectionClass = io.silentsuite.sync.ui.etebase.CollectionActivity::class.java.name
-        var started: Intent? = null
-        // Inspecting a started intent needs API 26; older lanes can only count the blocked launch.
-        val launches = if (android.os.Build.VERSION.SDK_INT >= 26)
-            object : android.app.Instrumentation.ActivityMonitor() {
-                override fun onStartActivity(intent: Intent): android.app.Instrumentation.ActivityResult? {
-                    if (intent.component?.className != collectionClass) return null
-                    started = intent
-                    return android.app.Instrumentation.ActivityResult(0, null)
-                }
-            }
-        else android.app.Instrumentation.ActivityMonitor(collectionClass, null, true)
-        fun awaitBook(scenario: ActivityScenario<AppSettingsActivity>, uid: String, owner: Account = selected): Preference {
-            var found: Preference? = null
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (found == null && System.nanoTime() < deadline) {
-                scenario.onActivity { activity ->
-                    activity.supportFragmentManager.executePendingTransactions()
-                    found = (shown(activity) as? androidx.preference.PreferenceFragmentCompat)
-                        ?.findPreference(recoveryAddressBookKey(owner, uid))
-                }
-                if (found == null) Thread.sleep(50)
-            }
-            assertNotNull("Recovery picker must list address book $uid of ${owner.name}", found)
-            return found!!
-        }
-
-        try {
-            instrumentation.addMonitor(launches)
-            ActivityScenario.launch<AppSettingsActivity>(Intent(exactIntent)).use { scenario ->
-                var destination: Class<*>? = null
-                scenario.onActivity { activity ->
-                    val entry = recoveryEntry(activity)
-                    assertNotNull("Settings home must offer Recover deleted contacts", entry)
-                    assertTrue(entry!!.isEnabled)
-                    entry.performClick()
-                    activity.supportFragmentManager.executePendingTransactions()
-                    val opened = shown(activity)
-                    assertNotNull(opened)
-                    assertFalse(opened is AppSettingsActivity.HomeFragment)
-                    assertFalse(activity.isFinishing)
-                    assertEquals(selected, activity.selectedAccount)
-                    assertEquals(selectedGeneration, activity.selectedCreationId)
-                    destination = opened!!.javaClass
-                }
-                // The picker lists the routed account's address books only, never the active account's.
-                awaitBook(scenario, "recovery-book-a")
-                val book = awaitBook(scenario, "recovery-book-b")
-                assertEquals(setOf(selected to selectedGeneration), listed.toSet())
-                scenario.onActivity { activity ->
-                    val picker = shown(activity) as androidx.preference.PreferenceFragmentCompat
-                    assertEquals(null, picker.findPreference<Preference>(recoveryAddressBookKey(active, "recovery-book-a")))
-                    assertEquals(null, picker.findPreference<Preference>(RECOVERY_NONE_KEY))
-                    book.performClick()
-                }
-                instrumentation.waitForIdleSync()
-                assertEquals(1, launches.hits)
-                if (android.os.Build.VERSION.SDK_INT >= 26) {
-                    val intent = started!!
-                    // Only identifiers are routed: no address-book name or contact content.
-                    assertEquals(setOf(
-                        io.silentsuite.sync.ui.etebase.CollectionActivity.EXTRA_ACCOUNT,
-                        io.silentsuite.sync.ui.etebase.CollectionActivity.EXTRA_CREATION_ID,
-                        io.silentsuite.sync.ui.etebase.CollectionActivity.EXTRA_COLLECTION_UID,
-                        io.silentsuite.sync.ui.etebase.CollectionActivity.EXTRA_RECOVER_DELETED_CONTACTS
-                    ), intent.extras!!.keySet())
-                    assertEquals(selected, intent.getParcelableExtra<Account>(
-                        io.silentsuite.sync.ui.etebase.CollectionActivity.EXTRA_ACCOUNT))
-                    assertEquals(selectedGeneration, intent.getStringExtra(
-                        io.silentsuite.sync.ui.etebase.CollectionActivity.EXTRA_CREATION_ID))
-                    assertEquals("recovery-book-b", intent.getStringExtra(
-                        io.silentsuite.sync.ui.etebase.CollectionActivity.EXTRA_COLLECTION_UID))
-                    assertTrue(intent.getBooleanExtra(
-                        io.silentsuite.sync.ui.etebase.CollectionActivity.EXTRA_RECOVER_DELETED_CONTACTS, false))
-                }
-                scenario.recreate()
-                awaitBook(scenario, "recovery-book-b")
-                scenario.onActivity { activity ->
-                    assertEquals(selected, activity.selectedAccount)
-                    assertEquals(selectedGeneration, activity.selectedCreationId)
-                    assertEquals(destination, shown(activity)?.javaClass)
-                    assertTrue(activity.supportFragmentManager.popBackStackImmediate())
-                    assertTrue(shown(activity) is AppSettingsActivity.HomeFragment)
-                    assertEquals(SettingsCategory.HOME, activity.currentCategory)
-                }
-
-                // A picker left open across a same-name replacement opens nothing for the new generation.
-                scenario.onActivity { activity -> recoveryEntry(activity)!!.performClick() }
-                val stalePick = awaitBook(scenario, "recovery-book-a")
-                removeAccountAndWait(manager, selected)
-                check(manager.addAccountExplicitly(selected, null, Bundle().apply {
-                    putString(AccountSettings.KEY_CREATION_ID, "recovery-replacement")
-                }))
-                scenario.onActivity { activity ->
-                    stalePick.performClick()
-                    assertTrue(activity.isFinishing)
-                }
-                instrumentation.waitForIdleSync()
-                assertEquals(1, launches.hits)
-            }
-
-            ActivityScenario.launch<AppSettingsActivity>(Intent(exactIntent)).use { scenario ->
-                scenario.onActivity { activity ->
-                    assertEquals(null, activity.selectedAccount)
-                    val entry = recoveryEntry(activity)
-                    assertNotNull(entry)
-                    assertFalse(entry!!.isEnabled)
-                    entry.performClick()
-                    activity.supportFragmentManager.executePendingTransactions()
-                    assertTrue(shown(activity) is AppSettingsActivity.HomeFragment)
-                }
-            }
-
-            // Global Settings offers every current account, each under its own heading and with its
-            // current generation, and lists them again after recreation.
-            listed.clear()
-            ActivityScenario.launch<AppSettingsActivity>(AppSettingsActivity.newIntent(context)).use { scenario ->
-                scenario.onActivity { activity ->
-                    val entry = recoveryEntry(activity)
-                    assertTrue(entry!!.isEnabled)
-                    entry.performClick()
-                }
-                repeat(2) { pass ->
-                    if (pass == 1) scenario.recreate()
-                    listOf(active, selected).forEach { owner -> awaitBook(scenario, "recovery-book-a", owner) }
+                question(if (file) R.string.app_settings_log_to_external_storage_on
+                    else R.string.app_settings_log_to_external_storage_off)
+                pressBack()
+                assertEquals(file, prefs.logToFile)
+                fun checkPreview(id: Int, heading: String) {
                     scenario.onActivity { activity ->
-                        val picker = shown(activity) as androidx.preference.PreferenceFragmentCompat
-                        listOf(active, selected).forEach { owner ->
-                            val heading = picker.findPreference<Preference>(recoveryAddressBookKey(owner, "recovery-book-b"))!!.parent
-                            assertTrue(heading is androidx.preference.PreferenceCategory)
-                            assertEquals(owner.name, heading!!.title.toString())
-                        }
+                        val button = activity.findViewById<View>(id)
+                        assertTrue(button.performClick())
+                        assertFalse(button.isEnabled)
                     }
+                    awaitEnabled(scenario, id)
+                    onView(withText(containsString(heading))).inRoot(isDialog()).check(matches(isDisplayed()))
+                    pressBack()
                 }
-                assertTrue(listed.containsAll(listOf(active to "recovery-active", selected to "recovery-replacement")))
-                assertFalse(listed.any { it == selected to selectedGeneration })
+                checkPreview(R.id.logging_scheduling, "--- BEGIN SCHEDULING DIAGNOSTICS ---")
+                checkPreview(R.id.logging_debug, "--- BEGIN DEBUG INFO ---")
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitClosed(scenario)
+            }
+
+            assertEquals(LoggingControlsActivity::class.java.name, loggerIntent.component?.className)
+            ActivityScenario.launch<LoggingControlsActivity>(Intent(loggerIntent)).use { scenario ->
+                scenario.recreate()
+                scenario.onActivity { activity ->
+                    val control = activity.findViewById<MaterialSwitch>(R.id.logging_verbose)
+                    assertEquals(verbose, control.isChecked)
+                    control.performClick()
+                }
+                question(if (verbose) R.string.web_settings_disable_verbose_logging
+                    else R.string.app_settings_log_verbose_summary)
+
+                removeAccountAndWait(manager, account)
+                val replacementGeneration = "logger-new"
+                check(manager.addAccountExplicitly(account, null, Bundle().apply {
+                    putString(AccountSettings.KEY_CREATION_ID, replacementGeneration)
+                }))
+                val replacement = manager.getAccountsByType(account.type).single { it == account }
+                assertEquals(replacementGeneration, manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
+                check(ActiveAccountManager.setActiveAccount(context, replacement))
+                onView(withText(android.R.string.ok)).inRoot(isDialog()).perform(click())
+                awaitClosed(scenario)
+                assertEquals(verbose, prefs.verboseLogging)
+            }
+
+            ActivityScenario.launch<LoggingControlsActivity>(Intent(loggerIntent)).use { scenario ->
+                awaitClosed(scenario)
             }
         } finally {
-            instrumentation.removeMonitor(launches)
-            AppSettingsActivity.recoveryAddressBooksOverride = null
-            listOf(active, selected).forEach { account ->
-                if (manager.getAccountsByType(account.type).any { it == account })
-                    removeAccountAndWait(manager, account)
-            }
+            removeAccountAndWait(manager, account)
             ActiveAccountManager.clearActiveAccount(context)
-        }
-    }
-
-    @Test
-    fun proxyPortPreferenceAcceptsBoundsAndPreservesPriorValueOnInvalidInput() {
-        withEmptyPreferenceStores { _, _ ->
-            val context = InstrumentationRegistry.getInstrumentation().targetContext
-            val preferences = AppPreferences(context)
-            preferences.proxyPort = 8118
-
-            ActivityScenario.launch<AppSettingsActivity>(
-                AppSettingsActivity.newIntent(context, SettingsCategory.ADVANCED)
-            ).use { scenario ->
-                scenario.onActivity { activity ->
-                    activity.supportFragmentManager.executePendingTransactions()
-                    val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
-                        as AppSettingsActivity.CategoryFragment
-                    val portPreference = fragment.findPreference<androidx.preference.EditTextPreference>("proxy_port")!!
-
-                    assertTrue(portPreference.callChangeListener("1"))
-                    assertEquals(1, preferences.proxyPort)
-                    assertTrue(portPreference.callChangeListener("65535"))
-                    assertEquals(65535, preferences.proxyPort)
-                    listOf("0", "65536", "-1", "", "not-a-port").forEach { invalid ->
-                        assertFalse("Expected invalid proxy port: $invalid", portPreference.callChangeListener(invalid))
-                        assertEquals(65535, preferences.proxyPort)
-                        assertEquals("65535", portPreference.text)
-                    }
-                }
-            }
         }
     }
 
@@ -729,15 +343,46 @@ class SettingsRuntimeTest {
         }
     }
 
+    private fun awaitClosed(scenario: ActivityScenario<*>) {
+        val deadline = SystemClock.elapsedRealtime() + 5000
+        while (scenario.state != Lifecycle.State.DESTROYED && SystemClock.elapsedRealtime() < deadline)
+            SystemClock.sleep(25)
+        assertEquals(Lifecycle.State.DESTROYED, scenario.state)
+    }
+
+    /** A diagnostics button is enabled again once its preview shows. */
+    private fun awaitEnabled(scenario: ActivityScenario<LoggingControlsActivity>, id: Int) {
+        val deadline = SystemClock.elapsedRealtime() + 10000
+        var ready = false
+        while (!ready && SystemClock.elapsedRealtime() < deadline) {
+            scenario.onActivity { ready = it.findViewById<View>(id).isEnabled }
+            if (!ready) SystemClock.sleep(25)
+        }
+        assertTrue(ready)
+    }
+
+    private fun reviewedDiagnostics(): String {
+        val warning = InstrumentationRegistry.getInstrumentation().targetContext
+            .getString(R.string.debug_info_more_data_shared) + "\n\n"
+        var report = ""
+        onView(withId(android.R.id.message)).inRoot(isDialog()).check { view, missing ->
+            if (missing != null) throw missing
+            val message = view as TextView
+            assertTrue(message.isTextSelectable)
+            assertTrue(message.text.startsWith(warning))
+            report = message.text.toString().removePrefix(warning)
+        }
+        return report
+    }
+
     @Test
-    fun schedulingDiagnosticsFromAdvancedSettingsAreBoundedContentFreeAndReadOnly() {
+    fun schedulingDiagnosticsFromTheLoggingScreenAreBoundedContentFreeAndReadOnly() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val manager = AccountManager.get(context)
         val account = Account("scheduling-marker-${System.nanoTime()}@example.invalid", App.accountType)
         val creationId = "scheduling-marker-generation"
         val requestId = java.util.UUID.randomUUID().toString()
-        val monitor = android.app.Instrumentation.ActivityMonitor(DebugInfoActivity::class.java.name, null, false)
         var chooserIntent: Intent? = null
         // Inspecting a started intent needs API 26; older lanes can only count the blocked chooser.
         val chooser = if (android.os.Build.VERSION.SDK_INT >= 26)
@@ -758,7 +403,7 @@ class SettingsRuntimeTest {
         try {
             AccountSettings.setUserData(manager, account, URI("https://example.invalid/"), account.name)
             check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, creationId))
-            instrumentation.addMonitor(monitor)
+            instrumentation.addMonitor(chooser)
             val store = io.silentsuite.sync.syncadapter.SyncStatusStore(context)
             check(store.recordRequested(
                 account,
@@ -769,56 +414,31 @@ class SettingsRuntimeTest {
             val before = settledSchedulingEvidence(account) { schedulingEvidence(context, manager, account, store) }
             var shown = ""
             var shared = ""
-            var opened = false
-            for (category in SettingsCategory.values()) {
-                if (opened) break
-                ActivityScenario.launch<AppSettingsActivity>(AppSettingsActivity.newIntent(context, category)).use { scenario ->
-                    scenario.onActivity { activity ->
-                        activity.supportFragmentManager.executePendingTransactions()
-                        val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
-                            as? AppSettingsActivity.CategoryFragment
-                        val preference = fragment?.findPreference<androidx.preference.Preference>("show_scheduling_diagnostics")
-                        if (preference != null) {
-                            preference.performClick()
-                            opened = true
-                        }
-                    }
-                    if (opened) {
-                        val debugInfo = monitor.waitForActivityWithTimeout(10_000) as DebugInfoActivity
-                        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-                        while (System.nanoTime() < deadline && !shown.contains("--- END SCHEDULING DIAGNOSTICS ---")) {
-                            Thread.sleep(100)
-                            instrumentation.runOnMainSync {
-                                runCatching { shown = debugInfo.tvReport.text.toString() }
-                            }
-                        }
-                        assertTrue(shown.contains("--- END SCHEDULING DIAGNOSTICS ---"))
-                        instrumentation.addMonitor(chooser)
-                        try {
-                            instrumentation.runOnMainSync {
-                                debugInfo.onShare(android.widget.PopupMenu(debugInfo, debugInfo.tvReport).menu.add("share"))
-                            }
-                            if (android.os.Build.VERSION.SDK_INT >= 26) {
-                                val send = chooserIntent!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
-                                assertEquals(Intent.ACTION_SEND, send.action)
-                                assertEquals("text/plain", send.type)
-                                assertEquals(setOf(Intent.EXTRA_TEXT), send.extras!!.keySet())
-                                assertEquals(null, send.data)
-                                assertEquals(null, send.clipData)
-                                shared = send.getStringExtra(Intent.EXTRA_TEXT)!!
-                            } else {
-                                assertEquals(1, chooser.hits)
-                                shared = shown
-                            }
-                        } finally {
-                            instrumentation.removeMonitor(chooser)
-                            instrumentation.runOnMainSync { debugInfo.finish() }
-                        }
-                    }
+            ActivityScenario.launch<LoggingControlsActivity>(LoggingControlsActivity.newIntent(context, null)).use { scenario ->
+                scenario.onActivity { it.findViewById<View>(R.id.logging_scheduling).performClick() }
+                awaitEnabled(scenario, R.id.logging_scheduling)
+                shown = reviewedDiagnostics()
+                assertTrue(shown.startsWith("--- BEGIN SCHEDULING DIAGNOSTICS ---"))
+                assertTrue(shown.contains("--- END SCHEDULING DIAGNOSTICS ---"))
+                assertNull(chooserIntent)
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                if (android.os.Build.VERSION.SDK_INT >= 26) {
+                    val send = chooserIntent!!.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+                    assertEquals(Intent.ACTION_SEND, send.action)
+                    assertEquals("text/plain", send.type)
+                    // Addressed to support with a fixed subject. Nothing else goes along.
+                    assertEquals(setOf(Intent.EXTRA_TEXT, Intent.EXTRA_EMAIL, Intent.EXTRA_SUBJECT), send.extras!!.keySet())
+                    assertArrayEquals(arrayOf(ProblemReport.SUPPORT_EMAIL), send.getStringArrayExtra(Intent.EXTRA_EMAIL))
+                    assertEquals(context.getString(R.string.debug_info_title), send.getStringExtra(Intent.EXTRA_SUBJECT))
+                    assertEquals(null, send.data)
+                    assertEquals(null, send.clipData)
+                    shared = send.getStringExtra(Intent.EXTRA_TEXT)!!
+                } else {
+                    assertEquals(1, chooser.hits)
+                    shared = shown
                 }
             }
 
-            assertTrue(opened)
             assertEquals(shown, shared)
             assertSchedulingReportIsContentFree(shared, creationId, requestId)
             assertTrue(shared.contains("Battery optimization exemption: "))
@@ -828,8 +448,44 @@ class SettingsRuntimeTest {
             assertTrue(shared.contains("recorded request: open age=1m_to_15m"))
             assertTrue(shared.contains("not associated with a main account"))
             assertEquals(before, schedulingEvidence(context, manager, account, store))
+
+            ActivityScenario.launch<DebugInfoActivity>(DebugInfoActivity.newIntent(context)).use {
+                val generic = reviewedDiagnostics()
+                assertTrue(generic.contains("SYSTEM INFORMATION"))
+                assertFalse(generic.contains("Account #"))
+                assertFalse(generic.contains("Address book account #"))
+            }
+            val failure = DebugInfoActivity.newIntent(context)
+                .putExtra(Constants.KEY_ACCOUNT, account)
+                .putExtra(DebugInfoActivity.KEY_THROWABLE, IllegalStateException(account.name))
+            ActivityScenario.launch<DebugInfoActivity>(Intent(failure)).use { scenario ->
+                val legacy = reviewedDiagnostics()
+                assertTrue(legacy.contains("java.lang.IllegalStateException"))
+                assertFalse(legacy.contains(account.name))
+                assertFalse(legacy.contains("Account #"))
+                assertFalse(legacy.contains("Address book account #"))
+                scenario.recreate()
+                assertEquals(legacy, reviewedDiagnostics())
+                pressBackUnconditionally()
+                awaitClosed(scenario)
+            }
+
+            val scoped = Intent(failure).putExtra(HomeActivity.EXTRA_CREATION_ID, creationId)
+            ActivityScenario.launch<DebugInfoActivity>(Intent(scoped)).use { scenario ->
+                val exact = reviewedDiagnostics()
+                assertTrue(exact.contains("Account #1"))
+                assertFalse(exact.contains(account.name))
+                chooserIntent = null
+                check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "another-generation"))
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                awaitClosed(scenario)
+                assertNull(chooserIntent)
+            }
+            ActivityScenario.launch<DebugInfoActivity>(Intent(scoped)).use { scenario ->
+                awaitClosed(scenario)
+            }
         } finally {
-            instrumentation.removeMonitor(monitor)
+            instrumentation.removeMonitor(chooser)
             removeAccountAndWait(manager, account)
             ActiveAccountManager.clearActiveAccount(context)
         }
@@ -923,7 +579,7 @@ class SettingsRuntimeTest {
         val b = notes.orphanFolder()
         val c = notes.orphanFolder()
         notes.assertClean(a, b, c)
-        val monitor = android.app.Instrumentation.ActivityMonitor(AppSettingsActivity::class.java.name, null, false)
+        val monitor = android.app.Instrumentation.ActivityMonitor(UnsyncedNotesActivity::class.java.name, null, false)
         val unmatched = context.getString(R.string.notes_store_unmatched)
         val one = context.resources.getQuantityString(R.plurals.notes_store_unsynced, 1, 1)
         val unlisted = context.getString(R.string.notes_store_unlisted)
@@ -947,7 +603,7 @@ class SettingsRuntimeTest {
             instrumentation.addMonitor(monitor)
             ActivityScenario.launch<LoginActivity>(Intent(context, LoginActivity::class.java)).use { login ->
                 try {
-                    // 1. The sign-in menu opens Settings with no account, and the screen as its root.
+                    // 1. The sign-in menu opens the device screen with no account or Settings hub.
                     login.onActivity { activity ->
                         val menu = MenuBuilder(activity)
                         assertTrue(activity.onCreateOptionsMenu(menu))
@@ -955,10 +611,10 @@ class SettingsRuntimeTest {
                         assertEquals(context.getString(R.string.settings_unsynced_notes), item.title.toString())
                         assertTrue(activity.onOptionsItemSelected(item))
                     }
-                    val opened = monitor.waitForActivityWithTimeout(10_000) as AppSettingsActivity
-                    assertTrue(opened.intent.getBooleanExtra(AppSettingsActivity.EXTRA_UNSYNCED_NOTES, false))
-                    assertFalse(opened.intent.hasExtra(AppSettingsActivity.EXTRA_ACCOUNT))
-                    assertFalse(opened.intent.hasExtra(AppSettingsActivity.EXTRA_CREATION_ID))
+                    val opened = monitor.waitForActivityWithTimeout(10_000) as UnsyncedNotesActivity
+                    assertTrue(opened.intent.extras?.isEmpty != false)
+                    assertFalse(opened.intent.hasExtra(HomeActivity.EXTRA_ACCOUNT))
+                    assertFalse(opened.intent.hasExtra(HomeActivity.EXTRA_CREATION_ID))
                     var settings = notes.resumedSettings(null)
                     assertSame(opened, settings)
                     instrumentation.runOnMainSync {
@@ -1091,7 +747,7 @@ class SettingsRuntimeTest {
                     }
                     notes.assertFiles("C's folder, back", c, heldAside)
 
-                    // 8. Back once leaves Settings for the sign-in screen.
+                    // 8. Back once leaves Unsynced Notes for the sign-in screen.
                     val last = settings
                     instrumentation.runOnMainSync { last.onBackPressedDispatcher.onBackPressed() }
                     notes.await("Settings closed") { last.isDestroyed }
@@ -1115,12 +771,12 @@ class SettingsRuntimeTest {
     }
 
     /**
-     * The Settings hub row and the screen for a present account's store, with no session, while notes-pending cannot
+     * The screen for a present account's store, with no session, while notes-pending cannot
      * be listed: the store is still found by its path. Its discard deletes the files but cannot show the folder gone,
      * so it is not finished: Retry is offered and stays not finished, and the store's row opens nothing meanwhile; a
      * check of the removal section shows its own Snackbar, after which the Retry shows again.
      * Once the screen is left, the row still says the discard did not finish, from the store's state, and is the
-     * Retry; once the folder above lists, the store counts nothing, the row and the hub row stay, and the row's Retry
+     * Retry; once the folder above lists, the store counts nothing, the row stays, and the row's Retry
      * finishes under the same permit, and the account's store takes saves again in a new instance.
      */
     @Test
@@ -1142,7 +798,6 @@ class SettingsRuntimeTest {
             context.getString(R.string.notes_discard_not_finished_row))
         val others = UnsyncedNotesOnDevice.Row(UnsyncedNotesFragment.KEY_OTHERS,
             context.getString(R.string.notes_stores_others_unlisted), null, enabled = false)
-        val uncounted = context.getString(R.string.settings_unsynced_notes_uncounted)
         var added = false
         try {
             notes.isolate()
@@ -1156,27 +811,18 @@ class SettingsRuntimeTest {
             notes.save(store, "n1", "n2")
             PendingNotesStore.resetForTesting()
 
-            ActivityScenario.launch<AppSettingsActivity>(AppSettingsActivity.newIntent(context)).use { scenario ->
-                // 1. The hub row counts both.
-                notes.awaitHubSummary(context.resources.getQuantityString(R.plurals.settings_unsynced_notes_summary,
-                    2, 2))
-                // 2. With notes-pending unlistable, the hub says that not all of them could be counted.
+            ActivityScenario.launch<UnsyncedNotesActivity>(UnsyncedNotesActivity.newIntent(context)).use { scenario ->
+                // 1. The screen counts both.
+                notes.awaitRows(notes.resumedSettings(null), listOf(UnsyncedNotesOnDevice.Row(row, account.name, two)))
+                // 2. With notes-pending unlistable, the account's store is found by its path, and the others row,
+                // with no action, says that not all of them could be counted.
                 notes.probe.listing = { d -> if (d.name == "notes-pending") null else d.listFiles() }
                 scenario.moveToState(Lifecycle.State.STARTED)
                 scenario.moveToState(Lifecycle.State.RESUMED)
-                notes.awaitHubSummary(context.getString(R.string.settings_unsynced_notes_uncounted))
-
-                // 3. The screen: the account's store by its name, found by its path, and the others row, no action.
-                scenario.onActivity { activity ->
-                    val home = activity.supportFragmentManager.findFragmentById(android.R.id.content)
-                        as AppSettingsActivity.HomeFragment
-                    home.findPreference<Preference>(AppSettingsActivity.HomeFragment.UNSYNCED_NOTES_KEY)!!
-                        .performClick()
-                }
-                val settings = notes.resumedSettings(null)
+                var settings = notes.resumedSettings(null)
                 notes.awaitRows(settings, listOf(UnsyncedNotesOnDevice.Row(row, account.name, two), others))
 
-                // 4. Discard: every file goes, but the folder cannot be shown gone, so the discard is not finished.
+                // 3. Discard: every file goes, but the folder cannot be shown gone, so the discard is not finished.
                 notes.tapRow(settings, folder)
                 notes.tap(settings, Step.DISCARD, folder, DialogInterface.BUTTON_POSITIVE)
                 val first = notes.awaitRetryBar(settings, null)
@@ -1192,13 +838,13 @@ class SettingsRuntimeTest {
                     !runs && held is UnsyncedNotesDiscardPolicy.Result.NotFinished)
                 assertSame("the same Retry still shows", first, notes.awaitRetryBar(settings, null))
 
-                // 5. Retry while notes-pending still cannot be listed: not finished again, and nothing else changes.
+                // 4. Retry while notes-pending still cannot be listed: not finished again, and nothing else changes.
                 notes.tapRetry(settings)
                 val second = notes.awaitRetryBar(settings, first)
                 assertTrue("$folder.permit" in notes.permits())
                 notes.awaitRows(settings, listOf(stopped, others))
 
-                // 5b. A check of the removal section shows its own Snackbar in the Retry's place; once that goes, the
+                // 5. A check of the removal section shows its own Snackbar in the Retry's place; once that goes, the
                 // Retry shows again, as it is the discard's only one on this screen. The check runs through the
                 // screen's model, as a row's tap does: the guard allows this account now that its files went, so the
                 // section has no row for it.
@@ -1212,7 +858,7 @@ class SettingsRuntimeTest {
                 // 6. Leaving the screen takes its result and the bar away, yet the store's state keeps the row: it says
                 // the discard did not finish and is the Retry. Tapped while notes-pending still cannot be listed, it is
                 // not finished again, and is never an acknowledgement.
-                notes.leaveAndReopen(settings, uncounted)
+                settings = notes.leaveAndReopen(settings)
                 notes.awaitRows(settings, listOf(retryRow, others))
                 assertEquals("a new screen holds no result", false to null, notes.confirmationOf(settings))
                 notes.tapRow(settings, folder)
@@ -1223,7 +869,7 @@ class SettingsRuntimeTest {
                 notes.awaitRows(settings, listOf(stopped, others))
                 assertTrue("$folder.permit" in notes.permits())
 
-                // 7. Once notes-pending lists, the closed instance counts nothing, yet the row and the hub row stay
+                // 7. Once notes-pending lists, the closed instance counts nothing, yet the row stays
                 // once the screen is left again, and the row's Retry finishes under the same permit.
                 notes.probe.listing = null
                 assertFalse("the folder itself went", folder in notes.stores())
@@ -1231,7 +877,7 @@ class SettingsRuntimeTest {
                 val closed = PendingNotesStore.forIdentity(context, account.type, account.name, generation)
                 assertEquals(UnsyncedNotes.NOTHING, closed.unsynced())
                 assertTrue(closed.clearStopped())
-                notes.leaveAndReopen(settings, uncounted)
+                settings = notes.leaveAndReopen(settings)
                 notes.awaitRows(settings, listOf(retryRow))
                 notes.tapRow(settings, folder)
                 notes.awaitSnackbar(settings, context.getString(R.string.notes_discard_done))
@@ -1247,6 +893,7 @@ class SettingsRuntimeTest {
             assertEquals("no Notes run", 0, notes.runs.get())
             notes.probe.assertNoneOnMain()
         } finally {
+            notes.finishSettings()
             notes.restore(folder)
             if (added) removeAccountAndWait(manager, account)
             ActiveAccountManager.clearActiveAccount(context)
@@ -1524,7 +1171,7 @@ class SettingsRuntimeTest {
         try {
             notes.isolate()
             addIdLess(context, notes, manager, account)
-            ActivityScenario.launch<AppSettingsActivity>(AppSettingsActivity.newUnsyncedNotesIntent(context)).use {
+            ActivityScenario.launch<UnsyncedNotesActivity>(UnsyncedNotesActivity.newIntent(context)).use {
                 // 1. The section lists the account, and its tap opens the confirmation.
                 val settings = notes.resumedSettings(null)
                 notes.awaitSection(settings, listOf(row))
@@ -1701,22 +1348,6 @@ class SettingsRuntimeTest {
         val deadline = SystemClock.uptimeMillis() + 5_000
         while (refusalNotice(context) != null) {
             if (SystemClock.uptimeMillis() > deadline) throw AssertionError("the refusal notification stayed")
-            SystemClock.sleep(50)
-        }
-    }
-
-    /** Until the SYNC screen's Birthdays state check has ended, for at most 10 s. */
-    private fun awaitBirthdaysIdle(scenario: ActivityScenario<AppSettingsActivity>) {
-        val deadline = SystemClock.uptimeMillis() + 10_000
-        while (true) {
-            var busy = true
-            scenario.onActivity { activity ->
-                busy = (activity.supportFragmentManager.findFragmentById(android.R.id.content)
-                    as AppSettingsActivity.CategoryFragment).birthdaysBusy
-            }
-            if (!busy) return
-            if (SystemClock.uptimeMillis() > deadline)
-                throw AssertionError("the Birthdays state check did not end in 10 s")
             SystemClock.sleep(50)
         }
     }
@@ -1980,37 +1611,32 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         awaitValue(what) { true.takeIf { condition() } }
     }
 
-    /** The one resumed Settings screen, on the main thread. */
-    private fun resumedSettingsNow(): AppSettingsActivity? =
-        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
-            .filterIsInstance<AppSettingsActivity>().singleOrNull()
+    /** The resumed device screen, once it is not [other]. */
+    fun resumedSettings(other: UnsyncedNotesActivity?): UnsyncedNotesActivity =
+        awaitValue("a resumed Unsynced Notes screen") {
+            ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                .filterIsInstance<UnsyncedNotesActivity>().singleOrNull()?.takeIf { it !== other }
+        }
 
-    /** The one resumed Settings screen, once it is not [other]. */
-    fun resumedSettings(other: AppSettingsActivity?): AppSettingsActivity =
-        awaitValue("a resumed Settings screen") { resumedSettingsNow()?.takeIf { it !== other } }
-
-    /** The Settings hub row reads [text], and shows. */
-    fun awaitHubSummary(text: String) = await("the hub row to read \"$text\"") {
-        val home = resumedSettingsNow()?.supportFragmentManager?.findFragmentById(android.R.id.content)
-            as? AppSettingsActivity.HomeFragment
-        val row = home?.findPreference<Preference>(AppSettingsActivity.HomeFragment.UNSYNCED_NOTES_KEY)
-        row != null && row.isVisible && row.summary?.toString() == text
-    }
-
-    private fun screenOf(settings: AppSettingsActivity): UnsyncedNotesFragment? {
+    private fun screenOf(settings: UnsyncedNotesActivity): UnsyncedNotesFragment? {
         settings.supportFragmentManager.executePendingTransactions()
         return settings.supportFragmentManager.findFragmentById(android.R.id.content) as? UnsyncedNotesFragment
     }
 
-    private fun rowsOf(settings: AppSettingsActivity): List<Row>? {
-        val screen = screenOf(settings)?.preferenceScreen ?: return null
-        return (0 until screen.preferenceCount).map { screen.getPreference(it) }
-            .filter { it.key != UnsyncedNotesFragment.KEY_REMOVAL }
-            .map { Row(it.key, it.title?.toString(), it.summary?.toString(), it.isEnabled && it.isSelectable) }
-    }
+    private fun ViewGroup.rows() = children.map { card ->
+        val summary = card.findViewById<TextView>(R.id.unsynced_summary)
+        val enabled = card.isEnabled && card.isClickable
+        assertEquals(enabled, card.isFocusable)
+        assertEquals(enabled, card.findViewById<View>(R.id.unsynced_next).visibility == View.VISIBLE)
+        Row(card.tag as String, card.findViewById<TextView>(R.id.unsynced_title).text.toString(),
+            summary.text.toString().takeIf { summary.visibility == View.VISIBLE }, enabled)
+    }.toList()
+
+    private fun rowsOf(settings: UnsyncedNotesActivity): List<Row>? =
+        screenOf(settings)?.view?.findViewById<ViewGroup>(R.id.unsynced_stores)?.rows()
 
     /** The screen shows exactly [expected], in order. */
-    fun awaitRows(settings: AppSettingsActivity, expected: List<Row>) {
+    fun awaitRows(settings: UnsyncedNotesActivity, expected: List<Row>) {
         var shown: List<Row>? = null
         try {
             awaitValue("rows") { rowsOf(settings).also { shown = it }?.takeIf { it == expected } }
@@ -2019,15 +1645,19 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         }
     }
 
-    fun tapRow(settings: AppSettingsActivity, folder: String) {
+    /** Taps the row of [folder]; when that opens the store's texts, goes on to their Discard all. */
+    fun tapRow(settings: UnsyncedNotesActivity, folder: String) {
         instrumentation.runOnMainSync {
-            screenOf(settings)!!.findPreference<Preference>(UnsyncedNotesFragment.rowKey(folder))!!.performClick()
+            screenOf(settings)!!.requireView().findViewWithTag<View>(UnsyncedNotesFragment.rowKey(folder))!!.performClick()
+            settings.supportFragmentManager.executePendingTransactions()
+            settings.findViewById<View>(R.id.held_discard_all)?.performClick()
+            settings.supportFragmentManager.executePendingTransactions()
         }
         instrumentation.waitForIdleSync()
     }
 
     /** The dialog of [step] for the store in [folder], while it shows. */
-    fun dialogOf(settings: AppSettingsActivity, step: Step, folder: String): AlertDialog? {
+    fun dialogOf(settings: UnsyncedNotesActivity, step: Step, folder: String): AlertDialog? {
         val screen = screenOf(settings) ?: return null
         screen.childFragmentManager.executePendingTransactions()
         val shown = screen.childFragmentManager.findFragmentByTag(UnsyncedNotesDiscardDialogFragment.tag(step, folder))
@@ -2035,14 +1665,14 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
     }
 
     /** Whether the dialog of [step] for the store in [folder] shows now, read on the main thread. */
-    fun shows(settings: AppSettingsActivity, step: Step, folder: String): Boolean {
+    fun shows(settings: UnsyncedNotesActivity, step: Step, folder: String): Boolean {
         var shown = false
         instrumentation.runOnMainSync { shown = dialogOf(settings, step, folder) != null }
         return shown
     }
 
     /** What the dialog of [step] for the store in [folder] says, once it shows. */
-    fun texts(settings: AppSettingsActivity, step: Step, folder: String): Texts =
+    fun texts(settings: UnsyncedNotesActivity, step: Step, folder: String): Texts =
         awaitValue("the ${step.name} dialog") {
             dialogOf(settings, step, folder)?.let { dialog ->
                 Texts(dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.text?.toString(),
@@ -2053,21 +1683,21 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         }
 
     /** Taps [button] of that dialog once it shows. The dialog posts its listener, so this waits for idle. */
-    fun tap(settings: AppSettingsActivity, step: Step, folder: String, button: Int) {
+    fun tap(settings: UnsyncedNotesActivity, step: Step, folder: String, button: Int) {
         texts(settings, step, folder)
         instrumentation.runOnMainSync { dialogOf(settings, step, folder)!!.getButton(button).performClick() }
         instrumentation.waitForIdleSync()
     }
 
     /** Back on that dialog once it shows: the dialog's own handling, which cancels it. */
-    fun back(settings: AppSettingsActivity, step: Step, folder: String) {
+    fun back(settings: UnsyncedNotesActivity, step: Step, folder: String) {
         texts(settings, step, folder)
         instrumentation.runOnMainSync { dialogOf(settings, step, folder)!!.onBackPressed() }
         instrumentation.waitForIdleSync()
     }
 
     /** The screen shows no dialog, for any store. */
-    fun awaitNoDialog(settings: AppSettingsActivity) = await("no dialog") {
+    fun awaitNoDialog(settings: UnsyncedNotesActivity) = await("no dialog") {
         val screen = screenOf(settings)
         screen?.childFragmentManager?.executePendingTransactions()
         screen != null && screen.childFragmentManager.fragments
@@ -2075,7 +1705,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
     }
 
     /** The dialogs of [step] for the store in [folder] the screen holds, ended ones included; on the main thread. */
-    private fun dialogsOf(settings: AppSettingsActivity, step: Step, folder: String):
+    private fun dialogsOf(settings: UnsyncedNotesActivity, step: Step, folder: String):
         List<UnsyncedNotesDiscardDialogFragment> {
         val screen = screenOf(settings) ?: return emptyList()
         screen.childFragmentManager.executePendingTransactions()
@@ -2089,8 +1719,8 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * screen is created again, so the dialog comes back from them. Gives the token the dialog had, and the new screen.
      * Read and edited on the main thread, and checked here.
      */
-    fun restoredFromAnotherProcess(settings: AppSettingsActivity, step: Step, folder: String, token: String?):
-        Pair<String?, AppSettingsActivity> {
+    fun restoredFromAnotherProcess(settings: UnsyncedNotesActivity, step: Step, folder: String, token: String?):
+        Pair<String?, UnsyncedNotesActivity> {
         var open = 0
         var had: String? = null
         instrumentation.runOnMainSync {
@@ -2111,7 +1741,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * Waits until the screen holds exactly one dialog of [step] for the store in [folder], ended ones included: one
      * that shows, has not ended, and was made in this process.
      */
-    fun awaitOneFromThisProcess(settings: AppSettingsActivity, step: Step, folder: String) =
+    fun awaitOneFromThisProcess(settings: UnsyncedNotesActivity, step: Step, folder: String) =
         await("one $step dialog, made in this process") {
             val dialogs = dialogsOf(settings, step, folder)
             val one = dialogs.singleOrNull()
@@ -2119,25 +1749,12 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
                 one.arguments?.getString(UnsyncedNotesDiscardDialogFragment.ARG_PROCESS) == ProcessIncarnation.current()
         }
 
-    /**
-     * Back from the screen to the Settings hub, which clears the screen's view model and the result it holds; then,
-     * once the hub row reads [hub], its tap opens the screen again.
-     */
-    fun leaveAndReopen(settings: AppSettingsActivity, hub: String) {
+    /** Leaves the screen, which clears its view model and the result it holds, and opens it again. */
+    fun leaveAndReopen(settings: UnsyncedNotesActivity): UnsyncedNotesActivity {
         instrumentation.runOnMainSync { settings.onBackPressedDispatcher.onBackPressed() }
-        await("the screen closed") { screenOf(settings) == null }
-        awaitHubSummary(hub)
-        var tapped = false
-        instrumentation.runOnMainSync {
-            val home = settings.supportFragmentManager.findFragmentById(android.R.id.content)
-                as? AppSettingsActivity.HomeFragment
-            home?.findPreference<Preference>(AppSettingsActivity.HomeFragment.UNSYNCED_NOTES_KEY)?.let {
-                it.performClick()
-                tapped = true
-            }
-        }
-        assertTrue("the hub row was tapped", tapped)
-        await("the screen") { screenOf(settings) != null }
+        await("the screen closed") { settings.isDestroyed }
+        context.startActivity(UnsyncedNotesActivity.newIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        return resumedSettings(settings)
     }
 
     /**
@@ -2145,7 +1762,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * sets both as it starts. Read right after a tap, so it shows whether that tap started one, before a confirmation
      * on the IO thread could change any file.
      */
-    fun confirmationOf(settings: AppSettingsActivity): Pair<Boolean, UnsyncedNotesDiscardPolicy.Result?> {
+    fun confirmationOf(settings: UnsyncedNotesActivity): Pair<Boolean, UnsyncedNotesDiscardPolicy.Result?> {
         var state: Pair<Boolean, UnsyncedNotesDiscardPolicy.Result?>? = null
         instrumentation.runOnMainSync {
             state = screenOf(settings)?.let { screen ->
@@ -2156,12 +1773,12 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         return requireNotNull(state) { "no Unsynced Notes screen" }
     }
 
-    fun awaitSnackbar(settings: AppSettingsActivity, text: String) = await("the Snackbar \"$text\"") {
+    fun awaitSnackbar(settings: UnsyncedNotesActivity, text: String) = await("the Snackbar \"$text\"") {
         settings.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.text?.toString() == text
     }
 
     /** The screen's Snackbar with Retry, once it is not [previous]: indefinite, with the words of a discard. */
-    fun awaitRetryBar(settings: AppSettingsActivity, previous: Snackbar?): Snackbar = awaitValue("a Retry") {
+    fun awaitRetryBar(settings: UnsyncedNotesActivity, previous: Snackbar?): Snackbar = awaitValue("a Retry") {
         val bar = screenOf(settings)?.let { retryBar.get(it) as Snackbar? }
         bar?.takeIf {
             it !== previous && it.isShown && it.duration == Snackbar.LENGTH_INDEFINITE &&
@@ -2172,7 +1789,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         }
     }
 
-    fun tapRetry(settings: AppSettingsActivity) {
+    fun tapRetry(settings: UnsyncedNotesActivity) {
         instrumentation.runOnMainSync {
             settings.findViewById<TextView>(com.google.android.material.R.id.snackbar_action)!!.performClick()
         }
@@ -2180,15 +1797,14 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
     }
 
     /** The rows of the removal section, or null while it does not show. */
-    private fun sectionOf(settings: AppSettingsActivity): List<Row>? {
-        val section = screenOf(settings)?.findPreference<PreferenceCategory>(UnsyncedNotesFragment.KEY_REMOVAL)
-            ?: return null
-        return (0 until section.preferenceCount).map { section.getPreference(it) }
-            .map { Row(it.key, it.title?.toString(), it.summary?.toString(), it.isEnabled && it.isSelectable) }
+    private fun sectionOf(settings: UnsyncedNotesActivity): List<Row>? {
+        val screen = screenOf(settings)?.view ?: return null
+        if (screen.findViewById<View>(R.id.unsynced_heading).visibility != View.VISIBLE) return null
+        return screen.findViewById<ViewGroup>(R.id.unsynced_removal).rows()
     }
 
     /** The removal section shows exactly [expected], in order; null: it does not show. */
-    fun awaitSection(settings: AppSettingsActivity, expected: List<Row>?) {
+    fun awaitSection(settings: UnsyncedNotesActivity, expected: List<Row>?) {
         var shown: List<Row>? = null
         try {
             await("the removal section") { sectionOf(settings).also { shown = it } == expected }
@@ -2201,16 +1817,16 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * The removal section's check of [name], through the screen's model, as a tap on its row or on the button of a
      * confirmation restored in another process runs it ([NotesRemovalViewModel.open]).
      */
-    fun checkRemoval(settings: AppSettingsActivity, type: String, name: String) {
+    fun checkRemoval(settings: UnsyncedNotesActivity, type: String, name: String) {
         instrumentation.runOnMainSync {
             ViewModelProvider(screenOf(settings)!!)[NotesRemovalViewModel::class.java].open(type, name)
         }
         instrumentation.waitForIdleSync()
     }
 
-    fun tapSectionRow(settings: AppSettingsActivity, name: String) {
+    fun tapSectionRow(settings: UnsyncedNotesActivity, name: String) {
         instrumentation.runOnMainSync {
-            screenOf(settings)!!.findPreference<Preference>(UnsyncedNotesFragment.removalKey(name))!!.performClick()
+            screenOf(settings)!!.requireView().findViewWithTag<View>(UnsyncedNotesFragment.removalKey(name))!!.performClick()
         }
         instrumentation.waitForIdleSync()
     }
@@ -2219,7 +1835,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * The one removal confirmation that shows, once it has [title] and the token of the process that made it passes
      * [process].
      */
-    fun awaitRemovalDialog(settings: AppSettingsActivity, title: String, process: (String?) -> Boolean):
+    fun awaitRemovalDialog(settings: UnsyncedNotesActivity, title: String, process: (String?) -> Boolean):
         NotesRemovalDialogFragment = awaitValue("the removal confirmation \"$title\"") {
         val screen = screenOf(settings)
         screen?.childFragmentManager?.executePendingTransactions()
@@ -2244,7 +1860,7 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
      * The open removal confirmation as Android restores it in a new app process: its token is another process's, set
      * in its arguments before the screen is created again. Gives the new screen.
      */
-    fun removalRestoredFromAnotherProcess(settings: AppSettingsActivity): AppSettingsActivity {
+    fun removalRestoredFromAnotherProcess(settings: UnsyncedNotesActivity): UnsyncedNotesActivity {
         var open = 0
         instrumentation.runOnMainSync {
             val dialogs = screenOf(settings)!!.childFragmentManager.fragments
@@ -2258,13 +1874,13 @@ private class UnsyncedNotesOnDevice(private val context: Context) {
         return resumedSettings(settings)
     }
 
-    /** Finishes every Settings screen still open, and waits until each is destroyed, at most 5 s. */
+    /** Finishes every Unsynced Notes screen still open, and waits until each is destroyed, at most 5 s. */
     fun finishSettings() {
-        val open = ArrayList<AppSettingsActivity>()
+        val open = ArrayList<UnsyncedNotesActivity>()
         instrumentation.runOnMainSync {
             for (stage in Stage.values()) {
                 ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(stage)
-                    .filterIsInstance<AppSettingsActivity>().forEach { open += it }
+                    .filterIsInstance<UnsyncedNotesActivity>().forEach { open += it }
             }
             open.forEach { it.finish() }
         }

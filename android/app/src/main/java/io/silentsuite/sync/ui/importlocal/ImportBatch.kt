@@ -41,12 +41,13 @@ private fun LocalResource<*>.target() = ImportTarget(javaClass, checkNotNull(whe
 /** Inspect the whole batch before writing even its new rows. Re-read matches after the user decides. */
 internal suspend fun <S, D : LocalResource<*>> importBatch(
     rows: List<S>,
-    result: ResultFragment.ImportResult,
+    result: ImportResult,
     uidOf: (S) -> String,
     lookup: (String) -> List<D>,
     choose: suspend () -> DuplicateChoice,
     stillCurrent: () -> Boolean,
     progress: (Int, Int) -> Unit,
+    beforeWrite: () -> Boolean = { true },
     prepare: (ImportDuplicates) -> Unit = {},
     skipped: (S, D) -> Unit = { _, _ -> },
     preserve: Set<String> = emptySet(),
@@ -70,9 +71,13 @@ internal suspend fun <S, D : LocalResource<*>> importBatch(
                 matches.singleOrNull()?.let { skipped(row, it) }
             } else {
                 val existing = if (writeUid == uid) matches.singleOrNull() else null
+                // Skipping every duplicate must not leave an interrupted import marker.
+                if (!beforeWrite()) throw DeviceImporter.StaleRoute()
                 write(row, writeUid, existing)
                 if (existing == null) result.added++ else result.updated++
             }
+        } catch (e: DeviceImporter.StaleRoute) {
+            throw e
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: SecurityException) {

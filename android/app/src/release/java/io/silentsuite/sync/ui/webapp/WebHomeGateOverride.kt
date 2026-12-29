@@ -3,4 +3,5 @@ package io.silentsuite.sync.ui.webapp
 
 internal object WebHomeGateOverride {
     const val forceOff = false
+    const val customServers = false
 }
