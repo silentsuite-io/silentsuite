@@ -1562,6 +1562,30 @@ Check 'a stale note stays in its original notebook on the isolated server' {
     Wait-Closed
 }
 
+Check 'an offline note opens locally and loads links only after reconnecting' {
+    Set-Content $lose 'everything'
+    try {
+        Invoke-Element (Wait-Id 'SyncButton')
+        Wait-For 'lost connection after sync' { (Get-Sync).StartsWith('Offline') } | Out-Null
+        # While offline, any new server read would block at the fixture proxy.
+        Remove-Item "$env:SS_FIXTURE_WORK/sync-held" -ErrorAction Ignore
+        Set-Content $lose 'hold-sync'
+        Open-Section 'Notes'
+        Open-Line 'Shopping' 'NoteBody'
+        Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Changed elsewhere')) 'saved Markdown available offline'
+        Invoke-Element (Wait-Name 'Edit note' $types::Button)
+        Wait-Id 'BodyBox' | Out-Null
+        Send '{ESC}'
+        Wait-Closed
+        Wait-Id 'NoteBody' | Out-Null
+        Assert (-not (Find-Name 'Could not load links.') -and -not (Find-Name 'Reload links' $types::Button)) 'no link error offline'
+        Assert (-not (Test-Path "$env:SS_FIXTURE_WORK/sync-held")) 'opening a saved note did not request links offline'
+    } finally { Remove-Item $lose -ErrorAction Ignore }
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Synced
+    Wait-For 'links available on reconnect' { (Find-Id 'LinkContacts').Current.IsEnabled } | Out-Null
+}
+
 Check 'link a saved note to a visible contact and follow both directions' {
     Open-Section 'Contacts'
     Wait-Line 'Ada Lovelace' | Out-Null
@@ -1597,14 +1621,49 @@ Check 'link a saved note to a visible contact and follow both directions' {
     Invoke-Element (Wait-Name 'Link 1 contact' $types::Button)
     Wait-Name 'Remove link to Ada Lovelace' $types::Button | Out-Null
     Save-Screenshot 'real-note-linked-contacts'
+    $open = Wait-Name 'Ada Lovelace' $types::Button
+    $rowId = $open.GetRuntimeId() -join '.'
+    Remove-Item "$env:SS_FIXTURE_WORK/sync-held" -ErrorAction Ignore
+    Set-Content $lose 'hold-sync'
+    try {
+        Invoke-Element (Wait-Id 'SyncButton')
+        Wait-For 'held refresh of linked note' { Test-Path "$env:SS_FIXTURE_WORK/sync-held" } | Out-Null
+        $open.SetFocus()
+    } finally { Remove-Item $lose -ErrorAction Ignore }
+    Wait-Synced
+    Wait-For 'link actions ready' { (Find-Id 'LinkContacts').Current.IsEnabled } | Out-Null
+    $open = Wait-Name 'Ada Lovelace' $types::Button
+    Assert ($open.Current.HasKeyboardFocus -and ($open.GetRuntimeId() -join '.') -eq $rowId) 'unchanged link keeps focus across sync'
     Invoke-Element (Wait-Name 'Ada Lovelace' $types::Button)
     Wait-For 'linked contact' { (Find-Id 'NameText').Current.Name -eq 'Ada Lovelace' } | Out-Null
     Wait-Name 'Remove link to Shopping' $types::Button | Out-Null
     Save-Screenshot 'real-contact-linked-notes'
+    Set-Text 'SearchBox' 'unmatched-contact-search'
+    Wait-Name 'No contacts found' | Out-Null
+    Wait-NoLine 'Ada Lovelace'
+    Assert ((Wait-Id 'NameText').Current.Name -eq 'Ada Lovelace') 'search kept the open contact'
+    Wait-Name 'Remove link to Shopping' $types::Button | Out-Null
     Invoke-Element (Wait-Name 'Shopping' $types::Button)
     Wait-Name 'Remove link to Ada Lovelace' $types::Button | Out-Null
     Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Changed elsewhere')) 'opened the saved note'
     Assert ((Get-Stored 'Changed elsewhere' 'notes').content -ceq $originalMarkdown) 'link kept out of Markdown'
+
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Wait-For 'editable linked note' { (Find-Name 'Remove link to Ada Lovelace' $types::Button).Current.IsEnabled } | Out-Null
+    $top = (Wait-Id 'BodyBox').Current.BoundingRectangle.Y
+    $editorLink = (Wait-Name 'Ada Lovelace' $types::Button).GetRuntimeId() -join '.'
+    foreach ($title in 'Shopping list', 'Shopping') {
+        Set-Text 'TitleBox' $title
+        Wait-Name 'Unsaved changes' | Out-Null
+        Assert (-not (Wait-Name 'Remove link to Ada Lovelace' $types::Button).Current.IsEnabled) 'no unlink on a dirty draft'
+        Assert ((Wait-Id 'BodyBox').Current.BoundingRectangle.Y -eq $top) 'typing did not move the body'
+        Wait-Name 'Saved' | Out-Null
+        Wait-For 'saved link enabled' { (Find-Name 'Remove link to Ada Lovelace' $types::Button).Current.IsEnabled } | Out-Null
+        Assert ((Wait-Id 'BodyBox').Current.BoundingRectangle.Y -eq $top) 'autosave kept the same body position'
+        Assert (((Wait-Name 'Ada Lovelace' $types::Button).GetRuntimeId() -join '.') -eq $editorLink) 'autosave kept the existing link row'
+    }
+    Send '{ESC}'
+    Wait-Closed
 }
 
 Check 'move a note with pending text on the isolated server' {

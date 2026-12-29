@@ -130,8 +130,9 @@ public sealed partial class NoteForm : EditorForm
 
     internal bool NotebookOpen => Notebook.IsOpen;
     internal NoteDetails? Stored => opened;
-    internal LinkSource? LinkedContacts => opened is not null && !NeedsCopy && !MissingRevision && QueuedId is null &&
-        Destination is null ? new(LinkRows, true, opened.NoteId, opened.Revision, opened.Draft.NotebookId) : null;
+    internal LinkSource? LinkedContacts => opened is not null && !NeedsCopy && !MissingRevision &&
+        Destination is null ? new(LinkRows, true, opened.NoteId, opened.Revision, opened.Draft.NotebookId,
+            Paused: HasChanges(false) || QueuedId is not null) : null;
     internal string? Destination => !IsNew && !NeedsCopy && Notebook.Id != safe.NotebookId ? Notebook.Id : null;
     internal event Action<string>? MoveRequested;
 

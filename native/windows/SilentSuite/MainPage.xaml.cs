@@ -329,7 +329,10 @@ public sealed partial class MainPage : UserControl
     {
         foreach (var section in sections.Values) section.OnCoreChanged(change);
         if (change == CoreChange.Contacts) Contacts.RefreshPreview();
-        if (change is CoreChange.Contacts or CoreChange.Notes) RefreshNoteLinks(force: true);
+        // The editor keeps its links through Markdown autosaves. Sync still
+        // checks for changes from another device.
+        if (change is CoreChange.Contacts or CoreChange.Notes)
+            RefreshNoteLinks(force: change != CoreChange.Notes || Notes.InlineEditor is null);
         if (change == CoreChange.Tasks) ShowPlanning(reload: true);
         // After signing in again, what was open is only there again once it was read.
         // Inline contacts also need revision and photo refreshes, handled above.

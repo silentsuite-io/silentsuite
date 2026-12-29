@@ -174,9 +174,6 @@ public sealed partial class ContactSection : Section
         if (e.ClickedItem is ContactLine line) Page.Try(() => Open(line.Id));
     }
 
-    internal bool SavedContact(string id, string revision) =>
-        lines.Any(line => line.Id == id && line.Revision == revision && !line.Waiting);
-
     internal async Task OpenLinked(string id, SessionState owner, string? revision = null)
     {
         var request = ++openRequest;

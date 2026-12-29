@@ -7,14 +7,14 @@ using SilentSuite.Core;
 namespace SilentSuite;
 
 // A link belongs to the account, never to the Markdown or vCard being edited.
-internal sealed record LinkSource(ScrollViewer Host, bool IsNote, string Id, string Revision, string Book);
+internal sealed record LinkSource(ScrollViewer Host, bool IsNote, string Id, string Revision, string Book, bool Paused = false);
 
 public sealed partial class ItemEditor
 {
-    internal LinkSource? SavedLinkSource => replaces is not null || sessionEnded || HasUnsavedText ? null : form switch
+    internal LinkSource? LinkRow => replaces is not null || sessionEnded ? null : form switch
     {
         NoteForm note => note.LinkedContacts,
-        ContactForm contact => contact.LinkedNotes,
+        ContactForm contact when !HasUnsavedText => contact.LinkedNotes,
         _ => null,
     };
 }
@@ -25,6 +25,8 @@ public sealed partial class MainPage
 
     private LinkSource? linkSource;
     private int linkRequest;
+    private int linkOpenRequest;
+    private LinkTarget[]? renderedLinks;
     private bool writingNoteLinks;
     private CancellationTokenSource? linkPrompt;
     private readonly List<Button> linkActions = [];
@@ -34,17 +36,21 @@ public sealed partial class MainPage
         if (!IsLoaded || IsDemo || IsLocked || session is not SessionState.SignedIn { Hosted: false }) return null;
         if (Current == Notes && Notes.VisibilityKnown)
         {
-            var note = Notes.InlineEditor is { } editor ? editor.SavedLinkSource : Notes.PreviewLinks;
+            var note = Notes.InlineEditor is { } editor ? editor.LinkRow : Notes.PreviewLinks;
             return note is not null && Notes.Collections.Any(c => c.Id == note.Book && c.IsShown) ? note : null;
         }
-        if (Current == Contacts && Contacts.VisibilityKnown && Contacts.InlineEditor?.SavedLinkSource is { } contact &&
-            Contacts.SavedContact(contact.Id, contact.Revision) &&
+        if (Current == Contacts && Contacts.VisibilityKnown && Contacts.InlineEditor?.LinkRow is { } contact &&
             Contacts.Collections.Any(c => c.Id == contact.Book && c.IsShown)) return contact;
         return null;
     }
 
     private bool CurrentLink(LinkSource source, SessionState.SignedIn owner) =>
-        ReferenceEquals(session, owner) && source == linkSource && source == DisplayedSource();
+        !source.Paused && ReferenceEquals(session, owner) && source == linkSource && source == DisplayedSource();
+
+    // A reconnect starts with Syncing even when the server is still unreachable.
+    // Never queue a link inventory behind that retry on the shared account thread.
+    private bool LinkConnected => CopyStatus is { Phase: SyncPhase.Idle } ||
+        (!isOffline && CopyStatus is { Phase: SyncPhase.Syncing, LastSynced: not null });
 
     private bool LinkAccess => CanManageLists && !IsDemo && !IsLocked && !writingList && !SavingLabel &&
         (writingNoteLinks || !IsSaving) && waiting.Length == 0 &&
@@ -57,12 +63,15 @@ public sealed partial class MainPage
     private void ClearNoteLinks()
     {
         linkRequest++;
+        linkOpenRequest++;
+        renderedLinks = null;
         linkPrompt?.Cancel();
         linkActions.Clear();
         if (linkSource is { } source)
         {
             source.Host.Visibility = Visibility.Collapsed;
             source.Host.Content = null;
+            source.Host.IsEnabled = true;
             linkSource = null;
         }
     }
@@ -70,13 +79,40 @@ public sealed partial class MainPage
     internal async void RefreshNoteLinks(bool force = false)
     {
         var next = DisplayedSource();
-        if (next != linkSource) ClearNoteLinks();
-        else
+        if (linkSource is { } previous && next != previous)
         {
-            foreach (var button in linkActions) button.IsEnabled = LinkAccess;
+            // While editing the same note, keep the space and the scroll position.
+            // A new revision is used only by the next click, never by an in-flight action.
+            if (next is { IsNote: true } && previous.Host == next.Host && previous.Id == next.Id &&
+                previous.Book == next.Book && renderedLinks is not null)
+            {
+                linkRequest++;
+                linkOpenRequest++;
+                linkPrompt?.Cancel();
+                linkSource = next;
+            }
+            else if (next is { IsNote: true, Paused: false } && Notes.InlineEditor is not null &&
+                previous == (next with { Host = previous.Host }) && renderedLinks is { } preview &&
+                LinkConnected && session is SessionState.SignedIn account)
+            {
+                // Starting to type immediately after Edit must not race a second inventory.
+                ClearNoteLinks();
+                linkSource = next;
+                renderedLinks = preview;
+                ShowLinks(next, account, preview);
+            }
+            else ClearNoteLinks();
+        }
+        if (next is null) return;
+        if (next == linkSource)
+        {
+            next.Host.IsEnabled = !next.Paused && LinkConnected;
+            foreach (var button in linkActions) button.IsEnabled = !next.Paused && LinkAccess;
+            if (!LinkConnected && renderedLinks is null) ClearNoteLinks();
             if (!force) return;
         }
-        if (next is null || writingNoteLinks || linkPrompt is not null || session is not SessionState.SignedIn owner) return;
+        if (next.Paused || CopyStatus is not { Phase: SyncPhase.Idle } || writingNoteLinks || linkPrompt is not null ||
+            session is not SessionState.SignedIn owner) return;
         linkSource = next;
         var request = ++linkRequest;
         LinkTarget[]? rows = null;
@@ -84,11 +120,15 @@ public sealed partial class MainPage
         {
             rows = await LinkTargets(next, owner);
             if (request != linkRequest || !CurrentLink(next, owner)) return;
-            if (rows is not null && !await SavedEndpoints(next, owner)) rows = null;
+            if (rows is not null && !await SavedEndpoints(next, owner)) rows = next.IsNote ? null : [];
         }
         catch (CoreException) { rows = null; }
-        if (request != linkRequest || !CurrentLink(next, owner)) return;
-        ShowLinks(next, owner, rows);
+        if (request != linkRequest || !CurrentLink(next, owner) || !LinkConnected) return;
+        if (rows is null && CopyStatus?.Phase != SyncPhase.Idle) return;
+        var linked = rows?.Where(r => r.Linked).ToArray();
+        if (linked is not null && renderedLinks is not null && linked.SequenceEqual(renderedLinks)) return;
+        renderedLinks = linked;
+        ShowLinks(next, owner, linked);
     }
 
     private static NoteContactLink Pair(LinkSource source, LinkTarget target) => source.IsNote
@@ -106,19 +146,25 @@ public sealed partial class MainPage
                 note.Draft.NotebookId != (source.IsNote ? source.Book : target!.Book) ||
                 !Notes.Collections.Any(c => c.IsShown && c.Id == note.Draft.NotebookId) || !CurrentLink(source, owner)) return false;
         }
-        if (!source.IsNote || target is not null)
+        if (!source.IsNote)
         {
-            var contact = await core.ContactDetails(source.IsNote ? target!.Id : source.Id);
-            if (contact.Revision != (source.IsNote ? target!.Revision : source.Revision) ||
-                contact.Draft.BookId != (source.IsNote ? target!.Book : source.Book) ||
-                !Contacts.Collections.Any(c => c.IsShown && c.Id == contact.Draft.BookId) || !CurrentLink(source, owner)) return false;
+            // The open contact may no longer be in the search or Favorites results.
+            if (!(await core.Contacts("")).Any(c => c.Id == source.Id && c.Revision == source.Revision &&
+                c.BookId == source.Book && !c.Waiting) || !CurrentLink(source, owner)) return false;
+        }
+        else if (target is not null)
+        {
+            var contact = await core.ContactDetails(target.Id);
+            if (contact.Revision != target.Revision || contact.Draft.BookId != target.Book ||
+                !Contacts.Collections.Any(c => c.IsShown && c.Id == target.Book) || !CurrentLink(source, owner)) return false;
         }
         return await core.SessionState() == owner && CurrentLink(source, owner);
     }
 
     private async Task<LinkTarget[]?> LinkTargets(LinkSource source, SessionState.SignedIn owner)
     {
-        if (!await SavedEndpoints(source, owner)) return null;
+        if (!await SavedEndpoints(source, owner)) return source.IsNote ? null : [];
+        if (CopyStatus is not { Phase: SyncPhase.Idle }) return null;
         var links = await core.NoteLinks(owner);
         if (!CurrentLink(source, owner)) return null;
         Section other = source.IsNote ? Contacts : Notes;
@@ -165,9 +211,9 @@ public sealed partial class MainPage
         }
         else
         {
-            if (rows.Any(r => r.Linked))
+            if (rows.Length > 0)
                 panel.Children.Add(new TextBlock { Text = Translate(source.IsNote ? "Linked contacts" : "Linked notes") });
-            foreach (var target in rows.Where(r => r.Linked))
+            foreach (var target in rows)
             {
                 var row = new Grid { ColumnSpacing = 4 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -175,7 +221,10 @@ public sealed partial class MainPage
                 var open = LinkButton(target.Name);
                 open.Content = new TextBlock { Text = target.Name + " · " + target.Detail, TextTrimming = TextTrimming.CharacterEllipsis };
                 AutomationProperties.SetHelpText(open, target.Detail);
-                open.Click += (_, _) => OpenLinkedItem(source, owner, target);
+                open.Click += (_, _) =>
+                {
+                    if (source.Host.Content == panel && linkSource is { } current) OpenLinkedItem(current, owner, target);
+                };
                 row.Children.Add(open);
                 if (owner.Access == AccountAccess.ReadWrite)
                 {
@@ -183,7 +232,10 @@ public sealed partial class MainPage
                     remove.Content = new FontIcon { Glyph = "", FontSize = 12 };
                     remove.IsEnabled = LinkAccess;
                     linkActions.Add(remove);
-                    remove.Click += (_, _) => ChangeLinks(source, owner, [target], false);
+                    remove.Click += (_, _) =>
+                    {
+                        if (source.Host.Content == panel && linkSource is { } current) ChangeLinks(current, owner, [target], false);
+                    };
                     Grid.SetColumn(remove, 1);
                     row.Children.Add(remove);
                 }
@@ -215,6 +267,7 @@ public sealed partial class MainPage
     {
         if (!CanPickContacts || Messages.IsAsking || linkSource is not { } source ||
             session is not SessionState.SignedIn owner) return;
+        linkOpenRequest++;
         using var stop = new CancellationTokenSource();
         linkPrompt = stop;
         LinkTarget[] chosen = [];
@@ -231,7 +284,7 @@ public sealed partial class MainPage
         }
         catch (CoreException)
         {
-            if (CurrentLink(source, owner)) Tell(Translate("Could not load links."));
+            if (LinkConnected && CurrentLink(source, owner)) Tell(Translate("Could not load links."));
         }
         finally
         {
@@ -311,6 +364,7 @@ public sealed partial class MainPage
         }
         // Block conflicting actions through the final server answer. An
         // uncertain pair is never sent a second time, even in a multi-select.
+        linkOpenRequest++;
         writingNoteLinks = true;
         Workspace.IsEnabled = false;
         var completed = 0;
@@ -353,15 +407,15 @@ public sealed partial class MainPage
 
     private async void OpenLinkedItem(LinkSource source, SessionState.SignedIn owner, LinkTarget target)
     {
-        if (IsSaving || writingList || SavingLabel || Messages.IsAsking || !CurrentLink(source, owner)) return;
-        var request = linkRequest;
+        if (!LinkConnected || IsSaving || writingList || SavingLabel || Messages.IsAsking || !CurrentLink(source, owner)) return;
+        var request = ++linkOpenRequest;
         try
         {
             var links = await core.NoteLinks(owner);
             var pair = Pair(source, target);
             if (links.Any(link => link.NoteId == pair.NoteId && link.ContactId == pair.ContactId) &&
                 await SavedEndpoints(source, owner, target) &&
-                request == linkRequest && CurrentLink(source, owner) && !IsSaving && !writingList && !SavingLabel && !Messages.IsAsking)
+                request == linkOpenRequest && CurrentLink(source, owner) && !IsSaving && !writingList && !SavingLabel && !Messages.IsAsking)
             {
                 if (!await LeaveNote() || !ReferenceEquals(session, owner) || IsLocked || IsEditing || IsSaving) return;
                 Side.Choose(source.IsNote ? Place.Contacts : Place.Notes);
@@ -374,7 +428,8 @@ public sealed partial class MainPage
         {
             // No fallback to a name search or to a different revision.
         }
-        if (CurrentLink(source, owner))
+        if (request == linkOpenRequest && LinkConnected && CurrentLink(source, owner) &&
+            !IsSaving && !writingList && !SavingLabel && !Messages.IsAsking)
         {
             Tell(Translate(source.IsNote ? "This linked contact is unavailable." : "This linked note is unavailable."));
             RefreshNoteLinks(force: true);
