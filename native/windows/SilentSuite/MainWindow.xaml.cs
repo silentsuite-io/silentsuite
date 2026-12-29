@@ -338,9 +338,8 @@ public sealed partial class MainWindow : Window
                 var width = (int)Math.Ceiling(768 * GetDpiForWindow(window) / 96.0);
                 Marshal.WriteInt32(l, minWidthOffset, Math.Max(width, Marshal.ReadInt32(l, minWidthOffset)));
                 return result;
-            case queryEnd when HoldingKept:
-                return 0;
-            case queryEnd when main?.WhatIsLost() is { } lost:
+            case queryEnd when (main?.WhatIsLost() ?? (HoldingKept
+                ? choices.Translate("Finish reviewing kept changes before closing SilentSuite.") : null)) is { } lost:
                 // Windows shows this and lets the user decide.
                 ShutdownBlockReasonCreate(handle, lost);
                 DispatcherQueue.TryEnqueue(BringForward);

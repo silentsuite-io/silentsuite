@@ -978,7 +978,10 @@ Check 'an ended session allows local deletion only after the editor closes and e
     } | Out-Null
     Invoke-Element (Wait-Id 'SignInButton')
     Wait-Id 'PasswordField' | Out-Null
-    Assert (-not (Find-Id 'KeptNotice')) 'the notice stays gone when reopened'
+    Wait-For 'fresh read confirms the empty queue' {
+        (Find-Id 'SignInButton').Current.ItemStatus -eq 'No kept changes on this device.'
+    } | Out-Null
+    Assert (-not (Find-Id 'KeptSummary') -and -not (Find-Id 'DeleteKept')) 'the notice stays gone when reopened'
 }
 
 Check 'an ended temporary session explains which changes will be lost on quit' {

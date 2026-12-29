@@ -314,6 +314,8 @@ internal sealed class WindowChoices
             "Access" => german ? "Zugriff" : "Accesso",
             "Collections" => german ? "Sammlungen" : "Raccolte",
             "Could not check for kept changes. You can still sign in." => german ? "Aufbewahrte Änderungen konnten nicht geprüft werden. Du kannst dich trotzdem anmelden." : "Non è stato possibile verificare le modifiche conservate. Puoi comunque accedere.",
+            "Finish reviewing kept changes before closing SilentSuite." => german ? "Schließe die Prüfung der aufbewahrten Änderungen ab, bevor du SilentSuite beendest." : "Completa la verifica delle modifiche conservate prima di chiudere SilentSuite.",
+            "No kept changes on this device." => german ? "Keine aufbewahrten Änderungen auf diesem Gerät." : "Nessuna modifica conservata su questo dispositivo.",
             "Changes kept on this device" => german ? "Änderungen auf diesem Gerät aufbewahrt" : "Modifiche conservate su questo dispositivo",
             "Delete now" => german ? "Jetzt löschen" : "Elimina ora",
             "Delete" => german ? "Löschen" : "Elimina",

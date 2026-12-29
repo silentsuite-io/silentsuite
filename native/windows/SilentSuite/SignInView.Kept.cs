@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Globalization;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using SilentSuite.Core;
 
@@ -13,6 +14,7 @@ public sealed partial class SignInView
     private Func<bool>? canDeleteKept;
     private KeptChanges? keptReview;
     private int keptRequest;
+    private bool noKeptChanges;
     private CancellationTokenSource? keptConfirmation;
     private bool deletingKept;
     internal bool HoldingKept => keptConfirmation is not null || deletingKept;
@@ -41,6 +43,7 @@ public sealed partial class SignInView
         keptRequest++;
         keptConfirmation?.Cancel();
         keptReview = null;
+        noKeptChanges = false;
         KeptSummary.Text = KeptResult.Text = "";
         ShowKept();
     }
@@ -49,6 +52,8 @@ public sealed partial class SignInView
     {
         var match = endedOwner is { } owner && MatchesOwner(owner);
         if (!match) keptConfirmation?.Cancel();
+        AutomationProperties.SetItemStatus(SignInButton, match && noKeptChanges && keptChoices is { } choices
+            ? choices.Translate("No kept changes on this device.") : "");
         var visible = match && keptReview is not null;
         KeptNotice.Visibility = VisibleIf(visible);
         DeleteKept.Visibility = VisibleIf(visible && editorSession is null && canDeleteKept?.Invoke() == true);
@@ -61,6 +66,8 @@ public sealed partial class SignInView
     {
         if (!IsLoaded || deletingKept || endedOwner is not { } owner || keptChoices is not { } choices) return;
         var request = ++keptRequest;
+        noKeptChanges = false;
+        AutomationProperties.SetItemStatus(SignInButton, "");
         KeptChanges? review;
         var unavailable = choices.Translate("Could not check for kept changes. You can still sign in.");
         try { review = await core.KeptChanges(owner); }
@@ -75,6 +82,7 @@ public sealed partial class SignInView
             return;
         }
         if (!IsLoaded || request != keptRequest) return;
+        noKeptChanges = review is null;
         if (KeptResult.Text == unavailable) KeptResult.Text = "";
         if (review != keptReview) keptConfirmation?.Cancel();
         keptReview = null;
