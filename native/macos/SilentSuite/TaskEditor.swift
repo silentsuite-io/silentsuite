@@ -14,6 +14,14 @@ struct TaskEditor: View {
     /// Those a new task can be in. See `EventEditor.calendars`.
     @State private var lists: [ItemList] = []
     @State private var isAskingToDelete = false
+    @State private var owner: AccountPreferences?
+    @State private var session: SessionState?
+    @State private var checked: MoveRequest?
+    @State private var destinations: [ItemList] = []
+    // Keep an unconfirmed destination out of ordinary saves and recovery drafts.
+    @State private var destination: ItemList?
+    @State private var moveBlocked = false
+    @State private var newlyLinked = false
     @FocusState private var isTitleFocused: Bool
 
     init(model: AppModel, state: WindowState, target: EditorTarget) {
@@ -24,15 +32,19 @@ struct TaskEditor: View {
     private var client: CoreClient { editor.model.client }
 
     var body: some View {
-        EditorFrame(editor: editor, isFilled: form != nil, hasTyped: form.map { $0.draft != filled } ?? false,
+        EditorFrame(editor: editor, isFilled: form != nil, canSave: destination == nil || canMove,
+                    hasTyped: destination != nil || form.map { $0.draft != filled } == true,
                     isStored: details != nil, save: save, delete: { isAskingToDelete = true }, reload: reload,
-                    adopt: findSaved) {
+                    adopt: findSaved, movingTask: destination != nil) {
             if let form = Binding($form) { fields(form) }
         }
         .confirmationDialog("Delete this task?", isPresented: $isAskingToDelete) {
             Button("Delete Task", role: .destructive, action: delete)
         }
+        .task(id: moveRequest) { await loadDestinations() }
         .task {
+            owner = editor.model.preferences
+            session = editor.model.session
             lists = editor.model.taskLists.filter(\.canWrite)
             switch target {
             case .task(let id, let readOnly):
@@ -50,6 +62,80 @@ struct TaskEditor: View {
                 guard let list = lists.first(where: { $0.id == preferred }) ?? lists.first else { return editor.close() }
                 fill(TaskForm(listID: list.id))
                 isTitleFocused = true
+            }
+        }
+    }
+
+    private struct MoveRequest: Equatable {
+        let revision: String
+        let generation: Int
+        let lists: [ItemList]
+    }
+
+    private var demo: Bool { CommandLine.arguments.contains("--demo") }
+
+    private func ready(_ sync: SyncStatus) -> Bool {
+        sync.phase == .idle && sync.waitingChanges == 0 && (sync.lastSynced != nil || demo) &&
+            (sync.copyState == .kept || sync.copyState == .notKept)
+    }
+
+    private var moveRequest: MoveRequest? {
+        let model = editor.model
+        guard case .task(let id, false) = target, editor.window.editor == target,
+              !editor.isClosed, editor.canWrite, editor.keptID == nil, !moveBlocked,
+              let details, details.taskId == id, details.canWrite, !details.hasRelations,
+              editor.revision == details.revision, form?.listID == details.draft.listId,
+              owner === model.preferences, session == model.session,
+              case .signedIn(_, _, let hosted, .readWrite, true) = session, !hosted || demo,
+              !model.preferences.signingOut, model.preferences.taskMoveNotice == nil,
+              !model.isLocked, model.listChoices.ready,
+              model.importID == nil, model.offlineCopyTarget == nil, !model.failed, !model.tasksFailed,
+              let sync = model.sync, ready(sync), model.waiting.isEmpty,
+              model.tasks.contains(where: {
+                  $0.id == id && $0.revision == details.revision && $0.listId == details.draft.listId &&
+                      $0.canWrite && !$0.waiting
+              }) else { return nil }
+        let writable = model.taskLists.filter(\.canWrite)
+        guard writable.count > 1, writable.contains(where: { $0.id == details.draft.listId }) else { return nil }
+        return MoveRequest(revision: details.revision, generation: model.listGeneration, lists: writable)
+    }
+
+    private func loadDestinations() async {
+        checked = nil
+        guard let request = moveRequest else { return }
+        var allowed: [ItemList] = []
+        for list in request.lists {
+            guard !Task.isCancelled, moveRequest == request else { return }
+            if let controls = try? await client.listControls(id: list.id), controls.canEdit, controls.deleteBlock == nil {
+                allowed.append(list)
+            }
+        }
+        guard !Task.isCancelled, moveRequest == request else { return }
+        destinations = allowed
+        checked = request
+    }
+
+    private var canMove: Bool {
+        guard let details, let request = moveRequest, checked == request, destinations.count > 1,
+              destinations.contains(where: { $0.id == details.draft.listId }) else { return false }
+        guard let destination else { return true }
+        return destination.id != details.draft.listId && destinations.contains(destination)
+    }
+
+    @ViewBuilder private func listField(_ details: TaskDetails) -> some View {
+        let source = details.draft.listId
+        if canMove {
+            TaskListSelection(lists: destinations, source: source, taskID: details.taskId, destination: $destination)
+        } else {
+            let name = editor.model.taskLists.first { $0.id == source }?.name ?? lists.first { $0.id == source }?.name
+            LabeledContent("List", value: name ?? "")
+            if details.hasRelations || newlyLinked {
+                Text("Subtasks and tasks with subtasks can't be moved.")
+                    .foregroundStyle(.secondary).accessibilityIdentifier("task-linked")
+            }
+            if destination != nil {
+                Button("Cancel move and keep edits") { destination = nil }
+                    .accessibilityIdentifier("cancel-task-move")
             }
         }
     }
@@ -96,9 +182,8 @@ struct TaskEditor: View {
                     }
                 }
                 .accessibilityIdentifier("priority")
-                // The core cannot move a task to another list yet.
                 if let details {
-                    LabeledContent("List", value: editor.model.taskLists.first { $0.id == details.draft.listId }?.name ?? "")
+                    listField(details)
                 } else {
                     Picker("List", selection: form.listID) {
                         ForEach(lists, id: \.id) { Text($0.name).tag($0.id) }
@@ -138,6 +223,9 @@ struct TaskEditor: View {
     }
 
     private func show(_ details: TaskDetails) {
+        destination = nil
+        newlyLinked = false
+        moveBlocked = false
         use(details)
         fill(TaskForm(details.draft))
     }
@@ -192,7 +280,7 @@ struct TaskEditor: View {
             guard let now = try? await client.taskDetails(taskId: task.id), now.canWrite, now.draft == saved
             else { continue }
             use(now)
-            // The core cannot move it to the one the user may have chosen.
+            // A recovered change never authorizes a move.
             form?.listID = saved.listId
             editor.keptID = nil
             return
@@ -200,7 +288,14 @@ struct TaskEditor: View {
     }
 
     private func save() {
-        guard let draft = form?.draft else { return }
+        guard editor.canEdit, !editor.isClosed, let draft = form?.draft else { return }
+        if let destination {
+            guard canMove, let request = moveRequest, let details, let session, let owner else { return }
+            editor.run(moving: true) {
+                try await move(details, draft, destination, request, session, owner)
+            }
+            return
+        }
         if let details, details.draft == draft { return editor.closeUnchanged() }
         editor.run {
             if let details {
@@ -213,12 +308,133 @@ struct TaskEditor: View {
         }
     }
 
+    private struct MoveUnavailable: Error {}
+
+    private func move(_ original: TaskDetails, _ edits: TaskDraft, _ list: ItemList, _ request: MoveRequest,
+                      _ session: SessionState, _ owner: AccountPreferences) async throws -> SaveResult {
+        let model = editor.model
+        let current = try await client.taskLists()
+        for id in [original.draft.listId, list.id] {
+            guard let named = request.lists.first(where: { $0.id == id }), current.contains(named) else {
+                throw MoveUnavailable()
+            }
+            let controls = try await client.listControls(id: id)
+            guard controls.canEdit, controls.deleteBlock == nil else { throw MoveUnavailable() }
+        }
+        // A new child can link an otherwise unchanged parent since the editor opened.
+        let latest = try await client.taskDetails(taskId: original.taskId)
+        guard owner === model.preferences, model.session == session, editor.window.editor == target,
+              !model.isLocked, !owner.signingOut, !editor.isClosed else { throw MoveUnavailable() }
+        if latest.hasRelations {
+            newlyLinked = true
+            moveBlocked = true
+            destination = nil
+            throw MoveUnavailable()
+        }
+        guard latest.canWrite, latest.taskId == original.taskId, latest.revision == original.revision,
+              latest.draft == original.draft else { return .conflict }
+        let sync = try await client.syncStatus()
+        guard ready(sync), try await client.sessionState() == session, owner === model.preferences,
+              request == moveRequest, canMove, destination == list, form?.draft == edits,
+              !editor.window.isAskingToQuit, !editor.window.isSigningInAgain, !Task.isCancelled else {
+            throw MoveUnavailable()
+        }
+
+        var draft = edits
+        draft.listId = list.id
+        let result: MoveResult
+        do {
+            result = try await client.moveTask(taskId: original.taskId, revision: original.revision, draft: draft)
+        } catch {
+            // No second copy on a later Save if delivery could not be established.
+            moveBlocked = true
+            destination = nil
+            throw error
+        }
+        switch result {
+        case .saved:
+            if owner === model.preferences, model.session == session, !model.isLocked, !owner.signingOut {
+                model.listChoices.show(list.id, true, in: .tasks, model: model)
+            }
+        case .copyPending:
+            owner.taskMoveNotice = String(localized: "The original task stays. A copy may still arrive. Check both lists after sync. Don’t repeat the move.")
+        case .removalPending:
+            owner.taskMoveNotice = String(localized: "The task was copied. Removing the original is pending. Check both lists after sync. Don’t repeat the move.")
+        case .checkBoth:
+            owner.taskMoveNotice = String(localized: "The task was copied. Removal of the original is uncertain. Check both lists after sync. Don’t repeat the move.")
+        case .conflict: return .conflict
+        case .refused(let reason): return .refused(reason: reason, detail: "")
+        }
+        return .saved
+    }
+
     private func delete() {
-        guard let details else { return }
+        guard destination == nil, let details else { return }
         editor.run {
             try await client.deleteTask(
                 taskId: details.taskId, revision: editor.revision ?? details.revision,
                 replaces: editor.keptID)
         }
+    }
+}
+
+/// As in the event editor, fall back to a menu before a long list name is clipped.
+private struct TaskListSelection: View {
+    let lists: [ItemList]
+    let source: String
+    let taskID: String
+    @Binding var destination: ItemList?
+
+    private var selected: String { destination?.id ?? source }
+
+    private func select(_ id: String) {
+        destination = id == source ? nil : lists.first { $0.id == id }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("List").accessibilityIdentifier("task-destinations-" + taskID)
+            ViewThatFits(in: .horizontal) {
+                if lists.count <= 4 {
+                    HStack(spacing: 8) {
+                        ForEach(lists, id: \.id) { list in choice(list) }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                Picker("List", selection: Binding(get: { selected }, set: select)) {
+                    ForEach(lists, id: \.id) { list in Text(verbatim: list.name).tag(list.id) }
+                }
+                .labelsHidden()
+                .accessibilityLabel("List")
+                .accessibilityIdentifier("move-task-list")
+            }
+            if let destination {
+                Text("Save moves this task to “\(destination.name)” with your edits.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("task-move-summary")
+            }
+        }
+    }
+
+    private func choice(_ list: ItemList) -> some View {
+        let chosen = list.id == selected
+        let color = Color(hex: list.color)
+        let ink = Color(hex: labelStyle(label: list.name, custom: list.color).foreground)
+        return Button { select(list.id) } label: {
+            HStack(spacing: 8) {
+                Circle().fill(color).frame(width: 10, height: 10)
+                    .overlay(Circle().stroke(Color.white.opacity(0.4), lineWidth: 1))
+                Text(verbatim: list.name).line(.xs, chosen ? .semibold : .medium)
+            }
+            .foregroundStyle(chosen ? ink : Look.muted)
+            .padding(.horizontal, 13)
+            .frame(height: 36)
+            .panel(chosen ? color : Look.surface, line: chosen ? .clear : Look.border, radius: 18)
+            .contentShape(.capsule).focusMark()
+        }
+        .buttonStyle(Bare())
+        .accessibilityLabel(Text(verbatim: list.name))
+        .accessibilityIdentifier("task-list-" + list.id)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }

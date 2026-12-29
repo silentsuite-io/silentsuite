@@ -60,6 +60,19 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30))
         XCTAssertEqual(window.frame.width, 1280, accuracy: 1)
 
+        func takeTaskMove(width: Int) {
+            openTask("Tax return", in: app)
+            let destination = app.buttons["task-list-work-tasks"]
+            XCTAssertTrue(destination.waitForExistence(timeout: 5))
+            destination.click()
+            XCTAssertTrue(destination.isSelected)
+            let summary = app.staticTexts["task-move-summary"]
+            XCTAssertTrue(summary.waitForExistence(timeout: 5))
+            XCTAssertTrue(window.frame.contains(summary.frame))
+            take("tasks-move", width: width)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        }
         func takeLabelColor(width: Int) {
             let sidebar: CGFloat = width == 768 ? 56 : 240
             XCTAssertEqual(text("Tax return", in: app).frame.minX - window.frame.minX, sidebar + 61, accuracy: 3)
@@ -417,6 +430,7 @@ final class PictureTests: AppTestCase {
                 text("Tax return", in: app).hover()
                 XCTAssertTrue(app.buttons["Edit task"].firstMatch.waitForExistence(timeout: 5))
                 take("tasks-hover", keepsPointer: true)
+                takeTaskMove(width: 1280)
                 let tax = text("Tax return", in: app)
                 tax.click()
                 let description = app.textViews["task-description"]
@@ -619,6 +633,7 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(window.frame.contains(app.buttons["Add"].frame))
         Thread.sleep(forTimeInterval: 0.6)
         screenshot(app, "tasks-list-\(theme)-768")
+        takeTaskMove(width: 768)
         text("Tax return", in: app).click()
         XCTAssertTrue(app.textViews["task-description"].waitForExistence(timeout: 5))
         takeLabelColor(width: 768)

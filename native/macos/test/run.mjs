@@ -25,6 +25,7 @@ const settings = {
   SS_FIXTURE_USER: 'macos-app@example.test',
   SS_FIXTURE_WELCOME_USER: 'macos-welcome@example.test',
   SS_FIXTURE_FIRST_NOTE_USER: 'macos-first-note@example.test',
+  SS_FIXTURE_TASK_MOVE_USER: 'macos-task-move@example.test',
   SS_FIXTURE_NOTE_MOVE_USER: 'macos-note-move@example.test',
   SS_FIXTURE_MOVE_USER: 'macos-move@example.test',
   SS_FIXTURE_ZONE_USER: 'macos-zone@example.test',
@@ -101,6 +102,14 @@ try {
   patterns('signup')
   const today = new Date()
   otherClient('signup', '', settings.SS_FIXTURE_FIRST_NOTE_USER)
+  const taskClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_TASK_MOVE_USER)
+  taskClient('signup')
+  taskClient('tasks make')
+  const errandID = taskClient('tasks add', task('Errand')).trim()
+  const unchanged = task('Untouched')
+  taskClient('tasks add', unchanged)
+  taskClient('tasks add', task('Parent'))
+  taskClient('tasks add', task('Child').replace('END:VTODO', 'RELATED-TO:Parent\r\nEND:VTODO'))
   const noteClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_NOTE_MOVE_USER)
   noteClient('signup')
   noteClient('notes make')
@@ -155,6 +164,12 @@ try {
     'CATEGORIES:Money,Quarterly\r\n' + imported + '\r\nEND:VEVENT'))
   const before = requests().length
   actions.set(prefix + 'note-open', () => { noteClient('notes edit ' + noteID, 'Changed by another client') })
+  actions.set(prefix + 'task-renamed', () => {
+    const tasks = JSON.parse(taskClient('tasks show'))
+    return String(tasks.length === 4 && tasks.some(item => item.uid === errandID &&
+      /^UID:Errand\r$/m.test(item.content) && /^SUMMARY:Post office\r$/m.test(item.content)))
+  })
+  actions.set(prefix + 'task-moved', () => String(JSON.parse(taskClient('tasks show')).length))
   actions.set(prefix + 'note-moved', () => String(JSON.parse(noteClient('notes show')).length))
   actions.set(prefix + 'review-open', () => { management('tasks add', task('Arrived during review')) })
   for (const [action, user] of interruptions) {
@@ -191,6 +206,16 @@ try {
     const brought = JSON.parse(welcome('tasks show'))
     const expected = ['Family picnic', ...Array.from({ length: 60 }, (_, i) => 'Welcome task ' + (i + 1))]
     assert.deepEqual(brought.map(({ content }) => content.match(/^SUMMARY:(.*)$/m)?.[1]).sort(), expected.sort())
+    const movedTasks = JSON.parse(taskClient('tasks show'))
+    assert.equal(movedTasks.length, 4)
+    assert.equal(movedTasks.filter(item => item.content === unchanged).length, 1, 'a move alone must preserve every byte')
+    assert.equal(movedTasks.filter(item => /^UID:Errand\r$/m.test(item.content)).length, 1)
+    const errand = movedTasks.find(item => /^UID:Errand\r$/m.test(item.content))
+    assert.ok(errand)
+    assert.match(errand.content, /^SUMMARY:Buy stamps\r$/m)
+    assert.match(errand.content, /^DESCRIPTION:The can is in the shed\r$/m)
+    assert.match(errand.content, /^X-KEPT;X-HOW=well:yes\r$/m)
+    assert.ok(movedTasks.some(item => /^RELATED-TO:Parent\r$/m.test(item.content)))
     const returned = JSON.parse(noteClient('notes show'))
     assert.equal(returned.length, 1)
     assert.equal(returned[0].content, 'Keep this itinerary')

@@ -410,7 +410,10 @@ final class TaskTests: AppTestCase {
         let app = launchTasks()
         openTask("Tax return", in: app)
         screenshot(app, "task-editor")
-        // The core cannot move a task to another list yet.
+        // The creation picker is never used for moves.
+        XCTAssertTrue(app.buttons["task-list-tasks"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["task-list-tasks"].isSelected)
+        XCTAssertFalse(app.buttons["task-list-shared-tasks"].exists)
         XCTAssertFalse(app.popUpButtons["list"].exists, app.debugDescription)
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
@@ -418,10 +421,103 @@ final class TaskTests: AppTestCase {
         for title in ["Order coffee", "From another app"] {
             openTask(title, in: app)
             XCTAssertFalse(titleField(app).isEnabled)
+            XCTAssertFalse(app.buttons["task-list-work-tasks"].exists)
             XCTAssertFalse(app.buttons["Save"].exists)
             app.buttons["Done"].click()
             XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
         }
+    }
+
+    func testDemoTitleOnlyAndMoveOnlyKeepTaskIdentity() {
+        let app = launchTasks()
+        let heading = app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'task-destinations-'")).firstMatch
+        openTask("Tax return", in: app)
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        let original = heading.identifier
+        XCTAssertNotEqual(original, "task-destinations-")
+        replaceTitle("Check receipts", in: app)
+        save(in: app)
+        XCTAssertTrue(text("Check receipts", in: app).waitForExistence(timeout: 5))
+        openTask("Check receipts", in: app)
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertEqual(heading.identifier, original)
+        XCTAssertTrue(app.buttons["task-list-tasks"].isSelected)
+        app.buttons["task-list-work-tasks"].click()
+        save(in: app)
+        openTask("Check receipts", in: app)
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertEqual(heading.identifier, original)
+        XCTAssertTrue(app.buttons["task-list-work-tasks"].isSelected)
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.checkBoxes.matching(NSPredicate(format: "label == 'Check receipts'")).count, 1)
+    }
+
+    func testMoveWithEditsRevealsDestinationOnlyAfterSave() {
+        let app = launchTasks()
+        let work = app.checkBoxes["Work"]
+        work.click()
+        XCTAssertTrue(text("Send the offer", in: app).waitForNonExistence(timeout: 5))
+        openTask("Tax return", in: app)
+        let destination = app.buttons["task-list-work-tasks"]
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        destination.click()
+        XCTAssertTrue(destination.isSelected)
+        XCTAssertFalse(app.buttons["Delete"].firstMatch.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertFalse(text("Send the offer", in: app).exists)
+        openTask("Tax return", in: app)
+        replaceTitle("File taxes", in: app)
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        destination.click()
+        save(in: app)
+        XCTAssertTrue(text("File taxes", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Send the offer", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(text("Tax return", in: app).exists)
+        openTask("File taxes", in: app)
+        XCTAssertTrue(destination.waitForExistence(timeout: 5))
+        XCTAssertTrue(destination.isSelected)
+        XCTAssertTrue(app.buttons["Remove Money"].exists)
+        XCTAssertTrue(app.buttons["Remove Zuhause"].exists)
+    }
+
+    func testRefusedMoveKeepsEditsAndCanStayInOriginal() {
+        let app = launchTasks()
+        openTask("Tax return", in: app)
+        replaceTitle("refused", in: app)
+        let work = app.buttons["task-list-work-tasks"]
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        work.click()
+        app.buttons["Save"].click()
+        waitForProblem(containing: "refused", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "refused")
+        XCTAssertTrue(work.isSelected)
+        app.buttons["task-list-tasks"].click()
+        replaceTitle("Keep here", in: app)
+        save(in: app)
+        XCTAssertTrue(text("Keep here", in: app).waitForExistence(timeout: 5))
+        openTask("Keep here", in: app)
+        XCTAssertTrue(app.buttons["task-list-tasks"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["task-list-tasks"].isSelected)
+    }
+
+    func testPendingMoveClosesWithWarningAndBlocksAnotherMove() {
+        let app = launchTasks()
+        openTask("Tax return", in: app)
+        replaceTitle("unconfirmed refused", in: app)
+        let work = app.buttons["task-list-work-tasks"]
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        work.click()
+        saveWithoutAnswer(in: app)
+        let warning = app.staticTexts["task-move-notice"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        openTask("Water the plants", in: app)
+        XCTAssertFalse(work.exists)
+        XCTAssertTrue(titleField(app).isEnabled)
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(warning.exists)
     }
 
     func testConflict() {

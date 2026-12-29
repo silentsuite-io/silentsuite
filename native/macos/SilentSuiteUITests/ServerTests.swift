@@ -643,6 +643,72 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
 
+    func testVerifyTaskMove() throws {
+        _ = try setting("TASK_MOVE_USER")
+        let app = launch()
+        func enter() throws {
+            try signIn(app, user: "TASK_MOVE_USER")
+            XCTAssertTrue(app.buttons["Tasks"].firstMatch.waitForExistence(timeout: 60))
+            app.buttons["Tasks"].firstMatch.click()
+            XCTAssertTrue(text("Parent", in: app).waitForExistence(timeout: 60))
+        }
+        func list(_ name: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'task-list-' AND label == %@", name)).firstMatch
+        }
+        func move(_ title: String, from source: String, to destination: String) {
+            XCTAssertTrue(list(source).waitForExistence(timeout: 30), app.debugDescription)
+            XCTAssertTrue(list(source).isSelected)
+            list(destination).click()
+            XCTAssertTrue(app.staticTexts["task-move-summary"].waitForExistence(timeout: 5))
+            XCTAssertTrue(list(destination).isSelected)
+            app.buttons["Save"].click()
+            XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 60), app.debugDescription)
+            XCTAssertTrue(text(title, in: app).waitForExistence(timeout: 30))
+            XCTAssertFalse(app.staticTexts["task-move-notice"].exists)
+        }
+
+        try enter()
+        app.buttons["Add task list"].click()
+        let field = app.textFields["list-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("Trips")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.checkBoxes["Trips"].waitForExistence(timeout: 30))
+        for title in ["Parent", "Child"] {
+            openTask(title, in: app)
+            XCTAssertTrue(app.staticTexts["task-linked"].waitForExistence(timeout: 10))
+            XCTAssertFalse(list("Trips").exists)
+            XCTAssertTrue(titleField(app).isEnabled)
+            app.buttons["Cancel"].firstMatch.click()
+            XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        }
+        openTask("Errand", in: app)
+        replaceTitle("Post office", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 60))
+        XCTAssertTrue(text("Post office", in: app).waitForExistence(timeout: 30))
+        XCTAssertFalse(text("Errand", in: app).exists)
+        try signal("task-renamed", expecting: "true")
+        openTask("Post office", in: app)
+        replaceTitle("Buy stamps", in: app)
+        move("Buy stamps", from: "Fixture tasks", to: "Trips")
+        XCTAssertFalse(text("Post office", in: app).exists)
+        openTask("Untouched", in: app)
+        move("Untouched", from: "Fixture tasks", to: "Trips")
+        try signal("task-moved", expecting: "2")
+        signOut(app)
+        try enter()
+        for title in ["Buy stamps", "Untouched"] {
+            XCTAssertTrue(text(title, in: app).waitForExistence(timeout: 30))
+            openTask(title, in: app)
+            move(title, from: "Trips", to: "Fixture tasks")
+        }
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 10))
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testVerifyTaskSessionLoss() throws {
         let app = launch(arguments: ["--slow-import-batches"])
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ics")

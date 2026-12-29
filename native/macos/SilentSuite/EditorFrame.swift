@@ -116,9 +116,13 @@ final class EditorState {
             } catch CoreError.Unsupported where splitting, CoreError.InvalidInput where splitting {
                 problem = .other(String(localized: "This series can’t be split safely. Review the schedule or choose another option."))
             } catch {
-                problem = .other(moving
-                    ? String(localized: "Cannot confirm this move. Sync and review both calendars before trying again.")
-                    : message(for: error))
+                if moving, case .task = window.editor {
+                    problem = .other(String(localized: "Cannot confirm this move. Sync and review both task lists."))
+                } else {
+                    problem = .other(moving
+                        ? String(localized: "Cannot confirm this move. Sync and review both calendars before trying again.")
+                        : message(for: error))
+                }
             }
         }
     }
@@ -141,6 +145,7 @@ struct EditorFrame<Fields: View>: View {
     let adopt: () async -> Void
     var eventSummary: String? = nil
     var movingEvent = false
+    var movingTask = false
     @ViewBuilder let fields: Fields
 
     @Environment(\.dismiss) private var dismiss
@@ -259,7 +264,7 @@ struct EditorFrame<Fields: View>: View {
             if isStored && editor.canWrite {
                 Button("Delete", role: .destructive, action: delete)
                     .buttonStyle(WebButton(kind: .danger))
-                    .disabled(!canSend)
+                    .disabled(!canSend || movingTask)
             }
             Spacer()
             if editor.isBusy { ProgressView().controlSize(.small) }
@@ -287,6 +292,10 @@ struct EditorFrame<Fields: View>: View {
             Icon(.triangleAlert, 16).foregroundStyle(Look.Shade.amber500)
             Group {
                 switch problem {
+                case .conflict where movingTask:
+                    Text("The task changed or already exists there. Sync and review both lists.")
+                case .refused(let reason) where movingTask:
+                    Text("\(message(for: reason)) Sync and review both task lists.")
                 case .conflict where movingEvent:
                     Text("The event changed or already exists there. Sync and review both calendars.")
                 case .refused(let reason) where movingEvent:

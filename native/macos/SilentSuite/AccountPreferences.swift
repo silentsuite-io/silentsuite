@@ -12,6 +12,7 @@ final class AccountPreferences {
     // A partial move outlives its editor, but never this account.
     var moveNotice: String?
     var noteMoveNotice: String?
+    var taskMoveNotice: String?
     private(set) var problem: String?
     private(set) var status: LocalizedStringResource?
     private(set) var reachedServer = false

@@ -415,6 +415,13 @@ private struct AccessBar: View {
                     Button("Dismiss") { model.preferences.noteMoveNotice = nil }
                 }
             }
+            if case .signedIn = model.session, !model.isLocked, let notice = model.preferences.taskMoveNotice {
+                Banner(icon: .triangleAlert, multiline: true) {
+                    Text(verbatim: notice).accessibilityIdentifier("task-move-notice")
+                    Spacer()
+                    Button("Dismiss") { model.preferences.taskMoveNotice = nil }
+                }
+            }
             if !model.waiting.isEmpty && !model.isLocked {
                 let reason = model.planWaitMessage
                 Banner(icon: .cloudOff, multiline: reason != nil) {
