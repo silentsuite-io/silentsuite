@@ -45,11 +45,14 @@ fn field(name: &str) -> Option<&'static str> {
     match name {
         "X-ANNIVERSARY" | "X-EVOLUTION-ANNIVERSARY" => Some("anniversary"),
         "X-GENDER" | "X-WAB-GENDER" => Some("gender"),
-        "X-AIM" | "X-JABBER" | "X-SKYPE" | "X-SKYPE-USERNAME" | "X-MSN" | "X-YAHOO" | "X-ICQ" | "X-SIP" | "X-GOOGLE-TALK" | "X-GADUGADU" | "X-GROUPWISE" => Some("im"),
+        "X-AIM" | "X-JABBER" | "X-SKYPE" | "X-SKYPE-USERNAME" | "X-MSN" | "X-YAHOO" | "X-ICQ"
+        | "X-SIP" | "X-GOOGLE-TALK" | "X-GADUGADU" | "X-GROUPWISE" => Some("im"),
         "X-NICKNAME" => Some("nickname"),
         "X-YOMI-LASTNAME" => Some("phoneticFamily"),
         "X-YOMI-FIRSTNAME" => Some("phoneticGiven"),
-        "X-SPOUSE" | "X-ABRELATEDNAMES" | "X-MANAGER" | "X-ASSISTANT" | "X-EVOLUTION-SPOUSE" => Some("relationship"),
+        "X-SPOUSE" | "X-ABRELATEDNAMES" | "X-MANAGER" | "X-ASSISTANT" | "X-EVOLUTION-SPOUSE" => {
+            Some("relationship")
+        }
         "X-SOCIALPROFILE" => Some("social"),
         _ => FIELDS.iter().find(|(_, key)| *key == name).map(|p| p.0),
     }
@@ -61,8 +64,16 @@ fn text(key: &str, prop: &Property) -> bool {
     }
     !matches!(
         key,
-        "website" | "social" | "im" | "calendar" | "availability" | "calendarAddress"
-            | "directory" | "member" | "gender" | "coordinates"
+        "website"
+            | "social"
+            | "im"
+            | "calendar"
+            | "availability"
+            | "calendarAddress"
+            | "directory"
+            | "member"
+            | "gender"
+            | "coordinates"
     )
 }
 
@@ -71,7 +82,9 @@ fn absolute(value: &str) -> bool {
         return false;
     };
     scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
 }
 
 fn parameter(label: &str) -> String {
@@ -118,8 +131,11 @@ impl Card {
                 continue;
             }
             let value = if prop.name == "NICKNAME" {
-                prop.texts().iter().map(|s| s.replace('\\', "\\\\").replace(',', "\\,"))
-                    .collect::<Vec<_>>().join(",")
+                prop.texts()
+                    .iter()
+                    .map(|s| s.replace('\\', "\\\\").replace(',', "\\,"))
+                    .collect::<Vec<_>>()
+                    .join(",")
             } else if text(key, &prop) || prop.encoding().is_some() {
                 prop.text()
             } else {
@@ -128,16 +144,29 @@ impl Card {
             if value.trim().is_empty() {
                 continue;
             }
-            let kind = labels.get_or_insert_with(|| self.labels()).get(&prop.group).filter(|s| !s.is_empty()).cloned()
+            let kind = labels
+                .get_or_insert_with(|| self.labels())
+                .get(&prop.group)
+                .filter(|s| !s.is_empty())
+                .cloned()
                 .or_else(|| prop.parameter("SERVICE-TYPE").map(|s| service(&s)))
                 .or_else(|| prop.parameter("TYPE"))
-                .unwrap_or_else(|| if prop.name == "X-SPOUSE" { "spouse".into() } else { String::new() });
-            rows.push((at, ContactField {
-                stored_row: None,
-                field: key.to_owned(),
-                value,
-                kind,
-            }));
+                .unwrap_or_else(|| {
+                    if prop.name == "X-SPOUSE" {
+                        "spouse".into()
+                    } else {
+                        String::new()
+                    }
+                });
+            rows.push((
+                at,
+                ContactField {
+                    stored_row: None,
+                    field: key.to_owned(),
+                    value,
+                    kind,
+                },
+            ));
         }
         rows
     }
@@ -164,9 +193,16 @@ impl Card {
         }
         for row in &typed[first..] {
             let name = row.name()?;
-            let at = self.lines.iter().rposition(|l| boundary(&l.text) == Some(false))
+            let at = self
+                .lines
+                .iter()
+                .rposition(|l| boundary(&l.text) == Some(false))
                 .ok_or_else(|| invalid("missing end of contact"))?;
-            let header = if name == "RELATED" { "RELATED;VALUE=text" } else { name };
+            let header = if name == "RELATED" {
+                "RELATED;VALUE=text"
+            } else {
+                name
+            };
             self.lines.insert(at, Line::new(format!("{header}:")));
             row.replace_value(self, at);
             if !row.kind.is_empty() {
@@ -207,7 +243,10 @@ impl Card {
 
 impl ContactField {
     fn name(&self) -> Result<&'static str> {
-        FIELDS.iter().find(|p| p.0 == self.field).map(|p| p.1)
+        FIELDS
+            .iter()
+            .find(|p| p.0 == self.field)
+            .map(|p| p.1)
             .ok_or_else(|| invalid("unknown contact field"))
     }
 
@@ -280,7 +319,9 @@ pub(crate) fn check(
     for row in rows {
         row.name()?;
         let old = if let Some(index) = row.place() {
-            let old = before.get(index).ok_or_else(|| invalid("unknown stored property"))?;
+            let old = before
+                .get(index)
+                .ok_or_else(|| invalid("unknown stored property"))?;
             if last == Some(index) || old.field != row.field {
                 return Err(invalid("contact property changed identity"));
             }
@@ -302,13 +343,23 @@ pub(crate) fn check(
 }
 
 fn internal(name: &str) -> bool {
-    name.starts_with("X-SILENTSUITE-") || name.starts_with("X-EVOLUTION-DEST-") || matches!(
-        name,
-        "X-EVOLUTION-FILE-AS" | "X-EVOLUTION-LIST" | "X-EVOLUTION-LIST-NAME"
-            | "X-EVOLUTION-LIST-SHOW-ADDRESSES" | "X-EVOLUTION-BOOK-UID" | "X-MOZILLA-HTML"
-            | "X-ABUID" | "X-ABADR" | "X-ABSHOWAS" | "X-IMAGEHASH" | "X-IMAGETYPE"
-            | "X-SHARED-PHOTO-DISPLAY-PREF"
-    )
+    name.starts_with("X-SILENTSUITE-")
+        || name.starts_with("X-EVOLUTION-DEST-")
+        || matches!(
+            name,
+            "X-EVOLUTION-FILE-AS"
+                | "X-EVOLUTION-LIST"
+                | "X-EVOLUTION-LIST-NAME"
+                | "X-EVOLUTION-LIST-SHOW-ADDRESSES"
+                | "X-EVOLUTION-BOOK-UID"
+                | "X-MOZILLA-HTML"
+                | "X-ABUID"
+                | "X-ABADR"
+                | "X-ABSHOWAS"
+                | "X-IMAGEHASH"
+                | "X-IMAGETYPE"
+                | "X-SHARED-PHOTO-DISPLAY-PREF"
+        )
 }
 
 pub(crate) fn other(content: &str) -> Vec<crate::types::OtherContactField> {
@@ -324,19 +375,25 @@ pub(crate) fn other(content: &str) -> Vec<crate::types::OtherContactField> {
             continue;
         }
         let line = &card.lines[at].text;
-        if line.len() > 1_000_000 || outside_quotes(line, ':').next().is_none()
+        if line.len() > 1_000_000
+            || outside_quotes(line, ':').next().is_none()
             || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         {
             continue;
         }
         let value = if prop.encoding().is_none()
-            && prop.parameter("VALUE").is_none_or(|v| v.eq_ignore_ascii_case("text"))
+            && prop
+                .parameter("VALUE")
+                .is_none_or(|v| v.eq_ignore_ascii_case("text"))
         {
             prop.text()
         } else {
             prop.value.to_owned()
         };
-        fields.push(crate::types::OtherContactField { name: prop.name, value });
+        fields.push(crate::types::OtherContactField {
+            name: prop.name,
+            value,
+        });
     }
     fields
 }
