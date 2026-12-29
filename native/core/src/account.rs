@@ -1020,7 +1020,8 @@ impl Open {
         } else {
             None
         };
-        view.premium = summary.is_some_and(|a| matches!(a.plan, admission::Plan::Premium | admission::Plan::Legacy));
+        view.premium =
+            summary.is_some_and(|a| matches!(a.plan, admission::Plan::Premium | admission::Plan::Legacy));
         view.trial = summary.and_then(|a| a.trial);
         view.ended = summary.and_then(|a| a.ended);
         view.sync.copy_state = if view.is_locked {
@@ -1421,10 +1422,17 @@ fn describe(collection: &Collection, shown: &mut CollectionView) -> bool {
     let name = text(meta.as_ref().and_then(|meta| meta.name()));
     let color = text(meta.as_ref().and_then(|meta| meta.color()));
     // The web app writes the birthdays anew and would overwrite a change.
-    let marker = (shown.kind == Kind::Event).then(|| birthdays(collection)).flatten();
+    let marker = if shown.kind == Kind::Event {
+        birthdays(collection)
+    } else {
+        None
+    };
     let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly && marker.is_none();
     let generated = marker == Some(Birthdays::Active);
-    let same = shown.name == name && shown.color == color && shown.can_write == can_write && shown.birthdays == generated;
+    let same = shown.name == name
+        && shown.color == color
+        && shown.can_write == can_write
+        && shown.birthdays == generated;
     shown.birthdays = generated;
     shown.name = name;
     shown.color = color;

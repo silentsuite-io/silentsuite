@@ -397,21 +397,22 @@ impl View {
                 .map(|c| (crate::birthdays::uid(c.collection_id, c.uid), c))
                 .collect::<BTreeMap<_, _>>()
         });
-        for row in shown {
-            let Some(calendar) = self.collections.get(&row.calendar_id).filter(|c| c.birthdays) else {
-                continue;
-            };
-            let Some((_, id, _)) = read_id(&row.id) else { continue };
-            let Some(item) = calendar.items.get(id).filter(|item| !item.is_damaged) else { continue };
-            let Some(event) = crate::ical::CalendarItem::read(&item.content, "VEVENT") else { continue };
-            if !event.overrides.is_empty() { continue; }
-            let Some(uid) = event.main.property("UID") else { continue };
-            let Some(contact) = contacts.get(uid.value) else { continue };
-            let entry = crate::vcard::Card::read(&contact.item.content)
-                .and_then(|card| crate::birthdays::Entry::from_card(&card));
-            if entry.is_some_and(|b| b.matches(uid.value, &event)) {
-                row.birthday_of = Some(items::item_id(contact.collection_id, contact.uid));
+        let link = |row: &Occurrence| {
+            let calendar = self.collections.get(&row.calendar_id).filter(|c| c.birthdays)?;
+            let (_, id, _) = read_id(&row.id)?;
+            let item = calendar.items.get(id).filter(|item| !item.is_damaged)?;
+            let event = crate::ical::CalendarItem::read(&item.content, "VEVENT")?;
+            if !event.overrides.is_empty() {
+                return None;
             }
+            let uid = event.main.property("UID")?.value;
+            let contact = contacts.get(uid)?;
+            let card = crate::vcard::Card::read(&contact.item.content)?;
+            let entry = crate::birthdays::Entry::from_card(&card)?;
+            entry.matches(uid, &event).then(|| items::item_id(contact.collection_id, contact.uid))
+        };
+        for row in shown {
+            row.birthday_of = link(row);
         }
     }
 

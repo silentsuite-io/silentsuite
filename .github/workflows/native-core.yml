@@ -5,6 +5,7 @@ on:
     paths:
       - native/core/**
       - contracts/notes-markdown/v1-vectors.json
+      - contracts/birthday-calendar/v1-vectors.json
       - desktop/test/fixtures/**
       - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
@@ -41,6 +42,7 @@ on:
     paths:
       - native/core/**
       - contracts/notes-markdown/v1-vectors.json
+      - contracts/birthday-calendar/v1-vectors.json
       - desktop/test/fixtures/**
       - desktop/test/platform/windows-fixture-trust.ps1
       - packages/core/fixtures/item-format/**
