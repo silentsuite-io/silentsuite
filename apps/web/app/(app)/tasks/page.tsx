@@ -514,7 +514,7 @@ function TaskQuickAdd() {
         <button
           type="submit"
           disabled={!title.trim() || !canWrite || pending || dueDate === null}
-          className={`${!title.trim() ? 'max-md:invisible' : ''} rounded-lg bg-emerald-700 px-4 py-2 max-md:min-h-[44px] text-sm font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${canWrite ? 'hover:bg-emerald-800' : ''}`}
+          className={`${!title.trim() ? 'max-md:hidden' : ''} rounded-lg bg-emerald-700 px-4 py-2 max-md:min-h-[44px] text-sm font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${canWrite ? 'hover:bg-emerald-800' : ''}`}
           title={!canWrite ? readOnlyTitle : undefined}
         >
           {tp('add')}
@@ -1574,7 +1574,6 @@ function TaskSkeleton() {
 
 export default function TasksPage() {
   const t = useTranslations('Collections')
-  const android = useTranslations('AndroidSettings')
   const navigation = useTranslations('Navigation')
   const taskText = useTranslations('TasksWorkspace')
   const tp = useTranslations('TasksPage')
@@ -1641,7 +1640,7 @@ export default function TasksPage() {
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          {isAndroidBundle && !hasOfflineCopy ? android('offline') : tp(hasOfflineCopy && canWrite ? 'offlineWithCopy' : 'offline')}
+          {!hasOfflineCopy ? tp('offline') : canWrite ? tp('offlineWithCopy') : navigation('offline')}
         </div>
       )}
 

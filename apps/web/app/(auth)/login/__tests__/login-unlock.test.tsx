@@ -1,6 +1,6 @@
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import LoginPage from '../page'
 
 const replace = vi.fn()
@@ -60,7 +60,15 @@ describe('remembered sign-in', () => {
 
   it('defaults on in the account-bound Android view and can be turned off', async () => {
     build.android = true
-    renderWithIntl(<LoginPage />)
+    vi.useFakeTimers()
+    try {
+      renderWithIntl(<LoginPage />)
+      // The password form appears only after Android session handoff gives up.
+      expect(screen.queryByLabelText(/keep me signed in/i)).not.toBeInTheDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    } finally {
+      vi.useRealTimers()
+    }
     const remember = screen.getByLabelText(/keep me signed in/i)
     expect(remember).toBeChecked()
     fireEvent.click(remember)

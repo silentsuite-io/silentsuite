@@ -8,7 +8,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.drawable.ColorDrawable
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -68,6 +68,7 @@ import java.util.concurrent.atomic.AtomicLong
  * for it and can only name the server it already had checked. Nothing here saves the view's state, so no credential reaches saved state or intents.
  */
 class WebSignInActivity : BaseActivity() {
+    override val firstRunBackground get() = true
     override val statusBarMatchesPage get() = true
 
     private val unsyncedNotes = UnsyncedNotesEntry(this)
@@ -103,8 +104,6 @@ class WebSignInActivity : BaseActivity() {
         // A recreated page has lost its sign-in. After process death the login screen may also restart
         // without taking this result (Android's Add account), so the sign-in starts again from there.
         if (savedInstanceState != null) return restart()
-        // The page's own heading is enough. The title stays set for screen readers.
-        supportActionBar?.setDisplayShowTitleEnabled(false)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val view = webView
@@ -128,10 +127,6 @@ class WebSignInActivity : BaseActivity() {
             WebSystemBars.listen(view, bundle) { dark ->
                 if (webView === view && webDarkTheme != dark) {
                     webDarkTheme = dark
-                    // The bar follows the page's own light or dark choice, like the system bars.
-                    supportActionBar?.setBackgroundDrawable(
-                        ColorDrawable(ContextCompat.getColor(pageColors(dark), R.color.semantic_background))
-                    )
                     invalidateOptionsMenu()
                 }
             }
@@ -203,6 +198,7 @@ class WebSignInActivity : BaseActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 pageShown = true
                 WebSystemBars.observeTheme(view)
+                if (intent.getBooleanExtra(EXTRA_AFTER_SIGNUP, false)) showSignupNote(view)
                 val (load, marker) = servedMarker ?: return
                 if (load != loads.get()) return
                 // An error page or a network document at the same address cannot carry this marker.
@@ -224,11 +220,38 @@ class WebSignInActivity : BaseActivity() {
         }
         view.webChromeClient = WebChromeClient()
         // The keyboard must not cover the password field; BaseActivity only pads for the system bars.
+        view.setBackgroundColor(Color.TRANSPARENT)
+        // The page reserves its first row for the theme switch and this native menu.
+        val toolbar = Toolbar(this).apply {
+            id = androidx.appcompat.R.id.action_bar
+            setContentInsetsAbsolute(0, 0)
+        }
         setContentView(FrameLayout(this).apply {
             addView(view)
+            addView(toolbar, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, resources.getDimensionPixelSize(R.dimen.touch_target_min),
+                android.view.Gravity.TOP or android.view.Gravity.END))
             applySystemBarInsetsAsPadding(includeIme = true)
         })
+        setSupportActionBar(toolbar)
+        supportActionBar?.setDisplayShowTitleEnabled(false)
         view.loadUrl(bundle.originUrl + bundle.startPath)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_AFTER_SIGNUP, false)) {
+            setIntent(intent)
+            webView?.let(::showSignupNote)
+        }
+    }
+
+    private fun showSignupNote(view: WebView) {
+        // Only a presentation flag crosses into the fresh sign-in profile.
+        view.evaluateJavascript("""
+            document.documentElement.dataset.afterSignup = '1';
+            window.dispatchEvent(new Event('androidsignupcomplete'));
+        """.trimIndent(), null)
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
@@ -434,6 +457,7 @@ class WebSignInActivity : BaseActivity() {
     }
 
     companion object {
+        const val EXTRA_AFTER_SIGNUP = "afterSignup"
         const val EXTRA_ACCOUNT = "account"
         const val EXTRA_CREATION_ID = "creationId"
         /** The page cannot run on this device; the native form still can. */

@@ -604,6 +604,12 @@
 /* ---------------------------------------------------------------------------
    9. MONTH VIEW – clean day cells with compact event chips
    --------------------------------------------------------------------------- */
+/* Keep edge gestures in the month and place the incoming rows immediately. */
+.sx-silentsuite-calendar .sx__view-container:has(.sx__month-grid-wrapper) {
+  overscroll-behavior-y: contain;
+  scroll-behavior: auto;
+}
+
 .sx-silentsuite-calendar .sx__month-grid-wrapper {
   background: rgb(var(--background));
 }
@@ -1215,6 +1221,11 @@ body.is-drag-moving * {
   .bottom-nav-safe {
     padding-bottom: env(safe-area-inset-bottom);
   }
+}
+
+/* Let the Android window continue behind the system bars. */
+html:has([data-android-first-run]), body:has([data-android-first-run]) {
+  background: transparent;
 }
 
 html[data-android-insets] {

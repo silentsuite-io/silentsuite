@@ -1,5 +1,6 @@
 'use client'
 
+import { SettingsPremiumCard } from '@/app/components/premium-offer'
 import { AndroidSettingsList } from './android/settings-list'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect } from 'react'
@@ -29,6 +30,7 @@ export default function SettingsPage() {
 
   return (
     <div className={`max-w-2xl space-y-4${isDesktopBundle || isAndroidBundle ? '' : ' lg:hidden'}`}>
+      <SettingsPremiumCard />
       {/* The sidebar holds the checklist from md up; phones get it here. */}
       {!isAndroidBundle && !isIOSStore && <OnboardingChecklistAt width="below-md" />}
       {isAndroidBundle ? <AndroidSettingsList /> : <SettingsNav variant="overview" pathname="/settings" />}

@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
-import { Check, Crown, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Crown, X } from 'lucide-react'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { wholeEuros } from '@/app/lib/annual-offer-presentation'
 import { fetchAuthenticatedAccountOffer } from '@/app/lib/billing-v2'
 import { BILLING_API_URL } from '@/app/lib/config'
+import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
+import { isSelfHosted } from '@/app/lib/self-hosted'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePremiumStore } from '@/app/stores/use-premium-store'
@@ -18,11 +21,13 @@ const BENEFITS = ['collections', 'sharing', 'connectedCalendars', 'contacts', 's
 /** "Don't show again" keeps only the crown, in this browser. */
 const SMALL_BUTTON_KEY = 'silentsuite-premium-button'
 
-export function PremiumBenefits() {
+export function PremiumBenefits({ benefits = BENEFITS }: {
+  benefits?: readonly (typeof BENEFITS[number] | 'moreNotes' | 'webCalendars')[]
+}) {
   const t = useTranslations('Premium')
   return (
     <ul className="space-y-2 text-left text-sm text-[rgb(var(--foreground))]">
-      {BENEFITS.map(benefit => (
+      {benefits.map(benefit => (
         <li key={benefit} className="flex gap-2.5">
           <Check className="mt-0.5 h-4 w-4 shrink-0 text-[rgb(var(--primary-text))]" aria-hidden="true" />
           <span>{t(`benefits.${benefit}`)}</span>
@@ -49,7 +54,9 @@ function PremiumPrice() {
   return <p className="mt-1 min-h-5 text-sm text-[rgb(var(--primary-text))]">{price && t('price', { price })}</p>
 }
 
-function GetPremium({ onClose }: { onClose: () => void }) {
+function GetPremium({ onClose, className, children }: {
+  onClose?: () => void; className?: string; children?: React.ReactNode
+}) {
   const t = useTranslations('Premium')
   return (
     <DesktopBrowserLink
@@ -57,16 +64,51 @@ function GetPremium({ onClose }: { onClose: () => void }) {
       onClick={(event) => {
         if (event.metaKey || event.ctrlKey || event.shiftKey) return
         usePremiumStore.setState({ checkoutRequested: true })
-        onClose()
+        onClose?.()
       }}
-      className="mt-5 flex min-h-11 w-full items-center justify-center rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
+      className={className ?? "mt-5 flex min-h-11 w-full items-center justify-center rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"}
     >
-      {t('get')}
+      {children ?? t('get')}
     </DesktopBrowserLink>
   )
 }
 
 const QUIET = 'mt-2 min-h-11 px-3 text-sm text-[rgb(var(--muted))] underline underline-offset-4 hover:text-[rgb(var(--foreground))]'
+
+/** The Android card explains benefits in place. Store builds must not direct users to web checkout. */
+export function SettingsPremiumCard({ wideOnly = false }: { wideOnly?: boolean }) {
+  const t = useTranslations('Premium')
+  const free = useAuthStore(s => !!s.user && s.user.id !== 'self-hosted' && s.hostedPlan === 'free'
+    && !!s.subscriptionStatus && s.subscriptionStatus !== 'billing_unavailable')
+  if (!free || isSelfHosted || isIOSStore || isDesktopBundle || (isAndroidBundle && isAndroidOwnServer())) return null
+
+  const card = 'rounded-2xl border border-[rgb(var(--primary))]/30 bg-[rgb(var(--primary))]/10 text-[rgb(var(--foreground))]'
+  const action = 'flex cursor-pointer items-center gap-3 rounded-2xl p-4 hover:bg-[rgb(var(--primary))]/5 focus-visible:outline-2 focus-visible:outline-[rgb(var(--focus-ring))]'
+  const content = <>
+    <Crown aria-hidden className="h-6 w-6 shrink-0 text-[rgb(var(--primary-text))]" />
+    <span className="flex-1">
+      <span className="block text-lg font-semibold">{t('upgrade')}</span>
+      <span className="mt-1 block text-sm">{t('benefits.collections')}</span>
+      <span className="block text-sm">{t('benefits.sharing')}</span>
+    </span>
+  </>
+  if (isAndroidBundle) return (
+    <details className={card + ' group'}>
+      <summary className={action + ' list-none [&::-webkit-details-marker]:hidden'}>
+        {content}
+        <ChevronDown aria-hidden className="h-5 w-5 shrink-0 group-open:rotate-180" />
+      </summary>
+      <div className="px-4 pb-4"><PremiumBenefits benefits={['moreNotes', 'webCalendars']} /></div>
+    </details>
+  )
+  return (
+    <GetPremium className={card + ' ' + action + (wideOnly ? ' max-lg:hidden' : '')}>
+      {content}
+      <ChevronRight aria-hidden className="h-5 w-5 shrink-0" />
+    </GetPremium>
+  )
+}
+
 const CLOSE = 'absolute right-1 top-1 grid h-11 w-11 place-items-center rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'
 
 /** Header button for Free accounts, with the reasons for Premium one click away. */

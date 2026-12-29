@@ -79,6 +79,7 @@ open class LoginActivity : BaseActivity() {
         val claim: SignupContinuationRegistry.ClaimRef,
     )
 
+    override val firstRunBackground get() = true
     override val statusBarMatchesPage get() = true
 
     private lateinit var authenticatorResponse: AuthenticatorResponseController
@@ -399,12 +400,13 @@ open class LoginActivity : BaseActivity() {
         requestWebSignIn()
     }
 
-    private fun requestWebSignIn() {
+    private fun requestWebSignIn(afterSignup: Boolean = false) {
         if (webSignInLaunching || credentialsTransactionPending || currentDestination() != Destination.CHOICE ||
             lifecycle.currentState != Lifecycle.State.RESUMED) return
         webSignInLaunching = true
         // A signup return can bring this screen in front of an open web sign-in: reuse that one.
         webSignIn.launch(WebSignInActivity.newIntent(this)
+            .putExtra(WebSignInActivity.EXTRA_AFTER_SIGNUP, afterSignup)
             .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION))
     }
 
@@ -500,7 +502,7 @@ open class LoginActivity : BaseActivity() {
                 if (operationOwnsPresentation || opensWebSignIn) {
                     if (SignupContinuationRegistry.markHandled(token, admission.flowId)) {
                         completeSignupTransportWithoutGuidance()
-                        if (opensWebSignIn) requestWebSignIn()
+                        if (opensWebSignIn) requestWebSignIn(afterSignup = true)
                     }
                     return
                 }

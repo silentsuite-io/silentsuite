@@ -112,7 +112,7 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
           onClick={() => setOpen((value) => !value)}
           className="no-min-size inline-flex min-h-10 max-w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-lg font-semibold text-[rgb(var(--foreground))] transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
       >
-          <span className="truncate">{label}</span>
+          <span aria-live="polite" className="truncate">{label}</span>
           <ChevronDown aria-hidden="true" className={`h-4 w-4 shrink-0 text-[rgb(var(--muted))] transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} />
         </button>
       </h2>

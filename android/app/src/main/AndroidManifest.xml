@@ -345,7 +345,7 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|assetsPaths|fontScale|density|locale|layoutDirection"
             android:exported="false"
             android:label="@string/login_title"
-            android:theme="@style/AppTheme.Material3.FirstRun"
+            android:theme="@style/AppTheme.Material3.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.webapp.WebAppActivity"

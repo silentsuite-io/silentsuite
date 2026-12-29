@@ -224,6 +224,7 @@ export const androidSettingsReadResults = {
   }).strict(),
   readPresentation: z.object({
     guideOffer: z.literal(true).optional(),
+    guidePending: z.literal(true).optional(),
     destination: z.literal(true).optional(),
     unsyncedNotes: z.literal(true).optional(),
     connectedCalendarsEnabled: z.boolean().optional(),

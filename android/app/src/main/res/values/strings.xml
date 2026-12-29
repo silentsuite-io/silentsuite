@@ -350,6 +350,8 @@
     <string name="post_login_stage_prepare">Android apps</string>
     <string name="post_login_stage_ready">Ready</string>
     <string name="post_login_stepper_description">Setup progress, step %1$d of 3, %2$s</string>
+    <string name="post_login_web_access">Android will ask for access so you can use the following data in your phone’s apps: %1$s.</string>
+    <string name="post_login_web_reminders">Allow notifications to receive reminders and sync alerts.</string>
     <string name="post_login_web_progress">Setting up…</string>
     <string name="post_login_creating_title">Let\'s repair this setup</string>
     <string name="post_login_creating_body">Account creation was interrupted before setup finished. Remove this incomplete account and sign in again.</string>
