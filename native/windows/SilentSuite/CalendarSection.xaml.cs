@@ -91,7 +91,7 @@ public sealed partial class CalendarSection : Section
     }
 
     internal bool CanShowProviders => !Page.IsLocked &&
-        Page.TaskSession is SessionState.SignedIn { Hosted: true, Access: not AccountAccess.Unconfirmed };
+        Page.TaskSession is SessionState.SignedIn { Access: not AccountAccess.Unconfirmed };
 
     internal void ShowProviders()
     {

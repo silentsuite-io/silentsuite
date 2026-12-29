@@ -41,9 +41,25 @@ const proxy = createServer({
     const body = Buffer.concat(await Array.fromAsync(incoming))
     const what = existsSync(lose) && readFileSync(lose, 'utf8').trim()
     const { pathname } = new URL(incoming.url, proxied)
-    if (pathname === '/api/v1/hosted-caldav/sources' && incoming.method === 'POST' &&
-        incoming.headers.authorization?.startsWith('Token ')) {
-      appendFileSync(path.join(work, 'connection-checks'), 'read\n')
+    // Serve only the fixture account's first calendar check. No provider is contacted.
+    const sample = path.join(work, 'provider-event.ics')
+    if (existsSync(sample) && incoming.method === 'POST' && incoming.headers.authorization?.startsWith('Token ')) {
+      const sourceId = '00000000-0000-4000-8000-000000000003'
+      const json = data => answer.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(data))
+      if (pathname === '/api/v1/hosted-caldav/sources') {
+        appendFileSync(path.join(work, 'connection-checks'), 'read\n')
+        return json({ enabled: true, sources: [{
+          sourceId, state: 'active', epoch: 1, revision: 1, label: 'Fixture provider',
+          lastSuccess: new Date().toISOString(), stale: false, pending: 2, atCapacity: false,
+          rights: ['read'], capabilities: ['read'],
+        }] })
+      }
+      if (pathname === `/api/v1/hosted-caldav/sources/${sourceId}/changes`) {
+        return json({ targetRevision: 1, reset: true, stale: false, nextCursor: null, removals: [], upserts: [{
+          resourceId: '00000000-0000-4000-8000-000000000001', version: '11111111-1111-4111-8111-111111111111',
+          rights: ['read'], ics: readFileSync(sample, 'utf8'),
+        }] })
+      }
     }
     // The Settings tests stop before requesting any key or codes. Even a
     // regression must never put a live setup response in the test window.

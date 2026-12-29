@@ -149,14 +149,28 @@ Check 'a real account from sign-in to sign-out' {
     Set-Server
     Send-Password 'wrong'
     Wait-Name 'Wrong name or password.' | Out-Null
-    Send-Password $env:SS_FIXTURE_PASSWORD
-    Wait-Event 'Müller 日本' | Out-Null
-    Wait-Name 'Fixture calendar' | Out-Null
-    Save-Screenshot 'real-week'
-    Wait-Synced
-    Wait-For 'calendar connections checked before opening Settings' {
-        Test-Path "$env:SS_FIXTURE_WORK/connection-checks"
-    } | Out-Null
+    $sample = "$env:SS_FIXTURE_WORK/provider-event.ics"
+    try {
+        $eventText = (New-Text 'Studio visit').Replace('T100000', 'T140000').Replace('T110000', 'T150000')
+        Set-Content -LiteralPath $sample -Value $eventText -Encoding utf8NoBOM -NoNewline
+        Send-Password $env:SS_FIXTURE_PASSWORD
+        Wait-Event 'Müller 日本' | Out-Null
+        Wait-Name 'Fixture calendar' | Out-Null
+        Save-Screenshot 'real-week'
+        Wait-Synced
+        Wait-For 'calendar connections checked before opening Settings' {
+            Test-Path "$env:SS_FIXTURE_WORK/connection-checks"
+        } | Out-Null
+        $source = Wait-Id 'ProviderCalendar0'
+        Assert ($source.Current.Name -eq 'Fixture provider' -and $source.Current.HelpText -like '*Pending changes (2)*') 'own-server source status'
+        Open-Event 'Studio visit'
+        Wait-Name 'Connected event · View only' | Out-Null
+        Wait-Name 'Event (read-only)' | Out-Null
+        Assert (-not (Find-Id 'SaveButton') -and -not (Find-Id 'DeleteButton')) 'provider preview only'
+        Save-Screenshot 'real-connected-event'
+        Invoke-Element (Wait-Id 'CloseButton')
+        Wait-Closed
+    } finally { Remove-Item -LiteralPath $sample -ErrorAction Ignore }
     $script:privateView = $true
     Open-Preferences 'Security'
     Wait-For 'enrollment is available after sync' { (Find-Id 'EnableTwoFactor').Current.IsEnabled } | Out-Null
