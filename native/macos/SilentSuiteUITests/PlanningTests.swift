@@ -87,6 +87,12 @@ final class PlanningTests: AppTestCase {
         let duration = app.textFields["planning-duration"]
         XCTAssertTrue(duration.waitForExistence(timeout: 5))
         XCTAssertEqual(duration.value as? String, "30")
+        type("55", into: duration)
+        app.buttons["planning-cancel"].click()
+        XCTAssertTrue(duration.waitForNonExistence(timeout: 5))
+        place.click()
+        XCTAssertTrue(duration.waitForExistence(timeout: 5))
+        XCTAssertEqual(duration.value as? String, "30")
         let add = app.buttons["planning-add"]
         for invalid in ["4", "1441"] {
             type(invalid, into: duration)

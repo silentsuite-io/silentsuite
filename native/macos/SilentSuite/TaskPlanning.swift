@@ -29,6 +29,7 @@ final class TaskPlanning {
     private(set) var refresh = 0
 
     struct Slot {
+        let id = UUID()
         let task: TaskEntry
         let zone: String
         var start: Date  // Wall clock in GMT, like the event editor.

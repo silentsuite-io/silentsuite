@@ -45,7 +45,7 @@ jobs:
   app:
     runs-on: macos-15
     # Leave room for the reminder suite and failure screenshots after the UI tests.
-    timeout-minutes: 155
+    timeout-minutes: 175
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -77,18 +77,27 @@ jobs:
           # The certificate stays trusted until GitHub discards this machine.
           sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$RUNNER_TEMP/test-ca/ca.pem"
       - name: Build and test
-        timeout-minutes: 130
+        timeout-minutes: 95
         run: |
           sw_vers
           xcodebuild -version
           # "Keyboard navigation" of System Settings, for KeyboardTests.
           defaults write -g AppleKeyboardUIMode -int 3
           swift native/macos/test/screen.swift & trap 'kill %1' EXIT
-          node native/macos/test/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
-            xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
+          # Preserve the demo result bundle even if the server suite times out.
+          xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
             -destination 'platform=macOS,arch=arm64' -skip-testing:SilentSuiteUITests/ReminderTests \
-            -skip-testing:SilentSuiteUITests/PictureTests \
+            -skip-testing:SilentSuiteUITests/PictureTests -skip-testing:SilentSuiteUITests/ServerTests \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+      - name: Test against the local server
+        if: ${{ !cancelled() }}
+        timeout-minutes: 55
+        run: |
+          swift native/macos/test/screen.swift & trap 'kill %1' EXIT
+          node native/macos/test/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
+            xcodebuild test-without-building -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
+            -destination 'platform=macOS,arch=arm64' -only-testing:SilentSuiteUITests/ServerTests \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/server.xcresult"
       # On their own, because notifications lie over the window of the other tests.
       - name: Test the reminders
         if: ${{ !cancelled() }}
@@ -118,7 +127,7 @@ jobs:
         if: always()
         run: |
           mkdir "$RUNNER_TEMP/screenshots"
-          for tests in tests reminders; do
+          for tests in tests server reminders; do
             raw="$RUNNER_TEMP/attachments-$tests"
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/$tests.xcresult" --output-path "$raw" || continue
             jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' "$raw/manifest.json" |
@@ -129,7 +138,7 @@ jobs:
       - name: Show why tests failed
         if: failure()
         run: |
-          for tests in tests reminders; do
+          for tests in tests server reminders; do
             xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/$tests.xcresult" |
               jq -r '.. | objects | select(.nodeType == "Test Case" and .result == "Failed") | "== \(.name)", (.. | objects | select(.nodeType == "Failure Message") | .name)' || true
           done | tee "$RUNNER_TEMP/screenshots/failures.txt" | cut -c1-300

@@ -215,7 +215,17 @@ struct PlanningPanel: View {
                 Text(readOnly ? "This task list is read-only." : "This task is read-only.")
                     .paragraph(.xs).foregroundStyle(Look.muted)
             }
-            if armed, let slot = Binding($plan.armed) { form(slot) }
+            if armed, let slot = plan.armed {
+                // Pickers may read or commit while SwiftUI removes the form. Never
+                // unwrap a cleared slot or apply its final edit to a reopened form.
+                form(Binding(get: {
+                    guard let current = plan.armed, current.id == slot.id else { return slot }
+                    return current
+                }, set: { updated in
+                    if plan.armed?.id == slot.id { plan.armed = updated }
+                }))
+                .id(slot.id)
+            }
         }
         .padding(.horizontal, 9).padding(.vertical, 7)
         .panel(armed ? Look.primary.opacity(0.1) : Look.background,
