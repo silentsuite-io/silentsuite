@@ -83,7 +83,7 @@ struct TaskEditor: View {
         let model = editor.model
         guard case .task(let id, false) = target, editor.window.editor == target,
               !editor.isClosed, editor.canWrite, editor.keptID == nil, !moveBlocked,
-              let details, details.taskId == id, details.canWrite, !details.hasRelations,
+              let details, details.taskId == id, details.canWrite,
               editor.revision == details.revision, form?.listID == details.draft.listId,
               owner === model.preferences, session == model.session,
               case .signedIn(_, _, let hosted, .readWrite, true) = session, !hosted || demo,
@@ -115,26 +115,37 @@ struct TaskEditor: View {
         checked = request
     }
 
+    private var hasDestinations: Bool {
+        guard let details, let request = moveRequest, checked == request else { return false }
+        return destinations.count > 1 && destinations.contains { $0.id == details.draft.listId }
+    }
+
     private var canMove: Bool {
-        guard let details, let request = moveRequest, checked == request, destinations.count > 1,
-              destinations.contains(where: { $0.id == details.draft.listId }) else { return false }
+        guard let details, !details.hasRelations, !newlyLinked, hasDestinations else { return false }
         guard let destination else { return true }
         return destination.id != details.draft.listId && destinations.contains(destination)
+    }
+
+    private func selectDestination(_ list: ItemList?) {
+        guard !editor.isBusy, destination != list else { return }
+        if destination != nil { editor.problem = nil }
+        destination = list
     }
 
     @ViewBuilder private func listField(_ details: TaskDetails) -> some View {
         let source = details.draft.listId
         if canMove {
-            TaskListSelection(lists: destinations, source: source, taskID: details.taskId, destination: $destination)
+            TaskListSelection(lists: destinations, source: source, taskID: details.taskId,
+                              destination: Binding(get: { destination }, set: selectDestination))
         } else {
             let name = editor.model.taskLists.first { $0.id == source }?.name ?? lists.first { $0.id == source }?.name
             LabeledContent("List", value: name ?? "")
-            if details.hasRelations || newlyLinked {
+            if (details.hasRelations && hasDestinations) || newlyLinked {
                 Text("Subtasks and tasks with subtasks can't be moved.")
                     .foregroundStyle(.secondary).accessibilityIdentifier("task-linked")
             }
             if destination != nil {
-                Button("Cancel move and keep edits") { destination = nil }
+                Button("Cancel move and keep edits") { selectDestination(nil) }
                     .accessibilityIdentifier("cancel-task-move")
             }
         }
@@ -309,6 +320,7 @@ struct TaskEditor: View {
     }
 
     private struct MoveUnavailable: Error {}
+    struct LinkedTask: Error {}
 
     private func move(_ original: TaskDetails, _ edits: TaskDraft, _ list: ItemList, _ request: MoveRequest,
                       _ session: SessionState, _ owner: AccountPreferences) async throws -> SaveResult {
@@ -329,7 +341,7 @@ struct TaskEditor: View {
             newlyLinked = true
             moveBlocked = true
             destination = nil
-            throw MoveUnavailable()
+            throw LinkedTask()
         }
         guard latest.canWrite, latest.taskId == original.taskId, latest.revision == original.revision,
               latest.draft == original.draft else { return .conflict }

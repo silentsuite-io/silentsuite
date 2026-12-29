@@ -101,6 +101,8 @@ final class EditorState {
                     problem = .conflict
                 case .refused(let reason, _): problem = .refused(reason)
                 }
+            } catch is TaskEditor.LinkedTask {
+                problem = .other(String(localized: "Task not moved. It now has a related task. Your edits are still here."))
             } catch CoreError.SessionEnded {
                 // Another bar says so, with a way to sign in.
             } catch CoreError.NotFound where keptID != nil && revision == nil {

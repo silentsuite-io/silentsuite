@@ -494,6 +494,8 @@ final class TaskTests: AppTestCase {
         XCTAssertEqual(titleField(app).value as? String, "refused")
         XCTAssertTrue(work.isSelected)
         app.buttons["task-list-tasks"].click()
+        XCTAssertTrue(problem(app).waitForNonExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "refused")
         replaceTitle("Keep here", in: app)
         save(in: app)
         XCTAssertTrue(text("Keep here", in: app).waitForExistence(timeout: 5))
@@ -533,6 +535,29 @@ final class TaskTests: AppTestCase {
         replaceTitle("Rescued", in: app)
         save(in: app)
         XCTAssertTrue(text("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testKeptEditOfStoredTaskCannotMove() {
+        let app = launchTasks()
+        openTask("Tax return", in: app)
+        let work = app.buttons["task-list-work-tasks"]
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        replaceTitle("unconfirmed refused", in: app)
+        saveWithoutAnswer(in: app)
+        app.buttons["Check Again"].click()
+        let edit = app.windows.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        waitForProblem(containing: "refused", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "unconfirmed refused")
+        XCTAssertFalse(work.exists)
+        XCTAssertFalse(app.popUpButtons["move-task-list"].exists)
+        replaceTitle("Recovered", in: app)
+        save(in: app)
+        XCTAssertTrue(text("Recovered", in: app).waitForExistence(timeout: 5))
+        openTask("Recovered", in: app)
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["task-list-tasks"].isSelected)
     }
 
     func testUnsavedChangeIsEditedAgain() {

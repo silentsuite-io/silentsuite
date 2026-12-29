@@ -164,6 +164,9 @@ try {
     'CATEGORIES:Money,Quarterly\r\n' + imported + '\r\nEND:VEVENT'))
   const before = requests().length
   actions.set(prefix + 'note-open', () => { noteClient('notes edit ' + noteID, 'Changed by another client') })
+  actions.set(prefix + 'link-task', () => {
+    taskClient('tasks add', task('Follow up').replace('END:VTODO', 'RELATED-TO:Errand\r\nEND:VTODO'))
+  })
   actions.set(prefix + 'task-renamed', () => {
     const tasks = JSON.parse(taskClient('tasks show'))
     return String(tasks.length === 4 && tasks.some(item => item.uid === errandID &&
@@ -207,7 +210,8 @@ try {
     const expected = ['Family picnic', ...Array.from({ length: 60 }, (_, i) => 'Welcome task ' + (i + 1))]
     assert.deepEqual(brought.map(({ content }) => content.match(/^SUMMARY:(.*)$/m)?.[1]).sort(), expected.sort())
     const movedTasks = JSON.parse(taskClient('tasks show'))
-    assert.equal(movedTasks.length, 4)
+    assert.equal(movedTasks.length, 5)
+    assert.ok(movedTasks.some(item => /^RELATED-TO:Errand\r$/m.test(item.content)))
     assert.equal(movedTasks.filter(item => item.content === unchanged).length, 1, 'a move alone must preserve every byte')
     assert.equal(movedTasks.filter(item => /^UID:Errand\r$/m.test(item.content)).length, 1)
     const errand = movedTasks.find(item => /^UID:Errand\r$/m.test(item.content))

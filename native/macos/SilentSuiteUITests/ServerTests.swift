@@ -703,6 +703,23 @@ final class ServerTests: AppTestCase {
             openTask(title, in: app)
             move(title, from: "Trips", to: "Fixture tasks")
         }
+
+        // Another client adds a child without touching the parent revision.
+        openTask("Buy stamps", in: app)
+        replaceTitle("Draft errand", in: app)
+        XCTAssertTrue(list("Trips").waitForExistence(timeout: 30))
+        list("Trips").click()
+        XCTAssertTrue(list("Trips").isSelected)
+        try signal("link-task")
+        XCTAssertTrue(text("Follow up", in: app).waitForExistence(timeout: 90), app.debugDescription)
+        XCTAssertTrue(list("Trips").waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Save"].wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.buttons["Save"].click()
+        waitForProblem(containing: "now has a related task", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "Draft errand")
+        XCTAssertFalse(list("Trips").exists)
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 10))
         app.typeKey("1", modifierFlags: [.command, .option])
         XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 10))
         signOut(app)
