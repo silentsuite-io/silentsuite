@@ -161,6 +161,7 @@ struct SettingsDetail: View {
             case .report:
                 card("Report a problem") {
                     detailText("Use the web app to report a problem or request a feature. Include the steps to reproduce it. Keep passwords, recovery codes and private entries out of the report.")
+                    if !model.isLocked { ReportPreview(model: model, state: state).id(model.session) }
                     value("App version", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
                     value("Operating system", ProcessInfo.processInfo.operatingSystemVersionString)
                     webLink()
@@ -448,6 +449,57 @@ private struct Fingerprint: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             revealed = false
             copied = false
+        }
+    }
+}
+
+private struct ReportPreview: View {
+    let model: AppModel
+    let state: WindowState
+    @State private var requested = false
+    @State private var summary: String?
+    @State private var failed = false
+
+    var body: some View {
+        if let owner = model.session, case .signedIn = owner, !model.isLocked {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(state.language.text("You can copy these details into a report. Nothing is sent automatically."))
+                    .paragraph(.xs).foregroundStyle(Look.muted)
+                Button {
+                    requested.toggle()
+                    summary = nil
+                    failed = false
+                } label: {
+                    if requested {
+                        Text(state.language.text("Hide sync details"))
+                    } else {
+                        Text(state.language.text("Show sync details"))
+                    }
+                }
+                .buttonStyle(WebButton())
+                .accessibilityIdentifier("report-preview")
+                if requested {
+                    if let summary {
+                        Text(verbatim: summary).textSelection(.enabled)
+                            .accessibilityIdentifier("report-details")
+                    } else if failed {
+                        Text(state.language.text("Sync details are unavailable."))
+                    } else {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+            }
+            .task(id: requested) {
+                guard requested else { return }
+                let details = try? await model.client.reportDetails(session: owner)
+                guard !Task.isCancelled, model.session == owner, !model.isLocked else { return }
+                if let details {
+                    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+                    summary = "SilentSuite macOS " + (version ?? "—") + "\n" + details
+                } else {
+                    failed = true
+                }
+            }
         }
     }
 }

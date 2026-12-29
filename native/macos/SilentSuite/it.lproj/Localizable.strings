@@ -459,3 +459,7 @@
 "links.uncertain" = "Una modifica non è confermata. Sincronizza e controlla i collegamenti prima di altre modifiche.";
 "Link 1 contact" = "Collega 1 contatto";
 "Link %lld contacts" = "Collega %lld contatti";
+"Show sync details" = "Mostra dettagli sincronizzazione";
+"Hide sync details" = "Nascondi dettagli sincronizzazione";
+"Sync details are unavailable." = "Dettagli della sincronizzazione non disponibili.";
+"You can copy these details into a report. Nothing is sent automatically." = "Puoi copiare questi dettagli in una segnalazione. Non viene inviato nulla in automatico.";

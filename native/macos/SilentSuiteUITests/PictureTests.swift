@@ -650,6 +650,18 @@ final class PictureTests: AppTestCase {
                 XCTAssertEqual(second.minY - first.minY, 125, accuracy: 2)
             }
             if name == "sharing" { takeSharing(width: 1280) } else { take("settings-" + name) }
+            if name == "report" {
+                let preview = app.buttons["report-preview"]
+                let details = app.staticTexts["report-details"]
+                XCTAssertFalse(details.exists)
+                preview.click()
+                XCTAssertTrue(details.waitForExistence(timeout: 5))
+                XCTAssertTrue(details.label.contains("Waiting changes:"))
+                XCTAssertFalse(details.label.contains("@"))
+                take("settings-report-details")
+                preview.click()
+                XCTAssertFalse(details.exists)
+            }
         }
         app.typeKey("1", modifierFlags: [.command, .option])
         func takeCalendarNames(width: Int) {

@@ -459,3 +459,7 @@
 "links.uncertain" = "A link change is unconfirmed. Sync and check the links before making another change.";
 "Link 1 contact" = "Link 1 contact";
 "Link %lld contacts" = "Link %lld contacts";
+"Show sync details" = "Show sync details";
+"Hide sync details" = "Hide sync details";
+"Sync details are unavailable." = "Sync details are unavailable.";
+"You can copy these details into a report. Nothing is sent automatically." = "You can copy these details into a report. Nothing is sent automatically.";
