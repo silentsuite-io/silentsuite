@@ -242,14 +242,21 @@ impl RealAccount {
             {
                 return Err(invalid("already shared"));
             }
-            let next: [u8; 32] = self.sharing_read(&owner, |open| {
-                let profile = open
-                    .account
-                    .invitation_manager()
-                    .and_then(|manager| manager.fetch_user_profile(&username))
-                    .map_err(|e| open.failure(&e))?;
-                profile.pubkey().try_into().map_err(|_| Failure::Other)
-            })?;
+            let next: [u8; 32] = self
+                .sharing_read(&owner, |open| {
+                    let manager = open
+                        .account
+                        .invitation_manager()
+                        .map_err(|e| open.failure(&e))?;
+                    let profile = match manager.fetch_user_profile(&username) {
+                        Ok(profile) => profile,
+                        Err(SdkError::NotFound(_)) => return Ok(None),
+                        Err(error) => return Err(open.failure(&error)),
+                    };
+                    let key = profile.pubkey().try_into().map_err(|_| Failure::Other)?;
+                    Ok(Some(key))
+                })?
+                .ok_or(CoreError::NotFound)?;
             if key.is_some_and(|prior| prior != next)
                 || next.as_slice() == self.invite_owner(&owner)?.owner.1.as_slice()
             {
@@ -325,11 +332,7 @@ impl RealAccount {
             .account
             .invitation_manager()
             .map_err(|_| CoreError::AccessUnconfirmed)?;
-        let level = match pending.role {
-            SharingRole::Admin => CollectionAccessLevel::Admin,
-            SharingRole::Editor => CollectionAccessLevel::ReadWrite,
-            SharingRole::Reader => CollectionAccessLevel::ReadOnly,
-        };
+        let level = access_level(pending.role);
         let mut results = Vec::new();
         for (id, _) in pending.targets {
             let status = if open.session.has_ended() || open.is_locked() {
@@ -497,4 +500,178 @@ fn invitation_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+impl RealAccount {
+    // Membership changes are direct server operations. Never replay a missing response.
+    fn manage_share(&self, owner: &SessionState) -> Result<&Open> {
+        let open = self.invite_owner(owner)?;
+        if open.next_check.is_some() {
+            return Err(CoreError::ReadOnly);
+        }
+        if !open.queue.is_empty() || open.copy.is_unread() {
+            return Err(CoreError::WaitingChanges {
+                count: open.queue.count().max(1) as i32,
+            });
+        }
+        Ok(open)
+    }
+
+    pub(crate) fn cancel_invitation(
+        &mut self,
+        owner: SessionState,
+        sent: SentInvitation,
+    ) -> Result<ListStatus> {
+        self.manage_share(&owner)?.admin_root(&sent.list_id)?;
+        if !invitation_id(&sent.invitation_id) {
+            return Err(invalid("invalid invitation"));
+        }
+        let current = self.sharing_read(&owner, |open| {
+            let manager = open
+                .account
+                .invitation_manager()
+                .map_err(|e| open.failure(&e))?;
+            let mut matching = Vec::new();
+            open.sharing_pages(|options| {
+                let page = manager.list_outgoing(Some(options))?;
+                for row in page.data() {
+                    if row.uid() == sent.invitation_id {
+                        matching.push(row.clone());
+                    }
+                }
+                Ok((page.done(), page.iterator().map(str::to_owned)))
+            })?;
+            Ok(matching)
+        })?;
+        let [row] = current.as_slice() else {
+            return Ok(ListStatus::Conflict);
+        };
+        if row.username() != sent.username
+            || row.collection() != sent.list_id
+            || role(row.access_level()) != sent.role
+        {
+            return Ok(ListStatus::Conflict);
+        }
+        let open = self.manage_share(&owner)?;
+        let manager = open
+            .account
+            .invitation_manager()
+            .map_err(|_| CoreError::AccessUnconfirmed)?;
+        let result = manager.disinvite(row);
+        self.sharing_result(result)
+    }
+
+    pub(crate) fn change_member(
+        &mut self,
+        owner: SessionState,
+        id: String,
+        member: SharingMember,
+        new_role: Option<SharingRole>,
+    ) -> Result<ListStatus> {
+        self.manage_share(&owner)?.admin_root(&id)?;
+        let members = self.sharing_members(&owner, &id)?;
+        let mut rows = members.iter().filter(|row| row.username == member.username);
+        if rows.next() != Some(&member) || rows.next().is_some() {
+            return Ok(ListStatus::Conflict);
+        }
+        let open = self.manage_share(&owner)?;
+        let root = open.admin_root(&id)?;
+        let manager = open
+            .account
+            .collection_manager()
+            .and_then(|collections| collections.member_manager(root))
+            .map_err(|_| CoreError::AccessUnconfirmed)?;
+        let result = match new_role {
+            Some(level) => manager.modify_access_level(&member.username, access_level(level)),
+            None => manager.remove(&member.username),
+        };
+        self.sharing_result(result)
+    }
+
+    pub(crate) fn leave_list(
+        &mut self,
+        owner: SessionState,
+        list: SharingList,
+    ) -> Result<ListStatus> {
+        if list.role == SharingRole::Admin || list.managed {
+            return Err(CoreError::ReadOnly);
+        }
+        self.manage_share(&owner)?;
+        if !self.sharing_lists(&owner)?.contains(&list) {
+            return Ok(ListStatus::Conflict);
+        }
+        let id = list.list_id;
+        let fresh = self.sharing_read(&owner, |open| {
+            let manager = open
+                .account
+                .collection_manager()
+                .map_err(|e| open.failure(&e))?;
+            manager.fetch(&id, None).map_err(|e| open.failure(&e))
+        })?;
+        let open = self.manage_share(&owner)?;
+        let root = &open
+            .collections
+            .get(&id)
+            .ok_or(CoreError::NotFound)?
+            .collection;
+        if fresh.uid() != id
+            || fresh.etag() != root.etag()
+            || role(fresh.access_level()) != list.role
+            || fresh.is_deleted()
+            || !matches!(fresh.verify(), Ok(true))
+            || fingerprint(root).is_none()
+            || fingerprint(root) != fingerprint(&fresh)
+        {
+            return Ok(ListStatus::Conflict);
+        }
+        let manager = open
+            .account
+            .collection_manager()
+            .and_then(|collections| collections.member_manager(&fresh))
+            .map_err(|_| CoreError::AccessUnconfirmed)?;
+        let status = self.sharing_result(manager.leave())?;
+        if status == ListStatus::Done {
+            // Drop this local copy even if the follow-up sync cannot connect.
+            let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
+            open.collections.remove(&id);
+            open.copy.write(|copy| copy.remove_collection(&id));
+            let mut view = lock(&self.view);
+            view.collections.remove(&id);
+            if let Some(behind) = &mut view.behind {
+                behind.remove(&id);
+            }
+            drop(view);
+            self.tell(&[
+                CoreChange::Calendars,
+                CoreChange::Events,
+                CoreChange::Tasks,
+                CoreChange::Contacts,
+                CoreChange::Notes,
+            ]);
+        }
+        if status != ListStatus::Refused {
+            let _ = self.sync_now();
+        }
+        Ok(status)
+    }
+
+    fn sharing_result(&mut self, result: std::result::Result<(), SdkError>) -> Result<ListStatus> {
+        let open = self.opened()?;
+        if open.session.has_ended() {
+            self.report(&Failure::SessionEnded);
+        } else if result.is_ok() {
+            return Ok(ListStatus::Done);
+        } else if open.session.last_was_unanswered() {
+            return Ok(ListStatus::Unconfirmed);
+        }
+        Ok(ListStatus::Refused)
+    }
+}
+
+fn access_level(role: SharingRole) -> CollectionAccessLevel {
+    match role {
+        SharingRole::Admin => CollectionAccessLevel::Admin,
+        SharingRole::Editor => CollectionAccessLevel::ReadWrite,
+        SharingRole::Reader => CollectionAccessLevel::ReadOnly,
+    }
 }
