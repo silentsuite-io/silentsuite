@@ -106,8 +106,10 @@ public sealed partial class MainWindow : Window
         return (ResourceDictionary)tokens.ThemeDictionaries[theme];
     }
 
-    private Color ColorOf(string name) =>
-        ((SolidColorBrush)Tokens(Root.ActualTheme == ElementTheme.Dark ? "Default" : "Light")[name]).Color;
+    internal static SolidColorBrush ThemeBrush(ElementTheme theme, string name) =>
+        (SolidColorBrush)Tokens(theme == ElementTheme.Dark ? "Default" : "Light")[name];
+
+    private Color ColorOf(string name) => ThemeBrush(Root.ActualTheme, name).Color;
 
     private void ApplyPalette()
     {

@@ -123,7 +123,7 @@ public sealed partial class CalendarSection : Section
                 }
                 var text = new TextBlock { TextWrapping = TextWrapping.Wrap };
                 text.Inlines.Add(new Run { Text = label });
-                text.Inlines.Add(new Run { Text = "  " + hint, Foreground = (Brush)Application.Current.Resources["muted"] });
+                text.Inlines.Add(new Run { Text = "  " + hint, Foreground = MainWindow.ThemeBrush(ActualTheme, "muted") });
                 box.Content = text;
                 box.IsChecked = list.IsShown;
                 AutomationProperties.SetName(box, label);

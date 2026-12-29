@@ -56,7 +56,7 @@ public sealed partial class SignupForm : UserControl
             (value.Any(c => c is >= 'a' and <= 'z'), "Lowercase letter"),
             (value.Any(c => c is >= '0' and <= '9'), "Number")
         ];
-        static SolidColorBrush Brush(string key) => (SolidColorBrush)Application.Current.Resources[key];
+        SolidColorBrush Brush(string key) => MainWindow.ThemeBrush(ActualTheme, key);
         var score = rules.Count(rule => rule.Met);
         var color = score == 4 ? "success" : score == 3 ? "amber-400" : "red-500";
         Strength.Visibility = value.Length == 0 ? Visibility.Collapsed : Visibility.Visible;

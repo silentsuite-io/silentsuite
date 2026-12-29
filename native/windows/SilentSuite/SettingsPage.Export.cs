@@ -23,7 +23,7 @@ public sealed partial class SettingsPage
 
     private async Task<ItemList[]> FileLists(ListKind kind) => kind switch
     {
-        ListKind.Event => [.. (await core.Calendars()).Select(c => new ItemList(c.Id, c.Name, c.Color, c.CanWrite))],
+        ListKind.Event => [.. (await core.Calendars()).Where(c => c.Provider is null).Select(c => new ItemList(c.Id, c.Name, c.Color, c.CanWrite))],
         ListKind.Task => await core.TaskLists(),
         ListKind.Contact => await core.AddressBooks(),
         _ => await core.Notebooks(),

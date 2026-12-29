@@ -3457,6 +3457,17 @@ Check 'empty account offers import without taking over and Settings can reopen i
     Assert (-not (Find-Id 'BringData') -and -not (Find-Id 'WelcomeFiles')) 'no first account offer in the next account'
 }
 
+Check 'connected calendars do not block export of local collections' {
+    Switch-Account 'connected'
+    Wait-Id 'ProviderCalendar0' | Out-Null
+    Choose-Page 'Settings'
+    Invoke-Element (Wait-Id 'SettingsExport')
+    Wait-For 'export available with a connected calendar' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
+    foreach ($kind in 'Event', 'Task', 'Contact', 'Note') {
+        Assert ((Wait-Id "Export$kind").Current.IsEnabled) "ordinary $kind export remains available"
+    }
+}
+
 Check 'connected calendar visibility is shared with the sidebar and hidden on lock' {
     Wait-Event 'Stand-up' | Out-Null
     Assert (-not (Find-Id 'ProviderCalendar0')) 'ordinary calendars have no connection status'
