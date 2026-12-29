@@ -375,6 +375,25 @@ impl Open {
         Ok(status)
     }
 
+    pub(super) fn create_record_root(&self, kind: &str) -> Attempt<ListOutcome> {
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
+        let mut meta = ItemMetadata::new();
+        meta.set_name(Some(if kind == LABELS {
+            "Label Suggestions"
+        } else {
+            "Preferences"
+        }));
+        meta.set_mtime(Some(now()));
+        let root = manager
+            .create(kind, &meta, b"")
+            .map_err(|e| self.failure(&e))?;
+        self.admit(std::slice::from_ref(&root))?;
+        self.outcome(&root, manager.transaction(&root, None))
+    }
+
     fn write_record(&self, remote: Remote, kind: &str, merged: &Value) -> Attempt<ListStatus> {
         let manager = self
             .account
@@ -396,18 +415,7 @@ impl Open {
                 Some(root) => root,
                 None if remote.has_collection => return Ok(ListStatus::Refused),
                 None => {
-                    let mut meta = ItemMetadata::new();
-                    meta.set_name(Some(if kind == LABELS {
-                        "Label Suggestions"
-                    } else {
-                        "Preferences"
-                    }));
-                    meta.set_mtime(Some(now()));
-                    let root = manager
-                        .create(kind, &meta, b"")
-                        .map_err(|e| self.failure(&e))?;
-                    self.admit(std::slice::from_ref(&root))?;
-                    let result = self.outcome(&root, manager.transaction(&root, None))?;
+                    let result = self.create_record_root(kind)?;
                     if result.status != ListStatus::Done {
                         return Ok(result.status);
                     }

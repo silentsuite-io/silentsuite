@@ -91,6 +91,11 @@ impl RealAccount {
             .opened()?
             .read_records(settings::KIND)
             .map_err(|e| self.report(&e))?;
+        // Reading Subscription never creates a collection. Only an explicit
+        // choice can create the first root after a complete empty listing.
+        if remote.roots.is_empty() {
+            return Ok((result, None));
+        }
         let root = remote
             .roots
             .into_iter()
@@ -134,8 +139,26 @@ impl RealAccount {
         if !current.accepts(revision, previous.as_deref(), &ids) {
             return Ok(ListStatus::Conflict);
         }
-        let Some(target) = target else {
-            return Ok(ListStatus::Conflict);
+        let target = if let Some(target) = target {
+            target
+        } else {
+            let created = self.opened()?.create_record_root(settings::KIND);
+            let created = created.map_err(|e| self.report(&e))?;
+            if created.status != ListStatus::Done {
+                return Ok(created.status);
+            }
+            // Recheck the plan, selected notebook and permission on the new
+            // server-confirmed root. Never retry a create or adopt a racing root.
+            let (fresh, target) = self.note_selection(session)?;
+            let Some(target) = target else {
+                return Ok(ListStatus::Conflict);
+            };
+            if target.root.uid() != created.id
+                || !fresh.accepts(revision, previous.as_deref(), &ids)
+            {
+                return Ok(ListStatus::Conflict);
+            }
+            target
         };
         let choice = Choice {
             notes: ids,

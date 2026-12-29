@@ -394,11 +394,6 @@ mod tests {
     fn note_choice_requires_private_preferences_and_a_current_revision() {
         let device = Device::new(true);
         let book = device.other.add_collection(Kind::Note, "Ideas");
-        let prefs = device
-            .other
-            .add_typed_collection(settings::KIND, "Preferences");
-        device.server.set_access(&prefs, 1);
-        device.server.set_token(&prefs);
         device
             .other
             .add_all(&book, (0..11).map(|i| format!("Draft {i}")));
@@ -407,18 +402,52 @@ mod tests {
         let mut admission = crate::admission::tests::admission(false);
         admission.plan = Plan::Free;
         account.opened().unwrap().kept.set_admission(Some(admission));
-        *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
-            status: 200,
-            body: serde_json::to_vec(&serde_json::json!({
-                "revision": 8, "ownedCollections": [device.calendar, book, prefs],
-                "incomingCollections": [], "editableCollections": [device.calendar, book, prefs],
-            }))
-            .unwrap(),
-            retry_after: None,
-        });
+        let publish = |ids: &[&str]| {
+            *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
+                status: 200,
+                body: serde_json::to_vec(&serde_json::json!({
+                    "revision": 8, "ownedCollections": ids,
+                    "incomingCollections": [], "editableCollections": ids,
+                }))
+                .unwrap(),
+                retry_after: None,
+            });
+        };
+        let preferences = |account: &RealAccount| {
+            let remote = account
+                .opened()
+                .unwrap()
+                .read_records(settings::KIND)
+                .unwrap_or_else(|_| panic!("cannot read preferences"));
+            assert!(remote.choices.is_empty());
+            remote.roots
+        };
+        publish(&[&device.calendar, &book]);
         let initial = account.free_notes(&owner).unwrap();
         assert_eq!(initial.notes.len(), 11);
         let selected = vec![initial.notes[0].id.clone()];
+        assert_eq!(
+            account
+                .choose_free_notes(&owner, 7, None, selected.clone())
+                .unwrap(),
+            ListStatus::Conflict
+        );
+        assert!(preferences(&account).is_empty());
+
+        // The server has not yet included the new root in the owned set.
+        // Leave it empty and refuse a second create even on a fresh request.
+        for _ in 0..2 {
+            assert!(matches!(
+                account.choose_free_notes(&owner, 8, None, selected.clone()),
+                Err(CoreError::AccessUnconfirmed)
+            ));
+        }
+        let roots = preferences(&account);
+        assert_eq!(roots.len(), 1);
+        let prefs = roots.into_keys().next().unwrap();
+        device.server.set_access(&prefs, 1);
+        device.server.set_token(&prefs);
+        publish(&[&device.calendar, &book, &prefs]);
         let members = |done: bool, names: &[&str]| {
             let rows: Vec<_> = names
                 .iter()
