@@ -771,3 +771,24 @@ fn planning_is_opt_in_and_only_places_open_non_repeating_tasks() {
     let changed = block_on(client.task_details(id.id.clone())).unwrap();
     assert_eq!(changed.draft.progress, TaskProgress::Completed);
 }
+
+#[test]
+fn sharing_reads_belong_to_one_account_and_distinguish_incoming_lists() {
+    let client = client();
+    let owner = block_on(client.session_state()).unwrap();
+    let lists = block_on(client.sharing_lists(owner.clone())).unwrap();
+    assert_eq!(lists.len(), 11);
+    for list in lists {
+        let members = block_on(client.sharing_members(owner.clone(), list.list_id));
+        match list.role {
+            SharingRole::Admin => assert_eq!(members, Ok(Vec::new())),
+            SharingRole::Reader => assert_eq!(members, Err(CoreError::ReadOnly)),
+            SharingRole::Editor => panic!("unexpected editor in demo"),
+        }
+    }
+    assert_eq!(block_on(client.sent_invitations(owner.clone())), Ok(vec![]));
+    block_on(client.sign_out(false)).unwrap();
+    assert!(block_on(client.sharing_lists(owner.clone())).is_err());
+    assert!(block_on(client.sharing_members(owner.clone(), "work".into())).is_err());
+    assert!(block_on(client.sent_invitations(owner)).is_err());
+}

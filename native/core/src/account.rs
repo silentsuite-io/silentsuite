@@ -50,6 +50,7 @@ mod plan;
 mod planning;
 mod reminders;
 mod settings;
+mod sharing;
 mod welcome;
 
 use changes::unseal;
@@ -88,6 +89,7 @@ pub(crate) struct RealAccount {
 }
 
 struct Open {
+    pending_invite: Option<sharing::PendingInvite>,
     // Best effort, scoped to this session. A history failure must never
     // change the result of an already accepted item save.
     label_uses: Vec<(Kind, Vec<String>, i64)>,
@@ -417,6 +419,7 @@ impl RealAccount {
         let file = files::account_file(&folder, &server.url, identity.pubkey());
         let hosted = server.hosted;
         Ok(Open {
+            pending_invite: None,
             label_uses: Vec::new(),
             import: None,
             account,
