@@ -1085,7 +1085,9 @@ fn task_move_preserves_identity_and_untouched_fields() {
             account.move_task(&id, "stale", draft.clone()),
             Ok(MoveResult::Conflict)
         );
-        let answer = account.move_task(&id, &current.revision, draft.clone()).unwrap();
+        let answer = account
+            .move_task(&id, &current.revision, draft.clone())
+            .unwrap();
         let MoveResult::Saved { item_id } = answer else {
             panic!("{answer:?}");
         };
@@ -1151,30 +1153,38 @@ fn linked_tasks_stay_together_even_if_the_child_arrives_after_review() {
 }
 
 #[test]
-fn task_move_after_restart_never_detaches_a_new_child() {
-    let data = lists();
-    let to = data.device.other.add_collection(Kind::Task, "Home");
-    data.device.server.set_token(&data.list);
-    let mut account = started(&data.device);
-    let id = data.task_id();
-    let current = task_now(&account, &id).unwrap();
-    let mut draft = current.draft;
-    draft.list_id = to.clone();
-    let line = data.device.line.clone();
-    *data.device.line.before_save.borrow_mut() = Some(Box::new(move || {
-        let next = line.clone();
-        *line.before_save.borrow_mut() = Some(Box::new(move || next.loses.set(Loses::Requests)));
-    }));
-    assert!(matches!(
-        account.move_task(&id, &current.revision, draft),
-        Ok(MoveResult::RemovalPending { .. })
-    ));
-    drop(account);
-    let child = task("SUMMARY:Child\r\nRELATED-TO:1").replace("UID:1", "UID:2");
-    data.device.other.add(&data.list, &child);
-    data.device.server.set_token(&data.list);
-    data.device.line.loses.set(Loses::Nothing);
-    let _reopened = started(&data.device);
-    assert_eq!(data.device.other.contents(&data.list).len(), 2);
-    assert_eq!(data.device.other.contents(&to).len(), 1);
+fn task_move_after_restart_only_removes_from_an_unchanged_list() {
+    for linked in [false, true] {
+        let data = lists();
+        let to = data.device.other.add_collection(Kind::Task, "Home");
+        data.device.server.set_token(&data.list);
+        let mut account = started(&data.device);
+        let id = data.task_id();
+        let current = task_now(&account, &id).unwrap();
+        let mut draft = current.draft;
+        draft.list_id = to.clone();
+        let line = data.device.line.clone();
+        *data.device.line.before_save.borrow_mut() = Some(Box::new(move || {
+            let next = line.clone();
+            let lose = move || next.loses.set(Loses::Requests);
+            *line.before_save.borrow_mut() = Some(Box::new(lose));
+        }));
+        assert!(matches!(
+            account.move_task(&id, &current.revision, draft),
+            Ok(MoveResult::RemovalPending { .. })
+        ));
+        drop(account);
+        if linked {
+            let child = task("SUMMARY:Child\r\nRELATED-TO:1").replace("UID:1", "UID:2");
+            data.device.other.add(&data.list, &child);
+            data.device.server.set_token(&data.list);
+        }
+        let reopened = started(&data.device);
+        if !linked {
+            assert!(entries(&reopened).is_empty());
+        }
+        let remaining = data.device.other.contents(&data.list);
+        assert_eq!(remaining.len(), if linked { 2 } else { 0 });
+        assert_eq!(data.device.other.contents(&to).len(), 1);
+    }
 }

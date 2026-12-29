@@ -441,6 +441,14 @@ impl Document {
         &self.components[self.main]
     }
 
+    pub(crate) fn siblings(&self, kind: &'static str) -> impl Iterator<Item = &Component> {
+        self.components
+            .iter()
+            .enumerate()
+            .filter(move |(i, part)| *i != self.main && part.is_a(kind))
+            .map(|(_, part)| part)
+    }
+
     pub(crate) fn main_mut(&mut self) -> &mut Component {
         &mut self.components[self.main]
     }

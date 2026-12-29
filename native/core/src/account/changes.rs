@@ -801,7 +801,10 @@ impl Open {
             }
             let change = self.queue.get(id).ok_or(Failure::Other)?;
             if change.kind == Kind::Task {
-                let token = change.moved_copy.as_ref().and_then(|copy| copy.source_token.clone());
+                let token = change
+                    .moved_copy
+                    .as_ref()
+                    .and_then(|copy| copy.source_token.clone());
                 let Some(token) = token.filter(|value| !value.is_empty()) else {
                     return Ok(Sent::Conflict);
                 };
@@ -1105,7 +1108,12 @@ pub(super) fn unseal(account: &etebase::Account, sealed: &[u8]) -> Option<Change
         let sealed = manager.cache_load(sealed).ok()?;
         let is_whole = matches!(sealed.verify(), Ok(true));
         let kind = sealed.collection_type().ok()?;
-        if !is_whole || !matches!(kind.as_str(), SEALED_CHANGE | SEALED_MOVE | SEALED_TASK_MOVE) {
+        if !is_whole
+            || !matches!(
+                kind.as_str(),
+                SEALED_CHANGE | SEALED_MOVE | SEALED_TASK_MOVE
+            )
+        {
             return None;
         }
         let change: Change = serde_json::from_slice(&sealed.content().ok()?).ok()?;
