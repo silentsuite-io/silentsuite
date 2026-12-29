@@ -305,11 +305,13 @@
             </StackPanel>
             <StackPanel x:Name="StandardImport" Spacing="24">
               <StackPanel x:Name="ImportActions" SizeChanged="OnImportActionsSizeChanged" Spacing="12">
-                <Button x:Name="ImportGuide" AutomationProperties.Name="Guide me through importing my data" MinHeight="44" FontSize="16" Foreground="{ThemeResource primary-text}"
+                <Button x:Name="ImportGuide" SizeChanged="OnImportActionsSizeChanged"
+                    AutomationProperties.Name="Guide me through importing my data" MinHeight="44" FontSize="16" Foreground="{ThemeResource primary-text}"
                     Visibility="Collapsed" Click="OnGuideStart">
                   <TextBlock Text="Guide me through importing my data" TextWrapping="Wrap" />
                 </Button>
-                <Button x:Name="ResumeWelcome" Style="{StaticResource OutlineButton}" Click="OnResumeWelcome"
+                <Button x:Name="ResumeWelcome" SizeChanged="OnImportActionsSizeChanged"
+                    Style="{StaticResource OutlineButton}" Click="OnResumeWelcome"
                     Visibility="Collapsed" MinHeight="44" />
               </StackPanel>
               <StackPanel x:Name="ConnectionsCard" Style="{StaticResource Card}" Visibility="Collapsed">

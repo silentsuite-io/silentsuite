@@ -24,13 +24,22 @@ public sealed partial class SettingsPage
 
     private void OnImportActionsSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        var actions = (StackPanel)sender;
-        actions.Orientation = e.NewSize.Width >= 540 ? Orientation.Horizontal : Orientation.Vertical;
+        // Measure the translated labels at the user's text scale before laying them side by side.
+        var unlimited = new Windows.Foundation.Size(float.PositiveInfinity, float.PositiveInfinity);
+        ImportGuide.Measure(unlimited);
+        ResumeWelcome.Measure(unlimited);
+        var needed = ImportGuide.DesiredSize.Width + ResumeWelcome.DesiredSize.Width + ImportActions.Spacing;
+        ImportActions.Orientation = needed <= ImportActions.ActualWidth ? Orientation.Horizontal : Orientation.Vertical;
     }
+
+    private void ShowImportActions() => ImportActions.Visibility =
+        ImportGuide.Visibility == Visibility.Visible || ResumeWelcome.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
 
     private void GuideAccess(string? restriction)
     {
         ImportGuide.Visibility = CanGuide ? Visibility.Visible : Visibility.Collapsed;
+        ShowImportActions();
         ImportGuide.IsEnabled = GuideLater.IsEnabled = GuideNext.IsEnabled = GuideBack.IsEnabled = !page.Importing;
         NoticeText(GuideRestriction, GuidedKind is not null && GuideCopy.Visibility == Visibility.Visible ? restriction : null);
     }

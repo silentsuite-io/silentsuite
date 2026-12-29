@@ -54,6 +54,7 @@ public sealed partial class SettingsPage
             if (!IsLoaded || request != detailRequest || !ReferenceEquals(page.ImportOwner, owner)) return;
             ResumeWelcome.Visibility = Visibility.Collapsed;
         }
+        ShowImportActions();
         if (owner.Hosted) ShowImportReason(page.ImportRestriction());
     }
 
