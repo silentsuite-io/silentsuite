@@ -58,7 +58,7 @@ struct TwoFactorSheet: View {
                 .accessibilityIdentifier("two-factor-understand")
             }
             if !flow.ready {
-                Text(language.text("twoFactor.wait")).paragraph(.xs).foregroundStyle(Look.muted)
+                Text(language.text(flow.waitReason)).paragraph(.xs).foregroundStyle(Look.muted)
             } else if let problem = flow.problem {
                 Text(language.text(problem)).paragraph(.sm).foregroundStyle(Look.dangerText)
             }
@@ -112,6 +112,8 @@ struct TwoFactorSheet: View {
         return result
     }
 
+    // Keep setup and recovery material out of clipboard history, Universal Clipboard
+    // and exported files. The user transcribes it before acknowledging the receipt.
     private func secret(_ value: String) -> some View {
         Text(verbatim: value)
             .font(.system(size: 15, weight: .medium, design: .monospaced))

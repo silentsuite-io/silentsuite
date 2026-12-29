@@ -302,7 +302,6 @@
 
 "sharing.incoming" = "Einladung für dich";
 "sharing.unsupportedType" = "Diese Einladung gilt für eine Art von Sammlung, die die App nicht verwendet.";
-"sharing.missingKey" = "Schlüssel des Absenders nicht verfügbar";
 "sharing.decline" = "Ablehnen";
 "sharing.review" = "Prüfen";
 "sharing.verify" = "Fingerabdruck des Absenders prüfen";
@@ -391,3 +390,6 @@
 "twoFactor.errInvalid" = "Dieser Code hat nicht funktioniert. Versuch es noch einmal.";
 "twoFactor.errRateLimited" = "Zu viele Versuche. Warte kurz und versuch es erneut.";
 "twoFactor.errEnrollExpired" = "Die Einrichtung hat zu lange gedauert. Starte sie neu.";
+"twoFactor.offline" = "Du bist offline. Stelle die Verbindung wieder her, um die Zwei-Faktor-Authentifizierung zu verwalten.";
+"twoFactor.syncFailed" = "Deine Daten konnten nicht geladen werden. Synchronisiere erneut, bevor du die Zwei-Faktor-Authentifizierung änderst.";
+"twoFactor.statusChanged" = "Die Einstellungen für die Zwei-Faktor-Authentifizierung haben sich geändert. Prüfe den aktualisierten Status.";

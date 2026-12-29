@@ -302,7 +302,6 @@
 
 "sharing.incoming" = "Invitation for you";
 "sharing.unsupportedType" = "This invitation is for a kind of collection the app does not use.";
-"sharing.missingKey" = "Sender key unavailable";
 "sharing.decline" = "Decline";
 "sharing.review" = "Review";
 "sharing.verify" = "Verify sender fingerprint";
@@ -391,3 +390,6 @@
 "twoFactor.errInvalid" = "That code didn't work. Try again.";
 "twoFactor.errRateLimited" = "Too many attempts. Wait a moment and try again.";
 "twoFactor.errEnrollExpired" = "This setup took too long. Start again.";
+"twoFactor.offline" = "You’re offline. Reconnect to manage two-factor authentication.";
+"twoFactor.syncFailed" = "Couldn’t load your data. Sync again before changing two-factor authentication.";
+"twoFactor.statusChanged" = "Two-factor settings changed. Check the refreshed status.";

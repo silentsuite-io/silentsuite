@@ -75,7 +75,7 @@ struct TwoFactorSettings: View {
                             }
                         }
                     } else {
-                        Text(language.text("twoFactor.wait")).paragraph(.xs).foregroundStyle(Look.muted)
+                        Text(language.text(TwoFactorFlow.waitReason(model))).paragraph(.xs).foregroundStyle(Look.muted)
                     }
                 }
             }
@@ -91,7 +91,7 @@ struct TwoFactorSettings: View {
                 }
             }
         }
-        .task(id: key) { await load(key) }
+        .task(id: key) { if flow == nil { await load(key) } }
         .sheet(item: $flow) { item in
             TwoFactorSheet(flow: item)
         }
@@ -112,7 +112,7 @@ struct TwoFactorSettings: View {
                   case .confirmed(let current) = check(for: key), current == status,
                   TwoFactorFlow.available(model, state, session: key.session) else { return }
             let item = TwoFactorFlow(model: model, state: state, session: key.session, status: current, action: action)
-            state.securitySheet = item.id
+            state.securitySheet = (item.id, key.session)
             flow = item
         } label: {
             Text(language.text(action.title))

@@ -232,7 +232,7 @@ struct CalendarWindow: View {
         case .settings:
             if !model.isLocked {
                 SettingsPage(model: model, state: state, contentFocused: $contentFocused)
-                    .id(model.session)
+                    .id(state.settingsIdentity(model.session))
             }
         }
     }

@@ -97,7 +97,18 @@ final class WindowState {
     var planningBusy = false
     var sendingInvitation = false
     // The modal sheet must stay interactive until recovery codes have been acknowledged.
-    var securitySheet: UUID?
+    var securitySheet: (id: UUID, session: SessionState)?
+
+    // Writing the revoked renewal grant can change only the remembered flag.
+    // Keep Settings mounted across that transition so it does not destroy the receipt.
+    func settingsIdentity(_ session: SessionState?) -> SessionState? {
+        guard let original = securitySheet?.session,
+              case .signedIn(let name, let server, false, .readWrite, _) = original,
+              case .signedIn(let user, let url, false, .readWrite, _) = session,
+              name == user, server == url else { return session }
+        return original
+    }
+
     var contentBlocked: Bool { choosingFreePlan || planningBusy || sendingInvitation }
     var navigationBlocked: Bool { contentBlocked || securitySheet != nil }
     var hasQuickTaskDraft = false

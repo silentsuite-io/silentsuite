@@ -71,11 +71,23 @@ final class TwoFactorFlow: Identifiable {
         return sync.waitingChanges == 0 && model.waiting.isEmpty
     }
 
+    static func waitReason(_ model: AppModel) -> LocalizedStringResource {
+        if model.sync?.phase == .offline { return "twoFactor.offline" }
+        if model.failed || model.sync == nil || model.sync?.phase == .failed { return "twoFactor.syncFailed" }
+        return "twoFactor.wait"
+    }
+
     var language: AppLanguage { state.language }
+    var waitReason: LocalizedStringResource { Self.waitReason(model) }
+
     var current: Bool {
-        !closed && state.securitySheet == id && state.area == .settings && state.settingsTopic == .security &&
-            !state.isSigningInAgain && model.preferences === owner && !owner.signingOut &&
-            model.session == session && !model.isLocked && !model.failed
+        guard !closed, state.securitySheet?.id == id, state.area == .settings, state.settingsTopic == .security,
+              !state.isSigningInAgain, model.preferences === owner, !owner.signingOut, !model.isLocked,
+              state.settingsIdentity(model.session) == session else { return false }
+        // A local calendar error must not discard the only copy of a successful reply.
+        // This exception is for receipt delivery only. Every write still needs available().
+        if !codes.isEmpty || (busy && needsReload) { return true }
+        return model.session == session && !model.failed
     }
 
     var ready: Bool {
@@ -113,7 +125,7 @@ final class TwoFactorFlow: Identifiable {
             self.setup = nil
             discard(setup.setupId)
         }
-        if !busy && state.securitySheet == id { state.securitySheet = nil }
+        if !busy && state.securitySheet?.id == id { state.securitySheet = nil }
     }
 
     func finish() {
@@ -135,7 +147,7 @@ final class TwoFactorFlow: Identifiable {
                 if closed { close() }
             }
             guard ready else {
-                if current { problem = "twoFactor.wait" } else { close() }
+                if current { problem = waitReason } else { close() }
                 return
             }
             if starting {
@@ -143,6 +155,8 @@ final class TwoFactorFlow: Identifiable {
                     let result = try await model.client.startTwoFactor(session: session)
                     guard current else { discard(result.setupId); close(); return }
                     setup = result
+                } catch CoreError.InvalidInput("two-factor status changed") {
+                    statusChanged()
                 } catch {
                     guard current else { close(); return }
                     acknowledged = false
@@ -170,7 +184,9 @@ final class TwoFactorFlow: Identifiable {
                 case .WrongTwoFactorCode where current: problem = "twoFactor.errInvalid"
                 case .TooManyAttempts where current: problem = "twoFactor.errRateLimited"
                 case .Internal: receive(.unconfirmed)
-                case .InvalidInput where action == .enable:
+                case .InvalidInput("two-factor status changed"):
+                    statusChanged()
+                case .InvalidInput("two-factor setup expired") where action == .enable:
                     owner.twoFactorNotice = "twoFactor.errEnrollExpired"
                     close()
                 default:
@@ -181,6 +197,12 @@ final class TwoFactorFlow: Identifiable {
                 receive(.unconfirmed)
             }
         }
+    }
+
+    private func statusChanged() {
+        if model.preferences === owner { owner.twoFactorNotice = "twoFactor.statusChanged" }
+        needsReload = true
+        close()
     }
 
     private func receive(_ result: TwoFactorChange) {
