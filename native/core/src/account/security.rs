@@ -127,15 +127,22 @@ impl RealAccount {
         self.security_owner(&owner)?;
         self.open.as_mut().ok_or(CoreError::NotSignedIn)?.enrollment = None;
         let body = self.settings_proof(&owner, "mfaEnroll", None)?;
-        let answer = self.security_owner(&owner)?.session
+        let answer = self
+            .security_owner(&owner)?
+            .session
             .security_post("authentication/mfa/enroll/", &body)
             .map_err(|_| unavailable())?;
         if answer.status != 200 {
             return Err(rejected(&answer).unwrap_or_else(unavailable));
         }
         let setup: Setup = decode(&answer.body).ok_or_else(unavailable)?;
-        if setup.enrollment_token.is_empty() || setup.secret.is_empty() ||
-            !setup.secret.bytes().all(|b| matches!(b, b'A'..=b'Z' | b'2'..=b'7')) {
+        if setup.enrollment_token.is_empty()
+            || setup.secret.is_empty()
+            || !setup
+                .secret
+                .bytes()
+                .all(|b| matches!(b, b'A'..=b'Z' | b'2'..=b'7'))
+        {
             return Err(unavailable());
         }
         self.security_owner(&owner)?;
@@ -146,7 +153,10 @@ impl RealAccount {
             token: setup.enrollment_token,
             started: Instant::now(),
         });
-        Ok(TwoFactorSetup { setup_id: id, secret: setup.secret })
+        Ok(TwoFactorSetup {
+            setup_id: id,
+            secret: setup.secret,
+        })
     }
 
     pub(crate) fn cancel_two_factor_setup(&mut self, id: &str) {
@@ -169,8 +179,13 @@ impl RealAccount {
             enrollment_token: &'a str,
             code: &'a str,
         }
-        let setup = self.security_owner(&owner)?.enrollment.as_ref()
-            .filter(|s| s.owner == owner && s.id == id && s.started.elapsed() < Duration::from_secs(15 * 60))
+        let setup = self
+            .security_owner(&owner)?
+            .enrollment
+            .as_ref()
+            .filter(|s| {
+                s.owner == owner && s.id == id && s.started.elapsed() < Duration::from_secs(15 * 60)
+            })
             .ok_or_else(|| invalid("two-factor setup expired"))?;
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err(CoreError::WrongTwoFactorCode);
@@ -178,9 +193,13 @@ impl RealAccount {
         let body = rmp_serde::to_vec_named(&Confirmation {
             enrollment_token: &setup.token,
             code: &code,
-        }).map_err(|_| unavailable())?;
+        })
+        .map_err(|_| unavailable())?;
         let result = self.submit_setting(&owner, "authentication/mfa/confirm/", &body, false);
-        if !matches!(result, Err(CoreError::WrongTwoFactorCode | CoreError::TooManyAttempts { .. })) {
+        if !matches!(
+            result,
+            Err(CoreError::WrongTwoFactorCode | CoreError::TooManyAttempts { .. })
+        ) {
             self.cancel_two_factor_setup(&id);
         }
         result

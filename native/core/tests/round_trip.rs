@@ -682,7 +682,9 @@ fn check_received(client: &CoreClient, recipient: &str, ids: &[String]) {
     fs::write(&mixed, []).unwrap();
     let rows = inbox();
     assert_eq!(rows.len(), 6);
-    assert!(rows[..2].iter().all(|row| row.kind.is_some() && row.problem.is_none()));
+    assert!(rows[..2]
+        .iter()
+        .all(|row| row.kind.is_some() && row.problem.is_none()));
     assert_eq!(rows[2].problem, Some(InvitationProblem::Unreadable));
     assert_eq!(rows[3].problem, Some(InvitationProblem::MissingIdentity));
     for row in &rows[4..] {
@@ -762,7 +764,11 @@ fn check_received(client: &CoreClient, recipient: &str, ids: &[String]) {
 
 fn check_two_factor_settings(peer: &CoreClient, recipient: &str) {
     let owner = block_on(peer.session_state()).unwrap();
-    let read = || block_on(peer.two_factor_status(owner.clone())).unwrap().unwrap();
+    let read = || {
+        block_on(peer.two_factor_status(owner.clone()))
+            .unwrap()
+            .unwrap()
+    };
     assert!(read().enrollment_available);
     let start = || block_on(peer.start_two_factor(owner.clone())).unwrap();
     let cancelled = start();
@@ -779,7 +785,10 @@ fn check_two_factor_settings(peer: &CoreClient, recipient: &str) {
     assert!(read().enabled);
     let method = TwoFactorMethod::RecoveryCode;
     let renew = peer.renew_recovery_codes(owner.clone(), method, recovery_codes[0].clone());
-    let TwoFactorChange::Enabled { recovery_codes: fresh } = block_on(renew).unwrap() else {
+    let TwoFactorChange::Enabled {
+        recovery_codes: fresh,
+    } = block_on(renew).unwrap()
+    else {
         panic!("replacement was not confirmed");
     };
     assert_eq!(fresh.len(), 10);
