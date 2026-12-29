@@ -1,4 +1,4 @@
-//! Read only the v1 collection, readable control and live event shapes.
+//! Read-only v1 collection, control, live event and pending proposal decoder.
 //! The caller checks the SDK collection type and selects the control by exact UID.
 
 use crate::account::connections::identifier;
@@ -6,12 +6,24 @@ use rmp::decode;
 use serde::Deserialize;
 use std::collections::HashSet;
 
+mod operation;
+
 const MAX_HEADER: usize = 2048;
 const MAX_EVENT: usize = 1024 * 1024;
 
 pub(super) struct Header {
     pub(super) connection_id: String,
     pub(super) control_uid: String,
+}
+
+pub(super) struct Proposal {
+    pub(super) epoch: i32,
+    pub(super) event_uid: String,
+    pub(super) title: String,
+    pub(super) action: String,
+    pub(super) state: String,
+    pub(super) occurrence: Option<String>,
+    pub(super) changes: Vec<(String, Option<String>)>,
 }
 
 pub(super) struct Control {
@@ -155,7 +167,15 @@ impl Header {
         if generation != epoch {
             return None;
         }
-        calendar(body)
+        calendar(body, None)
+    }
+
+    pub(super) fn proposal(&self, uid: &str, frame: &[u8]) -> Option<Proposal> {
+        if !sdk_uid(uid) || uid == self.control_uid {
+            return None;
+        }
+        let (epoch, body) = self.decode(frame, Kind::Operation)?;
+        operation::read(self, uid, epoch, body)
     }
 
     fn decode<'a>(&self, frame: &'a [u8], kind: Kind) -> Option<(i32, &'a [u8])> {
@@ -168,6 +188,7 @@ impl Header {
         let (name, count, limit) = match kind {
             Kind::Control => ("control", 4, MAX_HEADER),
             Kind::Event => ("event", 7, MAX_EVENT),
+            Kind::Operation => ("operation", 4, 96 * 1024),
         };
         if body.len() > limit || decode::read_map_len(&mut meta).ok()? != count {
             return None;
@@ -199,6 +220,7 @@ impl Header {
 enum Kind {
     Control,
     Event,
+    Operation,
 }
 
 fn string<'a>(input: &mut &'a [u8]) -> Option<&'a str> {
@@ -230,7 +252,7 @@ fn readable(input: &mut &[u8]) -> Option<()> {
     Some(())
 }
 
-fn calendar(bytes: &[u8]) -> Option<String> {
+fn calendar(bytes: &[u8], create_uid: Option<&str>) -> Option<String> {
     // A CRLF or LF fold can split a UTF-8 character. Preserve all other bytes.
     let mut unfolded = Vec::with_capacity(bytes.len());
     let mut start = 0;
@@ -244,6 +266,7 @@ fn calendar(bytes: &[u8]) -> Option<String> {
     unfolded.extend_from_slice(&bytes[start..]);
     let text = String::from_utf8(unfolded).ok()?;
     let mut stack: Vec<&str> = Vec::new();
+    let mut required = HashSet::new();
     let mut event = false;
     let mut complete = false;
     for line in text.lines() {
@@ -256,6 +279,20 @@ fn calendar(bytes: &[u8]) -> Option<String> {
         if !begin && !name.eq_ignore_ascii_case("END") {
             if stack.is_empty() {
                 return None;
+            }
+            if let Some(uid) = create_uid.filter(|_| stack.len() == 1) {
+                if !name.is_ascii() || name.eq_ignore_ascii_case("RECURRENCE-ID") {
+                    return None;
+                }
+                let field = name.to_ascii_uppercase();
+                if field == "UID" && (key != name || component != uid) {
+                    return None;
+                }
+                if matches!(field.as_str(), "UID" | "DTSTART" | "DTSTAMP")
+                    && (line.ends_with(':') || !required.insert(field))
+                {
+                    return None;
+                }
             }
             continue;
         }
@@ -276,9 +313,10 @@ fn calendar(bytes: &[u8]) -> Option<String> {
         }
         let is_event = component.eq_ignore_ascii_case("VEVENT");
         let allowed = match stack.len() {
+            0 if create_uid.is_some() => is_event,
             0 => component.eq_ignore_ascii_case("VCALENDAR"),
-            1 => is_event || component.eq_ignore_ascii_case("VTIMEZONE"),
-            2..=7 => !matches!(
+            1 if create_uid.is_none() => is_event || component.eq_ignore_ascii_case("VTIMEZONE"),
+            1..=7 => !matches!(
                 component.to_ascii_uppercase().as_str(),
                 "VCALENDAR" | "VEVENT" | "VTIMEZONE" | "VTODO" | "VJOURNAL" | "VFREEBUSY"
             ),
@@ -290,7 +328,7 @@ fn calendar(bytes: &[u8]) -> Option<String> {
         event |= is_event;
         stack.push(component);
     }
-    (complete && event).then_some(text)
+    (complete && event && (create_uid.is_none() || required.len() == 3)).then_some(text)
 }
 
 // The ordinary calendar reader tolerates unrelated siblings. A provider record
@@ -406,6 +444,7 @@ mod tests {
             let meta = hex(record["metaHex"].as_str().unwrap());
             let bytes = body(&record["body"]);
             let raw = frame(&meta, &bytes, record["headerLength"].as_u64());
+            check_proposal(header.proposal(uid, &raw), record, &bytes);
             let epoch = record["controlEpoch"].as_i64().unwrap_or(1) as i32;
             let event = header.event(uid, &raw, epoch);
             assert_eq!(record["eventList"], event.is_some(), "{name}");
@@ -428,6 +467,58 @@ mod tests {
                 assert_eq!(control.last_confirmed_exchange.as_deref(), stamp);
             }
         }
+    }
+
+    fn check_proposal(proposal: Option<Proposal>, record: &Value, bytes: &[u8]) {
+        let name = record["name"].as_str().unwrap();
+        if record["kind"] != "operation" {
+            assert!(proposal.is_none(), "{name}");
+            return;
+        }
+        let data: Value = serde_json::from_slice(bytes).unwrap();
+        if data["state"] == "applied" || data["state"] == "discarded" {
+            assert!(proposal.is_none(), "{name}");
+            return;
+        }
+        let row = proposal.expect(name);
+        assert_eq!(data["epoch"], row.epoch);
+        assert_eq!(data["eventUid"], row.event_uid);
+        assert_eq!(data["componentKey"]["uid"], row.title);
+        assert_eq!(data["action"], row.action);
+        assert_eq!(data["state"], row.state);
+        let display = |value: &Value| match value["tzid"].as_str() {
+            Some(zone) => Some(format!("{} {zone}", value["value"].as_str().unwrap())),
+            None => value.as_str().or(value["value"].as_str()).map(str::to_owned),
+        };
+        assert_eq!(display(&data["componentKey"]["recurrenceId"]), row.occurrence);
+        let changes = data["changes"].as_array().unwrap();
+        assert_eq!(changes.len(), row.changes.len());
+        for (change, (field, after)) in changes.iter().zip(row.changes) {
+            assert_eq!(change["field"], field);
+            assert_eq!(display(&change["after"]), after);
+        }
+    }
+
+    #[test]
+    fn proposals_require_distinct_storage_ids_and_explicit_nulls() {
+        let (header, cases) = vectors();
+        let pending = cases["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "pending")
+            .unwrap();
+        let meta = hex(pending["metaHex"].as_str().unwrap());
+        let bytes = body(&pending["body"]);
+        let raw = frame(&meta, &bytes, None);
+        let row = header.proposal("op", &raw).unwrap();
+        for uid in ["", "bad!", &header.control_uid, &row.event_uid] {
+            assert!(header.proposal(uid, &raw).is_none());
+        }
+        let mut data: Value = serde_json::from_slice(&bytes).unwrap();
+        data.as_object_mut().unwrap().remove("predecessorOpUid");
+        let raw = frame(&meta, data.to_string().as_bytes(), None);
+        assert!(header.proposal("op", &raw).is_none());
     }
 
     #[test]

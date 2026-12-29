@@ -82,6 +82,13 @@ pub(crate) struct StoredItem {
 }
 
 impl StoredItem {
+    pub(crate) fn event_title(&self) -> Option<&str> {
+        match &self.parsed {
+            Parsed::Event(event) => event.title.as_deref().filter(|s| !s.is_empty()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn bytes(&self) -> usize {
         self.content.len()
     }

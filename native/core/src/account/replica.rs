@@ -248,7 +248,37 @@ impl Read {
             header.connection_id,
             control.epoch
         );
+        // Resolve names against this generation only. Several proposals can
+        // refer to the same large event, so bound the repeated display title.
+        let mut proposals = Vec::new();
+        for (uid, (_, bytes)) in &self.items {
+            let Some(op) = header.proposal(uid, bytes) else {
+                continue;
+            };
+            let current = op.epoch == control.epoch;
+            let name = list.items.get(&op.event_uid).filter(|_| current);
+            let title = name
+                .and_then(StoredItem::event_title)
+                .unwrap_or(&op.title)
+                .chars()
+                .take(1024)
+                .collect();
+            let changes = op
+                .changes
+                .into_iter()
+                .map(|(field, proposed)| ReplicaField { field, proposed })
+                .collect();
+            proposals.push(ReplicaProposal {
+                title,
+                action: op.action,
+                state: op.state,
+                paused: !current || control.state != "active",
+                occurrence: op.occurrence,
+                changes,
+            });
+        }
         let status = ReplicaStatus {
+            proposals,
             state: control.state,
             last_confirmed_exchange: control.last_confirmed_exchange,
         };

@@ -266,11 +266,26 @@ fn encrypted_calendar_follows_its_control_and_private_audience() {
     wait_until("private replica and workshop", || {
         replica().is_some() && !visits().is_empty()
     });
+    let check_proposals = |status: &ReplicaStatus, title: &str, paused: bool| {
+        assert_eq!(status.proposals.len(), 2);
+        for state in ["queued", "conflict"] {
+            let proposal = status.proposals.iter().find(|p| p.state == state).unwrap();
+            assert_eq!(proposal.title, title);
+            assert_eq!(proposal.action, "update");
+            assert_eq!(proposal.paused, paused);
+            assert_eq!(proposal.occurrence, None);
+            assert_eq!(proposal.changes.len(), 1);
+            let change = &proposal.changes[0];
+            assert_eq!(change.field, "SUMMARY");
+            assert_eq!(change.proposed.as_deref(), Some("Revised workshop"));
+        }
+    };
     let calendar = replica().unwrap();
     assert!(!calendar.can_write);
     let status = calendar.provider.unwrap().replica.unwrap();
     assert_eq!(status.state, "active");
     assert_eq!(status.last_confirmed_exchange, None);
+    check_proposals(&status, TITLE, false);
     let items = visits();
     assert_eq!(items.len(), 1);
     let visit = &items[0];
@@ -311,6 +326,9 @@ fn encrypted_calendar_follows_its_control_and_private_audience() {
             .as_deref()
             == Some("2026-03-24T15:00:00Z")
     });
+    // The old proposals remain paused, with only the component UID for a title.
+    let next = replica().unwrap().provider.unwrap().replica.unwrap();
+    check_proposals(&next, "editable-event@example.invalid", true);
     assert!(visits().is_empty());
     assert_eq!(
         block_on(client.event_details(visit.id.clone())),
