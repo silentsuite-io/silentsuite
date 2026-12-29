@@ -9,6 +9,8 @@
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
+    <TextBlock x:Name="LockedContact" Text="Connect to the internet to see your data."
+        Visibility="Collapsed" TextWrapping="Wrap" />
     <StackPanel x:Name="ContactHeader" Spacing="12">
       <Grid>
         <Grid.ColumnDefinitions>

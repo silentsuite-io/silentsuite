@@ -239,6 +239,7 @@ public sealed partial class MainPage : UserControl
         if (session is SessionState.SignedIn)
         {
             Editor?.OnSignedIn();
+            Contacts.RefreshPreview();
             if (IsLoaded && Dates.Settings is null) ReadSettings();
         }
         else settingsRequest++;
@@ -287,6 +288,8 @@ public sealed partial class MainPage : UserControl
 
         ShowEndedBanner();
         Tasks.ShowLock(isLocked);
+        Contacts.ShowLock(isLocked);
+        if (EditorArea.Content is ItemEditor modal) modal.SetContactLocked(isLocked);
         ShowSectionAvailability();
     }
 
@@ -295,7 +298,8 @@ public sealed partial class MainPage : UserControl
         // An offline start can restore the queue without any lists. Keep Settings
         // and open drafts reachable, and never hide data already read in this run.
         var missing = awaitingFirstSync && Current is { Collections.Length: 0 };
-        var hide = (IsLocked || missing) && Current is not null && Notes.InlineEditor is null && Tasks.InlineEditor is null;
+        var hide = (IsLocked || missing) && Current is not null && Notes.InlineEditor is null && Tasks.InlineEditor is null
+            && !Contacts.HasLockedDraft;
         if (hide)
         {
             var queued = CopyStatus?.WaitingChanges ?? waiting.Length;
@@ -317,6 +321,7 @@ public sealed partial class MainPage : UserControl
     internal void OnCoreChanged(CoreChange change)
     {
         foreach (var section in sections.Values) section.OnCoreChanged(change);
+        if (change == CoreChange.Contacts) Contacts.RefreshPreview();
         if (change == CoreChange.Tasks) ShowPlanning(reload: true);
         // After signing in again, what was open is only there again once it was read.
         if (change is not (CoreChange.Session or CoreChange.Sync)) Editor?.OnAccessChanged();
@@ -436,7 +441,7 @@ public sealed partial class MainPage : UserControl
         MoveWarning.IsOpen = true;
     }
 
-    internal void Edit(EditorForm form, string? replaces = null)
+    internal void Edit(EditorForm form, string? replaces = null, bool focusFirst = true)
     {
         HideWelcomeEntry();
         if (WelcomePage is not null || PlanningBusy) return;
@@ -445,7 +450,8 @@ public sealed partial class MainPage : UserControl
         form.LabelInput?.Connect(this);
         if (form is NoteForm note) note.PreviewPage = this;
         if (form is EventForm events && replaces is null) events.Connect(this);
-        var editor = new ItemEditor(core, form, replaces);
+        var editor = new ItemEditor(core, form, replaces, focusFirst);
+        if (IsLocked) editor.SetContactLocked(true);
         // An answer may come after the user has left this editor and opened another one.
         editor.Closed += () => Unless(Editor != editor, CloseEditor);
         editor.Reopened += stored =>
@@ -455,9 +461,14 @@ public sealed partial class MainPage : UserControl
             Edit(stored);
         };
         editor.SignInRequested += signInAgain;
-        if (form is ContactForm && !form.IsNew && replaces is null && Current == Contacts && EditorArea.Content is null)
+        if (form is ContactForm contact && !form.IsNew && replaces is null && Current == Contacts && EditorArea.Content is null)
         {
+            contact.PhotoPickFinished += () =>
+            {
+                if (IsLocked && Contacts.InlineEditor == editor) ShowAccount();
+            };
             Contacts.Host(editor);
+            if (IsLocked) ShowAccount();
             return;
         }
         if (form is TaskExpansion row)
@@ -484,7 +495,12 @@ public sealed partial class MainPage : UserControl
     {
         if (!IsEditing) return;
         EditorArea.Content = null;
-        if (Contacts.InlineEditor is not null) Contacts.Host(null);
+        if (Contacts.InlineEditor is not null)
+        {
+            Contacts.Host(null);
+            if (Problem.Message == ContactSection.DraftWarning) Problem.IsOpen = false;
+            ShowSectionAvailability();
+        }
         if (Tasks.InlineEditor is not null)
         {
             Tasks.CloseRow();
@@ -591,7 +607,7 @@ public sealed partial class MainPage : UserControl
     {
         HideWelcomeEntry();
         if (WelcomePage is not null && !Importing) CloseWelcome();
-        if (Editor is not null) return;
+        if (!Contacts.Leave() || Editor is not null) return;
         if (HoldingSettings)
         {
             // Resume the most recent reminder click only in this same session.
@@ -621,10 +637,12 @@ public sealed partial class MainPage : UserControl
     // Shows what was typed on top of what is there now.
     private void OpenWaiting(WaitingChange change) => Try(async () =>
     {
-        if (IsEditing || HoldingSettings) return;
+        if (HoldingSettings || IsLocked || !Contacts.Leave() || IsEditing) return;
+        var owner = session;
         // The note may be older than the last sync, and the change saved or on its way again.
-        waiting = await core.WaitingChanges();
-        if (HoldingSettings || waiting.FirstOrDefault(entry => entry.ChangeId == change.ChangeId)
+        var changes = await core.WaitingChanges();
+        if (HoldingSettings || IsLocked || IsEditing || !ReferenceEquals(session, owner) ||
+            changes.FirstOrDefault(entry => entry.ChangeId == change.ChangeId)
             is not { State: not WaitingState.Waiting } entry) return;
         var page = entry.Content switch
         {
@@ -637,7 +655,8 @@ public sealed partial class MainPage : UserControl
         var section = sections[page];
         await section.LoadCollections();
         var form = await section.FormFor(entry);
-        if (form is not null && !IsEditing && !HoldingSettings) Edit(form, entry.ChangeId);
+        if (form is not null && place == page && !IsEditing && !HoldingSettings && !IsLocked &&
+            ReferenceEquals(session, owner)) Edit(form, entry.ChangeId);
     });
 
     // A change made in a list. False if it was not saved, and then a note says so.

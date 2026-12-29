@@ -331,6 +331,7 @@ public sealed partial class ContactForm : EditorForm
             PhotoProblem.Visibility = Visibility.Visible;
         }
         PhotoButton.IsEnabled = true;
+        PhotoPickFinished?.Invoke();
     }
 
     private void OnRemovePhoto(object sender, RoutedEventArgs e)
@@ -340,7 +341,10 @@ public sealed partial class ContactForm : EditorForm
         PhotoButton.Focus(FocusState.Programmatic);
     }
 
+    internal event Action? PhotoPickFinished;
+
     // Preview the current draft. Keep the controls alive for unsaved text, row identities and the photo.
+    internal bool Previewing => DetailsPanel.Visibility == Visibility.Visible;
     internal void ShowPreview() => SetPreview(true);
 
     private void OnDetails(object sender, RoutedEventArgs e)

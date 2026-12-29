@@ -942,7 +942,7 @@ Check 'the task list' {
     Wait-Line 'Sell the old bike' | Out-Null
 }
 
-function Start-TaskDraft([string] $Trigger) {
+function Start-DelayedChange([string] $Trigger) {
     Open-Section 'Tasks'
     Wait-Line 'Tax return' | Out-Null
     # The demo core delivers the account change three seconds after creating this task.
@@ -950,6 +950,10 @@ function Start-TaskDraft([string] $Trigger) {
     Wait-For 'quick add ready' { (Find-Id 'AddButton').Current.IsEnabled } | Out-Null
     Invoke-Element (Wait-Id 'AddButton')
     Wait-For 'trigger saved' { (Get-Text 'QuickTitle') -eq '' } | Out-Null
+}
+
+function Start-TaskDraft([string] $Trigger) {
+    Start-DelayedChange $Trigger
     Expand-TaskRow 'Tax return'
     Set-Text 'RowDescription' 'Draft in progress'
 }
@@ -987,6 +991,57 @@ Check 'unlocking returns the same draft to the list' {
     Assert ((Get-Text 'NotesBox') -eq 'Draft in progress') 'saved after unlock'
     Send '{ESC}'
     Wait-Closed
+}
+
+function Start-ContactLock([string] $Field) {
+    Open-Section 'Contacts'
+    Wait-Line 'Ada Lovelace' | Out-Null
+    Start-DelayedChange 'locked later'
+    Open-Section 'Contacts'
+    Open-Line 'Ada Lovelace' $Field
+    if ($Field -eq 'GivenBox') { Set-Text 'MiddleBox' 'Draft in progress' }
+    Wait-Name 'Connect to the internet to see your data.' | Out-Null
+    Assert (-not (Find-Name 'Contacts' $types::List) -and -not (Get-Lines 'Choir') -and
+        -not (Find-Id 'SearchBox') -and -not (Find-Id 'NewButton') -and -not (Find-Id 'FavoriteContacts')) 'no list or header while locked'
+}
+
+Check 'a lock hides clean contact details' {
+    Start-ContactLock 'DetailsButton'
+    Assert (-not (Find-Id 'DetailsButton') -and -not (Find-Id 'NameText')) 'no clean preview'
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Line 'Ada Lovelace' | Out-Null
+}
+
+Check 'only the unsaved contact draft stays reachable until discard' {
+    Start-ContactLock 'GivenBox'
+    Assert ((Get-Text 'MiddleBox') -eq 'Draft in progress') 'the locked draft is readable'
+    Assert (-not (Wait-Id 'SaveButton').Current.IsEnabled -and -not (Wait-Id 'DeleteButton').Current.IsEnabled) 'no locked writes'
+    (Wait-Id 'MiddleBox').SetFocus()
+    Send '^s'
+    Assert ((Get-Text 'MiddleBox') -eq 'Draft in progress') 'the shortcut cannot save'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-For 'discard hides the editor' { -not (Find-Id 'MiddleBox') } | Out-Null
+    Wait-Name 'Connect to the internet to see your data.' | Out-Null
+    Assert (-not (Find-Name 'Contacts' $types::List)) 'discard cannot reveal locked contacts'
+    Invoke-Element (Wait-Id 'SyncButton')
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Assert ((Get-Text 'MiddleBox') -eq '') 'discarded edit was never written'
+    Send '{ESC}'
+    Wait-Name 'Select a contact' | Out-Null
+}
+
+Check 'unlock keeps the contact draft and enables explicit save' {
+    Start-ContactLock 'GivenBox'
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'contact actions available again' { (Find-Id 'SaveButton').Current.IsEnabled -and
+        (Find-Id 'DeleteButton').Current.IsEnabled } | Out-Null
+    Assert ((Get-Text 'MiddleBox') -eq 'Draft in progress') 'the draft survived unlock'
+    Save-Editor
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Assert ((Get-Text 'MiddleBox') -eq 'Draft in progress') 'saved after unlock'
+    Set-Text 'MiddleBox' ''
+    Save-Editor
 }
 
 Check 'a session ending before Save offers sign-in and keeps the expanded task draft' {
@@ -2068,6 +2123,13 @@ Check 'contact selection and navigation protect the open draft' {
     Open-Line 'Ada Lovelace' 'DetailsButton'
     Wait-Name 'Edit' $types::Button | Out-Null
     Assert (-not (Find-Id 'GivenBox')) 'details before editing'
+    Assert ((Wait-Line 'Ada Lovelace').Current.Name.EndsWith(', selected')) 'selected contact announced'
+    Wait-Name 'Favorite: Yes' | Out-Null
+    Invoke-Element (Wait-Name 'Remove Ada Lovelace from favorites' $types::Button)
+    Wait-For 'updated preview without closing' { (Find-Id 'NameText').Current.Name -eq 'Ada Lovelace' -and
+        -not (Find-Name 'Favorite: Yes') } | Out-Null
+    Invoke-Element (Wait-Name 'Add Ada Lovelace to favorites' $types::Button)
+    Wait-Name 'Favorite: Yes' | Out-Null
     (Wait-Line 'Choir').SetFocus()
     Send '{ENTER}'
     Wait-For 'another contact selected' { (Find-Id 'NameText').Current.Name -eq 'Choir' } | Out-Null
@@ -2082,6 +2144,7 @@ Check 'contact selection and navigation protect the open draft' {
     Invoke-Element (Wait-Id 'CloseButton')
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Name 'Select a contact' | Out-Null
+    Assert (-not (Find-Name 'Save or close this contact before leaving it.')) 'discard clears the warning'
     Open-Line 'Ada Lovelace' 'DetailsButton'
     Choose-Page 'Calendar'
     Wait-Event 'Stand-up' | Out-Null
@@ -2358,6 +2421,8 @@ Check 'every kind of change that was kept' {
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-For 'the note to go' { -not (Find-Name $unreadable) } | Out-Null
 
+    Open-Section 'Contacts'
+    Open-Line 'Choir' 'DetailsButton'
     Open-Kept "$(Quoted 'Ada Lovelace') was changed elsewhere. Your changes are not saved."
     Wait-Id 'GivenBox' | Out-Null
     Assert ((Find-Name 'Contacts' $types::RadioButton) -eq $null) 'the editor in place of the lists'

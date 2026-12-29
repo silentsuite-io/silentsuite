@@ -16,6 +16,7 @@ public sealed partial class ItemEditor : UserControl
     private bool isBusy;
     private bool isReloading;
     private bool isLookingAgain;
+    private bool contactLocked;
 
     // After a save, or when the user leaves.
     internal event Action? Closed;
@@ -28,7 +29,7 @@ public sealed partial class ItemEditor : UserControl
 
     // `replaces` is the waiting change that `form` was filled from. The core keeps it until this
     // editor has saved or the user discards it.
-    internal ItemEditor(CoreClient core, EditorForm form, string? replaces = null)
+    internal ItemEditor(CoreClient core, EditorForm form, string? replaces = null, bool focusFirst = true)
     {
         this.core = core;
         this.form = form;
@@ -120,7 +121,7 @@ public sealed partial class ItemEditor : UserControl
         var first = form.CanWrite ? form.FirstField : CloseButton;
         // Layout and reminder changes can load fields again while editing.
         // Only the first presentation should focus the title.
-        first.Loaded += FocusFirst;
+        if (focusFirst) first.Loaded += FocusFirst;
         void FocusFirst(object sender, RoutedEventArgs args)
         {
             first.Loaded -= FocusFirst;
@@ -132,6 +133,23 @@ public sealed partial class ItemEditor : UserControl
 
     internal bool CanLeaveContact => form is ContactForm { PickingPhoto: false } && !isBusy &&
         !Messages.IsAsking && !HasUnsavedText;
+
+    internal bool ContactPreview => form is ContactForm { Previewing: true };
+    internal bool CanRefreshContact => CanLeaveContact && (ContactPreview || !form.CanWrite);
+
+    internal bool MatchesContact(ContactDetails details) =>
+        form.Revision == details.Revision && form.CanWrite == details.CanWrite;
+
+    internal void SetContactLocked(bool locked)
+    {
+        if (form is not ContactForm contact) return;
+        contactLocked = locked;
+        SaveButton.IsEnabled = DeleteButton.IsEnabled = !isBusy && !locked;
+        if (Result.ActionButton is { } button) button.IsEnabled = !isBusy && !locked;
+        if (!locked) return;
+        contact.FieldMenu?.Hide();
+        if (HasUnsavedText) contact.RevealFields();
+    }
 
     // Fetching another version loses nothing that the user has not given up.
     internal bool IsSaving => isBusy && !isReloading;
@@ -159,7 +177,7 @@ public sealed partial class ItemEditor : UserControl
 
     private void OnDelete(object sender, RoutedEventArgs e)
     {
-        if (form is TaskForm { Moving: true }) return;
+        if (contactLocked || form is TaskForm { Moving: true }) return;
         if (form is NoteForm note) ShowNoteActions(note);
         else form.Delete(DeleteButton, Submit);
     }
@@ -261,7 +279,7 @@ public sealed partial class ItemEditor : UserControl
 
     private async void Submit(Func<string?, Task<SaveResult>> call)
     {
-        if (isBusy) return;
+        if (isBusy || contactLocked) return;
         SetBusy(true);
         try
         {
@@ -362,7 +380,8 @@ public sealed partial class ItemEditor : UserControl
     // read-only, so nothing was typed yet.
     internal async void OnAccessChanged()
     {
-        if (form.CanWrite || replaces is not null || isLookingAgain) return;
+        // ContactSection refreshes both the revision and access without moving focus.
+        if (form is ContactForm || form.CanWrite || replaces is not null || isLookingAgain) return;
         isLookingAgain = true;
         try
         {
@@ -385,7 +404,7 @@ public sealed partial class ItemEditor : UserControl
 
     private async void Reload(bool afterConflict)
     {
-        if (isBusy) return;
+        if (isBusy || contactLocked) return;
         SetBusy(isReloading = true);
         try
         {
@@ -461,6 +480,7 @@ public sealed partial class ItemEditor : UserControl
         }
         if (!busy && form is NoteForm) RefreshNoteMoves();
         if (Result.ActionButton is { } button) button.IsEnabled = !busy;
+        if (contactLocked) SetContactLocked(true);
     }
 
     internal bool ChoosingNotebook { get; set; }

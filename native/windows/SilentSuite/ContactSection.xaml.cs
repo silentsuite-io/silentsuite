@@ -19,6 +19,20 @@ public sealed partial class ContactSection : Section
     private int latestRequest;
     private int openRequest;
 
+    internal const string DraftWarning = "Save or close this contact before leaving it.";
+    internal bool HasLockedDraft => Page.IsLocked && InlineEditor?.HasUnsavedText == true;
+
+    internal void ShowLock(bool locked)
+    {
+        if (locked) openRequest++;
+        if (InlineEditor is { } editor)
+        {
+            editor.SetContactLocked(locked);
+            if (locked && editor.CanLeaveContact) Page.CloseEditor();
+        }
+        LayoutContact();
+    }
+
     internal ItemEditor? InlineEditor => ContactEditor.Content as ItemEditor;
 
     internal void Host(ItemEditor? editor)
@@ -34,12 +48,13 @@ public sealed partial class ContactSection : Section
 
     private void LayoutContact()
     {
-        var split = ContactLayout.ActualWidth >= 664;
+        var split = !Page.IsLocked && ContactLayout.ActualWidth >= 664;
         var detailOnly = !split && InlineEditor is not null;
         ListWidth.Width = split ? new GridLength(296) :
             detailOnly ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         DetailWidth.Width = split || detailOnly ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        ContactListPane.Visibility = ContactHeader.Visibility = VisibleIf(!detailOnly);
+        ContactListPane.Visibility = ContactHeader.Visibility = VisibleIf(!detailOnly && !Page.IsLocked);
+        LockedContact.Visibility = VisibleIf(HasLockedDraft);
         ContactListPane.BorderThickness = new Thickness(0, 0, split ? 1 : 0, 0);
         ContactListPane.Padding = new Thickness(0, 0, split ? 16 : 0, 0);
         ContactDetailPane.Visibility = VisibleIf(split || detailOnly);
@@ -53,7 +68,7 @@ public sealed partial class ContactSection : Section
         if (InlineEditor is not { } editor) return true;
         if (!editor.CanLeaveContact)
         {
-            Page.Tell("Save or close this contact before leaving it.");
+            Page.Tell(DraftWarning);
             return false;
         }
         Page.CloseEditor();
@@ -109,7 +124,7 @@ public sealed partial class ContactSection : Section
 
     internal override void OnEditorClosed()
     {
-        if (!Lines.Focus(List, lastOpened)) base.OnEditorClosed();
+        if (!Page.IsLocked && !Lines.Focus(List, lastOpened)) base.OnEditorClosed();
         lastOpened = null;
     }
 
@@ -155,25 +170,48 @@ public sealed partial class ContactSection : Section
 
     internal override async Task Open(string id)
     {
-        if (InlineEditor is not null && id == lastOpened) return;
+        if (InlineEditor is not null && id == lastOpened)
+        {
+            RefreshPreview();
+            return;
+        }
         if (!Leave() || Page.IsEditing || Page.IsLocked) return;
+        await ReadContact(id, null);
+    }
+
+    internal void RefreshPreview()
+    {
+        if (!Page.IsLocked && lastOpened is { } id && InlineEditor is { CanRefreshContact: true } current)
+            Page.Try(() => ReadContact(id, current));
+    }
+
+    private async Task ReadContact(string id, ItemEditor? previous)
+    {
         var request = ++openRequest;
         var owner = Page.TaskSession;
-        bool CanOpen() => request == openRequest && IsLoaded && !Page.IsLocked && !Page.IsEditing &&
-            ReferenceEquals(owner, Page.TaskSession) && lines.Any(line => line.Id == id);
-        var details = await Core.ContactDetails(id);
-        if (!CanOpen()) return;
+        bool CanOpen() => request == openRequest && IsLoaded && !Page.IsLocked &&
+            ReferenceEquals(owner, Page.TaskSession) && (previous is null
+                ? !Page.IsEditing && lines.Any(line => line.Id == id)
+                : InlineEditor == previous && previous.CanRefreshContact);
+        ContactDetails details;
+        try { details = await Core.ContactDetails(id); }
+        catch (CoreException.NotFound) when (previous is not null)
+        {
+            if (CanOpen()) Page.CloseEditor();
+            return;
+        }
+        if (!CanOpen() || previous?.MatchesContact(details) == true) return;
         var photo = await Core.ContactPhoto(id);
         if (!CanOpen()) return;
         lastOpened = id;
         var form = new ContactForm(Core, Collections, details, details.Draft, new PhotoEdit.Keep(), photo);
-        form.ShowPreview();
-        Page.Edit(form);
+        if (previous is null || previous.ContactPreview) form.ShowPreview();
+        Page.Edit(form, focusFirst: previous is null);
     }
 
     private void OnNew(object sender, RoutedEventArgs e)
     {
-        if (DefaultCollection is not { } book || !Leave() || Page.IsEditing) return;
+        if (Page.IsLocked || DefaultCollection is not { } book || !Leave() || Page.IsEditing) return;
         Page.Edit(new ContactForm(Core, Collections, null, new ContactDraft(
             BookId: book, ShownName: "", Prefix: "", Given: "", Middle: "", Family: "", Suffix: "",
             Company: "", Departments: [], JobTitle: "",
@@ -192,7 +230,12 @@ public sealed partial class ContactSection : Section
     private async void OnFavorite(object sender, RoutedEventArgs e)
     {
         var button = (Button)sender;
-        if (button.Tag is not ContactLine line || !Leave() || Page.IsEditing || Page.IsLocked) return;
+        if (button.Tag is not ContactLine line || Page.IsLocked || (Page.IsEditing && InlineEditor is null)) return;
+        if (InlineEditor is { CanLeaveContact: false })
+        {
+            Page.Tell(DraftWarning);
+            return;
+        }
         await SaveOnce(line.Id, line.Revision, line.Name,
             () => Core.SetContactFavorite(line.Id, line.Revision, !line.IsFavorite));
     }
@@ -245,6 +288,6 @@ internal sealed partial record ContactLine(
 
     public override string ToString() => string.Join(", ", new[]
     {
-        Name, IsGroup ? "group" : "", Detail, IsFavorite ? "favorite" : "", Waiting ? "not confirmed" : "",
+        Name, IsGroup ? "group" : "", Detail, IsFavorite ? "favorite" : "", Waiting ? "not confirmed" : "", Selected ? "selected" : "",
     }.Where(text => text.Length > 0));
 }
