@@ -61,10 +61,26 @@ public sealed partial class ItemEditor : UserControl
         }
         SaveButton.Visibility = VisibleIf(form.CanWrite);
         DeleteButton.Visibility = VisibleIf(form.CanWrite && !form.IsNew);
-        if (form is ContactForm)
+        if (form is ContactForm contactForm)
         {
-            EditorFrame.RowSpacing = 6;
+            EditorFrame.RowSpacing = form.IsNew ? 6 : 3;
             Actions.ColumnSpacing = 6;
+            if (!form.IsNew && form.CanWrite)
+            {
+                // In the preview the contact's name is already the heading.
+                void ShowHeading() => Heading.Visibility = VisibleIf(!contactForm.Previewing);
+                contactForm.PreviewChanged += ShowHeading;
+                ShowHeading();
+                Heading.FontSize = 14;
+                CloseButton.MinHeight = DeleteButton.MinHeight = SaveButton.MinHeight = 32;
+                CloseButton.Padding = new Thickness(8, 0, 8, 0);
+                DeleteButton.Style = (Style)Application.Current.Resources["QuietButton"];
+                DeleteButton.Content = new Icon { Symbol = "trash-2", FontSize = 16 };
+                DeleteButton.Padding = new Thickness(8, 0, 8, 0);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DeleteButton, "Delete");
+                ToolTipService.SetToolTip(DeleteButton, "Delete");
+                SaveButton.Padding = new Thickness(12, 0, 12, 0);
+            }
             if (form.IsNew)
             {
                 EditorFrame.Style = (Style)Resources["CalendarDialog"];

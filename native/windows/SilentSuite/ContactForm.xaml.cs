@@ -66,8 +66,10 @@ public sealed partial class ContactForm : EditorForm
         FavoriteBox.IsChecked = draft.Favorite;
         FavoriteBox.IsEnabled = CanWrite;
         CollectionField.Fill("Address book", books, draft.BookId, isNew: opened is null);
+        // Group cards can have only a display name. Keep it visible when editing those cards.
         NameText.Text = Picture.DisplayName = draft.ShownName;
-        NameText.Visibility = VisibleIf(draft.ShownName.Length > 0);
+        Identity.Visibility = VisibleIf(NeedsDisplayName(draft));
+        AutomationProperties.SetName(DetailsButton, DetailsLabel.Text);
 
         foreach (var row in draft.More) AddMore(row);
         MoreCard.Visibility = VisibleIf(CanWrite || more.Count != 0);
@@ -127,6 +129,9 @@ public sealed partial class ContactForm : EditorForm
         line.Children.Add(kind);
         line.Children.Add(box);
         Add(panel, rows, line, line, () => row with { Kind = readKind(), Value = value.Value }, what);
+        line.ColumnDefinitions[0].MaxWidth = what == "phone" ? 144 : 96;
+        kind.FontSize = 12;
+        kind.Padding = new Thickness(8, 4, 0, 4);
         return box;
     }
 
@@ -191,7 +196,9 @@ public sealed partial class ContactForm : EditorForm
         if (!CanWrite) { FitInputs(end); return; }
         var remove = new Button
         {
-            Content = new FontIcon { FontSize = 12, Glyph = "" },
+            Content = new Icon { FontSize = 16, Symbol = "x" },
+            Padding = new Thickness(6),
+            MinHeight = 32,
             VerticalAlignment = VerticalAlignment.Bottom,
             Style = (Style)Application.Current.Resources["QuietButton"],
         };
@@ -308,7 +315,9 @@ public sealed partial class ContactForm : EditorForm
 
     private async void ShowPhoto(byte[]? bytes)
     {
-        PhotoButton.Content = bytes is null ? "Add photo" : "Change photo";
+        var action = bytes is null ? "Add photo" : "Change photo";
+        AutomationProperties.SetName(PhotoButton, action);
+        ToolTipService.SetToolTip(PhotoButton, action);
         RemovePhotoButton.Visibility = VisibleIf(bytes is not null);
         PhotoProblem.Visibility = Visibility.Collapsed;
         Picture.ProfilePicture = bytes is null ? null : await Photos.Show(bytes);
@@ -361,6 +370,9 @@ public sealed partial class ContactForm : EditorForm
         if (EditPanel.Visibility != Visibility.Visible) SetPreview(false);
     }
 
+    private static bool NeedsDisplayName(ContactDraft draft) => !IsBlank(draft.ShownName) &&
+        IsBlank(draft.Given) && IsBlank(draft.Family) && IsBlank(draft.Company);
+
     private void SetPreview(bool preview)
     {
         DetailsPanel.Children.Clear();
@@ -369,6 +381,7 @@ public sealed partial class ContactForm : EditorForm
         if (IsBlank(name)) name = $"{draft.Given.Trim()} {draft.Family.Trim()}".Trim();
         if (IsBlank(name)) name = draft.Company.Trim();
         NameText.Text = Picture.DisplayName = name;
+        Identity.Visibility = VisibleIf(preview || NeedsDisplayName(draft));
         NameText.Visibility = VisibleIf(!IsBlank(name));
         JobText.Text = string.Join(" at ", new[] { draft.JobTitle, draft.Company }.Where(value => !IsBlank(value)));
         JobText.Visibility = VisibleIf(preview && JobText.Text.Length > 0);
@@ -376,7 +389,8 @@ public sealed partial class ContactForm : EditorForm
         EditPanel.Visibility = VisibleIf(!preview);
         DetailsPanel.Visibility = VisibleIf(preview);
         PhotoButtons.Visibility = VisibleIf(!preview && CanWrite);
-        DetailsButton.Content = preview ? (CanWrite ? "Edit" : "Back to fields") : "View details";
+        DetailsLabel.Text = preview ? (CanWrite ? "Edit" : "Back to fields") : "View details";
+        AutomationProperties.SetName(DetailsButton, DetailsLabel.Text);
         PreviewChanged?.Invoke();
     }
 
@@ -385,7 +399,20 @@ public sealed partial class ContactForm : EditorForm
         void Card(string title, params (string Label, string Value)[] rows)
         {
             var panel = new StackPanel { Style = (Style)Resources["ContactCard"] };
-            panel.Children.Add(new TextBlock { Text = title, Style = (Style)Resources["CardTitle"] });
+            var symbol = title switch
+            {
+                "NAME" => "user", "PHONE" => "phone", "EMAIL" => "mail", "WORK" => "building-2",
+                "PERSONAL" => "book-user", "MORE FIELDS" or "OTHER FIELDS" => "list-plus",
+                _ => "map-pin", // Addresses can include the kind in the heading.
+            };
+            var heading = new Grid { ColumnSpacing = 8 };
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            heading.ColumnDefinitions.Add(new ColumnDefinition());
+            var caption = new TextBlock { Text = title, Style = (Style)Resources["CardTitle"] };
+            Grid.SetColumn(caption, 1);
+            heading.Children.Add(new Icon { Symbol = symbol, Style = (Style)Resources["ContactGlyph"] });
+            heading.Children.Add(caption);
+            panel.Children.Add(heading);
             foreach (var (label, value) in rows)
             {
                 if (IsBlank(value)) continue;
@@ -404,14 +431,20 @@ public sealed partial class ContactForm : EditorForm
         Card("EMAIL", [.. draft.Emails.Select(r => (KindName(r.Kind, places), r.Value))]);
         foreach (var row in draft.Addresses)
         {
+            if (IsBlank(row.PoBox) && IsBlank(row.SecondLine))
+            {
+                var parts = new[] { row.Street, row.City, row.PostalCode, row.Region, row.Country };
+                Card("ADDRESS", (KindName(row.Kind, places), string.Join(", ", parts.Where(part => !IsBlank(part)))));
+                continue;
+            }
             Card($"ADDRESS · {KindName(row.Kind, places)}", ("Street", row.Street), ("PO box", row.PoBox),
                 ("Address line 2", row.SecondLine), ("City", row.City), ("State", row.Region),
                 ("Postal code", row.PostalCode), ("Country", row.Country));
         }
-        Card("NAME", ("Prefix", draft.Prefix), ("Given name", draft.Given), ("Middle name", draft.Middle),
-            ("Family name", draft.Family), ("Suffix", draft.Suffix));
         Card("WORK", [("Organization", draft.Company), ("Job title", draft.JobTitle),
             .. draft.Departments.Select(value => ("Department", value))]);
+        Card("NAME", ("Prefix", draft.Prefix), ("Given name", draft.Given), ("Middle name", draft.Middle),
+            ("Family name", draft.Family), ("Suffix", draft.Suffix));
         var birthday = draft.Born switch
         {
             Birthday.Date date => (date.Year is int year ? $"{year:0000}-" : "") + $"{date.Month:00}-{date.Day:00}",

@@ -8,13 +8,23 @@
       <Setter Property="MaxHeight" Value="400" />
       <Setter Property="MinWidth" Value="240" />
     </Style>
+    <Style x:Key="ContactGlyph" TargetType="local:Icon">
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="Foreground" Value="{ThemeResource muted}" />
+    </Style>
+    <Style x:Key="AddContactRow" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+      <Setter Property="Padding" Value="0,2" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{ThemeResource primary-text}" />
+    </Style>
     <Style x:Key="ContactCard" TargetType="StackPanel">
       <Setter Property="Background" Value="{ThemeResource surface}" />
       <Setter Property="BorderBrush" Value="{ThemeResource border}" />
       <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="CornerRadius" Value="8" />
       <Setter Property="Padding" Value="16,12" />
-      <Setter Property="Spacing" Value="8" />
+      <Setter Property="Spacing" Value="6" />
     </Style>
     <Style x:Key="CardTitle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
       <Setter Property="Foreground" Value="{ThemeResource muted}" />
@@ -23,61 +33,105 @@
     </Style>
   </local:EditorForm.Resources>
   <StackPanel Margin="0,0,10,12" Spacing="20">
-    <StackPanel Spacing="8">
-      <PersonPicture x:Name="Picture" Width="64" Height="64" HorizontalAlignment="Center" AutomationProperties.Name="Photo" />
-      <StackPanel VerticalAlignment="Center" Spacing="8">
-        <TextBlock x:Name="NameText" AutomationProperties.AutomationId="ContactDisplayName"
-            TextAlignment="Center" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" />
-        <TextBlock x:Name="JobText" TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource muted}" Visibility="Collapsed" />
-        <StackPanel x:Name="PhotoButtons" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="8">
-          <Button x:Name="PhotoButton" Click="OnPhoto" />
-          <Button x:Name="RemovePhotoButton" Click="OnRemovePhoto" Content="Remove photo" />
+    <StackPanel Spacing="14">
+      <Grid ColumnSpacing="8">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <StackPanel x:Name="PhotoButtons" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Spacing="4">
+          <Button x:Name="PhotoButton" Click="OnPhoto" Style="{StaticResource QuietButton}" Padding="8">
+            <local:Icon Symbol="camera" Style="{StaticResource ContactGlyph}" />
+          </Button>
+          <Button x:Name="RemovePhotoButton" Click="OnRemovePhoto" Style="{StaticResource QuietButton}" Padding="8"
+              AutomationProperties.Name="Remove photo" ToolTipService.ToolTip="Remove photo">
+            <local:Icon Symbol="x" Style="{StaticResource ContactGlyph}" />
+          </Button>
         </StackPanel>
-        <TextBlock x:Name="PhotoProblem" Text="This picture cannot be read." Visibility="Collapsed" />
+        <PersonPicture x:Name="Picture" Grid.Column="1" Width="64" Height="64" AutomationProperties.Name="Photo" />
+        <Button x:Name="DetailsButton" Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+            Style="{StaticResource QuietButton}" Padding="8,4" Foreground="{ThemeResource primary-text}" Click="OnDetails">
+          <TextBlock x:Name="DetailsLabel" Text="View details" TextWrapping="Wrap" />
+        </Button>
+      </Grid>
+      <StackPanel x:Name="Identity" Spacing="4" Visibility="Collapsed">
+        <TextBlock x:Name="NameText" AutomationProperties.AutomationId="ContactDisplayName"
+            AutomationProperties.HeadingLevel="Level1" TextAlignment="Center" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" />
+        <TextBlock x:Name="JobText" TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource muted}" Visibility="Collapsed" />
       </StackPanel>
-      <Button x:Name="DetailsButton" HorizontalAlignment="Center" Content="View details" Click="OnDetails" VerticalAlignment="Center" />
+      <TextBlock x:Name="PhotoProblem" Text="This picture cannot be read." Visibility="Collapsed" />
     </StackPanel>
     <ScrollViewer x:Name="LinkRows" MaxHeight="156" Visibility="Collapsed" />
     <StackPanel x:Name="DetailsPanel" Spacing="20" Visibility="Collapsed" />
     <StackPanel x:Name="EditPanel" Spacing="20">
+      <StackPanel.Resources>
+        <x:Double x:Key="TextControlThemeMinHeight">34</x:Double>
+        <Thickness x:Key="TextControlThemePadding">11,6,11,6</Thickness>
+        <x:Double x:Key="ComboBoxMinHeight">34</x:Double>
+      </StackPanel.Resources>
       <StackPanel Style="{StaticResource ContactCard}">
-        <TextBlock Text="NAME" Style="{StaticResource CardTitle}" />
-        <TextBox x:Name="GivenBox" Header="Given name" />
-        <TextBox x:Name="FamilyBox" Header="Family name" />
-        <TextBox x:Name="MiddleBox" Header="Middle name" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <local:Icon Symbol="user" Style="{StaticResource ContactGlyph}" />
+          <TextBlock Text="NAME" Style="{StaticResource CardTitle}" />
+        </StackPanel>
+        <TextBox x:Name="GivenBox" AutomationProperties.Name="Given name" PlaceholderText="Given name" />
         <Grid ColumnSpacing="8">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
             <ColumnDefinition Width="*" />
           </Grid.ColumnDefinitions>
-          <TextBox x:Name="PrefixBox" Header="Prefix" />
-          <TextBox x:Name="SuffixBox" Grid.Column="1" Header="Suffix" />
+          <TextBox x:Name="FamilyBox" AutomationProperties.Name="Family name" PlaceholderText="Family name" />
+          <TextBox x:Name="MiddleBox" Grid.Column="1" AutomationProperties.Name="Middle name" PlaceholderText="Middle name" />
+        </Grid>
+        <Grid ColumnSpacing="8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <TextBox x:Name="PrefixBox" AutomationProperties.Name="Prefix" PlaceholderText="Prefix (e.g. Dr.)" />
+          <TextBox x:Name="SuffixBox" Grid.Column="1" AutomationProperties.Name="Suffix" PlaceholderText="Suffix (e.g. Jr.)" />
         </Grid>
       </StackPanel>
       <StackPanel Style="{StaticResource ContactCard}">
-        <TextBlock Text="PHONE" Style="{StaticResource CardTitle}" />
-        <StackPanel x:Name="PhoneRows" Spacing="8" />
-        <Button x:Name="AddPhoneButton" Content="Add phone" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <local:Icon Symbol="phone" Style="{StaticResource ContactGlyph}" />
+          <TextBlock Text="PHONE" Style="{StaticResource CardTitle}" />
+        </StackPanel>
+        <StackPanel x:Name="PhoneRows" Spacing="6" />
+        <Button x:Name="AddPhoneButton" AutomationProperties.Name="Add phone" Content="+ Add phone" Style="{StaticResource AddContactRow}" />
       </StackPanel>
       <StackPanel Style="{StaticResource ContactCard}">
-        <TextBlock Text="EMAIL" Style="{StaticResource CardTitle}" />
-        <StackPanel x:Name="EmailRows" Spacing="8" />
-        <Button x:Name="AddEmailButton" Content="Add email" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <local:Icon Symbol="mail" Style="{StaticResource ContactGlyph}" />
+          <TextBlock Text="EMAIL" Style="{StaticResource CardTitle}" />
+        </StackPanel>
+        <StackPanel x:Name="EmailRows" Spacing="6" />
+        <Button x:Name="AddEmailButton" AutomationProperties.Name="Add email" Content="+ Add email" Style="{StaticResource AddContactRow}" />
       </StackPanel>
       <StackPanel Style="{StaticResource ContactCard}">
-        <TextBlock Text="ADDRESS" Style="{StaticResource CardTitle}" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <local:Icon Symbol="map-pin" Style="{StaticResource ContactGlyph}" />
+          <TextBlock Text="ADDRESS" Style="{StaticResource CardTitle}" />
+        </StackPanel>
         <StackPanel x:Name="AddressRows" Spacing="16" />
-        <Button x:Name="AddAddressButton" Content="Add address" />
+        <Button x:Name="AddAddressButton" AutomationProperties.Name="Add address" Content="+ Add address" Style="{StaticResource AddContactRow}" />
       </StackPanel>
       <StackPanel Style="{StaticResource ContactCard}">
-        <TextBlock Text="WORK" Style="{StaticResource CardTitle}" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <local:Icon Symbol="building-2" Style="{StaticResource ContactGlyph}" />
+          <TextBlock Text="WORK" Style="{StaticResource CardTitle}" />
+        </StackPanel>
         <TextBox x:Name="CompanyBox" Header="Organization" />
         <TextBox x:Name="JobBox" Header="Job title" />
         <StackPanel x:Name="DepartmentRows" Spacing="8" />
-        <Button x:Name="AddDepartmentButton" Content="Add department" />
+        <Button x:Name="AddDepartmentButton" AutomationProperties.Name="Add department" Content="+ Add department" Style="{StaticResource AddContactRow}" />
       </StackPanel>
       <StackPanel Style="{StaticResource ContactCard}">
-        <TextBlock Text="PERSONAL" Style="{StaticResource CardTitle}" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <local:Icon Symbol="book-user" Style="{StaticResource ContactGlyph}" />
+          <TextBlock Text="PERSONAL" Style="{StaticResource CardTitle}" />
+        </StackPanel>
         <local:CollectionField x:Name="CollectionField" />
         <DatePicker x:Name="BornPicker" Header="Birthday" HorizontalAlignment="Stretch" MinWidth="0" />
         <TextBox x:Name="BornBox" Header="Birthday" IsReadOnly="True" Visibility="Collapsed" />
