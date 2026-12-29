@@ -390,14 +390,13 @@ mod tests {
         assert!(device.server.choices.borrow().is_empty());
     }
 
-    #[test]
-    fn note_choice_requires_private_preferences_and_a_current_revision() {
+    fn free_notebook() -> (Device, RealAccount, SessionState, String) {
         let device = Device::new(true);
         let book = device.other.add_collection(Kind::Note, "Ideas");
         device
             .other
             .add_all(&book, (0..11).map(|i| format!("Draft {i}")));
-        let mut account = started(&device);
+        let account = started(&device);
         let owner = lock(&account.view).session.clone();
         let mut admission = crate::admission::tests::admission(false);
         admission.plan = Plan::Free;
@@ -406,17 +405,84 @@ mod tests {
             .unwrap()
             .kept
             .set_admission(Some(admission));
-        let publish = |ids: &[&str]| {
-            *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
-                status: 200,
-                body: serde_json::to_vec(&serde_json::json!({
-                    "revision": 8, "ownedCollections": ids,
-                    "incomingCollections": [], "editableCollections": ids,
-                }))
-                .unwrap(),
-                retry_after: None,
-            });
-        };
+        publish_owned(&device, &[&device.calendar, &book]);
+        (device, account, owner, book)
+    }
+
+    fn publish_owned(device: &Device, ids: &[&str]) {
+        *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
+            status: 200,
+            body: serde_json::to_vec(&serde_json::json!({
+                "revision": 8, "ownedCollections": ids,
+                "incomingCollections": [], "editableCollections": ids,
+            }))
+            .unwrap(),
+            retry_after: None,
+        });
+    }
+
+    #[test]
+    fn only_the_first_preferences_creation_can_advance_the_reviewed_revision() {
+        for revision in [9, 10] {
+            let (device, mut account, owner, _) = free_notebook();
+            let initial = account.free_notes(&owner).unwrap();
+            let selected = vec![initial.notes[0].id.clone()];
+            device.server.revision_after_create.set(Some(revision));
+            *device.server.members.borrow_mut() = crate::sign_in::tests::encoded(
+                200,
+                &serde_json::json!({
+                    "data": [{"username": "ada", "accessLevel": 1}],
+                    "iterator": null, "done": true,
+                }),
+            );
+            let saved = account
+                .choose_free_notes(&owner, initial.revision, None, selected)
+                .unwrap();
+            let remote = account
+                .opened()
+                .unwrap()
+                .read_records(settings::KIND)
+                .unwrap_or_else(|_| panic!("cannot read preferences"));
+            assert_eq!(remote.roots.len(), 1);
+            if revision == 9 {
+                assert_eq!(saved, ListStatus::Done);
+                assert_eq!(remote.choices.len(), 1);
+                assert!(account.free_notes(&owner).unwrap().notes[0].selected);
+            } else {
+                assert_eq!(saved, ListStatus::Conflict);
+                assert!(remote.choices.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn pending_changes_block_the_first_note_choice() {
+        let (_device, mut account, owner, _) = free_notebook();
+        let initial = account.free_notes(&owner).unwrap();
+        let selected = vec![initial.notes[0].id.clone()];
+        let open = account.open.as_mut().unwrap();
+        open.queue.add(crate::queue::Change::unreadable(0));
+        assert!(matches!(
+            account.choose_free_notes(&owner, initial.revision, None, selected),
+            Err(CoreError::WaitingChanges { count: 1 })
+        ));
+    }
+
+    #[test]
+    fn stale_inventory_blocks_the_first_note_choice() {
+        let (device, mut account, owner, book) = free_notebook();
+        let initial = account.free_notes(&owner).unwrap();
+        device.other.add(&book, "Just added");
+        let selected = vec![initial.notes[0].id.clone()];
+        assert!(matches!(
+            account.choose_free_notes(&owner, initial.revision, None, selected),
+            Err(CoreError::AccessUnconfirmed)
+        ));
+    }
+
+    #[test]
+    fn note_choice_requires_private_preferences_and_a_current_revision() {
+        let (device, mut account, owner, book) = free_notebook();
         let preferences = |account: &RealAccount| {
             let remote = account
                 .opened()
@@ -426,7 +492,6 @@ mod tests {
             assert!(remote.choices.is_empty());
             remote.roots
         };
-        publish(&[&device.calendar, &book]);
         let initial = account.free_notes(&owner).unwrap();
         assert_eq!(initial.notes.len(), 11);
         let selected = vec![initial.notes[0].id.clone()];
@@ -451,7 +516,7 @@ mod tests {
         let prefs = roots.into_keys().next().unwrap();
         device.server.set_access(&prefs, 1);
         device.server.set_token(&prefs);
-        publish(&[&device.calendar, &book, &prefs]);
+        publish_owned(&device, &[&device.calendar, &book, &prefs]);
         let members = |done: bool, names: &[&str]| {
             let rows: Vec<_> = names
                 .iter()
