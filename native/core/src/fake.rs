@@ -46,6 +46,7 @@ pub(crate) struct FakeAccount {
     signing_in: Option<SessionState>,
     device: BTreeMap<String, String>,
     free_revision: u64,
+    note_choice: Option<(String, Vec<String>)>,
     calendars: Vec<Calendar>,
     task_lists: Vec<ItemList>,
     address_books: Vec<ItemList>,
@@ -103,6 +104,7 @@ impl FakeAccount {
             signing_in: None,
             device: BTreeMap::new(),
             free_revision: 0,
+            note_choice: None,
             calendars: Vec::new(),
             task_lists: Vec::new(),
             address_books: Vec::new(),
@@ -268,6 +270,7 @@ impl FakeAccount {
     }
 
     fn forget(&mut self) {
+        self.note_choice = None;
         self.keep_copy = false;
         self.device.clear();
         self.calendars.clear();

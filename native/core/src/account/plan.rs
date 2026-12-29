@@ -1,5 +1,7 @@
 //! The server sees opaque IDs and the client knows the collection names.
 //! A new choice pauses the previous one, so send only a reviewed revision.
+mod notes;
+
 use super::*;
 use crate::admission::Plan;
 use crate::transport::Method;
@@ -73,7 +75,7 @@ impl RealAccount {
             .ok_or(CoreError::AccessUnconfirmed)
     }
 
-    pub(crate) fn free_lists(&mut self, session: &SessionState) -> Result<FreeLists> {
+    fn free_selection(&mut self, session: &SessionState) -> Result<Selection> {
         let open = self.opened()?;
         {
             let view = lock(&self.view);
@@ -95,7 +97,11 @@ impl RealAccount {
                 return Err(CoreError::AccessUnconfirmed);
             }
         }
-        let selection = self.selection("free")?;
+        self.selection("free")
+    }
+
+    pub(crate) fn free_lists(&mut self, session: &SessionState) -> Result<FreeLists> {
+        let selection = self.free_selection(session)?;
         let owned = selection.owned_destinations(false)?;
         let open = self.opened()?;
         let view = lock(&self.view);
@@ -381,6 +387,63 @@ mod tests {
             account.choose_free_list(&owner, 8, &work),
             Err(CoreError::AccessUnconfirmed)
         ));
+        assert!(device.server.choices.borrow().is_empty());
+    }
+
+    #[test]
+    fn note_choice_requires_private_preferences_and_a_current_revision() {
+        let device = Device::new(true);
+        let book = device.other.add_collection(Kind::Note, "Ideas");
+        let prefs = device.other.add_typed_collection(settings::KIND, "Preferences");
+        device.server.set_access(&prefs, 1);
+        device.server.set_token(&prefs);
+        device.other.add_all(&book, (0..11).map(|i| format!("Draft {i}")));
+        let mut account = started(&device);
+        let owner = lock(&account.view).session.clone();
+        let mut admission = crate::admission::tests::admission(false);
+        admission.plan = Plan::Free;
+        account.opened().unwrap().kept.set_admission(Some(admission));
+        *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
+            status: 200,
+            body: serde_json::to_vec(&serde_json::json!({
+                "revision": 8, "ownedCollections": [device.calendar, book, prefs],
+                "incomingCollections": [], "editableCollections": [device.calendar, book, prefs],
+            }))
+            .unwrap(),
+            retry_after: None,
+        });
+        let initial = account.free_notes(&owner).unwrap();
+        assert_eq!(initial.notes.len(), 11);
+        let selected = vec![initial.notes[0].id.clone()];
+        let members = |done| {
+            *device.server.members.borrow_mut() = crate::sign_in::tests::encoded(
+                200,
+                &serde_json::json!({
+                    "data": [{"username": "ada", "accessLevel": 1}],
+                    "iterator": null, "done": done,
+                }),
+            );
+        };
+        members(false);
+        assert_eq!(
+            account.choose_free_notes(&owner, 8, None, selected.clone()).unwrap(),
+            ListStatus::Refused
+        );
+        members(true);
+        assert_eq!(
+            account.choose_free_notes(&owner, 8, None, selected).unwrap(),
+            ListStatus::Done
+        );
+        assert_eq!(
+            account.choose_free_notes(&owner, 8, None, vec![]).unwrap(),
+            ListStatus::Conflict
+        );
+        let updated = account.free_notes(&owner).unwrap();
+        assert!(updated.notes[0].selected);
+        assert_eq!(
+            account.choose_free_notes(&owner, 8, updated.note_revision, vec![]).unwrap(),
+            ListStatus::Done
+        );
         assert!(device.server.choices.borrow().is_empty());
     }
 

@@ -77,6 +77,7 @@ pub(crate) struct TestServer {
     pub(crate) premium: Cell<bool>,
     pub(crate) selection: RefCell<Reply>,
     pub(crate) choice_reply: RefCell<Reply>,
+    pub(crate) members: RefCell<Reply>,
     pub(crate) choices: RefCell<Vec<serde_json::Value>>,
     /// The session does not work any more.
     pub(crate) has_ended: Cell<bool>,
@@ -107,6 +108,7 @@ impl TestServer {
             premium: Cell::new(false),
             selection: RefCell::new(missing()),
             choice_reply: RefCell::new(missing()),
+            members: RefCell::new(missing()),
             choices: RefCell::default(),
             has_ended: Cell::new(false),
             page: Cell::new(usize::MAX),
@@ -131,6 +133,13 @@ impl TestServer {
         let stored = state.collections.get_mut(calendar).unwrap();
         stored.collection.access_level = level;
         stored.changed = clock;
+    }
+
+    pub(crate) fn set_token(&self, id: &str) {
+        let mut state = self.state.borrow_mut();
+        let token = state.clock.to_string();
+        let stored = state.collections.get_mut(id).unwrap();
+        stored.collection.stoken = Some(token);
     }
 
     /// The account is no longer a member.
@@ -400,6 +409,7 @@ impl Http for TestServer {
                     None => missing(),
                 }
             }
+            ["collection", _, "member"] => self.members.borrow().clone(),
             ["collection", calendar, "item"] => self.list_items(calendar, &query),
             ["collection", calendar, "item", "transaction"] => self.save(calendar, request.body),
             ["collection", _, "item", _] if self.is_broken.get() => answer(200, &[]),
@@ -513,10 +523,14 @@ impl Other {
     }
 
     pub(crate) fn add_collection(&self, kind: Kind, name: &str) -> String {
+        self.add_typed_collection(kind.collection_type(), name)
+    }
+
+    pub(crate) fn add_typed_collection(&self, kind: &str, name: &str) -> String {
         let manager = self.0.collection_manager().unwrap();
         let mut meta = ItemMetadata::new();
         meta.set_name(Some(name));
-        let collection = manager.create(kind.collection_type(), &meta, b"");
+        let collection = manager.create(kind, &meta, b"");
         let collection = collection.unwrap();
         manager.upload(&collection, None).unwrap();
         collection.uid().to_owned()
