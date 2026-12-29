@@ -16,6 +16,7 @@ on:
       - packages/core/src/models/calendar-event*.ts
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
+      - tests/fixtures/external-caldav/**
       - packages/core/fixtures/desktop-import-*.json
       - packages/core/fixtures/contact-fields.json
       - packages/core/fixtures/note-contact-link-root-v1.json
@@ -54,6 +55,7 @@ on:
       - packages/core/src/models/calendar-event*.ts
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
+      - tests/fixtures/external-caldav/**
       - packages/core/fixtures/desktop-import-*.json
       - packages/core/fixtures/contact-fields.json
       - packages/core/fixtures/note-contact-link-root-v1.json
