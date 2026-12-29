@@ -1014,14 +1014,21 @@ foreach ($theme in 'light', 'dark') {
         # Shrink the available slot after both actions have appeared.
         Click-On 'Expand sidebar'
         Wait-Name 'Collapse sidebar' | Out-Null
+        # Measure the visible space beside the expanded sidebar from Back
+        # to the window inset, independent of the scroll extent.
+        $rightEdge = $corner.Left + $width * $scale
         Wait-For 'both import actions still fit after expanding the sidebar' {
             $guide = (Find-Id 'ImportGuide').Current.BoundingRectangle
             $resume = (Find-Id 'ResumeWelcome').Current.BoundingRectangle
-            $viewport = (Find-Id 'SettingsScroll').Current.BoundingRectangle
-            $viewport.Width -lt 600 -and $guide.Width -gt 0 -and $resume.Width -gt 0 -and
-                $guide.Right -le $viewport.Right + 1 -and $resume.Right -le $viewport.Right + 1 -and
+            $back = (Find-Name 'Back to Settings' $types::Button).Current.BoundingRectangle
+            $available = $rightEdge - $back.Left
+            $back.Width -gt 0 -and $available -gt 0 -and $available -lt (600 * $scale) -and
+                $guide.Width -gt 0 -and $resume.Width -gt 0 -and
+                $guide.Left -ge ($back.Left - 1) -and $resume.Left -ge ($back.Left - 1) -and
+                $guide.Right -le ($rightEdge - 15 * $scale) -and $resume.Right -le ($rightEdge - 15 * $scale) -and
                 ($guide.Right -lt $resume.Left -or $guide.Bottom -lt $resume.Top)
         } | Out-Null
+        Take 'settings-import-expanded'
         Click-On 'Collapse sidebar'
         Wait-Import
         Take-ImportGuide
