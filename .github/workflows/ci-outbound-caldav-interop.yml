@@ -14,7 +14,7 @@ on:
   # Main pushes run the same checks, so a combination of merged pull requests
   # that breaks this workflow shows on main.
   push:
-    branches: [main]
+    branches: [main, test/contacts-cleanup-1229]
     paths:
       - .github/workflows/ci-outbound-caldav-interop.yml
       - integrations/outbound-caldav-tests/**
