@@ -128,15 +128,17 @@ final class ExportTests: AppTestCase {
         XCTAssertTrue(entries.allSatisfy { $0.hasPrefix("Work/") })
     }
 
-    func testEmptyNotebookSavesItsFolder() throws {
+    func testEmptyNotebookIsOnlyExportedAlongsideOtherNotebooks() throws {
         let app = launchDemo()
         // The user-facing slash must not create another level inside the ZIP.
         addEmptyNotebook("Scratch/Books", in: app)
         openExport(in: app)
         pick("Scratch/Books", from: "export-list-notes", in: app)
-        let (_, entries) = try saveArchive("export-notes", named: "silentsuite-notes-scratch-books.zip", in: app)
-        XCTAssertEqual(entries, ["Scratch_Books/"])
-        XCTAssertTrue(text("Exported one empty notebook.", in: app).exists)
+        XCTAssertFalse(app.buttons["export-notes"].isEnabled)
+        pick("All notebooks", from: "export-list-notes", in: app)
+        let (_, entries) = try saveArchive("export-notes", named: "silentsuite-notes.zip", in: app)
+        XCTAssertTrue(entries.contains("Scratch_Books/"))
+        XCTAssertFalse(entries.contains { $0.hasPrefix("Scratch/") })
     }
 
     func testOfflineNotesDoNotProduceAPartialArchive() {

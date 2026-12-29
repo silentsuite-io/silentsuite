@@ -28,7 +28,7 @@ struct ExportForm: View {
     }
 
     private var hasData: Bool {
-        sources[.notes]?.isEmpty == false || sources.values.joined().contains { $0.count > 0 }
+        sources.values.joined().contains { $0.count > 0 }
     }
 
     var body: some View {
@@ -96,7 +96,7 @@ struct ExportForm: View {
             }
             .buttonStyle(WebButton(kind: .main))
             .accessibilityIdentifier("export-" + area.rawValue)
-            .disabled(loading || (area == .notes ? matching.isEmpty : count == 0))
+            .disabled(loading || count == 0)
             if area == .notes {
                 Text("ZIP with one folder per notebook and one Markdown file per note. Requires a connection. Counts are estimates.")
                     .paragraph(.xs).foregroundStyle(Look.muted)
