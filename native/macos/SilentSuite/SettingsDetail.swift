@@ -8,6 +8,7 @@ struct SettingsDetail: View {
     let details: DesktopAccount?
     let loading: Bool
     @State private var guiding = false
+    @State private var stackImportActions = false
     @FocusState private var guideFocused: Bool
 
     var body: some View {
@@ -89,16 +90,24 @@ struct SettingsDetail: View {
                     ImportGuide(model: model, state: state, account: account, showing: $guiding)
                         .id(ObjectIdentifier(model.preferences))
                 } else {
-                    HStack(spacing: 12) {
-                        FirstImportEntry(model: model, state: state, manual: true)
+                    let actions = stackImportActions
+                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                        : AnyLayout(HStackLayout(spacing: 12))
+                    actions {
                         if canGuide {
-                            Button("Guide me through importing my data") { guiding = true }
-                                .buttonStyle(WebButton())
-                                .accessibilityIdentifier("import-guide")
-                                .focused($guideFocused)
-                                .disabled(model.importID != nil)
+                            Button { guiding = true } label: {
+                                Text("Guide me through importing my data")
+                                    .foregroundStyle(Look.primaryText)
+                            }
+                            .buttonStyle(WebButton(large: true))
+                            .accessibilityIdentifier("import-guide")
+                            .focused($guideFocused)
+                            .disabled(model.importID != nil)
                         }
+                        FirstImportEntry(model: model, state: state, manual: true)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: Bool.self, of: { $0.size.width < 540 }) { stackImportActions = $0 }
                     importContent
                 }
             case .export:

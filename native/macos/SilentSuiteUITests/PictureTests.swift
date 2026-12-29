@@ -92,6 +92,12 @@ final class PictureTests: AppTestCase {
             XCTAssertFalse(app.buttons["save-task-changes"].exists)
         }
         func takeManagement(width: Int) {
+            let guide = app.buttons["import-guide"]
+            let manual = app.buttons["import-manual"]
+            XCTAssertTrue(manual.waitForExistence(timeout: 10))
+            XCTAssertLessThan(guide.frame.maxX, manual.frame.minX)
+            XCTAssertEqual(guide.frame.midY, manual.frame.midY, accuracy: 2)
+            XCTAssertTrue(window.frame.contains(manual.frame))
             let clear = app.buttons["manage-clear-calendar"].firstMatch
             XCTAssertTrue(clear.waitForExistence(timeout: 10))
             let remove = app.buttons["manage-delete-calendar"].firstMatch

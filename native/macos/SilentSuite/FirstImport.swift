@@ -51,7 +51,7 @@ struct FirstImportEntry: View {
                             Text("Bring your data")
                         }
                     }
-                    .buttonStyle(WebButton(isSmall: true))
+                    .buttonStyle(WebButton(isSmall: !manual, large: manual))
                     .accessibilityIdentifier(manual ? "import-manual" : "first-import-entry")
                     if !manual {
                         Button("Not now") { decide(offer, open: false) }
@@ -158,8 +158,11 @@ struct FirstImportView: View {
         }
         .background(Look.background)
         .disabled(model.importID != nil)
-        .onChange(of: files || model.importID != nil, initial: true) {
-            if !files && model.importID == nil { sourceFocused = true }
+        .task(id: files || model.importID != nil) {
+            // Wait for the overlay to join the key loop before requesting focus.
+            await Task.yield()
+            guard !Task.isCancelled, !files, model.importID == nil else { return }
+            sourceFocused = true
         }
     }
 }

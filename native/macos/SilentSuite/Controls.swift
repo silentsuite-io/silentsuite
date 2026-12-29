@@ -51,12 +51,13 @@ struct WebButton: ButtonStyle {
     var isSmall = false
     var radius = Look.Radius.lg
     var calendar = false
+    var large = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         Face { isHovered, isMarked in
             configuration.label
-                .line(.sm, .medium)
+                .line(large ? .base : .sm, .medium)
                 .foregroundStyle(isFilled ? .white : Look.foreground)
                 .padding(.horizontal, calendar ? (kind == .outline ? 15 : 14) : isSmall ? 12 : 16)
                 .padding(.vertical, padding)
@@ -70,7 +71,7 @@ struct WebButton: ButtonStyle {
     private var isFilled: Bool { kind == .main || kind == .danger }
 
     /// The line around it is one more on each side.
-    private var padding: CGFloat { calendar ? 10 : (isSmall ? 6 : 8) + (kind == .outline ? 1 : 0) }
+    private var padding: CGFloat { (calendar || large) ? 10 : (isSmall ? 6 : 8) + (kind == .outline ? 1 : 0) }
 
     private func fill(_ isHovered: Bool) -> Color {
         switch kind {
