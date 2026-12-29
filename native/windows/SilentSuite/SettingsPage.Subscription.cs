@@ -11,6 +11,10 @@ public sealed partial class SettingsPage
     private const string ChoiceFailed = "Couldn’t confirm your choices. Check your connection and try again.";
     private readonly List<Control> freeControls = [];
     private bool choiceFailed;
+    private readonly TextBlock planWaitHint = new() { TextWrapping = TextWrapping.Wrap };
+
+    internal void ShowPlanWait() =>
+        planWaitHint.Visibility = page.HasPlanWait ? Visibility.Visible : Visibility.Collapsed;
 
     // A session notification and sync can each replace the same controls. Keep the
     // target across those requests, but don't pull focus back if the user moved on.
@@ -144,6 +148,12 @@ public sealed partial class SettingsPage
                 AutomationProperties.SetName(bar, storage);
                 AutomationProperties.SetAutomationId(bar, "FreeStorage");
                 AccountDetails.Children.Add(bar);
+            }
+            if (account?.Plan == "free")
+            {
+                planWaitHint.Text = page.Translate("Collection and note choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again.");
+                ShowPlanWait();
+                AccountDetails.Children.Add(planWaitHint);
             }
             if (lists is not null && ReadyForChoice(page.CopyStatus))
             {

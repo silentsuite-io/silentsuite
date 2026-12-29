@@ -2282,6 +2282,37 @@ Check 'hosted Free choices by keyboard use the confirmed calendar and ten person
     Assert (-not (Find-Name "Couldn’t confirm your choices. Check your connection and try again.")) 'an unnamed plan does not imply a connection failure'
 }
 
+Check 'a plan limit keeps one event pending and explains why Free choices have to wait' {
+    Log-Out
+    Switch-To 'RememberBox' $false
+    Send-Name 'free'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Agenda
+    New-Event 'waiting for plan'
+    Wait-Closed
+    $pending = "$(Quoted 'waiting for plan') is pending on this device because of a plan limit. Sync will try again."
+    Wait-Name $pending | Out-Null
+    Wait-Marked 'waiting for plan'
+    Save-Screenshot 'agenda-waiting-for-plan'
+
+    (Wait-Name 'Check again' $types::Button).SetFocus()
+    Send '{ENTER}'
+    Wait-For 'manual check leaves one pending change' {
+        (Find-Id 'WaitingButton').Current.IsEnabled -and (Get-Sync) -match '1 queued' -and (Find-Name $pending)
+    } | Out-Null
+    Wait-Marked 'waiting for plan'
+    Assert (@(Get-Events 'waiting for plan').Count -eq 1) 'no duplicate event'
+    Assert (-not (Find-Name 'The server did not answer.')) 'a plan limit is a known reason'
+
+    Open-Preferences 'Subscription'
+    Wait-Name 'Collection and note choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again.' | Out-Null
+    Wait-Id 'CheckUsage' | Out-Null
+    Assert (-not (Find-Id 'FreeEvent') -and -not (Find-Id 'FreeNote0')) 'choices stay unavailable with a plan wait'
+    Wait-Name $pending | Out-Null
+    Save-Screenshot 'settings-waiting-for-plan'
+    Close-Losing '1 change is not confirmed by the server.'
+}
+
 Check 'hosted Free waits for pending changes before offering choices' {
     Switch-Account 'free'
     Wait-Event 'Stand-up' | Out-Null
@@ -2291,6 +2322,7 @@ Check 'hosted Free waits for pending changes before offering choices' {
     Open-Preferences 'Subscription'
     Wait-Id 'CheckUsage' | Out-Null
     Assert (-not (Find-Id 'FreeEvent') -and -not (Find-Id 'FreeNote0')) 'no choices with pending changes'
+    Assert (-not (Find-Name 'Collection and note choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again.')) 'an ordinary pending change has no plan warning'
     Invoke-Element (Wait-Name 'Check again' $types::Button)
     Wait-Id 'FreeEvent' | Out-Null
     Wait-Id 'FreeNote0' | Out-Null

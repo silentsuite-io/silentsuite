@@ -20,10 +20,13 @@ public sealed partial class WaitingNotes : UserControl
 
     internal Func<WaitingChange, Task>? Retry { get; set; }
 
+    internal static bool IsPlanWait(WaitingChange change) =>
+        change is { State: WaitingState.Waiting, WaitingReason: RefusalReason.PlanLimit };
+
     internal void Show(WaitingChange[] changes)
     {
         // Notes that stay the same also keep the focus.
-        var now = string.Join('\n', changes.Select(change => $"{change.ChangeId} {change.State} {change.Title}"));
+        var now = string.Join('\n', changes.Select(change => $"{change.ChangeId} {change.State} {change.WaitingReason} {change.Title}"));
         if (now == shown) return;
         shown = now;
         Visibility = changes.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -84,6 +87,8 @@ public sealed partial class WaitingNotes : UserControl
         var name = Messages.Quoted(change.Title);
         return change.State switch
         {
+            WaitingState.Waiting when IsPlanWait(change) =>
+                $"{name} is pending on this device because of a plan limit. Sync will try again.",
             WaitingState.Waiting => $"{name} is not confirmed by the server.",
             WaitingState.Unreadable => "Changes on this device could not be read.",
             _ when change.Content is WaitingContent.ForEvent { Scope: EditScope.ThisAndFuture, Draft: null } =>

@@ -26,6 +26,9 @@ public sealed partial class MainPage : UserControl
     private OfflineCopy copyState = OfflineCopy.NotKept;
     private int syncRequest;
     internal SyncStatus? CopyStatus { get; private set; }
+    internal bool HasPlanWait => !IsLocked && session is SessionState.SignedIn { Hosted: true } &&
+        CopyStatus is { WaitingChanges: > 0 } && waiting.Any(WaitingNotes.IsPlanWait);
+
     // A start can be without access until the hosted service has answered. Only a long wait is shown.
     private readonly DispatcherTimer accessWait = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool isAccessLate;
@@ -348,6 +351,8 @@ public sealed partial class MainPage : UserControl
         var changes = await core.WaitingChanges();
         if (request != syncRequest) return;
         waiting = changes;
+        // The reason can change without a new count or sync phase.
+        if (SectionArea.Content is SettingsPage subscription) subscription.ShowPlanWait();
         Top.ShowSync(status, needsAnswer: waiting.Any(change => change.State is not WaitingState.Waiting));
         // Each try to sync without a connection begins as if there was one.
         if (!syncing)
@@ -356,9 +361,10 @@ public sealed partial class MainPage : UserControl
             isOffline = status.Phase == SyncPhase.Offline;
             if (IsLoaded && wasOffline && !isOffline && !HasDayBounds) ReadSettings();
         }
-        // Without a connection it is no news that changes wait. While locked, nothing can be done.
+        // Offline waits need no notice unless a plan limit also prevents sync.
         Waiting.Show(copyState == OfflineCopy.Locked ? []
-            : [.. waiting.Where(change => !isOffline || change.State is not WaitingState.Waiting)]);
+            : [.. waiting.Where(change => !isOffline || change.State is not WaitingState.Waiting ||
+                (session is SessionState.SignedIn && WaitingNotes.IsPlanWait(change)))]);
         Editor?.OnWaiting(waiting);
         CheckFirstNotebook();
         CheckWelcome();
@@ -605,7 +611,14 @@ public sealed partial class MainPage : UserControl
         Problem.IsOpen = false;
         try
         {
-            if (await core.RetryChange(change.ChangeId) is not SaveResult.Waiting) return;
+            if (IsLocked || session is not SessionState.SignedIn owner) return;
+            if (await core.RetryChange(change.ChangeId) is not SaveResult.Waiting pending) return;
+            // A manual check can reveal a plan limit for a previously unanswered change.
+            // Use the current queue entry, not the banner that initiated the check.
+            if (!IsLoaded || IsLocked || !ReferenceEquals(session, owner)) return;
+            var entry = (await core.WaitingChanges()).FirstOrDefault(row => row.ChangeId == pending.ChangeId);
+            if (!IsLoaded || IsLocked || !ReferenceEquals(session, owner) ||
+                entry is not { State: WaitingState.Waiting } || WaitingNotes.IsPlanWait(entry)) return;
             Tell("The server did not answer.");
         }
         catch (CoreException.NotFound)

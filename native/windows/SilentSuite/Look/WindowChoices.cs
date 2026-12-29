@@ -82,6 +82,7 @@ internal sealed class WindowChoices
             "Untitled" => german ? "Ohne Titel" : "Senza titolo",
             "Notebook" => german ? "Notizbuch" : "Blocco appunti",
             "Subscription" => german ? "Abonnement" : "Abbonamento",
+            "Collection and note choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again." => german ? "Du kannst Sammlungen und Notizen erst wieder auswählen, wenn ausstehende Änderungen synchronisiert sind. Verwalte deinen Tarif oder schaffe Platz in der Web-App und synchronisiere dann erneut." : "Puoi scegliere raccolte e note dopo la sincronizzazione delle modifiche in sospeso. Gestisci il piano o libera spazio nell’app web, poi sincronizza di nuovo.",
             "To manage billing, open Settings in the web app." => german ? "Öffne die Einstellungen in der Web-App, um die Abrechnung zu verwalten." : "Per gestire la fatturazione, apri le impostazioni nell’app web.",
             "Plan & billing" => german ? "Tarif und Abrechnung" : "Piano e fatturazione",
             "Loading…" => german ? "Wird geladen…" : "Caricamento…",
