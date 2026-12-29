@@ -239,6 +239,13 @@ async function syncTaskEdit(
     } else {
       const guard = captureOfflineQueueAccountGuard(etebase)
       if (!guard) return false
+      if (copyGeneration) {
+        const { serializeTask } = await import('@silentsuite/core')
+        assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+        return etebase.updateItem('tasks', targetId, serializeTask(updated), {
+          collectionUid: updated.listId, taskBase: serializeTask(previous),
+        })
+      }
       // Item was created offline — enqueue update with tempId so compaction merges into create
       const { serializeTask } = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())

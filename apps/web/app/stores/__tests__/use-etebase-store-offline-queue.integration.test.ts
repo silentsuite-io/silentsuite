@@ -42,6 +42,7 @@ vi.mock('@silentsuite/core', async (importOriginal) => ({
 vi.mock('@/app/stores/use-toast-store', () => toastMock)
 vi.mock('@/app/stores/use-label-suggestions-store', () => ({ useLabelSuggestionsStore: { getState: () => ({ recordUsage: vi.fn() }) } }))
 
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useSyncStore } from '../use-sync-store'
 import { useCalendarStore } from '../use-calendar-store'
@@ -1512,6 +1513,105 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       }
       return { tasksCollection, serverTexts }
     }
+
+    it.each(['notes', 'tasks'] as const)('keeps a prepared draft for %s through edits, reload and a lost upload reply', async type => {
+      await resetDataCache()
+      const core = await vi.importActual<typeof import('@silentsuite/core')>('@silentsuite/core')
+      coreMock.listItems.mockImplementation(core.listItems)
+      const { tasksCollection } = await installRealTaskList()
+      const { account, collection } = await makeSavedNote('Other note', '')
+      const notes = type === 'notes'
+      const target = notes ? collection : tasksCollection
+      if (notes) {
+        server.seed(collection, [])
+        useEtebaseStore.setState({ account, collections: { ...useEtebaseStore.getState().collections, notes: [collection] } })
+        useNotebookStore.setState({ lists: [{ id: collection.uid, name: 'Notes', color: '#fff', visible: true, accessLevel: 1 }] })
+        useNoteStore.setState({ notes: [] })
+      }
+      useAuthStore.setState({ hostedPlan: null })
+      useEtebaseStore.setState({ offlineCopy: { generation: 'test', saved: {} }, offlineReplayBlocked: true, retireOfflineBase: vi.fn() })
+      server.offline = true
+      const { id } = notes
+        ? await useNoteStore.getState().createNote({ notebookId: target.uid })
+        : await useTaskStore.getState().createTask({ title: 'Private draft', listId: target.uid })
+      if (notes) {
+        const onQueued = vi.fn()
+        expect(await useNoteStore.getState().updateNote(id, { title: 'Revised draft', content: 'Private text' }, {
+          base: { title: 'Untitled', content: '', revision: null }, onQueued,
+        })).toBe(true)
+        expect(onQueued).toHaveBeenCalledOnce()
+      }
+      else expect(await useTaskStore.getState().updateTask(id, { title: 'Revised draft' })).toBeTruthy()
+      expect(batches).toEqual([])
+      const entries = await getAll(queueGuard())
+      expect(entries).toMatchObject([{ type: 'create', tempId: id, sealed: expect.anything(), rev: 2 }])
+      expect(JSON.stringify(entries)).not.toMatch(/Private|Revised/)
+      _setEnvelopeKeyForTests(null)
+      const rows = await useEtebaseStore.getState().fetchAllItems(type, getAccountEpoch(), true)
+      expect(rows).toHaveLength(1)
+      if (notes) expect(rows[0]).toMatchObject({ uid: id, content: 'Private text', meta: { name: 'Revised draft' } })
+      else expect(rows[0]?.content).toContain('SUMMARY:Revised draft')
+      server.offline = false
+      useEtebaseStore.setState({ offlineReplayBlocked: false })
+      fault = 'response-lost'
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+      fault = 'none'
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+      expect(batches).toEqual(['applied-response-lost'])
+      const manager = useEtebaseStore.getState().account!.getCollectionManager().getItemManager(target)
+      const saved = (await manager.list()).data
+      expect(saved.map((item: any) => item.uid)).toEqual([id])
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it('keeps a prepared draft when another device takes the last Free place', async () => {
+      await resetDataCache()
+      const { account, collection } = await makeSavedNote('Other note', '')
+      const manager = account.getCollectionManager().getItemManager(collection)
+      server.seed(collection, [])
+      useEtebaseStore.setState({
+        account, accountFingerprint: TEST_FINGERPRINT,
+        collections: { ...useEtebaseStore.getState().collections, notes: [collection] },
+        offlineCopy: { generation: 'test', saved: {} }, offlineReplayBlocked: true, retireOfflineBase: vi.fn(),
+        domainLoadState: { ...useEtebaseStore.getState().domainLoadState, notes: 'loaded' },
+      })
+      useAuthStore.setState({ hostedPlan: 'free' })
+      useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
+        revision: 1, storagePercent: 0, ownedCollections: [collection.uid], editableCollections: [collection.uid], incomingCollections: [],
+      } })
+      useNoteStore.setState({ notes: [] })
+      try {
+        const id = await useEtebaseStore.getState().createItem('notes', 'Same text', undefined, collection.uid, { name: 'Private' })
+        expect(id).toBeTruthy()
+        const peers = await Promise.all(Array.from({ length: 10 }, () => manager.create({ name: 'Private' }, 'Same text')))
+        await manager.batch(peers)
+        useEtebaseStore.setState({ offlineReplayBlocked: false })
+        expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+        expect(await getAll(queueGuard())).toMatchObject([{ tempId: id, status: 'pending', retryCount: 0, sealed: expect.anything() }])
+        expect((await manager.list()).data).toHaveLength(10)
+        peers[0].delete()
+        await manager.batch([peers[0]])
+        expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+        expect((await manager.fetch(id!)).getMeta().name).toBe('Private')
+      } finally {
+        useAuthStore.setState({ hostedPlan: null })
+        useFreeSelection.setState({ epoch: -1, usage: null })
+      }
+    })
+
+    it('keeps a prepared draft if its list was deleted before replay', async () => {
+      await resetDataCache()
+      const { tasksCollection, serverTexts } = await installRealTaskList()
+      useEtebaseStore.setState({ offlineCopy: { generation: 'test', saved: {} }, offlineReplayBlocked: true })
+      const task = await useTaskStore.getState().createTask({ title: 'Offline', listId: tasksCollection.uid })
+      const removed = await useEtebaseStore.getState().account!.getCollectionManager().fetch(tasksCollection.uid)
+      removed.delete()
+      server.replaceCollection(removed)
+      useEtebaseStore.setState({ offlineReplayBlocked: false })
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+      expect(await serverTexts()).toEqual([])
+      expect(await getAll(queueGuard())).toMatchObject([{ tempId: task.id, sealed: expect.anything() }])
+    })
 
     async function existingTask() {
       // Exercise the durable envelope key, not the in-memory key used by other fixtures.

@@ -20,7 +20,7 @@ interface NewNoteButtonProps {
   canCreate: boolean
   loading: boolean
   canWrite: boolean
-  isOnline: boolean
+  needsConnection: boolean
   creating: boolean
   /** Where New note puts a note. */
   target: Notebook | undefined
@@ -70,7 +70,7 @@ export function FocusReporter({ children, onUnmount }: { children: ReactNode; on
  * New note in two parts: one creates a note where New note's rule says, the other names that
  * notebook and opens a list of the writable ones, where a choice creates one note there.
  */
-export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost, floating, compact = false }: NewNoteButtonProps) {
+export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConnection, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost, floating, compact = false }: NewNoteButtonProps) {
   const t = useTranslations('Notes')
   const targetId = useId()
   const pickerId = useId()
@@ -82,16 +82,16 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
 
   // A note cannot be created without a subscription, so no target is promised then.
   const targetText = canWrite && target ? t('newNoteTarget', { name: target.name }) : null
-  const describedBy = [targetText ? targetId : null, canWrite && !isOnline ? offlineNoticeId : null].filter(Boolean).join(' ') || undefined
+  const describedBy = [targetText ? targetId : null, canWrite && needsConnection ? offlineNoticeId : null].filter(Boolean).join(' ') || undefined
   const offReason = !canWrite ? t('subscriptionRequired')
-    : !isOnline ? t('newNoteOffline')
+    : needsConnection ? t('newNoteOffline')
       : target && atLimitFor(target.id) ? t('noteLimitReached')
         : !target && !loading ? t('noWritableNotebook')
           : undefined
 
   // The notebook part: not there without a notebook it could offer, except while that is not yet known.
   const showPart = canWrite && (loading || target !== undefined)
-  const partOff = loading || !isOnline || creating
+  const partOff = loading || needsConnection || creating
 
   const focusOpener = () => {
     const opener = openerRef.current
@@ -185,7 +185,7 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
             }}
             disabled={partOff}
             aria-label={!loading && target ? t('newNoteNotebookButton', { name: target.name }) : t('notebooks')}
-            title={!isOnline ? offReason : loading ? undefined : target?.name}
+            title={needsConnection ? offReason : loading ? undefined : target?.name}
             aria-haspopup="dialog"
             aria-expanded={picker !== null}
             aria-controls={picker ? pickerId : undefined}
@@ -218,7 +218,7 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
           atLimitFor={atLimitFor}
           defaultId={defaultId}
           selectedId={target?.id}
-          unavailable={!isOnline ? t('newNoteOffline') : undefined}
+          unavailable={needsConnection ? t('newNoteOffline') : undefined}
           initialFocus={picker.initialFocus}
           openerRef={openerRef}
           onChoose={(notebookId) => {

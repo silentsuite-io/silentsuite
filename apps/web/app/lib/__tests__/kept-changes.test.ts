@@ -5,6 +5,7 @@
  * only for its own account, and it returns to the queue as the record it was.
  */
 import { readFileSync } from 'node:fs'
+import { draftBinding } from '@/app/lib/offline-queue'
 import { createRequire } from 'node:module'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
@@ -306,6 +307,35 @@ describe('kept changes (#1267)', () => {
     const opened = await openQueuePayload(back!.sealed, `${fingerprint}|notes|note-1`, getAccountEpoch())
     expect(opened).toMatchObject({ kind: 'opened', plaintext: notePayload })
     expect(await readKeptChangesSummary()).toBeNull()
+  })
+
+  it.each([
+    ['notes', true], ['notes', false], ['tasks', true], ['tasks', false],
+  ] as const)('returns a prepared draft only to its own account (%s, same account %s)', async (collectionType, same) => {
+    await ensureFingerprint(fingerprint, getAccountEpoch())
+    expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+    const binding = draftBinding(fingerprint, collectionType, 'parent', 'uid')
+    const sealed = await sealQueuePayload('prepared item', binding, getAccountEpoch())
+    await putKeptEntries([{
+      id: 'draft', type: 'create', collectionType, collectionUid: 'parent', itemUid: 'uid', tempId: 'uid',
+      sealed: sealed!, rev: 1, createdAt: 1, retryCount: 0, status: 'pending', accountFingerprint: fingerprint,
+    }], { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint })
+    expect((await keepChanges({ account, accountFingerprint: fingerprint, current: () => true })).kept).toBe(1)
+    await endSessionLocally()
+    if (!same) {
+      // As the sign-in screen promises, changing accounts discards kept changes.
+      await ensureFingerprint('another', getAccountEpoch())
+      await ensureEncryptedEnvelope(getAccountEpoch())
+      expect((await restoreKeptChanges({ account, accountFingerprint: 'another', accountEpoch: getAccountEpoch() })).restored).toBe(0)
+      expect(await readKeptChangesSummary()).toBeNull()
+      expect(await getAll()).toEqual([])
+      return
+    }
+    await ensureFingerprint(fingerprint, getAccountEpoch())
+    expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+    expect((await restoreKeptChanges({ account, accountFingerprint: fingerprint, accountEpoch: getAccountEpoch() })).restored).toBe(1)
+    const [back] = await getAll()
+    expect(await openQueuePayload(back!.sealed, binding, getAccountEpoch())).toMatchObject({ kind: 'opened', plaintext: 'prepared item' })
   })
 
   it('returns a connected-calendar intent bound to the server it was made for, also under another server URL', async () => {

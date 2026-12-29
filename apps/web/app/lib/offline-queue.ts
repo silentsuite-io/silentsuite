@@ -53,6 +53,10 @@ export interface QueueEntry {
   movedCopy?: { collectionUid: string; itemUid: string }
 }
 
+export function draftBinding(fingerprint: string, type: CollectionTypeKey, collectionUid: string, uid: string) {
+  return fingerprint + '|create|' + JSON.stringify([type, collectionUid, uid])
+}
+
 export function calendarCreateBinding(fingerprint: string, collectionUid: string, tempId: string) {
   return JSON.stringify([fingerprint, 'calendar-create', collectionUid, tempId])
 }
@@ -1349,7 +1353,7 @@ export async function clearExpiredSessionEnded(maxAgeMs: number, now = Date.now(
 }
 
 /** Whether this account's record is still queued; a session end may have kept it meanwhile (#1267). */
-const replayingCalendarCreates = new Set<string>()
+const replayingCreates = new Set<string>()
 
 async function isStillQueued(id: string, guard: OfflineQueueAccountGuard, rev?: number, task?: QueueEntry): Promise<boolean> {
   const db = await openDB()
@@ -1535,14 +1539,14 @@ export async function replay(
     let remoteProgressConfirmed = false
     // A session end keeps records, and a sign-in returns them, under the exclusive lock (#1267):
     // recheck each record after taking the lock before sending it.
-    // Only one replay may look up a new event's UID and then create it. Web Locks
+    // Only one replay may look up a new item's UID and then create it. Web Locks
     // cover other tabs. The set also covers overlapping retries without Web Locks.
-    const draft = entry.collectionType === 'calendar' && entry.type === 'create' && !!entry.sealed
+    const draft = entry.type === 'create' && !!entry.sealed
     // Two tabs may have read the same task before either acknowledged it.
     const task = entry.collectionType === 'tasks' && entry.type === 'sealed-update' && entry.expectedEtag && entry.itemUid
     const release = await holdReplayLock(draft || task ? 'exclusive' : 'shared', lockWaitMs)
     if (!release) break
-    if (draft && replayingCalendarCreates.has(entry.id)) {
+    if (draft && replayingCreates.has(entry.id)) {
       release()
       continue
     }
@@ -1551,7 +1555,7 @@ export async function replay(
       continue
     }
     if (task) activeTaskUpdates.add(task)
-    if (draft) replayingCalendarCreates.add(entry.id)
+    if (draft) replayingCreates.add(entry.id)
     try {
       assertGuard(guard)
       let queued: boolean
@@ -1634,7 +1638,7 @@ export async function replay(
       if (currentEntry.sealed) {
         // Task failures use Retry and Discard. Discard must restore the
         // latest server row even after the last automatic retry.
-        if (task && retryCount >= MAX_RETRIES) {
+        if ((task || (draft && entry.collectionType !== 'calendar')) && retryCount >= MAX_RETRIES) {
           await casStub(currentEntry.id, currentEntry.rev, { retryCount, status: 'failed' }, guard)
         } else {
           await casStub(currentEntry.id, currentEntry.rev,
@@ -1654,7 +1658,7 @@ export async function replay(
       if (!navigator.onLine) break
     } finally {
       if (task) activeTaskUpdates.delete(task)
-      if (draft) replayingCalendarCreates.delete(entry.id)
+      if (draft) replayingCreates.delete(entry.id)
       release()
     }
   }
