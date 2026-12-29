@@ -11,6 +11,8 @@
       PointerExited="OnExited">
     <Border x:Name="Hover" Background="{ThemeResource background}" CornerRadius="{StaticResource radius-DEFAULT}" Visibility="Collapsed" />
     <Border x:Name="Open" Background="{ThemeResource open-row}" CornerRadius="{StaticResource radius-DEFAULT}" Visibility="Collapsed" />
+    <Border x:Name="BookStripe" CornerRadius="4" Background="{ThemeResource primary-10}"
+        BorderBrush="{ThemeResource primary}" BorderThickness="3,0,0,0" Visibility="Collapsed" />
     <Grid Padding="4,0" ColumnSpacing="8">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="20" />
@@ -42,7 +44,15 @@
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <Border Background="Transparent" Tapped="OnToggled" />
+        <Border x:Name="ToggleName" Background="Transparent" Tapped="OnToggled" />
+        <Button x:Name="FilterBook" MinHeight="0" MinWidth="0" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" Visibility="Collapsed"
+            Click="OnFilterBook" PreviewKeyDown="OnFilterKey">
+          <Button.Template>
+            <ControlTemplate TargetType="Button">
+              <Grid Background="Transparent" />
+            </ControlTemplate>
+          </Button.Template>
+        </Button>
         <TextBlock
             x:Name="NameText"
             Margin="0,0,0,1"

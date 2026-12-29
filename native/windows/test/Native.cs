@@ -205,6 +205,15 @@ public static class Native
         finally { mouse_event(4, 0, 0, 0, IntPtr.Zero); }
     }
 
+    [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+
+    public static void ControlClick(int x, int y)
+    {
+        keybd_event(0x11, 0, 0, IntPtr.Zero);
+        try { Click(x, y); }
+        finally { keybd_event(0x11, 0, 2, IntPtr.Zero); }
+    }
+
     public static void Click(int x, int y)
     {
         SetCursorPos(x, y);

@@ -76,13 +76,15 @@ public sealed partial class MainPage : UserControl
         Side.PlaceChosen += Navigate;
         Side.ListToggled += list =>
         {
-            if (Tasks.LeaveRow()) Current?.Toggle(list);
+            if (Current == Notes) Try(() => Notes.ChangeFilter(list, visibility: true));
+            else if (Tasks.LeaveRow()) Current?.Toggle(list);
             else ShowLists();
         };
         Side.ActionsRequested += row => Try(() => ListMenu(row));
         Side.AddRequested += AddList;
         Side.NotebookNameCancelled += () => CheckFirstNotebook();
-        Side.AllRequested += Notes.ShowAll;
+        Side.AllRequested += () => Try(() => Notes.ChangeFilter(null));
+        Side.BookSelected += (book, additive) => Try(() => Notes.ChangeFilter(book, additive));
         Side.CreateNoteRequested += book =>
         {
             if (place == Place.Notes && !Side.EditingNotebook && !SetupPending && !writingList
@@ -194,6 +196,7 @@ public sealed partial class MainPage : UserControl
         if (!ReferenceEquals(session, newSession)) CloseWelcome();
         if (!CanReadNotes(newSession))
         {
+            Notes.ResetFilter();
             Notes.ClearPreview();
             Editor?.ResetNotePreview();
         }
@@ -659,6 +662,7 @@ public sealed partial class MainPage : UserControl
     {
         if (chosen != place)
         {
+            if (place == Place.Notes) Notes.ResetFilter();
             notesVisit++;
             sawNotebook = false;
         }
@@ -679,18 +683,27 @@ public sealed partial class MainPage : UserControl
     // The lists of this section, or how much is in them, may be others than before.
     internal void ShowCollections(Section section)
     {
-        if (section == Notes) readNotebooks = true;
+        if (section == Notes)
+        {
+            readNotebooks = true;
+            Notes.ShowBooks();
+        }
         if (section != Current) return;
         ShowSectionAvailability();
         ShowLists();
         CheckFirstNotebook();
     }
 
+    internal void MarkNotebooks()
+    {
+        if (Current == Notes) Side.MarkBooks(Notes.Filter);
+    }
+
     private void ShowLists()
     {
         Side.AllowListCreation(CanManageLists && !SetupPending);
         Side.ShowLists(place, Current?.Collections ?? [], Current?.Preferred, listId => Current?.CountOf(listId),
-            CanManageLists && !IsLocked);
+            CanManageLists && !IsLocked, Notes.Filter);
         if (Current is { } section && unconfirmedLists.TryGetValue(section, out var pending)
             && section.Collections.Any(list => list.Id == pending.Id)) unconfirmedLists.Remove(section);
     }

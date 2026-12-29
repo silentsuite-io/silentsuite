@@ -99,9 +99,14 @@ public sealed partial class ItemEditor
         if (!automatic) Fields.IsEnabled = false;
         try
         {
+            var creating = note.IsNew || note.NeedsCopy;
             switch (await note.Write(replaces))
             {
                 case SaveResult.Saved or SaveResult.Waiting:
+                    if (creating && note.Stored is { } saved && note.PreviewPage is { } page
+                        && page.Notes.InlineEditor == this && IsLoaded && !page.IsLocked
+                        && page.Notes.Collections.FirstOrDefault(b => b.Id == saved.Draft.NotebookId) is { } book)
+                        page.Notes.RevealBook(book);
                     replaces = null;
                     Result.IsOpen = false;
                     Heading.Text = "Note";

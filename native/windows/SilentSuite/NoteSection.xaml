@@ -75,8 +75,23 @@
           <RowDefinition Height="Auto" />
           <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <TextBox x:Name="SearchBox" Style="{StaticResource SearchField}" TextChanged="OnSearch"
-            AutomationProperties.Name="Search notes" PlaceholderText="Search notes" />
+        <StackPanel Spacing="8">
+          <Grid x:Name="FilterBar" Visibility="Collapsed" ColumnSpacing="8" Padding="12,4,4,4"
+              Background="{ThemeResource primary-10}" CornerRadius="8" AutomationProperties.Name="Show notes from">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="FilterDots" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+            <TextBlock x:Name="FilterLabel" Grid.Column="1" VerticalAlignment="Center" FontSize="12"
+                FontWeight="Medium" Foreground="{ThemeResource primary-text}" TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="2" Style="{StaticResource TinyButton}" Tag="x" Width="28" Height="28"
+                AutomationProperties.Name="Show all notebooks" ToolTipService.ToolTip="Show all notebooks" Click="OnClearFilter" />
+          </Grid>
+          <TextBox x:Name="SearchBox" Style="{StaticResource SearchField}" TextChanged="OnSearch"
+              AutomationProperties.Name="Search notes" PlaceholderText="Search notes" />
+        </StackPanel>
         <ListView x:Name="List" Grid.Row="1" AutomationProperties.Name="Notes"
             SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnOpen">
           <ListView.ItemContainerStyle>
@@ -131,7 +146,7 @@
               AutomationProperties.LiveSetting="Polite" />
           <Button x:Name="RetryNotebook" Click="OnRetryNotebook" />
         </StackPanel>
-        <TextBlock Grid.Row="1" x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center"
+        <TextBlock Grid.Row="1" x:Name="EmptyText" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center"
             Foreground="{ThemeResource muted}" />
       </Grid>
       <Border x:Name="Prompt" Grid.Column="1" Margin="16,0,0,0" BorderBrush="{ThemeResource border}"

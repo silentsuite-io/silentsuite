@@ -80,6 +80,31 @@ function Take([string] $Name, [switch] $KeepsPointer) {
 }
 
 function Take-Notes {
+    if ($width -eq 768) { Click-On 'Expand sidebar' }
+    Click-On 'Show notes from: Work'
+    Wait-NoLine 'Lisbon in December'
+    Wait-Line 'Planning' | Out-Null
+    Wait-Name 'Show all notebooks' $types::Button | Out-Null
+    if ($width -eq 768) { Click-On 'Collapse sidebar' }
+    Take 'notes-notebook'
+    if ($width -eq 768) { Click-On 'Expand sidebar' }
+    Click-On 'Open Personal Notes actions'
+    Invoke-Element (Wait-Name 'Add to selection' $types::MenuItem)
+    Wait-Line 'Lisbon in December' | Out-Null
+    Wait-For 'both notebooks selected' {
+        (Find-Name 'Show notes from: Work' $types::Button).Current.ItemStatus -eq 'Selected' -and
+        (Find-Name 'Show notes from: Personal Notes' $types::Button).Current.ItemStatus -eq 'Selected'
+    } | Out-Null
+    if ($width -eq 768) { Click-On 'Collapse sidebar' }
+    Wait-For 'filter label fits' {
+        $label = (Find-Id 'FilterLabel').Current.BoundingRectangle
+        $clear = (Find-Name 'Show all notebooks' $types::Button).Current.BoundingRectangle
+        $label.Width -gt 0 -and $label.Right -le $clear.Left -and $clear.Right -le $corner.Left + $width
+    } | Out-Null
+    Take 'notes-filter'
+    Click-On 'Show all notebooks'
+    Wait-For 'filter cleared' { -not (Find-Id 'FilterLabel') } | Out-Null
+
     Invoke-Element (Wait-Id 'ChooseBook')
     Wait-For 'notebook search focused' { (Find-Id 'BookSearch').Current.HasKeyboardFocus } | Out-Null
     Take 'notes-new-menu'
@@ -586,12 +611,6 @@ foreach ($theme in 'light', 'dark') {
             }
             if ($page -eq 'Notes') {
                 Take-Notes
-                Hide-List 'Personal Notes'
-                Wait-NoLine 'Lisbon in December'
-                Wait-Line 'Planning' | Out-Null
-                Take 'notes-notebook'
-                Invoke-Element (Wait-Name 'All notebooks' $types::Button)
-                Wait-Line 'Lisbon in December' | Out-Null
                 Send '^f'
                 Send 'plan'
                 Wait-NoLine 'Empty page'

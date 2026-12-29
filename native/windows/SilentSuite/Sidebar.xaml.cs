@@ -46,6 +46,7 @@ public sealed partial class Sidebar : UserControl
 
     internal event Action<Collection>? ListToggled;
     internal event Action? AllRequested;
+    internal event Action<Collection, bool>? BookSelected;
     internal event Action<Collection>? CreateNoteRequested;
     private void OnAllBooks(object sender, RoutedEventArgs e) => AllRequested?.Invoke();
     internal event Action<ListRow>? ActionsRequested;
@@ -83,11 +84,11 @@ public sealed partial class Sidebar : UserControl
     internal void FocusOn(Place place) => buttons[place].Focus(FocusState.Pointer);
 
     // `count` says how many are in a list, if that is known and shown.
-    internal void ShowLists(Place place, Collection[] lists, string? preferred, Func<string, int?> count, bool allowNotes)
+    internal void ShowLists(Place place, Collection[] lists, string? preferred, Func<string, int?> count, bool allowNotes, IReadOnlySet<string> filter)
     {
         if (nameEditor is not null && editingPlace == place)
         {
-            deferredLists = () => ShowLists(place, lists, preferred, count, allowNotes);
+            deferredLists = () => ShowLists(place, lists, preferred, count, allowNotes, filter);
             return;
         }
         deferredLists = null;
@@ -98,21 +99,24 @@ public sealed partial class Sidebar : UserControl
         nameEditor = null;
         Rows.Children.Clear();
         AllBooks.Visibility = place == Place.Notes ? Visibility.Visible : Visibility.Collapsed;
-        void UpdateSelection() => BooksSelected.Visibility =
-            lists.All(book => book.IsShown) ? Visibility.Visible : Visibility.Collapsed;
-        UpdateSelection();
+
         foreach (var list in lists)
         {
             var row = new ListRow(list, place, list.Id == preferred, count(list.Id),
                 allowNotes ? CreateNoteRequested : null);
-            row.Toggled += () =>
-            {
-                ListToggled?.Invoke(list);
-                if (place == Place.Notes) UpdateSelection();
-            };
+            row.Toggled += () => ListToggled?.Invoke(list);
+            row.BookSelected += additive => BookSelected?.Invoke(list, additive);
             row.ActionsRequested += source => ActionsRequested?.Invoke(source);
             Rows.Children.Add(row);
         }
+        if (place == Place.Notes) MarkBooks(filter);
+    }
+
+    internal void MarkBooks(IReadOnlySet<string> filter)
+    {
+        BooksSelected.Visibility = filter.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetItemStatus(AllBooksButton, filter.Count == 0 ? "Selected" : "");
+        foreach (var row in Rows.Children.OfType<ListRow>()) row.MarkBook(filter.Contains(row.List.Id));
     }
 
     internal void AllowListCreation(bool allow) => AddList.IsEnabled = allow;

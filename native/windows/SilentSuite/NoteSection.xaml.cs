@@ -14,11 +14,14 @@ namespace SilentSuite;
 public sealed partial class NoteSection : Section
 {
     private readonly ObservableCollection<NoteLine> lines = [];
+    private const double Wide = 720;
     private int latestSearch;
     private int latestOpen;
     private NoteLine? selected;
     private NoteDetails? previewed;
-    private string? chosenBook;
+    // Unlike visibility, narrowing belongs to this visit and is never stored on the device.
+    private readonly HashSet<string> filter = [];
+    internal IReadOnlySet<string> Filter => filter;
     private SessionState? menuOwner;
     private string? requestedBook;
     private (string Id, string Target, SessionState Owner)? moved;
@@ -62,7 +65,8 @@ public sealed partial class NoteSection : Section
         EditButton.Visibility = VisibleIf(Page.CanManageLists && previewed?.CanWrite == true);
     }
 
-    internal bool IsPending(NoteDetails note) => lines.Any(line => line.Id == note.NoteId && line.Waiting);
+    internal bool IsPending(NoteDetails note) => (selected is { Waiting: true } current && current.Id == note.NoteId)
+        || lines.Any(line => line.Id == note.NoteId && line.Waiting);
 
     internal ItemEditor? InlineEditor => InlineHost.Content as ItemEditor;
 
@@ -81,13 +85,98 @@ public sealed partial class NoteSection : Section
         }
     }
 
-    private string? NewBook => Collections.FirstOrDefault(b => b.Id == chosenBook && b.CanWrite && b.IsShown)?.Id
-        ?? DefaultCollection;
-
-    private void ShowBooks()
+    internal void ResetFilter()
     {
-        var current = NewBook;
-        var book = Collections.FirstOrDefault(b => b.Id == current);
+        moved = null;
+        if (filter.Count == 0 && SearchBox.Text.Length == 0) return;
+        filter.Clear();
+        SearchBox.Text = "";
+        ShowItems();
+    }
+
+    private async void OnClearFilter(object sender, RoutedEventArgs args)
+    {
+        await ChangeFilter(null);
+        if (IsLoaded && filter.Count == 0) SearchBox.Focus(FocusState.Keyboard);
+    }
+
+    internal async Task ChangeFilter(Collection? requested, bool additive = false, bool visibility = false)
+    {
+        if (requested is null && filter.Count == 0) return;
+        var owner = Page.TaskSession;
+        if (!IsLoaded || !Page.CanReadNotes(owner) || Messages.IsAsking
+            || (requested is not null && !Collections.Contains(requested)) || !await Page.LeaveNote()) return;
+        // A flush may have refreshed the collection instances, or left this account.
+        if (!IsLoaded || !Page.CanReadNotes(owner) || Page.IsEditing) return;
+        moved = null;
+        latestOpen++;
+        if (requested is null) filter.Clear();
+        else
+        {
+            if (Collections.FirstOrDefault(b => b.Id == requested.Id) is not { } book) return;
+            if (visibility)
+            {
+                book.IsShown = !book.IsShown;
+                Toggle(book);
+                return;
+            }
+            var remove = filter.Contains(book.Id) && (additive || filter.Count == 1);
+            if (!additive) filter.Clear();
+            if (remove) filter.Remove(book.Id);
+            else filter.Add(book.Id);
+            if (!book.IsShown)
+            {
+                book.IsShown = true;
+                Toggle(book);
+                return;
+            }
+        }
+        ShowItems();
+    }
+
+    private void ShowFilter()
+    {
+        var books = Collections.Where(b => b.IsShown && filter.Contains(b.Id)).ToArray();
+        filter.IntersectWith(books.Select(b => b.Id));
+        Page.MarkNotebooks();
+        FilterBar.Visibility = VisibleIf(books.Length != 0);
+        FilterDots.Children.Clear();
+        foreach (var book in books.Take(3))
+            FilterDots.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse { Width = 8, Height = 8, Fill = book.Brush });
+        FilterLabel.Text = books.Length switch
+        {
+            0 => "",
+            1 => books[0].Name,
+            _ => $"{books[0].Name} and {books.Length - 1} more",
+        };
+        var names = string.Join(", ", books.Select(b => b.Name));
+        if (IsLoaded && names != AutomationProperties.GetName(FilterLabel))
+            FrameworkElementAutomationPeer.FromElement(List)?.RaiseNotificationEvent(
+                AutomationNotificationKind.Other, AutomationNotificationProcessing.MostRecent,
+                names.Length == 0 ? "Showing notes from all notebooks" : $"Showing notes in {FilterLabel.Text}", "NotebookFilter");
+        AutomationProperties.SetName(FilterLabel, names);
+        ToolTipService.SetToolTip(FilterLabel, names);
+    }
+
+    private Collection? NewBook
+    {
+        get
+        {
+            var preferred = Preferred;
+            return Collections.Where(b => b.IsShown && b.CanWrite)
+                .OrderByDescending(b => filter.Contains(b.Id))
+                .ThenByDescending(b => b.Id == preferred)
+                .ThenByDescending(b => b.Id == selected?.BookId)
+                .ThenBy(b => b.Name, StringComparer.CurrentCultureIgnoreCase)
+                .FirstOrDefault();
+        }
+    }
+
+    internal void ShowBooks()
+    {
+        var book = NewBook;
+        NewButton.IsEnabled = book is not null;
+        if (book is not null) AutomationProperties.SetName(ChooseBook, $"Choose the notebook for a new note: {book.Name}");
         ChooseBook.Visibility = VisibleIf(book is not null);
         BookDot.Fill = book?.Brush;
         BookName.Text = book?.Name ?? "";
@@ -107,8 +196,8 @@ public sealed partial class NoteSection : Section
     private void FilterBooks()
     {
         var query = BookSearch.Text.Trim();
-        var matches = Collections.Where(b => b.CanWrite && b.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
-        var current = NewBook;
+        var matches = Collections.Where(b => b.IsShown && b.CanWrite && b.Name.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var current = NewBook?.Id;
         BookChoices.ItemsSource = matches.Select(b => new NotebookChoice(b, b.Id == current)).ToArray();
         NoBooks.Visibility = VisibleIf(matches.Length == 0);
     }
@@ -154,7 +243,7 @@ public sealed partial class NoteSection : Section
 
     private async void OnNew(object sender, RoutedEventArgs e)
     {
-        if (menuOwner is null && NewBook is { } id) await CreateIn(id);
+        if (menuOwner is null && NewBook is { } book) await CreateIn(book.Id);
     }
 
     internal async Task CreateIn(string id)
@@ -164,15 +253,8 @@ public sealed partial class NoteSection : Section
         // A flush can outlive the account, the notebook or its write permission.
         if (!IsLoaded || Page.IsEditing || Page.IsLocked || owner != Page.TaskSession || !Page.CanManageLists
             || Collections.FirstOrDefault(b => b.Id == id && b.CanWrite) is not { } book) return;
-        chosenBook = id;
-        if (!book.IsShown)
-        {
-            book.IsShown = true;
-            Toggle(book);
-            Page.ShowCollections(this);
-        }
-        else ShowBooks();
         ClearPreview();
+        RevealBook(book);
         Page.Edit(new NoteForm(Core, Collections, null, new NoteDraft(id, "", "")));
     }
 
@@ -188,15 +270,21 @@ public sealed partial class NoteSection : Section
     {
         ClearPreview();
         if (!ReferenceEquals(owner, Page.TaskSession) || Page.IsLocked || !IsLoaded) return;
-        // A changed title or body might no longer match the search that opened the note.
+        if (Collections.FirstOrDefault(b => b.Id == target) is { } book) RevealBook(book);
+        moved = (id, target, owner);
+    }
+
+    // A sidebar plus, a new draft's own picker and a move can all target a book outside the results.
+    internal void RevealBook(Collection book)
+    {
         SearchBox.Text = "";
-        if (Collections.FirstOrDefault(b => b.Id == target) is { IsShown: false } book)
+        if (filter.Count != 0) filter.Add(book.Id);
+        if (!book.IsShown)
         {
             book.IsShown = true;
             Toggle(book);
-            Page.ShowCollections(this);
         }
-        moved = (id, target, owner);
+        else ShowItems();
     }
 
     internal override void OnEditorClosed()
@@ -226,6 +314,7 @@ public sealed partial class NoteSection : Section
 
     internal override void ShowItems()
     {
+        ShowFilter();
         ShowBooks();
         InlineEditor?.RefreshNoteMoves();
         Page.Try(LoadItems);
@@ -234,15 +323,23 @@ public sealed partial class NoteSection : Section
     private protected override async Task LoadItems()
     {
         var request = ++latestSearch;
+        // Narrow the rows, but keep a wide reader up to date until its notebook is hidden or gone.
         var books = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id);
         if (selected is { } current && !books.ContainsKey(current.BookId)) ClearPreview();
         var query = SearchBox.Text;
-        var notes = await Core.Notes(query, books.Keys.ToArray());
+        var ids = books.Keys.Where(id => filter.Count == 0 || filter.Contains(id)
+            || (ActualWidth >= Wide && id == selected?.BookId)).ToArray();
+        var notes = await Core.Notes(query, ids);
         if (request != latestSearch) return;
-        NoteLine[] now = [.. notes.Select(n => NoteLine.For(n, books[n.NotebookId], books.Count > 1) with { Active = selected?.Id == n.Id })];
+        var showBook = (filter.Count == 0 ? books.Count : filter.Count) > 1;
+        var visible = notes.Select(n => NoteLine.For(n, books[n.NotebookId], showBook)
+            with { Active = selected?.Id == n.Id }).ToArray();
+        var now = filter.Count == 0 ? visible : visible.Where(line => filter.Contains(line.BookId)).ToArray();
         Lines.KeepFocus(List, () => Lines.Update(lines, now));
         EmptyText.Text = now.Length > 0 ? "" : books.Count == 0 ? "No visible notes"
-            : string.IsNullOrWhiteSpace(query) ? "No notes yet" : "No matching notes";
+            : !string.IsNullOrWhiteSpace(query) ? "No matching notes"
+            : filter.Count == 1 ? $"No notes in {books[filter.First()].Name}"
+            : filter.Count > 1 ? "No notes in the selected notebooks" : "No notes yet";
         if (moved is { } next && !Page.IsEditing)
         {
             moved = null;
@@ -255,9 +352,11 @@ public sealed partial class NoteSection : Section
             return;
         }
         if (selected is null) return;
-        var match = lines.FirstOrDefault(line => line.Id == selected.Id);
+        var match = visible.FirstOrDefault(line => line.Id == selected.Id);
         if (match is null) ClearPreview();
-        else if (match.Revision != selected.Revision || match.CanWrite != selected.CanWrite) await ReadNote(match, focus: false);
+        else if (match.Revision != selected.Revision || match.CanWrite != selected.CanWrite
+            || match.Book != selected.Book || match.Color != selected.Color) await ReadNote(match, focus: false);
+        else selected = match;
     }
 
     private void OnOpen(object sender, ItemClickEventArgs e)
@@ -275,11 +374,14 @@ public sealed partial class NoteSection : Section
     private async Task ReadNote(NoteLine line, bool focus)
     {
         var request = ++latestOpen;
+        var search = latestSearch;
         var owner = Page.TaskSession;
         var details = await Core.NoteDetails(line.Id);
         if (!IsLoaded || !Page.CanReadNotes(owner)
             || request != latestOpen || Page.IsEditing || details.Revision != line.Revision
-            || !lines.Any(current => current.Id == line.Id && current.Revision == line.Revision) || !Collections.Any(c => c.Id == details.Draft.NotebookId && c.IsShown)) return;
+            || (focus ? !lines.Any(current => current.Id == line.Id && current.Revision == line.Revision)
+                : search != latestSearch || selected?.Id != line.Id)
+            || !Collections.Any(c => c.Id == details.Draft.NotebookId && c.IsShown)) return;
         // An access refresh can change CanWrite without changing the note.
         // Leave the reader on its current page and keep any text selection.
         var sameBody = !focus && previewed is { } prior && prior.NoteId == details.NoteId
@@ -290,11 +392,7 @@ public sealed partial class NoteSection : Section
         ShowAccess();
         PreviewDot.Fill = line.Color;
         PreviewBook.Text = line.Book;
-        if (focus && details.CanWrite)
-        {
-            chosenBook = line.BookId;
-            ShowBooks();
-        }
+        ShowBooks();
         NoteTitle.Text = line.Title;
         ArrangePanes();
         if (!sameBody) NoteBody.Show(Page, details.Draft.Text);
@@ -311,6 +409,7 @@ public sealed partial class NoteSection : Section
         selected = null;
         Highlight(null);
         previewed = null;
+        ShowBooks();
         ShowAccess();
         PreviewBook.Text = NoteTitle.Text = "";
         NoteBody.ClearPreview();
@@ -333,7 +432,7 @@ public sealed partial class NoteSection : Section
 
     private void ArrangePanes()
     {
-        var wide = ActualWidth >= 720;
+        var wide = ActualWidth >= Wide;
         var editing = InlineHost.Content is not null;
         var browsing = selected is null && !editing;
         ListWidth.Width = wide ? new GridLength(320) : browsing ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
@@ -350,7 +449,7 @@ public sealed partial class NoteSection : Section
     private void OnSearch(object sender, TextChangedEventArgs e)
     {
         if (SearchBox.Text.Length != 0) moved = null;
-        ShowItems();
+        Page.Try(LoadItems);
     }
 
     private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)

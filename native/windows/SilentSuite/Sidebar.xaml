@@ -56,7 +56,7 @@
                 <Grid x:Name="AllBooks" Visibility="Collapsed" Margin="0,0,0,2">
                   <Border x:Name="BooksSelected" CornerRadius="4" Background="{ThemeResource primary-10}"
                           BorderBrush="{ThemeResource primary}" BorderThickness="3,0,0,0" />
-                  <Button Style="{StaticResource QuietButton}" Height="28" MinHeight="28" Padding="8,0"
+                  <Button x:Name="AllBooksButton" Style="{StaticResource QuietButton}" Height="28" MinHeight="28" Padding="8,0"
                           HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                           AutomationProperties.Name="All notebooks" Click="OnAllBooks">
                     <StackPanel Orientation="Horizontal" Spacing="8">

@@ -1386,17 +1386,119 @@ Check 'read notes from visible notebooks with the keyboard' {
     Wait-Name 'No visible notes' | Out-Null
 }
 
+Check 'notebook selection is independent of visibility, search and the current visit' {
+    Open-Section 'Notes'
+    Wait-Line 'Lisbon in December' | Out-Null
+    (Wait-Name 'Show notes from: Work' $types::Button).SetFocus()
+    Send '{ENTER}'
+    Wait-NoLine 'Lisbon in December'
+    Wait-Line 'Planning' | Out-Null
+    Assert ((Wait-Id 'FilterLabel').Current.Name -eq 'Work') 'single notebook'
+    Wait-Name 'Hide Personal Notes' $types::Button | Out-Null
+    (Wait-Name 'Show notes from: Personal Notes' $types::Button).SetFocus()
+    Send '^{ENTER}'
+    Wait-Line 'Lisbon in December' | Out-Null
+    Assert ((Wait-Id 'FilterLabel').Current.Name -eq 'Personal Notes, Work') 'all chosen explicitly'
+    $row = (Wait-Name 'Show notes from: Personal Notes' $types::Button).Current.BoundingRectangle
+    [Native]::ControlClick($row.Left + $row.Width / 2, $row.Top + $row.Height / 2)
+    Wait-NoLine 'Lisbon in December'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Name 'Open Personal Notes actions' $types::Button)
+    Invoke-Element (Wait-Name 'Add to selection' $types::MenuItem)
+    Wait-Line 'Lisbon in December' | Out-Null
+    Invoke-Element (Wait-Name 'Open Work actions' $types::Button)
+    Invoke-Element (Wait-Name 'Remove from selection' $types::MenuItem)
+    Wait-NoLine 'Planning'
+    Invoke-Element (Wait-Name 'Open Personal Notes actions' $types::Button)
+    Invoke-Element (Wait-Name 'Hide notebook' $types::MenuItem)
+    Wait-Name 'Show Personal Notes' $types::Button | Out-Null
+    Wait-Line 'Planning' | Out-Null
+    Assert (-not (Find-Id 'FilterLabel')) 'hiding the last selection clears narrowing'
+    Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
+    Wait-Id 'FilterLabel' | Out-Null
+    Invoke-Element (Wait-Name 'All notebooks' $types::Button)
+    Wait-For 'all still excludes hidden notebooks' { -not (Find-Id 'FilterLabel') -and (Find-Name 'Show Personal Notes') } | Out-Null
+    Wait-NoLine 'Lisbon in December'
+    Invoke-Element (Wait-Name 'Show notes from: Personal Notes' $types::Button)
+    Wait-Name 'Hide Personal Notes' $types::Button | Out-Null
+    Wait-Line 'Lisbon in December' | Out-Null
+    Set-Text 'SearchBox' 'planning'
+    Wait-Name 'No matching notes' | Out-Null
+    Invoke-Element (Wait-Name 'Show all notebooks' $types::Button)
+    Wait-Line 'Planning' | Out-Null
+    Assert ((Get-Text 'SearchBox') -eq 'planning') 'clearing selection keeps search'
+    Set-Text 'SearchBox' ''
+    Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
+    Wait-Id 'FilterLabel' | Out-Null
+    Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
+    Wait-Line 'Lisbon in December' | Out-Null
+    Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
+    Wait-NoLine 'Lisbon in December'
+    Open-Section 'Tasks'
+    Open-Section 'Notes'
+    Wait-Line 'Lisbon in December' | Out-Null
+    Assert (-not (Find-Id 'FilterLabel')) 'selection ended with the visit'
+}
+
+Check 'a wide preview survives narrowing until its notebook is hidden' {
+    Open-Section 'Notes'
+    Open-Line 'Planning' 'NoteBody'
+    Invoke-Element (Wait-Name 'Show notes from: Personal Notes' $types::Button)
+    Wait-NoLine 'Planning'
+    Wait-Line 'Lisbon in December' | Out-Null
+    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Agenda')) 'narrowing keeps the open note'
+    Hide-List 'Work'
+    Wait-For 'hidden notebook preview closed' { -not (Find-Id 'NoteBody') } | Out-Null
+}
+
+Check 'deleting the selected notebook restores the visible list' {
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Set-Text 'ListName' 'Spare'
+    Invoke-Element (Wait-Name 'Create' $types::Button)
+    Invoke-Element (Wait-Name 'Show notes from: Spare' $types::Button)
+    Wait-Name 'No notes in Spare' | Out-Null
+    Invoke-Element (Wait-Name 'Open Spare actions' $types::Button)
+    Invoke-Element (Wait-Name 'Delete notebook' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Delete notebook' $types::Button)
+    Wait-Line 'Planning' | Out-Null
+    Assert (-not (Find-Id 'FilterLabel')) 'deleted selection removed'
+}
+
+Check 'filtering flushes a new note to the selected notebook' {
+    Open-Section 'Notes'
+    Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
+    Wait-Id 'FilterLabel' | Out-Null
+    Invoke-Element (Wait-Id 'NewButton')
+    Assert ((Get-Choice 'Notebook') -eq 'Work') 'new note follows selection'
+    Set-Text 'TitleBox' 'Filter draft'
+    Set-Text 'BodyBox' 'Last words'
+    Invoke-Element (Wait-Name 'Show notes from: Personal Notes' $types::Button)
+    Wait-Closed
+    Wait-Line 'Lisbon in December' | Out-Null
+    Wait-NoLine 'Filter draft'
+    Invoke-Element (Wait-Name 'All notebooks' $types::Button)
+    Assert ((Wait-Line 'Filter draft, Work').Current.Name.EndsWith(', Last words')) 'flushed before filtering'
+}
+
 Check 'new note from a hidden sidebar notebook' {
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null
     Invoke-Element (Wait-Name 'Hide Work' $types::Button)
     Wait-Name 'Show Work' $types::Button | Out-Null
-    Invoke-Element (Wait-Name 'Create note in Work' $types::Button)
+    Invoke-Element (Wait-Name 'Show notes from: Personal Notes' $types::Button)
+    Set-Text 'SearchBox' 'Lisbon'
+    Invoke-Element (Wait-Name 'New note in Work' $types::Button)
     Wait-Id 'TitleBox' | Out-Null
     Assert ((Get-Choice 'Notebook') -eq 'Work') 'sidebar targets Work'
+    Set-Text 'TitleBox' 'From the sidebar'
     Send '{ESC}'
     Wait-Closed
     Wait-Name 'Hide Work' $types::Button | Out-Null
+    Wait-Line 'From the sidebar, Work' | Out-Null
+    Assert ((Get-Text 'SearchBox') -eq '') 'create clears search'
+    Assert ((Wait-Id 'FilterLabel').Current.Name -eq 'Personal Notes, Work') 'creation expands selection'
     Wait-Line 'Planning' | Out-Null
 }
 
@@ -1444,6 +1546,8 @@ Check 'new note notebook choice and actions keep keyboard focus' {
 
 Check 'only a confirmed move changes a saved note notebook' {
     Open-Section 'Notes'
+    Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
+    Set-Text 'SearchBox' 'Planning'
     Open-Line 'Planning' 'NoteBody'
     Invoke-Element (Wait-Name 'Edit note' $types::Button)
     Select-NoteDestination 'Personal Notes'
@@ -1473,6 +1577,8 @@ Check 'only a confirmed move changes a saved note notebook' {
     Wait-For 'destination preview' { (Find-Id 'PreviewBook').Current.Name -eq 'Personal Notes' } | Out-Null
     Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Last change')) 'flushed before moving'
     Assert (@(Get-Lines 'Planning').Count -eq 1) 'only one copy'
+    Assert ((Get-Text 'SearchBox') -eq '') 'move clears search'
+    Assert ((Wait-Id 'FilterLabel').Current.Name -eq 'Personal Notes, Work') 'destination joins selection'
     Invoke-Element (Wait-Name 'Edit note' $types::Button)
     Assert ((Get-Text 'BodyBox') -eq '## Last change') 'destination read before editing'
     Send '{ESC}'
@@ -1656,6 +1762,8 @@ Check 'a conflicting autosave can only create an explicit copy' {
     Wait-Name 'Save as a copy' $types::Button | Out-Null
     Assert (-not (Find-Id 'DeleteButton')) 'no deletion against another revision'
     Assert (-not (Find-Id 'MoveNoteButton')) 'no move of a conflict copy'
+    Invoke-Element (Wait-Name 'Show notes from: Personal Notes' $types::Button)
+    Assert (((Get-Text 'BodyBox') -eq 'Keep these words') -and -not (Find-Id 'FilterLabel')) 'failed flush keeps draft and selection'
     Set-Text 'TitleBox' 'Planning (conflicted copy)'
     Start-Sleep -Milliseconds 1800
     Invoke-Element (Wait-Name 'Save as a copy' $types::Button)
@@ -2027,12 +2135,15 @@ function Assert-NoGaps { Assert (-not $script:gaps) "no gaps, not:`n    $($scrip
 
 Check 'hosted notes stay read-only and the old preview is gone after switching accounts' {
     Open-Section 'Notes'
+    Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
+    Wait-Id 'FilterLabel' | Out-Null
     Open-Line 'Planning' 'NoteBody'
     Switch-Account 'another'
     Wait-Event 'Stand-up' | Out-Null
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null
     Assert (-not (Find-Id 'NoteBody')) 'no preview from the other account'
+    Assert (-not (Find-Id 'FilterLabel')) 'no selection from the other account'
     Assert (-not (Find-Id 'NewButton')) 'no new hosted note'
     Open-Line 'Planning' 'NoteBody'
     Assert (-not (Find-Id 'EditButton')) 'no hosted edit'

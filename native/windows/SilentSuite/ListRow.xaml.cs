@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
+using Windows.System;
 
 namespace SilentSuite;
 
@@ -25,12 +26,21 @@ public sealed partial class ListRow : UserControl
         InitializeComponent();
         NameText.Text = PaleName.Text = list.Name;
         Square.BorderBrush = list.Brush;
+        if (place == Place.Notes)
+        {
+            ToggleName.Visibility = Visibility.Collapsed;
+            FilterBook.Visibility = Visibility.Visible;
+            AutomationProperties.SetName(FilterBook, $"Show notes from: {list.Name}");
+            const string hint = "Ctrl+click or Ctrl+Enter to add to or remove from selection";
+            AutomationProperties.SetHelpText(FilterBook, hint);
+            ToolTipService.SetToolTip(FilterBook, hint);
+        }
         if (place == Place.Notes && list.CanWrite && createNote is not null)
         {
             ActionsWidth.Width = new GridLength(isDefault ? 64 : 48);
             NewInBook.Margin = new Thickness(isDefault ? 16 : 0, 0, 0, 0);
             NewInBook.Visibility = Visibility.Visible;
-            var label = $"Create note in {list.Name}";
+            var label = $"New note in {list.Name}";
             AutomationProperties.SetName(NewInBook, label);
             ToolTipService.SetToolTip(NewInBook, label);
             NewInBook.Click += (_, _) => createNote(list);
@@ -50,6 +60,30 @@ public sealed partial class ListRow : UserControl
     }
 
     internal event Action? Toggled;
+    internal event Action<bool>? BookSelected;
+
+    internal void MarkBook(bool active)
+    {
+        ShowState();
+        BookStripe.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetItemStatus(FilterBook, active ? "Selected" : "");
+    }
+
+    private static bool Additive()
+    {
+        static bool Down(VirtualKey key) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(key)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        return Down(VirtualKey.Control) || Down(VirtualKey.LeftWindows) || Down(VirtualKey.RightWindows);
+    }
+
+    private void OnFilterBook(object sender, RoutedEventArgs args) => BookSelected?.Invoke(Additive());
+
+    private void OnFilterKey(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key is not (VirtualKey.Enter or VirtualKey.Space)) return;
+        args.Handled = true;
+        if (!args.KeyStatus.WasKeyDown) BookSelected?.Invoke(Additive());
+    }
 
     internal Collection List => list;
     internal event Action<ListRow>? ActionsRequested;
@@ -65,8 +99,12 @@ public sealed partial class ListRow : UserControl
 
     private void OnToggled(object sender, RoutedEventArgs e)
     {
-        list.IsShown = !list.IsShown;
-        ShowState();
+        // Notes must flush an open draft before changing visibility.
+        if (place != Place.Notes)
+        {
+            list.IsShown = !list.IsShown;
+            ShowState();
+        }
         Toggled?.Invoke();
     }
 
@@ -82,6 +120,14 @@ public sealed partial class ListRow : UserControl
         var menu = new MenuFlyout { MenuFlyoutPresenterStyle = StyleFor("ListMenu") };
         var canEdit = writable && controls.CanEdit && controls.DeleteBlock != ListBlock.Generated;
         Add("pencil", "Rename", canEdit, rename);
+        if (place == Place.Notes)
+        {
+            var selected = BookStripe.Visibility == Visibility.Visible;
+            Add(selected ? "list-minus" : "list-plus", selected ? "Remove from selection" : "Add to selection",
+                true, () => BookSelected?.Invoke(true));
+            Add(list.IsShown ? "eye-off" : "eye", list.IsShown ? "Hide notebook" : "Show notebook",
+                true, () => Toggled?.Invoke());
+        }
         var star = Add("star", isDefault ? $"Default {place.List}" : "Set as default",
             !isDefault && list.CanWrite && controls.DeleteBlock != ListBlock.Generated, choose);
         if (isDefault)
