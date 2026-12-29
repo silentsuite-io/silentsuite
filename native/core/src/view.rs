@@ -520,6 +520,11 @@ impl View {
         let shown = |change: &Change| WaitingChange {
             change_id: change.name(),
             state: change.state,
+            waiting_reason: if change.is_waiting() && !self.is_locked {
+                change.waiting_reason
+            } else {
+                None
+            },
             stored: change.is_stored,
             title: if self.is_locked {
                 String::new()

@@ -50,6 +50,7 @@ impl Answer {
             "refused" => Self::Refused(RefusalReason::Server),
             "read only" => Self::Refused(RefusalReason::NotWritable),
             "plan limit" => Self::Refused(RefusalReason::PlanLimit),
+            "waiting for plan" => Self::Missing,
             "not stored" => Self::Refused(RefusalReason::NotStored),
             "unconfirmed"
             | "unconfirmed found"
@@ -291,6 +292,7 @@ impl FakeAccount {
                 shown: WaitingChange {
                     change_id: id.clone(),
                     state: WaitingState::Waiting,
+                    waiting_reason: None,
                     stored: self.remembered() && self.copy_state != OfflineCopy::Failed,
                     title,
                     content,
@@ -505,6 +507,9 @@ impl FakeAccount {
                 entry.title.clear();
                 entry.content = WaitingContent::Unknown;
             } else {
+                if change.is_waiting() && entry.title == "waiting for plan" {
+                    entry.waiting_reason = Some(RefusalReason::PlanLimit);
+                }
                 self.fit(change, &mut entry.content)?;
             }
             shown.push(entry);
