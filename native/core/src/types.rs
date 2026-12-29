@@ -922,6 +922,8 @@ pub struct PlanList {
 pub struct FreeLists {
     pub revision: u64,
     pub lists: Vec<PlanList>,
+    /// With pending work only this list can be chosen. None means no exception.
+    pub limited_to: Option<String>,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]

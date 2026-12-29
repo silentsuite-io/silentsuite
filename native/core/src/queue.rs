@@ -382,6 +382,19 @@ impl Queue {
         self.shown().count()
     }
 
+    /// Only a definite refusal of every outstanding edit on one list
+    /// allows switching the Free slot while there is still queued work.
+    pub(crate) fn plan_destination(&self) -> Option<&str> {
+        let id = self.changes.values().next()?.calendar.as_str();
+        let same_target = self.changes.values().all(|change| {
+            change.calendar == id
+                && change.is_waiting()
+                && change.waiting_reason == Some(RefusalReason::PlanLimit)
+                && !change.was_sent()
+        });
+        same_target.then_some(id)
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }
