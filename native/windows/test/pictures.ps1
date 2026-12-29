@@ -281,7 +281,50 @@ function Assert-ViewSwitcher {
         $week.Right -eq $month.Left) "Week and Month keep their widths and meet without a gap ($week, $month)"
 }
 
+function Take-CalendarNames {
+    Click-On 'Add calendar'
+    Wait-Id 'ListName' | Out-Null
+    Set-Text 'ListName' 'Sport'
+    Invoke-Element (Wait-Name 'Select color #10b981' $types::Button)
+    Wait-For 'emerald selected before creation' { (Find-Name 'Select color #10b981').Current.ItemStatus -eq 'Selected' } | Out-Null
+    Assert ((Get-Text 'ListName') -eq 'Sport') 'choosing a color preserves the new name'
+    (Wait-Id 'ListName').SetFocus()
+    Wait-For 'calendar input and actions leave room for the scrollbar' {
+        $field = Find-Id 'ListName'
+        $bounds = $field.Current.BoundingRectangle
+        $plus = (Find-Name 'Add calendar' $types::Button).Current.BoundingRectangle
+        $menu = (Find-Name 'Open Work actions' $types::Button).Current.BoundingRectangle
+        $field.Current.HasKeyboardFocus -and [Math]::Abs($bounds.Width - 197) -le 2 -and
+            [Math]::Abs($bounds.Left - $corner.Left - 16) -le 2 -and
+            [Math]::Abs($plus.Right - $bounds.Right - 4) -le 2 -and [Math]::Abs($menu.Right - $bounds.Right) -le 2
+    } | Out-Null
+    Take 'calendar-add'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Open Work actions' $types::Button)
+    Invoke-Element (Wait-Name 'Rename' $types::MenuItem)
+    Assert ((Get-Text 'ListName') -eq 'Work') 'rename starts with the calendar name'
+    Wait-For 'focused rename between the calendar swatch and its actions' {
+        $field = Find-Id 'ListName'
+        $bounds = $field.Current.BoundingRectangle
+        $swatch = (Find-Name 'Hide Work' $types::Button).Current.BoundingRectangle
+        $menu = (Find-Name 'Open Work actions' $types::Button).Current.BoundingRectangle
+        $field.Current.HasKeyboardFocus -and [Math]::Abs($bounds.Width - 143) -le 2 -and
+            [Math]::Abs($bounds.Height - 24) -le 1 -and $swatch.Width -gt 0 -and $menu.Width -gt 0 -and
+            $swatch.Right -le $bounds.Left -and $bounds.Right -lt $menu.Left
+    } | Out-Null
+    Take 'calendar-rename'
+    Send '{ESC}'
+    Wait-For 'calendar menu regains focus' { (Find-Name 'Open Work actions' $types::Button).Current.HasKeyboardFocus } | Out-Null
+}
+
 function Take-WeekAndPicker {
+    Wait-For 'Planning has room for both times and compact events stay short' {
+        $planning = Get-Events 'Planning' | Select-Object -First 1
+        $short = Get-Events 'Stand-up' | Select-Object -First 1
+        $planning.Current.Name -match '2:00 PM – 3:30 PM' -and
+            $planning.Current.BoundingRectangle.Height -ge 60 -and
+            $short.Current.BoundingRectangle.Height -ge 11 -and $short.Current.BoundingRectangle.Height -le 14
+    } | Out-Null
     foreach ($title in 'Lisbon', 'Office closed') {
         $bar = (Wait-Event $title).Current.BoundingRectangle
         Assert ($bar.Height -eq 20) "$title uses the Week all-day height"
@@ -821,20 +864,7 @@ foreach ($theme in 'light', 'dark') {
             }
         }
         Click-On 'Calendar' $types::RadioButton
-        Click-On 'Add calendar'
-        Wait-Id 'ListName' | Out-Null
-        Set-Text 'ListName' 'Sport'
-        Invoke-Element (Wait-Name 'Select color #10b981' $types::Button)
-        Wait-For 'emerald selected before creation' { (Find-Name 'Select color #10b981').Current.ItemStatus -eq 'Selected' } | Out-Null
-        Assert ((Get-Text 'ListName') -eq 'Sport') 'choosing a color preserves the new name'
-        (Wait-Id 'ListName').SetFocus()
-        Take 'calendar-add'
-        Send '{ESC}'
-        Invoke-Element (Wait-Name 'Open Work actions' $types::Button)
-        Invoke-Element (Wait-Name 'Rename' $types::MenuItem)
-        Assert ((Get-Text 'ListName') -eq 'Work') 'rename starts with the calendar name'
-        Take 'calendar-rename'
-        Send '{ESC}'
+        Take-CalendarNames
 
         Click-On 'Collapse sidebar'
         Wait-Name 'Expand sidebar' | Out-Null
@@ -886,6 +916,10 @@ foreach ($theme in 'light', 'dark') {
         Wait-Name 'Expand sidebar' | Out-Null
         Wait-Name 'Week 52' | Out-Null
         Take-WeekAndPicker
+        Click-On 'Expand sidebar'
+        Take-CalendarNames
+        Click-On 'Collapse sidebar'
+        Wait-Name 'Expand sidebar' | Out-Null
         $button = (Wait-Id 'NewButton').Current.BoundingRectangle
         Assert ($button.Right -le $corner.Left + $width -and $button.Width -gt 0) 'new event fits'
         Invoke-Element (Wait-Id 'NextButton')

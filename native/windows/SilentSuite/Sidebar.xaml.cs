@@ -110,6 +110,7 @@ public sealed partial class Sidebar : UserControl
         AutomationProperties.SetName(ListTitle, place.Lists);
         AutomationProperties.SetName(AddList, $"Add {place.List}");
         nameEditor = null;
+        ListPanel.Margin = new Thickness(12, 8, 12, 8);
         Rows.Children.Clear();
         AllBooks.Visibility = place == Place.Notes ? Visibility.Visible : Visibility.Collapsed;
 
@@ -140,6 +141,14 @@ public sealed partial class Sidebar : UserControl
         else AddList.Focus(FocusState.Keyboard);
     }
 
+    private void OnSidebarSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        if (editingPlace != Place.Calendar || nameEditor is null) return;
+        // The Windows scrollbar overlays the content. Leave room for it while editing.
+        var scrolls = ScrollContent.ActualHeight > ListScroll.ActualHeight;
+        ListPanel.Margin = new Thickness(12, 8, scrolls ? 22 : 12, 8);
+    }
+
     internal void EditName(Place place, ListRow? row, string color, string initial, Action<string, string> save, params string[] palette)
     {
         if (nameEditor is not null || !Rows.IsLoaded || row?.IsLoaded == false) return;
@@ -154,6 +163,12 @@ public sealed partial class Sidebar : UserControl
         };
         AutomationProperties.SetName(field, field.PlaceholderText);
         AutomationProperties.SetAutomationId(field, "ListName");
+        if (place == Place.Calendar)
+        {
+            field.VerticalContentAlignment = VerticalAlignment.Center;
+            field.CornerRadius = new CornerRadius(5);
+            field.Resources["TextControlBorderBrushFocused"] = Application.Current.Resources["focus-ring"];
+        }
         if (row is null)
         {
             editor.Height = double.NaN;
@@ -162,7 +177,17 @@ public sealed partial class Sidebar : UserControl
             field.MinHeight = 30;
             field.Padding = new Thickness(8, 4, 8, 4);
             field.VerticalContentAlignment = VerticalAlignment.Center;
-            form.Children.Add(field);
+            if (place == Place.Calendar)
+            {
+                var input = new Grid();
+                var ring = new Border { Style = (Style)Resources["CalendarNameRing"], Visibility = Visibility.Collapsed };
+                field.GotFocus += (_, _) => ring.Visibility = Visibility.Visible;
+                field.LostFocus += (_, _) => ring.Visibility = Visibility.Collapsed;
+                input.Children.Add(field);
+                input.Children.Add(ring);
+                form.Children.Add(input);
+            }
+            else form.Children.Add(field);
             var swatches = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
             swatches.RowDefinitions.Add(new RowDefinition());
             swatches.RowDefinitions.Add(new RowDefinition());
@@ -233,6 +258,13 @@ public sealed partial class Sidebar : UserControl
             form.Children.Add(new TextBlock { Text = "Edit name and color later via ⋯", FontSize = 12, TextWrapping = TextWrapping.Wrap });
             Rows.Children.Add(editor);
         }
+        else if (place == Place.Calendar)
+        {
+            field.Height = editor.Height = 24;
+            field.Padding = new Thickness(5, 2, 5, 2);
+            editor.Children.Add(field);
+            row.EditCalendarName(editor);
+        }
         else
         {
             editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
@@ -252,8 +284,13 @@ public sealed partial class Sidebar : UserControl
             if (nameEditor != editor) return;
             nameEditor = null;
             var name = field.Text.Trim();
-            Rows.Children.Remove(editor);
-            if (row is not null) row.Visibility = Visibility.Visible;
+            ListPanel.Margin = new Thickness(12, 8, 12, 8);
+            if (row is not null && place == Place.Calendar) row.EditCalendarName(null);
+            else
+            {
+                Rows.Children.Remove(editor);
+                if (row is not null) row.Visibility = Visibility.Visible;
+            }
             deferredLists?.Invoke();
             if (focus) FocusList(row?.List.Id ?? "");
             if (accept && name.Length > 0 && name != row?.List.Name) save(name, color);

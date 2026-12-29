@@ -87,6 +87,16 @@ public sealed partial class ListRow : UserControl
 
     internal Collection List => list;
     internal event Action<ListRow>? ActionsRequested;
+
+    // Rename in the label slot so the swatch and actions stay in their normal columns.
+    internal void EditCalendarName(Grid? editor)
+    {
+        Height = editor is null ? 28 : 32;
+        LabelArea.Visibility = editor is null ? Visibility.Visible : Visibility.Collapsed;
+        RenameHost.Visibility = editor is null ? Visibility.Collapsed : Visibility.Visible;
+        RenameHost.Child = editor;
+    }
+
     internal void FocusMenu() => MenuButton.Focus(FocusState.Keyboard);
 
     private void ShowState()

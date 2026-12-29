@@ -39,7 +39,7 @@
             BorderThickness="2"
             CornerRadius="{StaticResource radius-sm}" />
       </Button>
-      <Grid Grid.Column="1" ColumnSpacing="8">
+      <Grid x:Name="LabelArea" Grid.Column="1" ColumnSpacing="8">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
@@ -80,6 +80,7 @@
             Typography.NumeralAlignment="Tabular"
             Visibility="Collapsed" />
       </Grid>
+      <Border x:Name="RenameHost" Grid.Column="1" Margin="-6,0" Visibility="Collapsed" />
       <local:Icon
           x:Name="Star"
           Grid.Column="2"

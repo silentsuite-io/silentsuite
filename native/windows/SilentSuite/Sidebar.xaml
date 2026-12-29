@@ -16,6 +16,13 @@
           <SolidColorBrush x:Key="TrialForeground" Color="#FBBF24" />
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+      <Style x:Key="CalendarNameRing" TargetType="Border">
+        <Setter Property="BorderBrush" Value="{ThemeResource focus-ring}" />
+        <Setter Property="BorderThickness" Value="4" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Margin" Value="-4" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+      </Style>
     </ResourceDictionary>
   </UserControl.Resources>
   <Border Background="{ThemeResource surface}" BorderBrush="{ThemeResource border}" BorderThickness="0,0,1,0">
@@ -40,8 +47,9 @@
         </StackPanel>
       </StackPanel>
 
-      <ScrollViewer Grid.Row="1" IsTabStop="False" VerticalScrollBarVisibility="Auto">
-        <StackPanel>
+      <ScrollViewer x:Name="ListScroll" Grid.Row="1" IsTabStop="False" VerticalScrollBarVisibility="Auto"
+          SizeChanged="OnSidebarSizeChanged">
+        <StackPanel x:Name="ScrollContent" SizeChanged="OnSidebarSizeChanged">
           <Border x:Name="Block" BorderBrush="{ThemeResource border}" BorderThickness="0,1">
             <StackPanel>
               <local:SmallCalendar x:Name="Calendar" />

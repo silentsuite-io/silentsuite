@@ -271,27 +271,44 @@ public sealed partial class WeekView : UserControl
         {
             var lines = new StackPanel { Spacing = 1 };
             lines.Children.Add(title);
-            lines.Children.Add(Detail("clock", EventButtons.TimesOn(item, day), EventButtons.StartOn(item, day)));
+            lines.Children.Add(Detail("clock", EventButtons.TimesOn(item, day), EventButtons.StartOn(item, day), height >= 60));
             if (height >= 92 && item.Location.Length > 0) lines.Children.Add(Detail("map-pin", item.Location));
             content.Children.Add(lines);
         }
         return content;
     }
 
-    private Grid Detail(string icon, string text, string? start = null)
+    private Grid Detail(string icon, string text, string? start = null, bool twoLines = false)
     {
         var line = new Grid { ColumnSpacing = 3 };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         line.ColumnDefinitions.Add(new ColumnDefinition());
-        Place(line, new Icon { Symbol = icon, Style = StyleFor("EventIcon") }, 0, 0);
+        var glyph = new Icon { Symbol = icon, Style = StyleFor("EventIcon") };
+        Place(line, glyph, 0, 0);
         var value = EventButtons.Text(text, 11.68);
         Place(line, value, 0, 1);
         if (start is not null)
         {
-            // Keep AM/PM visible in a narrow lane. The accessible name and tooltip retain both times.
-            value.Measure(new Windows.Foundation.Size(float.PositiveInfinity, float.PositiveInfinity));
+            // Keep each time together. Short blocks still reserve their second line for the start.
+            var available = new Windows.Foundation.Size(float.PositiveInfinity, float.PositiveInfinity);
+            var firstLineWidth = 0d;
+            if (twoLines)
+            {
+                glyph.VerticalAlignment = VerticalAlignment.Top;
+                value.MaxLines = 2;
+                value.Text = start + " –";
+                value.Measure(available);
+                firstLineWidth = value.DesiredSize.Width;
+                value.Text = text;
+            }
+            value.Measure(available);
             var fullWidth = value.DesiredSize.Width;
-            value.SizeChanged += (_, e) => value.Text = e.NewSize.Width < fullWidth ? start : text;
+            value.SizeChanged += (_, e) =>
+            {
+                var width = e.NewSize.Width;
+                value.Text = width >= fullWidth ? text : !twoLines ? start
+                    : text.Replace(" – ", width >= firstLineWidth ? " –\n" : "\n");
+            };
         }
         return line;
     }
