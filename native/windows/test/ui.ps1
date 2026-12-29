@@ -2300,12 +2300,21 @@ Check 'contact selection and navigation protect the open draft' {
     (Wait-Id 'DetailsButton').SetFocus()
     Send '{ENTER}'
     Set-Text 'MiddleBox' 'Draft'
+    # The warning InfoBar also exposes CloseButton. Keep the editor's button
+    # before opening the warning and use it while both are on screen.
+    $closeDraft = Wait-Id 'CloseButton'
     (Wait-Line 'Ada Lovelace').SetFocus()
     Send '{ENTER}'
     Wait-Name 'Save or close this contact before leaving it.' | Out-Null
     Choose-Page 'Calendar'
     Assert ((Get-Text 'MiddleBox') -eq 'Draft') 'switching row or section cannot replace unsaved changes'
-    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element $closeDraft
+    Wait-Name 'Discard changes?' | Out-Null
+    Invoke-Element (Wait-Name 'Keep editing' $types::Button)
+    Wait-For 'discard question closes' { -not (Find-Name 'Keep editing') } | Out-Null
+    Assert ((Get-Text 'MiddleBox') -eq 'Draft') 'keep editing preserves the unsaved draft'
+    Wait-Name 'Save or close this contact before leaving it.' | Out-Null
+    Invoke-Element $closeDraft
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Name 'Select a contact' | Out-Null
     Assert (-not (Find-Name 'Save or close this contact before leaving it.')) 'discard clears the warning'
