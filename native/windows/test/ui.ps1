@@ -3507,6 +3507,26 @@ Check 'connected calendar visibility is shared with the sidebar and hidden on lo
         -not (Find-Name 'Show Studio') -and -not (Find-Name 'Hide Studio')) 'lock conceals even hidden provider names'
 }
 
+Check 'encrypted calendar freshness and visibility on an own server' {
+    Log-Out
+    Invoke-Element (Wait-Id 'AdvancedSettings')
+    Set-Text 'ServerField' 'https://sync.example.org'
+    Send-Name 'replica'
+    Wait-Event 'Stand-up' | Out-Null
+    $workshop = Wait-Name 'Workshop' $types::CheckBox
+    $archive = Wait-Name 'Archive' $types::CheckBox
+    Assert ($workshop.Current.HelpText -like 'Last confirmed exchange *2026*:* · View only') 'active replica shows the exchange date and time'
+    Assert ($archive.Current.HelpText -eq 'paused · View only') 'paused replica shows its state'
+    $workshopId = $workshop.Current.AutomationId
+    $archiveId = $archive.Current.AutomationId
+    $workshop.SetFocus()
+    Send ' '
+    Wait-Name 'Show Workshop' $types::Button | Out-Null
+    Assert (-not (Test-On $workshopId) -and (Test-On $archiveId)) 'keyboard hides only Workshop'
+    Invoke-Element (Wait-Name 'Show Workshop' $types::Button)
+    Wait-For 'sidebar restores Workshop above search' { Test-On $workshopId } | Out-Null
+}
+
 Check 'connected calendars use the current account and support keyboard refresh' {
     Choose-Page 'Settings'
     (Wait-Id 'SettingsImport').SetFocus()

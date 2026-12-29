@@ -108,6 +108,8 @@ public sealed partial class CalendarSection : Section
                     ? list.Name[..^suffix.Length] : list.Name;
                 if (string.IsNullOrWhiteSpace(label)) label = Page.Translate("Connected calendar");
                 var hint = status.Stale ? Page.Translate("Out of date · View only") : Page.Translate("View only");
+                if (status.Replica is { } replica && ReplicaFreshness(replica) is { } freshness)
+                    hint = $"{freshness} · {hint}";
                 if (status.Pending > 0) hint += $" · {Page.Translate("Pending changes")} ({status.Pending})";
 
                 // Preserve keyboard focus on a count-only refresh or a toggle from either location.
@@ -133,6 +135,23 @@ public sealed partial class CalendarSection : Section
         }
         while (rows.Count > index) rows.RemoveAt(rows.Count - 1);
         ProviderArea.Visibility = VisibleIf(index > 0);
+    }
+
+    private string? ReplicaFreshness(ReplicaStatus replica)
+    {
+        if (replica.State != "active")
+            return replica.State switch
+            {
+                "initializing" or "paused" or "disconnected" => Page.Translate(replica.State),
+                _ => null
+            };
+
+        if (replica.LastConfirmedExchange is null) return Page.Translate("Awaiting first exchange");
+        if (!DateTimeOffset.TryParse(replica.LastConfirmedExchange, CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out var stamp)) return null;
+        var local = TimeZoneInfo.TryFindSystemTimeZoneById(Dates.Zone, out var zone)
+            ? TimeZoneInfo.ConvertTime(stamp, zone).DateTime : stamp.LocalDateTime;
+        return $"{Page.Translate("Last confirmed exchange")} {Dates.Date(DateOnly.FromDateTime(local), "d")} {Dates.Time(local)}";
     }
 
     private void OnProviderChanged(object sender, RoutedEventArgs e)
