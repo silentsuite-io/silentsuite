@@ -118,13 +118,56 @@ public sealed partial class ItemEditor : UserControl
             if (!note.NeedsCopy && !note.IsNew && !HasUnsavedText) Closed?.Invoke();
             else if (await SaveNote(note, automatic: false) && !HasUnsavedText) Closed?.Invoke();
         }
+        else if (form is TaskForm { Moving: true } task) await MoveTask(task);
         else form.Save(SaveButton, Submit);
     }
 
     private void OnDelete(object sender, RoutedEventArgs e)
     {
+        if (form is TaskForm { Moving: true }) return;
         if (form is NoteForm note) ShowNoteActions(note);
         else form.Delete(DeleteButton, Submit);
+    }
+
+    internal void ShowTaskAction(TaskForm task)
+    {
+        SaveButton.Content = task.Moving ? "Move" : "Save";
+        SaveButton.IsEnabled = !isBusy && (!task.Moving || (!sessionEnded && task.CanSubmitMove));
+        DeleteButton.IsEnabled = !isBusy && !task.Moving;
+    }
+
+    private async Task MoveTask(TaskForm task)
+    {
+        if (isBusy || replaces is not null || sessionEnded || !task.CanSubmitMove) return;
+        SetBusy(true);
+        const string review = "Sync and review both task lists. Your edits are still here.";
+        try
+        {
+            switch (await task.Move())
+            {
+                case MoveResult.Saved or MoveResult.CopyPending or MoveResult.RemovalPending or MoveResult.CheckBoth:
+                    Closed?.Invoke();
+                    return;
+                case MoveResult.Conflict:
+                    TellConflict("The task or destination changed. " + review);
+                    break;
+                case MoveResult.Refused:
+                    Tell(InfoBarSeverity.Error, "Task not moved. " + review);
+                    break;
+            }
+        }
+        catch (CoreException.SessionEnded)
+        {
+            sessionEnded = true;
+            Tell(InfoBarSeverity.Warning, "Your session ended. Sign in to review the move.", "Sign in",
+                () => SignInRequested?.Invoke());
+        }
+        catch (CoreException error)
+        {
+            Tell(InfoBarSeverity.Error, Messages.For(error) + " " + review);
+        }
+        SetBusy(false);
+        if (IsLoaded && SaveButton.IsEnabled) SaveButton.Focus(FocusState.Keyboard);
     }
 
     private void ShowEventAction(EventForm calendar)
@@ -243,6 +286,7 @@ public sealed partial class ItemEditor : UserControl
     internal void OnWaiting(IEnumerable<WaitingChange> waiting)
     {
         if (form is EventForm calendar) calendar.RefreshMoves();
+        if (!isBusy && form is TaskForm task) task.RefreshMoves();
         if (form is NoteForm note)
         {
             RefreshNoteMoves();
@@ -276,6 +320,7 @@ public sealed partial class ItemEditor : UserControl
     // read-only, so nothing was typed yet.
     internal async void OnAccessChanged()
     {
+        if (!isBusy && form is TaskForm task) task.RefreshMoves(force: true);
         if (form.CanWrite || replaces is not null || isLookingAgain) return;
         isLookingAgain = true;
         try
@@ -367,6 +412,11 @@ public sealed partial class ItemEditor : UserControl
         isBusy = busy;
         Fields.IsEnabled = SaveButton.IsEnabled = DeleteButton.IsEnabled = CloseButton.IsEnabled = !busy;
         if (form is EventForm calendar) ShowEventAction(calendar);
+        if (!busy && form is TaskForm task)
+        {
+            ShowTaskAction(task);
+            task.RefreshMoves(force: true);
+        }
         if (!busy && form is NoteForm) RefreshNoteMoves();
         if (Result.ActionButton is { } button) button.IsEnabled = !busy;
     }
@@ -375,7 +425,8 @@ public sealed partial class ItemEditor : UserControl
 
     private void OnEscape(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs args)
     {
-        if (ChoosingNotebook || Messages.IsAsking || form is EventForm { ZoneOpen: true } or NoteForm { NotebookOpen: true }) return;
+        if (ChoosingNotebook || Messages.IsAsking || form is EventForm { ZoneOpen: true } or NoteForm { NotebookOpen: true }
+            or TaskForm { ListOpen: true }) return;
         args.Handled = true;
         if (noteActions is { } menu)
         {

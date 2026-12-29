@@ -565,6 +565,24 @@ function Take-Trial {
     if ($width -eq 768) { Click-On 'Expand sidebar' }
 }
 
+function Take-TaskMove {
+    Open-Section 'Tasks'
+    Open-Line 'Tax return' 'TitleBox'
+    Wait-For 'task lists loaded' { (Find-Id 'CollectionBox').Current.IsEnabled } | Out-Null
+    Take 'tasks-edit'
+    Select-TaskDestination 'Work'
+    (Wait-Id 'CollectionBox').SetFocus()
+    Wait-For 'task move hint fits in the editor' {
+        $hint = (Find-Id 'TaskMoveHint').Current.BoundingRectangle
+        $hint.Height -gt 0 -and $hint.Bottom -le $corner.Top + $strip + $height -and $hint.Right -le $corner.Left + $width
+    } | Out-Null
+    Take 'tasks-move'
+    Select-Item 'CollectionBox' 'Personal'
+    Wait-For 'ordinary save restored' { (Find-Id 'SaveButton').Current.Name -eq 'Save' } | Out-Null
+    Send '{ESC}'
+    Wait-Closed
+}
+
 function Take-FreePlan {
     Switch-Account 'free'
     Wait-Event 'Stand-up' | Out-Null
@@ -838,6 +856,7 @@ foreach ($theme in 'light', 'dark') {
     }
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
+    Check "task move at $width, $theme" { Take-TaskMove }
     Check "free plan at $width, $theme" { Take-FreePlan }
     Check "trial at $width, $theme" { Take-Trial }
 
@@ -950,6 +969,7 @@ foreach ($theme in 'light', 'dark') {
     }
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
+    Check "task move at $width, $theme" { Take-TaskMove }
     Check "free plan at $width, $theme" { Take-FreePlan }
     Check "trial at $width, $theme" { Take-Trial }
     $width = 1280

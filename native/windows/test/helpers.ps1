@@ -180,6 +180,15 @@ function Select-Item([string] $Box, [string] $Item) {
     $pattern.Collapse()
 }
 
+function Select-TaskDestination([string] $Name) {
+    Wait-For 'eligible task list picker' { (Find-Id 'CollectionBox').Current.IsEnabled } | Out-Null
+    Select-Item 'CollectionBox' $Name
+    Wait-For 'task move ready' {
+        $save = Find-Id 'SaveButton'
+        (Get-Choice 'List') -eq $Name -and $save.Current.Name -eq 'Move' -and $save.Current.IsEnabled
+    } | Out-Null
+}
+
 function Select-NoteDestination([string] $Name) {
     Wait-For 'eligible notebook picker' { (Find-Id 'CollectionBox').Current.IsEnabled } | Out-Null
     Select-Item 'CollectionBox' $Name

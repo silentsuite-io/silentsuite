@@ -28,6 +28,8 @@
     <TextBox x:Name="LinkBox" Width="560" Header="URL" InputScope="Url" />
     <ComboBox x:Name="PriorityBox" Width="280" Header="Priority" />
     <local:CollectionField x:Name="CollectionField" />
+    <TextBlock x:Name="TaskMoveHint" Style="{ThemeResource CaptionTextBlockStyle}"
+        TextWrapping="Wrap" Visibility="Collapsed" />
     <local:LabelEditor x:Name="LabelChips" Width="560" />
     <TextBox
         x:Name="NotesBox"

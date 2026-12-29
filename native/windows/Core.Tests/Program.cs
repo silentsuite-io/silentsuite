@@ -202,6 +202,25 @@ await Check("each save result arrives", async () =>
     True(await core.RetryChange(kept.ChangeId) is SaveResult.Saved, "retried");
 });
 
+await Check("moving a demo task keeps its identity and changes only the requested fields", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var found = (await core.Tasks("Tax return", today, "Europe/Berlin")).Single();
+    var before = await core.TaskDetails(found.Id);
+    True(!before.HasRelations, "unlinked task");
+    foreach (var list in new[] { "work-tasks", found.ListId })
+    {
+        var draft = before.Draft with { ListId = list };
+        if (list == found.ListId) draft = draft with { Title = "Work receipts" };
+        var result = await core.MoveTask(found.Id, before.Revision, draft);
+        True(result is MoveResult.Saved saved && saved.ItemId == found.Id, "same demo task");
+        var after = await core.TaskDetails(found.Id);
+        Equal(draft, after.Draft with { Labels = draft.Labels });
+        True(after.Draft.Labels.SequenceEqual(draft.Labels), "same labels");
+        before = after;
+    }
+});
+
 await Check("a task is found by its notes and kept with its version", async () =>
 {
     using var core = CoreClient.Fake(today);

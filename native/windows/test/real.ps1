@@ -1301,6 +1301,72 @@ Check 'the other client sees an empty task list after a new review' {
     Assert (@(Get-Stored 'FN:Updated Sample' 'contacts').Count -eq 2) 'other collections untouched'
 }
 
+# The second client reads Fixture tasks. Return both tasks there to verify the stored iCalendar.
+$taskMoves = @{}
+Check 'move standalone tasks on the isolated server and keep a parent and child together' {
+    Open-Section 'Tasks'
+    Invoke-Element (Wait-Name 'Add task list' $types::Button)
+    Set-Text 'ListName' 'Errands'
+    Invoke-Element (Wait-Name 'Create' $types::Button)
+    Wait-For 'second task list created' { Find-Name 'Open Errands actions' $types::Button } 70 | Out-Null
+    Wait-Synced
+    $parent = New-TaskText 'Move parent'
+    $uid = [regex]::Match($parent, 'UID:([a-f0-9-]+)').Groups[1].Value
+    Assert ($uid.Length -gt 0) 'parent UID'
+    $parent | node $otherClient tasks add | Out-Null
+    (New-TaskText 'Move child').Replace($unknown, "RELATED-TO;RELTYPE=PARENT:$uid") | node $otherClient tasks add | Out-Null
+    foreach ($title in 'Move unchanged', 'Move renamed') {
+        New-TaskText $title | node $otherClient tasks add | Out-Null
+        $taskMoves[$title] = (Get-Stored "SUMMARY:$title" 'tasks').content
+    }
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Line 'Move parent' | Out-Null
+    Wait-Synced
+    foreach ($title in 'Move parent', 'Move child') {
+        Open-Line $title 'TitleBox'
+        Wait-Name "Subtasks and tasks with subtasks can't be moved." | Out-Null
+        Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'both sides of a relationship stay put'
+        Send '{ESC}'
+        Wait-Closed
+    }
+    foreach ($title in 'Move unchanged', 'Move renamed') {
+        Open-Line $title 'TitleBox'
+        $name = $title
+        if ($title -eq 'Move renamed') {
+            $name = 'Renamed in transit'
+            Set-Text 'TitleBox' $name
+        }
+        Select-TaskDestination 'Errands'
+        Invoke-Element (Wait-Id 'SaveButton')
+        Invoke-Element (Wait-Name 'Move task' $types::Button)
+        Wait-Closed
+        Wait-Synced
+        Wait-For 'task in Errands' { Get-Lines $name | Where-Object { $_.Current.Name.EndsWith(', Errands') } } | Out-Null
+        Assert (-not (Get-Stored "SUMMARY:$title" 'tasks')) 'original removed'
+    }
+    Assert (@(Get-Stored '' 'tasks').Count -eq 2) 'only parent and child remain'
+}
+
+Check 'after restart moving tasks back preserves the iCalendar identity and untouched fields' {
+    Open-Section 'Tasks'
+    foreach ($title in 'Move unchanged', 'Renamed in transit') {
+        Open-Line $title 'TitleBox'
+        Assert ((Get-Choice 'List') -eq 'Errands') 'destination after restart'
+        Select-TaskDestination 'Fixture tasks'
+        Invoke-Element (Wait-Id 'SaveButton')
+        Invoke-Element (Wait-Name 'Move task' $types::Button)
+        Wait-Closed
+        Wait-Synced
+        Wait-Stored "SUMMARY:$title" 'tasks'
+    }
+    $unchanged = (Get-Stored 'SUMMARY:Move unchanged' 'tasks').content
+    Assert ($unchanged -ceq $taskMoves['Move unchanged']) 'move alone preserves exact iCalendar content'
+    $renamed = (Get-Stored 'SUMMARY:Renamed in transit' 'tasks').content
+    $identity = [regex]::Match($taskMoves['Move renamed'], 'UID:[a-f0-9-]+').Value
+    Assert ($identity.Length -gt 4 -and ($renamed -split '\r?\n') -ccontains $identity) 'title edit keeps the exact UID'
+    Assert (($renamed -split '\r?\n') -ccontains $unknown) 'title edit keeps unknown fields'
+}
+
 Check 'delete only a newly created empty calendar from Import' {
     Invoke-Element (Wait-Name 'Add calendar' $types::Button)
     Set-Text 'ListName' 'Disposable calendar'

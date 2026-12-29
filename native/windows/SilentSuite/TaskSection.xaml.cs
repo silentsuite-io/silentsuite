@@ -239,11 +239,18 @@ public sealed partial class TaskSection : Section
         ShowItems();
     }
 
+    internal bool CanMove(TaskDetails task) =>
+        task.CanWrite && !task.HasRelations && !IsChanging(task.TaskId, task.Revision)
+        && tasks?.Any(t => t.Id == task.TaskId && t.Revision == task.Revision
+            && t.ListId == task.Draft.ListId && t.CanWrite && !t.Waiting) == true;
+
     internal override async Task Open(string id)
     {
         if (!LeaveRow()) return;
         var request = ++latestOpen;
+        var owner = Page.TaskSession;
         var details = await Core.TaskDetails(id);
+        if (!ReferenceEquals(owner, Page.TaskSession)) return;
         if (Page.IsEditing || request != latestOpen || Page.IsLocked || !Page.IsLoaded) return;
         lastOpened = id;
         Page.Edit(new TaskForm(Core, Collections, details, details.Draft));

@@ -388,6 +388,10 @@ public sealed partial class MainPage : UserControl
         CanMoveBetweenLists(owner) && CanChangeOccurrence(item)
         && Current is CalendarSection calendar && !unconfirmedLists.ContainsKey(calendar);
 
+    internal bool CanMoveTask(SessionState owner, TaskDetails task, ItemEditor editor) =>
+        Editor == editor && Current == Tasks && CanMoveBetweenLists(owner) && waiting.Length == 0
+        && !unconfirmedLists.ContainsKey(Tasks) && Tasks.CanMove(task);
+
     internal bool CanMoveNote(SessionState owner, NoteDetails note, bool allowSyncing = false) =>
         CanMoveBetweenLists(owner, allowSyncing) && Current == Notes && !unconfirmedLists.ContainsKey(Notes)
         && note.CanWrite && !Notes.IsPending(note) && !waiting.Any(change => change.Content is WaitingContent.ForNote pending
@@ -435,6 +439,7 @@ public sealed partial class MainPage : UserControl
             Notes.Host(editor);
             return;
         }
+        if (form is TaskForm task && replaces is null) task.Connect(this, editor);
         EditorArea.Content = editor;
         ShowPane(false, form is EventForm);
     }

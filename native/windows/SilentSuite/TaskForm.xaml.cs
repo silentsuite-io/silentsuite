@@ -86,9 +86,11 @@ public sealed partial class TaskForm : EditorForm
         Percent: NumberField.Read(PercentBox),
         Labels: LabelChips.Value);
 
-    internal override bool HasChanges(bool isKept)
+    internal override bool HasChanges(bool isKept) => DiffersFrom(isKept ? shown : original);
+
+    private bool DiffersFrom(TaskDraft safe)
     {
-        var (safe, now) = (isKept ? shown : original, Read());
+        var now = Read();
         // Generated records compare their lists by reference.
         return now with { Labels = safe.Labels } != safe || !now.Labels.SequenceEqual(safe.Labels);
     }

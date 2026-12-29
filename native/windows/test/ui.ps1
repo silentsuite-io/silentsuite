@@ -177,6 +177,9 @@ Check 'calendar choices stay with the signed-in account' {
     Switch-Account 'other'
     Wait-Name 'Hide Familie' $types::Button | Out-Null
     Assert (-not (Wait-Name 'Add calendar' $types::Button).Current.IsEnabled) 'no hosted list writes'
+    Open-Section 'Tasks'
+    Open-Line 'Tax return' 'TitleBox'
+    Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'no hosted task moves'
 }
 
 Check 'the month shows the core''s events' {
@@ -889,6 +892,12 @@ Check 'a temporary account warns before closing with an unconfirmed change' {
     Open-Preferences 'Experimental'
     Wait-Name 'Choose “Keep me signed in on this device” when signing in to use an offline copy.' | Out-Null
     Assert (-not (Wait-Id 'KeepOfflineCopy').Current.IsEnabled) 'a temporary account cannot keep a copy'
+    Open-Section 'Tasks'
+    Open-Line 'Tax return' 'TitleBox'
+    Wait-Name 'Keep this account signed in to move tasks.' | Out-Null
+    Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'no task moves for a temporary account'
+    Send '{ESC}'
+    Wait-Closed
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null
     Invoke-Element (Wait-Id 'NewButton')
@@ -1363,6 +1372,52 @@ Check 'the dates and the state of a task' {
     Send '{ESC}'
     Open-Line 'Water the plants' 'TitleBox'
     Wait-Name 'This task repeats. Completing it ends all repeats.' | Out-Null
+}
+
+Check 'move a task with the keyboard and preserve edits across cancellation' {
+    Open-Section 'Tasks'
+    Open-Line 'Tax return' 'TitleBox'
+    Wait-For 'task list ready' { (Find-Id 'CollectionBox').Current.IsEnabled } | Out-Null
+    Assert ((Get-Choice 'List') -eq 'Personal') 'the task starts in Personal'
+    Set-Text 'TitleBox' 'Work receipts'
+    (Wait-Id 'CollectionBox').SetFocus()
+    Send '%{DOWN}'
+    Wait-Name 'Work' $types::ListItem | Out-Null
+    Assert (-not (Find-Name 'Shared' $types::ListItem)) 'no read-only destination'
+    Send '{END}{ENTER}'
+    Wait-For 'moving to Work' { (Get-Choice 'List') -eq 'Work' -and (Find-Id 'SaveButton').Current.Name -eq 'Move' } | Out-Null
+    Assert (-not (Wait-Id 'DeleteButton').Current.IsEnabled) 'no deletion while moving'
+    Send '^s'
+    Wait-Name "Move this task from $(Quoted 'Personal') to $(Quoted 'Work') with your edits?" | Out-Null
+    Send '{ESC}'
+    Wait-For 'move cancelled' { (Find-Id 'SaveButton').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Work receipts' -and (Get-Choice 'List') -eq 'Work') 'cancel retains the draft and destination'
+    Send '^s'
+    Invoke-Element (Wait-Name 'Move task' $types::Button)
+    Wait-Closed
+    Wait-NoLine 'Tax return'
+    Assert ((Wait-Line 'Work receipts').Current.Name.EndsWith(', Work')) 'the edited task moved'
+    Open-Line 'Work receipts' 'TitleBox'
+    Assert ((Get-Choice 'List') -eq 'Work') 'reopens in Work'
+}
+
+Check 'a refused task move retains edits and an uncertain move closes without replay' {
+    Open-Section 'Tasks'
+    Open-Line 'Tax return' 'TitleBox'
+    Set-Text 'TitleBox' 'refused'
+    Select-TaskDestination 'Work'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Move task' $types::Button)
+    Wait-Name 'Task not moved. Sync and review both task lists. Your edits are still here.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'refused' -and (Get-Choice 'List') -eq 'Work') 'refusal keeps the draft'
+    Set-Text 'TitleBox' 'unconfirmed'
+    Wait-For 'ready for an explicit move' { (Find-Id 'SaveButton').Current.IsEnabled } | Out-Null
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Move task' $types::Button)
+    Wait-Closed
+    Wait-Name 'The original stays. The copy may still arrive. Check both task lists after sync. Do not repeat the move.' | Out-Null
+    Open-Line 'Send the offer' 'TitleBox'
+    Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'pending changes block other task moves'
 }
 
 Check 'a task that was not saved' {
@@ -2001,6 +2056,7 @@ Check 'every kind of change that was kept' {
     Open-Kept "$(Quoted 'Tax return') was not saved."
     Wait-Id 'PercentBox' | Out-Null
     Assert ((Get-Number 'PercentBox') -eq 80) 'the percentage that was typed'
+    Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'a kept task cannot move'
     Save-Editor
     Wait-Line 'Tax return' | Out-Null
     Show-End
