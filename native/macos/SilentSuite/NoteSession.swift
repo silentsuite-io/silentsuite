@@ -80,6 +80,20 @@ final class NoteSession {
         !blocked && !deleted && account == model.account && model.allowsNoteWrites && !model.hasEnded
     }
 
+    // The editor menu is separate from the link rows and picker.
+    var canLinkContacts: Bool?
+    var contactPickerRequests = 0
+
+    var linkSource: NoteLinks.Source? {
+        guard stored, canPreview, session == model.session, let id, let revision,
+              keptID == nil, !queued, !deleted, !conflict, !blocked else { return nil }
+        return .note(id: id, revision: revision, notebook: saved.notebookId)
+    }
+
+    var readyForLinks: Bool {
+        !busy && !changed && problem == nil && moveTarget == nil && linkSource != nil
+    }
+
     func invalidate() {
         blocked = true
     }
@@ -312,7 +326,7 @@ extension NoteSession {
             if CommandLine.arguments.contains("--demo") && CommandLine.arguments.contains("--slow-note-response") {
                 try? await Task.sleep(for: .seconds(3))
             }
-            switch result {
+            switch result.outcome {
             case .conflict:
                 moveError = stale
                 return false
@@ -326,11 +340,16 @@ extension NoteSession {
             case .checkBoth:
                 owner.noteMoveNotice = String(localized: "The note was copied. Removal of the original is uncertain. Check both notebooks after sync. Don’t repeat the move.")
             case .saved(let newID):
+                if !result.linksConfirmed {
+                    owner.noteMoveNotice = window.language.string("links.moved")
+                }
                 guard let moved = try? await client.noteDetails(noteId: newID),
                       moved.noteId == newID, moved.draft.notebookId == destination.id, moved.canWrite,
                       owner === model.preferences, model.session == session, !model.isLocked,
                       window.activeNote === self, !blocked else {
-                    owner.noteMoveNotice = String(localized: "The note moved. Sync and reopen it in the new notebook.")
+                    if result.linksConfirmed {
+                        owner.noteMoveNotice = String(localized: "The note moved. Sync and reopen it in the new notebook.")
+                    }
                     return true
                 }
                 self.id = moved.noteId
@@ -341,6 +360,7 @@ extension NoteSession {
                 window.editor = .note(moved)
                 return false
             }
+            if !result.linksConfirmed { owner.noteLinkNotice = "links.partial" }
             return true
         } catch {
             moveError = unavailable

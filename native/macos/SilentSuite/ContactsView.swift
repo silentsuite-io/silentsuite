@@ -71,7 +71,7 @@ struct ContactsView: View {
                         }
                         if split { Look.border.frame(width: 1) }
                         if let contact = selected {
-                            ContactCard(model: model, contact: contact, language: state.language, compact: !split,
+                            ContactCard(model: model, state: state, contact: contact, language: state.language, compact: !split,
                                         changing: state.changing.contains(contact.id),
                                         back: {
                                             selection = nil
@@ -96,8 +96,8 @@ struct ContactsView: View {
         .disabled(model.contactsFailed)
         .accessibilityHidden(true, isEnabled: model.contactsFailed)
         .onAppear {
-            guard let link = state.birthdayContact else { return }
-            state.birthdayContact = nil
+            guard let link = state.linkedContact else { return }
+            state.linkedContact = nil
             guard link.owner == ObjectIdentifier(owner), owner === model.preferences, !model.isLocked,
                   !model.contactsFailed, model.listChoices.ready, visible.contains(where: { $0.id == link.id })
             else { return }

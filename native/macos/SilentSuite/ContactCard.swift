@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ContactCard: View {
     let model: AppModel
+    let state: WindowState
     private var client: CoreClient { model.client }
     let contact: ContactEntry
     let language: AppLanguage
@@ -21,6 +22,10 @@ struct ContactCard: View {
                 if let details, details.revision == contact.revision {
                     VStack(alignment: .leading, spacing: 20) { sections(details) }
                         .textSelection(.enabled)
+                    if !contact.waiting {
+                        NoteLinks(model: model, state: state,
+                                  source: .contact(id: contact.id, revision: contact.revision, book: contact.bookId))
+                    }
                 } else if hasFailed {
                     EmptyPage(.triangleAlert, "Could Not Load Your Data")
                 }

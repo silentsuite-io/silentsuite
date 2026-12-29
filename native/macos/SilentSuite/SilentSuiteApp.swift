@@ -66,7 +66,7 @@ private struct RootView: View {
             case .signedIn, .ended:
                 // A list-preference retry must not unmount an editor or an unacknowledged receipt.
                 if model.listChoices.ready || model.listChoices.failed || model.hasEnded || model.isLocked ||
-                    state.editor != nil || state.securitySheet != nil || state.changingBirthdays {
+                    state.editor != nil || state.securitySheet != nil || state.changingBirthdays || state.changingNoteLinks {
                     CalendarWindow(model: model, state: state)
                         .disabled(model.offlineCopyTarget != nil || state.contentBlocked)
                         .allowsHitTesting(model.offlineCopyTarget == nil && !state.contentBlocked)
@@ -83,7 +83,10 @@ private struct RootView: View {
             if followingToday { state.date = state.today }
         }
         .onChange(of: model.isLocked) { _, locked in
-            if locked { state.birthdayContact = nil }
+            if locked {
+                state.linkedContact = nil
+                state.linkedNote = nil
+            }
         }
         .onChange(of: model.account) { previous, _ in
             guard previous != nil else { return }
@@ -96,7 +99,8 @@ private struct RootView: View {
             state.activeNote = nil
             state.editor = nil
             state.editorHasChanges = false
-            state.birthdayContact = nil
+            state.linkedContact = nil
+            state.linkedNote = nil
             state.search = ""
             state.resetNotebookFilter()
         }
@@ -170,7 +174,8 @@ private struct MenuCommands: Commands {
             .disabled(isOff)
             SettingsLink { Text(state.language.string("Reminders") + "…") }
                 .keyboardShortcut(",", modifiers: [.command, .option])
-                .disabled(state.planningBusy || state.sendingInvitation || state.changingBirthdays || state.securitySheet != nil ||
+                .disabled(state.planningBusy || state.sendingInvitation || state.changingBirthdays ||
+                          state.changingNoteLinks || state.securitySheet != nil ||
                           model.importID != nil || state.firstImport != nil)
         }
         CommandGroup(replacing: .appTermination) {

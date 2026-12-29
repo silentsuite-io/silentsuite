@@ -11,6 +11,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 import { SYNC_A } from '../../../desktop/test/fixtures/origins.mjs'
 import { startFixtures } from '../../../desktop/test/fixtures/start.mjs'
@@ -26,6 +27,7 @@ const settings = {
   SS_FIXTURE_WELCOME_USER: 'macos-welcome@example.test',
   SS_FIXTURE_FIRST_NOTE_USER: 'macos-first-note@example.test',
   SS_FIXTURE_TASK_MOVE_USER: 'macos-task-move@example.test',
+  SS_FIXTURE_NOTE_LINK_USER: 'macos-note-links@example.test',
   SS_FIXTURE_NOTE_MOVE_USER: 'macos-note-move@example.test',
   SS_FIXTURE_SHARE_USER: 'macos-sharing@example.test',
   SS_FIXTURE_RECIPIENT: 'macos-recipient@example.test',
@@ -141,6 +143,20 @@ try {
     encoding: 'utf8',
     env: { ...process.env, ...settings, NODE_EXTRA_CA_CERTS: path.join(ca, 'ca.pem') },
   }).trim()
+  const linkClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_NOTE_LINK_USER)
+  linkClient('signup')
+  linkClient('notes make')
+  linkClient('notes add', 'Packing notes')
+  linkClient('contacts make')
+  linkClient('contacts add', contact('Iris', 'Stone'))
+  linkClient('contacts add', contact('Nora', 'Lake'))
+  const endpoints = () => ['notes', 'contacts'].map(kind =>
+    JSON.parse(linkClient(kind + ' show')).sort((a, b) => a.uid.localeCompare(b.uid)))
+  const originalEndpoints = endpoints()
+  for (const step of ['linked', 'unlinked']) {
+    actions.set(prefix + 'links-' + step, () =>
+      isDeepStrictEqual(endpoints(), originalEndpoints) ? 'unchanged' : 'changed')
+  }
   const noteClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_NOTE_MOVE_USER)
   noteClient('signup')
   noteClient('notes make')

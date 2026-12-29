@@ -437,3 +437,25 @@
 "birthdays.source" = "Questo compleanno proviene dai tuoi contatti. Modifica il contatto per cambiarlo.";
 "birthdays.openContact" = "Apri contatto";
 "birthdays.openContacts" = "Apri Contatti";
+
+"Edited %@" = "Modificata il %@";
+"links.linkContacts" = "Collega contatti";
+"links.linkContactsItem" = "Collega contatti…";
+"links.linkedContacts" = "Contatti collegati";
+"links.linkedNotes" = "Note collegate";
+"links.privateLinks" = "Questi collegamenti sono visibili solo nel tuo account.";
+"links.searchContacts" = "Cerca contatti";
+"links.noMatches" = "Nessun contatto corrispondente.";
+"links.noContacts" = "Nessun contatto disponibile da collegare.";
+"links.unnamedContact" = "Contatto senza nome";
+"links.cancel" = "Annulla";
+"links.loadFailed" = "Impossibile caricare i collegamenti.";
+"links.reloadLinks" = "Ricarica collegamenti";
+"Remove link to %@" = "Rimuovi il collegamento a %@";
+"links.moved" = "La nota è stata spostata, ma i collegamenti ai contatti non sono confermati. Sincronizza e controlla il nuovo taccuino. Non ripetere lo spostamento.";
+"links.partial" = "I collegamenti ai contatti non sono confermati. Controllali dopo la sincronizzazione.";
+"links.changed" = "Impossibile verificare la nota, il contatto o il collegamento. Sincronizza e controlla i collegamenti attuali.";
+"links.refused" = "Il server ha rifiutato una modifica. Controlla quali collegamenti sono stati salvati.";
+"links.uncertain" = "Una modifica non è confermata. Sincronizza e controlla i collegamenti prima di altre modifiche.";
+"Link 1 contact" = "Collega 1 contatto";
+"Link %lld contacts" = "Collega %lld contatti";

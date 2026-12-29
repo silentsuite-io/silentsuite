@@ -74,6 +74,12 @@ struct NotesView: View {
             }
         }
         .padding(16)
+        .onAppear {
+            guard let link = state.linkedNote else { return }
+            state.linkedNote = nil
+            // The browser verifies the ID against its fresh visible results before opening it.
+            if link.owner == ObjectIdentifier(model.preferences), !model.isLocked { opened.wrappedValue = link.id }
+        }
         .onChange(of: model.isLocked) { if model.isLocked { reading = nil } }
         .onChange(of: model.account) { reading = nil }
         .onChange(of: state.selectedNotebooks) { _, ids in
@@ -196,7 +202,7 @@ private struct NoteBrowser: View {
                     .focusSection()
                 }
                 if !editing, let current {
-                    NotePreview(model: model, note: current, wide: wide, edit: { details in
+                    NotePreview(model: model, state: state, note: current, wide: wide, edit: { details in
                         guard state.editor == nil, !model.preferences.signingOut, !state.isAskingToQuit,
                               !state.isSigningInAgain, !state.isChecking, model.allowsNoteWrites else { return }
                         state.editor = .note(details)
@@ -432,6 +438,7 @@ private struct NoteRow: View {
 
 private struct NotePreview: View {
     let model: AppModel
+    let state: WindowState
     let note: NoteEntry
     let wide: Bool
     let edit: (NoteDetails) -> Void
@@ -460,6 +467,10 @@ private struct NotePreview: View {
             Text(verbatim: note.title).lineLimit(1)
                 .modifier(NoteTitleRow(inline: true))
                 .help(note.title)
+            if !note.waiting, details?.revision == note.revision {
+                NoteLinks(model: model, state: state, source: .note(id: note.id, revision: note.revision,
+                                                                   notebook: note.notebookId))
+            }
             if let text = details?.draft.text {
                 NoteReading(model: model, noteID: note.id, text: text, source: source).padding(.top, 4)
             } else if failed {

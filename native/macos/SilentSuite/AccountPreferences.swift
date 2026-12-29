@@ -12,6 +12,7 @@ final class AccountPreferences {
     // A partial move outlives its editor, but never this account.
     var moveNotice: String?
     var noteMoveNotice: String?
+    var noteLinkNotice: LocalizedStringResource?
     var taskMoveNotice: String?
     // A reply may arrive as a session ends. Retain the outcome only for this account.
     var invitationResults: [LocalizedStringResource] = []

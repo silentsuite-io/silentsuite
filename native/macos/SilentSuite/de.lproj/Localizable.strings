@@ -437,3 +437,25 @@
 "birthdays.source" = "Dieser Geburtstag stammt aus deinen Kontakten. Bearbeite den Kontakt, um ihn zu ändern.";
 "birthdays.openContact" = "Kontakt öffnen";
 "birthdays.openContacts" = "Kontakte öffnen";
+
+"Edited %@" = "Bearbeitet am %@";
+"links.linkContacts" = "Kontakte verknüpfen";
+"links.linkContactsItem" = "Kontakte verknüpfen…";
+"links.linkedContacts" = "Verknüpfte Kontakte";
+"links.linkedNotes" = "Verknüpfte Notizen";
+"links.privateLinks" = "Diese Verknüpfungen sind nur für dein Konto sichtbar.";
+"links.searchContacts" = "Kontakte durchsuchen";
+"links.noMatches" = "Keine passenden Kontakte.";
+"links.noContacts" = "Keine Kontakte zum Verknüpfen verfügbar.";
+"links.unnamedContact" = "Unbenannter Kontakt";
+"links.cancel" = "Abbrechen";
+"links.loadFailed" = "Verknüpfungen konnten nicht geladen werden.";
+"links.reloadLinks" = "Verknüpfungen neu laden";
+"Remove link to %@" = "Verknüpfung mit %@ entfernen";
+"links.moved" = "Die Notiz wurde verschoben, aber ihre Kontaktverknüpfungen sind nicht bestätigt. Synchronisiere und prüfe das neue Notizbuch. Wiederhole das Verschieben nicht.";
+"links.partial" = "Die Kontaktverknüpfungen sind nicht bestätigt. Prüfe sie nach der Synchronisierung.";
+"links.changed" = "Notiz, Kontakt oder Verknüpfung konnte nicht geprüft werden. Synchronisiere und prüfe die aktuellen Verknüpfungen.";
+"links.refused" = "Der Server hat eine Änderung abgelehnt. Prüfe, welche Verknüpfungen gespeichert wurden.";
+"links.uncertain" = "Eine Änderung ist nicht bestätigt. Synchronisiere und prüfe die Verknüpfungen vor weiteren Änderungen.";
+"Link 1 contact" = "1 Kontakt verknüpfen";
+"Link %lld contacts" = "%lld Kontakte verknüpfen";

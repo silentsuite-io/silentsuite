@@ -156,6 +156,10 @@ struct NoteEditor: View {
             .disabled(covered || note.deleting)
             if inline { actions }
         }
+        if inline, let source = note.linkSource {
+            NoteLinks(model: note.model, state: state, source: source, editor: note)
+                .disabled(covered)
+        }
         if note.queued { status.paragraph(.xs).foregroundStyle(Look.muted) }
         if inline && note.canChooseNotebook, let destination = note.moveTarget {
             HStack {
@@ -289,6 +293,12 @@ struct NoteEditor: View {
                 preview.toggle()
                 focus = preview ? nil : .body
             })
+            if let canLink = note.canLinkContacts {
+                items.append(.init(icon: .users, title: state.language.text("links.linkContactsItem"), isOn: canLink) {
+                    guard state.activeNote === note, !covered, note.canLinkContacts == true else { return }
+                    note.contactPickerRequests += 1
+                })
+            }
             items.append(.init(icon: .check, title: "Save note", isOn: canSave, action: save))
             if note.id != nil && !note.conflict {
                 items.append(.init(icon: .trash2, title: "Delete note…", kind: .danger,

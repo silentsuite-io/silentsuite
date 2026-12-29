@@ -437,3 +437,25 @@
 "birthdays.source" = "This birthday comes from your contacts. Edit the contact to change it.";
 "birthdays.openContact" = "Open contact";
 "birthdays.openContacts" = "Open Contacts";
+
+"Edited %@" = "Edited %@";
+"links.linkContacts" = "Link contacts";
+"links.linkContactsItem" = "Link contacts…";
+"links.linkedContacts" = "Linked contacts";
+"links.linkedNotes" = "Linked notes";
+"links.privateLinks" = "These links are private to your account.";
+"links.searchContacts" = "Search contacts";
+"links.noMatches" = "No matching contacts.";
+"links.noContacts" = "No contacts available to link.";
+"links.unnamedContact" = "Unnamed contact";
+"links.cancel" = "Cancel";
+"links.loadFailed" = "Could not load links.";
+"links.reloadLinks" = "Reload links";
+"Remove link to %@" = "Remove link to %@";
+"links.moved" = "The note moved, but its contact links couldn’t be confirmed. Sync and check the new notebook. Don’t repeat the move.";
+"links.partial" = "Contact links are unconfirmed. Check them after sync.";
+"links.changed" = "Couldn’t verify the note, contact or link. Sync and check the current links.";
+"links.refused" = "The server refused a change. Check which links were saved.";
+"links.uncertain" = "A link change is unconfirmed. Sync and check the links before making another change.";
+"Link 1 contact" = "Link 1 contact";
+"Link %lld contacts" = "Link %lld contacts";

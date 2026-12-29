@@ -41,7 +41,7 @@ struct BirthdayContactLink: View {
                     Button {
                         guard request == match.request, !editor.isBusy, !state.navigationBlocked,
                               state.canLeavePage(model, closing: target), visible(match.id) == showCard else { return }
-                        state.birthdayContact = showCard ? (match.request.owner, match.id) : nil
+                        state.linkedContact = showCard ? (match.request.owner, match.id) : nil
                         state.editor = nil
                         state.area = .contacts
                     } label: {

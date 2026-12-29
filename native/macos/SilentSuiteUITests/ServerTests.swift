@@ -451,6 +451,156 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
 
+    func testVerifyNoteContactLinks() throws {
+        let owner = try setting("NOTE_LINK_USER")
+        guard owner == "macos-note-links@example.test",
+              try setting("SERVER") == "https://server.ss-fixture.test:8445" else {
+            return XCTFail("Note links require the disposable sync fixture")
+        }
+        let app = launch()
+        try signIn(app, user: "NOTE_LINK_USER")
+        let notes = app.buttons["Notes"].firstMatch
+        XCTAssertTrue(notes.waitForExistence(timeout: 60))
+        isolatedOwner = owner
+        notes.click()
+        let row = noteRow("fixture", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        row.click()
+        let picker = app.buttons["link-contacts"]
+        let search = app.textFields["link-search"]
+        let confirm = app.buttons["confirm-links"]
+        let iris = app.checkBoxes["Iris Stone"]
+        let nora = app.checkBoxes["Nora Lake"]
+        let contact = app.buttons["linked-contact"].firstMatch
+        let note = app.buttons["linked-note"]
+        let remove = app.buttons["remove-note-link"].firstMatch
+
+        func openPicker() {
+            XCTAssertTrue(picker.waitForExistence(timeout: 30))
+            XCTAssertTrue(picker.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+            picker.click()
+            XCTAssertTrue(search.waitForExistence(timeout: 10))
+            XCTAssertFalse(confirm.isEnabled)
+        }
+
+        openPicker()
+        iris.click()
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(contact.exists)
+        openPicker()
+        type("Lake", into: search)
+        XCTAssertTrue(iris.waitForNonExistence(timeout: 5))
+        nora.click()
+        search.click()
+        search.typeKey("a", modifierFlags: .command)
+        search.typeKey(.delete, modifierFlags: [])
+        XCTAssertTrue(iris.waitForExistence(timeout: 5))
+        iris.click()
+        XCTAssertEqual(confirm.label, "Link 2 contacts")
+        screenshot(app, "server-note-link-picker")
+        confirm.click()
+        XCTAssertTrue(contact.waitForExistence(timeout: 60))
+        XCTAssertEqual(app.buttons.matching(identifier: "linked-contact").count, 2)
+        XCTAssertFalse(app.staticTexts["note-link-notice"].exists)
+        try signal("links-linked", expecting: "unchanged")
+        screenshot(app, "server-note-contacts")
+        contact.click()
+        XCTAssertTrue(note.waitForExistence(timeout: 60))
+        XCTAssertEqual(note.label, "fixture")
+        screenshot(app, "server-contact-notes")
+        remove.click()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 30))
+        XCTAssertTrue(notes.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        notes.click()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        XCTAssertTrue(contact.waitForExistence(timeout: 30))
+        XCTAssertEqual(app.buttons.matching(identifier: "linked-contact").count, 1)
+        contact.click()
+        XCTAssertTrue(note.waitForExistence(timeout: 30))
+        let book = app.checkBoxes["Fixture contacts"]
+        book.click()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 10))
+        notes.click()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        openPicker()
+        XCTAssertFalse(iris.exists || nora.exists || contact.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        XCTAssertEqual(book.value as? Int, 0)
+        book.click()
+        notes.click()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.click()
+        XCTAssertTrue(contact.waitForExistence(timeout: 30))
+        contact.click()
+        XCTAssertTrue(note.waitForExistence(timeout: 30))
+        note.click()
+        XCTAssertTrue(contact.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 10))
+        app.buttons["Edit"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 10))
+        XCTAssertTrue(remove.waitForExistence(timeout: 30))
+        XCTAssertTrue(remove.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        remove.click()
+        XCTAssertTrue(contact.waitForNonExistence(timeout: 30))
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        done.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 10))
+        row.click()
+        openPicker()
+        XCTAssertTrue(iris.exists && nora.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["note-link-notice"].exists)
+        try signal("links-unlinked", expecting: "unchanged")
+
+        // A move replaces the note ID. Follow the surviving private link both ways.
+        openPicker()
+        iris.click()
+        confirm.click()
+        XCTAssertTrue(contact.waitForExistence(timeout: 60))
+        app.buttons["Add notebook"].click()
+        let field = app.textFields["list-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.typeText("Trips")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.checkBoxes["Trips"].waitForExistence(timeout: 30))
+        XCTAssertTrue(row.waitForExistence(timeout: 30))
+        row.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 10))
+        edit.click()
+        let notebook = app.popUpButtons["move-notebook"]
+        XCTAssertTrue(notebook.waitForExistence(timeout: 30))
+        notebook.click()
+        app.menuItems["Trips"].firstMatch.click()
+        let move = app.buttons["move-note"]
+        XCTAssertTrue(move.waitForExistence(timeout: 10))
+        XCTAssertTrue(move.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        move.click()
+        XCTAssertTrue(move.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 60))
+        XCTAssertTrue(notebook.waitForExistence(timeout: 30))
+        XCTAssertEqual(notebook.value as? String, "Trips")
+        XCTAssertFalse(app.staticTexts["note-move-notice"].exists)
+        XCTAssertTrue(contact.waitForExistence(timeout: 30))
+        XCTAssertTrue(contact.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        contact.click()
+        XCTAssertTrue(note.waitForExistence(timeout: 30))
+        XCTAssertEqual(note.value as? String, "Trips")
+        note.click()
+        XCTAssertTrue(contact.waitForExistence(timeout: 30))
+        XCTAssertEqual(contact.label, "Iris Stone")
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testVerifyNotebookMove() throws {
         let owner = try setting("NOTE_MOVE_USER")
         let app = launch()

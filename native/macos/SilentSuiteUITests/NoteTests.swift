@@ -202,6 +202,7 @@ final class NoteTests: AppTestCase {
         edit.click()
         let title = titleField(app)
         XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["link-contacts"].exists)
         replaceTitle("refused", in: app)
         type("## Agenda draft", into: app.textViews["note-body"])
         XCTAssertTrue(problem(app).waitForExistence(timeout: 6))
@@ -209,6 +210,7 @@ final class NoteTests: AppTestCase {
         actions.click()
         let show = app.buttons["Show preview"]
         XCTAssertTrue(show.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Link contacts…"].exists)
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
         XCTAssertTrue(show.waitForNonExistence(timeout: 5))
         actions.click()

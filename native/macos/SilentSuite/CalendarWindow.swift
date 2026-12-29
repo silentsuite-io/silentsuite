@@ -510,6 +510,13 @@ private struct AccessBar: View {
                     Button("Dismiss") { model.preferences.noteMoveNotice = nil }
                 }
             }
+            if case .signedIn = model.session, !model.isLocked, let notice = model.preferences.noteLinkNotice {
+                Banner(icon: .triangleAlert, multiline: true) {
+                    Text(state.language.text(notice)).accessibilityIdentifier("note-link-notice")
+                    Spacer()
+                    Button("Dismiss") { model.preferences.noteLinkNotice = nil }
+                }
+            }
             if case .signedIn = model.session, !model.isLocked, let notice = model.preferences.taskMoveNotice {
                 Banner(icon: .triangleAlert, multiline: true) {
                     Text(verbatim: notice).accessibilityIdentifier("task-move-notice")
