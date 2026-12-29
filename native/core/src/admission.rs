@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::transport::{code_of, Answer, Http, Method, Request, Session};
+use crate::types::EndedNotice;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// The sync server gives one account at most one proof per second.
@@ -24,6 +25,8 @@ pub(crate) struct Admission {
     pub(crate) plan: Plan,
     #[serde(default)]
     pub(crate) trial: Option<(i64, u32)>,
+    #[serde(default)]
+    pub(crate) ended: Option<EndedNotice>,
 }
 
 /// A stored session from before plan support needs a fresh summary.
@@ -36,18 +39,44 @@ pub(crate) enum Plan {
     Premium,
 }
 
+// Match the web notice parser. Jiff also accepts offsets, other separators
+// and leap seconds, none of which the summary sends.
+fn notice_time(value: &serde_json::Value) -> Option<i64> {
+    let date = value.as_str()?;
+    let utc = date.strip_suffix('Z')?;
+    let (clock, fraction) = utc.split_once('.').unwrap_or((utc, "000"));
+    if clock.len() != 19
+        || clock.get(10..11) != Some("T")
+        || clock.get(17..19)? >= "60"
+        || !(1..=3).contains(&fraction.len())
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(date.parse::<jiff::Timestamp>().ok()?.as_millisecond())
+}
+
+fn ended(notice: &serde_json::Value) -> Option<EndedNotice> {
+    let fields = notice.as_object()?;
+    if fields.len() != 2 {
+        return None;
+    }
+    let at = fields.get("endedAt")?;
+    match notice["kind"].as_str()? {
+        "trial_ended" => notice_time(at).map(|_| EndedNotice::Trial),
+        "access_ended" if at.is_null() || notice_time(at).is_some() => Some(EndedNotice::Access),
+        _ => None,
+    }
+}
+
 fn trial(notice: &serde_json::Value) -> Option<(i64, u32)> {
     let fields = notice.as_object()?;
     if fields.len() != 3 || notice["kind"] != "trial_days_left" {
         return None;
     }
     let days = u32::try_from(notice["daysRemaining"].as_u64()?).ok()?;
-    let date = notice["trialEndsAt"].as_str()?;
-    if !date.ends_with('Z') || days == 0 {
-        return None;
-    }
-    let end = date.parse::<jiff::Timestamp>().ok()?.as_millisecond();
-    Some((end, days))
+    let end = notice_time(&notice["trialEndsAt"])?;
+    (days > 0).then_some((end, days))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -221,6 +250,7 @@ fn read_summary(body: &[u8], account_id: u64) -> Verdict {
                     _ => Plan::Unknown,
                 },
                 trial: trial(&summary.notice),
+                ended: ended(&summary.notice),
             })
         }
         _ => Verdict::Refused,
@@ -270,6 +300,7 @@ pub(crate) mod tests {
             read_only,
             plan: Plan::Legacy,
             trial: None,
+            ended: None,
         }
     }
 
@@ -293,6 +324,61 @@ pub(crate) mod tests {
                 read_summary(body.as_bytes(), 7),
                 Verdict::Admitted(expected)
             );
+        }
+    }
+
+    #[test]
+    fn ended_notices_are_exact_and_never_decide_access() {
+        use serde_json::json;
+
+        let at = "2026-12-29T04:00:00.250Z";
+        for (notice, expected) in [
+            (
+                json!({"kind":"trial_ended","endedAt":at}),
+                Some(EndedNotice::Trial),
+            ),
+            (
+                json!({"kind":"access_ended","endedAt":at}),
+                Some(EndedNotice::Access),
+            ),
+            (
+                json!({"kind":"access_ended","endedAt":null}),
+                Some(EndedNotice::Access),
+            ),
+            (json!({"kind":"trial_ended","endedAt":null}), None),
+            (json!({"kind":"access_ended"}), None),
+            (json!({"kind":"access_ended","endedAt":at,"x":1}), None),
+            (json!({"kind":"unknown","endedAt":at}), None),
+        ] {
+            let body = json!({
+                "contractVersion":2, "signup":"complete", "status":"expired",
+                "hostedAccess":null, "readOnly":true, "notice":notice,
+            });
+            let expected = Admission {
+                ended: expected,
+                ..admission(true)
+            };
+            assert_eq!(
+                read_summary(body.to_string().as_bytes(), 7),
+                Verdict::Admitted(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn notice_dates_match_the_web_precision_and_utc_format() {
+        for suffix in ["Z", ".1Z", ".12Z", ".123Z"] {
+            let at = format!("2026-12-29T04:00:00{suffix}");
+            assert!(notice_time(&at.into()).is_some());
+        }
+        for at in [
+            "2026-12-29T04:00:00.1234Z",
+            "2026-12-29T04:00:00+00:00",
+            "2026-12-29 04:00:00Z",
+            "2026-02-30T00:00:00Z",
+            "2026-12-29T04:00:60Z",
+        ] {
+            assert_eq!(notice_time(&at.into()), None);
         }
     }
 

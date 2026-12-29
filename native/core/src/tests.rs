@@ -696,3 +696,28 @@ fn impossible_input_is_an_error() {
     assert!(block_on(client.create_event(event, None)).is_err());
     assert!(!device_zone().is_empty());
 }
+
+#[test]
+fn an_ended_notice_is_only_for_the_matching_read_only_login() {
+    let client = client();
+    block_on(client.sign_out(false)).unwrap();
+    let mut previous = None;
+    for (name, expected) in [
+        ("trial-ended", Some(EndedNotice::Trial)),
+        ("access-ended", Some(EndedNotice::Access)),
+        ("read-only", None),
+        ("trial", None),
+    ] {
+        let password = std::process::id().to_string();
+        let login = client.sign_in(ServerChoice::Hosted, name.to_owned(), password, false);
+        assert_eq!(block_on(login), Ok(SignInStep::Done));
+        let owner = block_on(client.session_state()).unwrap();
+        if let Some(old) = previous {
+            assert_eq!(block_on(client.ended_notice(old)), Ok(None));
+        }
+        assert_eq!(block_on(client.ended_notice(owner.clone())), Ok(expected));
+        block_on(client.sign_out(false)).unwrap();
+        assert_eq!(block_on(client.ended_notice(owner.clone())), Ok(None));
+        previous = Some(owner);
+    }
+}

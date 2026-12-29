@@ -36,6 +36,7 @@ pub(crate) struct View {
     pub(crate) label_index: crate::labels::index::Index,
     pub(crate) session: SessionState,
     pub(crate) trial: Option<(i64, u32)>,
+    pub(crate) ended: Option<EndedNotice>,
     pub(crate) sync: SyncStatus,
     /// The changes the server does not have, oldest first. See [`View::set_waiting`].
     waiting: Vec<Change>,
@@ -156,6 +157,7 @@ impl Default for View {
             label_index: Default::default(),
             session: SessionState::SignedOut,
             trial: None,
+            ended: None,
             sync: SyncStatus {
                 phase: SyncPhase::Idle,
                 last_synced: None,
