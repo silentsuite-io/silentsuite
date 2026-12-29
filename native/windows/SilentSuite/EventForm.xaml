@@ -84,15 +84,24 @@
         <TextBlock Text="DETAILS" FontSize="11" FontWeight="SemiBold" CharacterSpacing="120"
             Foreground="{ThemeResource muted}" AutomationProperties.HeadingLevel="Level2" />
       </StackPanel>
-      <TextBox x:Name="TitleBox" PlaceholderText="Event title" AutomationProperties.Name="Title" MinHeight="44" />
+      <TextBox x:Name="TitleBox" PlaceholderText="Event title" AutomationProperties.Name="Title"
+          MinHeight="44" FontSize="16" FontWeight="Medium" CornerRadius="4" />
       <Grid ColumnSpacing="12">
         <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="264" />
+          <ColumnDefinition Width="*" />
           <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
-        <TextBox x:Name="LocationBox" PlaceholderText="Add location" VerticalAlignment="Top"
-            MinHeight="42" AutomationProperties.Name="Location" />
-        <local:LabelEditor x:Name="LabelChips" Grid.Column="1" VerticalAlignment="Top" MinHeight="56" />
+        <Grid VerticalAlignment="Top">
+          <TextBox x:Name="LocationBox" PlaceholderText="Add location" Padding="36,8,11,8"
+              FontSize="16" MinHeight="42" CornerRadius="12" Background="{ThemeResource background}"
+              AutomationProperties.Name="Location" />
+          <local:Icon Symbol="map-pin" FontSize="16" Foreground="{ThemeResource primary-text}"
+              HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False" />
+        </Grid>
+        <Border Grid.Column="1" VerticalAlignment="Top" MinHeight="56" Padding="12,5" CornerRadius="12"
+            Background="{ThemeResource background}" BorderThickness="1" BorderBrush="{ThemeResource border}">
+          <local:LabelEditor x:Name="LabelChips" VerticalAlignment="Center" />
+        </Border>
       </Grid>
       <Border Padding="12" CornerRadius="12" Background="{ThemeResource background}" BorderThickness="1" BorderBrush="{ThemeResource border}">
         <StackPanel Spacing="8">
@@ -100,7 +109,7 @@
           <StackPanel x:Name="CalendarPills" Spacing="8">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <local:Icon Symbol="calendar-days" FontSize="14" Foreground="{ThemeResource primary-text}" />
-              <TextBlock x:Name="CalendarHeading" Text="Calendar" FontWeight="Medium" />
+              <TextBlock x:Name="CalendarHeading" Text="Calendar" MinHeight="20" FontWeight="Medium" />
             </StackPanel>
             <StackPanel x:Name="CalendarOptions" Orientation="Horizontal" Spacing="8" Margin="24,0,0,0" />
           </StackPanel>
@@ -109,15 +118,18 @@
         </StackPanel>
       </Border>
     </StackPanel>
-    <StackPanel Spacing="16" Padding="16" CornerRadius="16"
+    <StackPanel Spacing="12" Padding="16" CornerRadius="16"
         Background="{ThemeResource surface}" BorderThickness="1" BorderBrush="{ThemeResource border}">
-      <Grid>
-      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-        <local:Icon Symbol="clock" FontSize="14" Foreground="{ThemeResource primary-text}" />
-        <TextBlock Text="SCHEDULE" FontSize="11" FontWeight="SemiBold" CharacterSpacing="120"
-            Foreground="{ThemeResource muted}" AutomationProperties.HeadingLevel="Level2" />
-      </StackPanel>
-        <CheckBox x:Name="AllDayBox" Content="All day" HorizontalAlignment="Right" MinWidth="0" />
+      <Grid MinHeight="42">
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <local:Icon Symbol="clock" FontSize="14" Foreground="{ThemeResource primary-text}" />
+          <TextBlock Text="SCHEDULE" FontSize="11" FontWeight="SemiBold" CharacterSpacing="120"
+              Foreground="{ThemeResource muted}" AutomationProperties.HeadingLevel="Level2" />
+        </StackPanel>
+        <Border HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="19"
+            Background="{ThemeResource background}" BorderThickness="1" BorderBrush="{ThemeResource border}">
+          <CheckBox x:Name="AllDayBox" Content="All day" MinHeight="36" Padding="12,0" MinWidth="0" />
+        </Border>
       </Grid>
       <Grid Style="{StaticResource ReminderRowStyle}" Padding="12" MinHeight="66">
         <Grid.ColumnDefinitions>
@@ -125,9 +137,9 @@
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <TextBlock Text="Starts" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <TextBlock Text="Starts" VerticalAlignment="Center" Foreground="{ThemeResource muted}" FontWeight="Medium" />
         <CalendarDatePicker Grid.Column="1" x:Name="StartDate" HorizontalAlignment="Stretch"
-            AutomationProperties.Name="Start" MinWidth="0" VerticalAlignment="Center" />
+            AutomationProperties.Name="Start" MinWidth="0" MinHeight="40" FontSize="16" VerticalAlignment="Center" />
         <TimePicker Grid.Column="2" x:Name="StartTime" VerticalAlignment="Center" AutomationProperties.Name="Start time" />
       </Grid>
       <Grid Style="{StaticResource ReminderRowStyle}" Padding="12" MinHeight="66">
@@ -136,9 +148,9 @@
           <ColumnDefinition Width="*" />
           <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
-        <TextBlock Text="Ends" VerticalAlignment="Center" FontWeight="SemiBold" />
+        <TextBlock Text="Ends" VerticalAlignment="Center" Foreground="{ThemeResource muted}" FontWeight="Medium" />
         <CalendarDatePicker Grid.Column="1" x:Name="EndDate" HorizontalAlignment="Stretch"
-            AutomationProperties.Name="End" MinWidth="0" VerticalAlignment="Center" />
+            AutomationProperties.Name="End" MinWidth="0" MinHeight="40" FontSize="16" VerticalAlignment="Center" />
         <TimePicker Grid.Column="2" x:Name="EndTime" VerticalAlignment="Center" AutomationProperties.Name="End time" />
       </Grid>
       <TextBlock
