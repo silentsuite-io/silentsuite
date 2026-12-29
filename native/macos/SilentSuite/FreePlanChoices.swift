@@ -15,6 +15,12 @@ struct FreePlanChoices: View {
 
     private var language: AppLanguage { state.language }
 
+    // A replacement snapshot can arrive while a sync or write still disables the controls.
+    private var readyID: UUID? {
+        guard let snapshot = account.choices, account.canChoose(snapshot, model, state) else { return nil }
+        return snapshot.id
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let percent = account.details?.storagePercent {
@@ -67,14 +73,15 @@ struct FreePlanChoices: View {
                     .disabled(account.readFailed || !account.canChoose(snapshot, model, state))
             }
         }
-        .task(id: account.choices?.id) {
+        .task(id: readyID) {
             // The window is disabled during a write. Wait for the refreshed controls
             // and follow the same note even if sync has reordered the list.
-            guard let target = restoreFocus, let snapshot = account.choices else { return }
+            guard let target = restoreFocus, let snapshot = account.choices, snapshot.id == readyID else { return }
             await Task.yield()
             guard !Task.isCancelled, restoreFocus == target else { return }
+            guard snapshot.id == readyID else { return }
             restoreFocus = nil
-            guard KeyUse.shared.isOn, account.canChoose(snapshot, model, state) else { return }
+            guard KeyUse.shared.isOn else { return }
             switch target {
             case .list(let id):
                 guard groups(snapshot.lists.lists).contains(where: {

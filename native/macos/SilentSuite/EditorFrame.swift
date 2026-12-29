@@ -157,7 +157,7 @@ struct EditorFrame<Fields: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             if let eventSummary {
-                eventHeader(eventSummary)
+                eventHeader(eventSummary).focusSection()
                 Look.border.frame(height: 1)
             } else if taskEditor {
                 taskHeader

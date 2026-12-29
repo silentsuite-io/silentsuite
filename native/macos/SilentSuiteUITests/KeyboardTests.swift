@@ -10,7 +10,8 @@ final class KeyboardTests: AppTestCase {
         repeat {
             if controls().contains(where: { $0.hasFocus && $0.text.contains(id) }) { return }
         } while Date() < deadline
-        XCTFail("Expected keyboard focus on \(id)")
+        let actual = controls().filter(\.hasFocus).map(\.text)
+        XCTFail("Expected keyboard focus on \(id), found \(actual)")
     }
 
     func testPlaceOnWeekByKeyboard() {
@@ -70,9 +71,10 @@ final class KeyboardTests: AppTestCase {
         let trial = app.buttons["trial-status"]
         XCTAssertTrue(trial.waitForExistence(timeout: 5))
         XCTAssertEqual(trial.label, "Free trial, 3 days left. Subscription details")
-        for _ in 0..<45 {
+        // A month of events can add more than 45 stops. Walk back toward the sidebar.
+        for _ in 0..<(controls().count + 10) {
             if controls().contains(where: { $0.hasFocus && $0.text.contains("trial-status") }) { break }
-            app.typeKey(.tab, modifierFlags: [])
+            app.typeKey(.tab, modifierFlags: .shift)
         }
         waitForFocus("trial-status")
         app.typeKey(.return, modifierFlags: [])
@@ -614,7 +616,9 @@ final class KeyboardTests: AppTestCase {
         var first: Set<[Int]>?
         for _ in 0..<all.count + 10 {
             app.typeKey(.tab, modifierFlags: [])
-            let snapshot = controls()
+            var snapshot = controls()
+            // AppKit sometimes reports the transition between two responders.
+            if !snapshot.contains(where: \.hasFocus) { snapshot = controls() }
             let focused = snapshot.filter(\.hasFocus)
             // Label suggestions can shift every following sibling. Match the same
             // control in the original sheet, keeping duplicate fields distinct.
