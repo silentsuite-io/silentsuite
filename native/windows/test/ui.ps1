@@ -1355,7 +1355,8 @@ Check 'the dates and the state of a task' {
     Open-Line 'Send it' 'TitleBox'
     Select-DueDay 1
     Save-Editor
-    Wait-For 'the other day' { (Get-Lines 'Send it').Current.Name -match '^Send it, Tomorrow, ' } | Out-Null
+    Assert ($before -match '^Send it, Today [^,]+, ') 'the task starts with a time today'
+    Wait-For 'the other day with the original time' { (Get-Lines 'Send it').Current.Name -eq $before.Replace('Today ', 'Tomorrow ') } | Out-Null
     Open-Line 'Send it' 'TitleBox'
     Invoke-Element (Wait-Name 'Remove due' $types::Button)
     Select-Item 'StatusBox' 'Completed'

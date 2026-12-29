@@ -381,6 +381,21 @@ await Check("calendar rows, midnight boundaries and half-hour selections", async
     Equal(600, SilentSuite.DayLayout.Snap(585));
 });
 
+await Check("moving a task date preserves the clock, seconds and zone", () =>
+{
+    var tomorrow = new CivilDate(2026, 12, 25);
+    foreach (var zone in new string?[] { null, "Europe/Berlin" })
+    {
+        var original = new TaskDate.Timed(new CivilDateTime(today, 16, 5, 37), zone);
+        var moved = (TaskDate.Timed)SilentSuite.Dates.TaskOnDay(original, tomorrow);
+        Equal(new CivilDateTime(tomorrow, 16, 5, 37), moved.At);
+        Equal(zone, moved.Zone);
+        Equal<TaskDate>(original, SilentSuite.Dates.TaskOnDay(moved, today));
+    }
+    Equal<TaskDate>(new TaskDate.Day(tomorrow), SilentSuite.Dates.TaskOnDay(null, tomorrow));
+    return Task.CompletedTask;
+});
+
 await Check("overlapping events share the width of the day", () =>
 {
     // Two that overlap, a third that fits below the first, one alone, then two that only touch.

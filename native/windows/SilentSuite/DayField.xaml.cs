@@ -6,7 +6,7 @@ using SilentSuite.Core;
 
 namespace SilentSuite;
 
-// A day that can be left out. A time from another app stays as long as the day does.
+// A day that can be left out. Changing the day keeps an imported time and zone.
 public sealed partial class DayField : UserControl
 {
     private TaskDate? original;
@@ -15,16 +15,16 @@ public sealed partial class DayField : UserControl
 
     public DayField() => InitializeComponent();
 
-    internal TaskDate? Value => Picker.Date is not { } picked ? null
-        : IsOriginalDay ? original : new TaskDate.Day(MomentField.FromPicker(picked).ToCivil());
-
     private DateOnly? Day => Picker.Date is { } picked ? MomentField.FromPicker(picked) : null;
-    private bool IsOriginalDay => shown is not null && Day == shown;
+
+    internal TaskDate? Value => Day is not { } day ? null
+        : day == shown ? original : Dates.TaskOnDay(original, day.ToCivil());
 
     internal void Fill(string header, TaskDate? date)
     {
         original = date;
-        Picker.Header = header;
+        DayLabel.Text = header;
+        AutomationProperties.SetName(Picker, header);
         AutomationProperties.SetName(ClearButton, $"Remove {header.ToLowerInvariant()}");
         Picker.Date = date switch
         {
@@ -49,7 +49,7 @@ public sealed partial class DayField : UserControl
 
     private void Show()
     {
-        TimeText.Visibility = original is TaskDate.Timed && IsOriginalDay ? Visibility.Visible : Visibility.Collapsed;
+        TimeText.Visibility = original is TaskDate.Timed && Picker.Date is not null ? Visibility.Visible : Visibility.Collapsed;
         ClearButton.Visibility = Picker.Date is not null && IsEnabled ? Visibility.Visible : Visibility.Collapsed;
     }
 

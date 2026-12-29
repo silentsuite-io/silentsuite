@@ -4,11 +4,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
   <StackPanel MaxWidth="560" Margin="0,0,12,12" HorizontalAlignment="Left" Spacing="12">
-    <TextBox x:Name="TitleBox" Width="560" Header="Title" />
-    <StackPanel Orientation="Horizontal" Spacing="24">
-      <local:DayField x:Name="StartField" />
-      <local:DayField x:Name="DueField" />
-    </StackPanel>
+    <TextBox x:Name="TitleBox" Width="560" AutomationProperties.Name="Title" PlaceholderText="Title" FontSize="16" />
+    <local:DayField x:Name="StartField" />
+    <local:DayField x:Name="DueField" />
     <TextBlock
         x:Name="RepeatText"
         Style="{ThemeResource CaptionTextBlockStyle}"
@@ -24,8 +22,10 @@
           Minimum="0"
           SpinButtonPlacementMode="Inline" />
     </StackPanel>
-    <TextBox x:Name="PlaceBox" Width="560" Header="Location" />
-    <TextBox x:Name="LinkBox" Width="560" Header="URL" InputScope="Url" />
+    <StackPanel Orientation="Horizontal" Spacing="12">
+      <TextBox x:Name="PlaceBox" Width="274" AutomationProperties.Name="Location" PlaceholderText="Location" />
+      <TextBox x:Name="LinkBox" Width="274" AutomationProperties.Name="URL" PlaceholderText="URL" InputScope="Url" />
+    </StackPanel>
     <ComboBox x:Name="PriorityBox" Width="280" Header="Priority" />
     <local:CollectionField x:Name="CollectionField" />
     <TextBlock x:Name="TaskMoveHint" Style="{ThemeResource CaptionTextBlockStyle}"

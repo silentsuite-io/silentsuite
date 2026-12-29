@@ -39,6 +39,11 @@ internal static class Dates
 
     public static DateOnly ToDate(this CivilDate date) => new(date.Year, date.Month, date.Day);
 
+    public static TaskDate TaskOnDay(TaskDate? original, CivilDate day) =>
+        original is TaskDate.Timed timed
+            ? new TaskDate.Timed(new CivilDateTime(day, timed.At.Hour, timed.At.Minute, timed.At.Second), timed.Zone)
+            : new TaskDate.Day(day);
+
     public static CivilDateTime ToCivilTime(this DateTime time) =>
         new(DateOnly.FromDateTime(time).ToCivil(), time.Hour, time.Minute, time.Second);
 
