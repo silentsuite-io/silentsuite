@@ -422,6 +422,27 @@ public sealed partial class MainPage
         }
     }
 
+    // A cached read can finish before the newly selected section joins the visual tree.
+    // Open only during the visit that followed this link, even if the user switches back.
+    private void WhenSectionLoaded(Section section, SessionState owner, Func<Task> open)
+    {
+        if (Current != section) return;
+        var visit = notesVisit;
+        var ticket = linkOpenRequest;
+        void Open()
+        {
+            if (ticket == linkOpenRequest && visit == notesVisit && Current == section && ReferenceEquals(session, owner) &&
+                IsLoaded && !IsLocked && !IsEditing && !IsSaving) Try(open);
+        }
+        void Ready(object sender, RoutedEventArgs args)
+        {
+            section.Loaded -= Ready;
+            Open();
+        }
+        if (section.IsLoaded) Open();
+        else section.Loaded += Ready;
+    }
+
     private async void OpenLinkedItem(LinkSource source, SessionState.SignedIn owner, LinkTarget target)
     {
         if (!LinkConnected || IsSaving || writingList || SavingLabel || Messages.IsAsking || !CurrentLink(source, owner)) return;
@@ -436,8 +457,8 @@ public sealed partial class MainPage
             {
                 if (!await LeaveNote() || !ReferenceEquals(session, owner) || IsLocked || IsEditing || IsSaving) return;
                 Side.Choose(source.IsNote ? Place.Contacts : Place.Notes);
-                if (source.IsNote && Current == Contacts) await Contacts.OpenLinked(target.Id, owner, target.Revision);
-                else if (!source.IsNote && Current == Notes) await Notes.OpenLinked(target.Id, target.Revision, owner);
+                if (source.IsNote) WhenSectionLoaded(Contacts, owner, () => Contacts.OpenLinked(target.Id, owner, target.Revision));
+                else WhenSectionLoaded(Notes, owner, () => Notes.OpenLinked(target.Id, target.Revision, owner));
                 return;
             }
         }

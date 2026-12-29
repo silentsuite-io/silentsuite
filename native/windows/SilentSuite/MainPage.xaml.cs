@@ -681,7 +681,7 @@ public sealed partial class MainPage : UserControl
             IsSaving || SavingLabel || writingList || Messages.IsAsking || !Contacts.Leave()) return;
         CloseEditor();
         Side.Choose(Place.Contacts);
-        if (id is not null && Current == Contacts && !IsEditing) Try(() => Contacts.OpenLinked(id, owner));
+        if (id is not null) WhenSectionLoaded(Contacts, owner, () => Contacts.OpenLinked(id, owner));
     }
 
     // Unless an editor is open: what was typed there comes first.

@@ -1652,6 +1652,8 @@ Check 'link a saved note to a visible contact and follow both directions' {
     $open = Wait-Name 'Ada Lovelace' $types::Button
     Assert ($open.Current.HasKeyboardFocus -and ($open.GetRuntimeId() -join '.') -eq $rowId) 'unchanged link keeps focus across sync'
     Invoke-Element (Wait-Name 'Ada Lovelace' $types::Button)
+    Wait-Id 'AllContacts' | Out-Null
+    Wait-Line 'Ada Lovelace' | Out-Null
     Wait-For 'linked contact' { (Find-Id 'ContactDisplayName').Current.Name -eq 'Ada Lovelace' } | Out-Null
     Wait-Name 'Remove link to Shopping' $types::Button | Out-Null
     Save-Screenshot 'real-contact-linked-notes'
