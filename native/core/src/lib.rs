@@ -432,6 +432,26 @@ impl CoreClient {
         .await
     }
 
+    /// Display only. An absent notice never implies a change in permissions.
+    pub async fn ended_notice(&self, session: SessionState) -> Result<Option<EndedNotice>> {
+        if !matches!(
+            session,
+            SessionState::SignedIn {
+                hosted: true,
+                access: AccountAccess::ReadOnly,
+                ..
+            }
+        ) {
+            return Ok(None);
+        }
+        let owner = session.clone();
+        self.read(
+            move |fake| Ok(fake.ended_notice().filter(|_| fake.session == owner)),
+            move |view| Ok(view.ended.filter(|_| !view.is_locked && view.session == session)),
+        )
+        .await
+    }
+
     pub async fn account_details(&self) -> Result<DesktopAccount> {
         self.save(|account| match account {
             Account::Real(account) => account.account_details(),

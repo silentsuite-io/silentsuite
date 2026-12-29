@@ -286,6 +286,20 @@ impl FakeAccount {
         self.copy_state = OfflineCopy::NotKept;
     }
 
+    pub(crate) fn ended_notice(&self) -> Option<EndedNotice> {
+        if self.is_locked() {
+            return None;
+        }
+        let SessionState::SignedIn { username, .. } = &self.session else {
+            return None;
+        };
+        match username.as_str() {
+            "trial-ended" => Some(EndedNotice::Trial),
+            "access-ended" => Some(EndedNotice::Access),
+            _ => None,
+        }
+    }
+
     pub(crate) fn trial_countdown(&self) -> Option<TrialCountdown> {
         let trial = matches!(&self.session, SessionState::SignedIn { hosted: true, username, .. }
             if username == "trial");
@@ -635,7 +649,7 @@ impl FakeAccount {
             }
             match kind.as_str() {
                 "no-access" => return Err(CoreError::NoHostedAccess),
-                "read-only" => *access = AccountAccess::ReadOnly,
+                "read-only" | "trial-ended" | "access-ended" => *access = AccountAccess::ReadOnly,
                 "unconfirmed" => *access = AccountAccess::Unconfirmed,
                 _ => {}
             }
