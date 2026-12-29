@@ -80,6 +80,8 @@ final class TwoFactorFlow: Identifiable {
     var language: AppLanguage { state.language }
     var waitReason: LocalizedStringResource { Self.waitReason(model) }
 
+    private var canKeepForm: Bool { model.session == session && !model.failed }
+
     var current: Bool {
         guard !closed, state.securitySheet?.id == id, state.area == .settings, state.settingsTopic == .security,
               !state.isSigningInAgain, model.preferences === owner, !owner.signingOut, !model.isLocked,
@@ -87,7 +89,7 @@ final class TwoFactorFlow: Identifiable {
         // A local calendar error must not discard the only copy of a successful reply.
         // This exception is for receipt delivery only. Every write still needs available().
         if !codes.isEmpty || (busy && needsReload) { return true }
-        return model.session == session && !model.failed
+        return canKeepForm
     }
 
     var ready: Bool {
@@ -181,8 +183,8 @@ final class TwoFactorFlow: Identifiable {
             } catch let error as CoreError {
                 guard model.preferences === owner else { close(); return }
                 switch error {
-                case .WrongTwoFactorCode where current: problem = "twoFactor.errInvalid"
-                case .TooManyAttempts where current: problem = "twoFactor.errRateLimited"
+                case .WrongTwoFactorCode where current: rejected("twoFactor.errInvalid")
+                case .TooManyAttempts where current: rejected("twoFactor.errRateLimited")
                 case .Internal: receive(.unconfirmed)
                 case .InvalidInput("two-factor status changed"):
                     statusChanged()
@@ -196,6 +198,16 @@ final class TwoFactorFlow: Identifiable {
             } catch {
                 receive(.unconfirmed)
             }
+        }
+    }
+
+    private func rejected(_ reason: LocalizedStringResource) {
+        // The temporary receipt guard ends with busy. Keep the outcome if the form must close.
+        if canKeepForm {
+            problem = reason
+        } else {
+            owner.twoFactorNotice = reason
+            close()
         }
     }
 

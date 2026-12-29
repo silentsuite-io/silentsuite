@@ -73,6 +73,75 @@ final class ContactTests: AppTestCase {
         XCTAssertFalse(app.links["ada@example.org"].exists)
     }
 
+    func testSearchKeepsCardAndCountsChangesOutsideResults() {
+        let app = launchContacts()
+        select("Ada Lovelace", in: app)
+        let mail = app.links["ada@example.org"]
+        XCTAssertTrue(mail.waitForExistence(timeout: 5))
+        let search = app.textFields["search"]
+        type("hopper", into: search)
+        XCTAssertTrue(app.buttons["Remove Ada Lovelace from favorites"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text("Dr. Grace Hopper", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(mail.isHittable)
+
+        create("Emmy", in: app)
+        save(in: app)
+        XCTAssertTrue(text("9 contacts", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "hopper")
+        XCTAssertFalse(text("Emmy", in: app).exists)
+        XCTAssertTrue(mail.isHittable)
+
+        // The filtered-out card is still editable. A real deletion must close it.
+        app.buttons["Edit"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "Ada")
+        app.buttons["Delete"].firstMatch.click()
+        choose("Delete Contact", in: app)
+        XCTAssertTrue(text("8 contacts", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Select a contact", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(mail.exists)
+        XCTAssertEqual(search.value as? String, "hopper")
+    }
+
+    func testLockDuringSaveProtectsDraftAndHidesSearchAndCard() {
+        let app = launchContacts()
+        select("Ada Lovelace", in: app)
+        let mail = app.links["ada@example.org"]
+        XCTAssertTrue(mail.waitForExistence(timeout: 5))
+        type("hopper", into: app.textFields["search"])
+        XCTAssertTrue(text("Choir", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text("Dr. Grace Hopper", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(mail.exists)
+
+        // The demo locks this same account when it tries to save this name.
+        create("locked", in: app)
+        let middle = app.textFields["middleName"]
+        type("Draft", into: middle)
+        app.buttons["Save"].click()
+        waitForProblem(containing: "not confirmed yet", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "locked")
+        XCTAssertEqual(middle.value as? String, "Draft")
+        app.typeKey("q", modifierFlags: .command)
+        let question = text("Quit and delete changes?", in: app)
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(middle.value as? String, "Draft")
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        let retry = app.buttons["Try Again"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["search"].exists)
+        XCTAssertFalse(text("8 contacts", in: app).exists)
+        XCTAssertFalse(text("Dr. Grace Hopper", in: app).exists)
+        XCTAssertFalse(app.staticTexts["card"].exists)
+        XCTAssertFalse(mail.exists)
+        retry.click()
+        XCTAssertTrue(text("Dr. Grace Hopper", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Select a contact", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(mail.exists)
+    }
+
     func testLockedContactsHideListAndPreview() {
         let app = launchContacts()
         select("Ada Lovelace", in: app)
@@ -104,6 +173,19 @@ final class ContactTests: AppTestCase {
         app.buttons["Expand sidebar"].click()
         XCTAssertTrue(back.waitForExistence(timeout: 5))
         XCTAssertFalse(text("Choir", in: app).exists)
+        XCTAssertTrue(mail.isHittable)
+        let search = app.textFields["search"]
+        type("hopper", into: search)
+        app.buttons["Collapse sidebar"].click()
+        XCTAssertTrue(text("Dr. Grace Hopper", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Remove Ada Lovelace from favorites"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(mail.isHittable)
+        app.buttons["Expand sidebar"].click()
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        search.click()
+        search.typeKey("a", modifierFlags: .command)
+        search.typeKey(.delete, modifierFlags: [])
+        XCTAssertEqual(search.value as? String, "")
         XCTAssertTrue(mail.isHittable)
         app.buttons["Collapse sidebar"].click()
         XCTAssertTrue(text("Choir", in: app).waitForExistence(timeout: 5))
@@ -142,7 +224,7 @@ final class ContactTests: AppTestCase {
         app.typeKey("f", modifierFlags: .command)
         app.typeText("hopper")
         XCTAssertTrue(text("Ada Lovelace", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(text("Dr. Grace Hopper", in: app).exists, app.debugDescription)
+        XCTAssertTrue(text("Dr. Grace Hopper", in: app).waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testEditorRecoveryHostedAccountRejectsOwnServer() {

@@ -64,7 +64,9 @@ private struct RootView: View {
             case .signedOut:
                 SignInView(client: model.client, selectTheme: { state.choose($0, model.settings) })
             case .signedIn, .ended:
-                if model.listChoices.ready || model.listChoices.failed || model.hasEnded || model.isLocked || state.editor != nil {
+                // A list-preference retry must not unmount an editor or an unacknowledged receipt.
+                if model.listChoices.ready || model.listChoices.failed || model.hasEnded || model.isLocked ||
+                    state.editor != nil || state.securitySheet != nil {
                     CalendarWindow(model: model, state: state)
                         .disabled(model.offlineCopyTarget != nil || state.contentBlocked)
                         .allowsHitTesting(model.offlineCopyTarget == nil && !state.contentBlocked)

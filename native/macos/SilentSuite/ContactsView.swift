@@ -6,6 +6,14 @@ struct ContactsView: View {
     let model: AppModel
     let state: WindowState
     let owner: AccountPreferences
+
+    private struct Search: Equatable {
+        let text: String
+        let generation: Int
+    }
+
+    @State private var matches: Set<String>?
+    @State private var searchFailed = false
     @State private var selection: String?
     @State private var favorites = false
     @State private var hovered: String?
@@ -14,7 +22,10 @@ struct ContactsView: View {
     var body: some View {
         let hidden = model.listChoices.hidden[.contacts] ?? []
         let visible = model.contacts.filter { !hidden.contains($0.bookId) }
-        let shown = favorites ? visible.filter(\.favorite) : visible
+        let search = Search(text: state.search, generation: model.contactsGeneration)
+        let shown = visible.filter {
+            (!favorites || $0.favorite) && (search.text.isEmpty || matches?.contains($0.id) == true)
+        }
         let selected = visible.first { $0.id == selection }
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 0) {
@@ -23,8 +34,12 @@ struct ContactsView: View {
             }
             .padding(4)
             .background(Look.surface, in: .rect(cornerRadius: 8))
-            if shown.isEmpty && selected == nil {
-                if !state.search.isEmpty {
+            if searchFailed && !search.text.isEmpty {
+                EmptyPage(.triangleAlert, "Could Not Load Your Data")
+            } else if shown.isEmpty && selected == nil {
+                if !search.text.isEmpty && matches == nil {
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if !search.text.isEmpty {
                     EmptyPage(.search, "No Results")
                 } else if favorites {
                     EmptyPage(.star, state.language.text("No favorite contacts"),
@@ -71,9 +86,23 @@ struct ContactsView: View {
         .padding([.horizontal, .bottom], Look.Layout.contentPadding)
         .disabled(model.contactsFailed)
         .accessibilityHidden(true, isEnabled: model.contactsFailed)
-        .task(id: state.search) {
-            guard !Task.isCancelled, owner === model.preferences else { return }
-            await model.findContacts(state.search)
+        .task {
+            guard !Task.isCancelled, owner === model.preferences, !model.isLocked else { return }
+            if model.addressBooks.isEmpty || model.contactsFailed { await model.readContacts() }
+        }
+        .task(id: search) {
+            guard !Task.isCancelled, owner === model.preferences, !model.isLocked else { return }
+            guard !search.text.isEmpty else {
+                matches = nil
+                searchFailed = false
+                return
+            }
+            // Only the core can search secondary numbers, addresses and structured names.
+            let rows = try? await model.client.contacts(search: search.text)
+            guard !Task.isCancelled, owner === model.preferences, !model.isLocked,
+                  search.generation == model.contactsGeneration, state.search == search.text else { return }
+            matches = rows.map { Set($0.map(\.id)) }
+            searchFailed = rows == nil
         }
     }
 

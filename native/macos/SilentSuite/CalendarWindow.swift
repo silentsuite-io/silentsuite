@@ -317,9 +317,13 @@ private struct PageTools: View {
                 }
                 if state.area == .tasks {
                     TaskTools(model: model, state: state)
+                } else if state.area == .contacts {
+                    if !model.isLocked {
+                        SearchField(text: $state.search, requests: state.searchRequests,
+                                    prompt: state.language.text("Search contacts..."))
+                    }
                 } else if state.area != .calendar {
-                    SearchField(text: $state.search, requests: state.searchRequests,
-                                prompt: state.area == .contacts ? state.language.text("Search contacts...") : "Search")
+                    SearchField(text: $state.search, requests: state.searchRequests)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         SearchField(text: $state.search, requests: state.searchRequests, prompt: "Search events...")

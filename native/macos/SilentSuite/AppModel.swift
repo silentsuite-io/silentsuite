@@ -44,8 +44,9 @@ final class AppModel {
     private(set) var tasks: [TaskEntry] = []
     private(set) var tasksFailed = false
     private(set) var addressBooks: [ItemList] = []
-    /// Those the search finds, which are all without one.
+    /// Search narrows only the list. The open card and counts follow every inventory refresh.
     private(set) var contacts: [ContactEntry] = []
+    private(set) var contactsGeneration = 0
     private(set) var contactsFailed = false
     private(set) var preferences = AccountPreferences()
     var display: CalendarDisplay { CalendarDisplay(preferences.value) }
@@ -72,7 +73,7 @@ final class AppModel {
     private(set) var latestRequest = 0
     private var requestedZone: String?
     @ObservationIgnored private var taskSearch = ""
-    @ObservationIgnored private var contactSearch = ""
+    @ObservationIgnored private var contactRequest = 0
 
     private var ended: (session: SessionState, notice: EndedNotice)?
     var endedNotice: EndedNotice? {
@@ -282,11 +283,7 @@ final class AppModel {
                 offlineCopyProblem = nil
                 listChoices = ListChoices()
                 preferences = AccountPreferences()
-                addressBooks = []
-                contacts = []
-                contactCounts = [:]
-                contactSearch = ""
-                contactsFailed = false
+                clearContacts()
             }
             refreshAccessNotices()
             await listChoices.load(self)
@@ -321,6 +318,7 @@ final class AppModel {
 
     private func readSync() async {
         sync = try? await client.syncStatus()
+        if isLocked { clearContacts() }
         waiting = (try? await client.waitingChanges()) ?? []
     }
 
@@ -422,31 +420,31 @@ final class AppModel {
         }
     }
 
-    func findContacts(_ search: String) async {
-        contactSearch = search
-        await readContacts()
+    private func clearContacts() {
+        contactRequest += 1
+        addressBooks = []
+        contacts = []
+        contactCounts = [:]
+        contactsFailed = false
     }
 
     func readContacts() async {
-        guard username != nil else {
-            addressBooks = []
-            contacts = []
-            contactsFailed = false
-            return
-        }
+        guard username != nil, !isLocked else { return clearContacts() }
+        contactRequest += 1
+        let request = contactRequest
         let owner = preferences
-        let search = contactSearch
         do {
             let books = try await client.addressBooks()
-            let found = try await client.contacts(search: search)
-            // The user may have typed on meanwhile.
-            guard preferences === owner, search == contactSearch else { return }
+            let found = try await client.contacts(search: "")
+            guard preferences === owner, request == contactRequest, !isLocked else { return }
             addressBooks = books
             contacts = found
-            if search.isEmpty { contactCounts = Dictionary(grouping: found, by: \.bookId).mapValues(\.count) }
+            contactCounts = Dictionary(grouping: found, by: \.bookId).mapValues(\.count)
             contactsFailed = false
+            contactsGeneration += 1
         } catch {
-            if preferences === owner, search == contactSearch { contactsFailed = true }
+            guard preferences === owner, request == contactRequest, !isLocked else { return }
+            contactsFailed = true
         }
     }
 
