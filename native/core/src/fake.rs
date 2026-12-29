@@ -45,6 +45,7 @@ pub(crate) struct FakeAccount {
     today: Date,
     signing_in: Option<SessionState>,
     device: BTreeMap<String, String>,
+    free_revision: u64,
     calendars: Vec<Calendar>,
     task_lists: Vec<ItemList>,
     address_books: Vec<ItemList>,
@@ -101,6 +102,7 @@ impl FakeAccount {
             today: date(today)?,
             signing_in: None,
             device: BTreeMap::new(),
+            free_revision: 0,
             calendars: Vec::new(),
             task_lists: Vec::new(),
             address_books: Vec::new(),
@@ -279,6 +281,49 @@ impl FakeAccount {
         self.is_online = true;
         self.phase = SyncPhase::Idle;
         self.copy_state = OfflineCopy::NotKept;
+    }
+
+    pub(crate) fn free_sample(&self) -> bool {
+        matches!(&self.session, SessionState::SignedIn { hosted: true, username, .. } if username == "free")
+    }
+
+    pub(crate) fn free_lists(&self, session: &SessionState) -> Result<FreeLists> {
+        self.require_access()?;
+        if session != &self.session || !self.free_sample() || self.is_locked() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let lists = self.calendars.iter().filter(|c| c.id != "holidays").map(|c| PlanList {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            kind: ListKind::Event,
+            incoming: false,
+            selected: c.can_write,
+        }).collect();
+        Ok(FreeLists { revision: self.free_revision, lists })
+    }
+
+    pub(crate) fn choose_free_list(
+        &mut self,
+        session: &SessionState,
+        revision: u64,
+        id: &str,
+    ) -> Result<ListStatus> {
+        let choices = self.free_lists(session)?;
+        if revision != choices.revision {
+            return Ok(ListStatus::Conflict);
+        }
+        if !choices.lists.iter().any(|c| c.id == id) {
+            return Err(CoreError::NotFound);
+        }
+        if !self.changes.is_empty() {
+            return Err(CoreError::WaitingChanges { count: self.count() });
+        }
+        for calendar in &mut self.calendars {
+            calendar.can_write = calendar.id == id;
+        }
+        self.free_revision += 1;
+        self.changed = crate::ACCOUNT_CHANGES;
+        Ok(ListStatus::Done)
     }
 
     pub(crate) fn first_import(&self) -> bool {
@@ -585,6 +630,12 @@ impl FakeAccount {
         }
         self.forget();
         self.fill()?;
+        if kind == "free" {
+            self.free_revision = 1;
+            for calendar in &mut self.calendars {
+                calendar.can_write = calendar.id == "personal";
+            }
+        }
         if matches!(&self.session, SessionState::SignedIn { hosted: false, username, .. } if username == "welcome")
         {
             self.items.clear();
