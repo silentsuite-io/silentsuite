@@ -19,6 +19,7 @@ struct Sidebar: View {
                 VStack(spacing: 0) {
                     if !state.isCollapsed {
                         SmallCalendar(model: model, state: state)
+                            .disabled(state.noteInPane != nil)
                             .padding(.top, 1)
                             .overlay(alignment: .top) { Look.border.frame(height: 1) }
                         if let words = state.area.words, !model.isLocked {
@@ -58,6 +59,7 @@ struct Sidebar: View {
             state.area = area
             if area == .settings { state.settingsTopic = nil }
         }
+        .disabled(state.noteInPane != nil)
         .accessibilityAddTraits(state.area == area ? .isSelected : [])
     }
 }
@@ -194,7 +196,7 @@ private struct ListPanel: View {
                 IconButton(icon: .plus, name: words.add, kind: .tiny, size: 14, box: 18) {
                     state.listEditing.begin(model, area: state.area, lists: lists)
                 }
-                .disabled(!state.listEditing.allowed(model) || state.listEditing.field != nil ||
+                .disabled(state.noteInPane != nil || !state.listEditing.allowed(model) || state.listEditing.field != nil ||
                           (state.area == .notes && model.listChoices.firstNotebook.settingUp && model.notebooks.isEmpty))
             }
             .padding(.bottom, 4)
@@ -203,7 +205,8 @@ private struct ListPanel: View {
             }
             VStack(spacing: 2) {
                 if state.area == .notes {
-                    Button { state.notebook = nil } label: {
+                    let all = state.selectedNotebooks.isEmpty
+                    Button { state.changeNotebooks(model) { state.selectedNotebooks = [] } } label: {
                         HStack(spacing: 8) {
                             Icon(.layers, 14)
                             Text("All notebooks").line(.xs, .medium)
@@ -214,9 +217,9 @@ private struct ListPanel: View {
                         .focusMark()
                     }
                     .buttonStyle(Bare())
-                    .foregroundStyle(state.notebook == nil ? Look.primaryText : Look.foreground)
-                    .background(state.notebook == nil ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
-                    .accessibilityAddTraits(state.notebook == nil ? .isSelected : [])
+                    .foregroundStyle(all ? Look.primaryText : Look.foreground)
+                    .notebookSelection(all)
+                    .accessibilityAddTraits(all ? .isSelected : [])
                 }
                 ForEach(lists, id: \.id) { list in
                     ListRow(model: model, state: state, list: list, words: words, isDefault: list.id == first,
@@ -224,8 +227,15 @@ private struct ListPanel: View {
                             isShown: Binding(get: {
                                 model.listChoices.hidden[state.area]?.contains(list.id) != true
                             }, set: { shown in
-                                model.listChoices.show(list.id, shown, in: state.area, model: model)
-                                if !shown && state.notebook == list.id { state.notebook = nil }
+                                if state.area == .notes {
+                                    state.changeNotebooks(model) {
+                                        guard model.notebooks.contains(where: { $0.id == list.id }) else { return }
+                                        model.listChoices.show(list.id, shown, in: .notes, model: model)
+                                        if !shown { state.selectedNotebooks.remove(list.id) }
+                                    }
+                                } else {
+                                    model.listChoices.show(list.id, shown, in: state.area, model: model)
+                                }
                             }))
                 }
                 if let field = state.listEditing.field, field.area == state.area, field.list == nil {
@@ -244,9 +254,18 @@ private struct ListPanel: View {
         case .calendar: model.calendars.map { ItemList(id: $0.id, name: $0.name, color: $0.color, canWrite: $0.canWrite) }
         case .tasks: model.taskLists
         case .contacts: model.addressBooks
-        case .notes: model.notebooks
+        case .notes: model.orderedNotebooks
         case .admin, .settings: []
         }
+    }
+}
+
+private extension View {
+    func notebookSelection(_ active: Bool) -> some View {
+        background(active ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
+            .overlay(alignment: .leading) {
+                if active { Look.primaryText.frame(width: 3).allowsHitTesting(false) }
+            }
     }
 }
 
@@ -273,6 +292,8 @@ private struct ListRow: View {
         editing.allowed(model) && editing.field == nil && controls?.canEdit == true && controls?.deleteBlock != .generated
     }
 
+    private var selected: Bool { state.area == .notes && state.selectedNotebooks.contains(list.id) }
+
     private var canCreateNote: Bool {
         state.area == .notes && list.canWrite && model.allowsNoteWrites && !model.hasEnded
     }
@@ -282,10 +303,9 @@ private struct ListRow: View {
               !state.isSigningInAgain, !state.isAskingToQuit, !model.preferences.signingOut,
               model.notebooks.contains(where: { $0.id == list.id && $0.canWrite }) else { return }
         model.listChoices.show(list.id, true, in: .notes, model: model)
-        if state.notebook != nil { state.notebook = list.id }
         guard state.writableNotebooks(model).contains(where: { $0.id == list.id }) else { return }
-        state.search = ""
-        state.editor = .newNote(notebookID: list.id)
+        state.revealNote(in: list.id)
+        state.editor = .newNote(notebookID: list.id, fixed: true)
     }
 
     private var hint: LocalizedStringResource? {
@@ -305,19 +325,40 @@ private struct ListRow: View {
             Toggle(list.name, isOn: $isShown)
                 .disabled(!model.listChoices.ready)
                 .toggleStyle(ColorBox(color: Color(hex: list.color)))
-                .accessibilityHint(list.canWrite ? "" : String(localized: "Read-only"))
+                .accessibilityHint(state.area == .notes
+                    ? (isShown ? String(localized: "Hide \(list.name)") : String(localized: "Show \(list.name)"))
+                    : list.canWrite ? "" : String(localized: "Read-only"))
             if editing.field?.list?.id == list.id {
                 ListNameField(model: model, editing: editing)
             } else if state.area == .notes {
-                Button { state.chooseNotebook(list.id, model: model) } label: {
-                    Text(list.name).line(.xs, state.notebook == list.id ? .medium : .normal)
-                        .foregroundStyle(state.notebook == list.id ? Look.primaryText : isShown ? Look.foreground : Look.muted)
+                Button {
+                    let additive = !NSEvent.modifierFlags.isDisjoint(with: [.control, .command])
+                    if !additive, let event = NSApp.currentEvent, event.type == .leftMouseUp, event.clickCount > 1 { return }
+                    state.chooseNotebook(list.id, additive: additive, model: model)
+                } label: {
+                    Text(list.name).line(.xs, selected ? .medium : .normal)
+                        .foregroundStyle(selected ? Look.primaryText : isShown ? Look.foreground : Look.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect)
                         .focusMark()
                 }
                 .buttonStyle(Bare())
-                .accessibilityAddTraits(state.notebook == list.id ? .isSelected : [])
+                .disabled(!model.listChoices.ready)
+                .onKeyPress(keys: [.return, .space], phases: [.down, .repeat]) { key in
+                    if key.phase == .down {
+                        state.chooseNotebook(list.id, additive: !key.modifiers.isDisjoint(with: [.control, .command]), model: model)
+                    }
+                    return .handled
+                }
+                .accessibilityIdentifier("notebook-filter-\(list.id)")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityHint(isShown ? "" : String(localized: "Show \(list.name)"))
+                .accessibilityAction(named: Text(selected ? "Remove from selection" : "Add to selection")) {
+                    state.chooseNotebook(list.id, additive: true, model: model)
+                }
+                .accessibilityAction(named: Text(isShown ? "Hide \(list.name)" : "Show \(list.name)")) {
+                    isShown.toggle()
+                }
             } else {
                 Text(list.name)
                     .line(.xs)
@@ -352,7 +393,7 @@ private struct ListRow: View {
                         .accessibilityIdentifier("sidebar-new-note-\(list.id)")
                         .disabled(editing.field != nil || !model.listChoices.ready || state.editor != nil)
                 }
-                MenuButton(name: "Open \(list.name) actions", width: 176, isSmall: true,
+                MenuButton(name: "Open \(list.name) actions", width: state.area == .notes ? 212 : 176, isSmall: true,
                            hint: hint,
                            around: (frame, id)) { items } label: {
                     Icon(.ellipsis, 14, label: "Open \(list.name) actions").frame(width: 24, height: 24)
@@ -363,11 +404,11 @@ private struct ListRow: View {
             .frame(width: canCreateNote ? (isDefault ? 64 : 48) : 40, height: 20)
         }
         .padding(4)
-        .background(layers.isOpen(id) ? Look.border.opacity(0.5) : isHovered ? Look.background : .clear,
+        .background(selected ? .clear : layers.isOpen(id) ? Look.border.opacity(0.5) : isHovered ? Look.background : .clear,
                     in: .rect(cornerRadius: Look.Radius.base, style: .circular))
         .onHover { isHovered = $0 }
         .help(list.canWrite ? "" : String(localized: "Read-only"))
-        .background(state.notebook == list.id ? Look.primary.opacity(0.1) : .clear, in: .rect(cornerRadius: 4))
+        .notebookSelection(selected)
         .place($frame)
         .task(id: ControlRequest(list: list, generation: model.listGeneration, waiting: model.waiting.map(\.changeId))) {
             let current = try? await model.client.listControls(id: list.id)
@@ -420,7 +461,24 @@ private struct ListRow: View {
     private var items: [WebMenu.Item] {
         // The confirmation and mutation must both use the revision displayed when this menu opened.
         let controls = self.controls
-        return [
+        var actions: [WebMenu.Item] = []
+        if state.area == .notes {
+            let owner = model.listChoices
+            actions = [
+                .init(icon: selected ? .check : .plus, title: selected ? "Remove from selection" : "Add to selection",
+                      isOn: model.listChoices.ready) {
+                    guard model.listChoices === owner else { return }
+                    state.chooseNotebook(list.id, additive: true, model: model)
+                },
+                .init(icon: isShown ? .eyeOff : .eye, title: isShown ? "Hide notebook" : "Show notebook",
+                      isOn: model.listChoices.ready) {
+                    guard model.listChoices === owner, state.area == .notes else { return }
+                    isShown.toggle()
+                }
+            ]
+            if state.noteInPane != nil { return actions }
+        }
+        return actions + [
             .init(icon: .pencil, title: "Rename", isOn: canEdit) {
                 guard canEdit, let controls, let account = model.account else { return }
                 editing.field = .init(area: state.area, account: account, list: list, revision: controls.revision,

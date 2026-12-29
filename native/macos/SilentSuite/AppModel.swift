@@ -279,6 +279,13 @@ final class AppModel {
         }
     }
 
+    var orderedNotebooks: [ItemList] {
+        guard let id = listChoices.defaults[.notes], let first = notebooks.first(where: { $0.id == id }) else {
+            return notebooks
+        }
+        return [first] + notebooks.filter { $0.id != id }
+    }
+
     func readNotebooks() async throws {
         let generation = notesGeneration
         let books = try await client.notebooks()

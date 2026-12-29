@@ -44,8 +44,6 @@ struct NotesView: View {
                         NotesContent(model: model, state: state, sawNotebook: $sawNotebook, opened: opened)
                             .id(model.notesGeneration)
                             .frame(width: editing ? 320 : nil)
-                            .disabled(editing)
-                            .allowsHitTesting(!editing)
                     }
                     if let target = state.noteInPane {
                         NoteEditor(model: model, state: state, target: target, inline: true)
@@ -75,8 +73,9 @@ private struct NotesContent: View {
                     Button("Try again") { retry += 1 }.buttonStyle(WebButton())
                 }
             } else if ready {
-                let books = model.notebooks.filter { book in
-                    model.listChoices.hidden[.notes]?.contains(book.id) != true && (state.notebook == nil || state.notebook == book.id)
+                let books = model.orderedNotebooks.filter { book in
+                    model.listChoices.hidden[.notes]?.contains(book.id) != true &&
+                        (state.selectedNotebooks.isEmpty || state.selectedNotebooks.contains(book.id))
                 }
                 if !model.notebooks.isEmpty {
                     NoteBrowser(model: model, state: state, books: books, opened: $opened)
@@ -95,8 +94,13 @@ private struct NotesContent: View {
         .task(id: retry) {
             failed = false
             do {
+                let generation = model.notesGeneration
+                let owner = model.listChoices
                 try await model.readNotebooks()
-                if !Task.isCancelled {
+                if !Task.isCancelled, owner === model.listChoices, generation == model.notesGeneration {
+                    // Session refresh temporarily empties the model. Prune only after a full read.
+                    state.selectedNotebooks.formIntersection(model.notebooks.map(\.id))
+                    state.selectedNotebooks.subtract(model.listChoices.hidden[.notes] ?? [])
                     if !model.notebooks.isEmpty { sawNotebook = true }
                     ready = true
                 }
@@ -139,20 +143,12 @@ private struct NoteBrowser: View {
             HStack(spacing: 16) {
                 if wide || current == nil {
                     VStack(alignment: .leading, spacing: 8) {
-                        if let book = books.first, state.notebook != nil {
-                            HStack {
-                                Circle().fill(Color(hex: book.color)).frame(width: 8, height: 8)
-                                Text(book.name).line(.xs, .medium).foregroundStyle(Look.primaryText)
-                                Spacer()
-                                IconButton(icon: .x, name: "Show all notebooks", kind: .quiet, size: 16) {
-                                    state.notebook = nil
-                                }
-                            }
-                            .padding(.leading, 8)
-                            .background(Look.primary.opacity(0.1), in: .rect(cornerRadius: 8))
+                        if !state.selectedNotebooks.isEmpty, let first = books.first {
+                            filterLabel(first)
                         }
                         SearchField(text: $state.search, requests: state.searchRequests, prompt: "Search notes")
-                        results
+                            .disabled(editing)
+                        results.disabled(editing).allowsHitTesting(!editing)
                     }
                     .padding(.trailing, wide ? 17 : 0)
                     .frame(width: wide ? 320 : nil)
@@ -180,6 +176,9 @@ private struct NoteBrowser: View {
                         }
                 }
             }
+            .onChange(of: current?.id, initial: true) {
+                state.previewNotebook = current?.notebookId
+            }
             .onChange(of: state.searchRequests) {
                 if !wide { opened = nil }
             }
@@ -203,6 +202,38 @@ private struct NoteBrowser: View {
         }
     }
 
+    private func filterLabel(_ first: ItemList) -> some View {
+        let names = books.map(\.name).joined(separator: ", ")
+        return HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                ForEach(books.prefix(3), id: \.id) { book in
+                    Circle().fill(Color(hex: book.color)).frame(width: 8, height: 8)
+                }
+            }
+            .accessibilityHidden(true)
+            Group {
+                if books.count == 1 { Text(verbatim: first.name) }
+                else { Text("\(first.name) and \(books.count - 1) more") }
+            }
+            .line(.xs, .medium)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel(Text(verbatim: names))
+            IconButton(icon: .x, name: "Show all notebooks", kind: .quiet, size: 16, box: 28) {
+                state.changeNotebooks(model) {
+                    state.selectedNotebooks = []
+                    state.searchRequests += 1
+                }
+            }
+            .help("Show all notebooks")
+        }
+        .foregroundStyle(Look.primaryText)
+        .padding(4).padding(.leading, 8)
+        .background(Look.primary.opacity(0.1), in: .rect(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Show notes from")
+        .help(names)
+    }
+
     @ViewBuilder private var results: some View {
         if failed {
             EmptyPage(.triangleAlert, "Couldn’t load your notes") {
@@ -213,7 +244,10 @@ private struct NoteBrowser: View {
         } else if loaded != query {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if shown.isEmpty {
-            if state.search.isEmpty {
+            if state.search.isEmpty, state.selectedNotebooks.count == 1, let book = books.first {
+                EmptyPage(.stickyNote, "No notes in \(book.name)",
+                          book.canWrite && model.allowsNoteWrites ? "New notes go here while this notebook is selected." : nil)
+            } else if state.search.isEmpty {
                 EmptyPage(.stickyNote, "No notes yet")
             } else {
                 EmptyPage(.search, "No matching notes", "Search looks at titles and text of the notes shown here, on this device only.")
@@ -413,8 +447,7 @@ private struct NewNoteButton: View {
     }
 
     var body: some View {
-        let target = books.first { $0.id == state.activeNote?.draft.notebookId }
-            ?? books.first { $0.id == model.listChoices.defaults[.notes] } ?? books.first
+        let target = state.newNoteTarget(model)
         HStack(spacing: 0) {
             Button {
                 guard enabled else { return }
@@ -455,7 +488,7 @@ private struct NewNoteButton: View {
                     NewNotePicker(books: books, current: target.id) { id in
                         guard enabled, choosing, books.contains(where: { $0.id == id }) else { return }
                         choosing = false
-                        state.search = ""
+                        state.revealNote(in: id)
                         state.editor = .newNote(notebookID: id)
                     }
                     .onDisappear { if state.editor == nil { pickerFocused = true } }

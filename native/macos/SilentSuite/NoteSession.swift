@@ -8,6 +8,7 @@ final class NoteSession {
     let model: AppModel
     let account: AppModel.Account?
     let books: [ItemList]
+    @ObservationIgnored private weak var window: WindowState?
     private let owner: AccountPreferences
     private let session: SessionState?
     private let stored: Bool
@@ -32,15 +33,17 @@ final class NoteSession {
 
     init(model: AppModel, state: WindowState, target: EditorTarget) {
         self.model = model
+        window = state
         account = model.account
         owner = model.preferences
         session = model.session
         if case .note = target { stored = true } else { stored = false }
         let lists = state.writableNotebooks(model)
-        books = lists
+        if case .newNote(let id?, true) = target { books = lists.filter { $0.id == id } }
+        else { books = lists }
         let initial: NoteDraft
         switch target {
-        case .newNote(let requested?):
+        case .newNote(let requested?, _):
             // A disappearing destination must not redirect a new draft to the default notebook.
             initial = NoteDraft(notebookId: requested, title: "", text: "")
             if !lists.contains(where: { $0.id == requested }) {
@@ -61,7 +64,7 @@ final class NoteSession {
             keptID = change.changeId
             conflict = true
         default:
-            let preferred = lists.first { $0.id == model.listChoices.defaults[.notes] }
+            let preferred = state.newNoteTarget(model)
             initial = NoteDraft(notebookId: preferred?.id ?? lists.first?.id ?? "", title: "", text: "")
             blocked = lists.isEmpty
         }
@@ -128,6 +131,9 @@ final class NoteSession {
                 guard !blocked, account == model.account else { return }
                 switch response.result {
                 case .saved, .waiting:
+                    if (id == nil || copy), let window, window.activeNote === self, owner === model.preferences {
+                        window.revealNote(in: sent.notebookId)
+                    }
                     if case .waiting = response.result { queued = true } else { queued = false }
                     conflict = false
                     keptID = nil
@@ -322,7 +328,7 @@ extension NoteSession {
                 self.revision = moved.revision
                 saved = moved.draft
                 draft = moved.draft
-                if window.notebook == source.id { window.notebook = destination.id }
+                window.revealNote(in: destination.id)
                 window.editor = .note(moved)
                 return false
             }

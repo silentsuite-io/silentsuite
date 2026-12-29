@@ -92,7 +92,7 @@ private struct RootView: View {
             state.editor = nil
             state.editorHasChanges = false
             state.search = ""
-            state.notebook = nil
+            state.resetNotebookFilter()
         }
         .onAppear {
             // Install the monitor before the first Tab, even when no button has focus yet.

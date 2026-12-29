@@ -64,7 +64,7 @@ enum EditorTarget: Hashable, Identifiable {
     case new(Date, minutes: Range<Int>?)
     case existing(occurrenceID: String)
     case reschedule(id: String, revision: String, start: Date, end: Date, display: CalendarDisplay)
-    case newNote(notebookID: String?)
+    case newNote(notebookID: String?, fixed: Bool = false)
     case note(NoteDetails)
     case newTask
     case taskInRow(UUID)
@@ -90,17 +90,52 @@ final class WindowState {
                 if listEditing.field?.list == nil { listEditing.field = nil }
                 settingsTopic = nil
                 search = ""
-                notebook = nil
+                resetNotebookFilter()
                 preferences?.set(area == .admin ? WindowArea.calendar.rawValue : area.rawValue, forKey: Self.areaKey)
             }
         }
     }
     var search = ""
-    var notebook: String?
+    // Narrowing belongs to this visit. Visibility and the star are device preferences.
+    var selectedNotebooks: Set<String> = []
+    var previewNotebook: String?
 
-    func chooseNotebook(_ id: String, model: AppModel) {
-        model.listChoices.show(id, true, in: .notes, model: model)
-        notebook = notebook == id ? nil : id
+    func resetNotebookFilter() {
+        selectedNotebooks = []
+        previewNotebook = nil
+    }
+
+    func changeNotebooks(_ model: AppModel, _ change: @escaping @MainActor () -> Void) {
+        guard area == .notes, !model.isLocked, !isAskingToQuit, !model.preferences.signingOut else { return }
+        guard editor != nil else {
+            change()
+            return
+        }
+        guard noteInPane != nil, let note = activeNote, !note.moving, !note.deleting else { return }
+        Task {
+            await note.flush()
+            guard area == .notes, activeNote === note, noteInPane != nil, note.canPreview, !note.changed,
+                  !note.busy, !note.conflict, note.problem == nil, !isAskingToQuit else { return }
+            editor = nil
+            change()
+        }
+    }
+
+    func chooseNotebook(_ id: String, additive: Bool, model: AppModel) {
+        changeNotebooks(model) { [self] in
+            guard model.listChoices.ready, model.notebooks.contains(where: { $0.id == id }) else { return }
+            model.listChoices.show(id, true, in: .notes, model: model)
+            if additive {
+                selectedNotebooks.formSymmetricDifference([id])
+            } else {
+                selectedNotebooks = selectedNotebooks == [id] ? [] : [id]
+            }
+        }
+    }
+
+    func revealNote(in id: String) {
+        if !selectedNotebooks.isEmpty { selectedNotebooks.insert(id) }
+        search = ""
     }
 
     var mode = CalendarMode.week
@@ -135,9 +170,18 @@ final class WindowState {
     func writableNotebooks(_ model: AppModel) -> [ItemList] {
         guard model.allowsNoteWrites else { return [] }
         return model.notebooks.filter {
-            $0.canWrite && model.listChoices.hidden[.notes]?.contains($0.id) != true && (notebook == nil || notebook == $0.id)
+            $0.canWrite && model.listChoices.hidden[.notes]?.contains($0.id) != true
         }
     }
+
+    func newNoteTarget(_ model: AppModel) -> ItemList? {
+        let books = writableNotebooks(model)
+        let selected = books.filter { selectedNotebooks.contains($0.id) }
+        let candidates = selected.isEmpty ? books : selected
+        return candidates.first { $0.id == model.listChoices.defaults[.notes] }
+            ?? candidates.first { $0.id == previewNotebook } ?? candidates.first
+    }
+
     var isAskingToQuit = false
     var isSigningInAgain = false
     var firstImport: FirstImport?
@@ -433,7 +477,7 @@ final class WindowState {
     private func signOut(_ client: CoreClient, discardingChanges: Bool = false) async {
         do {
             try await client.signOut(discardWaitingChanges: discardingChanges)
-            notebook = nil
+            resetNotebookFilter()
             search = ""
             date = Clock.now
         } catch CoreError.WaitingChanges(let count) {

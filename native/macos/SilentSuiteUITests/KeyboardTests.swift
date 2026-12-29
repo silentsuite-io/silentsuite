@@ -13,6 +13,35 @@ final class KeyboardTests: AppTestCase {
         XCTFail("Expected keyboard focus on \(id)")
     }
 
+    func testNotebookFilterKeyboard() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let trip = noteRow("Lisbon in December", in: app)
+        let plan = noteRow("Planning", in: app)
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        app.buttons["Personal Notes"].firstMatch.click()
+        XCTAssertTrue(plan.waitForNonExistence(timeout: 5))
+        let work = "notebook-filter-work-notes"
+        for _ in 0..<90 {
+            if controls().contains(where: { $0.hasFocus && $0.text.contains(work) }) { break }
+            app.typeKey(.tab, modifierFlags: [])
+        }
+        waitForFocus(work)
+        app.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        XCTAssertTrue(trip.exists)
+        XCTAssertTrue(app.buttons[work].isSelected)
+        app.typeKey(.return, modifierFlags: .control)
+        XCTAssertTrue(plan.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(trip.exists)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        XCTAssertFalse(trip.exists)
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["All notebooks"].isSelected)
+    }
+
     func testNoteActionsByKeyboard() {
         let app = launchDemo()
         app.buttons["Notes"].click()

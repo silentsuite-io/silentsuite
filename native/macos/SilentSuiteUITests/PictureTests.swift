@@ -344,6 +344,40 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(focused("Contacts"), app.debugDescription)
         take("shell-focus-navigation")
 
+        func takeNotebookFilters(width: Int) {
+            let narrow = width == 768
+            let expand = app.buttons["Expand sidebar"]
+            let collapse = app.buttons["Collapse sidebar"]
+            let trip = noteRow("Lisbon in December", in: app)
+            let plan = noteRow("Planning", in: app)
+            let clear = app.buttons["Show all notebooks"]
+            if narrow { expand.click() }
+            let work = app.buttons["notebook-filter-work-notes"]
+            XCTAssertTrue(work.waitForExistence(timeout: 5))
+            work.click()
+            XCTAssertTrue(trip.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(plan.waitForExistence(timeout: 5))
+            XCTAssertTrue(work.isSelected)
+            if narrow { collapse.click() }
+            XCTAssertTrue(clear.waitForExistence(timeout: 5))
+            take("notes-notebook", width: width)
+
+            if narrow { expand.click() }
+            app.buttons["Open Personal Notes actions"].click()
+            app.buttons["Add to selection"].click()
+            XCTAssertTrue(trip.waitForExistence(timeout: 5))
+            XCTAssertTrue(plan.exists)
+            XCTAssertTrue(work.isSelected)
+            XCTAssertTrue(app.buttons["Personal Notes"].firstMatch.isSelected)
+            if narrow { collapse.click() }
+            XCTAssertTrue((narrow ? expand : collapse).waitForExistence(timeout: 5))
+            XCTAssertTrue(window.frame.contains(clear.frame))
+            XCTAssertEqual(window.frame.width, CGFloat(width), accuracy: 1)
+            take("notes-filter", width: width)
+            clear.click()
+            XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+        }
+
         func takeNotePreview(width: Int) {
             noteRow("Lisbon in December", in: app).click()
             XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
@@ -418,11 +452,7 @@ final class PictureTests: AppTestCase {
                 XCTAssertFalse(app.buttons["move-note"].exists)
                 app.buttons["Done"].firstMatch.click()
                 XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
-                app.buttons["Work"].firstMatch.click()
-                XCTAssertTrue(noteRow("Lisbon in December", in: app).waitForNonExistence(timeout: 5))
-                take("notes-notebook")
-                app.buttons["All notebooks"].click()
-                XCTAssertTrue(noteRow("Lisbon in December", in: app).waitForExistence(timeout: 5))
+                takeNotebookFilters(width: 1280)
                 let field = app.textFields["search"]
                 type("plan", into: field)
                 XCTAssertTrue(noteRow("Empty page", in: app).waitForNonExistence(timeout: 5))
@@ -560,6 +590,7 @@ final class PictureTests: AppTestCase {
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Lisbon in December", in: app).waitForExistence(timeout: 5))
         takeNotePreview(width: 768)
+        takeNotebookFilters(width: 768)
         app.buttons["Settings"].firstMatch.click()
         let back = app.buttons["settings-back"]
         for name in ["account", "calendar", "region", "appearance", "import", "experimental"] {

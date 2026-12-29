@@ -34,8 +34,8 @@ struct CalendarWindow: View {
                 .disabled(editingInPlace)
             Sidebar(model: model, state: state)
                 .focusSection()
-                .disabled(editingInPlace)
-                .allowsHitTesting(!editingInPlace)
+                .disabled(state.editingTaskRow)
+                .allowsHitTesting(!state.editingTaskRow)
             VStack(spacing: 0) {
                 PageBar(model: model, state: state)
                     .focusSection()
