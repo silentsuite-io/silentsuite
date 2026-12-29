@@ -512,6 +512,92 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(app.buttons["Agenda"].isSelected)
     }
 
+    func testFreeChoicesStayWithTheHostedLogin() {
+        let app = launchDemo()
+        openDemoFreePlan(app)
+        let picker = app.popUpButtons["free-list-calendar"]
+        picker.click()
+        XCTAssertTrue(picker.menuItems["Familie"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertEqual(picker.value as? String, "Personal")
+        pick("Work", from: "free-list-calendar", in: app)
+        let work = NSPredicate(format: "enabled == true AND value == %@", "Work")
+        wait(for: [expectation(for: work, evaluatedWith: picker)], timeout: 5)
+
+        func note(_ index: Int) -> XCUIElement { app.checkBoxes["free-note-\(index)"] }
+        XCTAssertEqual(app.checkBoxes.matching(NSPredicate(format: "identifier BEGINSWITH 'free-note-'")).count, 12)
+        for index in 0..<10 {
+            let item = note(index)
+            if index == 5 || index == 9 { note(index - 1).scroll(byDeltaX: 0, deltaY: -180) }
+            XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual(item.value as? Int, 0)
+            item.click()
+            let checked = NSPredicate(format: "enabled == true AND value == 1")
+            wait(for: [expectation(for: checked, evaluatedWith: item)], timeout: 5)
+        }
+        XCTAssertFalse(note(10).isEnabled)
+        XCTAssertFalse(note(11).isEnabled)
+        note(9).click()
+        XCTAssertTrue(note(10).wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        app.buttons["settings-security"].click()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
+        app.buttons["settings-subscription"].click()
+        wait(for: [expectation(for: work, evaluatedWith: picker)], timeout: 5)
+        XCTAssertEqual(note(0).value as? Int, 1)
+        XCTAssertEqual(note(9).value as? Int, 0)
+
+        for username in ["hosted", "read-only", "unconfirmed"] {
+            app.typeKey("1", modifierFlags: [.command, .option])
+            changeAccount(to: username, shows: nil, in: app)
+            XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+            app.typeKey(",", modifierFlags: .command)
+            let topic = app.buttons["settings-subscription"]
+            XCTAssertTrue(topic.waitForExistence(timeout: 5))
+            topic.click()
+            XCTAssertTrue(text("Account access", in: app).waitForExistence(timeout: 5))
+            XCTAssertFalse(picker.exists)
+            XCTAssertFalse(note(0).exists)
+            XCTAssertFalse(app.staticTexts["free-percent"].exists)
+        }
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "free", server: "https://sync.example.com", in: app)
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["settings-security"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["settings-subscription"].exists)
+        XCTAssertFalse(picker.exists)
+        XCTAssertFalse(note(0).exists)
+    }
+
+    func testLostFreeChoiceResponseReadsBackTheConfirmedValue() {
+        let app = launchDemo(arguments: ["--lose-free-response"])
+        openDemoFreePlan(app)
+        let note = app.checkBoxes["free-note-0"]
+        note.click()
+        let failure = app.staticTexts["free-error"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 5))
+        let checked = NSPredicate(format: "enabled == true AND value == 1")
+        wait(for: [expectation(for: checked, evaluatedWith: note)], timeout: 5)
+        let refresh = app.buttons["free-refresh"]
+        XCTAssertTrue(refresh.waitForExistence(timeout: 5))
+        refresh.click()
+        XCTAssertTrue(failure.waitForNonExistence(timeout: 5))
+        wait(for: [expectation(for: checked, evaluatedWith: note)], timeout: 5)
+        XCTAssertEqual(app.checkBoxes["free-note-1"].value as? Int, 0)
+    }
+
+    func testFreeChoiceGuardsNavigationAndQuit() {
+        let app = launchDemo(arguments: ["--slow-free-choice"])
+        openDemoFreePlan(app)
+        pick("Work", from: "free-list-calendar", in: app)
+        XCTAssertFalse(app.buttons["settings-security"].isEnabled)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        app.typeKey("q", modifierFlags: .command)
+        let picker = app.popUpButtons["free-list-calendar"]
+        let work = NSPredicate(format: "enabled == true AND value == %@", "Work")
+        wait(for: [expectation(for: work, evaluatedWith: picker)], timeout: 10)
+        XCTAssertTrue(app.buttons["settings-security"].isEnabled)
+    }
+
     func testSubscriptionOnlyForHostedAccount() {
         let app = launchDemo()
         changeAccount(to: "hosted", in: app)

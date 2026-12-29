@@ -84,6 +84,7 @@ final class WindowState {
         didSet { preferences?.set(language.rawValue, forKey: "appLanguage") }
     }
     var settingsTopic: SettingsTopic?
+    var choosingFreePlan = false
     var area = WindowArea.calendar {
         didSet {
             if area != oldValue {
@@ -459,7 +460,7 @@ final class WindowState {
 
     func signOut(_ model: AppModel) async {
         let preferences = model.preferences
-        guard !preferences.signingOut, !editingInPlace, model.offlineCopyTarget == nil, model.importID == nil else { return }
+        guard !preferences.signingOut, !choosingFreePlan, !editingInPlace, model.offlineCopyTarget == nil, model.importID == nil else { return }
         preferences.signingOut = true
         defer { preferences.signingOut = false }
         await preferences.pending?.value

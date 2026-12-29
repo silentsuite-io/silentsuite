@@ -126,3 +126,14 @@
 "Import stopped. Check the latest changes and review the files again." = "Importazione interrotta. Controlla le ultime modifiche e ricontrolla i file.";
 "Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored." = "Il tuo account è attualmente in sola lettura, quindi non è ancora possibile creare il tuo primo blocco appunti. Verrà creato quando l’accesso in scrittura sarà ripristinato.";
 "Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none." = "Il tuo primo blocco appunti non è stato creato: non è stato possibile caricare dal server l’elenco dei tuoi blocchi appunti, e un blocco appunti viene creato solo dopo aver verificato che non ne hai.";
+"Storage" = "Spazio";
+"Shared with you" = "Condivisi con te";
+"Check storage and collections" = "Controlla spazio e raccolte";
+"Choose which collections to use on Free. Your other collections stay available to read and export. Extra incoming shares are paused." = "Scegli quali raccolte usare con Free. Le altre restano leggibili ed esportabili. Le altre raccolte condivise con te vengono sospese.";
+"Choose a collection" = "Scegli una raccolta";
+"Couldn’t confirm your choices. Check your connection and try again." = "Impossibile confermare le tue scelte. Controlla la connessione e riprova.";
+"Choose up to 10 notes to edit on Free. The rest stay readable." = "Scegli fino a 10 note da modificare con Free. Le altre restano leggibili.";
+"Your plan" = "Il tuo piano";
+"Notebook" = "Blocco appunti";
+"Untitled" = "Senza titolo";
+"This choice doesn’t enable editing hosted notes on this Mac." = "Questa scelta non abilita la modifica delle note ospitate su questo Mac.";

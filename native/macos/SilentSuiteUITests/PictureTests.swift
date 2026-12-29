@@ -540,6 +540,16 @@ final class PictureTests: AppTestCase {
             XCTAssertTrue(window.frame.contains(app.buttons["connections-manage"].frame))
             take("settings-import-connected", width: width)
         }
+        func takeFreePlan(width: Int) {
+            openDemoFreePlan(app)
+            XCTAssertEqual(window.frame.width, CGFloat(width), accuracy: 1)
+            let picker = app.popUpButtons["free-list-calendar"]
+            let first = app.checkBoxes["free-note-0"]
+            XCTAssertTrue(window.frame.contains(picker.frame))
+            XCTAssertTrue(window.frame.contains(first.frame))
+            XCTAssertLessThan(picker.frame.maxY, first.frame.minY)
+            take("settings-free", width: width)
+        }
         func takeSignIn(width: Int) {
             signOut(app)
             let username = app.textFields["username"]
@@ -563,6 +573,7 @@ final class PictureTests: AppTestCase {
             app.buttons["Hide password"].click()
         }
         takeConnections(width: 1280)
+        takeFreePlan(width: 1280)
         takeSignIn(width: 1280)
 
         app.launchArguments = ["--demo", "--narrow-window"]
@@ -623,6 +634,7 @@ final class PictureTests: AppTestCase {
             back.click()
         }
         takeConnections(width: 768)
+        takeFreePlan(width: 768)
         takeSignIn(width: 768)
     }
 }

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+/// SettingsPage owns this for one login. Only Subscription fetches the choice inventories.
+@MainActor @Observable
+final class SettingsAccount {
+    struct Request: Equatable {
+        let session: SessionState?
+        let owner: ObjectIdentifier
+        let signingOut: Bool
+        let subscription: Bool
+        let sync: SyncStatus?
+        let generation: Int
+        let refresh: Int
+    }
+
+    struct Choices {
+        let id = UUID()
+        let request: Request
+        let lists: FreeLists
+        let notes: FreeNotes?
+    }
+
+    private(set) var details: DesktopAccount?
+    private(set) var loading = true
+    private(set) var choices: Choices?
+    private(set) var readFailed = false
+    private(set) var writeFailed = false
+    private var refresh = 0
+    private var confirmed = false
+
+    func request(_ model: AppModel, _ state: WindowState) -> Request {
+        let subscription = state.area == .settings && state.settingsTopic == .subscription
+        return Request(session: model.session, owner: ObjectIdentifier(model.preferences),
+                       signingOut: model.preferences.signingOut, subscription: subscription,
+                       sync: subscription ? model.sync : nil,
+                       generation: subscription ? model.listGeneration : 0, refresh: refresh)
+    }
+
+    private func current(_ key: Request, _ model: AppModel, _ state: WindowState) -> Bool {
+        !Task.isCancelled && state.area == .settings && key == request(model, state) &&
+            model.account != nil && !model.isLocked && !model.hasEnded && !model.preferences.signingOut
+    }
+
+    func showsFreePlan(_ model: AppModel, _ state: WindowState) -> Bool {
+        guard case .signedIn(_, _, true, .readWrite, _) = model.session else { return false }
+        return !model.isLocked && state.area == .settings && state.settingsTopic == .subscription &&
+            details?.plan == "free" && details?.trialDaysLeft == nil
+    }
+
+    private func ready(_ sync: SyncStatus?) -> Bool {
+        guard let sync else { return false }
+        return sync.phase == .idle && sync.lastSynced != nil && sync.waitingChanges == 0 &&
+            (sync.copyState == .kept || sync.copyState == .notKept)
+    }
+
+    func reload() {
+        writeFailed = false
+        refresh += 1
+    }
+
+    func load(_ model: AppModel, _ state: WindowState) async {
+        guard !Task.isCancelled else { return }
+        let key = request(model, state)
+        confirmed = false
+        guard current(key, model, state), let session = key.session else { loading = false; return }
+        guard !state.choosingFreePlan else { return }
+        if !key.subscription {
+            choices = nil
+            writeFailed = false
+            if details != nil { loading = false; return }
+        }
+        loading = true
+        defer { if !Task.isCancelled && !state.choosingFreePlan { loading = false } }
+        if key.sync?.phase == .syncing { return }
+        let info = try? await model.client.accountDetails()
+        guard current(key, model, state) else { return }
+        // accountDetails has no session argument. Check the login again before publishing it.
+        guard (try? await model.client.sessionState()) == session, current(key, model, state) else {
+            if current(key, model, state) { readFailed = true }
+            return
+        }
+        readFailed = info == nil
+        guard let info else { return }
+        details = info
+        guard showsFreePlan(model, state) else { choices = nil; return }
+        guard ready(key.sync) else { readFailed = true; return }
+        // Keep confirmed values on screen during refresh. A failed read cannot authorize a write.
+        let lists = try? await model.client.freeLists(session: session)
+        guard current(key, model, state) else { return }
+        guard let lists else { readFailed = true; return }
+        let notes = try? await model.client.freeNotes(session: session)
+        guard current(key, model, state) else { return }
+        guard notes == nil || notes?.revision == lists.revision else { readFailed = true; return }
+        let previous = choices?.lists.revision == lists.revision ? choices?.notes : nil
+        choices = Choices(request: key, lists: lists, notes: notes ?? previous)
+        confirmed = true
+        readFailed = notes == nil
+    }
+
+    func canChoose(_ snapshot: Choices, _ model: AppModel, _ state: WindowState) -> Bool {
+        confirmed && choices?.id == snapshot.id && current(snapshot.request, model, state) &&
+            showsFreePlan(model, state) && ready(model.sync) &&
+            !loading && !state.choosingFreePlan && !state.isAskingToQuit && !state.isSigningInAgain &&
+            state.editor == nil && state.firstImport == nil && model.importID == nil && model.offlineCopyTarget == nil &&
+            !model.failed && model.waiting.isEmpty && !state.listEditing.busy && state.listEditing.field == nil
+    }
+
+    enum Change {
+        case list(String)
+        case notes([String])
+    }
+
+    func choose(_ change: Change, from snapshot: Choices, model: AppModel, state: WindowState) {
+        guard canChoose(snapshot, model, state), let session = snapshot.request.session else { return }
+        confirmed = false
+        state.choosingFreePlan = true
+        loading = true
+        writeFailed = false
+        Task {
+            // A response can be lost after the server commits. Re-read once idle, never replay.
+            defer {
+                state.choosingFreePlan = false
+                refresh += 1
+            }
+            let outcome: ListStatus?
+            do {
+                if CommandLine.arguments.contains("--demo") && CommandLine.arguments.contains("--slow-free-choice") {
+                    try await Task.sleep(for: .seconds(3))
+                }
+                guard try await model.client.sessionState() == session,
+                      current(snapshot.request, model, state),
+                      try await model.client.syncStatus() == snapshot.request.sync,
+                      current(snapshot.request, model, state), showsFreePlan(model, state),
+                      model.waiting.isEmpty, !model.failed, !state.isAskingToQuit, !state.isSigningInAgain else {
+                    writeFailed = true
+                    return
+                }
+                switch change {
+                case .list(let id):
+                    guard snapshot.lists.lists.contains(where: { $0.id == id && !$0.selected }) else { return }
+                    outcome = try await model.client.chooseFreeList(session: session, revision: snapshot.lists.revision, id: id)
+                case .notes(let ids):
+                    guard !readFailed, let notes = snapshot.notes, notes.notes.count > 10, ids.count <= 10,
+                          Set(ids).count == ids.count, Set(ids).isSubset(of: notes.notes.map(\.id)) else { return }
+                    outcome = try await model.client.chooseFreeNotes(session: session, revision: notes.revision,
+                                                                    previous: notes.noteRevision, ids: ids)
+                }
+            } catch {
+                outcome = nil
+            }
+            guard snapshot.request.owner == ObjectIdentifier(model.preferences),
+                  session == model.session, showsFreePlan(model, state) else { return }
+            // The demo can drop the acknowledgement after the in-memory change succeeds.
+            let lost = CommandLine.arguments.contains("--demo") && CommandLine.arguments.contains("--lose-free-response")
+            writeFailed = outcome != .done || lost
+        }
+    }
+}

@@ -5,8 +5,8 @@ struct SettingsDetail: View {
     let model: AppModel
     let state: WindowState
     let topic: SettingsTopic
-    let details: DesktopAccount?
-    let loading: Bool
+    let account: SettingsAccount
+    private var details: DesktopAccount? { account.details }
     @State private var guiding = false
     @State private var stackImportActions = false
     @FocusState private var guideFocused: Bool
@@ -52,7 +52,7 @@ struct SettingsDetail: View {
                     detailText("Compare the fingerprint with another device to verify that both use the same encrypted account. Share it only over a separate, trusted channel.")
                     if let fingerprint = details?.fingerprint, !fingerprint.isEmpty {
                         Fingerprint(fingerprint: fingerprint)
-                    } else if loading {
+                    } else if account.loading {
                         ProgressView().controlSize(.small)
                     } else {
                         detailText("Fingerprint unavailable")
@@ -74,8 +74,12 @@ struct SettingsDetail: View {
             case .subscription:
                 card("Subscription") {
                     value("Account access", access)
-                    value("Plan", status)
-                    if let percent = details?.storagePercent {
+                    value("Your plan", status)
+                    if account.showsFreePlan(model, state) {
+                        FreePlanChoices(model: model, state: state, account: account)
+                    } else if account.readFailed && !account.loading && !model.hasEnded {
+                        Button("Try Again", action: account.reload)
+                    } else if let percent = details?.storagePercent {
                         value("Storage used", "\(percent)%")
                         ProgressView(value: Double(percent), total: 100).accessibilityLabel("Storage used")
                     }

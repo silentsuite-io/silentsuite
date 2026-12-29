@@ -126,3 +126,14 @@
 "Import stopped. Check the latest changes and review the files again." = "Import gestoppt. Prüfe die letzten Änderungen und die Dateien erneut.";
 "Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored." = "Dein Konto ist derzeit schreibgeschützt, daher kann dein erstes Notizbuch noch nicht erstellt werden. Es wird erstellt, sobald der Schreibzugriff wiederhergestellt ist.";
 "Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none." = "Dein erstes Notizbuch wurde nicht erstellt: Die Liste deiner Notizbücher konnte nicht vom Server geladen werden, und ein Notizbuch wird erst erstellt, wenn geprüft ist, dass du noch keines hast.";
+"Storage" = "Speicher";
+"Shared with you" = "Mit dir geteilt";
+"Check storage and collections" = "Speicher und Sammlungen prüfen";
+"Choose which collections to use on Free. Your other collections stay available to read and export. Extra incoming shares are paused." = "Wähle, welche Sammlungen du mit Free nutzt. Deine anderen Sammlungen kannst du weiter lesen und exportieren. Weitere mit dir geteilte Sammlungen pausieren.";
+"Choose a collection" = "Sammlung wählen";
+"Couldn’t confirm your choices. Check your connection and try again." = "Deine Auswahl konnte nicht bestätigt werden. Prüfe die Verbindung und versuche es erneut.";
+"Choose up to 10 notes to edit on Free. The rest stay readable." = "Wähle bis zu 10 Notizen, die du mit Free bearbeitest. Die übrigen bleiben lesbar.";
+"Your plan" = "Dein Tarif";
+"Notebook" = "Notizbuch";
+"Untitled" = "Ohne Titel";
+"This choice doesn’t enable editing hosted notes on this Mac." = "Mit dieser Auswahl kannst du gehostete Notizen auf diesem Mac weiterhin nicht bearbeiten.";

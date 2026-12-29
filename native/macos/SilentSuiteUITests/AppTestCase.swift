@@ -392,6 +392,23 @@ class AppTestCase: XCTestCase {
         wait(for: [expectation(for: changed, evaluatedWith: toggle)], timeout: 30)
     }
 
+    func openDemoFreePlan(_ app: XCUIApplication) {
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "free", shows: nil, in: app)
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Settings"].firstMatch.click()
+        let topic = app.buttons["settings-subscription"]
+        XCTAssertTrue(topic.waitForExistence(timeout: 5))
+        topic.click()
+        let calendar = app.popUpButtons["free-list-calendar"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(calendar.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertEqual(calendar.value as? String, "Personal")
+        XCTAssertTrue(text("82%", in: app).exists)
+        XCTAssertTrue(app.checkBoxes["free-note-0"].isHittable)
+        XCTAssertFalse(app.staticTexts["free-error"].exists)
+    }
+
     func signOut(_ app: XCUIApplication) {
         app.menuBars.menuBarItems["Account"].click()
         app.menuBars.menuItems["Sign Out"].click()

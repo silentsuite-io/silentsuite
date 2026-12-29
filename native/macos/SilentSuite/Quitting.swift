@@ -78,7 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func close() {
-        guard model?.importID == nil, state?.activeNote?.moving != true else { return }
+        guard state?.choosingFreePlan != true, model?.importID == nil, state?.activeNote?.moving != true else { return }
         guard model?.reminders.areShown == true else { return quit() }
         if windows.count == 1 { window?.orderOut(nil) }
     }
@@ -88,13 +88,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         // Nothing comes over what is open. If the click started the app, nobody is signed in yet.
         guard let model, let state, model.username != nil, !model.isLocked, windows.count == 1,
-              state.editor == nil, state.firstImport == nil, !state.isSigningInAgain, model.offlineCopyTarget == nil, model.importID == nil else { return }
+              !state.choosingFreePlan, state.editor == nil, state.firstImport == nil, !state.isSigningInAgain,
+              model.offlineCopyTarget == nil, model.importID == nil else { return }
         state.area = area
         state.editor = target
     }
 
     func quit() {
-        guard model?.offlineCopyTarget == nil, model?.importID == nil, state?.activeNote?.moving != true else { return }
+        guard state?.choosingFreePlan != true, model?.offlineCopyTarget == nil, model?.importID == nil, state?.activeNote?.moving != true else { return }
         guard let model, let state, hasChanges else { return quitNow() }
         if let note = state.activeNote, note.changed || note.busy {
             guard !state.isAskingToQuit else { return }
@@ -116,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if model?.offlineCopyTarget != nil || model?.importID != nil { return .terminateCancel }
+        if state?.choosingFreePlan == true || model?.offlineCopyTarget != nil || model?.importID != nil { return .terminateCancel }
         if mayQuit || !hasChanges { return .terminateNow }
         quit()
         return .terminateCancel

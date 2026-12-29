@@ -48,8 +48,7 @@ struct SettingsPage: View {
     let state: WindowState
     let contentFocused: FocusState<Bool>.Binding
     @State private var hovered: SettingsTopic?
-    @State private var details: DesktopAccount?
-    @State private var loading = true
+    @State private var account = SettingsAccount()
 
     var body: some View {
         GeometryReader { proxy in
@@ -83,7 +82,7 @@ struct SettingsPage: View {
                                     .focusSection()
                             }
                             if wide || state.settingsTopic != nil {
-                                SettingsDetail(model: model, state: state, topic: topic, details: details, loading: loading)
+                                SettingsDetail(model: model, state: state, topic: topic, account: account)
                                     .id(topic)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .focusSection()
@@ -102,12 +101,8 @@ struct SettingsPage: View {
                 }
             }
         }
-        .task {
-            defer { loading = false }
-            guard !model.hasEnded, !model.isLocked, let owner = model.account else { return }
-            let account = try? await model.client.accountDetails()
-            guard !Task.isCancelled, owner == model.account, !model.hasEnded, !model.isLocked else { return }
-            details = account
+        .task(id: account.request(model, state)) {
+            await account.load(model, state)
         }
         .background(Look.background)
         .foregroundStyle(Look.foreground)
@@ -169,13 +164,13 @@ struct SettingsPage: View {
                                 HStack(spacing: 4) {
                                     Text(state.language.text(topic.title)).line(.sm, selected || !wide ? .medium : .normal)
                                         .foregroundStyle(selected || over || !wide ? Look.foreground : Look.muted)
-                                    if wide, topic == .subscription, let days = details?.trialDaysLeft {
+                                    if wide, topic == .subscription, let days = account.details?.trialDaysLeft {
                                         Text(days == 1 ? "· 1 day left" : "· \(days) days left")
                                             .line(.xs).foregroundStyle(Look.Shade.amber500)
                                     }
                                 }
                                 if !wide {
-                                    if topic == .subscription, let days = details?.trialDaysLeft {
+                                    if topic == .subscription, let days = account.details?.trialDaysLeft {
                                         Text(days == 1 ? "Free trial · 1 day left" : "Free trial · \(days) days left")
                                             .line(.xs).foregroundStyle(Look.muted)
                                     } else {

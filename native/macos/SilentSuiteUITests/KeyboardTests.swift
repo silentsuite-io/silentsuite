@@ -13,6 +13,30 @@ final class KeyboardTests: AppTestCase {
         XCTFail("Expected keyboard focus on \(id)")
     }
 
+    func testFreeChoicesByKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        openDemoFreePlan(app)
+        func tabTo(_ id: String) {
+            for _ in 0..<45 {
+                if controls().contains(where: { $0.hasFocus && $0.text.contains(id) }) { return }
+                app.typeKey(.tab, modifierFlags: [])
+            }
+            waitForFocus(id)
+        }
+        tabTo("free-list-calendar")
+        app.typeKey(.space, modifierFlags: [])
+        let picker = app.popUpButtons["free-list-calendar"]
+        XCTAssertTrue(picker.menuItems["Work"].waitForExistence(timeout: 5))
+        app.typeKey("w", modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        let work = NSPredicate(format: "enabled == true AND value == %@", "Work")
+        wait(for: [expectation(for: work, evaluatedWith: picker)], timeout: 5)
+        tabTo("free-note-0")
+        app.typeKey(.space, modifierFlags: [])
+        let checked = NSPredicate(format: "enabled == true AND value == 1")
+        wait(for: [expectation(for: checked, evaluatedWith: app.checkBoxes["free-note-0"])], timeout: 5)
+    }
+
     func testManageNotebooksByKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         app.buttons["Notes"].click()

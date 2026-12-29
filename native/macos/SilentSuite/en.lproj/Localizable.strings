@@ -126,3 +126,14 @@
 "Import stopped. Check the latest changes and review the files again." = "Import stopped. Check the latest changes and review the files again.";
 "Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored." = "Your account is currently read-only, so your first notebook can’t be created yet. Notes creates it once write access is restored.";
 "Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none." = "Your first notebook was not created: Notes could not load your notebook list from the server, and it creates one only after checking that you have none.";
+"Storage" = "Storage";
+"Shared with you" = "Shared with you";
+"Check storage and collections" = "Check storage and collections";
+"Choose which collections to use on Free. Your other collections stay available to read and export. Extra incoming shares are paused." = "Choose which collections to use on Free. Your other collections stay available to read and export. Extra incoming shares are paused.";
+"Choose a collection" = "Choose a collection";
+"Couldn’t confirm your choices. Check your connection and try again." = "Couldn’t confirm your choices. Check your connection and try again.";
+"Choose up to 10 notes to edit on Free. The rest stay readable." = "Choose up to 10 notes to edit on Free. The rest stay readable.";
+"Your plan" = "Your plan";
+"Notebook" = "Notebook";
+"Untitled" = "Untitled";
+"This choice doesn’t enable editing hosted notes on this Mac." = "This choice doesn’t enable editing hosted notes on this Mac.";
