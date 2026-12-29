@@ -22,7 +22,7 @@ private enum SharingRead<Item> {
 
 private struct SharingRow: Identifiable {
     let list: SharingList
-    let number: Int
+    let name: String
     var people: SharingRead<SharingMember> = .loading
     var invites: SharingRead<SentInvitation> = .loading
     var id: String { list.listId }
@@ -50,8 +50,12 @@ struct SharingSettings: View {
     private struct Request: Equatable {
         let session: SessionState
         let owner: ObjectIdentifier
-        let generation: Int
         let refresh: Int
+    }
+
+    private struct InventoryRead: Equatable {
+        let request: Request?
+        let generation: Int
     }
 
     private struct Presentation: Identifiable {
@@ -64,6 +68,7 @@ struct SharingSettings: View {
     @State private var invite: Presentation?
     @State private var refresh = 0
     @State private var displayed: Request?
+    @State private var checkedGeneration: Int?
     @State private var rows: [SharingRow] = []
     @State private var failed = false
     @State private var loading = true
@@ -75,29 +80,21 @@ struct SharingSettings: View {
         guard state.area == .settings, state.settingsTopic == .sharing, !state.isSigningInAgain,
               !model.isLocked, !model.preferences.signingOut, let session = model.session,
               case .signedIn(_, _, _, let access, _) = session, access != .unconfirmed else { return nil }
-        return Request(session: session, owner: ObjectIdentifier(model.preferences),
-                       generation: model.listGeneration, refresh: refresh)
+        return Request(session: session, owner: ObjectIdentifier(model.preferences), refresh: refresh)
     }
 
     private var writable: Bool {
         guard case .signedIn(_, _, false, .readWrite, _) = model.session else { return false }
-        return !loading && !failed && request != nil && displayed == request &&
+        return !loading && !failed && request != nil && displayed == request && checkedGeneration == model.listGeneration &&
             model.sync?.phase == .idle && !model.failed && state.canOpenAccountSettings(model)
     }
 
     private func startInvite(only selected: SharingRow? = nil) {
         guard let key = request, writable, invite == nil, !state.navigationBlocked else { return }
         var targets: [InviteTarget] = []
-        var used: [ListKind: Set<String>] = [:]
         for row in rows where row.canInvite {
             let kind = row.list.kind
-            let base = name(row)
-            var title = base
-            var number = 1
-            while !used[kind, default: []].insert(title).inserted {
-                number += 1
-                title = "\(base) (\(number))"
-            }
+            let title = row.name
             if let selected, selected.id != row.id { continue }
             let existing = row.people.items.map(\.username) + row.invites.items.map(\.username)
             targets.append(InviteTarget(id: row.id, kind: kind, name: title,
@@ -108,18 +105,32 @@ struct SharingSettings: View {
         invite = Presentation(key: key, targets: targets, single: selected != nil)
     }
 
-    private func load(_ key: Request?) async {
-        @MainActor func current() -> Bool { !Task.isCancelled && key == request }
+    private func load(_ read: InventoryRead) async {
+        @MainActor func current() -> Bool {
+            !Task.isCancelled && read.request == request && read.generation == model.listGeneration
+        }
         guard current() else { return }
-        displayed = nil
+        guard let key = read.request else {
+            displayed = nil
+            invite = nil
+            rows = []
+            return
+        }
+        let inventory = try? await model.client.sharingLists(session: key.session)
+        guard current() else { return }
+        checkedGeneration = read.generation
+        // Item edits also increment listGeneration. Only changes to the collections themselves
+        // invalidate the form and member snapshot. Explicit refresh always reads both again.
+        if displayed == key, !failed, !loading, let inventory,
+           inventory.sorted(by: { $0.listId < $1.listId }) == rows.map(\.list).sorted(by: { $0.listId < $1.listId }) {
+            return
+        }
+        invite = nil
         expanded = nil
         showAll = false
         rows = []
         loading = true
         failed = false
-        guard let key else { return }
-        let inventory = try? await model.client.sharingLists(session: key.session)
-        guard current() else { return }
         displayed = key
         guard let inventory else {
             failed = true
@@ -127,9 +138,19 @@ struct SharingSettings: View {
             return
         }
         var counts: [ListKind: Int] = [:]
+        var used: [ListKind: Set<String>] = [:]
         rows = inventory.map { list in
             counts[list.kind, default: 0] += 1
-            return SharingRow(list: list, number: counts[list.kind, default: 1])
+            let index = counts[list.kind, default: 1]
+            let fallback = language.string(label(list.kind, plural: false)) + (index > 1 ? " \(index)" : "")
+            let base = list.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : list.name
+            var title = base
+            var number = 1
+            while !used[list.kind, default: []].insert(title).inserted {
+                number += 1
+                title = "\(base) (\(number))"
+            }
+            return SharingRow(list: list, name: title)
         }
         let sent = try? await model.client.sentInvitations(session: key.session)
         guard current() else { return }
@@ -149,6 +170,7 @@ struct SharingSettings: View {
 
     var body: some View {
         let key = request
+        let read = InventoryRead(request: key, generation: model.listGeneration)
         VStack(alignment: .leading, spacing: 24) {
             HStack(spacing: 8) {
                 Icon(.lock, 16)
@@ -243,7 +265,7 @@ struct SharingSettings: View {
                 heading("sharing.unknownMembers").accessibilityIdentifier("sharing-unavailable")
             }
         }
-        .task(id: key) { await load(key) }
+        .task(id: read) { await load(read) }
         .sheet(item: $invite) { item in
             InviteSheet(model: model, state: state, session: item.key.session,
                         targets: item.targets, single: item.single,
@@ -343,13 +365,8 @@ struct SharingSettings: View {
         return ""
     }
 
-    private func name(_ row: SharingRow) -> String {
-        let fallback = language.string(label(row.list.kind, plural: false)) + (row.number > 1 ? " \(row.number)" : "")
-        return row.list.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : row.list.name
-    }
-
     @ViewBuilder private func collection(_ row: SharingRow) -> some View {
-        let name = self.name(row)
+        let name = row.name
         let open = expanded == row.id
         let description = summary(row) + incompleteRead(row)
         Button { expanded = open ? nil : row.id } label: {

@@ -69,7 +69,6 @@ struct InviteSheet: View {
         guard !state.sendingInvitation else { return }
         if check != nil {
             discard()
-            fieldFocused = true
         } else {
             close()
         }
@@ -115,12 +114,32 @@ struct InviteSheet: View {
         state.sendingInvitation = true
         Task {
             defer { state.sendingInvitation = false }
+            let notSent = selected.map { target -> LocalizedStringResource in
+                "Invitation not sent for \(target.label)."
+            }
             guard valid, draft == input, model.preferences === owner, model.session == session else {
+                if model.preferences === owner { owner.invitationResults = notSent }
                 try? await model.client.discardInvite(checkId: verified.checkId)
                 finish(false)
                 return
             }
-            let replies = try? await model.client.sendInvite(session: session, checkId: verified.checkId)
+            let replies: [ListOutcome]?
+            do {
+                replies = try await model.client.sendInvite(session: session, checkId: verified.checkId)
+            } catch let error as CoreError {
+                // Core checks every target before the first send. After that it returns per-list
+                // statuses, unless the worker itself failed and we can't know how far it got.
+                if case .Internal = error {
+                    replies = nil
+                } else {
+                    if model.preferences === owner { owner.invitationResults = notSent }
+                    try? await model.client.discardInvite(checkId: verified.checkId)
+                    finish(true)
+                    return
+                }
+            } catch {
+                replies = nil
+            }
             if replies == nil { try? await model.client.discardInvite(checkId: verified.checkId) }
             guard model.preferences === owner else { return }
             // Once dispatched the result belongs to this account even if its session just ended.
@@ -193,7 +212,6 @@ struct InviteSheet: View {
         .background(Look.background)
         .disabled(state.sendingInvitation || !active)
         .interactiveDismissDisabled()
-        .onAppear { fieldFocused = true }
         .onChange(of: draft) {
             discard()
             failed = false
@@ -223,6 +241,11 @@ struct InviteSheet: View {
                 TextField("", text: $draft.username, prompt: Text(language.text("sharing.example")))
                     .autocorrectionDisabled().focused($fieldFocused)
                     .field(isFocused: fieldFocused)
+                    .task {
+                        // Cancel recreates this field. Wait for it to be mounted before requesting focus.
+                        await Task.yield()
+                        if !Task.isCancelled && active && !busy { fieldFocused = true }
+                    }
                     .accessibilityLabel(Text(language.text("sharing.usernameOrEmail")))
                     .accessibilityIdentifier("invite-recipient")
                 if isSelf {
