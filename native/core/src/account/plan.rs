@@ -99,29 +99,19 @@ impl RealAccount {
         let owned = selection.owned_destinations(false)?;
         let open = self.opened()?;
         let view = lock(&self.view);
-        let incoming_ids: BTreeSet<_> = selection.incoming_collections.iter().collect();
         let editable: BTreeSet<_> = selection.editable_collections.iter().collect();
-        // One choice pauses all other incoming lists, regardless of type.
-        // Never offer that switch with an incomplete picture of the group.
-        if incoming_ids
-            .iter()
-            .any(|id| !view.collections.contains_key(*id))
-        {
-            return Err(CoreError::AccessUnconfirmed);
-        }
         let mut lists = Vec::new();
         let mut selected_groups = Vec::new();
         for (id, row) in &view.collections {
+            if !owned.contains(id) {
+                continue;
+            }
             let list = open
                 .collections
                 .get(id)
                 .ok_or(CoreError::AccessUnconfirmed)?;
             if row.kind == Kind::Event && birthdays(&list.collection).is_some() {
                 continue;
-            }
-            let incoming = !owned.contains(id);
-            if incoming && !incoming_ids.contains(id) {
-                return Err(CoreError::AccessUnconfirmed);
             }
             let kind = match row.kind {
                 Kind::Event => ListKind::Event,
@@ -131,17 +121,35 @@ impl RealAccount {
             };
             let selected = editable.contains(id);
             if selected {
-                let group = (!incoming).then_some(kind);
-                if selected_groups.contains(&group) {
+                if selected_groups.contains(&kind) {
                     return Err(CoreError::AccessUnconfirmed);
                 }
-                selected_groups.push(group);
+                selected_groups.push(kind);
             }
             lists.push(PlanList {
                 id: id.clone(),
                 name: row.name.clone(),
-                kind,
-                incoming,
+                owned_kind: Some(kind),
+                selected,
+            });
+        }
+        // The server omits paused shares from sync. Keep their place in server
+        // order for numbered fallback names, and ignore cached former shares.
+        let mut chosen = false;
+        for id in &selection.incoming_collections {
+            let selected = editable.contains(id);
+            if selected && chosen {
+                return Err(CoreError::AccessUnconfirmed);
+            }
+            chosen |= selected;
+            lists.push(PlanList {
+                id: id.clone(),
+                name: view
+                    .collections
+                    .get(id)
+                    .map(|row| row.name.clone())
+                    .unwrap_or_default(),
+                owned_kind: None,
                 selected,
             });
         }
@@ -171,7 +179,10 @@ impl RealAccount {
         }
         let open = self.opened()?;
         // Switching pauses the old list immediately. Do not strand unsent work.
-        if !open.queue.is_empty() || open.copy.is_unread() || open.import.is_some() {
+        if open.copy.is_unread() || open.import.is_some() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        if !open.queue.is_empty() {
             return Err(CoreError::WaitingChanges {
                 count: open.queue.count().max(1) as i32,
             });
@@ -231,8 +242,8 @@ mod tests {
         assert_eq!(choices.lists.len(), 2);
         let target = choices.lists.iter().find(|row| row.id == work).unwrap();
         assert_eq!(target.name, "Work");
-        assert!(!target.incoming && !target.selected);
-        assert_eq!(target.kind, ListKind::Event);
+        assert!(!target.selected);
+        assert_eq!(target.owned_kind, Some(ListKind::Event));
         (device, account, owner, work)
     }
 
@@ -310,11 +321,11 @@ mod tests {
     }
 
     #[test]
-    fn ambiguous_group_or_unlisted_share_cannot_be_chosen() {
+    fn ambiguous_groups_cannot_be_chosen() {
         let (device, mut account, owner, work) = free_pair();
         for (incoming, editable) in [
-            (vec![], vec![&device.calendar, &work]),
-            (vec!["unlisted"], vec![&device.calendar]),
+            (vec![], vec![device.calendar.as_str(), work.as_str()]),
+            (vec!["one", "two"], vec!["one", "two"]),
         ] {
             *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
                 status: 200,
@@ -331,6 +342,31 @@ mod tests {
     }
 
     #[test]
+    fn a_paused_share_does_not_block_an_owned_choice() {
+        let (device, mut account, owner, work) = free_pair();
+        *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
+            status: 200,
+            body: serde_json::to_vec(&serde_json::json!({
+                "revision": 8, "ownedCollections": [work],
+                "incomingCollections": ["unlisted"], "editableCollections": [],
+            }))
+            .unwrap(),
+            retry_after: None,
+        });
+        let choices = account.free_lists(&owner).unwrap();
+        assert_eq!(choices.lists.len(), 2);
+        let share = &choices.lists[1];
+        assert_eq!(share.id, "unlisted");
+        assert!(share.name.is_empty() && share.owned_kind.is_none());
+        *device.server.choice_reply.borrow_mut() = crate::transport::script::answer(204, &[]);
+        assert_eq!(
+            account.choose_free_list(&owner, 8, &work).unwrap(),
+            ListStatus::Done
+        );
+        assert_eq!(device.server.choices.borrow().len(), 1);
+    }
+
+    #[test]
     fn switching_lists_waits_for_an_import_review_to_close() {
         let (device, mut account, owner, work) = free_pair();
         let file = ImportFile {
@@ -343,7 +379,7 @@ mod tests {
             .unwrap();
         assert!(matches!(
             account.choose_free_list(&owner, 8, &work),
-            Err(CoreError::WaitingChanges { .. })
+            Err(CoreError::AccessUnconfirmed)
         ));
         assert!(device.server.choices.borrow().is_empty());
     }
