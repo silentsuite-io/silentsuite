@@ -222,6 +222,24 @@ impl CoreClient {
         .await
     }
 
+    /// Only after the user explicitly chooses to register on their own server.
+    /// Servers requiring an installation grant must use their own web page.
+    pub async fn create_account(
+        &self,
+        url: String,
+        email: String,
+        password: String,
+        remember: bool,
+    ) -> Result<Registration> {
+        self.run(move |worker| match &mut worker.account {
+            Account::Real(account) => account.create_account(url, &email, &password, remember),
+            Account::Fake(_) => Err(CoreError::Unsupported {
+                detail: "registration requires a real server".to_owned(),
+            }),
+        })
+        .await
+    }
+
     /// After a wrong code the sign-in still waits, so the user can try again.
     pub async fn confirm_two_factor(&self, method: TwoFactorMethod, code: String) -> Result<()> {
         self.run(move |worker| {

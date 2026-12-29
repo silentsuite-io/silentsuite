@@ -1202,3 +1202,15 @@ pub struct NoteContactLink {
     pub note_id: String,
     pub contact_id: String,
 }
+
+/// Registration is separate from ordinary sign-in. Never replay a request
+/// whose result is unconfirmed. Offer sign-in with the chosen address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Registration {
+    SignedIn,
+    SignInRequired,
+    Restricted,
+    Refused,
+    NotSent,
+    Unconfirmed,
+}
