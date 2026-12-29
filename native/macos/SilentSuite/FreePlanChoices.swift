@@ -27,15 +27,26 @@ struct FreePlanChoices: View {
                         .paragraph(.sm)
                     ForEach(groups) { group in
                         picker(group, snapshot)
+                            .disabled(!canSelect(in: group, snapshot))
                     }
                     .disabled(!account.canChoose(snapshot, model, state))
                 }
             }
-            if model.planWaitMessage != nil {
+            if let snapshot = account.choices, case .only(let id) = snapshot.access,
+               snapshot.allows(.list(id)), account.canChoose(snapshot, model, state) {
+                Text(language.text("Only the collection with pending changes can be selected until they sync."))
+                    .paragraph(.sm).foregroundStyle(Look.muted)
+                    .accessibilityIdentifier("free-plan-limited")
+            } else if model.planWaitMessage != nil {
                 Text(language.text("Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again."))
                     .paragraph(.sm).foregroundStyle(Look.muted)
                     .accessibilityIdentifier("free-plan-waiting")
-            } else if account.readFailed || account.writeFailed {
+            } else if !model.waiting.isEmpty {
+                Text(language.text("Sync pending changes before changing your Free choices."))
+                    .paragraph(.sm).foregroundStyle(Look.muted)
+                    .accessibilityIdentifier("free-waiting")
+            }
+            if account.readFailed || account.writeFailed {
                 Text(language.text("Couldn’t confirm your choices. Check your connection and try again."))
                     .paragraph(.sm).foregroundStyle(Look.dangerText)
                     .accessibilityIdentifier("free-error")
@@ -50,7 +61,8 @@ struct FreePlanChoices: View {
                 .buttonStyle(Bare())
                 .accessibilityIdentifier("free-refresh")
             }
-            if let snapshot = account.choices, let notes = snapshot.notes, notes.notes.count > 10 {
+            if let snapshot = account.choices, snapshot.access.allowsNotes,
+               let notes = snapshot.notes, notes.notes.count > 10 {
                 noteChoices(notes, snapshot)
                     .disabled(account.readFailed || !account.canChoose(snapshot, model, state))
             }
@@ -65,9 +77,11 @@ struct FreePlanChoices: View {
             guard KeyUse.shared.isOn, account.canChoose(snapshot, model, state) else { return }
             switch target {
             case .list(let id):
-                guard groups(snapshot.lists.lists).contains(where: { $0.id == id }) else { return }
+                guard groups(snapshot.lists.lists).contains(where: {
+                    $0.id == id && canSelect(in: $0, snapshot)
+                }) else { return }
             case .note(let id):
-                guard !account.readFailed, let rows = snapshot.notes?.notes, rows.count > 10,
+                guard snapshot.access.allowsNotes, !account.readFailed, let rows = snapshot.notes?.notes, rows.count > 10,
                       let row = rows.first(where: { $0.id == id }),
                       row.selected || rows.count(where: \.selected) < 10 else { return }
             }
@@ -144,6 +158,10 @@ struct FreePlanChoices: View {
         }
     }
 
+    private func canSelect(in group: ListGroup, _ snapshot: SettingsAccount.Choices) -> Bool {
+        group.rows.contains { !$0.selected && snapshot.access.allowsList($0.id) }
+    }
+
     private func picker(_ group: ListGroup, _ snapshot: SettingsAccount.Choices) -> some View {
         let labels = names(group.rows.map(\.name), fallback: group.title)
         let selected = group.rows.firstIndex(where: \.selected)
@@ -158,6 +176,7 @@ struct FreePlanChoices: View {
                 Text(verbatim: placeholder).tag(nil as String?).disabled(true)
                 ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
                     Text(verbatim: labels[index]).tag(Optional(row.id))
+                        .disabled(!snapshot.access.allowsList(row.id))
                 }
             } label: { Text(verbatim: group.title) }
             .labelsHidden()

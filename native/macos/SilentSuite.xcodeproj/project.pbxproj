@@ -22,7 +22,7 @@
 			buildPhases = (C00000000000000000000001, C00000000000000000000002, C00000000000000000000003, C00000000000000000000005);
 			buildRules = ();
 			dependencies = ();
-			fileSystemSynchronizedGroups = (B00000000000000000000001);
+			fileSystemSynchronizedGroups = (B00000000000000000000001, B00000000000000000000006);
 			name = SilentSuite;
 			productName = SilentSuite;
 			productReference = B00000000000000000000003;
@@ -34,7 +34,7 @@
 			buildPhases = (C00000000000000000000004);
 			buildRules = ();
 			dependencies = (A00000000000000000000006);
-			fileSystemSynchronizedGroups = (B00000000000000000000002);
+			fileSystemSynchronizedGroups = (B00000000000000000000002, B00000000000000000000006);
 			name = SilentSuiteUITests;
 			productName = SilentSuiteUITests;
 			productReference = B00000000000000000000004;
@@ -42,16 +42,17 @@
 		};
 		A00000000000000000000004 = {
 			isa = PBXGroup;
-			children = (B00000000000000000000001, B00000000000000000000002, B00000000000000000000005, A00000000000000000000005);
+			children = (B00000000000000000000001, B00000000000000000000002, B00000000000000000000006, B00000000000000000000005, A00000000000000000000005);
 			sourceTree = "<group>";
 		};
 		A00000000000000000000005 = {isa = PBXGroup; children = (B00000000000000000000003, B00000000000000000000004); name = Products; sourceTree = "<group>"; };
 		A00000000000000000000006 = {isa = PBXTargetDependency; target = A00000000000000000000002; targetProxy = A00000000000000000000007; };
 		A00000000000000000000007 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = A00000000000000000000002; remoteInfo = SilentSuite; };
 
-		// Xcode compiles every file in these two folders; there is no file list to maintain.
+		// Xcode compiles every file in these folders; there is no file list to maintain.
 		B00000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; path = SilentSuite; sourceTree = "<group>"; };
 		B00000000000000000000002 = {isa = PBXFileSystemSynchronizedRootGroup; path = SilentSuiteUITests; sourceTree = "<group>"; };
+		B00000000000000000000006 = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
 		B00000000000000000000003 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = SilentSuite.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000004 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = SilentSuiteUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };

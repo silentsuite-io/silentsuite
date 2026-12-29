@@ -140,3 +140,5 @@
 "A plan limit is keeping a change on this Mac. Sync will try again." = "Un limite del piano trattiene una modifica su questo Mac. La sincronizzazione riproverà.";
 "A plan limit is delaying sync. Sync will try again, but quitting now will lose this change." = "Un limite del piano ritarda la sincronizzazione. Verrà fatto un altro tentativo, ma se esci ora perderai questa modifica.";
 "Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again." = "Potrai modificare le scelte del piano Free dopo la sincronizzazione delle modifiche in sospeso. Gestisci il piano o libera spazio nell’app web, poi sincronizza di nuovo.";
+"Only the collection with pending changes can be selected until they sync." = "Fino alla sincronizzazione puoi selezionare solo la raccolta con modifiche in sospeso.";
+"Sync pending changes before changing your Free choices." = "Sincronizza le modifiche in sospeso prima di cambiare le scelte del piano Free.";

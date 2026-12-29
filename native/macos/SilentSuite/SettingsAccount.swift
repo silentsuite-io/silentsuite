@@ -10,6 +10,8 @@ final class SettingsAccount {
         let signingOut: Bool
         let subscription: Bool
         let sync: SyncStatus?
+        // Track the entries as well as the count so a replaced queue invalidates the picker.
+        let planWaitIDs: [String]?
         let generation: Int
         let refresh: Int
     }
@@ -19,6 +21,16 @@ final class SettingsAccount {
         let request: Request
         let lists: FreeLists
         let notes: FreeNotes?
+        let access: FreeChoiceAccess
+
+        func allows(_ change: Change) -> Bool {
+            switch change {
+            case .list(let id):
+                access.allowsList(id) && lists.lists.contains { $0.id == id && !$0.selected }
+            case .notes:
+                access.allowsNotes && notes != nil
+            }
+        }
     }
 
     private(set) var details: DesktopAccount?
@@ -31,9 +43,11 @@ final class SettingsAccount {
 
     func request(_ model: AppModel, _ state: WindowState) -> Request {
         let subscription = state.area == .settings && state.settingsTopic == .subscription
+        let waiting = subscription ? model.waiting : []
+        let planOnly = waiting.allSatisfy { $0.state == .waiting && $0.waitingReason == .planLimit }
         return Request(session: model.session, owner: ObjectIdentifier(model.preferences),
                        signingOut: model.preferences.signingOut, subscription: subscription,
-                       sync: subscription ? model.sync : nil,
+                       sync: subscription ? model.sync : nil, planWaitIDs: planOnly ? waiting.map(\.changeId) : nil,
                        generation: subscription ? model.listGeneration : 0, refresh: refresh)
     }
 
@@ -48,9 +62,9 @@ final class SettingsAccount {
             details?.plan == "free" && details?.trialDaysLeft == nil
     }
 
-    private func ready(_ sync: SyncStatus?) -> Bool {
+    private func readyForLists(_ sync: SyncStatus?) -> Bool {
         guard let sync else { return false }
-        return sync.phase == .idle && sync.lastSynced != nil && sync.waitingChanges == 0 &&
+        return sync.phase == .idle && sync.lastSynced != nil &&
             (sync.copyState == .kept || sync.copyState == .notKept)
     }
 
@@ -84,26 +98,34 @@ final class SettingsAccount {
         guard let info else { return }
         details = info
         guard showsFreePlan(model, state) else { choices = nil; return }
-        guard ready(key.sync) else { readFailed = true; return }
+        guard readyForLists(key.sync) else { readFailed = true; return }
         // Keep confirmed values on screen during refresh. A failed read cannot authorize a write.
         let lists = try? await model.client.freeLists(session: session)
         guard current(key, model, state) else { return }
         guard let lists else { readFailed = true; return }
+        let access = FreeChoiceAccess(waitingCount: key.sync?.waitingChanges, planWaitIDs: key.planWaitIDs,
+                                      limitedTo: lists.limitedTo)
+        guard access.allowsNotes else {
+            // Keep the confirmed list selections visible, without reading or offering note choices.
+            choices = Choices(request: key, lists: lists, notes: nil, access: access)
+            confirmed = true
+            return
+        }
         let notes = try? await model.client.freeNotes(session: session)
         guard current(key, model, state) else { return }
         guard notes == nil || notes?.revision == lists.revision else { readFailed = true; return }
         let previous = choices?.lists.revision == lists.revision ? choices?.notes : nil
-        choices = Choices(request: key, lists: lists, notes: notes ?? previous)
+        choices = Choices(request: key, lists: lists, notes: notes ?? previous, access: access)
         confirmed = true
         readFailed = notes == nil
     }
 
     func canChoose(_ snapshot: Choices, _ model: AppModel, _ state: WindowState) -> Bool {
         confirmed && choices?.id == snapshot.id && current(snapshot.request, model, state) &&
-            showsFreePlan(model, state) && ready(model.sync) &&
-            !loading && !state.choosingFreePlan && !state.isAskingToQuit && !state.isSigningInAgain &&
+            showsFreePlan(model, state) && readyForLists(model.sync) && snapshot.access != .blocked &&
+            !loading && !state.choosingFreePlan && !state.isChecking && !state.isAskingToQuit && !state.isSigningInAgain &&
             state.editor == nil && state.firstImport == nil && model.importID == nil && model.offlineCopyTarget == nil &&
-            !model.failed && model.waiting.isEmpty && !state.listEditing.busy && state.listEditing.field == nil
+            !model.failed && !state.listEditing.busy && state.listEditing.field == nil
     }
 
     enum Change {
@@ -112,7 +134,8 @@ final class SettingsAccount {
     }
 
     func choose(_ change: Change, from snapshot: Choices, model: AppModel, state: WindowState) -> Bool {
-        guard canChoose(snapshot, model, state), let session = snapshot.request.session else { return false }
+        guard canChoose(snapshot, model, state), snapshot.allows(change),
+              let session = snapshot.request.session else { return false }
         confirmed = false
         state.choosingFreePlan = true
         loading = true
@@ -139,10 +162,10 @@ final class SettingsAccount {
                       current(snapshot.request, model, state),
                       try await model.client.syncStatus() == snapshot.request.sync,
                       current(snapshot.request, model, state), showsFreePlan(model, state),
-                      model.waiting.isEmpty, !model.failed, !state.isAskingToQuit, !state.isSigningInAgain else { return }
+                      snapshot.allows(change), !model.failed, !state.isChecking,
+                      !state.isAskingToQuit, !state.isSigningInAgain else { return }
                 switch change {
                 case .list(let id):
-                    guard snapshot.lists.lists.contains(where: { $0.id == id && !$0.selected }) else { return }
                     outcome = try await model.client.chooseFreeList(session: session, revision: snapshot.lists.revision, id: id)
                 case .notes(let ids):
                     guard !readFailed, let notes = snapshot.notes, notes.notes.count > 10, ids.count <= 10,

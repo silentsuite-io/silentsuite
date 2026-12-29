@@ -512,6 +512,54 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(app.buttons["Agenda"].isSelected)
     }
 
+    func testFreeChoiceRequiresTheExactDestinationFromCore() {
+        let access = FreeChoiceAccess(waitingCount: 2, planWaitIDs: ["one", "two"], limitedTo: "work")
+        XCTAssertTrue(access.allowsList("work"))
+        XCTAssertFalse(access.allowsList("Work"))
+        XCTAssertFalse(access.allowsList("personal"))
+        XCTAssertFalse(access.allowsList("one"))
+        XCTAssertFalse(access.allowsNotes)
+        let normal = FreeChoiceAccess(waitingCount: 0, planWaitIDs: [], limitedTo: nil)
+        XCTAssertTrue(normal.allowsList("personal"))
+        XCTAssertTrue(normal.allowsNotes)
+    }
+
+    func testFreeChoicesBlockMixedOrUnconfirmedQueues() {
+        for access in [
+            FreeChoiceAccess(waitingCount: 1, planWaitIDs: ["one"], limitedTo: nil),
+            FreeChoiceAccess(waitingCount: 1, planWaitIDs: ["one"], limitedTo: ""),
+            FreeChoiceAccess(waitingCount: 2, planWaitIDs: nil, limitedTo: "work"),
+            FreeChoiceAccess(waitingCount: 2, planWaitIDs: ["one"], limitedTo: "work"),
+            FreeChoiceAccess(waitingCount: 0, planWaitIDs: ["one"], limitedTo: nil),
+            FreeChoiceAccess(waitingCount: 0, planWaitIDs: [], limitedTo: "work"),
+            FreeChoiceAccess(waitingCount: nil, planWaitIDs: [], limitedTo: nil)
+        ] {
+            XCTAssertFalse(access.allowsList("work"))
+            XCTAssertFalse(access.allowsNotes)
+        }
+    }
+
+    func testFreeChoicesReturnAfterAnOrdinaryPendingEventSyncs() {
+        let app = launchDemo()
+        changeAccount(to: "free", in: app)
+        create("unconfirmed", in: app)
+        saveWithoutAnswer(in: app)
+        app.buttons["Settings"].firstMatch.click()
+        let topic = app.buttons["settings-subscription"]
+        XCTAssertTrue(topic.waitForExistence(timeout: 5))
+        topic.click()
+        let calendar = app.popUpButtons["free-list-calendar"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5))
+        XCTAssertFalse(calendar.isEnabled)
+        XCTAssertTrue(app.staticTexts["free-waiting"].exists)
+        XCTAssertFalse(app.checkBoxes["free-note-0"].exists)
+        app.buttons["Check Again"].click()
+        XCTAssertTrue(calendar.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        XCTAssertEqual(calendar.value as? String, "Personal")
+        XCTAssertTrue(app.checkBoxes["free-note-0"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["free-waiting"].exists)
+    }
+
     func testFreeChoicesStayWithTheHostedLogin() {
         let app = launchDemo()
         openDemoFreePlan(app)

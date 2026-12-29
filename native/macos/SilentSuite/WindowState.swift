@@ -346,7 +346,7 @@ final class WindowState {
     }
 
     func checkAgain(_ model: AppModel) async {
-        guard !isChecking, !model.isLocked else { return }
+        guard !isChecking, !choosingFreePlan, !model.isLocked else { return }
         let owner = model.preferences
         let session = model.session
         isChecking = true

@@ -692,9 +692,13 @@ final class CalendarTests: AppTestCase {
         let help = "Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again."
         XCTAssertTrue(text(help, in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["free-error"].exists)
-        for control in [app.popUpButtons["free-list-calendar"], app.checkBoxes["free-note-0"]] {
-            XCTAssertFalse(control.exists && control.isEnabled)
-        }
+        let calendar = app.popUpButtons["free-list-calendar"]
+        XCTAssertTrue(calendar.waitForExistence(timeout: 5))
+        XCTAssertEqual(calendar.value as? String, "Personal")
+        // The demo supplies the reason but no permission to switch collections.
+        XCTAssertFalse(calendar.isEnabled)
+        XCTAssertFalse(app.staticTexts["free-plan-limited"].exists)
+        XCTAssertFalse(app.checkBoxes["free-note-0"].exists)
         XCTAssertTrue(check.isHittable)
         screenshot(app, "settings-free-waiting")
     }
