@@ -1190,7 +1190,10 @@ fn free_note_choices_are_scoped_and_revision_checked() {
     let get = || block_on(client.free_notes(owner.clone())).unwrap();
     let before = get();
     assert_eq!(before.notes.len(), 12);
-    assert!(!before.notes.iter().any(|n| n.selected || n.title == "Planning"));
+    assert!(!before
+        .notes
+        .iter()
+        .any(|n| n.selected || n.title == "Planning"));
     let select = |previous, ids| {
         block_on(client.choose_free_notes(owner.clone(), before.revision, previous, ids))
     };
