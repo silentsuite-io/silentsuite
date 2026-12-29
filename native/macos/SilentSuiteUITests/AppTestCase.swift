@@ -72,7 +72,11 @@ class AppTestCase: XCTestCase {
     }
 
     func replaceTitle(_ title: String, in app: XCUIApplication) {
-        type(title, into: titleField(app))
+        let field = titleField(app)
+        if app.checkBoxes["eventAllDay"].exists {
+            revealEditorControl(field, in: app)
+        }
+        type(title, into: field)
     }
 
     func type(_ text: String, into field: XCUIElement) {
@@ -98,8 +102,11 @@ class AppTestCase: XCTestCase {
     func revealEditorControl(_ control: XCUIElement, in app: XCUIApplication) {
         let sheet = app.sheets.firstMatch
         let viewport = sheet.scrollViews.firstMatch.frame
-        if !viewport.contains(control.frame) || !control.isHittable {
-            scrollEditor(sheet, by: viewport.midY - control.frame.midY)
+        // AppKit can clamp one wheel gesture in a long editor. Re-read the frame after each move.
+        for _ in 0..<3 {
+            let frame = control.frame
+            if viewport.contains(frame) && control.isHittable { break }
+            scrollEditor(sheet, by: viewport.midY - frame.midY)
         }
         XCTAssertTrue(control.wait(for: \.isHittable, toEqual: true, timeout: 5))
         XCTAssertTrue(viewport.contains(control.frame), "\(control.frame) outside \(viewport)")
@@ -188,7 +195,7 @@ class AppTestCase: XCTestCase {
     func saveWithoutAnswer(in app: XCUIApplication) {
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
     }
 
     func signInAgain(as username: String? = nil, server: String? = nil, in app: XCUIApplication) {

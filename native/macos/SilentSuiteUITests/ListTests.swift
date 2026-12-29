@@ -82,6 +82,7 @@ final class ListTests: AppTestCase {
 
     func testManyCalendarsUseNamedPicker() {
         let app = launchDemo(arguments: ["--narrow-window"])
+        app.buttons["Expand sidebar"].click()
         for name in ["Travel", "Lessons"] {
             app.buttons["Add calendar"].click()
             let field = app.textFields["list-name"]
@@ -90,6 +91,7 @@ final class ListTests: AppTestCase {
             app.typeKey(.return, modifierFlags: [])
             XCTAssertTrue(app.checkBoxes[name].waitForExistence(timeout: 5))
         }
+        app.buttons["Collapse sidebar"].click()
         create("Appointment", in: app)
         let picker = app.popUpButtons["calendar"]
         XCTAssertTrue(picker.waitForExistence(timeout: 5))

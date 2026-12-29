@@ -169,6 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if CommandLine.arguments.contains("--demo") {
                 let width: CGFloat = CommandLine.arguments.contains("--narrow-window") ? 768 : 1280
                 window.setContentSize(NSSize(width: width, height: 828))
+                // A restored origin can leave the enlarged demo window partly off screen.
+                window.center()
             }
             let guardian = CloseGuard(instead: window.delegate) { [weak self] in self?.close() }
             self.guardian = guardian

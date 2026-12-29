@@ -5,6 +5,14 @@ import XCTest
 /// walk needs "Keyboard navigation" of System Settings, which native-macos.yml turns on: without it
 /// the Tab key only goes to text fields and lists.
 final class KeyboardTests: AppTestCase {
+    private func waitForFocus(_ id: String) {
+        let deadline = Date().addingTimeInterval(5)
+        repeat {
+            if controls().contains(where: { $0.hasFocus && $0.text.contains(id) }) { return }
+        } while Date() < deadline
+        XCTFail("Expected keyboard focus on \(id)")
+    }
+
     func testNoteActionsByKeyboard() {
         let app = launchDemo()
         app.buttons["Notes"].click()
@@ -69,7 +77,7 @@ final class KeyboardTests: AppTestCase {
         let cancel = app.buttons["cancel-series"]
         XCTAssertTrue(cancel.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["This and all future events"].exists)
-        XCTAssertTrue(controls().contains { $0.hasFocus && $0.text.contains("cancel-series") })
+        waitForFocus("cancel-series")
         for id in ["Only This Event", "All Events", "cancel-series"] {
             app.typeKey(.tab, modifierFlags: [])
             XCTAssertTrue(controls().contains { $0.hasFocus && $0.text.contains(id) }, id)
@@ -112,6 +120,7 @@ final class KeyboardTests: AppTestCase {
         }
         let source = app.buttons["first-import-files"]
         XCTAssertTrue(source.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        waitForFocus("first-import-files")
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(app.buttons["import-files-calendar"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["manage-clear-calendar"].firstMatch.exists)
@@ -135,21 +144,21 @@ final class KeyboardTests: AppTestCase {
         guard focused("import-guide") else { return XCTFail("Could not reach the import guide with Tab") }
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(app.buttons["guide-later"].waitForExistence(timeout: 5))
-        XCTAssertTrue(focused("From a file"))
+        waitForFocus("From a file")
         app.typeKey(.tab, modifierFlags: [])
-        XCTAssertTrue(focused("On my Android phone"))
+        waitForFocus("On my Android phone")
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(app.buttons["guide-back"].waitForExistence(timeout: 5))
-        XCTAssertTrue(focused("guide-install"))
+        waitForFocus("guide-install")
         app.typeKey(.tab, modifierFlags: [])
-        XCTAssertTrue(focused("guide-back"))
+        waitForFocus("guide-back")
         app.typeKey(.space, modifierFlags: [])
         XCTAssertTrue(app.buttons["From a file"].waitForExistence(timeout: 5))
-        XCTAssertTrue(focused("From a file"))
+        waitForFocus("From a file")
         app.typeKey(.space, modifierFlags: [])
         let help = app.buttons["guide-export-help"]
         XCTAssertTrue(help.waitForExistence(timeout: 5))
-        XCTAssertTrue(focused("guide-export-help"))
+        waitForFocus("guide-export-help")
         app.typeKey(.space, modifierFlags: [])
         let directions = app.staticTexts.matching(NSPredicate(
             format: "value CONTAINS %@ OR label CONTAINS %@", "In Google Calendar", "In Google Calendar")).firstMatch
@@ -158,7 +167,7 @@ final class KeyboardTests: AppTestCase {
         XCTAssertTrue(directions.waitForNonExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
         assertImportHeading(app)
-        XCTAssertTrue(focused("import-guide"))
+        waitForFocus("import-guide")
     }
 
     func testChooseImportFilesWithKeyboard() {
@@ -240,6 +249,8 @@ final class KeyboardTests: AppTestCase {
             app.typeKey(.tab, modifierFlags: [])
             if controls().contains(where: { $0.hasFocus && $0.text.contains("event-zone") }) { break }
         }
+        waitForFocus("event-zone")
+        XCTAssertTrue(app.sheets.firstMatch.scrollViews.firstMatch.frame.contains(zone.frame))
         app.typeKey(.space, modifierFlags: [])
         let search = app.textFields["event-zone-search"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
@@ -407,6 +418,8 @@ final class KeyboardTests: AppTestCase {
         let kind: String
         let text: String
         let hasFocus: Bool
+
+        var identity: String { text.replacingOccurrences(of: ", Keyboard Focused", with: "") }
     }
 
     private func missedByTab(in place: String, of app: XCUIApplication) -> [String] {
@@ -417,8 +430,18 @@ final class KeyboardTests: AppTestCase {
         var first: Set<[Int]>?
         for _ in 0..<all.count + 10 {
             app.typeKey(.tab, modifierFlags: [])
-            let focused = controls().filter(\.hasFocus)
-            let here = Set(focused.map(\.path))
+            let snapshot = controls()
+            let focused = snapshot.filter(\.hasFocus)
+            // Label suggestions can shift every following sibling. Match the same
+            // control in the original sheet, keeping duplicate fields distinct.
+            let here = Set(focused.compactMap { control -> [Int]? in
+                guard place.hasSuffix(" editor") else { return control.path }
+                let peers = snapshot.filter { $0.identity == control.identity }
+                let original = all.filter { $0.identity == control.identity }
+                guard peers.count == original.count,
+                      let index = peers.firstIndex(where: { $0.path == control.path }) else { return nil }
+                return original[index].path
+            })
             if here.isEmpty { continue }
             if here == first && reached.count > here.count { break }
             first = first ?? here

@@ -7,7 +7,7 @@ struct EventTimeZone: View {
     let original: EventSpan?
     @State private var zones: [String]?
     @State private var choosing = false
-    @FocusState private var focused: Bool
+    @FocusState.Binding var focused: Bool
 
     private var display: String { editor.model.display.zone }
     private var name: String { zone ?? String(localized: "Floating") }

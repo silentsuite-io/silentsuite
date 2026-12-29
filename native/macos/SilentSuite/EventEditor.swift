@@ -451,6 +451,7 @@ private struct EventFields: View {
     let isScheduleReset: Bool
     @FocusState.Binding var isTitleFocused: Bool
     @State private var conversionFailed = false
+    @FocusState private var zoneFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -459,7 +460,12 @@ private struct EventFields: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(12)
             }
-            fields
+            ScrollViewReader { reader in
+                fields.onChange(of: zoneFocused) {
+                    // A keyboard-activated popover needs its anchor inside the visible sheet.
+                    if zoneFocused && KeyUse.shared.isOn { reader.scrollTo("event-zone", anchor: .center) }
+                }
+            }
         }
     }
 
@@ -556,7 +562,9 @@ private struct EventFields: View {
                 .eventRow()
             RepeatFields(form: $form).eventRow()
             if !form.isAllDay {
-                EventTimeZone(zone: $form.zone, original: original).eventRow()
+                EventTimeZone(zone: $form.zone, original: original, focused: $zoneFocused)
+                    .eventRow()
+                    .id("event-zone")
             }
         }
         .eventCard()

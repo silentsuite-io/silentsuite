@@ -477,15 +477,16 @@ final class CalendarTests: AppTestCase {
         clickEditorControl(app.buttons["remove-reminder-1"], in: app)
         XCTAssertEqual(app.textFields["reminder-minutes-1"].value as? String, "45")
         clickEditorControl(allDay, in: app)
+        XCTAssertTrue(app.datePickers["reminder-time-1"].waitForExistence(timeout: 5))
         clickEditorControl(app.buttons["add-reminder"], in: app)
         XCTAssertEqual(second.value as? String, "On the day")
         pick("2 days before", from: "event-reminder-2", in: app)
         let clock = app.datePickers["reminder-time-2"]
         XCTAssertTrue(clock.waitForExistence(timeout: 5))
         let original = String(describing: clock.value)
-        clock.click()
+        clickEditorControl(clock, in: app)
         app.typeKey(.upArrow, modifierFlags: [])
-        titleField(app).click()
+        clickEditorControl(titleField(app), in: app)
         let edited = String(describing: clock.value)
         XCTAssertNotEqual(edited, original)
         save(in: app)
@@ -524,6 +525,7 @@ final class CalendarTests: AppTestCase {
         clickEditorControl(allDay, in: app)
         XCTAssertEqual(minutes.value as? String, "525600")
         let add = app.buttons["add-reminder"]
+        revealEditorControl(add, in: app)
         for _ in 1..<16 { add.click() }
         XCTAssertFalse(add.isEnabled)
         clickEditorControl(app.buttons["remove-reminder-1"], in: app)
