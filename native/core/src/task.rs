@@ -34,19 +34,21 @@ pub(crate) struct Task {
 impl Task {
     /// `None` for content that is not a task.
     pub(crate) fn read(content: &str) -> Option<Self> {
-        let item = CalendarItem::read(content, TODO)?;
+        // A read-only child can still name a parent in a changed occurrence.
+        // Inspect every complete VTODO even if the wrapper cannot be edited.
+        let mut links = Vec::new();
+        let item = CalendarItem::read_with_siblings(content, TODO, |others| {
+            for other in others {
+                for property in other.properties().filter(|p| p.name == "RELATED-TO") {
+                    links.push(property.text().trim().to_owned());
+                }
+            }
+        })?;
         let (alarms, as_event) = Event::of_task(&item);
         let mut task = Self::of(&item.main);
-        // Even a second, unrelated VTODO in a malformed export may name
-        // another task as its parent. Do not detach that parent on a move.
-        let document = Document::read(content, TODO);
-        for changed in document.iter().flat_map(|doc| doc.siblings(TODO)) {
-            for property in changed.properties().filter(|p| p.name == "RELATED-TO") {
-                task.related.push(property.text().trim().to_owned());
-            }
-        }
+        task.related.extend(links);
         Some(Self {
-            can_change: document.is_some(),
+            can_change: Document::read(content, TODO).is_some(),
             alarms,
             as_event: as_event.map(Box::new),
             ..task

@@ -588,3 +588,23 @@ fn task_links_include_extra_components_and_trim_the_identity() {
     assert_eq!(stored.uid, "task-1");
     assert_eq!(stored.related, ["parent"]);
 }
+
+#[test]
+fn an_uneditable_child_still_links_its_parent_in_a_changed_occurrence() {
+    let source = task(&[
+        "SUMMARY:Shown",
+        "END:VTODO",
+        "BEGIN:VTODO",
+        "UID:task-1",
+        "RECURRENCE-ID:20261229",
+        "RELATED-TO:parent",
+    ]);
+    for broken in [
+        source.replace("END:VCALENDAR", ""),
+        format!("{source}unrelated text"),
+    ] {
+        let stored = Task::read(&broken).unwrap();
+        assert!(!stored.can_change);
+        assert_eq!(stored.related, ["parent"]);
+    }
+}
