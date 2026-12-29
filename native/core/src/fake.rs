@@ -567,6 +567,20 @@ impl FakeAccount {
             return Ok(Vec::new());
         }
         let mut calendars = self.calendars.clone();
+        if let Ok(Some(list)) = self.calendar_connections() {
+            for source in list.sources {
+                calendars.push(Calendar {
+                    id: format!("caldav:hosted:{}:{}", source.source_id, source.epoch),
+                    name: source.label.unwrap_or_default(),
+                    color: "#047857".to_owned(),
+                    can_write: false,
+                    provider: Some(ProviderStatus {
+                        stale: source.stale,
+                        pending: source.pending,
+                    }),
+                });
+            }
+        }
         for calendar in &mut calendars {
             calendar.can_write &= self.require_access().is_ok();
         }

@@ -90,6 +90,7 @@ impl FakeAccount {
                 };
                 match kind {
                     ListKind::Event => self.calendars.push(Calendar {
+                        provider: None,
                         id: list.id,
                         name: list.name,
                         color: list.color,

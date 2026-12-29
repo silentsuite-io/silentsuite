@@ -13,6 +13,7 @@ pub(crate) struct Connected {
     pub(crate) list: CollectionView,
     revision: u64,
     loaded: bool,
+    pending: u32,
     stale: bool,
     until: Option<i64>,
     stale_at: i64,
@@ -21,6 +22,13 @@ pub(crate) struct Connected {
 impl Connected {
     pub(crate) fn valid(&self) -> bool {
         self.until.is_none_or(|end| now() < end)
+    }
+
+    pub(crate) fn status(&self) -> ProviderStatus {
+        ProviderStatus {
+            stale: self.stale,
+            pending: self.pending,
+        }
     }
 
     pub(crate) fn name(&self) -> String {
@@ -72,7 +80,7 @@ impl Open {
                     .map_or(0, |t| t.as_millisecond())
             });
             let previous = prior.remove(&id);
-            let before = previous.as_ref().map(Connected::name);
+            let before = previous.as_ref().map(|c| (c.name(), c.status()));
             let mut calendar = previous.unwrap_or_else(|| Connected {
                 list: CollectionView {
                     kind: Kind::Event,
@@ -83,8 +91,10 @@ impl Open {
                 stale_at: 0,
                 revision: 0,
                 loaded: false,
+                pending: 0,
                 stale: true,
             });
+            calendar.pending = source.pending;
             calendar.until = until;
             calendar.stale_at = source
                 .last_success
@@ -113,7 +123,7 @@ impl Open {
             } else {
                 calendar.stale = stale || source.revision < calendar.revision;
             }
-            changed |= before != Some(calendar.name());
+            changed |= before != Some((calendar.name(), calendar.status()));
             view.connected.insert(id, calendar);
         }
         changed || !prior.is_empty()

@@ -1884,6 +1884,13 @@ mod tests {
         let mut unchanged = account.calendar_connections().unwrap().unwrap();
         let open = account.open.as_mut().unwrap();
         assert!(open.downloads.is_empty());
+        unchanged.sources[0].pending = 2;
+        assert!(open.schedule(&unchanged, &mut lock(&view)));
+        assert!(!open.schedule(&unchanged, &mut lock(&view)));
+        let studio = lock(&view).calendars().unwrap().remove(0);
+        let status = studio.provider.unwrap();
+        assert_eq!(status.pending, 2);
+        assert!(!status.stale);
         unchanged.sources[0].last_success = None;
         assert!(open.schedule(&unchanged, &mut lock(&view)));
         assert!(open.downloads.is_empty());
@@ -1900,6 +1907,7 @@ mod tests {
         assert_eq!(events().len(), 2);
         let old = lock(&view).calendars().unwrap().remove(0);
         assert!(old.name.contains("out of date"));
+        assert!(old.provider.unwrap().stale);
         account.calendar_connections().unwrap().unwrap();
         assert_eq!(events().len(), 2);
         account.connected_page();
