@@ -36,6 +36,7 @@ const ENDED_AFTER_LOCK: Duration = Duration::from_secs(8);
 
 pub(crate) struct FakeAccount {
     pub(crate) session: SessionState,
+    ended_at_ms: i64,
     /// What the last call or step changed. Whoever tells the listener takes it.
     pub(crate) changed: &'static [CoreChange],
     phase: SyncPhase,
@@ -95,6 +96,7 @@ impl FakeAccount {
     pub(crate) fn new(today: CivilDate) -> Result<Self> {
         let mut account = Self {
             session: signed_in("demo@example.com", "https://sync.example.com", false, true),
+            ended_at_ms: 0,
             changed: &[],
             phase: SyncPhase::Idle,
             last_synced: None,
@@ -728,6 +730,34 @@ impl FakeAccount {
         Ok(())
     }
 
+    pub(crate) fn kept_changes(&self, session: &SessionState) -> Result<Option<KeptChanges>> {
+        if self.is_locked()
+            || !matches!(session, SessionState::Ended { .. })
+            || self.session != *session
+        {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let stored = self.changes.iter().filter(|change| change.shown.stored);
+        Ok((!self.changes.is_empty()).then(|| KeptChanges {
+            count: self.count(),
+            stored_count: i32::try_from(stored.count()).unwrap_or(i32::MAX),
+            ended_at_ms: self.ended_at_ms,
+        }))
+    }
+
+    pub(crate) fn delete_kept_changes(
+        &mut self,
+        session: &SessionState,
+        review: &KeptChanges,
+    ) -> Result<()> {
+        if self.kept_changes(session)?.as_ref() != Some(review) {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        self.changes.clear();
+        self.changed = crate::ACCOUNT_CHANGES;
+        Ok(())
+    }
+
     fn end_session(&mut self) {
         if let SessionState::SignedIn {
             username,
@@ -736,6 +766,7 @@ impl FakeAccount {
             ..
         } = self.session.clone()
         {
+            self.ended_at_ms = crate::account::now();
             self.session = SessionState::Ended {
                 username,
                 server_url,

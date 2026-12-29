@@ -315,6 +315,14 @@ pub enum RefusalReason {
     NotStored,
 }
 
+/// Local notice for the login that just ended. The date is not a deletion deadline.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct KeptChanges {
+    pub count: i32,
+    pub stored_count: i32,
+    pub ended_at_ms: i64,
+}
+
 /// A change the server has not confirmed, or has not taken, with what the user typed.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct WaitingChange {

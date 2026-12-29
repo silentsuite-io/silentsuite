@@ -1372,3 +1372,57 @@ fn remembering_after_a_key_store_failure_persists_the_live_queue() {
     drop(account);
     assert_eq!(titles(&device.start_offline()), ["Again", "Lunch"]);
 }
+
+#[test]
+fn ended_session_deletes_only_after_review_and_a_successful_local_commit() {
+    let (device, _) = with_lunch();
+    device.sync_once();
+    let file = device.store_file();
+    let mut account = device.start_offline();
+    waits(rename(&mut account, "Lunch", "Mine"));
+    waits(create(&mut account, &device.calendar, "Swim"));
+    let active = lock(&account.view).session.clone();
+    assert!(account.kept_changes(&active).is_err());
+    device.line.loses.set(Loses::Nothing);
+    device.server.has_ended.set(true);
+    assert_eq!(sync(&mut account), SyncPhase::Failed);
+    let ended = lock(&account.view).session.clone();
+    let review = account.kept_changes(&ended).unwrap().unwrap();
+    assert_eq!((review.count, review.stored_count), (2, 2));
+    assert!(review.ended_at_ms > 0);
+    let mut stale = review.clone();
+    stale.ended_at_ms -= 1;
+    assert!(account.delete_kept_changes(&ended, &stale).is_err());
+    assert!(account.delete_kept_changes(&active, &review).is_err());
+    lock(&account.view).is_locked = true;
+    assert!(account.delete_kept_changes(&ended, &review).is_err());
+    lock(&account.view).is_locked = false;
+
+    let db = Connection::open(&file).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER refuse BEFORE DELETE ON changes
+         BEGIN SELECT RAISE(ABORT, 'no'); END;",
+    )
+    .unwrap();
+    assert!(account.delete_kept_changes(&ended, &review).is_err());
+    assert_eq!(entries(&account).len(), 2);
+    assert_eq!(store::count_changes(&file), Ok(2));
+    db.execute_batch("DROP TRIGGER refuse").unwrap();
+    db.execute("INSERT INTO changes (id, sealed) VALUES (999, x'00')", [])
+        .unwrap();
+    assert!(account.delete_kept_changes(&ended, &review).is_err());
+    assert_eq!(store::count_changes(&file), Ok(3));
+    db.execute("DELETE FROM changes WHERE id = 999", []).unwrap();
+    drop(db);
+    account.delete_kept_changes(&ended, &review).unwrap();
+    assert!(account.kept_changes(&ended).unwrap().is_none());
+    assert!(entries(&account).is_empty());
+    assert!(account.delete_kept_changes(&ended, &review).is_err());
+    device.server.has_ended.set(false);
+    assert_eq!(sign_in(&mut account, true), Ok(SignInStep::Done));
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(on_server(&device), ["Lunch"]);
+    assert!(entries(&account).is_empty());
+    drop(account);
+    assert!(entries(&device.start_offline()).is_empty());
+}
