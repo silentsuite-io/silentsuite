@@ -299,8 +299,7 @@ impl FakeAccount {
             .map(|c| PlanList {
                 id: c.id.clone(),
                 name: c.name.clone(),
-                kind: ListKind::Event,
-                incoming: false,
+                owned_kind: Some(ListKind::Event),
                 selected: c.can_write,
             })
             .collect();

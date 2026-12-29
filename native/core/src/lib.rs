@@ -445,7 +445,7 @@ impl CoreClient {
         .await
     }
 
-    /// Refresh the choices after this call. Never repeat an unconfirmed change.
+    /// Refresh the choices once sync is idle again. Never repeat an unconfirmed change.
     pub async fn choose_free_list(
         &self,
         session: SessionState,
