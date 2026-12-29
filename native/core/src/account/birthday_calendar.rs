@@ -93,9 +93,11 @@ impl RealAccount {
         let answer = open.birthday_step(username, action);
         if let Some(open) = &mut self.open {
             open.birthday_watch.due = None;
-            if !matches!(answer, Ok(BirthdayProgress::Done)) {
-                open.hurry();
-            }
+        }
+        if matches!(answer, Ok(BirthdayProgress::More | BirthdayProgress::Changed | BirthdayProgress::Unconfirmed)) {
+            // Publish Syncing before returning. Otherwise a caller that sees
+            // Idle can submit its next batch just as the refresh begins.
+            self.sync_now()?;
         }
         answer.map_err(|error| self.report(&error))
     }

@@ -1002,9 +1002,12 @@ fn changes_reach_the_other_client() {
 fn check_birthday_writes(app: &Writer, owner: &SessionState) {
     use BirthdayAction::*;
     use BirthdayProgress::*;
+    assert_eq!(remembered(&app.client), Some(true));
     let step = |action| {
         wait_until("idle before the birthday step", || phase(&app.client) == SyncPhase::Idle);
-        block_on(app.client.set_birthdays(owner.clone(), action)).unwrap()
+        assert!(app.waiting().is_empty());
+        block_on(app.client.set_birthdays(owner.clone(), action))
+            .unwrap_or_else(|error| panic!("birthday {action:?} failed: {error:?}"))
     };
     let generated = || -> Vec<Value> {
         serde_json::from_str(&other_client(WRITER, &["generated", "show"], "")).unwrap()
