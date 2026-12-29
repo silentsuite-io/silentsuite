@@ -68,16 +68,18 @@ struct SignInView: View {
                 VStack(spacing: 12) {
                     Logo(size: 40)
                     if !AppInfo.hint.isEmpty { Text(AppInfo.hint) }
-                    if let session = reviewSession {
-                        KeptChangesNotice(model: model, state: state, session: session,
-                                          editing: editorSession != nil, confirming: $confirmingDelete) {
-                            reviewSession == session
+                    VStack(spacing: 0) {
+                        if let session = reviewSession {
+                            KeptChangesNotice(model: model, state: state, session: session,
+                                              editing: editorSession != nil, confirming: $confirmingDelete) {
+                                reviewSession == session
+                            }
                         }
+                        Form {
+                            if needsCode { codeFields } else { accountFields }
+                        }
+                        .disabled(isBusy || reviewing)
                     }
-                    Form {
-                        if needsCode { codeFields } else { accountFields }
-                    }
-                    .disabled(isBusy || reviewing)
                     errorMessage
                     actions
                 }

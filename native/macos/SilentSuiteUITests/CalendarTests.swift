@@ -1050,6 +1050,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(app.buttons["submit"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["kept-title"].exists)
         XCTAssertFalse(app.staticTexts["kept-result"].exists)
+        screenshot(app, "ended-no-kept-changes")
     }
 
     func testEndedSessionWarnsAboutTemporaryChanges() {

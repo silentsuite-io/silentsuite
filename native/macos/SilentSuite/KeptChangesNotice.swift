@@ -28,13 +28,32 @@ struct KeptChangesNotice: View {
     }
 
     var body: some View {
+        // Keep the loader mounted without reserving space for an empty notice.
+        VStack(spacing: 0) {
+            if current(), review != nil || result != nil {
+                panel.padding(.bottom, 12)
+            }
+        }
+        .task(id: model.sync?.waitingChanges) {
+            guard !state.deletingKeptChanges else { return }
+            confirming = false
+            review = nil
+            await load()
+        }
+        .onChange(of: canDelete) { _, allowed in
+            if !allowed && !state.deletingKeptChanges { confirming = false }
+        }
+        .onDisappear { confirming = false }
+    }
+
+    private var panel: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if current(), let result {
+            if let result {
                 Text(language.text(result)).paragraph(.sm)
                     .accessibilityIdentifier("kept-result")
                     .onAppear { AccessibilityNotification.Announcement(language.string(result)).post() }
             }
-            if current(), let review {
+            if let review {
                 Text(language.text("kept.title")).line(.sm, .medium)
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("kept-title")
@@ -56,19 +75,9 @@ struct KeptChangesNotice: View {
         .foregroundStyle(scheme == .dark ? Look.Shade.amber200 : Look.Shade.amber800)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, review == nil && result == nil ? 0 : 12)
+        .padding(.vertical, 12)
         .panel(Look.Shade.amber500.opacity(0.1), line: Look.Shade.amber500.opacity(0.3), radius: 6)
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: model.sync?.waitingChanges) {
-            guard !state.deletingKeptChanges else { return }
-            confirming = false
-            review = nil
-            await load()
-        }
-        .onChange(of: canDelete) { _, allowed in
-            if !allowed && !state.deletingKeptChanges { confirming = false }
-        }
-        .onDisappear { confirming = false }
     }
 
     @ViewBuilder private func summary(_ changes: KeptChanges) -> some View {
