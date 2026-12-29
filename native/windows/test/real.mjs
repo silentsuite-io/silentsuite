@@ -37,6 +37,10 @@ const proxy = createServer({
     const body = Buffer.concat(await Array.fromAsync(incoming))
     const what = existsSync(lose) && readFileSync(lose, 'utf8').trim()
     const { pathname } = new URL(incoming.url, proxied)
+    if (incoming.method === 'GET' && pathname === '/api/v1/authentication/mfa/status/') {
+      const failure = path.join(work, 'mfa-failure')
+      if (existsSync(failure)) return answer.writeHead(readFileSync(failure, 'utf8').trim() === 'unsupported' ? 404 : 503).end()
+    }
     // Record operations without invitation identifiers. Lose only the acknowledgement,
     // leaving the subsequent sync and inbox read intact.
     if (pathname === '/api/v1/invitation/incoming/' && existsSync(path.join(work, 'block-inbox'))) {

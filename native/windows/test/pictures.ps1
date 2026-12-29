@@ -541,6 +541,13 @@ function Wait-Import {
     Wait-For 'enabled management buttons' { (Find-Id 'ClearEvent0').Current.IsEnabled } | Out-Null
 }
 
+function Take-Security {
+    Show-SettingsSection 'Security'
+    Wait-For 'confirmed two-factor status' { (Find-Id 'TwoFactorMessage').Current.Name -eq 'Off' } | Out-Null
+    Wait-Id 'TwoFactorHint' | Out-Null
+    Take 'settings-security'
+}
+
 function Take-Sharing {
     Show-SettingsSection 'Sharing'
     Wait-Name 'Team holidays, Shared with you · Read-only' | Out-Null
@@ -1014,7 +1021,8 @@ foreach ($theme in 'light', 'dark') {
         Assert ([Math]::Abs($picker.Width - 2 * $margin - 320) -lt 2 -and
             [Math]::Abs($picker.Left + $margin - $download.Left) -lt 2) "calendar export picker is left aligned ($picker vs $download)"
         Take-Sharing
-        foreach ($route in ('Security', 'security'), ('Import', 'import'),
+        Take-Security
+        foreach ($route in ('Import', 'import'),
                 ('Mobileapp', 'mobile'), ('Desktopbridge', 'desktop'), ('Experimental', 'experimental'),
                 ('Reportaproblem', 'report')) {
             Show-SettingsSection $route[0]
@@ -1149,6 +1157,7 @@ foreach ($theme in 'light', 'dark') {
         Wait-OfflineCopy $false
         Take 'settings-experimental'
         Take-Sharing
+        Take-Security
         Show-SettingsSection 'Import'
         Wait-Import
         Take 'settings-import'

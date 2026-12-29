@@ -851,6 +851,9 @@ Check 'data that is locked until there is a connection' {
     Wait-Name 'Connect and sync to see sharing details.' | Out-Null
     Assert (-not (Find-Id 'RefreshSharing') -and -not (Find-Id 'ShowUnshared')) 'no sharing reads while locked'
     Assert (-not (Find-Id 'InboxArea')) 'locked accounts have no incoming controls'
+    Show-SettingsSection 'Security'
+    Wait-Name 'To manage two-factor authentication or change your password, open Settings → Security in the web app.' | Out-Null
+    Assert (-not (Find-Id 'RefreshTwoFactor') -and -not (Find-Id 'TwoFactorMessage')) 'no two-factor status while locked'
     Show-SettingsSection 'Subscription'
     Wait-Name 'To manage billing, open Settings in the web app.' | Out-Null
     Assert (-not (Find-Id 'CheckUsage') -and -not (Find-Id 'FreeStorage')) 'billing guidance without locked details'
@@ -2450,6 +2453,18 @@ Check 'signing out and in again' {
     Set-Text 'CodeField' '123456'
     Invoke-Element (Wait-Id 'ConfirmButton')
     Wait-Event 'Stand-up' | Out-Null
+    Choose-Page 'Settings'
+    (Wait-Id 'SettingsSecurity').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Recovery codes left: 10' | Out-Null
+    Assert ((Wait-Id 'TwoFactorMessage').Current.Name -eq 'On') 'the demo account reports two-factor protection'
+    (Wait-Name 'Refresh two-factor status' $types::Button).SetFocus()
+    Send ' '
+    Wait-Name 'Recovery codes left: 10' | Out-Null
+    Save-Screenshot 'settings-security-enabled'
+    Choose-Page 'Calendar'
+    Wait-Event 'Stand-up' | Out-Null
+    Assert (-not (Find-Id 'RefreshTwoFactor')) 'security details leave with Settings'
 }
 
 Check 'signing in to an own server and recovering the same task' {
@@ -2863,6 +2878,9 @@ Check 'hosted accounts that may not do everything' {
     Open-Preferences 'Subscription'
     Wait-Id 'CheckUsage' | Out-Null
     Assert (-not (Find-Id 'FreeEvent') -and -not (Find-Id 'FreeNote0')) 'no choices without confirmed access'
+    Show-SettingsSection 'Security'
+    Wait-Name "Couldn't check two-factor status." | Out-Null
+    Assert (-not (Wait-Id 'RefreshTwoFactor').Current.IsEnabled) 'no status requests without confirmed access'
 }
 
 Check 'admin checks the self-hosted server without opening links' {
@@ -3248,10 +3266,17 @@ Check 'Sharing distinguishes incoming access from confirmed and unknown lists' {
     Send '{ENTER}'
     Wait-For 'fingerprint link opens Security' { (Find-Id 'SectionTitle').Current.Name -eq 'Security' } | Out-Null
     Assert (-not (Find-Id 'ShowUnshared')) 'Security replaces sharing details'
+    Wait-For 'two-factor off for the new account' { (Find-Id 'TwoFactorMessage').Current.Name -eq 'Off' } | Out-Null
+    Assert (-not (Find-Name 'Recovery codes left: 10')) 'recovery count belongs to one account'
 
     Switch-Account 'offline'
     Wait-Event 'Stand-up' | Out-Null
-    Open-Preferences 'Sharing'
+    Open-Preferences 'Security'
+    Wait-Name "Couldn't check two-factor status." | Out-Null
+    Assert (-not (Find-Id 'TwoFactorHint')) 'failed read does not infer a status'
+    (Wait-Id 'RefreshTwoFactor').SetFocus()
+    Send '{ENTER}'
+    Show-SettingsSection 'Sharing'
     Wait-Name "Couldn’t check who has access" | Out-Null
     Wait-Name 'Team holidays, Shared with you · Read-only' | Out-Null
     Wait-Name "Personal Notes, Couldn’t check who else has access.`nCouldn’t load sent invitations." | Out-Null

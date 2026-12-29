@@ -1866,6 +1866,24 @@ Check 'the next sign-in stores the session again' {
     Assert-Disk 'copy', 'session'
     Choose-Page 'Settings'
     Invoke-Element (Wait-Id 'SettingsSecurity')
+    # This account has used the first six recovery codes for sign-in.
+    $remaining = "Recovery codes left: $($script:codes.Count - 6)"
+    Wait-Name $remaining | Out-Null
+    Assert ((Wait-Id 'TwoFactorMessage').Current.Name -eq 'On') 'server confirms two-factor protection'
+    $failure = "$env:SS_FIXTURE_WORK/mfa-failure"
+    try {
+        Set-Content $failure 'unsupported'
+        (Wait-Id 'RefreshTwoFactor').SetFocus()
+        Send '{ENTER}'
+        Wait-Name 'This server does not report two-factor status.' | Out-Null
+        Assert (-not (Find-Name $remaining)) 'no previous count on unsupported servers'
+        Set-Content $failure 'unavailable'
+        Invoke-Element (Wait-Id 'RefreshTwoFactor')
+        Wait-Name "Couldn't check two-factor status." | Out-Null
+        Assert (-not (Find-Id 'TwoFactorHint')) 'a failed read does not imply disabled protection'
+    } finally { Remove-Item $failure }
+    Invoke-Element (Wait-Id 'RefreshTwoFactor')
+    Wait-Name $remaining | Out-Null
     Assert (-not (Find-Name 'Copy fingerprint')) 'copy unavailable before reveal'
     $script:privateView = $true
     Invoke-Element (Wait-Name 'Reveal fingerprint' $types::Button)

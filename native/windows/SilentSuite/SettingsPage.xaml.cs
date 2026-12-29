@@ -436,6 +436,9 @@ public sealed partial class SettingsPage : UserControl
     {
         detailRequest++;
         ClearSubscription();
+        checkingTwoFactor = false;
+        TwoFactorCard.Visibility = Visibility.Collapsed;
+        TwoFactorMessage.Text = TwoFactorHint.Text = "";
         choiceFailed = false;
         ClearSharing();
         ClearConnections();
@@ -482,6 +485,7 @@ public sealed partial class SettingsPage : UserControl
             if (hostedSession && !page.ChoosingFree) LoadSubscription();
             return;
         }
+        if (selected == "Security") LoadTwoFactor();
         if (selected != "Security" && !(selected == "Account" && hostedSession)) return;
         var request = detailRequest;
         page.Try(async () =>
@@ -494,16 +498,26 @@ public sealed partial class SettingsPage : UserControl
                 return;
             }
             if (account.Fingerprint is not { Length: > 0 } fingerprint) return;
-            var reveal = new Button { Content = "Reveal fingerprint" };
+            AccountDetails.Children.Add(new TextBlock
+            {
+                Text = page.Translate("Account fingerprint"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            AccountDetails.Children.Add(new TextBlock
+            {
+                Text = page.Translate("Before sharing, compare this fingerprint in person or on a call."),
+                Style = (Style)Resources["Label"], TextWrapping = TextWrapping.Wrap,
+            });
+            var reveal = new Button { Content = page.Translate("Reveal fingerprint") };
             var text = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
-            var copy = new Button { Content = "Copy fingerprint", Visibility = Visibility.Collapsed };
+            var copy = new Button { Content = page.Translate("Copy fingerprint"), Visibility = Visibility.Collapsed };
             AutomationProperties.SetAutomationId(text, "Fingerprint");
             reveal.Click += (_, _) =>
             {
                 if (request != detailRequest || !IsLoaded || page.IsLocked) return;
                 var show = text.Text.Length == 0;
                 text.Text = show ? fingerprint : "";
-                reveal.Content = show ? "Hide fingerprint" : "Reveal fingerprint";
+                reveal.Content = page.Translate(show ? "Hide fingerprint" : "Reveal fingerprint");
                 copy.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
             };
             copy.Click += (_, _) =>
@@ -515,11 +529,86 @@ public sealed partial class SettingsPage : UserControl
                     data.SetText(fingerprint);
                     Clipboard.SetContent(data);
                 }
-                catch (Exception) { page.Tell("Could not copy the fingerprint."); }
+                catch (Exception) { page.Tell(page.Translate("Could not copy the fingerprint.")); }
             };
             AccountDetails.Children.Add(reveal);
             AccountDetails.Children.Add(text);
             AccountDetails.Children.Add(copy);
+        });
+    }
+
+    private bool checkingTwoFactor;
+
+    private void OnRefreshTwoFactor(object sender, RoutedEventArgs e) => LoadTwoFactor();
+
+    private void LoadTwoFactor()
+    {
+        if (checkingTwoFactor || !IsLoaded || overview || selected != "Security" || !signedIn || page.IsLocked
+            || page.TaskSession is not SessionState.SignedIn owner) return;
+
+        TwoFactorCard.Visibility = Visibility.Visible;
+        TwoFactorTitle.Text = page.Translate("Two-factor authentication");
+        RefreshTwoFactor.Content = page.Translate("Refresh");
+        AutomationProperties.SetName(RefreshTwoFactor, page.Translate("Refresh two-factor status"));
+        RefreshTwoFactor.IsEnabled = owner.Access != AccountAccess.Unconfirmed;
+        TwoFactorHint.Visibility = Visibility.Collapsed;
+        TwoFactorHint.Text = "";
+        var failed = page.Translate("Couldn't check two-factor status.");
+        if (!RefreshTwoFactor.IsEnabled)
+        {
+            TwoFactorMessage.Text = failed;
+            return;
+        }
+
+        // Keep keyboard focus on Refresh while suppressing repeated requests.
+        checkingTwoFactor = true;
+        TwoFactorMessage.Text = page.Translate("Checking two-factor status…");
+        var request = detailRequest;
+        bool Current() => request == detailRequest && IsLoaded && !overview && selected == "Security"
+            && signedIn && !page.IsLocked && ReferenceEquals(page.TaskSession, owner);
+        page.Try(async () =>
+        {
+            var message = failed;
+            try
+            {
+                if (await core.SessionState() != owner || !Current()) return;
+                var status = await core.TwoFactorStatus(owner);
+                if (!Current() || (await core.SyncStatus()).CopyState == OfflineCopy.Locked
+                    || await core.SessionState() != owner || !Current()) return;
+                if (status is null)
+                {
+                    message = page.Translate("This server does not report two-factor status.");
+                    return;
+                }
+                message = page.Translate(status.Enabled ? "On" : "Off");
+                if (status.Enabled)
+                {
+                    var count = status.RecoveryCodesRemaining;
+                    var hint = count <= 2
+                        ? "Recovery codes left: {n}. Create new ones in the web app."
+                        : "Recovery codes left: {n}";
+                    TwoFactorHint.Text = page.Translate(hint).Replace("{n}", count.ToString(CultureInfo.CurrentCulture));
+                }
+                else
+                {
+                    TwoFactorHint.Text = page.Translate(status.EnrollmentAvailable
+                        ? "An authenticator code protects sign-in, and your password still unlocks your encrypted data."
+                        : "Two-factor setup is unavailable on this server.");
+                }
+                TwoFactorHint.Visibility = Visibility.Visible;
+            }
+            catch (CoreException)
+            {
+                message = failed;
+            }
+            finally
+            {
+                if (Current())
+                {
+                    checkingTwoFactor = false;
+                    TwoFactorMessage.Text = message;
+                }
+            }
         });
     }
 
@@ -665,9 +754,12 @@ public sealed partial class SettingsPage : UserControl
             SectionTitle.Content = page.Translate(selected);
             SectionTitle.IsTabStop = selected == "Subscription";
             AutomationProperties.SetName(SectionTitle, page.Translate(selected));
-            Description.Text = selected == "Subscription"
-                ? page.Translate("To manage billing, open Settings in the web app.")
-                : $"{links[selected].Tag}. Open Settings in the web app to use this section.";
+            Description.Text = selected switch
+            {
+                "Subscription" => page.Translate("To manage billing, open Settings in the web app."),
+                "Security" => page.Translate("To manage two-factor authentication or change your password, open Settings → Security in the web app."),
+                _ => $"{links[selected].Tag}. Open Settings in the web app to use this section.",
+            };
         }
         if (page.Importing || page.ChoosingFree || page.SendingInvite) return;
         Scroll.ChangeView(null, 0, null, true);

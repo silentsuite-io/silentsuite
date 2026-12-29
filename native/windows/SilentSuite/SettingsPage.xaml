@@ -538,6 +538,20 @@
             <StackPanel x:Name="AccountDetails" Spacing="8" />
             <TextBlock x:Name="Description" TextWrapping="Wrap" Foreground="{ThemeResource muted}" />
           </StackPanel>
+          <StackPanel x:Name="TwoFactorCard" Style="{StaticResource Card}" Visibility="Collapsed">
+            <Grid ColumnSpacing="12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock x:Name="TwoFactorTitle" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"
+                  VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level2" />
+              <Button x:Name="RefreshTwoFactor" Grid.Column="1" Style="{StaticResource ManageButton}"
+                  Click="OnRefreshTwoFactor" />
+            </Grid>
+            <TextBlock x:Name="TwoFactorMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="TwoFactorHint" Style="{StaticResource Label}" TextWrapping="Wrap" />
+          </StackPanel>
         </StackPanel>
       </Grid>
     </StackPanel>
