@@ -1831,9 +1831,8 @@ fn registration_is_explicit_and_only_on_own_servers() {
     let email = "internal-qa-desktop-signup@example.test";
     let client = open(&data_folder(email), &Arc::default());
     let password = format!("Aa1{}", setting("SS_FIXTURE_PASSWORD"));
-    let register = |url| {
-        block_on(client.create_account(url, email.to_owned(), password.clone(), false))
-    };
+    let register =
+        |url| block_on(client.create_account(url, email.to_owned(), password.clone(), false));
     let server = setting("SS_FIXTURE_SERVER");
     assert_eq!(register(server.clone()), Ok(Registration::SignedIn));
     assert_eq!(remembered(&client), Some(false));

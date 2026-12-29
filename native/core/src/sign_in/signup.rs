@@ -6,12 +6,7 @@ use crate::types::Registration;
 use std::cell::Cell;
 
 impl SignIn {
-    pub(crate) fn register(
-        &mut self,
-        server: Server,
-        email: &str,
-        password: &str,
-    ) -> Registration {
+    pub(crate) fn register(&mut self, server: Server, email: &str, password: &str) -> Registration {
         self.cancel();
         if server.hosted {
             return Registration::Restricted;

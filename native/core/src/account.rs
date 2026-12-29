@@ -335,7 +335,11 @@ impl RealAccount {
             return Err(CoreError::AccessUnconfirmed);
         }
         let server = Server::choose(&ServerChoice::SelfHosted { url }, &self.hosted)?;
-        let host = server.url.host_str().unwrap_or_default().trim_end_matches('.');
+        let host = server
+            .url
+            .host_str()
+            .unwrap_or_default()
+            .trim_end_matches('.');
         if server.hosted || host == "silentsuite.io" || host.ends_with(".silentsuite.io") {
             return Err(invalid("use the web app for hosted registration"));
         }
@@ -1778,7 +1782,9 @@ mod tests {
             (own, "not an address", &password),
             (own, email, "short"),
         ] {
-            assert!(account.create_account(url.into(), name, pass, false).is_err());
+            assert!(account
+                .create_account(url.into(), name, pass, false)
+                .is_err());
         }
         assert!(http.asked.borrow().is_empty());
     }
