@@ -2,7 +2,7 @@
 # Proves that the app, while it runs on the made-up account, opens no network connection and looks
 # up no name. With a real account it may only talk to the test server. Windows itself records both for every process. Run -Start before the app and -Report
 # after it, as administrator.
-param([switch] $Start, [switch] $Report, [string] $ProcessList, [string] $Server)
+param([switch] $Start, [switch] $Report, [string] $ProcessList, [string] $Server, [switch] $SelfTest)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $connections = '{0CCE9226-69AE-11D9-BED3-505054503030}' # Audit "Filtering Platform Connection".
@@ -16,13 +16,14 @@ $trace = "$env:RUNNER_TEMP/microsoft-telemetry.etl"
 $source = @'
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-public static class Telemetry
+public sealed class Telemetry
 {
     [StructLayout(LayoutKind.Sequential)]
     struct Parameters { public int Version, Property, Flags; public Guid Source; public IntPtr Filters; public int FilterCount; }
@@ -77,14 +78,43 @@ public static class Telemetry
         return enabled;
     }
 
-    public static int All, Controls;
+    public long All, Controls, App;
+    public readonly Dictionary<string, long> Groups = new(StringComparer.CurrentCultureIgnoreCase);
+    readonly Dictionary<int, List<(DateTime Time, string Name)>> starts = new();
 
-    // The events of these processes. The file has those of the whole machine and is too large for the memory.
-    public static List<string> Read(string file, HashSet<int> processes, string control)
+    public void AddStart(int number, DateTime time, string name)
     {
-        var found = new List<string>();
+        if (!starts.TryGetValue(number, out var history)) starts[number] = history = new();
+        history.Add((time, name));
+    }
+
+    // Same as Get-Program below: the last recorded start at or before this event owns the PID.
+    bool IsApp(string one)
+    {
+        var process = Regex.Match(one, "ProcessID=\"(\\d+)\"");
+        if (!process.Success || !starts.TryGetValue(int.Parse(process.Groups[1].Value), out var history)) return false;
+        var stamp = Regex.Match(one, "SystemTime=\"([^\"]+)\"", RegexOptions.IgnoreCase);
+        if (!stamp.Success) return false;
+        var time = DateTimeOffset.Parse(stamp.Groups[1].Value, CultureInfo.InvariantCulture).LocalDateTime;
+        for (int i = history.Count - 1; i >= 0; i--)
+            if (history[i].Time <= time)
+                return history[i].Name.Equals("SilentSuite.exe", StringComparison.OrdinalIgnoreCase);
+        return false;
+    }
+
+    static string Field(string one, string pattern)
+    {
+        var match = Regex.Match(one, pattern, RegexOptions.IgnoreCase);
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    public void Read(string file, string control) => CountLines(File.ReadLines(file), control);
+
+    // A trace can contain millions of app events. Keep only the current event and the counts.
+    public void CountLines(IEnumerable<string> lines, string control)
+    {
         var text = new StringBuilder();
-        foreach (var line in File.ReadLines(file))
+        foreach (var line in lines)
         {
             text.AppendLine(line);
             if (!line.Contains("</Event>")) continue;
@@ -92,10 +122,15 @@ public static class Telemetry
             text.Clear();
             All++;
             if (one.Contains(control, StringComparison.OrdinalIgnoreCase)) Controls++;
-            var process = Regex.Match(one, "ProcessID=\"(\\d+)\"");
-            if (process.Success && processes.Contains(int.Parse(process.Groups[1].Value))) found.Add(one);
+            if (!IsApp(one)) continue;
+            App++;
+            var provider = Field(one, "<Provider Name=\"([^\"]*)\"") ?? "?";
+            var task = Field(one, @"<Task>([^<]*)</Task>\s*</RenderingInfo>") ?? Field(one, "<EventName>([^<]*)<") ?? "?";
+            var keywords = Field(one, "<Keywords>(0x[0-9a-fA-F]+)<") ?? "?";
+            var key = $"{provider} | {task} | {keywords}";
+            Groups.TryGetValue(key, out var count);
+            Groups[key] = count + 1;
         }
-        return found;
     }
 
     static void Check(uint error)
@@ -105,6 +140,29 @@ public static class Telemetry
 }
 '@
 Add-Type -TypeDefinition $source -IgnoreWarnings
+
+# -SelfTest alone needs neither Windows event logs nor a connection.
+if ($SelfTest -or ($Report -and -not $Server)) {
+    $sample = [Telemetry]::new()
+    $startTime = ([DateTimeOffset]'2025-01-01T10:00:00Z').LocalDateTime
+    $sample.AddStart(42, $startTime, 'SilentSuite.exe')
+    $sample.AddStart(42, $startTime.AddMinutes(1), 'other.exe')
+    $sample.AddStart(42, $startTime.AddMinutes(2), 'SILENTSUITE.EXE')
+    $sample.CountLines([string[]]@(
+        '<Event ProcessID="42" SystemTime="2025-01-01T09:59:59Z"></Event>'
+        '<Event ProcessID="42" SystemTime="2025-01-01T10:00:00Z"><Provider Name="UI"/>'
+        '<Keywords>0x0</Keywords><RenderingInfo><Task>Paint</Task></RenderingInfo></Event>'
+        '<Event ProcessID="42" SystemTime="2025-01-01T10:01:00Z"></Event>'
+        '<Event ProcessID="42" SystemTime="2025-01-01T11:02:00+01:00"><Provider Name="UI"/><EventName>Paint</EventName><Keywords>0x0</Keywords></Event>'
+        '<Event ProcessID="42" SystemTime="2025-01-01T10:02:01Z"></Event>'
+        '<Event ProcessID="42"></Event>'
+        ('<Event ProcessID="99" SystemTime="2025-01-01T10:00:00Z">' + $controlId + '</Event>')
+    ), $controlId)
+    if ($sample.All -ne 7 -or $sample.Controls -ne 1 -or $sample.App -ne 3 -or
+        $sample.Groups.Count -ne 2 -or $sample.Groups['UI | Paint | 0x0'] -ne 2 -or $sample.Groups['? | ? | ?'] -ne 1) {
+        throw 'Telemetry counts did not match the sample with a reused process ID'
+    }
+}
 
 if ($Start) {
     wevtutil sl Security /ms:1073741824
@@ -118,8 +176,13 @@ if ($Start) {
 
 if ($Report) {
     # Without a program that does connect, an empty log would prove nothing.
-    $curl = Start-Process curl.exe '-s', '-o', 'NUL', 'https://github.com' -PassThru -NoNewWindow
-    $curl.WaitForExit()
+    $curl = Start-Process curl.exe '-s', '--max-time', '30', '-o', 'NUL', 'https://github.com' -PassThru -NoNewWindow
+    if (-not $curl.WaitForExit(35000)) {
+        $curl.Kill()
+        throw 'The curl network control did not exit within 35 seconds'
+    }
+    if ($curl.ExitCode -eq 28) { throw 'The curl network control timed out after 30 seconds' }
+    if ($curl.ExitCode -ne 0) { throw "The curl network control failed with exit code $($curl.ExitCode)" }
     Start-Sleep -Seconds 3
     $ids = [Collections.Generic.HashSet[int]]::new([int[]](Get-Content $ProcessList))
     "Processes of the app: $($ids.Count)"
@@ -174,20 +237,18 @@ if ($Report) {
     Stop-EtwTraceSession -Name ss-telemetry
     tracerpt $trace -o "$trace.xml" -of XML -y | Out-Null
     "Size of the recording: {0:N0} MB" -f ((Get-Item "$trace.xml").Length / 1MB)
-    $events = [Telemetry]::Read("$trace.xml", $ids, $controlId) | Where-Object {
-        $_ -match 'ProcessID="(\d+)"' | Out-Null
-        $number = $Matches[1]
-        $_ -match 'SystemTime="([^"]+)"' -and (Get-Program $number ([DateTimeOffset]$Matches[1]).LocalDateTime) -eq 'SilentSuite.exe'
+    $events = [Telemetry]::new()
+    foreach ($number in $programs.Keys) {
+        foreach ($entry in $programs[$number]) {
+            $events.AddStart($number, $entry.Time, $entry.Name)
+        }
     }
-    "Recorded telemetry events: $([Telemetry]::All), of the control: $([Telemetry]::Controls)"
-    if (-not [Telemetry]::Controls) { 'The control is missing, so the next number proves nothing.' }
-    "Telemetry events of the app: $(@($events).Count)"
-    $events | ForEach-Object {
-        $provider = if ($_ -match '<Provider Name="([^"]*)"') { $Matches[1] } else { '?' }
-        $task = if ($_ -match '<Task>([^<]*)</Task>\s*</RenderingInfo>' -or $_ -match '<EventName>([^<]*)<') { $Matches[1] } else { '?' }
-        $keywords = if ($_ -match '<Keywords>(0x[0-9a-fA-F]+)<') { $Matches[1] } else { '?' }
-        "$provider | $task | $keywords"
-    } | Group-Object | Sort-Object Count -Descending | Select-Object -First 60 Count, Name | Format-Table -Wrap
+    $events.Read("$trace.xml", $controlId)
+    "Recorded telemetry events: $($events.All), of the control: $($events.Controls)"
+    if (-not $events.Controls) { 'The control is missing, so the next number proves nothing.' }
+    "Telemetry events of the app: $($events.App)"
+    $events.Groups.GetEnumerator() | Sort-Object Value -Descending |
+        Select-Object -First 60 @{ n = 'Count'; e = { $_.Value } }, @{ n = 'Name'; e = { $_.Key } } | Format-Table -Wrap
 
     if ($own -or $ownLookups) { throw 'The app used the network' }
 }
