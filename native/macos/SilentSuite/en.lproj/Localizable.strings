@@ -299,3 +299,21 @@
 "Invitation to %@ for %@ unconfirmed. Check before sending again." = "Invitation to %@ for %@ unconfirmed. Check before sending again.";
 "sharing.compared" = "I compared the fingerprint and every character matches.";
 "sharing.demo" = "Invitations are unavailable in the demo. Nothing was sent.";
+
+"sharing.incoming" = "Invitation for you";
+"sharing.unsupportedType" = "This invitation is for a kind of collection the app does not use.";
+"sharing.missingKey" = "Sender key unavailable";
+"sharing.decline" = "Decline";
+"sharing.review" = "Review";
+"sharing.verify" = "Verify sender fingerprint";
+"sharing.confirm" = "Fingerprint matches, accept";
+"sharing.verifyHint" = "The sender name is supplied by the server and is not verified. Ask the sender to read you the account fingerprint from Settings → Security in person or on a call. Accept only if every character matches.";
+"sharing.failed" = "The invitation was not accepted. Refresh and compare the fingerprint again before retrying.";
+"sharing.accepted" = "Invitation accepted. Shared collections are refreshing now.";
+"Invitations for you (%lld)" = "Invitations for you (%lld)";
+"Declined the invitation from %@." = "Declined the invitation from %@.";
+"sharing.inboxFailed" = "Couldn’t load invitations. Check your connection and refresh.";
+"sharing.invitationChanged" = "This invitation changed or is no longer available. Review the refreshed list.";
+"sharing.declineFailed" = "Couldn’t decline the invitation. Refresh before trying again.";
+"Acceptance of the invitation from %@ is unconfirmed. Check your shared collections before trying again." = "Acceptance of the invitation from %@ is unconfirmed. Check your shared collections before trying again.";
+"Declining the invitation from %@ is unconfirmed. Refresh and check your invitations before trying again." = "Declining the invitation from %@ is unconfirmed. Refresh and check your invitations before trying again.";

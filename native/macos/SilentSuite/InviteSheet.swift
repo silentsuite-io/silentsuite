@@ -327,7 +327,17 @@ struct InviteSheet: View {
         Text(language.text("sharing.notVerified")).paragraph(.sm).foregroundStyle(Look.muted)
         Text(language.text("Ask \(draft.recipient) to open Settings → Security → Account fingerprint and read it to you over a channel other than SilentSuite, such as in person or on a call. Continue only if every character matches."))
             .paragraph(.sm)
-        Text(verbatim: verified.fingerprint)
+        InvitationFingerprint(fingerprint: verified.fingerprint, language: language, compared: $compared)
+    }
+}
+
+struct InvitationFingerprint: View {
+    let fingerprint: String
+    let language: AppLanguage
+    @Binding var compared: Bool
+
+    var body: some View {
+        Text(verbatim: fingerprint)
             .font(.system(size: 15, weight: .medium, design: .monospaced))
             .fixedSize(horizontal: false, vertical: true)
             .privacySensitive()
@@ -335,7 +345,7 @@ struct InviteSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .panel(Look.surface, radius: 8)
             .accessibilityIdentifier("invite-fingerprint")
-        // The confirmation replaces Continue at the same location. A second click must never send.
+        // A second click in the same location must never count as a fingerprint comparison.
         Toggle(isOn: $compared) { Text(language.text("sharing.compared")).paragraph(.sm) }
             .toggleStyle(WebCheckbox())
             .accessibilityIdentifier("invite-compared")

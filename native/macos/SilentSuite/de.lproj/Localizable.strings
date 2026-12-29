@@ -299,3 +299,21 @@
 "Invitation to %@ for %@ unconfirmed. Check before sending again." = "Einladung an %@ für %@ nicht bestätigt. Prüfe den Status, bevor du sie erneut sendest.";
 "sharing.compared" = "Ich habe den Fingerabdruck verglichen und alle Zeichen stimmen überein.";
 "sharing.demo" = "In der Demo sind keine Einladungen möglich. Es wurde nichts gesendet.";
+
+"sharing.incoming" = "Einladung für dich";
+"sharing.unsupportedType" = "Diese Einladung gilt für eine Art von Sammlung, die die App nicht verwendet.";
+"sharing.missingKey" = "Schlüssel des Absenders nicht verfügbar";
+"sharing.decline" = "Ablehnen";
+"sharing.review" = "Prüfen";
+"sharing.verify" = "Fingerabdruck des Absenders prüfen";
+"sharing.confirm" = "Stimmt überein, annehmen";
+"sharing.verifyHint" = "Der Server liefert den Absendernamen. Er ist ungeprüft. Lass dir den Fingerabdruck unter Einstellungen → Sicherheit persönlich oder am Telefon vorlesen. Nimm die Einladung nur an, wenn alle Zeichen übereinstimmen.";
+"sharing.failed" = "Einladung nicht angenommen. Aktualisiere die Liste und prüfe den Fingerabdruck erneut.";
+"sharing.accepted" = "Einladung angenommen. Die geteilten Sammlungen werden aktualisiert.";
+"Invitations for you (%lld)" = "Einladungen für dich (%lld)";
+"Declined the invitation from %@." = "Einladung von %@ abgelehnt.";
+"sharing.inboxFailed" = "Einladungen konnten nicht geladen werden. Prüfe deine Verbindung und aktualisiere die Liste.";
+"sharing.invitationChanged" = "Diese Einladung hat sich geändert oder ist nicht mehr verfügbar. Prüfe die aktualisierte Liste.";
+"sharing.declineFailed" = "Einladung konnte nicht abgelehnt werden. Aktualisiere die Liste vor einem neuen Versuch.";
+"Acceptance of the invitation from %@ is unconfirmed. Check your shared collections before trying again." = "Die Annahme der Einladung von %@ wurde nicht bestätigt. Prüfe vor einem neuen Versuch deine Freigaben.";
+"Declining the invitation from %@ is unconfirmed. Refresh and check your invitations before trying again." = "Die Ablehnung der Einladung von %@ wurde nicht bestätigt. Aktualisiere und prüfe deine Einladungen vor einem neuen Versuch.";

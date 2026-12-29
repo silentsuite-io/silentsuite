@@ -29,6 +29,8 @@ const settings = {
   SS_FIXTURE_NOTE_MOVE_USER: 'macos-note-move@example.test',
   SS_FIXTURE_SHARE_USER: 'macos-sharing@example.test',
   SS_FIXTURE_RECIPIENT: 'macos-recipient@example.test',
+  SS_FIXTURE_INBOX_USER: 'macos-inbox@example.test',
+  SS_FIXTURE_INBOX_SENDER: 'macos-inbox-sender@example.test',
   SS_FIXTURE_MOVE_USER: 'macos-move@example.test',
   SS_FIXTURE_ZONE_USER: 'macos-zone@example.test',
   SS_FIXTURE_SPLIT_USER: 'macos-split@example.test',
@@ -120,6 +122,16 @@ try {
   sharing('notes make')
   otherClient('signup', '', settings.SS_FIXTURE_RECIPIENT)
   settings.SS_FIXTURE_RECIPIENT_PRINT = otherClient('fingerprint', '', settings.SS_FIXTURE_RECIPIENT).replace(/\s/g, '')
+  const inbox = (command, input) => otherClient(command, input, settings.SS_FIXTURE_INBOX_USER)
+  inbox('signup')
+  inbox('tasks make')
+  inbox('tasks add', task('Inbox setup'))
+  settings.SS_FIXTURE_INBOX_PRINT = execFileSync(process.execPath, [
+    fileURLToPath(new URL('./invitation-peer.mjs', import.meta.url)),
+  ], {
+    encoding: 'utf8',
+    env: { ...process.env, ...settings, NODE_EXTRA_CA_CERTS: path.join(ca, 'ca.pem') },
+  }).trim()
   const noteClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_NOTE_MOVE_USER)
   noteClient('signup')
   noteClient('notes make')
@@ -177,6 +189,15 @@ try {
     request.method === 'POST' && request.path.endsWith('/invitation/outgoing/')).length)
   for (const step of ['cancelled', 'verified', 'sent', 'multiple', 'refreshed']) {
     actions.set(prefix + 'sharing-' + step, invites)
+  }
+  const answers = () => {
+    const incoming = requests().slice(before).filter(request => request.path.includes('/invitation/incoming/'))
+    const accepts = incoming.filter(request => request.method === 'POST' && request.path.endsWith('/accept/'))
+    const declines = incoming.filter(request => request.method === 'DELETE')
+    return [accepts.length, declines.length].join(',')
+  }
+  for (const step of ['cancelled', 'declined', 'accepted', 'refreshed']) {
+    actions.set(prefix + 'inbox-' + step, answers)
   }
   actions.set(prefix + 'note-open', () => { noteClient('notes edit ' + noteID, 'Changed by another client') })
   actions.set(prefix + 'link-task', () => {

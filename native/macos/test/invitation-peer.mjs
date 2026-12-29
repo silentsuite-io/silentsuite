@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// A separate sender on the disposable Mac test server. Its fingerprint is the independent
+// comparison value for the receiving app. No account or invitation is reused by other tests.
+import assert from 'node:assert/strict'
+import { lookup } from 'node:dns/promises'
+import { createRequire } from 'node:module'
+import { BlockList } from 'node:net'
+import { SYNC_A } from '../../../desktop/test/fixtures/origins.mjs'
+
+const { SS_FIXTURE_INBOX_SENDER: username, SS_FIXTURE_INBOX_USER: recipient, SS_FIXTURE_PASSWORD: password } = process.env
+assert.match(username, /@example\.test$/)
+assert.match(recipient, /@example\.test$/)
+assert.ok(password)
+const loopback = new BlockList()
+loopback.addSubnet('127.0.0.0', 8, 'ipv4')
+loopback.addAddress('::1', 'ipv6')
+const addresses = await lookup(new URL(SYNC_A).hostname, { all: true })
+assert.ok(addresses.length && addresses.every(({ address, family }) => loopback.check(address, 'ipv' + family)))
+
+const require = createRequire(new URL('../../../packages/core/package.json', import.meta.url))
+const Etebase = require('etebase')
+const peer = await Etebase.Account.signup({ username, email: username }, password, SYNC_A)
+const manager = peer.getCollectionManager()
+const invites = peer.getInvitationManager()
+const { pubkey } = await invites.fetchUserProfile(recipient)
+for (const [type, name, role] of [
+  ['etebase.vevent', 'Peer calendar', Etebase.CollectionAccessLevel.ReadOnly],
+  ['fixture.unsupported', 'Unsupported collection', Etebase.CollectionAccessLevel.ReadWrite],
+]) {
+  const collection = await manager.create(type, { name, color: '#3b82f6' }, '')
+  await manager.upload(collection)
+  await invites.invite(collection, recipient, pubkey, role)
+}
+console.log(Etebase.getPrettyFingerprint(invites.pubkey).replace(/\s/g, ''))

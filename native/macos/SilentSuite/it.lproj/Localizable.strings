@@ -299,3 +299,21 @@
 "Invitation to %@ for %@ unconfirmed. Check before sending again." = "Invito a %@ per %@ non confermato. Verifica prima di inviarlo di nuovo.";
 "sharing.compared" = "Ho confrontato l’impronta e tutti i caratteri corrispondono.";
 "sharing.demo" = "Gli inviti non sono disponibili nella demo. Non è stato inviato nulla.";
+
+"sharing.incoming" = "Invito per te";
+"sharing.unsupportedType" = "Questo invito riguarda un tipo di raccolta che l’app non usa.";
+"sharing.missingKey" = "Chiave del mittente non disponibile";
+"sharing.decline" = "Rifiuta";
+"sharing.review" = "Verifica";
+"sharing.verify" = "Verifica l’impronta del mittente";
+"sharing.confirm" = "L’impronta corrisponde, accetta";
+"sharing.verifyHint" = "Il nome del mittente proviene dal server e non è verificato. Chiedi al mittente di leggerti l’impronta dell’account in Impostazioni → Sicurezza, di persona o al telefono. Accetta solo se ogni carattere corrisponde.";
+"sharing.failed" = "Invito non accettato. Aggiorna l’elenco e verifica di nuovo l’impronta.";
+"sharing.accepted" = "Invito accettato. Aggiornamento delle raccolte condivise in corso.";
+"Invitations for you (%lld)" = "Inviti per te (%lld)";
+"Declined the invitation from %@." = "Invito di %@ rifiutato.";
+"sharing.inboxFailed" = "Impossibile caricare gli inviti. Verifica la connessione e aggiorna.";
+"sharing.invitationChanged" = "Questo invito è cambiato o non è più disponibile. Controlla l’elenco aggiornato.";
+"sharing.declineFailed" = "Impossibile rifiutare l’invito. Aggiorna l’elenco prima di riprovare.";
+"Acceptance of the invitation from %@ is unconfirmed. Check your shared collections before trying again." = "L’accettazione dell’invito di %@ non è confermata. Controlla le raccolte condivise prima di riprovare.";
+"Declining the invitation from %@ is unconfirmed. Refresh and check your invitations before trying again." = "Il rifiuto dell’invito di %@ non è confermato. Aggiorna e controlla gli inviti prima di riprovare.";

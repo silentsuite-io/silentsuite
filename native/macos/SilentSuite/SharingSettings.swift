@@ -68,6 +68,8 @@ struct SharingSettings: View {
     @State private var invite: Presentation?
     @State private var refresh = 0
     @State private var displayed: Request?
+    @State private var receivedFor: Request?
+    @State private var inbox: SharingRead<ReceivedInvitation> = .loading
     @State private var checkedGeneration: Int?
     @State private var rows: [SharingRow] = []
     @State private var failed = false
@@ -83,10 +85,25 @@ struct SharingSettings: View {
         return Request(session: session, owner: ObjectIdentifier(model.preferences), refresh: refresh)
     }
 
-    private var writable: Bool {
+    private var canShare: Bool {
         guard case .signedIn(_, _, false, .readWrite, _) = model.session else { return false }
-        return !loading && !failed && request != nil && displayed == request && checkedGeneration == model.listGeneration &&
-            model.sync?.phase == .idle && !model.failed && state.canOpenAccountSettings(model)
+        return request != nil && model.sync?.phase == .idle && !model.failed && state.canOpenAccountSettings(model)
+    }
+
+    private var writable: Bool {
+        canShare && !loading && !failed && displayed == request && checkedGeneration == model.listGeneration
+    }
+
+    private func readInbox(_ key: Request?) async {
+        guard let key, !Task.isCancelled, canShare, request == key, receivedFor != key else { return }
+        // Every call replaces all core checks, including on failure. Never retain the previous
+        // snapshot while its replacement is in flight, or reread it on unrelated item syncs.
+        receivedFor = nil
+        inbox = .loading
+        let result = try? await model.client.receivedInvitations(session: key.session)
+        guard !Task.isCancelled, canShare, request == key else { return }
+        inbox = result.map { SharingRead.ready($0) } ?? .failed
+        receivedFor = key
     }
 
     private func startInvite(only selected: SharingRow? = nil) {
@@ -111,6 +128,8 @@ struct SharingSettings: View {
         }
         guard current() else { return }
         guard let key = read.request else {
+            receivedFor = nil
+            inbox = .loading
             displayed = nil
             invite = nil
             rows = []
@@ -171,6 +190,7 @@ struct SharingSettings: View {
     var body: some View {
         let key = request
         let read = InventoryRead(request: key, generation: model.listGeneration)
+        let inboxRequest = canShare ? key : nil
         VStack(alignment: .leading, spacing: 24) {
             HStack(spacing: 8) {
                 Icon(.lock, 16)
@@ -211,6 +231,21 @@ struct SharingSettings: View {
                     }
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .panel(Look.surface, radius: 8)
+                }
+                if receivedFor == key {
+                    if inbox.didFail {
+                        Text(language.text("sharing.inboxFailed")).paragraph(.sm).foregroundStyle(Look.dangerText)
+                            .accessibilityIdentifier("inbox-error")
+                    } else if !inbox.items.isEmpty {
+                        IncomingInvitations(model: model, state: state, session: key.session, items: inbox.items,
+                                            role: { role($0) },
+                                            current: { request == key && receivedFor == key && canShare },
+                                            reload: { if request == key { refresh += 1 } })
+                            .id(key.refresh)
+                    }
+                } else if inboxRequest != nil {
+                    Text(language.text("sharing.loading")).paragraph(.xs).foregroundStyle(Look.muted)
+                        .accessibilityIdentifier("inbox-loading")
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -266,6 +301,7 @@ struct SharingSettings: View {
             }
         }
         .task(id: read) { await load(read) }
+        .task(id: inboxRequest) { await readInbox(inboxRequest) }
         .sheet(item: $invite) { item in
             InviteSheet(model: model, state: state, session: item.key.session,
                         targets: item.targets, single: item.single,

@@ -827,10 +827,17 @@ final class SettingsPageTests: AppTestCase {
             app.typeKey(",", modifierFlags: .command)
             app.buttons["settings-sharing"].click()
         }
+        func noInbox() {
+            XCTAssertFalse(app.buttons["inbox-review"].exists)
+            XCTAssertFalse(app.buttons["inbox-decline"].exists)
+            XCTAssertFalse(app.staticTexts["inbox-loading"].exists)
+            XCTAssertFalse(app.staticTexts["inbox-error"].exists)
+        }
         open("hosted")
         XCTAssertTrue(all.waitForExistence(timeout: 5))
         XCTAssertTrue(refresh.wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssertFalse(app.buttons["sharing-new"].exists)
+        noInbox()
         open("read-only")
         XCTAssertTrue(all.waitForExistence(timeout: 5))
         XCTAssertTrue(all.wait(for: \.label, toEqual: "Not shared (8)", timeout: 10))
@@ -839,6 +846,7 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(personal.waitForExistence(timeout: 5))
         XCTAssertTrue(personal.wait(for: \.label, toEqual: "Personal · Only you", timeout: 5))
         XCTAssertFalse(app.buttons["sharing-new"].exists)
+        noInbox()
         personal.click()
         XCTAssertFalse(app.buttons["sharing-add"].exists)
         refresh.click()
@@ -851,6 +859,7 @@ final class SettingsPageTests: AppTestCase {
         personal.click()
         XCTAssertTrue(app.staticTexts["sharing-members-error"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["sharing-invites-error"].exists)
+        noInbox()
         XCTAssertFalse(app.buttons["sharing-new"].exists)
         XCTAssertFalse(app.buttons["sharing-add"].exists)
         refresh.click()
@@ -861,6 +870,7 @@ final class SettingsPageTests: AppTestCase {
         open("unconfirmed")
         XCTAssertTrue(app.descendants(matching: .any)["sharing-unavailable"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(refresh.exists)
+        noInbox()
         XCTAssertFalse(incoming.exists)
         XCTAssertFalse(personal.exists)
         app.typeKey("1", modifierFlags: [.command, .option])
@@ -868,6 +878,7 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(app.buttons["Try Again"].waitForExistence(timeout: 5))
         app.typeKey(",", modifierFlags: .command)
         XCTAssertFalse(app.buttons["settings-sharing"].exists)
+        noInbox()
         XCTAssertFalse(incoming.exists)
     }
 

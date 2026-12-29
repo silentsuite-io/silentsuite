@@ -234,6 +234,80 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
 
+    func testVerifyIncomingInvitations() throws {
+        let owner = try setting("INBOX_USER")
+        let sender = try setting("INBOX_SENDER")
+        let expected = try setting("INBOX_PRINT")
+        XCTAssertFalse(expected.isEmpty)
+        let app = launch()
+        try signIn(app, user: "INBOX_USER")
+        XCTAssertTrue(app.buttons["Tasks"].firstMatch.waitForExistence(timeout: 60))
+        isolatedOwner = owner
+        app.buttons["Tasks"].firstMatch.click()
+        XCTAssertTrue(text("Inbox setup", in: app).waitForExistence(timeout: 60))
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-sharing"].click()
+        let review = app.buttons["inbox-review"]
+        let decline = app.buttons["inbox-decline-unsupported"]
+        let refresh = app.buttons["sharing-refresh"]
+        let senderPrint = app.staticTexts["invite-fingerprint"]
+        let compared = app.checkBoxes["invite-compared"]
+        let accept = app.buttons["inbox-accept"]
+
+        func compareSender() {
+            XCTAssertTrue(review.waitForExistence(timeout: 30))
+            XCTAssertTrue(review.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+            review.click()
+            XCTAssertTrue(senderPrint.waitForExistence(timeout: 5))
+            XCTAssertEqual((senderPrint.value as? String ?? senderPrint.label).filter { !$0.isWhitespace }, expected)
+            XCTAssertTrue(text("The sender name is supplied by the server and is not verified. Ask the sender to read you the account fingerprint from Settings → Security in person or on a call. Accept only if every character matches.", in: app).exists)
+            XCTAssertEqual(compared.value as? Int, 0)
+            XCTAssertFalse(accept.isEnabled)
+            compared.click()
+            XCTAssertTrue(accept.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        }
+
+        XCTAssertTrue(decline.waitForExistence(timeout: 60))
+        XCTAssertTrue(app.staticTexts["inbox-unsupported"].exists)
+        XCTAssertTrue(text("\(sender) · Read-only", in: app).exists)
+        XCTAssertTrue(text("\(sender) · Read/write", in: app).exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "inbox-review").count, 1)
+        XCTAssertTrue(app.buttons["inbox-decline"].exists)
+        compareSender()
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(senderPrint.waitForNonExistence(timeout: 5))
+        try signal("inbox-cancelled", expecting: "0,0")
+        decline.click()
+        XCTAssertTrue(text("Declined the invitation from \(sender).", in: app).waitForExistence(timeout: 60))
+        XCTAssertTrue(decline.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(review.waitForExistence(timeout: 30))
+        XCTAssertFalse(app.staticTexts["inbox-unsupported"].exists)
+        try signal("inbox-declined", expecting: "0,1")
+
+        // The refreshed inbox has a different one-use check and must start unchecked.
+        compareSender()
+        accept.click()
+        XCTAssertTrue(text("Invitation accepted. Shared collections are refreshing now.", in: app)
+            .waitForExistence(timeout: 60))
+        let shared = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'sharing-row-' AND label == 'Peer calendar · Shared with you · Read-only'"))
+        XCTAssertTrue(shared.firstMatch.waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["sharing-new"].waitForExistence(timeout: 30))
+        XCTAssertFalse(review.exists)
+        XCTAssertFalse(accept.exists)
+        try signal("inbox-accepted", expecting: "1,1")
+        refresh.click()
+        XCTAssertTrue(shared.firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["sharing-new"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["inbox-loading"].waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["inbox-error"].exists)
+        XCTAssertFalse(review.exists)
+        XCTAssertEqual(shared.count, 1)
+        try signal("inbox-refreshed", expecting: "1,1")
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testVerifyNotebookMove() throws {
         let owner = try setting("NOTE_MOVE_USER")
         let app = launch()
