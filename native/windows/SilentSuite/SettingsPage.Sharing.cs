@@ -30,6 +30,10 @@ public sealed partial class SettingsPage
     {
         inviteStop?.Cancel();
         inviteRows = [];
+        inboxAfterSync = false;
+        InboxArea.Visibility = Visibility.Collapsed;
+        InboxArea.IsEnabled = false;
+        InboxRows.Children.Clear();
         ShareButton.Visibility = InviteReport.Visibility = Visibility.Collapsed;
         InviteReport.Text = "";
         SharingRows.Children.Clear();
@@ -104,18 +108,28 @@ public sealed partial class SettingsPage
         bool Current() => request == detailRequest && SharingActive && signedIn && !page.IsLocked &&
             ReferenceEquals(page.TaskSession, owner);
 
+        bool idle = false;
         async Task<bool> Confirm()
         {
             if (!Current()) return false;
             var session = await core.SessionState();
             if (!Current()) return false;
-            if (session != owner || (await core.SyncStatus()).CopyState == OfflineCopy.Locked)
+            var sync = await core.SyncStatus();
+            if (!Current()) return false;
+            idle = sync is { Phase: SyncPhase.Idle, WaitingChanges: 0 };
+            if (session != owner || sync.CopyState == OfflineCopy.Locked)
             {
                 if (Current())
                 {
                     ClearSharing();
                     SharingStatus("Connect and sync to see sharing details.");
                 }
+                return false;
+            }
+            if (inboxAfterSync && idle)
+            {
+                // Sync may have finished between the status read and the UI notification.
+                ReloadAfterAnswer(InviteReport.Text);
                 return false;
             }
             return Current();
@@ -129,6 +143,10 @@ public sealed partial class SettingsPage
         try
         {
             if (!await Confirm()) return;
+            var writable = owner is { Hosted: false, Access: AccountAccess.ReadWrite };
+            // Accepting an invitation starts a sync. If the inventory precedes that
+            // download, read it again when idle, without repeating the answer.
+            inboxAfterSync = writable && !idle;
             var lists = await core.SharingLists(owner);
             if (!await Confirm()) return;
             var rows = lists.Select(list => new SharingRow(list)).ToArray();
@@ -152,6 +170,23 @@ public sealed partial class SettingsPage
                     SetSharing(row, SharingState.Checking, page.Translate("Checking who has access…"));
             }
             RenderSharing(rows);
+
+            if (writable)
+            {
+                if (idle && !inboxAfterSync)
+                {
+                    ReceivedInvitation[]? inbox = null;
+                    try { inbox = await core.ReceivedInvitations(owner); }
+                    catch (CoreException error) when (Partial(error) || error is CoreException.AccessUnconfirmed) { }
+                    if (!await Confirm()) return;
+                    ShowInbox(request, owner, inbox);
+                }
+                else
+                {
+                    inboxAfterSync = true;
+                    InboxHint("Sync to check for invitations.");
+                }
+            }
 
             var admins = rows.Where(r => r.State == SharingState.Checking).ToArray();
             if (admins.Length == 0) return;
@@ -186,7 +221,7 @@ public sealed partial class SettingsPage
                 else
                     SetSharing(row, shared ? SharingState.Shared : SharingState.Unknown, string.Join("\n", details));
             }
-            if (owner is { Hosted: false, Access: AccountAccess.ReadWrite })
+            if (writable)
                 inviteRows = admins.Where(row => row.Recipients is not null).ToArray();
             RenderSharing(rows);
             ShowInviteAccess();
@@ -202,7 +237,11 @@ public sealed partial class SettingsPage
         }
         finally
         {
-            if (Current()) RefreshSharing.IsEnabled = true;
+            if (Current())
+            {
+                RefreshSharing.IsEnabled = true;
+                InboxArea.IsEnabled = page.CanInvite;
+            }
         }
     }
 

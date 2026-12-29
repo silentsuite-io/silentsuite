@@ -5,7 +5,7 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:https'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -22,6 +22,7 @@ const direct = new URL(SYNC_A)
 const proxied = new URL(SYNC_A)
 proxied.port = '8448'
 const lose = path.join(work, 'lose')
+const lostAcceptance = path.join(work, 'lose-acceptance')
 
 // Stands between the app and the server, as in native/core/tests/round-trip.mjs. While the file
 // `lose` is there, the app gets no list of events. With `answers` the server gets a change, but the app
@@ -36,6 +37,14 @@ const proxy = createServer({
     const body = Buffer.concat(await Array.fromAsync(incoming))
     const what = existsSync(lose) && readFileSync(lose, 'utf8').trim()
     const { pathname } = new URL(incoming.url, proxied)
+    // Record operations without invitation identifiers. Lose only the acknowledgement,
+    // leaving the subsequent sync and inbox read intact.
+    if (pathname === '/api/v1/invitation/incoming/' && existsSync(path.join(work, 'block-inbox'))) {
+      return answer.writeHead(503).end()
+    }
+    const accepting = incoming.method === 'POST' && /^\/api\/v1\/invitation\/incoming\/[^/]+\/accept\/$/.test(pathname)
+    const declining = incoming.method === 'DELETE' && /^\/api\/v1\/invitation\/incoming\/[^/]+\/$/.test(pathname)
+    if (accepting || declining) appendFileSync(path.join(work, 'invitation-answers'), accepting ? 'accept\n' : 'decline\n')
     const isChange = pathname.endsWith('/item/transaction/')
     const isSingle = !isChange && /\/item\/[^/]+\/$/.test(pathname)
     // Keep the worker busy while the editor applies a color and closes.
@@ -54,6 +63,7 @@ const proxy = createServer({
     passed.end(body)
     const [result] = await once(passed, 'response')
     const content = Buffer.concat(await Array.fromAsync(result))
+    if (accepting && result.statusCode === 201 && existsSync(lostAcceptance)) return drop()
     if (isChange && what === 'answers') return drop()
     while (isChange && what === 'hold' && existsSync(lose)) await setTimeout(100)
     const { 'transfer-encoding': _, ...headers } = result.headers

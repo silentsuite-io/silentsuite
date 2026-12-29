@@ -850,6 +850,7 @@ Check 'data that is locked until there is a connection' {
     Show-SettingsSection 'Sharing'
     Wait-Name 'Connect and sync to see sharing details.' | Out-Null
     Assert (-not (Find-Id 'RefreshSharing') -and -not (Find-Id 'ShowUnshared')) 'no sharing reads while locked'
+    Assert (-not (Find-Id 'InboxArea')) 'locked accounts have no incoming controls'
     Show-SettingsSection 'Subscription'
     Wait-Name 'To manage billing, open Settings in the web app.' | Out-Null
     Assert (-not (Find-Id 'CheckUsage') -and -not (Find-Id 'FreeStorage')) 'billing guidance without locked details'
@@ -2595,6 +2596,7 @@ Check 'an ended trial opens Subscription and Export by keyboard without duplicat
     Show-SettingsSection 'Sharing'
     Wait-Id 'ShowUnshared' | Out-Null
     Assert (-not (Find-Id 'ShareButton')) 'read-only accounts cannot invite'
+    Assert (-not (Find-Id 'InboxArea')) 'read-only accounts cannot answer invitations'
 }
 
 Check 'ended access protects the open editor and links to Export without guessing payment history' {
@@ -3173,6 +3175,7 @@ Check 'connected calendars use the current account and support keyboard refresh'
     Show-SettingsSection 'Sharing'
     Wait-Id 'ShowUnshared' | Out-Null
     Assert (-not (Find-Id 'ShareButton')) 'hosted writable accounts stay view only'
+    Assert (-not (Find-Id 'InboxArea')) 'hosted accounts have no incoming controls'
     Switch-Account 'offline'
     Wait-Event 'Stand-up' | Out-Null
     Open-Preferences 'Import'

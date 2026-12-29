@@ -1846,6 +1846,92 @@ Check 'signing out with neither the session deleted nor the server there' {
 }
 
 Remove-Item $lose -ErrorAction Ignore # The check before has left it.
+$script:privateView = $true
+Check 'review incoming invitations with a separate loopback sender' {
+    $originalUser = $env:SS_FIXTURE_USER
+    $peer = "$PSScriptRoot/incoming.mjs"
+    $lost = "$env:SS_FIXTURE_WORK/lose-acceptance"
+    $blockInbox = "$env:SS_FIXTURE_WORK/block-inbox"
+    $answers = "$env:SS_FIXTURE_WORK/invitation-answers"
+    $sender = 'windows-inviter@example.test'
+    function Open-Review([string] $Label) {
+        $review = Wait-For 'enabled review for the chosen invitation' {
+            $button = Find-Name "Review · $sender · $Label" $types::Button
+            if ($button -and $button.Current.IsEnabled) { $button }
+        }
+        $review.SetFocus()
+        Send '{ENTER}'
+        $shown = Wait-Id 'SenderFingerprint'
+        Assert (($shown.Current.Name -replace "`r", '') -ceq $expected) 'sender fingerprint matches the independent peer'
+        Assert (-not (Wait-Name 'Accept' $types::Button).Current.IsEnabled) 'each review requires a fresh comparison'
+    }
+    function Confirm-Review {
+        (Wait-Id 'SenderMatches').SetFocus()
+        Send ' '
+        $accept = Wait-Name 'Accept' $types::Button
+        Assert $accept.Current.IsEnabled 'matching the fingerprint enables acceptance'
+        $accept.SetFocus()
+        Send '{ENTER}'
+    }
+    try {
+        $env:SS_FIXTURE_USER = 'windows-inbox@example.test'
+        node $otherClient signup
+        $expected = (node $peer prepare) -join "`n"
+        Assert ($expected.Length -gt 0) 'sender has a fingerprint'
+        Set-Server
+        Send-Password $env:SS_FIXTURE_PASSWORD
+        Wait-Synced
+        Open-Preferences 'Sharing'
+        Wait-Name 'Invitations for you (4)' | Out-Null
+        Wait-Name 'This invitation is for a kind of collection the app does not use.' | Out-Null
+        Assert (-not (Find-Name "Review · $sender · Shared collection · Read-only")) 'unsupported kind cannot be accepted'
+        Open-Review 'Calendar · Read-only'
+        Send '{ESC}'
+        Wait-For 'review dismissed' { -not (Find-Id 'SenderFingerprint') } | Out-Null
+        Assert (-not (Test-Path $answers)) 'cancel sent no response'
+        Set-Content $blockInbox 'block'
+        Invoke-Element (Wait-Id 'RefreshSharing')
+        Wait-Name "Couldn’t load invitations. Refresh to try again." | Out-Null
+        Assert (-not (Find-Name 'Invitations for you (4)')) 'failed read drops the previous snapshot'
+        Remove-Item $blockInbox
+        Wait-For 'sharing inventory still readable' { (Find-Id 'RefreshSharing').Current.IsEnabled } | Out-Null
+        Invoke-Element (Wait-Id 'RefreshSharing')
+        Wait-For 'the fresh inbox is actionable' {
+            (Find-Name "Decline · $sender · Shared collection · Read-only" $types::Button).Current.IsEnabled
+        } | Out-Null
+        Invoke-Element (Wait-Name "Decline · $sender · Shared collection · Read-only" $types::Button)
+        Wait-Name "Declined the invitation from $sender." | Out-Null
+        Wait-Name 'Invitations for you (3)' | Out-Null
+
+        Open-Review 'Calendar · Read-only'
+        Confirm-Review
+        Wait-Name 'Invitation accepted. Shared collections are refreshing now.' | Out-Null
+        Wait-Name 'Peer calendar, Shared with you · Read-only' | Out-Null
+        Wait-Name 'Invitations for you (2)' | Out-Null
+
+        Open-Review 'Task list · Read/write'
+        Set-Content $lost 'drop'
+        Confirm-Review
+        Wait-Name 'Acceptance unconfirmed. Sync and check your shared collections before trying again.' | Out-Null
+        Wait-Name 'Peer tasks, Shared with you · Read/write' | Out-Null
+        Remove-Item $lost
+        Wait-Name 'Invitation for you' | Out-Null
+
+        Open-Review 'Address book · Read-only'
+        node $peer withdraw
+        Confirm-Review
+        Wait-Name 'The invitation changed or is no longer available.' | Out-Null
+        Wait-For 'inbox read completed' { (Find-Id 'RefreshSharing').Current.IsEnabled } | Out-Null
+        Assert (-not (Find-Id 'InboxArea')) 'all invitations resolved'
+        Assert (((Get-Content $answers) -join ',') -eq 'decline,accept,accept') 'one response each, no retry after a lost answer or withdrawal'
+        Exit-Account
+    } finally {
+        Remove-Item $lost, $blockInbox -ErrorAction Ignore
+        $env:SS_FIXTURE_USER = $originalUser
+    }
+}
+
+$script:privateView = $false
 $asUser = $true
 $id = 'SilentSuite.Desktop.Test'
 Check 'a reminder of a real event, and the window comes back when the session ends' {

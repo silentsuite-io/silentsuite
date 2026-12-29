@@ -368,6 +368,7 @@ public sealed partial class MainPage : UserControl
                 current.ShowImportAccess(ManagedList.SyncFinished(previous, status));
                 current.RefreshSubscription(previous, status);
                 current.ShowInviteAccess();
+                current.RefreshInboxAccess();
             }
         }
         ShowPlanning();

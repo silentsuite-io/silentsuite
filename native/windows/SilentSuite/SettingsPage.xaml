@@ -286,6 +286,10 @@
               </StackPanel>
             </Button>
             <TextBlock x:Name="InviteReport" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
+            <ContentControl x:Name="InboxArea" IsTabStop="False" HorizontalContentAlignment="Stretch"
+                Visibility="Collapsed" IsEnabled="False">
+              <StackPanel x:Name="InboxRows" Spacing="8" />
+            </ContentControl>
             <Grid>
               <TextBlock x:Name="SharedTitle" Style="{StaticResource ConnectionName}" VerticalAlignment="Center" />
               <Button x:Name="RefreshSharing" Style="{StaticResource ManageButton}" HorizontalAlignment="Right"
