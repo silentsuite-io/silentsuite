@@ -30,6 +30,16 @@ vi.mock('@/app/stores/use-sync-store', () => ({
   useSyncStore: (selector: (s: Record<string, unknown>) => unknown) => selector({ isOnline: mockIsOnline }),
 }))
 
+let mockReplayBlocked: boolean | undefined
+vi.mock('@/app/stores/use-etebase-store', () => ({
+  useEtebaseStore: (selector: (s: Record<string, unknown>) => unknown) => selector({ offlineReplayBlocked: mockReplayBlocked }),
+}))
+const platform = vi.hoisted(() => ({ isAndroidBundle: false }))
+vi.mock('@/app/lib/android-bundle', async (original) => ({
+  ...await original<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return platform.isAndroidBundle },
+}))
+
 let mockPathname = '/calendar'
 vi.mock('next/navigation', () => ({ usePathname: () => mockPathname }))
 
@@ -204,6 +214,20 @@ describe('DegradedModeBanner', () => {
     const { container } = renderWithIntl(<DegradedModeBanner />)
     expect(container).toBeEmptyDOMElement()
     expect(screen.queryByText(/Billing service temporarily unavailable/)).not.toBeInTheDocument()
+  })
+
+  it('names the offline copy, not billing, while the Android app has reached no server', () => {
+    platform.isAndroidBundle = true
+    mockReplayBlocked = true
+    const { rerender } = renderWithIntl(<DegradedModeBanner />)
+    expect(screen.getByText('Offline. Showing the last saved data.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    // The data server answered: only billing is out of reach.
+    mockReplayBlocked = false
+    rerender(<DegradedModeBanner />)
+    expect(screen.getByText(/Billing service temporarily unavailable/)).toBeInTheDocument()
+    platform.isAndroidBundle = false
+    mockReplayBlocked = undefined
   })
 
   it('renders degraded mode banner with correct message', () => {

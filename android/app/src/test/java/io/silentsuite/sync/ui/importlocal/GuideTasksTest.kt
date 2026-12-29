@@ -33,6 +33,37 @@ class GuideTasksTest {
         }
     }
 
+    @Test fun commentsFollowTheirTaskAndStopAtSectionAndMetadataRows() {
+        val tasks = parse("""
+            TYPE,CONTENT,DESCRIPTION,DATE
+            note,Orphan,,
+            task,Inspect boiler,Annual service,every january 31
+            note,"Bring the key, call Pat first",,
+            note,Second comment,,
+            section,Maintenance,,
+            note,Section comment,,
+            task,Order filters,,Dec 5
+            meta,view_style=board,,
+            note,Project comment,,
+            completed,Check meter,,every other 5
+            note,Done,,
+        """.trimIndent())
+        assertEquals(listOf("Inspect boiler", "Order filters", "Check meter"), tasks.map { it.summary })
+        assertEquals("Annual service\n\nBring the key, call Pat first\n\nSecond comment", tasks[0].description)
+        assertEquals("", tasks[1].description)
+        assertEquals("Done", tasks[2].description)
+        tasks.forEach { assertNull(it.due) }
+    }
+
+    @Test fun retryIdsIncludeCommentsBeforeCountingEqualTasks() {
+        val csv = "TYPE,CONTENT\ntask,Milk\nnote,First\ntask,Milk\nnote,Second\ntask,Milk\nnote,First"
+        val ids = parse(csv).map { it.uid }
+        assertEquals(3, ids.distinct().size)
+        assertEquals(ids, parse(csv.replace("\n", "\r\n")).map { it.uid })
+        assertEquals(ids[1], parse("TYPE,CONTENT\ntask,Milk\nnote,Second").single().uid)
+        assertEquals(ids[0], parse("TYPE,CONTENT,DESCRIPTION\ntask,Milk,First").single().uid)
+    }
+
     @Test fun onlyKnownZonesAnchorTimedTasks() {
         val tasks = parse("""
             TYPE,CONTENT,DATE,TIMEZONE,PRIORITY

@@ -8,7 +8,7 @@ const views: { value: CalendarView; label: 'week' | 'month'; shortLabel: 'weekSh
   { value: 'month', label: 'month', shortLabel: 'monthShort' },
 ]
 
-export function CalendarViewSwitcher({ customActive, onSelect }: { customActive: boolean; onSelect: () => void }) {
+export function CalendarViewSwitcher({ customActive, onSelect, children }: { children?: React.ReactNode; customActive: boolean; onSelect: () => void }) {
   const t = useTranslations('CalendarViewsSwitcher')
   const currentView = useCalendarStore((s) => s.currentView)
   const setCurrentView = useCalendarStore((s) => s.setCurrentView)
@@ -34,6 +34,7 @@ export function CalendarViewSwitcher({ customActive, onSelect }: { customActive:
           <span className="sm:hidden">{t(shortLabel)}</span>
         </button>
       ))}
+      {children}
     </div>
   )
 }

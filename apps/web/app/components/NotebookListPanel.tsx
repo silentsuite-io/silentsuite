@@ -36,6 +36,7 @@ export function NotebookListPanel() {
     narrowedListIds, narrowTo, toggleNarrowed, clearNarrowing,
   } = useNotebookStore()
   const closeSheet = useContext(NotebookSheetCloseContext)
+  const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const createCollection = useEtebaseStore((s) => s.createCollection)
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
   const updateCollectionMeta = useEtebaseStore((s) => s.updateCollectionMeta)
@@ -193,7 +194,7 @@ export function NotebookListPanel() {
             // 16px below md and on touch screens: iOS Safari zooms in on a focused field under 16px.
             renameInputClassName="max-md:text-base [@media(pointer:coarse)]:text-base"
             renameWritingAidsOff
-            newItem={canWriteNotebook(list)
+            newItem={canWriteNotebook(list) || (hasOfflineCopy && list.offlineCreate)
               ? { label: t('newNoteInNotebook', { name: list.name }), disabled: !createInNotebook || !!atLimitFor?.(list.id), onClick: () => createInNotebook?.(list.id) }
               : null}
             selection={{

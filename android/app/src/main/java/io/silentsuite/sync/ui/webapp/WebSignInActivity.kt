@@ -90,6 +90,10 @@ class WebSignInActivity : BaseActivity() {
             stayWhileAdmitting.isEnabled = value
         }
     private var pageLost = false
+
+    // When Android cannot start the page's process, the view reports nothing and stays empty.
+    private var pageShown = false
+    private val startTimeout = Runnable { if (!pageShown) failed() }
     private var certificateQuestion: AlertDialog? = null
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -192,10 +196,12 @@ class WebSignInActivity : BaseActivity() {
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
+                pageShown = true
                 WebSystemBars.observeTheme(view)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                pageShown = true
                 WebSystemBars.observeTheme(view)
                 val (load, marker) = servedMarker ?: return
                 if (load != loads.get()) return
@@ -244,10 +250,12 @@ class WebSignInActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (!pageShown) webView?.postDelayed(startTimeout, startTimeoutForTesting ?: START_TIMEOUT_MS)
     }
 
     override fun onPause() {
         resumed = false
+        webView?.removeCallbacks(startTimeout)
         super.onPause()
     }
 
@@ -442,6 +450,10 @@ class WebSignInActivity : BaseActivity() {
         private const val MAX_SERVER_CHARS = 2048
         private const val BRIDGE = "silentSuiteAndroidSetup"
         private const val PROFILE_PREFIX = "websignin-"
+        private const val START_TIMEOUT_MS = 15_000L
+
+        @Volatile
+        internal var startTimeoutForTesting: Long? = null
 
         /** Tests choose the entry without depending on the device's WebView or the packaged bundle. */
         @Volatile

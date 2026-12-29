@@ -4,7 +4,7 @@ SilentSuite has its own Android app for end-to-end encrypted sync of your calend
 
 ## What You Get
 
-Once set up, your SilentSuite data syncs directly into Android's system calendar, contacts, and task providers. Calendar apps that use Android's system calendar, such as Etar, Fossify Calendar, and KashCal, can display and edit your SilentSuite events.
+You can read and change everything in the app itself. It can also sync with Android's own calendar, contacts and task apps. Calendar apps that use Android's system calendar, such as Etar, Fossify Calendar, and KashCal, can display and edit your SilentSuite events.
 
 ## Install
 
@@ -105,7 +105,7 @@ The SilentSuite Android app is a fork of the [EteSync Android app](https://githu
 1. Open the **SilentSuite** app.
 2. Enter your email and password, or tap **Sign up** to create an account in your browser.
 
-For a self-hosted server, tap **Own server**, enter its URL (e.g. `https://sync.your-domain.com`) and tap **Continue**. Then sign in. If you see a **Sign in** button first, tap it, then **Use a custom server**.
+For a self-hosted server, tap **Own server**, enter its URL (e.g. `https://sync.your-domain.com`) and tap **Continue**. Then sign in. The app also works with a server that asks for a client certificate or uses your own certificate authority; Android asks you before it trusts one it does not know.
 
 If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
 
@@ -126,47 +126,28 @@ calendar, address book or task list, open that page in SilentSuite and tap
 
 You can change these choices later in **Settings → Sync**.
 
-## Calendar, Tasks & Contacts (experimental)
+## In the app
 
-Open **Settings → Experimental** for your account and turn on **Calendar, Tasks & Contacts in the app**. Open
-**Calendar, Tasks & Contacts** from the drawer and sign in once for all three.
-The setting is off by default.
-These screens require a hosted SilentSuite account.
+Open the menu at the top left to switch between Calendar, Tasks, Contacts and Notes, or to open **Settings**. This works with a hosted account and with your own server.
 
-Opening these screens offline shows no items until you reconnect. Creating and
-editing items and changing Favorites need a connection. Deletions saved
-offline are sent when you’re back online with the web app open. You can view
-existing contact photos in these screens. To add or change a photo, use the
-web app in your browser.
+After an update from 0.6.1 or earlier you see **SilentSuite has a new home**. Tap **Open** to continue. A hosted account may ask for your password once. Your sync settings and unsynced changes stay.
 
-### Web home
+### Offline copy
 
-Hosted accounts open the new overview. Accounts on your **own server** open the
-classic overview.
-After an update, if you already enabled the in-app screens and the app can
-restore your hosted account, you’ll see a short tour the first time you open
-the new overview. You can skip it. Your sync settings stay the same.
+The app keeps an encrypted offline copy, so it also opens without a connection. Once the copy is ready, you can create and edit events, tasks and notes offline. Choose an existing task list or notebook you can edit. The app syncs your changes when the connection returns. Changes to contacts need a connection.
 
-If you already chose a home screen, the app keeps your choice. To return to
-the classic overview, open **Settings → Android home** and turn off
-**Use web app as Android home**. This also turns off web home reminders.
-To switch back from the classic overview, use **Settings → Experimental →
-Web home**. You may need to sign in separately.
+To turn the copy off, open **Settings → Sync** and turn off **Keep an offline copy on this device**. It then stays off for this account.
 
-The web home keeps an encrypted offline copy, so it also opens without a
-connection. To turn it off, open **Settings → Sync** in the web home and turn
-off **Keep an offline copy on this device**. It then stays off for this account.
-
-- **Where the switch appears:** only in the web home, and only while the app remembers your web sign-in.
-- **What it holds:** the sections you use in the web home.
+- **What it holds:** the sections you use in the app.
 - **Sections you turn off later:** a section you set to **Android only** stays in the copy, not shown, until you remove the copy.
 - **Who can read it:** anyone who can open the app on this device.
 - **Password changes:** changing your password does not stop that while the device can't reach the server, for example when it stays offline.
-- **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device.
-- **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Settings → Account**) signs this account out on this device, Android sync included, after Android asks you to confirm. See [Sign Out](#sign-out).
+- **Time limit:** with a hosted account, the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device. With your own server there is no time limit.
+- **Removal:** turning the switch off or signing out removes the copy. See [Sign Out](#sign-out).
 
-Open the menu at the top left to switch pages or open **Settings**. A dot next
-to each page shows its sync status: green is synced, pulsing is syncing, amber
+### Sync with Android apps
+
+A dot next to each page in the menu shows its sync status: green is synced, pulsing is syncing, amber
 needs your attention, and a gray ring is off, paused or not synced yet.
 
 Tap the sync icon at the top right or pull down at the top of a page to
@@ -188,10 +169,6 @@ install one later, choose **Android only** for Tasks here.
   scheduling new reminders and removes that account’s widget data. Reminders
   already scheduled may still appear.
 
-Tap **Sync overview** in the menu to reach the original Android screen.
-SilentSuite opens that screen automatically when it cannot open web home for
-the selected account.
-
 ## Choosing a Calendar App
 
 SilentSuite syncs calendars in the background. In an app that uses Android’s system calendar, select a SilentSuite calendar when you create an event. See [app compatibility](./index.md#app-compatibility) for the versions and features tested.
@@ -205,8 +182,8 @@ SilentSuite syncs calendars in the background. In an app that uses Android’s s
 
 Only SilentSuite calendars sync. If your events are in a calendar that was already on the phone, such as a local phone calendar or a Google account calendar, the SilentSuite app leaves them where they are. To move them:
 
-1. In the SilentSuite app, open the SilentSuite calendar you want the events in, open the menu and tap **Import**.
-2. Copy the events from the other calendar on the phone, or pick an `.ics` file you exported from it. Only accounts that share their data with Android are listed, so some setups, such as some Outlook accounts, may be missing; for those, export an `.ics` file.
+1. In the SilentSuite app, open **Settings → Import and export** and tap **Import** beside the calendar you want the events in.
+2. Tap **From an account on this phone** to copy the events from the other calendar, or pick an `.ics` file you exported from it. Only accounts that share their data with Android are listed, so some setups, such as some Outlook accounts, may be missing; for those, export an `.ics` file.
 3. Let the app sync, then check that the events show up in the web app.
 4. Delete the old calendar from the phone, or hide it in your calendar app.
 
@@ -221,117 +198,15 @@ For tasks, use:
 
 ## Notes
 
-In the new overview, open **Notes** from the menu to read and write your encrypted [notes](../notes.md). There is nothing to turn on, and it works like Notes in the [web app](../notes.md). Opening Notes for the first time creates a notebook if you have none.
+Open **Notes** from the menu to read and write your encrypted [notes](../notes.md). It works like Notes in the web app. Opening Notes for the first time creates a notebook if you have none.
 
-If you already use the Android editor below, the app keeps it. To change editors, open **Settings → Notes** in the web home and set **Notes editor** to **This app** or **Android**. Sync pending changes first.
-
-## Android Notes editor (experimental)
-
-The classic overview has its own Notes editor. It is off by default and is turned on per account. If you have used Notes in the new overview, turn it on there with **Use Android Notes editor** instead. Otherwise:
-
-1. Open **Settings → Experimental** for the account.
-2. Turn on **Notes**. The app tries to sync your notebooks right away.
-3. Open **Notes** from the navigation drawer, and tap a notebook to see its notes.
-4. Tap a note to edit it, or tap **New note**. A note opens read-only when its notebook is read-only, when its change on this device cannot be read, or when its text is kept under **Unsynced text**; in that last case an **Open Unsynced text** button takes you there.
-
-Turning Notes off hides it again and removes it from the sync overview. If you use the new overview, Notes then opens in the web editor. Nothing is deleted, including text that has not synced yet.
-
-Not in this version: notebooks in the import and export options.
-
-### Notebooks
-
-- No notebook is created for you. If a sync finds none, the notebook list offers **New notebook**. **Create notebook** is always in the menu at the top of the notebook list.
-- Touch and hold a notebook to open its settings. If you are an admin of the notebook, you can manage its members, rename it or delete it there; otherwise you can leave it.
-- Shared notebooks appear with the same shared and read-only markers as other collections, and you accept notebook invitations the same way.
-- If a notebook you delete or leave holds notes that have not synced, the app says how many and offers **Sync now** first. Deleting or leaving without syncing discards them from this device, after a separate confirmation, once the server has accepted the delete or leave. If only some of the changes on this device can be read, only the readable ones are discarded. If none can be read, nothing is discarded, and the text may stay on this device without syncing.
-- Before it deletes a notebook, the app lists the notebook's notes on the server again. Deleting a notebook needs a connection.
-  - If the notebook holds an item this device cannot show, such as a note another app wrote in a form this app cannot read, the app does not delete it, because a delete cannot be undone. In a shared notebook, such an item can also come from another member. Deleting every note the notebook shows does not help.
-  - The app also does not delete a notebook whose notes change on the server during that check, or that someone joins or has their access changed in that time.
-  - In both cases a **Notebook not deleted** message says why, and nothing is deleted or discarded. Edits you chose to discard stay on this device and are paused: they do not sync until you open **Unsynced text** and choose **Try again**, or **Discard** to delete them. In a shared notebook, edits you sync again go where the notebook's other members can read them.
-  - If you leave the app during the check, that message shows when you come back to the notebook's settings. If those settings closed in the meantime, for example after **Back** or when the screen rotated, a shorter message shows instead. Android drops such a message while the app is in the background and may not show notifications.
-  - If the notebook itself was deleted, for example from another device, before or during that check, the app counts your delete as done and closes the settings, but discards nothing. It cannot tell that deletion from your own, so notes that had not synced are kept under **Unsynced text**, as for any notebook deleted somewhere else.
-
-### Editing
-
-- Notes are written in Markdown. A note you can only read opens formatted: headings, lists, task lists (the checkboxes cannot be tapped yet), quotes, code, tables and links.
-- In the editor, tap **Preview** in the top bar to see the note formatted, and **Edit** to go back to the text. Your text, **Undo** and the line below the text stay as they were.
-- A link in a note opens only after you tap it. The app shows the full address and, for a web address, the site it goes to, and asks **Open this link?**, with **Open** and **Cancel**.
-  - A site name with letters other than a to z shows those letters as `%` codes, as the address does, so a look-alike name cannot pass for the real one.
-  - A very long site name shows its end, the part that names who owns it.
-  - Only web addresses (`http://`, `https://`) and email addresses (`mailto:`) can open, up to 8,192 characters long. Any other link is shown as text.
-  - A web address opens in your browser, or in an app that handles that site's links. An email address opens in your mail app.
-- Images in a note are never loaded, so opening a note does not tell the servers they come from. A placeholder shows the image's description instead.
-- HTML in a note is shown as text.
-- In a formatted note you can select text one block at a time. For a note you can only read, **Copy note** in the top bar's menu copies its title and whole Markdown text.
-  - Android cannot put a very large text (some hundreds of thousands of characters) on the clipboard at once. The app then says so.
-- Text you copy from a formatted note is marked as sensitive, so Android 13 and later do not show it in the copy notice.
-- Each edit is saved on this device about a second and a half after you stop typing, and when you leave the note. Below the text, the editor says "Saved on this device", then "Synced" or why the note is waiting to sync.
-- **Undo** and **Redo** are in the toolbar. On a hardware keyboard, Ctrl+Z undoes, and Ctrl+Shift+Z or Ctrl+Y redoes.
-- The note fields ask the keyboard not to learn from what you type and not to suggest words. A keyboard can ignore that request.
-- If your changes cannot be saved on this device when you go back, the editor stays open, says why, and asks **Leave this note?**. **Copy** copies your text, **Try again** appears when another save may work (otherwise the button is **Cancel**), and **Leave anyway** closes the note. If you leave anyway, the app tries one more save, and the changes may not be kept. Changes that cannot be saved may also be lost if the note closes without you leaving it, for example when the account is removed or Android stops the app in the background.
-
-### Move a note
-
-Open the note, open the menu in the top bar, and choose **Move to notebook**, then tap a notebook. Only notebooks you can write to are listed, and notebooks other people share with you are marked as shared, unless they gave you admin access. If no other notebook can take the note, a message says so.
-
-The app saves the note's text first. A note whose text is kept under **Unsynced text**, or whose text could not be saved, is not moved, and a message says why. If the app finds that the note changed after the screen showed it, nothing is moved either: a message says so, and the note shows as it is now, so you can check it and move it again. When all of this device's changes to the note have synced, the app reads its record of the note's last synced change, if it has one. If it cannot read that record, nothing is moved, and a message says to close the note everywhere it is open, then open it again and move it.
-
-Otherwise the note opens in its new notebook at once, also offline. Its text, including text that has not synced yet, its title, its last-edited time and anything else another app stored with it go across unchanged. The move is sent at the next Notes sync that is allowed to run, like a saved edit.
-
-If the note is also open in another window on this device, that window stops saving it: it says the note was moved to another notebook, and its text stays on screen so you can copy it. If the note had synced before the move, there is one exception. If the other window first saves after the server has saved the new copy and deleted the original, its text becomes a new note in the old notebook.
-
-The server cannot move a note between notebooks, so the app creates the note again in the new notebook and deletes the original only after it has checked that the server has the new one, in a notebook that is still there. Its revision history starts over. If a move stops halfway, the note can show in both notebooks; the move alone never leaves it in neither. When something gets in the way, the notebook list says why until you tap **Dismiss**:
-
-- If the new notebook does not take the note, for example because it became read-only for you before the move reached the server, the moved text is kept under **Unsynced text**, and a note that had synced before shows in its old notebook again.
-- If another device changed the note first, its old notebook became read-only for you, the server refused the original's delete twice in a row, or that delete could not be prepared on this device, the note stays in both notebooks. If a read-only notebook stopped the original's delete after this device had tried to send it, the list says the note may already be deleted there.
-- If, before that check, another device deleted the note in its new notebook, the note stays in its old notebook as it last synced there, and changes it had not synced before the move went with the deleted copy.
-- If the new notebook was deleted or you lost access to it, the note stays in its old notebook as it last synced there, and the text it had in the new notebook, those changes included, is kept under **Unsynced text**. The exception is access lost after this device sent the copy and before it checked it: those changes are then only in the new notebook, which you can no longer open.
-- If the note was deleted in its new notebook, or that notebook was deleted or you lost access to it, and this device had already tried to send the original's delete, the note may already be deleted in its old notebook too, so the list says to check it there. Text kept under **Unsynced text** stays there.
-
-One case gets no message: if another device deletes the note or its new notebook, or you lose access to that notebook, in the moment between this device's check and the original's delete, the original is deleted too, and the note is in neither notebook.
-
-### Delete a note
-
-Open the note, open the menu in the top bar, and choose **Delete note**, then confirm. If the note has text on this device that has not synced, a second confirmation asks before that text is discarded. If the note changed after the screen showed it, for example in another window of the same note, nothing is deleted: a message says so, the note reloads to show the change, and you can delete it again. When all of this device's changes to the note have synced, the app reads its record of the note's last synced change, if it has one. If it cannot read that record, nothing is deleted, and a message says to close the note everywhere it is open, then open it again and delete it.
-
-If the note is also open in another window on this device, that window stops saving it: it says the note was deleted, and its text stays on screen so you can copy it. The exception is a window that saves nothing until the delete has synced: its next save keeps its text as a new note.
-
-The note leaves the list at once and is deleted on the server at the next Notes sync that is allowed to run, like a saved edit. A note that never synced is only removed from this device; if it is the copy of a synced note you moved there, and the move has not synced yet, the original in its old notebook is deleted on the server at the next sync.
-
-If another device changed the note first, the notebook became read-only for you, the server refused the delete twice in a row, or the delete could not be prepared on this device, the note is not deleted: it shows again, with any change made on the other device, and the notebook list says why until you tap **Dismiss**. If a read-only notebook stopped the delete after this device had tried to send it, the list says instead that the note may already be deleted, so check that notebook, unless the server refused every attempt and a check right after each refusal found the note still there.
-
-### Conflicts and unsynced text
-
-- If a note changed on another device since you started editing it, the other version stays, and your text is saved as a separate note whose title ends in "(conflicted copy)". Both sync. This can also happen when the change was made, and synced, in another window of the same note on this device. If the note was deleted on another device, your text becomes a new note with your title.
-- Text that cannot sync from its notebook, for example after you lose access to a shared notebook or when a conflicted copy conflicts again, is kept under **Unsynced text** in the notebook list. There, depending on why the text is kept, you can copy it, send it again with **Try again**, or discard it. Text that cannot be read can only be discarded together with all of the account's unsynced Notes text, in **Settings**, **Unsynced Notes**.
-- If you discard text, under **Unsynced text** or by deleting or leaving its notebook, while an editor still showing that text has changes not yet saved, that editor does not save them: it says the text was discarded, and what it shows stays on screen so you can copy it. An editor showing other text, such as one opened on the synced version of the note, keeps saving, and so does one open on text that could not be read.
-- If a discard of all unsynced Notes text in **Settings**, **Unsynced Notes** did not finish, no note can be edited until you finish it there.
-
-### How notes sync
-
-An edit or move saved offline waits on this device until the next Notes sync that is allowed to run. When Notes is on for the account, **Settings → Sync → Notes** has two network settings. Each can be set to **Wi-Fi only** or **Wi-Fi or mobile data**.
-
-| Setting | Covers | Default |
-|---|---|---|
-| **Automatic Notes sync** | Syncs that start by themselves: when you open the Notes screen, about 10 seconds after you save a note (at once when you leave it), and after a calendar, contact, or task sync finishes | **Wi-Fi only** |
-| **Sync now for Notes** | Syncs you start, such as **Refresh** at the top of the notebook list, pull to refresh, **Sync now** on the account screen, turning Notes on, and **Try again** under **Unsynced text** | **Wi-Fi or mobile data** |
-
-With the default settings, an edit you save on mobile data waits for Wi-Fi unless you start a sync yourself, for example with **Refresh**.
-
-- A wired (Ethernet) connection does not count as Wi-Fi.
-- A sync you start from Android's own account settings counts as a calendar, contact, or task sync here, so notes follow **Automatic Notes sync**.
-- Deleting a notebook that holds notes that have not synced stops a Notes sync that is running or waiting to run. If the delete is refused, fails or is interrupted, that sync starts again.
-  - It follows **Sync now for Notes** if the sync that was running or the one waiting to run counted as one you started, and **Automatic Notes sync** otherwise.
-  - A sync counts as one you started when you start it yourself, and also when the app starts it right after something you did, such as accepting an invitation, editing a collection, or the first sync after you sign in.
-- Coming back onto Wi-Fi does not sync notes on its own, and there is no separate background schedule for notes yet. If the other services do not sync on this device, notes refresh when you open the Notes screen, save a note, pull to refresh, tap **Refresh**, or tap **Sync now** on the account screen, as the settings above allow.
-- If **Sync over Wi-Fi only** (under **Settings**, **Sync**) is on for the account, notes sync by themselves only on Wi-Fi, whatever **Automatic Notes sync** says. If a network name is also saved there under **Saved Wi-Fi network**, notes do not sync by themselves until you remove it, because Android does not give the app network names. Neither affects syncs you start.
-- When notes are not syncing by themselves on the connection Android reports, the notebook list says so in one line, including whether pulling down will sync now, and the Notes row on the account screen says **Waiting for Wi-Fi**.
+The separate Android notes editor of earlier versions is gone. Text from it that never synced is kept under **Settings → Unsynced Notes**.
 
 ## Sign Out
 
 Android sign-out stops sync and removes the selected account from this device. It also tries to end the session on the server. If the server does not confirm it, the app usually retries about hourly. It deletes the key once the server confirms. After 7 days it stops retrying and deletes the key at the next app start or retry check.
 
-Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
+**Sign out** is in the user menu and under **Settings → Account**. The app asks once and says how many changes have not synced. Signing out without syncing them deletes them from this device.
 
 Android's own account settings cannot remove the account while it has Notes changes that have not synced or cannot be read. If notifications are allowed for the app, it shows an **Account not removed** notification. **Settings**, **Unsynced Notes** lists the account until it can be removed.
 

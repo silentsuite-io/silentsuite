@@ -538,6 +538,9 @@ export function AndroidSettingsControls({ topic, plan }: {
           <ChoiceRow label={t('syncInterval')} value={account?.syncInterval} placeholder={placeholder} options={syncIntervals} labels={intervalLabels}
             onChange={seconds => void run({ operation: 'setSyncInterval', args: { seconds } })} />
           <SwitchRow label={t('syncWifiOnly')} checked={account?.syncWifiOnly} onChange={enabled => void run({ operation: 'setSyncWifiOnly', args: { enabled } })} />
+          {account?.useWebHome && account.backgroundRefresh !== undefined && (
+            <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
+          )}
           {account?.hasLegacyWifiNetwork && <Row label={t('removeSavedWifi')} onClick={open({ operation: 'clearLegacyWifiNetwork', args: {} })} />}
           <Row label={shared('syncNow')} disabled={syncStatus === 'offline' || syncStatus === 'syncing'}
             onClick={open({ operation: 'syncAll', args: {} })} />
@@ -732,6 +735,8 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           <Row label={t('recoverContacts')} href={collectionHref({ type: 'contacts', deleted: true })} />
           <RemovedCalendars />
+          {/* Android allows this review only at its own address. */}
+          <Row label={t('reviewWebAppData')} href="/settings/android/#android-home" />
           <Row label={t('resetHints')} onClick={open({ operation: 'resetHints', args: {} })} />
           {device?.canResetCertificates && <Row danger label={t('resetCertificates')} onClick={open({ operation: 'resetCertificates', args: {} })} />}
         </Group>
@@ -744,9 +749,6 @@ export function AndroidSettingsControls({ topic, plan }: {
     return (
       <>
         <Group>
-          {account?.useWebHome && account.backgroundRefresh !== undefined && (
-            <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
-          )}
           <Row label={t('reviewWebAppData')} disabled={!!account && !account.activeConsent && !account.hasEarlierWebData}
             expanded={!!webData} onClick={webData ? () => setWebData(null) : review(0)} />
         </Group>

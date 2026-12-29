@@ -13,7 +13,7 @@ Your phone encrypts an entry, our server stores the encrypted copy and your othe
 During setup, choose where to see your calendar, contacts and tasks: in SilentSuite or in compatible apps on your phone. Apps you give permission to can read the copies on your phone. On Windows, macOS and Linux, SilentSuite Bridge connects Thunderbird, Apple Calendar and other calendar and contacts apps. You can also open SilentSuite in your browser. An iPhone app is coming soon.
 
 <b>Open source</b>
-Anyone can read the code and check how the encryption works. Use our hosted service or run your own server. With your own server, your calendar, contacts and tasks appear in compatible apps on your phone.
+Anyone can read the code and check how the encryption works. Use our hosted service or run your own server. Both work in this app and with compatible apps on your phone.
 
 <b>Free plan</b>
 Our hosted Free plan has no time limit and needs no card. It includes one calendar, one address book, one task list, one notebook with up to 10 notes, limited storage and the Bridge for your computer.

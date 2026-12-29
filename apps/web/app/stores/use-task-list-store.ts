@@ -9,6 +9,8 @@ export interface TaskList {
   visible: boolean
   /** Etebase access: 0 read-only, 1 admin, 2 read/write. Missing fails closed. */
   accessLevel?: number
+  /** Verified offline snapshot. Only new local drafts may use this permission. */
+  offlineCreate?: boolean
 }
 
 export const DEFAULT_TASK_LIST_COLORS = [

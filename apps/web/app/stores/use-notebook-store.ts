@@ -10,6 +10,8 @@ export interface Notebook {
   visible: boolean
   /** Etebase access: 0 read-only, 1 admin, 2 read/write. Missing fails closed. */
   accessLevel?: number
+  /** Verified offline snapshot. Only new local drafts may use this permission. */
+  offlineCreate?: boolean
 }
 
 export const DEFAULT_NOTEBOOK_COLORS = [
@@ -51,7 +53,7 @@ export function newNoteNotebook(
 ): Notebook | undefined {
   const usable = (id: string | undefined) => {
     const notebook = id ? lists.find((list) => list.id === id) : undefined
-    return notebook && notebook.visible && canWriteNotebook(notebook) ? notebook : undefined
+    return notebook && notebook.visible && (canWriteNotebook(notebook) || notebook.offlineCreate) ? notebook : undefined
   }
   const selected = (context.filterIds ?? []).flatMap((id) => usable(id) ?? [])
   if (selected.length > 0) {
@@ -64,7 +66,7 @@ export function newNoteNotebook(
     if (notebook) return notebook
   }
   return lists
-    .filter((list) => list.visible && canWriteNotebook(list))
+    .filter((list) => list.visible && (canWriteNotebook(list) || list.offlineCreate))
     .sort(compareNotebookNames)[0]
 }
 
