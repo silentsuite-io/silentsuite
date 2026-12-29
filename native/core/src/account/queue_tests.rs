@@ -1398,22 +1398,21 @@ fn ended_session_deletes_only_after_review_and_a_successful_local_commit() {
     assert!(account.delete_kept_changes(&ended, &review).is_err());
     lock(&account.view).is_locked = false;
 
-    let db = Connection::open(&file).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER refuse BEFORE DELETE ON changes
-         BEGIN SELECT RAISE(ABORT, 'no'); END;",
-    )
-    .unwrap();
+    // Use the active writer. The account holds the database exclusively.
+    let copy = &mut account.open.as_mut().unwrap().copy;
+    assert!(copy.write_both(|db| db.put_change(999, &[0]), |_| Ok(())));
     assert!(account.delete_kept_changes(&ended, &review).is_err());
     assert_eq!(entries(&account).len(), 2);
+    let copy = &mut account.open.as_mut().unwrap().copy;
+    assert!(copy.write_both(|db| db.remove_change(999), |_| Ok(())));
+    // Close the connection before checking that the attempted deletion rolled back.
+    drop(account);
     assert_eq!(store::count_changes(&file), Ok(2));
-    db.execute_batch("DROP TRIGGER refuse").unwrap();
-    db.execute("INSERT INTO changes (id, sealed) VALUES (999, x'00')", [])
-        .unwrap();
-    assert!(account.delete_kept_changes(&ended, &review).is_err());
-    assert_eq!(store::count_changes(&file), Ok(3));
-    db.execute("DELETE FROM changes WHERE id = 999", []).unwrap();
-    drop(db);
+    let mut account = device.start();
+    assert_eq!(sync(&mut account), SyncPhase::Failed);
+    let ended = lock(&account.view).session.clone();
+    let review = account.kept_changes(&ended).unwrap().unwrap();
+    assert_eq!(review.count, 2);
     account.delete_kept_changes(&ended, &review).unwrap();
     assert!(account.kept_changes(&ended).unwrap().is_none());
     assert!(entries(&account).is_empty());
