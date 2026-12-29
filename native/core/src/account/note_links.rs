@@ -373,7 +373,10 @@ impl RealAccount {
         let view = self.view.clone();
         let inventory = self.sharing_read(session, |open| {
             if !open.is_connected
-                || matches!(lock(&view).sync.phase, SyncPhase::Offline | SyncPhase::Failed)
+                || matches!(
+                    lock(&view).sync.phase,
+                    SyncPhase::Offline | SyncPhase::Failed
+                )
             {
                 return Err(Failure::Offline);
             }
