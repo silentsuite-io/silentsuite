@@ -128,7 +128,7 @@ async function capture(page, states, size) {
     if (size.width === 768 && !['calendar-week', 'calendar-add', 'calendar-rename', 'calendar-picker', 'calendar-month', 'calendar-new', 'calendar-new-all-day', 'calendar-reminders', 'calendar-reminders-all-day', 'calendar-edit', 'calendar-repeat', 'calendar-series-question',
       'contacts-list', 'contacts-detail', 'contacts-edit', 'contacts-edit-structured', 'contacts-edit-more',
       'notes-list', 'notes-filter', 'notes-editor', 'notes-preview', 'notes-move', 'notes-new-menu', 'notes-actions', 'notes-delete',
-      'tasks-list', 'tasks-edit', 'tasks-move', 'tasks-open', 'tasks-label-suggestions', 'tasks-label-color', 'signin-form', 'signin-reveal', 'settings-account', 'settings-calendar', 'settings-region', 'settings-appearance', 'settings-security', 'settings-import', 'settings-import-guide', 'settings-import-guide-calendar', 'settings-experimental', 'settings-export', 'settings-extras'].includes(state.name)) continue
+      'tasks-list', 'tasks-edit', 'tasks-move', 'tasks-open', 'tasks-label-suggestions', 'tasks-label-color', 'signin-form', 'signin-reveal', 'settings-account', 'settings-calendar', 'settings-region', 'settings-appearance', 'settings-security', 'settings-sharing', 'settings-sharing-all', 'settings-import', 'settings-import-guide', 'settings-import-guide-calendar', 'settings-experimental', 'settings-export', 'settings-extras'].includes(state.name)) continue
     if (only && !only.test(state.name)) continue
     try {
       await page.mouse.move(0, 0)
@@ -143,6 +143,8 @@ async function capture(page, states, size) {
         await page.setViewportSize({ width: size.width, height: size.height })
       }
       await state.after?.(page)
+      // The final contact removal saves on blur. Let the write settle before navigation.
+      if (state.after && state.name.startsWith('contacts-edit-')) await settle(page)
     } catch (error) {
       failures.push({ state: state.name, width: size.width, scale: size.scale, error: error.message.split('\n').slice(0, 6).join('\n') })
       console.log(`${state.name} at ${size.width}@${size.scale}: ${error.message}`)

@@ -29,6 +29,7 @@ async function removeContactFields(page, labels) {
     await remove.nth(count - 1).waitFor({ state: 'detached' })
   }
   await button(main(page), 'Done').click()
+  await button(main(page), 'Edit contact').waitFor()
 }
 
 const contact = (page, name) => main(page).getByRole('button', { name: new RegExp(`^(?!Add|Remove).*${name}`) }).first()
