@@ -397,7 +397,6 @@ final class PictureTests: AppTestCase {
             XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
             assertNoteSplit(app, width: width, preview: true)
             take("notes-preview", width: width)
-            take("notes-editor-preview", width: width)
             app.buttons["Show source"].click()
             XCTAssertTrue(app.textViews["note-body"].waitForExistence(timeout: 5))
             app.buttons["Done"].firstMatch.click()

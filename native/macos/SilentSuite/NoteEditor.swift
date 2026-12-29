@@ -141,7 +141,11 @@ struct NoteEditor: View {
                         ?? note.books.first(where: { $0.id == note.draft.notebookId }) {
                 NoteBookLabel(book: book)
             }
-            if !note.queued { status.line(.xs).foregroundStyle(Look.muted) }
+            if !note.queued {
+                // Leave room for "Unsaved changes" even while the status reads "Saved".
+                status.line(.xs).foregroundStyle(Look.muted)
+                    .frame(width: inline ? 128 : nil, alignment: .leading)
+            }
         } actions: {
             if inline { buttons }
             NotePreviewButton(active: preview) {
@@ -312,11 +316,13 @@ struct NoteEditor: View {
             if (!inline || note.model.isLocked) && canDiscard {
                 Button("Discard…") { discard = true }.disabled(note.busy)
             }
-            if !inline || note.changed || !note.canWrite || note.conflict {
-                Button("Save", action: save)
-                    .keyboardShortcut("s", modifiers: .command)
-                    .disabled(!canSave)
-            }
+            // Keep the native button's measured width through the whole autosave cycle.
+            let showSave = !inline || note.changed || !note.canWrite || note.conflict
+            Button("Save", action: save)
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!canSave)
+                .opacity(showSave ? 1 : 0)
+                .accessibilityHidden(!showSave)
             Button("Done") {
                 guard !covered, !note.deleting else { return }
                 leaving = true

@@ -11,8 +11,9 @@ struct NoteToolbar<Leading: View, Actions: View>: View {
         ToolbarRows(trailingLast: true, rowGap: 4) {
             HStack(spacing: 4) { leading }
                 .frame(minWidth: 224, minHeight: 40, alignment: .leading)
+            // Reserve the reader's Preview and Edit group before details arrive.
             HStack(spacing: 4) { actions }
-                .frame(minHeight: 40)
+                .frame(minWidth: 176, minHeight: 40, alignment: .trailing)
         }
     }
 }

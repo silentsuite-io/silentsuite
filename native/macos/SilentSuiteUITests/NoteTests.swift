@@ -479,6 +479,53 @@ final class NoteTests: AppTestCase {
         screenshot(app, "notes-read-only")
     }
 
+    func testAutosaveKeepsTheEditorStillAtIntermediateWidth() {
+        let app = launchDemo(arguments: ["--narrow-window", "--slow-note-response"])
+        app.buttons["Notes"].click()
+        let trip = noteRow("Lisbon in December", in: app)
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        trip.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(app.popUpButtons["move-notebook"].waitForExistence(timeout: 5))
+        app.buttons["Manage notebooks"].click()
+        XCTAssertTrue(trip.waitForNonExistence(timeout: 5))
+
+        // 768 minus the expanded sidebar and page insets leaves 496 points.
+        // Previously only the dirty toolbar wrapped at this width.
+        let title = titleField(app)
+        let body = app.textViews["note-body"]
+        let preview = app.buttons["Preview"]
+        let done = app.buttons["Done"].firstMatch
+        let save = app.buttons["Save"]
+        XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(title.frame.width, 496, accuracy: 2)
+        XCTAssertFalse(save.exists)
+        let controls = [title, body, preview, done]
+        let initial = controls.map { $0.frame.origin }
+        func checkPositions(_ phase: String) {
+            for (control, origin) in zip(controls, initial) {
+                let frame = control.frame
+                XCTAssertEqual(frame.minY, origin.y, accuracy: 1, phase)
+                XCTAssertEqual(frame.minX, origin.x, accuracy: 1, phase)
+            }
+        }
+
+        type("Trip", into: title)
+        XCTAssertTrue(text("Unsaved changes", in: app).exists)
+        XCTAssertTrue(save.exists)
+        checkPositions("Typing")
+        XCTAssertTrue(text("Saving…", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+        checkPositions("Saving")
+        XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 10))
+        checkPositions("Saved")
+        XCTAssertFalse(save.exists)
+        done.click()
+        XCTAssertTrue(noteRow("Trip", in: app).waitForExistence(timeout: 5))
+    }
+
     func testManageNotebooksPreservesTheNarrowEditor() {
         let app = launchDemo(arguments: ["--narrow-window"])
         app.buttons["Notes"].click()
