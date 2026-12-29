@@ -73,6 +73,9 @@ struct FreePlanChoices: View {
                     .disabled(account.readFailed || !account.canChoose(snapshot, model, state))
             }
         }
+        .onChange(of: account.readFailed && !account.loading) { _, failed in
+            if failed { restoreFocus = nil }
+        }
         .task(id: readyID) {
             // The window is disabled during a write. Wait for the refreshed controls
             // and follow the same note even if sync has reordered the list.

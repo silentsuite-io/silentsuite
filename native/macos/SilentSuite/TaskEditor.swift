@@ -538,7 +538,7 @@ private struct TaskListSelection: View {
     private func choice(_ list: ItemList) -> some View {
         let chosen = list.id == selected
         let color = Color(hex: list.color)
-        let ink = Color(hex: labelStyle(label: list.name, custom: list.color).foreground)
+        let ink = Color(hex: SilentSuite.labelStyle(label: list.name, custom: list.color).foreground)
         return Button { select(list.id) } label: {
             HStack(spacing: 8) {
                 Circle().fill(color).frame(width: 10, height: 10)
