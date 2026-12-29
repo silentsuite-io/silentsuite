@@ -866,11 +866,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     let resizeObserver: ResizeObserver | null = null
 
     const applyAll = () => {
-      // The month "+n more" button shows the full translation, which covers
-      // the date when the sidebar narrows the cells. Shrink only the visible
-      // text to "+n", derived from the aria-label Schedule-X keeps current
-      // and written into its existing text node so later count updates
-      // still reach the screen. The full label becomes the hover title.
+      // Keep the month count short enough to fit beside the date.
       root.querySelectorAll('.sx__month-grid-day__events-more').forEach((el) => {
         syncCompactMoreEventsLabel(el)
       })

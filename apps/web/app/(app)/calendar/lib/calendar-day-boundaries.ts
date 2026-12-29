@@ -167,20 +167,20 @@ interface CompactMoreEventsButton {
   textContent: string | null
 }
 
-/**
- * Sync the visible count from the button aria-label, which Schedule-X
- * keeps current when events are added or a resize changes how many chips
- * fit. Update its existing text node in place: assigning textContent
- * replaces that node, after which Schedule-X writes the new count to the
- * detached node and the visible count goes stale.
- */
+// Schedule-X counts occupied slots below the cutoff for the button text.
+// Its aria-label subtracts the cutoff from the total, undercounting when
+// overlapping multi-day events leave empty slots above the cutoff.
 export function syncCompactMoreEventsLabel(button: CompactMoreEventsButton): void {
-  const fullLabel = button.getAttribute('aria-label')
-  const compact = getCompactMoreEventsLabel(fullLabel || button.textContent || '')
+  const compact = getCompactMoreEventsLabel(button.textContent || '')
   if (!compact) return
-  if (fullLabel && button.getAttribute('title') !== fullLabel) {
-    button.setAttribute('title', fullLabel)
+  const label = button.getAttribute('aria-label')
+  if (label) {
+    // All supported translations (en, de, it) put the count before the date.
+    const corrected = label.replace(/-?\p{Nd}+/u, compact.slice(1))
+    if (label !== corrected) button.setAttribute('aria-label', corrected)
+    if (button.getAttribute('title') !== corrected) button.setAttribute('title', corrected)
   }
+  // Preserve the text node that Schedule-X updates on edits and resizes.
   const textNode = Array.from(button.childNodes).find((node) => node.nodeType === 3)
   if (textNode) {
     if (textNode.nodeValue !== compact) textNode.nodeValue = compact

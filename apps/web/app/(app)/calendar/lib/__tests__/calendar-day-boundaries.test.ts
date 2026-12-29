@@ -164,7 +164,7 @@ describe('calendar day boundaries', () => {
     }
   })
 
-  it('syncs the compact count from aria-label without replacing the text node', () => {
+  it('updates the compact count without replacing the text node', () => {
     const button = document.createElement('button')
     button.setAttribute('aria-label', 'Show 4 more events')
     button.textContent = '+ 4 more'
@@ -182,11 +182,20 @@ describe('calendar day boundaries', () => {
     expect(button.textContent).toBe('+5')
     expect(button.getAttribute('title')).toBe('Show 5 more events')
     expect(button.firstChild).toBe(textNode)
-    // Even if only aria-label changes first, it is the source of truth.
-    button.setAttribute('aria-label', 'Show 2 more events')
+  })
+
+  it.each([
+    ['Link to 0 more events on 5 August 2026', 'Link to 2 more events on 5 August 2026'],
+    ['Link zu -1 weiteren Terminen am 5. August 2026', 'Link zu 2 weiteren Terminen am 5. August 2026'],
+    ['Link a 1 eventi in più il 5 agosto 2026', 'Link a 2 eventi in più il 5 agosto 2026'],
+  ])('counts hidden events across gaps in multi-day rows: %s', (label, expected) => {
+    const button = document.createElement('button')
+    button.textContent = '+ 2 events'
+    button.setAttribute('aria-label', label)
     syncCompactMoreEventsLabel(button)
     expect(button.textContent).toBe('+2')
-    expect(button.firstChild).toBe(textNode)
+    expect(button.getAttribute('aria-label')).toBe(expected)
+    expect(button.getAttribute('title')).toBe(expected)
   })
 
   it('expands outward to include required timed-event hours without shrinking preferences', () => {

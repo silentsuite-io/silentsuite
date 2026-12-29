@@ -103,6 +103,9 @@ describe('Schedule-X month layout CSS', () => {
     expect(globalsCss).toMatch(
       /\.mobile-calendar-grid-scroll \.sx__month-grid-day__events-more\s*\{[^}]*position:\s*static;/,
     )
+    expect(globalsCss).toMatch(
+      /\.mobile-calendar-grid-scroll \.sx__month-grid-day__events-more\s*\{[^}]*max-width:\s*100%;/,
+    )
   })
 
   it('keeps phone columns equal and rows growing for up to four events', () => {
