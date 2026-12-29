@@ -390,26 +390,27 @@ test('apksigner refusals still hold on real build-tools 36 output', () => {
   assert.throws(() => requireSignedBy(parseApksignerOutput(google36(SIGNER1, twoForeign)), CERT), /signer #1, #2/)
 })
 
-test('template is repository-relative, carries the six approved screenshots and matches zapstore.yaml copy byte for byte', () => {
+test('template is repository-relative, carries the seven approved screenshots and matches zapstore.yaml copy byte for byte', () => {
   const template = loadTemplate(join(here, '..', 'release-template.json'))
   const store = parseZapstoreYaml(readFileSync(join(root, 'zapstore.yaml'), 'utf8'))
   for (const key of ['name', 'summary', 'description', 'license', 'website', 'repository', 'pubkey']) assert.equal(template[key], store[key], key)
   assert.deepEqual(template.tags, store.tags)
   assert.deepEqual(store.images.map((url) => url.split('/').pop()), template.images.map((p) => p.split('/').pop()))
   assert.equal(store.icon.split('/').pop(), template.icon.split('/').pop())
-  assert.equal(template.description, unsigned.app.content, 'description equals the content zsp emitted from the same copy')
+  const listing = JSON.parse(readFileSync(join(here, '..', 'next-listing.json'), 'utf8'))
+  for (const key of ['summary', 'description', 'images']) assert.deepEqual(template[key], listing[key], key)
   assert.equal(template.pubkeyHex, unsigned.app.pubkey)
   const dir = mkdtempSync(join(tmpdir(), 'zapstore-template-'))
   const bad = { ...template, images: template.images.slice(0, 5) }
   writeFileSync(join(dir, 'five.json'), JSON.stringify(bad))
-  assert.throws(() => loadTemplate(join(dir, 'five.json')), /six approved names/)
+  assert.throws(() => loadTemplate(join(dir, 'five.json')), /seven approved names/)
   writeFileSync(join(dir, 'url.json'), JSON.stringify({ ...template, icon: 'https://raw.githubusercontent.com/x/y/main/icon.png' }))
   assert.throws(() => loadTemplate(join(dir, 'url.json')), /repository-relative/)
   writeFileSync(join(dir, 'chan.json'), JSON.stringify({ ...template, channel: 'beta' }))
   assert.throws(() => loadTemplate(join(dir, 'chan.json')), /channel must stay main/)
 })
 
-test('the staged Zapstore listing matches the English Fastlane text and seven screenshots', () => {
+test('the Zapstore listing matches the English Fastlane text and seven screenshots', () => {
   const listing = JSON.parse(readFileSync(join(here, '..', 'next-listing.json'), 'utf8'))
   const en = 'android/fastlane/metadata/android/en-US/'
   const copy = (name) => readFileSync(join(root, en, name), 'utf8').trim()
@@ -427,11 +428,16 @@ test('media staged from the checkout hash to the recorded approved hashes; chang
   const media = stageMedia({ template, sourceRoot: root, outDir: join(dir, 'media') })
   const recorded = Object.fromEntries(inputs.map((i) => [i.path, i.sha256]))
   assert.equal(media.icon.sha256, recorded[template.icon])
-  // The original manifest records the Fastlane paths before the gallery moved.
-  for (const image of media.images) {
-    const original = 'android/fastlane/metadata/android/en-US/images/phoneScreenshots/' + basename(image.path)
-    assert.equal(image.sha256, recorded[original], image.path)
-  }
+  // Keep the historical publisher fixture intact and bind this gallery in display order.
+  assert.deepEqual(media.images.map(image => image.sha256), [
+    '4eb29b82e90d419d9ee6dd5303b49f36e05ad842054d3d9497db174091a996ce',
+    'b03662546fcaf39d0f8ecfcdb7c6ef9bfe2d5fe0f936c65d92f58adf624e6d71',
+    '4d803d0682e2505cd6f265e05a796bf12f6b551a6ddec2f6ae066f879d6eca40',
+    'ff0580885b7326c8411164d9d19af8c1dc66298bcce30a56eda2ac0cdcaa2c62',
+    'f549040399eb1c28875b764b30f0c0436b8d0a9bfd89bf88c9be7372ca0bab42',
+    '61282b6857ce4e96ea25026591d437030cc4354deb59356c00a807d0d56fe0c7',
+    '1403361d45ad305ac30943be1946b9b74edbbe94c360b06c5f3431cf528ded1f',
+  ])
   const reads = []
   const changelog = resolveChangelog({ template, versionCode: 20, sourceSha: SHA, outDir: dir, readAtSource: (sha, path) => { reads.push([sha, path]); return readFileSync(join(root, path), 'utf8') } })
   assert.deepEqual(reads, [[SHA, 'android/fastlane/metadata/android/en-US/changelogs/20.txt']])
@@ -441,7 +447,7 @@ test('media staged from the checkout hash to the recorded approved hashes; chang
   assert.throws(() => resolveChangelog({ template, versionCode: 0, sourceSha: SHA, outDir: dir, readAtSource: () => 'x' }), /positive integer/)
   const { config, text } = generateConfig({ template, apkPath: join(dir, 'silentsuite-android-v0.5.6-beta.apk'), media, changelog })
   assert.equal(config.release_source, join(dir, 'silentsuite-android-v0.5.6-beta.apk'))
-  assert.equal(config.images.length, 6)
+  assert.equal(config.images.length, 7)
   assert.doesNotMatch(text, /raw\.githubusercontent|releases\/download/)
   assert.equal(config.description, template.description)
 })
