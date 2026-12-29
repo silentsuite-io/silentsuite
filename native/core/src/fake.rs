@@ -286,6 +286,15 @@ impl FakeAccount {
         self.copy_state = OfflineCopy::NotKept;
     }
 
+    pub(crate) fn trial_countdown(&self) -> Option<TrialCountdown> {
+        let trial = matches!(&self.session, SessionState::SignedIn { hosted: true, username, .. }
+            if username == "trial");
+        (trial && !self.is_locked() && self.require_access().is_ok()).then_some(TrialCountdown {
+            days_left: 3,
+            refresh_after_ms: 86_400_000,
+        })
+    }
+
     pub(crate) fn free_sample(&self) -> bool {
         matches!(&self.session, SessionState::SignedIn { hosted: true, username, .. } if username == "free")
     }

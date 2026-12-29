@@ -942,6 +942,13 @@ pub struct FreeNotes {
     pub notes: Vec<PlanNote>,
 }
 
+/// Display only. Re-read locally at the next day boundary or expiry.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TrialCountdown {
+    pub days_left: u32,
+    pub refresh_after_ms: u32,
+}
+
 /// Informational only. The session remains authoritative for access.
 #[derive(Clone, uniffi::Record)]
 pub struct DesktopAccount {

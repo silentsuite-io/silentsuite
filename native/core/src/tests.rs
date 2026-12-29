@@ -381,6 +381,22 @@ impl ChangeListener for Recorder {
 }
 
 #[test]
+fn the_trial_link_belongs_only_to_the_displayed_session() {
+    let client = client();
+    block_on(client.sign_out(false)).unwrap();
+    let password = std::process::id().to_string();
+    let login = client.sign_in(ServerChoice::Hosted, "trial".to_owned(), password, false);
+    assert_eq!(block_on(login), Ok(SignInStep::Done));
+    let owner = block_on(client.session_state()).unwrap();
+    let read = || block_on(client.trial_countdown(owner.clone())).unwrap();
+    assert_eq!(read().unwrap().days_left, 3);
+    let account = block_on(client.account_details()).unwrap();
+    assert_eq!(account.trial_days_left, Some(3));
+    block_on(client.sign_out(false)).unwrap();
+    assert!(read().is_none());
+}
+
+#[test]
 fn a_hosted_account_can_be_without_access() {
     let client = client();
     block_on(client.sign_out(false)).unwrap();
