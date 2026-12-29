@@ -191,6 +191,9 @@ export function buildErrorReport(event: unknown, context: ErrorReportContext): E
   })
 }
 
+// The website label is reserved for the server relay, never an app route.
+export type RelayReport = Omit<ErrorReport, 'route'> & { route: RouteTemplate | 'website' }
+
 const REPORT_KEYS = new Set(['v', 'type', 'op', 'mechanism', 'handled', 'route', 'browser', 'frames'])
 const FRAME_KEYS = new Set(['file', 'line', 'col'])
 
@@ -203,7 +206,7 @@ function hasOnlyKeys(value: object, keys: ReadonlySet<string>): boolean {
  * contract, and returns the relay's own copy. Frames whose file is not one of
  * the deployed build's emitted chunks are dropped, not trusted.
  */
-export function parseErrorReport(value: unknown, emittedChunks: ReadonlySet<string>): ErrorReport | undefined {
+export function parseErrorReport(value: unknown, emittedChunks: ReadonlySet<string>, website = false): RelayReport | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const report = value as Record<string, unknown>
   if (!hasOnlyKeys(report, REPORT_KEYS)) return undefined
@@ -212,9 +215,13 @@ export function parseErrorReport(value: unknown, emittedChunks: ReadonlySet<stri
   if (report.op !== undefined && !includes(OPERATION_CODES, report.op)) return undefined
   if (!includes(ERROR_MECHANISMS, report.mechanism)) return undefined
   if (typeof report.handled !== 'boolean') return undefined
-  if (!includes(ROUTE_TEMPLATES, report.route)) return undefined
   if (!includes(BROWSER_FAMILIES, report.browser)) return undefined
   if (!Array.isArray(report.frames) || report.frames.length > MAX_REPORT_FRAMES) return undefined
+  const route = report.route
+  if (website) {
+    if (route !== 'website' || report.op !== undefined || report.frames.length !== 0) return undefined
+    if (report.handled || report.mechanism === 'manual') return undefined
+  } else if (!includes(ROUTE_TEMPLATES, route)) return undefined
   const frames: ErrorReportFrame[] = []
   for (const raw of report.frames) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !hasOnlyKeys(raw, FRAME_KEYS)) return undefined
@@ -231,7 +238,7 @@ export function parseErrorReport(value: unknown, emittedChunks: ReadonlySet<stri
     ...(report.op !== undefined ? { op: report.op as string } : {}),
     mechanism: report.mechanism,
     handled: report.handled,
-    route: report.route,
+    route,
     browser: report.browser,
     frames,
   }

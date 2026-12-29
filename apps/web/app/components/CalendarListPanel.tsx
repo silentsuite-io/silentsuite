@@ -60,15 +60,16 @@ export function CalendarListPanel() {
   return (
     <div className="px-3 py-2">
       <div className="flex items-center justify-between mb-1">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--muted))]">
+        <span className="max-md:hidden text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--muted))]">
           {t('title')}
         </span>
         <button
           onClick={() => { if (!offerPremiumIfFull()) setIsAdding(true) }}
-          className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
+          className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:gap-2 max-md:text-sm max-md:font-medium max-md:text-[rgb(var(--primary-text))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={t('add')}
         >
           <Plus className="h-3.5 w-3.5" />
+          <span className="md:hidden">{t('add')}</span>
         </button>
       </div>
 
@@ -77,6 +78,7 @@ export function CalendarListPanel() {
           <CollectionListItem
             kind="calendar"
             key={cal.id}
+            uid={cal.id}
             name={cal.name}
             color={cal.color}
             visible={cal.visible}

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { webcrypto } from 'node:crypto'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { serializeCalendarEvent } from '@silentsuite/core'
 import { Header } from '@/app/components/header'
@@ -461,6 +461,33 @@ describe('Android calendar logout', () => {
     expect(dialog).toHaveTextContent('1 change is only on this device.')
     return dialog
   }
+
+  it.each(['cancel', 'switch', 'open'])('counts for the one question Android asks and removes nothing itself (%s)', async action => {
+    await login()
+    await initializeVault()
+    await queueOfflineDeletion('event-a')
+    const reviews: unknown[] = []
+    const port = Object.assign(new EventTarget(), {
+      postMessage(raw: string) {
+        const { operation, id, version, args } = JSON.parse(raw)
+        if (operation !== 'reviewDeviceSignOut') return
+        reviews.push(args.webCount)
+        // Without an answer the page still waits for Android, and can be closed meanwhile.
+        if (action === 'open') port.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ version, id, ok: true, result: null }) }))
+      },
+    })
+    vi.stubGlobal('silentSuiteAndroidSettings', port)
+    renderWithIntl(<Header />)
+    fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    const review = await screen.findByRole('dialog', { name: 'Sign out' })
+    if (action === 'switch') act(() => useEtebaseStore.setState({ accountFingerprint: 'different-account' }))
+    if (action === 'cancel') fireEvent.click(within(review).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(review).not.toBeInTheDocument())
+    if (action === 'open') expect(reviews).toEqual([1])
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    expect(await pendingItems()).toEqual(['event-a'])
+  })
 
   it('keeps all three records when the warning is cancelled', async () => {
     await openAsBWithBothAccountsPending()

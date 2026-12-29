@@ -2,6 +2,7 @@ import { useAuthStore, reminderDeadline, iosOfflineDeadline } from '../stores/us
 import { useEtebaseStore } from '../stores/use-etebase-store'
 import { AccountBoundaryChangedError, boundLogoutGeneration, captureSessionBoundary, getAccountEpoch, isCurrentAccountEpoch } from './account-epoch'
 import { androidBoundAccount, checkAndroidSession, isAndroidBundle } from './android-bundle'
+import { isAndroidOwnServer } from './android-server-transport'
 import { androidOfflineBinding } from './android-presentation'
 import { readMeta, sealedPayloadDigest } from './data-cache'
 import { isDesktopBundle } from './desktop-bundle'
@@ -65,7 +66,8 @@ function deviceContext() {
   const server = account.serverUrl
   const owner = getDeviceOwner()
   const androidBinding = isAndroidBundle ? androidOfflineBinding(accountFingerprint) : null
-  if (isAndroidBundle && (!androidBinding || !owner)) return null
+  // Billing names the owner of a hosted copy. On the user's own server Android's binding names the row and server.
+  if (isAndroidBundle && (!androidBinding || !(isAndroidOwnServer() ? owner === null : owner))) return null
   const deadline = () => isIOSStore ? iosOfflineDeadline(owner, serverBase(server))
     : owner === null ? Number.MAX_SAFE_INTEGER : reminderDeadline(owner)
   const scope = sessionScopeVersion()

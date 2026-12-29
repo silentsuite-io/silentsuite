@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { act, cleanup, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as core from '@silentsuite/core'
 import { AndroidHomePolicy } from '@/app/components/android-home-policy'
@@ -10,6 +10,7 @@ import { androidCalendarsEnabled } from '@/app/lib/hosted-caldav/android'
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
 import * as cache from '@/app/lib/data-cache'
 import { admitOfflineCopy, canOfferOfflineCopy } from '@/app/lib/offline-admission'
+import { keepOfflineCopyByDefault, rememberOfflineCopyChoice } from '@/app/lib/offline-default'
 import { offlineGeneration } from '@/app/lib/offline-generation'
 import { OfflineResume } from '@/app/lib/offline-resume'
 import { ANDROID_REPLICA_ACCOUNT, REPLICA_KEY, secureClear, secureGet, secureRemove, secureSet } from '@/app/lib/secure-storage'
@@ -119,6 +120,51 @@ it('starts off, resumes only on the same installation and row, and counts only w
   const replacement = (await admitOfflineCopy(true))!
   await expect(replacement.open('record', sealed)).rejects.toThrow()
   expect(await replacement.disable()).toBe(true)
+})
+
+it('starts the copy by itself once, but never over a choice to keep it off', async () => {
+  const save = vi.fn(async (on: boolean) => {
+    const access = on ? await admitOfflineCopy(true) : await admitOfflineCopy()
+    if (on && access) useEtebaseStore.setState({ offlineCopy: { generation: access.generation, saved: {} } })
+    if (!on && await access?.disable()) useEtebaseStore.setState({ offlineCopy: null })
+    return !!access
+  })
+  useEtebaseStore.setState({ setOfflineCopy: save, syncEngine: {} as never })
+  await act(async () => { start() })
+  const toggle = await screen.findByRole('switch', { name: 'Keep an offline copy on this device' })
+
+  await act(() => keepOfflineCopyByDefault(() => false))
+  expect(save).not.toHaveBeenCalled()
+  await act(() => keepOfflineCopyByDefault(() => true))
+  expect(save).toHaveBeenCalledExactlyOnceWith(true)
+  expect(toggle).toBeChecked()
+  expect(toggle).toBeEnabled()
+  await act(() => keepOfflineCopyByDefault(() => true))
+  expect(save).toHaveBeenCalledOnce()
+
+  fireEvent.click(toggle)
+  await waitFor(() => expect(toggle).not.toBeChecked())
+  await waitFor(() => expect(offlineGeneration()).toBeNull())
+  await act(() => keepOfflineCopyByDefault(() => true))
+  expect(save).toHaveBeenCalledTimes(2)
+  expect(offlineGeneration()).toBeNull()
+
+  // The choice belongs to the account that made it.
+  rememberOfflineCopyChoice('another-account', false)
+  await act(() => keepOfflineCopyByDefault(() => true))
+  expect(save).toHaveBeenCalledTimes(3)
+  expect(await (await admitOfflineCopy())!.disable()).toBe(true)
+})
+
+it.each(['tab session', 'no web home', 'no sync yet'] as const)('does not start the copy by itself with %s', async reason => {
+  const save = vi.fn()
+  useEtebaseStore.setState({ setOfflineCopy: save, syncEngine: (reason === 'no sync yet' ? null : {}) as never })
+  if (reason === 'no web home') binding = undefined
+  if (reason === 'tab session') setSessionScope('tab')
+  await act(async () => { start() })
+  await act(() => keepOfflineCopyByDefault(() => true))
+  expect(save).not.toHaveBeenCalled()
+  expect(offlineGeneration()).toBeNull()
 })
 
 it('cannot decrypt a copied profile even if the stored profile check is bypassed', async () => {

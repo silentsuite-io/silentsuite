@@ -1,9 +1,13 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { LeaveSheetContext } from './collection-details-menu-item'
 import { CalendarListPanel } from './CalendarListPanel'
 import { TaskListPanel } from './TaskListPanel'
 import { ContactListPanel } from './ContactListPanel'
@@ -19,7 +23,7 @@ interface MobileCollectionSheetProps {
 }
 
 /**
- * Mobile-only left drawer that exposes the existing collection management
+ * Mobile-only dialog that exposes the existing collection management
  * panels (calendars / task lists / address books / notebooks) which are
  * otherwise only reachable via the desktop sidebar (`hidden md:flex`). The
  * panels are reused as-is so all CRUD logic stays in one place.
@@ -51,13 +55,19 @@ function focusableIn(sheet: HTMLElement) {
 export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionSheetProps) {
   const t = useTranslations('SharedCollections')
   const notesT = useTranslations('Notes')
-  // The notes sheet is named for what it lists, as the button that opens it is.
-  const title = type === 'notes' ? notesT('notebooks') : t('title')
+  const settings = useTranslations('SettingsNavigation')
+  const names = useTranslations('SystemSync.collections')
+  const title = type === 'notes' ? notesT('notebooks') : names(type)
   const closeLabel = type === 'notes' ? notesT('closeNotebooks') : t('close')
-  useAndroidOverlayBack(type !== 'notes' && open, onClose)
   const sheetRef = useRef<HTMLDivElement>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
+  const leaving = useRef<string | null>(null)
+  const leave = useCallback((path: string) => {
+    if (leaving.current) return
+    leaving.current = path
+    window.history.back()
+  }, [])
 
   useEffect(() => {
     onCloseRef.current = onClose
@@ -130,23 +140,23 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
         aria-hidden="true"
       />
 
-      {/* Left drawer; dvh tracks the mobile browser chrome. The list below the header scrolls and
-          carries the safe-area padding that keeps the last row above the home indicator. */}
+      {/* Center in the space above the system controls. Auto margins avoid a transform,
+          which would contain the notebook delete confirmation's fixed backdrop. */}
       <div
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="fixed inset-y-0 left-0 w-[min(22rem,94vw)] z-[60] has-[[role=dialog]]:z-[70] flex max-h-[100vh] flex-col overflow-hidden border-r border-[rgb(var(--border))] bg-[rgb(var(--background))] shadow-2xl supports-[height:1dvh]:max-h-[100dvh]"
+        className="fixed inset-x-0 top-0 bottom-[var(--panel-bottom)] m-auto h-fit w-[min(22rem,calc(100vw-24px))] [--panel-bottom:var(--android-bottom,env(safe-area-inset-bottom,0px))] z-[60] has-[[role=dialog]]:z-[70] flex max-h-[calc(100vh-2rem-var(--panel-bottom))] flex-col overflow-hidden rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] shadow-2xl supports-[height:1dvh]:max-h-[calc(100dvh-2rem-var(--panel-bottom))]"
       >
         {/* Header. Outside the scrolling body, so no row can be drawn over the title and Close or
             scrolled under them, whatever the engine does when it scrolls a focused row into view. */}
-        <div className="flex shrink-0 items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 py-3">
-          <span className="text-sm font-semibold text-[rgb(var(--foreground))]">{title}</span>
+        <div className="flex shrink-0 items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-1">
+          <span className="min-w-0 [overflow-wrap:anywhere] text-sm font-semibold text-[rgb(var(--foreground))]">{title}</span>
           <button
             type="button"
             onClick={onClose}
-            className="touch-target rounded-md text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+            className="touch-target shrink-0 rounded-md text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
             aria-label={closeLabel}
             data-sheet-close
           >
@@ -154,10 +164,8 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
           </button>
         </div>
 
-        {/* Context-aware collection panel (reused from the desktop sidebar). This is the part that scrolls;
-            the safe-area padding keeps the last row above the home indicator. */}
         <div
-          className="min-h-0 flex-1 overflow-y-auto pb-[var(--android-bottom,env(safe-area-inset-bottom))]"
+          className="min-h-0 overflow-y-auto overscroll-contain"
           onFocus={(event) => {
             // Tab and Shift+Tab can stop on a control that is only partly inside this scroller: Firefox
             // and WebKit leave a row already partly in view where it is. Bring a keyboard-focused control
@@ -176,15 +184,43 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
             target.scrollIntoView?.({ block: 'nearest' })
           }}
         >
-          <div className="pb-4">
-            {type === 'calendar' && <CalendarListPanel />}
-            {type === 'tasks' && <TaskListPanel />}
-            {type === 'contacts' && <ContactListPanel />}
-            {type === 'notes' && <NotebookListPanel />}
+          <div className="pb-1">
+            <LeaveSheetContext.Provider value={isAndroidBundle ? leave : null}>
+              {type === 'calendar' && <CalendarListPanel />}
+              {type === 'tasks' && <TaskListPanel />}
+              {type === 'contacts' && <ContactListPanel />}
+              {type === 'notes' && <NotebookListPanel />}
+            </LeaveSheetContext.Provider>
+            {isAndroidBundle ? (
+              <AndroidSharingButton label={settings('sharing')} onClose={onClose} leaving={leaving} leave={leave} />
+            ) : (
+              <Link href={sharingPath} className={sharingClass}>{settings('sharing')}</Link>
+            )}
           </div>
         </div>
       </div>
     </>,
     document.body,
+  )
+}
+
+const sharingPath = '/settings/sharing/'
+const sharingClass = 'flex min-h-[44px] w-full items-center border-t border-[rgb(var(--border))] px-4 text-sm'
+
+// Like the navigation drawer, let Android pop the overlay before pushing Settings.
+function AndroidSharingButton({ label, onClose, leaving, leave }: {
+  label: string; onClose: () => void; leaving: RefObject<string | null>; leave: (path: string) => void
+}) {
+  const router = useRouter()
+  useAndroidOverlayBack(true, () => {
+    onClose()
+    const path = leaving.current
+    leaving.current = null
+    if (path) router.push(path)
+  })
+  return (
+    <button type="button" className={sharingClass} onClick={() => leave(sharingPath)}>
+      {label}
+    </button>
   )
 }

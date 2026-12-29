@@ -107,6 +107,7 @@ const nextConfig = {
           'app/(app)/settings/experimental/appearance-setting',
           'app/(app)/settings/experimental/browser-experiments',
           'app/(app)/settings/security/delete-account-section',
+          'app/components/import/NoteImport',
           'app/lib/outbound-caldav/mount',
           'app/lib/outbound-caldav/settings-entry',
           'app/lib/outbound-caldav/sharing-page',

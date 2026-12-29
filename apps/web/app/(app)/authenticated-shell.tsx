@@ -27,6 +27,7 @@ import { NotificationProvider } from '@/app/providers/notification-provider'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { hasOpenEditor } from '@/app/lib/open-editor'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
 
@@ -36,10 +37,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
     if (!isAndroidBundle) return
     function openSettings(event: Event) {
       // Leave an open editor intact. The host can still show repairs over the draft.
-      if (document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"]')) return
-      // Inline task and contact editors save on blur. A native tap can leave them focused.
-      const field = document.activeElement
-      if (field instanceof HTMLElement && (field.matches('input, textarea, select') || field.isContentEditable)) return
+      if (hasOpenEditor()) return
       event.preventDefault()
       router.push(event.type === 'androidsyncsettings' ? '/settings/android/#system-sync' : '/settings/account/')
     }

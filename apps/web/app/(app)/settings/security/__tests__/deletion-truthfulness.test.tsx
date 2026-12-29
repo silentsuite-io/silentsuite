@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
@@ -14,6 +15,8 @@ import {
   writeLogoutGeneration,
 } from '@/app/lib/account-epoch'
 import SecurityPage from '../page'
+import { ErasureStatus } from '@/app/components/erasure-status'
+import { forgetErasure, readErasure, rememberErasure, storedErasure } from '@/app/lib/erasure-receipt'
 
 const mocks = vi.hoisted(() => {
   const logout = vi.fn()
@@ -28,6 +31,8 @@ const mocks = vi.hoisted(() => {
   )
   const core = {
     logIn: vi.fn(),
+    signAccountDeletion: vi.fn(),
+    encodeLoginEmailChangeRequest: vi.fn(),
     isMfaRequiredError: vi.fn(() => false),
     logout: vi.fn(),
     changePassword: vi.fn(),
@@ -39,7 +44,7 @@ const mocks = vi.hoisted(() => {
   }
   // Changes only on this device as the sign-out count reports them (#1113 D1); null is a failed count.
   const localOnly = { count: 0 as number | null }
-  return { logout, push, etebaseState, etebaseStore, core, secureStorage, selfHosted: false, android: false, localOnly }
+  return { erasure: false, logout, push, etebaseState, etebaseStore, core, secureStorage, selfHosted: false, android: false, localOnly }
 })
 
 vi.mock('@/app/lib/android-bundle', () => ({ get isAndroidBundle() { return mocks.android } }))
@@ -85,6 +90,7 @@ vi.mock('@/app/lib/self-hosted', async (importOriginal) => {
   }
 })
 
+vi.mock('../erasure-enabled', () => ({ get hostedErasureEnabled() { return mocks.erasure } }))
 vi.mock('@/app/lib/config', () => ({
   BILLING_API_URL: 'https://api.silentsuite.io',
   ETEBASE_SERVER_URL: 'https://server.silentsuite.io',
@@ -107,6 +113,7 @@ let fetchMock: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
   mocks.android = false
+  mocks.erasure = false
   sessionStorage.clear()
   localStorage.clear()
   vi.unstubAllGlobals()
@@ -406,7 +413,7 @@ describe('Security page account action on the hosted frontend with a self-hosted
       </NextIntlClientProvider>,
     )
 
-    expect(html).toContain('Change Password')
+    expect(html).toContain('Change password')
     expect(html).not.toContain('Delete my account')
     expect(html).not.toContain('This action is permanent')
     expect(html).not.toContain('Sign out of this device')
@@ -845,5 +852,171 @@ describe('Security page password change across account boundaries', () => {
     expect(await screen.findByText(BILLING_WARNING)).toBeInTheDocument()
     expect(passwordPatchCalls()).toEqual([])
     expect(mocks.secureStorage.secureRemoveIfEqual).not.toHaveBeenCalled()
+  })
+})
+
+describe('paired hosted erasure in Settings', () => {
+  const operationId = 'c73ebd13-6798-40e9-a40d-b0457028d518'
+  const deletionProof = 'a'.repeat(43)
+  const code = 'ABCDEF0123456789'
+  const url = 'https://api.silentsuite.io/account/erasure'
+  const authorize = 'https://server.silentsuite.io/api/v1/billing/deletion/authorize/'
+  const accepted = { operationId, stage: 'accepted' }
+  const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+
+  beforeEach(() => {
+    mocks.selfHosted = false
+    mocks.erasure = true
+    useAuthStore.setState({ deletionAccepted: false })
+    mocks.etebaseState.account = {
+      user: { username: HOSTED_USER.email }, serverUrl: 'https://server.silentsuite.io/', authToken: 'fixture',
+    }
+    mocks.core.signAccountDeletion.mockResolvedValue({})
+    mocks.core.encodeLoginEmailChangeRequest.mockReturnValue(new Uint8Array([42]))
+    fetchMock.mockImplementation(async (path: string) => {
+      if (path === url + '/code') return reply(200, { operationId, expiresAt: new Date(Date.now() + 60000).toISOString() })
+      if (path === authorize) return reply(200, { deletionProof })
+      if (path === url) return reply(202, accepted)
+      return reply(503, {})
+    })
+  })
+
+  async function open() {
+    renderWithIntl(<SecurityPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete my account' }))
+    expect(screen.getByText(/If you want a refund/)).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('Type DELETE')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a code' }))
+    fireEvent.change(await screen.findByLabelText(/16-character/), { target: { value: code.toLowerCase() } })
+    const button = screen.getByRole('button', { name: 'Delete permanently' })
+    expect(button).toBeDisabled()
+    fireEvent.change(screen.getAllByLabelText('Current password').at(-1)!, { target: { value: 'typed' } })
+    return button
+  }
+
+  it('requires the requested factor and signs out only on the matching acceptance', async () => {
+    const button = await open()
+    fetchMock.mockResolvedValueOnce(reply(401, { code: 'mfa_required', methods: ['totp'] }))
+    fireEvent.click(button)
+    fireEvent.change(await screen.findByPlaceholderText('000000'), { target: { value: '123456' } })
+    expect(mocks.logout).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    await waitFor(() => expect(mocks.logout).toHaveBeenCalledOnce())
+    expect(useAuthStore.getState().deletionAccepted).toBe(true)
+    expect(mocks.core.signAccountDeletion).toHaveBeenLastCalledWith(mocks.etebaseState.account, 'typed', operationId, { method: 'totp', code: '123456' })
+    const calls = fetchMock.mock.calls.filter(([path]) => path.startsWith(url))
+    expect(calls.map(([path, init]) => [path, init.method, JSON.parse(init.body)])).toEqual([
+      [url + '/code', 'POST', {}],
+      [url, 'DELETE', { operationId, deletionProof, confirmation: 'DELETE', code }],
+    ])
+    expect(billingAccountDeleteCalls()).toHaveLength(0)
+  })
+
+  it.each([503, 200, 202])('does not retry, fall back or log out after uncertain status %i', async status => {
+    const button = await open()
+    fetchMock.mockResolvedValueOnce(reply(200, { deletionProof })).mockResolvedValueOnce(reply(status, { ...accepted, operationId: 'other' }))
+    fireEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn’t confirm/)
+    expect(fetchMock.mock.calls.filter(([path]) => path === url)).toHaveLength(1)
+    expect(billingAccountDeleteCalls()).toHaveLength(0)
+    expect(mocks.logout).not.toHaveBeenCalled()
+  })
+
+  it('drops the signature if the epoch changes before submission', async () => {
+    const button = await open()
+    mocks.core.signAccountDeletion.mockImplementationOnce(async () => { bumpAccountEpoch(); return {} })
+    fireEvent.click(button)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(fetchMock.mock.calls.some(([path]) => path === authorize || path === url)).toBe(false)
+    expect(mocks.logout).not.toHaveBeenCalled()
+  })
+
+  it('does not sign out a replacement account after acceptance', async () => {
+    const button = await open()
+    fetchMock.mockResolvedValueOnce(reply(200, { deletionProof })).mockImplementationOnce(async () => {
+      authStore.setState({ user: { ...HOSTED_USER, id: 'other' } })
+      return reply(202, accepted)
+    })
+    fireEvent.click(button)
+    await waitFor(() => expect(authStore.getState().user?.id).toBe('other'))
+    expect(mocks.logout).not.toHaveBeenCalled()
+  })
+
+  it('reconciles a lost reply using only the tab receipt and never resends the deletion', async () => {
+    const button = await open()
+    fetchMock.mockResolvedValueOnce(reply(200, { deletionProof }))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(reply(200, { stage: 'erasing' }))
+    fireEvent.click(button)
+    await waitFor(() => expect(mocks.logout).toHaveBeenCalledOnce())
+    expect(fetchMock.mock.calls.filter(([path]) => path === url)).toHaveLength(1)
+    expect(fetchMock).toHaveBeenCalledWith(url + '/status', expect.objectContaining({
+      method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store', body: JSON.stringify({ operationId }),
+    }))
+    expect(JSON.stringify(localStorage)).not.toContain(operationId)
+    for (const secret of [deletionProof, code, 'typed', HOSTED_USER.email, operationId, HOSTED_USER.id]) {
+      expect(JSON.stringify(sessionStorage)).not.toContain(secret)
+    }
+  })
+
+  it('keeps only encrypted data in this tab and rejects corrupted and expired receipts', async () => {
+    const stored = await rememberErasure(operationId, HOSTED_USER.id, () => true)
+    expect(stored).toBeTruthy()
+    expect(stored).not.toContain(operationId)
+    expect(stored).not.toContain(HOSTED_USER.id)
+    const [iv, cipher] = JSON.parse(stored!)
+    cipher[0] ^= 1
+    sessionStorage.setItem('silentsuite-erasure-receipt', JSON.stringify([iv, cipher]))
+    expect(await readErasure()).toBeNull()
+    expect(storedErasure()).toBeNull()
+
+    await rememberErasure(operationId, HOSTED_USER.id, () => true)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 86400001)
+    try {
+      expect(await readErasure()).toBeNull()
+      expect(storedErasure()).toBeNull()
+    } finally { now.mockRestore() }
+  })
+
+  it('cannot save or clear a receipt on behalf of a stale dialog', async () => {
+    const first = await rememberErasure(operationId, HOSTED_USER.id, () => true)
+    const next = await rememberErasure(operationId, 'replacement', () => true)
+    expect(next).toBeTruthy()
+    expect(await rememberErasure(operationId, HOSTED_USER.id, () => false)).toBeNull()
+    forgetErasure(first!)
+    expect(storedErasure()).toBe(next)
+    expect((await readErasure())?.userId).toBe('replacement')
+  })
+
+  it('recovers after reload, keeps 404 uncertain and clears the handle only on verified completion', async () => {
+    await rememberErasure(operationId, HOSTED_USER.id, () => true)
+    authStore.setState({ user: null })
+    fetchMock.mockResolvedValueOnce(reply(404, {})).mockResolvedValueOnce(reply(200, { stage: 'accepted' }))
+      .mockResolvedValueOnce(reply(200, { stage: 'erased' }))
+    const view = renderWithIntl(<ErasureStatus />)
+    expect(await screen.findByText(/couldn’t confirm/)).toBeInTheDocument()
+    expect((await readErasure())?.operationId).toBe(operationId)
+    view.unmount()
+    renderWithIntl(<ErasureStatus />)
+    expect(await screen.findByText(/still pending/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Check deletion status'))
+    expect(await screen.findByText('Your account has been deleted.')).toBeInTheDocument()
+    expect(await readErasure()).toBeNull()
+    expect(document.body.textContent).not.toContain(operationId)
+  })
+
+  it('discards late status on a new account with the same email', async () => {
+    await rememberErasure(operationId, HOSTED_USER.id, () => true)
+    const pending = deferred<Response>()
+    fetchMock.mockImplementation((path: string) => path === url + '/status' ? pending.promise : Promise.resolve(reply(503, {})))
+    renderWithIntl(<SecurityPage />)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(url + '/status', expect.anything()))
+    act(() => authStore.setState({ user: { ...HOSTED_USER, id: 'new' } }))
+    await act(async () => pending.resolve(reply(200, { stage: 'erased' })))
+    await waitFor(() => expect(storedErasure()).toBeNull())
+    expect(await readErasure()).toBeNull()
+    expect(screen.queryByText('Your account has been deleted.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Delete my account' })).toBeEnabled()
+    expect(mocks.logout).not.toHaveBeenCalled()
   })
 })

@@ -19,15 +19,13 @@ import {
   type PendingCollectionInvite,
 } from '@/app/stores/use-etebase-store'
 import { CollectionDialog } from './collection-dialog'
+import { useAndroidSettingsHash } from '../android/settings-list'
+import { sharingCollection } from '@/app/lib/collection-link'
 import { ShareDialog, type ShareForm } from './share-dialog'
 import { FingerprintConfirmDialog } from './sharing-dialogs'
 import {
-  ACCESS_LEVEL_LABELS,
-  COLLECTION_LABELS,
   COLLECTION_TYPES,
-  GROUP_LABELS,
-  MANAGED_BIRTHDAYS_MESSAGE,
-  accessChangeMessage,
+  accessLevelLabel,
   accessSummary,
   collectionName,
   distinctLabels,
@@ -73,6 +71,10 @@ type PendingShare = {
 
 type AddForm = { username: string; accessLevel: CollectionAccessLevel }
 
+/** Member lists read at the same time, and the pause before a failed one is read again. */
+const MEMBER_READS = 3
+const MEMBER_RETRY_MS = 1000
+
 const EMPTY_SHARE_FORM: ShareForm = { username: '', accessLevel: 'readOnly', selected: [] }
 const EMPTY_ADD_FORM: AddForm = { username: '', accessLevel: 'readOnly' }
 
@@ -89,10 +91,11 @@ const groupLabelClass = 'px-1 text-[11px] font-semibold uppercase tracking-wide 
 export default function SharingSettingsPage() {
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const t = useTranslations('SettingsInvitations')
+  const settings = useTranslations('SettingsNavigation')
   // Never fall back to the recipient's own username for a missing sender.
   const invitationTitle = (invitation: IncomingInvitationView) => invitation.senderName ?? t('unknownSender')
   const recipientTitle = (invitation: any) => invitation?.username || invitation?.toUsername || t('unknownRecipient')
-  const accessLabel = (level: number) => t(level === 1 ? 'admin' : level === 0 ? 'readOnly' : level === 2 ? 'readWrite' : 'unknownAccess')
+  const accessLabel = (level: number) => accessLevelLabel(t, level)
   const account = useEtebaseStore((state) => state.account)
   const accountFingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const collections = useEtebaseStore((state) => state.collections)
@@ -150,14 +153,14 @@ export default function SharingSettingsPage() {
         cards.push({
           type,
           uid: collection.uid,
-          name: collectionName(collection, index === 0 ? COLLECTION_LABELS[type] : `${COLLECTION_LABELS[type]} ${index + 1}`),
+          name: collectionName(collection, index === 0 ? t('kind', { type }) : `${t('kind', { type })} ${index + 1}`),
           accessLevel: collection.accessLevel,
           managed: type === 'calendar' && managedCalendarIds.includes(collection.uid),
         })
       })
     }
     return cards
-  }, [collections, hiddenCalendarIds, managedCalendarIds])
+  }, [collections, hiddenCalendarIds, managedCalendarIds, t])
 
   const adminCards = useMemo(() => collectionCards.filter((card) => card.accessLevel === 1 && !card.managed), [collectionCards])
   const adminCardsKey = adminCards.map((card) => `${card.type}:${card.uid}`).join('|')
@@ -191,10 +194,11 @@ export default function SharingSettingsPage() {
 
   const rows = collectionCards.map((card) => {
     const pending = pendingInvitesFor(card.uid)
-    return { card, access: accessSummary(card, otherMembers(card.uid), pending ? pending.map(outgoingInvitationTitle) : pending) }
+    return { card, access: accessSummary(t, card, otherMembers(card.uid), pending ? pending.map((invitation) => outgoingInvitationTitle(t, invitation)) : pending) }
   })
   const sharedRows = rows.filter((row) => row.access.state === 'shared')
   const notSharedRows = rows.filter((row) => row.access.state === 'unshared')
+  const unknownRows = rows.filter((row) => row.access.state === 'unknown')
   const loadingAccess = rows.some((row) => row.access.state === 'loading')
 
   const shareRecipient = shareForm.username.trim()
@@ -205,7 +209,7 @@ export default function SharingSettingsPage() {
     for (const card of adminCards) {
       // A failed member load is an empty list, so it never marks a collection as already shared.
       const hasMember = members[card.uid]?.some((member) => sameName(member.username, shareRecipient))
-      const hasInvite = pendingByCollection.get(card.uid)?.some((invitation) => sameName(outgoingInvitationTitle(invitation), shareRecipient))
+      const hasInvite = pendingByCollection.get(card.uid)?.some((invitation) => sameName(outgoingInvitationTitle(t, invitation), shareRecipient))
       if (hasMember || hasInvite) uids.add(card.uid)
     }
     return uids
@@ -248,14 +252,26 @@ export default function SharingSettingsPage() {
 
   async function loadMembers(cards: CollectionCard[]) {
     const generation = requestGeneration.current
-    await Promise.all(cards.map(async (card) => {
+    const waiting = cards.map((card) => {
       const seq = (memberReadSeq.current.get(card.uid) ?? 0) + 1
       memberReadSeq.current.set(card.uid, seq)
-      const list = await listCollectionMembers(card.type, card.uid)
       // An older read finishing late must not overwrite a newer one for the same collection.
-      if (generation !== requestGeneration.current || memberReadSeq.current.get(card.uid) !== seq) return
-      setMembers((current) => ({ ...current, [card.uid]: list }))
-    }))
+      return { card, isLatest: () => generation === requestGeneration.current && memberReadSeq.current.get(card.uid) === seq }
+    })
+    // The server refuses a burst of requests, which would also stop a running sync: read a few at a time.
+    const readNext = async () => {
+      for (let next = waiting.shift(); next; next = waiting.shift()) {
+        const { card, isLatest } = next
+        if (!isLatest()) continue
+        let list = await listCollectionMembers(card.type, card.uid, { silent: true })
+        if (list.length === 0 && isLatest()) {
+          await new Promise((resolve) => setTimeout(resolve, MEMBER_RETRY_MS))
+          if (isLatest()) list = await listCollectionMembers(card.type, card.uid, { silent: true })
+        }
+        if (isLatest()) setMembers((current) => ({ ...current, [card.uid]: list }))
+      }
+    }
+    await Promise.all(Array.from({ length: MEMBER_READS }, readNext))
   }
 
   async function refreshAll() {
@@ -341,15 +357,15 @@ export default function SharingSettingsPage() {
     if (attemptRef.current || targets.length === 0) return
     const username = rawUsername.trim()
     if (!username) {
-      setMessage('Enter the account username or email to invite.')
+      setMessage(t('enterUsername'))
       return
     }
     if (isSelf(username)) {
-      setMessage('You can’t share with your own account.')
+      setMessage(t('notYourself'))
       return
     }
     if (targets.some(isManagedCard)) {
-      setMessage(MANAGED_BIRTHDAYS_MESSAGE)
+      setMessage(t('birthdays'))
       return
     }
     const generation = requestGeneration.current
@@ -369,7 +385,7 @@ export default function SharingSettingsPage() {
         }
         if (!pending) {
           dismissPendingShare()
-          setMessage(`Nothing was sent. Could not get the security key for ${username} to share ${card.name}. Check the username and try again.`)
+          setMessage(t('noKey', { username, collection: card.name }))
           return
         }
         attempt.tokens.push(pending)
@@ -378,13 +394,13 @@ export default function SharingSettingsPage() {
       }
       if (targets.some(isManagedCard)) {
         dismissPendingShare()
-        setMessage(MANAGED_BIRTHDAYS_MESSAGE)
+        setMessage(t('birthdays'))
         return
       }
       const fingerprint = items[0].pending.fingerprint
       if (items.some((item) => item.pending.fingerprint !== fingerprint)) {
         dismissPendingShare()
-        setMessage(`The security key for ${username} changed while preparing. Nothing was sent. Try again.`)
+        setMessage(t('keyChanged', { username }))
         return
       }
       const next: PendingShare = { origin, attempt, username, accessLevel, items }
@@ -403,7 +419,7 @@ export default function SharingSettingsPage() {
     submitInFlight.current = true
     setSubmitting(true)
     const generation = requestGeneration.current
-    const labels = distinctLabels(current.items.map((item) => item.card))
+    const labels = distinctLabels(t, current.items.map((item) => item.card))
     const label = (card: CollectionCard) => labels.get(card.uid) ?? card.name
     const sent: string[] = []
     const failed: string[] = []
@@ -423,7 +439,7 @@ export default function SharingSettingsPage() {
       }
       if (generation !== requestGeneration.current) return
       if (attemptRef.current === current.attempt) dismissPendingShare()
-      setMessage(shareResultMessage(current.username, sent, failed, managed))
+      setMessage(shareResultMessage(t, current.username, sent, failed, managed))
       if (current.origin === 'share') {
         if (failed.length === 0 && managed.length === 0) {
           setShareOpen(false)
@@ -497,13 +513,13 @@ export default function SharingSettingsPage() {
   }
 
   async function handleRemoveMember(card: CollectionCard, member: Member) {
-    const ok = window.confirm(`Remove ${member.username} from ${card.name}? Removing someone does not revoke a key they already received.`)
+    const ok = window.confirm(t('removeConfirm', { username: member.username, collection: card.name }))
     if (!ok) return
     const generation = requestGeneration.current
     const removed = await removeCollectionMember(card.type, card.uid, member.username)
     if (generation !== requestGeneration.current) return
     if (removed) {
-      setMessage(`Removed ${member.username} from ${card.name}.`)
+      setMessage(t('removed', { username: member.username, collection: card.name }))
       await loadMembers([card])
     }
   }
@@ -511,7 +527,7 @@ export default function SharingSettingsPage() {
   async function handleChangeMemberAccess(card: CollectionCard, member: Member, accessLevel: CollectionAccessLevel) {
     const key = `${card.uid}:${member.username}`
     if (accessLevel === 'admin') {
-      const ok = window.confirm(`Make ${member.username} an admin of ${card.name}? Admins can invite and remove people, including you.`)
+      const ok = window.confirm(t('adminConfirm', { username: member.username, collection: card.name }))
       if (!ok) return
     }
     const generation = requestGeneration.current
@@ -521,7 +537,7 @@ export default function SharingSettingsPage() {
       const changed = await modifyCollectionMemberAccess(card.type, card.uid, member.username, accessLevel)
       if (generation !== requestGeneration.current) return
       if (changed) {
-        setMessage(accessChangeMessage(member.username, card.name, accessLevel))
+        setMessage(t('accessChanged', { access: accessLevel, username: member.username, collection: card.name }))
         await loadMembers([card])
       }
     } finally {
@@ -536,16 +552,27 @@ export default function SharingSettingsPage() {
   }
 
   async function handleLeave(card: CollectionCard) {
-    const ok = window.confirm(`Leave shared ${card.name}? This removes it from this account.`)
+    const ok = window.confirm(t('leaveConfirm', { collection: card.name }))
     if (!ok) return
     const generation = requestGeneration.current
     const left = await leaveCollection(card.type, card.uid)
     if (generation !== requestGeneration.current) return
     if (left) {
       setOpenCollectionUid(null)
-      setMessage(`Left ${card.name}.`)
+      setMessage(t('left', { collection: card.name }))
     }
   }
+
+  // A collection's own page links to its members here. Once per address, so closing it stays closed.
+  const linkedUid = sharingCollection(useAndroidSettingsHash())
+  const openedLink = useRef<string | null>(null)
+  const linkedCard = linkedUid ? collectionCards.find(card => card.uid === linkedUid) : undefined
+  useEffect(() => {
+    if (!isAndroidBundle || !linkedCard || openedLink.current === linkedCard.uid) return
+    openedLink.current = linkedCard.uid
+    openCollection(linkedCard)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedCard])
 
   function openCollection(card: CollectionCard) {
     dismissPendingShare()
@@ -586,9 +613,9 @@ export default function SharingSettingsPage() {
   if (!account) {
     return (
       <div className="space-y-3">
-        {!isAndroidBundle && <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Sharing</h2>}
+        {!isAndroidBundle && <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{settings('sharing')}</h2>}
         <p className="text-sm text-[rgb(var(--muted))]">
-          Sign in before managing shared calendars, task lists, address books, or notebooks.
+          {t('signInFirst')}
         </p>
       </div>
     )
@@ -603,7 +630,7 @@ export default function SharingSettingsPage() {
 
   const renderGroups = (list: typeof rows) => groupCards(list).map((group) => (
     <div key={group.type} className="space-y-1">
-      <p className={groupLabelClass}>{GROUP_LABELS[group.type]}</p>
+      <p className={groupLabelClass}>{t('kinds', { type: group.type })}</p>
       <ul className="divide-y divide-[rgb(var(--border))] rounded-lg border border-[rgb(var(--border))]">
         {group.rows.map(({ card, access }) => (
           <li key={card.uid}>
@@ -614,7 +641,7 @@ export default function SharingSettingsPage() {
             >
               <span className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-baseline sm:gap-2">
                 <span className="truncate text-sm font-medium text-[rgb(var(--foreground))]">{card.name}</span>
-                {access.state !== 'loading' && (
+                {access.state !== 'loading' && access.state !== 'unknown' && (
                   <span className="truncate text-xs text-[rgb(var(--muted))]">{access.summary}</span>
                 )}
               </span>
@@ -634,23 +661,24 @@ export default function SharingSettingsPage() {
     <div className="space-y-6">
       {tabs && <SharingTabs current="people" />}
       <div className="space-y-2">
-        {!isAndroidBundle && <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Sharing</h2>}
+        {!isAndroidBundle && <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{settings('sharing')}</h2>}
         {!tabs && <p className="text-sm text-[rgb(var(--muted))]">
-          Sharing with another SilentSuite account is end-to-end encrypted.
+          {t('encrypted')}
         </p>}
         <p className="text-xs text-[rgb(var(--muted))]">
-          Your own fingerprint is under{' '}
-          <DesktopBrowserLink href={appPageHref('/settings/security')} className="underline text-[rgb(var(--primary-text))]">{isAndroidBundle ? 'Security' : 'Settings → Security'}</DesktopBrowserLink>.
+          {t.rich(isAndroidBundle ? 'ownFingerprintApp' : 'ownFingerprint', {
+            link: (text) => <DesktopBrowserLink href={appPageHref('/settings/security')} className="underline text-[rgb(var(--primary-text))]">{text}</DesktopBrowserLink>,
+          })}
         </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         {free ? <>
-          <PremiumPrompt>Free lets you accept one encrypted share. With Premium, you can also invite others and share through DAV.</PremiumPrompt>
-          {tabs && <DesktopBrowserLink href="/settings/external-sharing?mode=dav" className={secondaryButton}>Manage existing shares</DesktopBrowserLink>}
+          <PremiumPrompt>{t('freeHint')}</PremiumPrompt>
+          {tabs && <DesktopBrowserLink href="/settings/external-sharing?mode=dav" className={secondaryButton}>{t('manageShares')}</DesktopBrowserLink>}
         </> : <button type="button" onClick={openShare} className={primaryButton}>
           <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-          Share
+          {t('share')}
         </button>}
       </div>
 
@@ -721,7 +749,7 @@ export default function SharingSettingsPage() {
 
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">Shared</h3>
+          <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('shared')}</h3>
           <button type="button" onClick={() => void refreshAll()} disabled={loadingInvites} className={secondaryButton}>
             <RefreshCcw className="h-3.5 w-3.5" aria-hidden="true" />
             {t('refresh')}
@@ -729,14 +757,21 @@ export default function SharingSettingsPage() {
         </div>
         {renderGroups(sharedRows)}
         {loadingAccess && (
-          <p className="text-xs text-[rgb(var(--muted))]" aria-busy="true">Checking who has access…</p>
+          <p className="text-xs text-[rgb(var(--muted))]" aria-busy="true">{t('checking')}</p>
         )}
-        {nothingShared && !loadingAccess && (
+        {nothingShared && !loadingAccess && unknownRows.length === 0 && (
           <p className="rounded-lg border border-dashed border-[rgb(var(--border))] p-4 text-sm text-[rgb(var(--muted))]">
-            Nothing shared yet.
+            {t('nothingShared')}
           </p>
         )}
       </section>
+
+      {unknownRows.length > 0 && (
+        <section className="space-y-3">
+          <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('unknownMembers')}</h3>
+          {renderGroups(unknownRows)}
+        </section>
+      )}
 
       {notSharedRows.length > 0 && (
         <section className="space-y-3">
@@ -749,7 +784,7 @@ export default function SharingSettingsPage() {
             {notSharedOpen
               ? <ChevronDown className="h-4 w-4" aria-hidden="true" />
               : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
-            Not shared ({notSharedRows.length})
+            {t('notShared', { count: notSharedRows.length })}
           </button>
           {notSharedOpen && renderGroups(notSharedRows)}
         </section>
@@ -793,29 +828,30 @@ export default function SharingSettingsPage() {
 
       {pendingShare && (
         <FingerprintConfirmDialog
-          title="Verify security fingerprint"
+          title={t('verifyRecipient')}
           fingerprint={pendingShare.items[0].pending.fingerprint}
-          confirmLabel={pendingShare.items.length === 1 ? 'Fingerprint matches, send invitation' : 'Fingerprint matches, send invitations'}
+          confirmLabel={t('confirmSend', { count: pendingShare.items.length })}
           submitting={submitting}
           onConfirm={handleConfirmShare}
           onCancel={dismissPendingShare}
         >
           <p>
-            Sharing {pendingShare.items.length === 1 ? pendingShare.items[0].card.name : `${pendingShare.items.length} collections`} with{' '}
-            {pendingShare.username} as {ACCESS_LEVEL_LABELS[pendingShare.accessLevel]}.
+            {t('sharingWith', {
+              collection: pendingShare.items.length === 1 ? pendingShare.items[0].card.name : t('collectionCount', { count: pendingShare.items.length }),
+              username: pendingShare.username,
+              access: t(pendingShare.accessLevel),
+            })}
           </p>
           {pendingShare.items.length > 1 && (
             <p className="max-h-24 overflow-y-auto text-[rgb(var(--foreground))]">
-              {joinNames(Array.from(distinctLabels(pendingShare.items.map((item) => item.card)).values()))}
+              {joinNames(t, Array.from(distinctLabels(t, pendingShare.items.map((item) => item.card)).values()))}
             </p>
           )}
           <p>
-            Ask {pendingShare.username} to open Settings → Security → Account fingerprint and read it to you over a
-            channel other than SilentSuite, such as in person or on a call. Continue only if every character matches.
+            {t('compare', { username: pendingShare.username })}
           </p>
           <p>
-            The username is supplied by the server and is not verified. Confirming without comparing gives no assurance
-            that the right person receives access.
+            {t('notVerified')}
           </p>
         </FingerprintConfirmDialog>
       )}

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useCollectionMenu } from '../collection-menu'
 import { AndroidDrawer } from '../android-drawer'
-import * as syncStatus from '../android-sync-status'
+import { Header } from '../header'
 import { systemTone, worseTone } from '../android-sync-status'
 import { BottomNav } from '../bottom-nav'
 import { AndroidDomainRoute } from '../android-home-policy'
@@ -11,6 +11,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 const nav = vi.hoisted(() => ({ pathname: '/calendar', android: false, replace: vi.fn(), fingerprint: 'nav-account' as string | null }))
 
+vi.mock('../SyncIndicator', () => ({ SyncIndicator: () => null }))
 vi.mock('@/app/stores/use-etebase-store', () => ({
   useEtebaseStore: (selector: (state: { accountFingerprint: string | null }) => unknown) => selector({ accountFingerprint: nav.fingerprint }),
 }))
@@ -162,39 +163,17 @@ describe('BottomNav', () => {
     expect(calls).toEqual(unmounted ? [] : ['close', 'sign out'])
   })
 
-  it('rewinds the Android drawer before opening the current collection panel', async () => {
-    nav.android = true
-    const calls: string[] = []
-    function Calendar() {
-      useCollectionMenu('calendar', () => calls.push('panel'))
-      return null
-    }
-    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {})
-    onTestFinished(() => { back.mockRestore() })
-    renderWithIntl(<><Calendar /><AndroidDrawer close={() => calls.push('close')} signOut={vi.fn()} /></>)
-    await act(async () => {})
-    fireEvent.click(screen.getByRole('button', { name: 'Manage calendars' }))
-    expect(back).toHaveBeenCalledOnce()
-    expect(calls).toEqual([])
-    fireEvent.popState(window, { state: {} })
-    expect(calls).toEqual(['close', 'panel'])
-  })
-
   it('keeps task lists available until Android can take over Tasks', () => {
     nav.android = true
     nav.pathname = '/tasks/'
-    const status = vi.spyOn(syncStatus, 'useNavigationStatus').mockReturnValue({
-      tasks: { mode: 'androidOnly', label: 'PERMISSION_NEEDED' },
-      calendar: { mode: 'webOnly' }, contacts: { mode: 'webOnly' },
-    })
-    onTestFinished(() => { status.mockRestore() })
     function Tasks() {
       useCollectionMenu('tasks', vi.fn())
       return null
     }
     publishAndroidPresentation({ calendar: true, tasks: true, contacts: true })
-    renderWithIntl(<>{drawer}<AndroidDomainRoute><Tasks /></AndroidDomainRoute></>)
-    expect(screen.getByRole('button', { name: 'Manage task lists' })).toBeVisible()
+    renderWithIntl(<><Header />{drawer}<AndroidDomainRoute><Tasks /></AndroidDomainRoute></>)
+    expect(within(screen.getByRole('banner')).getByRole('button', { name: 'Manage task lists' })).toBeVisible()
+    expect(within(screen.getByRole('navigation')).queryByRole('button', { name: 'Manage task lists' })).toBeNull()
     act(() => publishAndroidPresentation({ calendar: true, tasks: false, contacts: true }))
     expect(screen.queryByRole('button', { name: 'Manage task lists' })).toBeNull()
   })

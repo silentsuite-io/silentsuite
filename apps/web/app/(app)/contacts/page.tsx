@@ -47,6 +47,7 @@ import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { canWriteCollection, defaultWritableListId } from '@/app/lib/collection-access'
+import { useTakesWrites } from '@/app/hooks/use-takes-writes'
 import { CountrySuggestion } from '@/app/components/CountrySuggestion'
 import { ContactsMap } from '@/app/components/ContactsMap'
 import { getInitials, isEmbeddedPhoto, nameColor } from '@/app/lib/contact-avatar'
@@ -368,8 +369,11 @@ function ContactForm({
   }, [onClose])
   // Escape, a click beside the form and Android Back are easily meant for something else.
   const leave = useCallback(() => {
-    if (typed.current && !submitting.current) setConfirmDiscard(true)
-    else close()
+    if (typed.current && !submitting.current) {
+      setConfirmDiscard(true)
+      return false
+    }
+    close()
   }, [close])
   useAndroidOverlayBack(true, leave, !saving)
   useAndroidOverlayBack(confirmDiscard, () => setConfirmDiscard(false))
@@ -385,8 +389,9 @@ function ContactForm({
   }, [leave, confirmDiscard])
 
   // Only address books the account may write to are offered, and the default is one of them.
-  const writableLists = useMemo(() => contactLists.filter(canWriteCollection), [contactLists])
-  const defaultListId = useMemo(() => defaultWritableListId(contactLists, activeListId), [activeListId, contactLists])
+  const takesWrites = useTakesWrites()
+  const writableLists = useMemo(() => contactLists.filter(takesWrites), [contactLists, takesWrites])
+  const defaultListId = useMemo(() => defaultWritableListId(contactLists, activeListId, takesWrites), [activeListId, contactLists, takesWrites])
 
   const [selectedListId, setSelectedListId] = useState(defaultListId)
   const listWritable = writableLists.some((list) => list.id === selectedListId)
@@ -1175,7 +1180,7 @@ function ContactDetail({
   const deleteConfirmDialog = confirmDelete && typeof document !== 'undefined' ? createPortal(
     <ConfirmDialog
       title={ct('deleteConfirmTitle')}
-      message={ct('deleteConfirmMessage', { name: contact.displayName })}
+      message={ct(isAndroidBundle ? 'deleteConfirmMessageApp' : 'deleteConfirmMessage', { name: contact.displayName })}
       confirmLabel={ct('deleteContact')}
       onConfirm={handleDeleteConfirmed}
       onCancel={() => setConfirmDelete(false)}

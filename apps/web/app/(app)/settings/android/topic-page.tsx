@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { collectionHref, parseCollectionHash } from '@/app/lib/collection-link'
 import { SharedExtras } from '../extras/shared-extras'
 import { CalendarSettings, ContactsMapRows, DateTimeSettings } from './calendar-contacts'
 import { AndroidSettingsControls } from './settings-controls'
@@ -17,8 +18,11 @@ export function AndroidSettingsTopicPage() {
     // On the way to another page its address can arrive before this page is gone.
     if (!window.location.pathname.startsWith('/settings/android')) return
     const current = window.location.hash
-    if (!androidSettingsTopic(current)) router.replace(current === '#account' ? '/settings/account/' : '/settings/')
-    else if (current === '#contacts-sync') document.getElementById('contacts-sync')?.scrollIntoView?.({ block: 'center' })
+    // Android's own screens name a collection here (#collection/<type>/<uid>); its details have their own page.
+    const collection = current.startsWith('#collection/') ? parseCollectionHash(current.slice('#collection/'.length)) : null
+    if (collection) router.replace(collectionHref(collection))
+    else if (!androidSettingsTopic(current)) router.replace(current === '#account' ? '/settings/account/' : '/settings/')
+    else if (/^#(calendar|contacts|tasks)-sync$/.test(current)) document.getElementById(current.slice(1))?.scrollIntoView?.({ block: 'center' })
   }, [hash, router])
   if (!topic) return null
   if (topic === 'calendar') return <CalendarSettings />

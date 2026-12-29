@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
-const build = vi.hoisted(() => ({ android: false }))
+const build = vi.hoisted(() => ({ android: false, push: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: build.push }) }))
 vi.mock('@/app/lib/android-bundle', () => ({ get isAndroidBundle() { return build.android } }))
 
 // Mock the three collection panels so the sheet is tested in isolation.
@@ -70,9 +71,9 @@ describe('MobileCollectionSheet', () => {
     expect(screen.queryByTestId('contact-panel')).not.toBeInTheDocument()
   })
 
-  it('renders the Collections header and close button when open', () => {
+  it('renders the Calendars header and close button when open', () => {
     renderWithIntl(<MobileCollectionSheet type="calendar" open onClose={() => {}} />)
-    expect(screen.getByText('Collections')).toBeInTheDocument()
+    expect(screen.getByText('Calendars')).toBeInTheDocument()
     expect(screen.getByLabelText('Close collections')).toBeInTheDocument()
   })
 
@@ -80,14 +81,13 @@ describe('MobileCollectionSheet', () => {
     const { unmount } = renderWithIntl(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
     expect(screen.getByRole('dialog', { name: 'Notebooks' })).toBeInTheDocument()
     expect(screen.getByLabelText('Close notebooks')).toBeInTheDocument()
-    expect(screen.queryByText('Collections')).not.toBeInTheDocument()
     unmount()
     renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
-    expect(screen.getByRole('dialog', { name: 'Collections' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Task lists' })).toBeInTheDocument()
     expect(screen.getByLabelText('Close collections')).toBeInTheDocument()
   })
 
-  it('renders into the body above the bottom nav and pads for the safe area', () => {
+  it('centers a content-sized dialog above the navigation and system controls', () => {
     const { container } = renderWithIntl(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
     const sheet = screen.getByRole('dialog', { name: 'Notebooks' })
     const backdrop = sheet.previousElementSibling!
@@ -98,14 +98,10 @@ describe('MobileCollectionSheet', () => {
     expect(sheet.className).toContain('z-[60]')
     expect(backdrop.getAttribute('aria-hidden')).toBe('true')
     expect(backdrop.className).toContain('z-[60]')
-    // The safe-area padding sits on the scrolling body, so the last row clears the home indicator.
-    const scroller = screen.getByTestId('note-panel').closest('.overflow-y-auto')
-    expect(scroller?.className).toContain('pb-[var(--android-bottom,env(safe-area-inset-bottom))]')
-    // ...and only there: the sheet itself no longer scrolls, so it carries no bottom padding of its own.
-    expect(sheet.className).not.toContain('pb-[var(--android-bottom,env(safe-area-inset-bottom))]')
-    // vh is the baseline; dvh only where the engine supports it, so older engines still get a height cap.
-    expect(sheet).toHaveClass('left-0', 'inset-y-0', 'max-h-[100vh]')
-    expect(sheet.className).toContain('supports-[height:1dvh]:max-h-[100dvh]')
+    expect(sheet).toHaveClass('inset-x-0', 'top-0', 'bottom-[var(--panel-bottom)]', 'm-auto', 'h-fit')
+    expect(sheet.className).toContain('[--panel-bottom:var(--android-bottom,env(safe-area-inset-bottom,0px))]')
+    expect(sheet).toHaveClass('max-h-[calc(100vh-2rem-var(--panel-bottom))]')
+    expect(sheet.className).toContain('supports-[height:1dvh]:max-h-[calc(100dvh-2rem-var(--panel-bottom))]')
   })
 
   it('keeps the header outside the scrolling body, so rows can never be drawn over it or scrolled under it', () => {
@@ -121,10 +117,8 @@ describe('MobileCollectionSheet', () => {
     expect(scroller.contains(header)).toBe(false)
     expect(sheet.className).toMatch(/(^|\s)flex(\s|$)/)
     expect(sheet.className).toMatch(/(^|\s)flex-col(\s|$)/)
-    expect(sheet.className).toMatch(/(^|\s)max-h-\[100vh\](\s|$)/)
     expect(sheet.className).toMatch(/(^|\s)overflow-hidden(\s|$)/)
     expect(scroller.className).toMatch(/(^|\s)min-h-0(\s|$)/)
-    expect(scroller.className).toMatch(/(^|\s)flex-1(\s|$)/)
     expect(header.className).toMatch(/(^|\s)shrink-0(\s|$)/)
     expect(header.className).not.toMatch(/(^|\s)sticky(\s|$)/)
     expect(header.className).toContain('bg-[rgb(var(--background))]')
@@ -171,6 +165,16 @@ describe('MobileCollectionSheet', () => {
     expect(focusVisible).toHaveBeenCalledWith(':focus-visible')
   })
 
+  it('closes on a tap outside the dialog, but not on a tap inside', () => {
+    const onClose = vi.fn()
+    renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={onClose} />)
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(dialog)
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(dialog.previousElementSibling!)
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   it('calls onClose when the close button is clicked', () => {
     const onClose = vi.fn()
     renderWithIntl(<MobileCollectionSheet type="calendar" open onClose={onClose} />)
@@ -187,7 +191,7 @@ describe('MobileCollectionSheet', () => {
 })
 
 describe('collection sheet Back', () => {
-  function Calendar({ type = 'calendar' }: { type?: 'calendar' | 'tasks' | 'contacts' }) {
+  function Calendar({ type = 'calendar' }: { type?: 'calendar' | 'tasks' | 'contacts' | 'notes' }) {
     const [open, setOpen] = useState(false)
     return (
       <main>
@@ -205,27 +209,40 @@ describe('collection sheet Back', () => {
 
   afterEach(() => { build.android = false })
 
-  it.each(['calendar', 'tasks', 'contacts'] as const)('closes the Android %s sheet and leaves its page open', async (type) => {
+  it.each(['calendar', 'tasks', 'contacts', 'notes'] as const)('closes the Android %s sheet and leaves its page open', async (type) => {
     build.android = true
     window.history.replaceState({ page: type }, '', `/${type}/`)
     const length = window.history.length
     renderWithIntl(<Calendar type={type} />)
     fireEvent.click(screen.getByRole('button', { name: 'Open collections' }))
-    expect(screen.getByRole('dialog', { name: 'Collections' })).toBeVisible()
+    const name = { calendar: 'Calendars', tasks: 'Task lists', contacts: 'Address books', notes: 'Notebooks' }[type]
+    expect(screen.getByRole('dialog', { name })).toBeVisible()
     await waitFor(() => expect(window.history.length).toBe(length + 1))
 
     window.history.back()
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Collections' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name })).toBeNull())
     expect(window.location.pathname).toBe(`/${type}/`)
     expect(window.history.state).toEqual({ page: type })
     expect(screen.getByRole('heading', { name: 'Calendar' })).toBeVisible()
+  })
+
+  it('rewinds Android history before opening Sharing', async () => {
+    build.android = true
+    renderWithIntl(<Calendar />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open collections' }))
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Sharing' }))
+    expect(build.push).not.toHaveBeenCalled()
+    await waitFor(() => expect(build.push).toHaveBeenCalledWith('/settings/sharing/'))
+    expect(window.history.state).toEqual({ calendar: true })
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('leaves history alone in the hosted collection sheet', async () => {
     const length = window.history.length
     renderWithIntl(<Calendar />)
     fireEvent.click(screen.getByRole('button', { name: 'Open collections' }))
-    expect(screen.getByRole('dialog', { name: 'Collections' })).toBeVisible()
+    expect(screen.getByRole('dialog', { name: 'Calendars' })).toBeVisible()
     await Promise.resolve()
     expect(window.history.length).toBe(length)
     expect(window.history.state).toEqual({ calendar: true })
@@ -271,23 +288,24 @@ describe('MobileCollectionSheet keyboard ownership', () => {
     renderWithIntl(<Harness startOpen />)
     screen.getByRole('button', { name: 'Close collections' }).focus()
     fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Collections' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Task lists' })).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Open collections' }))
     screen.getByLabelText('Rename task list').focus()
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.getByRole('dialog', { name: 'Collections' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Task lists' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Open row menu' }))
     expect(screen.getByRole('menu')).toBeInTheDocument()
     fireEvent.keyDown(document, { key: 'Escape' })
-    expect(screen.getByRole('dialog', { name: 'Collections' })).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Task lists' })).toBeInTheDocument()
   })
 
   it('wraps Tab inside the sheet and pulls outside focus back in', async () => {
     renderWithIntl(<Harness startOpen />)
     const close = screen.getByRole('button', { name: 'Close collections' })
-    const last = screen.getByRole('button', { name: 'Open row menu' })
+    const last = screen.getByRole('link', { name: 'Sharing' })
+    expect(last).toHaveAttribute('href', '/settings/sharing')
 
     last.focus()
     fireEvent.keyDown(document, { key: 'Tab' })

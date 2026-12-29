@@ -1,4 +1,5 @@
-import { act, render, waitFor } from '@testing-library/react'
+import { act, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { webcrypto } from 'node:crypto'
 import { fromVEvent, deserializeTask } from '@silentsuite/core'
@@ -8,6 +9,9 @@ import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { hydratedReminderRows, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
+import { digest, reminderItemKey } from '@/app/lib/android-reminders'
+import { useReminderTarget } from '@/app/lib/android-reminder-target'
+import { useToastStore } from '@/app/stores/use-toast-store'
 import { AndroidReminderProvider } from '../android-reminder-provider'
 
 const bridge = vi.hoisted(() => ({ request: vi.fn(), close: vi.fn() }))
@@ -105,4 +109,35 @@ it('uses the full native two-week window without relying on a remembered browser
     ...event, startDate: new Date(now + days * day),
   })), now)
   expect(rows.entries.map(row => row.at)).toEqual([now + 8 * day, now + 13 * day])
+})
+
+function Opened({ open }: { open: (target: { id: string; instance?: Date }) => void }) {
+  useReminderTarget('calendar', open)
+  return null
+}
+
+it('opens the event of a tapped reminder once it is loaded, at the occurrence that rang', async () => {
+  const daily = fromVEvent('BEGIN:VEVENT\r\nUID:EV\r\nDTSTART:20260301T090000Z\r\nRRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT')
+  const item = await digest(reminderItemKey(daily))
+  bridge.request.mockImplementationOnce(async () => ({ enabled: true, calendar: '', tasks: '',
+    destination: 'calendar', item, at: Date.parse('2026-03-10T08:45:00Z') }))
+  const open = vi.fn()
+  render(<><AndroidReminderProvider>Child</AndroidReminderProvider><Opened open={open} /></>)
+  await waitFor(() => expect(calls('readReminders')).toHaveLength(1))
+  expect(open).not.toHaveBeenCalled()
+  act(() => useCalendarStore.setState({ events: [event, daily].map((e, i) => i ? e : { ...e, id: 'other' }) }))
+  await waitFor(() => expect(open).toHaveBeenCalledWith(expect.objectContaining({ id: daily.id, instance: new Date('2026-03-10T09:00:00Z') })))
+  act(() => useCalendarStore.setState({ events: [daily] }))
+  await act(async () => {})
+  expect(open).toHaveBeenCalledTimes(1)
+})
+
+it('keeps an open form when a reminder is tapped and says so', async () => {
+  useCalendarStore.setState({ events: [event] })
+  const item = await digest(reminderItemKey(event))
+  bridge.request.mockImplementationOnce(async () => ({ enabled: true, calendar: '', tasks: '', destination: 'calendar', item, at: event.startDate.getTime() }))
+  const open = vi.fn()
+  render(<><AndroidReminderProvider>Child</AndroidReminderProvider><div role="dialog" /><Opened open={open} /></>)
+  await waitFor(() => expect(useToastStore.getState().toasts.some(toast => /^Finish or close/.test(toast.message))).toBe(true))
+  expect(open).not.toHaveBeenCalled()
 })
