@@ -44,6 +44,13 @@ impl FakeAccount {
         if kind == ListKind::Note && !self.is_online {
             return Err(incomplete());
         }
+        if kind == ListKind::Note {
+            for (&uid, &name) in &lists {
+                if id.is_none_or(|id| id == uid) {
+                    export.notebook(uid, name);
+                }
+            }
+        }
         let host = jiff::tz::TimeZone::system();
         let now = jiff::Timestamp::now().as_millisecond();
         for (number, item) in &self.items {
@@ -58,8 +65,7 @@ impl FakeAccount {
             };
             let text = match &item.content {
                 Content::Note(note, time) => {
-                    let book = lists[note.notebook_id.as_str()];
-                    export.note(book, Some(&note.title), Some(*time), note.text.as_bytes());
+                    export.note(&note.notebook_id, &uid, Some(&note.title), Some(*time), note.text.as_bytes());
                     continue;
                 }
                 Content::Event(event) if event.changed.is_empty() => {

@@ -4,8 +4,6 @@ use std::borrow::Cow;
 use icu_normalizer::ComposingNormalizerBorrowed;
 
 use super::Entry;
-use crate::export::Export;
-use crate::types::ListKind;
 use crate::vcard::Card;
 
 pub(super) fn markdown(
@@ -58,9 +56,7 @@ fn export_header(text: &str) -> Option<(String, Option<i64>, &str)> {
     let body = rest.strip_prefix("---\n")?;
     // Our quoted scalar is a JSON string, but JSON accepts other spellings too.
     // Only strip a header the exporter would have written byte for byte.
-    let mut export = Export::new(ListKind::Note, None);
-    export.note("", title.as_deref(), modified, b"");
-    let header = export.finish().files.pop()?.bytes;
+    let header = crate::export::note_header(title.as_deref(), modified);
     let end = text.len() - body.len();
     if header.as_slice() != &text.as_bytes()[..end] {
         return None;

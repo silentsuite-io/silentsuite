@@ -867,12 +867,17 @@ pub enum DuplicateChoice {
 
 #[derive(uniffi::Record)]
 pub struct ExportFile {
+    /// Single notebook directory component. Never a path.
+    pub folder: Option<String>,
     pub name: String,
     pub bytes: Vec<u8>,
 }
 
 #[derive(uniffi::Record)]
 pub struct ExportData {
+    pub suggested_name: String,
+    /// Also includes notebooks without notes.
+    pub folders: Vec<String>,
     pub files: Vec<ExportFile>,
     /// Successfully included items, not occurrences or files.
     pub count: u32,
