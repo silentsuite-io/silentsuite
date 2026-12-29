@@ -23,6 +23,10 @@ struct TaskEditor: View {
     @State private var moveBlocked = false
     @State private var newlyLinked = false
     @FocusState private var isTitleFocused: Bool
+    @FocusState private var labelFocused: Bool
+    @FocusState private var notesFocused: Bool
+    @FocusState private var locationFocused: Bool
+    @FocusState private var linkFocused: Bool
 
     init(model: AppModel, state: WindowState, target: EditorTarget) {
         self.target = target
@@ -35,8 +39,12 @@ struct TaskEditor: View {
         EditorFrame(editor: editor, isFilled: form != nil, canSave: destination == nil || canMove,
                     hasTyped: destination != nil || form.map { $0.draft != filled } == true,
                     isStored: details != nil, save: save, delete: { isAskingToDelete = true }, reload: reload,
-                    adopt: findSaved, movingTask: destination != nil) {
-            if let form = Binding($form) { fields(form) }
+                    adopt: findSaved, taskEditor: true, movingTask: destination != nil) {
+            if let form = Binding($form) {
+                ScrollViewReader { reader in
+                    fields(form, reader: reader)
+                }
+            }
         }
         .confirmationDialog("Delete this task?", isPresented: $isAskingToDelete) {
             Button("Delete Task", role: .destructive, action: delete)
@@ -151,48 +159,143 @@ struct TaskEditor: View {
         }
     }
 
-    private func fields(_ form: Binding<TaskForm>) -> some View {
-        Form {
-            Section {
+    private func fields(_ form: Binding<TaskForm>, reader: ScrollViewProxy) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
                 TextField("Title", text: form.title)
+                    .textFieldStyle(.plain)
+                    .inter(.base, .medium)
                     .focused($isTitleFocused)
+                    .accessibilityLabel("Title")
                     .accessibilityIdentifier("title")
-            }
-            Section {
-                day("Start", form.start, "start")
-                day("Due", form.due, "due")
-                if details?.repeats == true {
-                    Label("Repeats", systemImage: "repeat").foregroundStyle(.secondary)
+                    .frame(height: 33)
+                    .overlay(alignment: .bottom) {
+                        (isTitleFocused ? Look.focusRing : Look.border).frame(height: isTitleFocused ? 2 : 1)
+                    }
+                VStack(alignment: .leading, spacing: 12) {
+                    day("Start", form.start, "start")
+                    day("Due", form.due, "due")
+                    if details?.repeats == true {
+                        Label("Repeats", systemImage: "repeat").foregroundStyle(Look.muted)
+                    }
+                }
+                progress(form)
+                HStack(spacing: 12) {
+                    icon(.mapPin)
+                    TextField("Location", text: form.place)
+                        .accessibilityLabel("Location")
+                        .focused($locationFocused)
+                        .field(isFocused: locationFocused)
+                    icon(.link)
+                    TextField("URL", text: form.link)
+                        .accessibilityLabel("URL")
+                        .focused($linkFocused)
+                        .field(isFocused: linkFocused)
+                }
+                priorityAndList(form)
+                labels(form.labels)
+                    .id("task-labels")
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+                        // Suggestions arrive after focus and can extend below the sheet.
+                        if labelFocused && height > 38 { reader.scrollTo("task-labels", anchor: .center) }
+                    }
+                HStack(alignment: .top, spacing: 12) {
+                    icon(.alignLeft).padding(.top, 9)
+                    TextField("Notes", text: form.notes, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .accessibilityLabel("Notes")
+                        .accessibilityIdentifier("task-notes")
+                        .focused($notesFocused)
+                        .lineLimit(3...8)
+                        .padding(.horizontal, 12).padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, minHeight: destination == nil ? 98 : 76, alignment: .topLeading)
+                        .panel(Look.surface, line: notesFocused ? Look.focusRing : Look.border, radius: 6)
                 }
             }
-            Section {
-                Picker("Status", selection: Binding(get: { form.wrappedValue.progress },
-                                                    set: { form.wrappedValue.setProgress($0) })) {
-                    Text("Needs Action").tag(TaskProgress.needsAction)
-                    Text("In Progress").tag(TaskProgress.inProgress)
-                    Text("Completed").tag(TaskProgress.completed)
-                    Text("Cancelled").tag(TaskProgress.cancelled)
+            .inter(.sm)
+            .foregroundStyle(Look.foreground)
+            .padding(16)
+        }
+        // The dates are in GMT.
+        .environment(\.timeZone, .gmt)
+        .environment(\.calendar, .pickerInGMT)
+    }
+
+    private func labels(_ labels: Binding<LabelsForm>) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            icon(.tag).padding(.top, 11)
+            HStack(alignment: .top, spacing: 6) {
+                if !labels.wrappedValue.labels.isEmpty {
+                    EditableLabels(model: editor.model, form: labels)
+                        .layoutPriority(1)
                 }
-                .accessibilityIdentifier("status")
-                if form.wrappedValue.progress != .completed {
-                    LabeledContent("Progress") {
+                LabelInput(model: editor.model, form: labels, focused: $labelFocused)
+                    .textFieldStyle(.plain)
+                    .frame(minWidth: 156, minHeight: 24)
+            }
+            .padding(.horizontal, 9).padding(.vertical, 7)
+            .panel(Look.surface, line: labelFocused ? Look.focusRing : Look.border, radius: 6)
+        }
+    }
+
+    private func icon(_ shape: Lucide) -> some View {
+        Icon(shape, 16).foregroundStyle(Look.muted)
+    }
+
+    private func progress(_ form: Binding<TaskForm>) -> some View {
+        HStack(spacing: 12) {
+            icon(.circleDot)
+            Picker("Status", selection: Binding(get: { form.wrappedValue.progress },
+                                                set: { form.wrappedValue.setProgress($0) })) {
+                Text("Needs Action").tag(TaskProgress.needsAction)
+                Text("In Progress").tag(TaskProgress.inProgress)
+                Text("Completed").tag(TaskProgress.completed)
+                Text("Cancelled").tag(TaskProgress.cancelled)
+            }
+            .labelsHidden()
+            .accessibilityLabel("Status")
+            .accessibilityIdentifier("status")
+            .frame(maxWidth: .infinity)
+            .controlSize(.large)
+            if form.wrappedValue.progress != .completed {
+                HStack(spacing: 8) {
+                    icon(.barChart3)
+                    Text("Progress").foregroundStyle(Look.muted)
+                    HStack {
                         Text(Double(form.wrappedValue.percent) / 100, format: .percent)
-                        Stepper("Progress", value: form.percent, in: 0...99, step: 10).labelsHidden()
+                            .monospacedDigit()
+                        Stepper("Progress", value: form.percent, in: 0...99, step: 10)
+                            .labelsHidden()
+                            .accessibilityLabel("Progress")
+                            .accessibilityValue(Text(Double(form.wrappedValue.percent) / 100, format: .percent))
                     }
+                    .frame(width: 80, height: 34)
+                    .panel(Look.surface, radius: 6)
+                }
+                .fixedSize()
+            }
+        }
+        .frame(minHeight: 37)
+    }
+
+    @ViewBuilder private func priorityAndList(_ form: Binding<TaskForm>) -> some View {
+        HStack(spacing: 12) {
+            icon(.flag)
+            Picker("Priority", selection: form.priority) {
+                Text("None").tag(TaskPriority?.none)
+                ForEach([TaskPriority.low, .medium, .high, .urgent], id: \.self) { priority in
+                    Text(priority.name).tag(Optional(priority))
                 }
             }
-            Section {
-                TextField("Location", text: form.place)
-                TextField("URL", text: form.link)
-            }
-            Section {
-                Picker("Priority", selection: form.priority) {
-                    Text("None").tag(TaskPriority?.none)
-                    ForEach([TaskPriority.low, .medium, .high, .urgent], id: \.self) { priority in
-                        Text(priority.name).tag(Optional(priority))
-                    }
-                }
-                .accessibilityIdentifier("priority")
+            .labelsHidden()
+            .accessibilityLabel("Priority")
+            .accessibilityIdentifier("priority")
+            .frame(width: 234)
+        }
+        .frame(minHeight: 30)
+        HStack(alignment: .top, spacing: 12) {
+            icon(.list).padding(.top, 7)
+            VStack(alignment: .leading, spacing: 6) {
                 if let details {
                     listField(details)
                 } else {
@@ -202,34 +305,36 @@ struct TaskEditor: View {
                     .accessibilityIdentifier("list")
                 }
             }
-            Section { LabelsFields(model: editor.model, form: form.labels) }
-            Section {
-                TextField("Notes", text: form.notes, axis: .vertical)
-                    .lineLimit(3...8)
-            }
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
         }
-        .formStyle(.grouped)
-        // The dates are in GMT.
-        .environment(\.timeZone, .gmt)
-        .environment(\.calendar, .pickerInGMT)
     }
 
     private func day(_ title: LocalizedStringKey, _ day: Binding<TaskForm.Day>, _ id: String) -> some View {
-        LabeledContent(title) {
-            HStack {
+        HStack(spacing: 8) {
+            Text(title).foregroundStyle(Look.muted).frame(width: 48, alignment: .leading)
+            HStack(spacing: 8) {
+                icon(.calendarDays)
                 if day.wrappedValue.isSet {
-                    if let time = day.wrappedValue.timeText(in: editor.window.display) {
-                        Text(time).foregroundStyle(.secondary)
-                    }
                     DatePicker(title, selection: day.day, displayedComponents: .date)
                         .labelsHidden()
+                        .accessibilityLabel(Text(title))
+                        .fixedSize()
+                    if let time = day.wrappedValue.timeText(in: editor.window.display) {
+                        Text(time).foregroundStyle(Look.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                Spacer(minLength: 0)
                 Toggle(title, isOn: day.isSet)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.mini)
+                    .accessibilityLabel(Text(title))
                     .accessibilityIdentifier(id)
             }
+            .padding(.horizontal, 9)
+            .frame(minHeight: 34)
+            .panel(Look.surface, radius: 6)
         }
     }
 
@@ -405,20 +510,22 @@ private struct TaskListSelection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("List").accessibilityIdentifier("task-destinations-" + taskID)
-            ViewThatFits(in: .horizontal) {
-                if lists.count <= 4 {
-                    HStack(spacing: 8) {
-                        ForEach(lists, id: \.id) { list in choice(list) }
+            HStack(spacing: 8) {
+                Text("List").fixedSize().accessibilityIdentifier("task-destinations-" + taskID)
+                ViewThatFits(in: .horizontal) {
+                    if lists.count <= 4 {
+                        HStack(spacing: 6) {
+                            ForEach(lists, id: \.id) { list in choice(list) }
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
                     }
-                    .fixedSize(horizontal: true, vertical: false)
+                    Picker("List", selection: Binding(get: { selected }, set: select)) {
+                        ForEach(lists, id: \.id) { list in Text(verbatim: list.name).tag(list.id) }
+                    }
+                    .labelsHidden()
+                    .accessibilityLabel("List")
+                    .accessibilityIdentifier("move-task-list")
                 }
-                Picker("List", selection: Binding(get: { selected }, set: select)) {
-                    ForEach(lists, id: \.id) { list in Text(verbatim: list.name).tag(list.id) }
-                }
-                .labelsHidden()
-                .accessibilityLabel("List")
-                .accessibilityIdentifier("move-task-list")
             }
             if let destination {
                 Text("Save moves this task to “\(destination.name)” with your edits.")
@@ -440,8 +547,8 @@ private struct TaskListSelection: View {
             }
             .foregroundStyle(chosen ? ink : Look.muted)
             .padding(.horizontal, 13)
-            .frame(height: 36)
-            .panel(chosen ? color : Look.surface, line: chosen ? .clear : Look.border, radius: 18)
+            .frame(height: 30)
+            .panel(chosen ? color : Look.surface, line: chosen ? .clear : Look.border, radius: 15)
             .contentShape(.capsule).focusMark()
         }
         .buttonStyle(Bare())

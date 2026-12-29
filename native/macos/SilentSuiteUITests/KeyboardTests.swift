@@ -447,6 +447,34 @@ final class KeyboardTests: AppTestCase {
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
     }
 
+    func testCompactTaskMoveByKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        app.typeKey("2", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
+        openTask("Tax return", in: app)
+        let work = app.buttons["task-list-work-tasks"]
+        XCTAssertTrue(work.waitForExistence(timeout: 5))
+        replaceTitle("Keep this draft", in: app)
+        for _ in 0..<40 {
+            if controls().contains(where: { $0.hasFocus && $0.text.contains("task-list-work-tasks") }) { break }
+            app.typeKey(.tab, modifierFlags: [])
+        }
+        waitForFocus("task-list-work-tasks")
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(app.staticTexts["task-move-summary"].waitForExistence(timeout: 5))
+        XCTAssertTrue(work.isSelected)
+        XCTAssertEqual(titleField(app).value as? String, "Keep this draft")
+        XCTAssertFalse(app.sheets.buttons["Delete"].firstMatch.isEnabled)
+        XCTAssertTrue(app.sheets.buttons["Save"].firstMatch.isHittable)
+        XCTAssertTrue(app.sheets.buttons["Cancel"].firstMatch.isHittable)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        openTask("Tax return", in: app)
+        let source = app.buttons["task-list-tasks"]
+        XCTAssertTrue(source.waitForExistence(timeout: 5))
+        XCTAssertTrue(source.isSelected)
+    }
+
     func testLabelColorPickerKeyboard() {
         let app = launchDemo()
         app.typeKey("2", modifierFlags: [.command, .option])

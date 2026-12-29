@@ -147,6 +147,7 @@ struct EditorFrame<Fields: View>: View {
     let adopt: () async -> Void
     var eventSummary: String? = nil
     var movingEvent = false
+    var taskEditor = false
     var movingTask = false
     @ViewBuilder let fields: Fields
 
@@ -157,6 +158,9 @@ struct EditorFrame<Fields: View>: View {
         VStack(spacing: 0) {
             if let eventSummary {
                 eventHeader(eventSummary)
+                Look.border.frame(height: 1)
+            } else if taskEditor {
+                taskHeader
                 Look.border.frame(height: 1)
             }
             if isFilled {
@@ -177,13 +181,12 @@ struct EditorFrame<Fields: View>: View {
             if let problem = editor.problem {
                 problemBar(problem)
             }
-            if eventSummary == nil {
+            if eventSummary == nil && !taskEditor {
                 Look.border.frame(height: 1)
                 buttons
             }
         }
-        .frame(width: eventSummary == nil ? 460 : 672,
-               height: eventSummary == nil ? 540 : min(704, max(440, (NSScreen.main?.visibleFrame.height ?? 800) - 88)))
+        .frame(width: taskEditor ? 512 : eventSummary == nil ? 460 : 672, height: sheetHeight)
         .background(Look.background)
         .sheet(isPresented: $isSigningIn) {
             SignInView(client: editor.model.client, session: editor.model.session, editing: true,
@@ -208,11 +211,55 @@ struct EditorFrame<Fields: View>: View {
         }
     }
 
+    private var sheetHeight: CGFloat {
+        let available = max(440, (NSScreen.main?.visibleFrame.height ?? 800) - 88)
+        if taskEditor { return min(584, available) }
+        return eventSummary == nil ? 540 : min(704, available)
+    }
+
     private var canSend: Bool { editor.canEdit && !editor.model.hasEnded && !isCovered }
 
     /// While something is on top of the editor, Escape and Return must not reach its buttons.
     private var isCovered: Bool {
         isSigningIn || editor.choosingLabelColor || editor.choosingEventZone || editor.window.isAskingToQuit
+    }
+
+    private var taskHeader: some View {
+        HStack(spacing: 8) {
+            if editor.canWrite {
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(WebButton(kind: .quiet, isSmall: true))
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(editor.isBusy || isCovered)
+            }
+            Spacer()
+            if editor.isBusy {
+                ProgressView().controlSize(.small)
+            } else if isStored && editor.canWrite {
+                Button("Delete", role: .destructive, action: delete)
+                    .buttonStyle(WebButton(kind: .quiet, isSmall: true))
+                    .disabled(!canSend || movingTask)
+            }
+            if editor.canWrite {
+                Button("Save", action: save)
+                    .buttonStyle(WebButton(kind: .main, isSmall: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!isFilled || !canSave || !canSend)
+            } else {
+                Button("Done") { dismiss() }
+                    .buttonStyle(WebButton(kind: .main, isSmall: true))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(isCovered)
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 52)
+        .overlay {
+            Text(isStored ? "Edit Task" : "New Task")
+                .line(.sm, .semibold)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("task-heading")
+        }
     }
 
     private func eventHeader(_ summary: String) -> some View {

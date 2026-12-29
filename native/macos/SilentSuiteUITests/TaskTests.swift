@@ -409,9 +409,27 @@ final class TaskTests: AppTestCase {
     func testEditor() {
         let app = launchTasks()
         openTask("Tax return", in: app)
-        screenshot(app, "task-editor")
         // The creation picker is never used for moves.
         XCTAssertTrue(app.buttons["task-list-tasks"].waitForExistence(timeout: 5))
+        screenshot(app, "task-editor")
+        let sheet = app.sheets.firstMatch
+        XCTAssertEqual(sheet.frame.width, 512, accuracy: 3)
+        let header = sheet.staticTexts["task-heading"]
+        XCTAssertEqual(header.frame.midX, sheet.frame.midX, accuracy: 3)
+        for action in ["Cancel", "Delete", "Save"] {
+            let button = sheet.buttons[action]
+            XCTAssertTrue(button.isHittable, action)
+            XCTAssertEqual(button.frame.midY, header.frame.midY, accuracy: 3)
+            XCTAssertLessThan(button.frame.maxY, titleField(app).frame.minY)
+        }
+        let start = sheet.descendants(matching: .any)["start"].firstMatch
+        let due = sheet.descendants(matching: .any)["due"].firstMatch
+        XCTAssertEqual(due.frame.midY - start.frame.midY, 46, accuracy: 3)
+        XCTAssertEqual(due.frame.midX, start.frame.midX, accuracy: 2)
+        XCTAssertEqual(sheet.textFields["Location"].frame.midY, sheet.textFields["URL"].frame.midY, accuracy: 2)
+        XCTAssertTrue(sheet.buttons["task-list-work-tasks"].isHittable)
+        XCTAssertTrue(sheet.textFields["label"].isHittable)
+        XCTAssertTrue(sheet.descendants(matching: .any)["task-notes"].firstMatch.isHittable)
         XCTAssertTrue(app.buttons["task-list-tasks"].isSelected)
         XCTAssertFalse(app.buttons["task-list-shared-tasks"].exists)
         XCTAssertFalse(app.popUpButtons["list"].exists, app.debugDescription)
@@ -423,6 +441,7 @@ final class TaskTests: AppTestCase {
             XCTAssertFalse(titleField(app).isEnabled)
             XCTAssertFalse(app.buttons["task-list-work-tasks"].exists)
             XCTAssertFalse(app.buttons["Save"].exists)
+            XCTAssertTrue(app.buttons["Done"].isHittable)
             app.buttons["Done"].click()
             XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
         }
