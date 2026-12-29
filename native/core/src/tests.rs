@@ -250,6 +250,7 @@ fn a_save_reports_what_became_of_it() {
     let waiting = WaitingChange {
         change_id: change_id.clone(),
         state: WaitingState::Waiting,
+        waiting_reason: None,
         stored: true,
         title: "unconfirmed".to_owned(),
         content: WaitingContent::ForEvent {

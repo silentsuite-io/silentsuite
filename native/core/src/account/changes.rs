@@ -26,6 +26,7 @@ enum Sent {
     Saved,
     Conflict,
     Refused(RefusalReason),
+    PlanLimited,
     /// It may have been saved.
     Unanswered,
     Unsent,
@@ -429,6 +430,7 @@ impl Open {
             }
             Sent::Conflict => return Ok(SaveResult::Conflict),
             Sent::Refused(reason) => return Ok(refused(reason)),
+            Sent::PlanLimited => self.wait_for_plan(id, false),
             Sent::Unsent => self.queue.unsend(id),
             Sent::Unanswered => {}
         }
@@ -502,6 +504,7 @@ impl Open {
         {
             if let Some(change) = self.queue.edit(id) {
                 change.state = WaitingState::Waiting;
+                change.waiting_reason = None;
             }
             self.store_queue("", &[]);
         }
@@ -568,6 +571,10 @@ impl Open {
             }
             Sent::Conflict => self.fail(id, conflict, true),
             Sent::Refused(reason) => self.fail(id, WaitingState::Refused { reason }, true),
+            Sent::PlanLimited => {
+                self.wait_for_plan(id, was_sent);
+                self.store_queue("", &[]);
+            }
             Sent::Unanswered if self.is_connected => {}
             Sent::Unanswered => return Err(Failure::Offline),
             Sent::Unsent => {
@@ -624,6 +631,16 @@ impl Open {
             self.accept(id, &[], &Now::default(), view);
         }
         Ok(())
+    }
+
+    fn wait_for_plan(&mut self, id: u32, was_sent: bool) {
+        // A refusal of this attempt says nothing about an earlier lost reply.
+        if !was_sent {
+            self.queue.unsend(id);
+        }
+        if let Some(change) = self.queue.edit(id) {
+            change.waiting_reason = Some(RefusalReason::PlanLimit);
+        }
     }
 
     /// An answer that cannot be used. It may be right the next time, but not forever.
@@ -748,6 +765,21 @@ impl Open {
     /// The server takes all items or none, and only if each is still at the revision it is based
     /// on. An error is only the end of the session.
     fn send(&mut self, id: u32, calendar: &str, items: &[Item]) -> Attempt<Sent> {
+        let sent = self.send_checked(id, calendar, items)?;
+        // A plan limit can clear after an upgrade or deletion. A refused
+        // split or move, however, always requires a fresh decision.
+        if matches!(sent, Sent::Refused(RefusalReason::PlanLimit))
+            && self.kept.signed_in.borrow().server.hosted
+            && self.queue.get(id).is_some_and(|change| {
+                change.scope != EditScope::ThisAndFuture && change.moved_copy.is_none()
+            })
+        {
+            return Ok(Sent::PlanLimited);
+        }
+        Ok(sent)
+    }
+
+    fn send_checked(&mut self, id: u32, calendar: &str, items: &[Item]) -> Attempt<Sent> {
         // A server can accept an item in a deleted list. Bind the transaction to
         // the list revision we actually read, even for an offline creation.
         let known = self.collections.get(calendar).ok_or(Failure::Other)?;

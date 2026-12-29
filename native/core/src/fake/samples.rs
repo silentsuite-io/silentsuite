@@ -255,6 +255,7 @@ impl FakeAccount {
             shown: WaitingChange {
                 change_id,
                 state: WaitingState::Unreadable,
+                waiting_reason: None,
                 stored: true,
                 title: String::new(),
                 content: WaitingContent::Unknown,
