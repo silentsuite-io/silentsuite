@@ -26,23 +26,29 @@ impl RealAccount {
     pub(crate) fn sharing_lists(&self, session: &SessionState) -> Result<Vec<SharingList>> {
         let open = self.sharing_owner(session)?;
         let view = lock(&self.view);
-        open.collections.iter().map(|(id, synced)| {
-            let collection = &synced.collection;
-            let row = view.collections.get(id).ok_or(CoreError::AccessUnconfirmed)?;
-            let kind = match row.kind {
-                Kind::Event => ListKind::Event,
-                Kind::Task => ListKind::Task,
-                Kind::Contact => ListKind::Contact,
-                Kind::Note => ListKind::Note,
-            };
-            Ok(SharingList {
-                list_id: id.clone(),
-                kind,
-                name: row.name.clone(),
-                role: role(collection.access_level()),
-                managed: kind == ListKind::Event && birthdays(collection).is_some(),
+        open.collections
+            .iter()
+            .map(|(id, synced)| {
+                let collection = &synced.collection;
+                let row = view
+                    .collections
+                    .get(id)
+                    .ok_or(CoreError::AccessUnconfirmed)?;
+                let kind = match row.kind {
+                    Kind::Event => ListKind::Event,
+                    Kind::Task => ListKind::Task,
+                    Kind::Contact => ListKind::Contact,
+                    Kind::Note => ListKind::Note,
+                };
+                Ok(SharingList {
+                    list_id: id.clone(),
+                    kind,
+                    name: row.name.clone(),
+                    role: role(collection.access_level()),
+                    managed: birthdays(collection).is_some(),
+                })
             })
-        }).collect()
+            .collect()
     }
 
     fn sharing_read<T>(
@@ -74,13 +80,19 @@ impl RealAccount {
         id: &str,
     ) -> Result<Vec<SharingMember>> {
         let open = self.sharing_owner(session)?;
-        let root = &open.collections.get(id).ok_or(CoreError::NotFound)?.collection;
+        let root = &open
+            .collections
+            .get(id)
+            .ok_or(CoreError::NotFound)?
+            .collection;
         if root.access_level() != CollectionAccessLevel::Admin || birthdays(root).is_some() {
             return Err(CoreError::ReadOnly);
         }
         self.sharing_read(session, |open| {
             let root = &open.collections.get(id).ok_or(Failure::Other)?.collection;
-            let manager = open.account.collection_manager()
+            let manager = open
+                .account
+                .collection_manager()
                 .and_then(|collections| collections.member_manager(root))
                 .map_err(|e| open.failure(&e))?;
             let mut rows = Vec::new();
@@ -108,9 +120,15 @@ impl RealAccount {
         })
     }
 
-    pub(crate) fn sent_invitations(&mut self, session: &SessionState) -> Result<Vec<SentInvitation>> {
+    pub(crate) fn sent_invitations(
+        &mut self,
+        session: &SessionState,
+    ) -> Result<Vec<SentInvitation>> {
         self.sharing_read(session, |open| {
-            let manager = open.account.invitation_manager().map_err(|e| open.failure(&e))?;
+            let manager = open
+                .account
+                .invitation_manager()
+                .map_err(|e| open.failure(&e))?;
             let mut rows = Vec::new();
             open.sharing_pages(|options| {
                 let page = manager.list_outgoing(Some(options))?;
@@ -134,10 +152,12 @@ impl RealAccount {
     }
 }
 
+type PageResult = std::result::Result<(bool, Option<String>), SdkError>;
+
 impl Open {
     fn sharing_pages(
         &self,
-        mut load: impl FnMut(&FetchOptions<'_>) -> std::result::Result<(bool, Option<String>), SdkError>,
+        mut load: impl FnMut(&FetchOptions<'_>) -> PageResult,
     ) -> Attempt<()> {
         let mut token: Option<String> = None;
         let mut seen = HashSet::new();
