@@ -32,6 +32,93 @@ final class ContactTests: AppTestCase {
         return app
     }
 
+    func testFavoritesAndSearchKeepTheTotal() {
+        let app = launchContacts()
+        let total = text("8 contacts", in: app)
+        XCTAssertTrue(total.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Select a contact", in: app).exists)
+        XCTAssertFalse(app.buttons["Add Front Desk to favorites"].isEnabled)
+        app.buttons["Add Zoë Müller to favorites"].click()
+        XCTAssertTrue(app.buttons["Remove Zoë Müller from favorites"].waitForExistence(timeout: 5))
+        app.buttons["Favorites"].click()
+        XCTAssertTrue(text("Choir", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Favorites"].isSelected)
+        XCTAssertTrue(text("Zoë Müller", in: app).exists)
+        app.typeKey("f", modifierFlags: .command)
+        app.typeText("hopper")
+        XCTAssertTrue(text("No Results", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(total.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(text("Ada Lovelace", in: app).waitForExistence(timeout: 5))
+        select("Zoë Müller", in: app)
+        app.buttons["Remove from Favorites"].click()
+        XCTAssertTrue(app.buttons["Add to Favorites"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["card"].exists)
+        XCTAssertFalse(app.buttons["Add Zoë Müller to favorites"].exists)
+        app.buttons["All"].click()
+        XCTAssertTrue(app.buttons["Add Zoë Müller to favorites"].waitForExistence(timeout: 5))
+    }
+
+    func testContactSelectionAndFilterStayWithAccount() {
+        let app = launchContacts()
+        app.buttons["Favorites"].click()
+        XCTAssertTrue(text("Choir", in: app).waitForNonExistence(timeout: 5))
+        select("Ada Lovelace", in: app)
+        XCTAssertTrue(app.links["ada@example.org"].waitForExistence(timeout: 5))
+        changeAccount(to: "another-person", shows: nil, in: app)
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Choir", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Select a contact", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["All"].isSelected)
+        XCTAssertFalse(app.links["ada@example.org"].exists)
+    }
+
+    func testLockedContactsHideListAndPreview() {
+        let app = launchContacts()
+        select("Ada Lovelace", in: app)
+        XCTAssertTrue(app.links["ada@example.org"].waitForExistence(timeout: 5))
+        changeAccount(to: "locked", shows: nil, in: app)
+        app.typeKey("3", modifierFlags: [.command, .option])
+        let retry = app.buttons["Try Again"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 5))
+        XCTAssertFalse(text("Ada Lovelace", in: app).exists)
+        XCTAssertFalse(app.staticTexts["card"].exists)
+        XCTAssertFalse(app.links["ada@example.org"].exists)
+        XCTAssertFalse(app.buttons["Favorites"].exists)
+        retry.click()
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Select a contact", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Ada Lovelace", in: app).exists)
+    }
+
+    func testNarrowContactSurvivesSidebarChanges() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        if app.buttons["Collapse sidebar"].exists { app.buttons["Collapse sidebar"].click() }
+        app.typeKey("3", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Select a contact", in: app).waitForExistence(timeout: 5))
+        select("Ada Lovelace", in: app)
+        let mail = app.links["ada@example.org"]
+        let back = app.buttons["contacts-back"]
+        XCTAssertTrue(mail.waitForExistence(timeout: 5))
+        XCTAssertFalse(back.exists)
+        app.buttons["Expand sidebar"].click()
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        XCTAssertFalse(text("Choir", in: app).exists)
+        XCTAssertTrue(mail.isHittable)
+        app.buttons["Collapse sidebar"].click()
+        XCTAssertTrue(text("Choir", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(mail.isHittable)
+        app.buttons["Expand sidebar"].click()
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(text("Choir", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(mail.exists)
+        select("Choir", in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.click()
+        XCTAssertTrue(text("Ada Lovelace", in: app).waitForExistence(timeout: 5))
+    }
+
     func testListAndCard() {
         let app = launchContacts()
         select("Ada Lovelace", in: app)

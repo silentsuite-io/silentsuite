@@ -393,3 +393,29 @@
 "twoFactor.offline" = "Sei offline. Riconnettiti per gestire l’autenticazione a due fattori.";
 "twoFactor.syncFailed" = "Impossibile caricare i dati. Sincronizza di nuovo prima di modificare l’autenticazione a due fattori.";
 "twoFactor.statusChanged" = "Le impostazioni dell’autenticazione a due fattori sono cambiate. Controlla lo stato aggiornato.";
+
+/* Contacts */
+"1 contact" = "1 contatto";
+"%lld contacts" = "%lld contatti";
+"Search contacts..." = "Cerca contatti…";
+"All" = "Tutti";
+"Favorites" = "Preferiti";
+"Select a contact" = "Seleziona un contatto";
+"Choose a contact from the list to view their details." = "Scegli un contatto dall’elenco per visualizzarne i dettagli.";
+"No favorite contacts" = "Nessun contatto preferito";
+"Star a contact to see it here." = "Contrassegna un contatto con una stella per vederlo qui.";
+"Remove %@ from favorites" = "Rimuovi %@ dai preferiti";
+"Add %@ to favorites" = "Aggiungi %@ ai preferiti";
+"Remove from Favorites" = "Rimuovi dai preferiti";
+"Add to Favorites" = "Aggiungi ai preferiti";
+"Edit" = "Modifica";
+"%@ at %@" = "%@ presso %@";
+"Phone" = "Telefono";
+"Cell" = "Cellulare";
+"Email" = "Email";
+"Address" = "Indirizzo";
+"Work" = "Lavoro";
+"Job title" = "Qualifica";
+"Personal" = "Personale";
+"Birthday" = "Compleanno";
+"Labels" = "Etichette";

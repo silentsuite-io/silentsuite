@@ -5,66 +5,147 @@ import SwiftUI
 struct ContactsView: View {
     let model: AppModel
     let state: WindowState
+    let owner: AccountPreferences
     @State private var selection: String?
+    @State private var favorites = false
+    @State private var hovered: String?
+    @FocusState private var listFocused: Bool
 
     var body: some View {
-        let shown = model.contacts.filter { model.listChoices.hidden[.contacts]?.contains($0.bookId) != true }
-        // Keep both columns in the window's Tab order. A split view creates a separate
-        // key loop for the card, trapping focus after the last contact link.
-        HStack(spacing: 0) {
-            List(shown, id: \.id, selection: $selection) { row($0) }
-                .scrollContentBackground(.hidden)
-                .accessibilityLabel("Contacts")
-                .contextMenu(forSelectionType: String.self) { ids in
-                    let contact = shown.first { $0.id == ids.first }
-                    Group {
-                        Button("Edit") { open(contact) }
-                        Button(contact?.favorite == true ? "Remove from Favorites" : "Add to Favorites") {
-                            if let contact { toggleFavorite(contact) }
+        let hidden = model.listChoices.hidden[.contacts] ?? []
+        let visible = model.contacts.filter { !hidden.contains($0.bookId) }
+        let shown = favorites ? visible.filter(\.favorite) : visible
+        let selected = visible.first { $0.id == selection }
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 0) {
+                filter("All", false)
+                filter("Favorites", true)
+            }
+            .padding(4)
+            .background(Look.surface, in: .rect(cornerRadius: 8))
+            if shown.isEmpty && selected == nil {
+                if !state.search.isEmpty {
+                    EmptyPage(.search, "No Results")
+                } else if favorites {
+                    EmptyPage(.star, state.language.text("No favorite contacts"),
+                              state.language.text("Star a contact to see it here."))
+                } else {
+                    EmptyPage(.users, "No Contacts")
+                }
+            } else {
+                GeometryReader { space in
+                    // Use the available content, so expanding the sidebar can switch to one pane.
+                    let split = space.size.width >= 640
+                    let width: CGFloat = favorites ? 250 : 296
+                    // One Tab loop for the list and the card. A split view traps focus after the last link.
+                    HStack(spacing: 0) {
+                        if split || selected == nil {
+                            list(shown)
+                                .padding(.trailing, split ? 16 : 0)
+                                .frame(width: split ? width - 1 : nil)
+                                .focusSection()
+                        }
+                        if split { Look.border.frame(width: 1) }
+                        if let contact = selected {
+                            ContactCard(model: model, contact: contact, language: state.language, compact: !split,
+                                        changing: state.changing.contains(contact.id),
+                                        back: {
+                                            selection = nil
+                                            listFocused = true
+                                        },
+                                        edit: { open(contact) }, toggleFavorite: { toggleFavorite(contact) })
+                                .id(contact.id)
+                                .padding(.leading, split ? 24 : 0)
+                                .padding(.trailing, 10)
+                                .focusSection()
+                        } else if split {
+                            EmptyPage(.users, state.language.text("Select a contact"),
+                                      state.language.text("Choose a contact from the list to view their details."))
+                                .padding(.leading, 16)
                         }
                     }
-                    .disabled(contact?.canWrite != true)
-                } primaryAction: { ids in
-                    open(shown.first { $0.id == ids.first })
+                    .frame(width: space.size.width, height: space.size.height)
                 }
-                .onKeyPress(.return) {
-                    guard let contact = shown.first(where: { $0.id == selection }) else { return .ignored }
-                    open(contact)
-                    return .handled
-                }
-                .frame(minWidth: 200, idealWidth: 320, maxWidth: 384)
-                .focusSection()
-            Look.border.frame(width: 1)
+            }
+        }
+        .padding([.horizontal, .bottom], Look.Layout.contentPadding)
+        .disabled(model.contactsFailed)
+        .accessibilityHidden(true, isEnabled: model.contactsFailed)
+        .task(id: state.search) {
+            guard !Task.isCancelled, owner === model.preferences else { return }
+            await model.findContacts(state.search)
+        }
+    }
+
+    private func filter(_ title: LocalizedStringResource, _ value: Bool) -> some View {
+        let selected = favorites == value
+        return Button { favorites = value } label: {
+            Text(state.language.text(title))
+                .line(.sm).foregroundStyle(selected ? .white : Look.muted)
+                .padding(.horizontal, 12).frame(height: 44)
+                .background(selected ? Look.primaryStrong : .clear, in: .rect(cornerRadius: 6))
+                .contentShape(.rect)
+                .focusMark(gap: 2, color: Look.focusRing)
+        }
+        .buttonStyle(Bare())
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func list(_ shown: [ContactEntry]) -> some View {
+        // Filtering can remove a row without closing the open card.
+        let current = shown.first { $0.id == selection }
+        let binding = Binding<String?>(get: { current?.id }, set: { id in
+            if let id {
+                selection = id
+            } else if current != nil {
+                selection = nil
+            }
+        })
+        return List(shown, id: \.id, selection: binding) { contact in
+            row(contact)
+                .background { Look.background.padding(.horizontal, -32).padding(.bottom, -2).allowsHitTesting(false) }
+                .listRowBackground(Look.background)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .focused($listFocused)
+        .accessibilityLabel("Contacts")
+        .contextMenu(forSelectionType: String.self) { ids in
+            let contact = shown.first { $0.id == ids.first }
             Group {
-                if let contact = shown.first(where: { $0.id == selection }) {
-                    ContactCard(model: model, contact: contact, edit: { open(contact) },
-                                toggleFavorite: { toggleFavorite(contact) })
-                        .id(contact.id)
-                } else {
-                    Color.clear
+                Button("Edit") { open(contact) }
+                Button(contact?.favorite == true ? "Remove from Favorites" : "Add to Favorites") {
+                    if let contact { toggleFavorite(contact) }
                 }
             }
-            .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
-            .focusSection()
+            .disabled(contact?.canWrite != true)
+        } primaryAction: { ids in
+            open(shown.first { $0.id == ids.first })
         }
-        .overlay {
-            if shown.isEmpty {
-                if state.search.isEmpty {
-                    EmptyPage(.users, "No Contacts")
-                } else {
-                    EmptyPage(.search, "No Results")
-                }
-            }
+        .onKeyPress(.return) {
+            guard let current else { return .ignored }
+            open(current)
+            return .handled
         }
-        .task(id: state.search) { await model.findContacts(state.search) }
+    }
+
+    private func editable(_ contact: ContactEntry) -> Bool {
+        owner === model.preferences && !owner.signingOut && !model.isLocked && !model.contactsFailed &&
+            contact.canWrite && !state.navigationBlocked && state.editor == nil &&
+            !state.changing.contains(contact.id) &&
+            model.contacts.contains(contact) && model.listChoices.hidden[.contacts]?.contains(contact.bookId) != true
     }
 
     private func open(_ contact: ContactEntry?) {
-        if let contact, contact.canWrite { state.editor = .contact(id: contact.id) }
+        if let contact, editable(contact) { state.editor = .contact(id: contact.id) }
     }
 
     private func toggleFavorite(_ contact: ContactEntry) {
+        let session = model.session
         Task {
+            guard model.session == session, editable(contact) else { return }
             await state.change(contact.id, contact.name, read: model.readContacts) {
                 try await model.client.setContactFavorite(
                     contactId: contact.id, revision: contact.revision, favorite: !contact.favorite)
@@ -73,192 +154,73 @@ struct ContactsView: View {
     }
 
     private func row(_ contact: ContactEntry) -> some View {
-        HStack(spacing: 8) {
-            StoredAvatar(client: model.client, contact: contact, size: 28)
-            VStack(alignment: .leading) {
-                Text(contact.name)
+        let selected = selection == contact.id
+        return HStack(spacing: 12) {
+            StoredAvatar(client: model.client, contact: contact, size: 36)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: contact.name)
+                    .inter(.sm, .medium).lineLimit(2)
+                    .foregroundStyle(Look.foreground)
                 let detail = contact.email.isEmpty ? contact.phone : contact.email
                 if !detail.isEmpty {
-                    Text(detail)
-                        .inter(.xs)
-                        .foregroundStyle(.secondary)
+                    Text(verbatim: detail).line(.xs).foregroundStyle(Look.muted)
                 }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             if contact.waiting {
                 ColorDot(color: .secondary, isWaiting: true, size: 8)
             }
-            if contact.favorite {
-                Image(systemName: "star.fill")
-                    .foregroundStyle(.yellow)
-                    .accessibilityLabel("Favorite")
-            }
+            FavoriteButton(contact: contact, language: state.language, inList: true) { toggleFavorite(contact) }
+                .disabled(state.changing.contains(contact.id))
         }
-        .lineLimit(1)
-        .padding(.vertical, 2)
+        .padding(.vertical, 11)
+        .padding(.horizontal, 13)
+        .panel(selected ? Look.Shade.accent600.opacity(0.15) : hovered == contact.id ? Look.surface : .clear,
+               line: selected ? Look.accentLine500.opacity(0.3) : .clear, radius: 8)
+        .onHover { inside in
+            if inside { hovered = contact.id } else if hovered == contact.id { hovered = nil }
+        }
     }
 }
 
-private struct ContactCard: View {
-    let model: AppModel
-    private var client: CoreClient { model.client }
+struct FavoriteButton: View {
     let contact: ContactEntry
-    let edit: () -> Void
-    let toggleFavorite: () -> Void
-    @State private var details: ContactDetails?
-    @State private var hasFailed = false
+    let language: AppLanguage
+    let inList: Bool
+    let action: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            if let details {
-                Form { sections(details) }
-                    .formStyle(.grouped)
-                    .scrollContentBackground(.hidden)
-                    .textSelection(.enabled)
-            } else if hasFailed {
-                EmptyPage(.triangleAlert, "Could Not Load Your Data")
-            } else {
-                Spacer()
-            }
+        let title: LocalizedStringResource = contact.favorite ? "Remove from Favorites" : "Add to Favorites"
+        let named: LocalizedStringResource = contact.favorite
+            ? "Remove \(contact.name) from favorites" : "Add \(contact.name) to favorites"
+        let label = language.text(inList ? named : title)
+        return Button(action: action) {
+            Icon(.star, 20, isFilled: contact.favorite, label: label)
+                .foregroundStyle(Color(light: 0x92400e, dark: 0xfbbf24))
+                .frame(width: 44, height: 44)
+                .contentShape(.rect)
+                .focusMark(gap: 0, color: Look.focusRing)
         }
-        .task(id: contact) {
-            do {
-                let loaded = try await client.contactDetails(contactId: contact.id)
-                guard !Task.isCancelled else { return }
-                details = loaded
-                hasFailed = false
-            } catch {
-                guard !Task.isCancelled else { return }
-                details = nil
-                hasFailed = true
-            }
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            StoredAvatar(client: client, contact: contact, size: 56)
-            VStack(alignment: .leading) {
-                Text(contact.name)
-                    .inter(.lg, .semibold)
-                    .accessibilityIdentifier("card")
-                let work = [details?.draft.jobTitle ?? "", contact.company].filter { !$0.isEmpty && $0 != contact.name }
-                if !work.isEmpty {
-                    Text(work.joined(separator: ", ")).foregroundStyle(.secondary)
-                }
-            }
-            Spacer()
-            if contact.canWrite {
-                let title: LocalizedStringKey = contact.favorite ? "Remove from Favorites" : "Add to Favorites"
-                Button(title, systemImage: contact.favorite ? "star.fill" : "star", action: toggleFavorite)
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help(title)
-                Button("Edit", action: edit)
-            }
-        }
-        .padding([.top, .horizontal], 20)
-    }
-
-    @ViewBuilder private func sections(_ details: ContactDetails) -> some View {
-        let draft = details.draft
-        if !draft.middle.isEmpty || draft.departments.contains(where: { !$0.isEmpty }) {
-            Section {
-                if !draft.middle.isEmpty { LabeledContent("Middle name", value: draft.middle) }
-                ForEach(Array(draft.departments.enumerated()), id: \.offset) { _, department in
-                    if !department.isEmpty { LabeledContent("Department", value: department) }
-                }
-            }
-        }
-        if !draft.phones.isEmpty {
-            Section {
-                ForEach(Array(draft.phones.enumerated()), id: \.offset) { _, row in
-                    LabeledContent(RowKind.name(row.kind)) {
-                        link("tel", row.value.filter { "+*#0123456789".contains($0) }, row.value)
-                    }
-                }
-            }
-        }
-        if !draft.emails.isEmpty {
-            Section {
-                ForEach(Array(draft.emails.enumerated()), id: \.offset) { _, row in
-                    LabeledContent(RowKind.name(row.kind)) { link("mailto", row.value, row.value) }
-                }
-            }
-        }
-        ForEach(Array(draft.addresses.enumerated()), id: \.offset) { _, row in
-            if row.poBox.isEmpty && row.secondLine.isEmpty {
-                Section { LabeledContent(RowKind.name(row.kind), value: row.text) }
-            } else {
-                Section(RowKind.name(row.kind)) {
-                    if !row.text.isEmpty { Text(row.text) }
-                    if !row.poBox.isEmpty { LabeledContent("PO box", value: row.poBox) }
-                    if !row.secondLine.isEmpty { LabeledContent("Address line 2", value: row.secondLine) }
-                }
-            }
-        }
-        if let born = draft.born {
-            Section { LabeledContent("Birthday", value: born.shownText) }
-        }
-        if !draft.notes.isEmpty {
-            Section { Text(draft.notes) }
-        }
-        if !draft.labels.isEmpty {
-            Section("Labels") {
-                ForEach(Array(draft.labels.enumerated()), id: \.offset) { _, label in
-                    LabelChip(model: model, label: label)
-                }
-            }
-        }
-        if !draft.more.isEmpty {
-            Section("More fields") {
-                ForEach(Array(draft.more.enumerated()), id: \.offset) { _, row in
-                    LabeledContent(row.displayTitle) {
-                        if row.field == "kind" && row.value.caseInsensitiveCompare("org") == .orderedSame {
-                            Text("Organization")
-                        } else if let url = row.link {
-                            Link(destination: url) { Text(verbatim: row.value) }
-                        } else {
-                            Text(verbatim: row.value)
-                        }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        if !details.otherFields.isEmpty {
-            Section("Other fields") {
-                ForEach(Array(details.otherFields.enumerated()), id: \.offset) { _, row in
-                    LabeledContent(row.name) { Text(verbatim: row.value) }
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-
-    /// The card may have come from somebody else, so only the address goes into the link.
-    @ViewBuilder private func link(_ scheme: String, _ address: String, _ text: String) -> some View {
-        let safe = address.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(.init(charactersIn: "+*@.-_")))
-        if let safe, !address.isEmpty, let url = URL(string: scheme + ":" + safe) {
-            Link(text, destination: url)
-        } else {
-            Text(text)
-        }
+        .buttonStyle(Bare())
+        .accessibilityLabel(Text(label))
+        .help(Text(label))
+        .disabled(!contact.canWrite)
     }
 }
 
 /// The photo of a stored contact, or its initials.
-private struct StoredAvatar: View {
+struct StoredAvatar: View {
     let client: CoreClient
     let contact: ContactEntry
     let size: CGFloat
     @State private var photo: Data?
 
     var body: some View {
-        ContactAvatar(name: contact.name, photo: photo, size: size, isGroup: contact.isGroup)
+        ContactAvatar(name: contact.name, photo: photo, size: size, isGroup: contact.isGroup, stored: true)
             .task(id: contact) {
-                photo = contact.hasPhoto ? try? await client.contactPhoto(contactId: contact.id) : nil
+                let loaded = contact.hasPhoto ? try? await client.contactPhoto(contactId: contact.id) : nil
+                guard !Task.isCancelled else { return }
+                photo = loaded
             }
     }
 }
@@ -268,26 +230,37 @@ struct ContactAvatar: View {
     let photo: Data?
     let size: CGFloat
     var isGroup = false
+    var stored = false
 
     var body: some View {
         Group {
             if let photo, let image = NSImage(data: photo) {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
-                Circle().fill(Look.surface).overlay {
-                    if isGroup || initials.isEmpty {
+                Circle().fill(stored ? color : Look.surface).overlay {
+                    if (!stored && isGroup) || initials.isEmpty {
                         Image(systemName: isGroup ? "person.2.fill" : "person.fill")
                     } else {
                         Text(initials)
                     }
                 }
-                .font(.system(size: size * 0.4))
-                .foregroundStyle(.secondary)
+                .font(stored ? Inter.font(size == 36 ? 14 : 24, .semibold) : .system(size: size * 0.4))
+                .foregroundStyle(stored ? Color.white : .secondary)
             }
         }
         .frame(width: size, height: size)
         .clipShape(.circle)
         .accessibilityHidden(true)
+    }
+
+    // Match the web avatar palette and JavaScript's signed 32-bit left shift.
+    private var color: Color {
+        let colors: [UInt32] = [0x047857, 0x1d4ed8, 0x7e22ce, 0xbe185d,
+                                0xb45309, 0x0e7490, 0xbe123c, 0x4338ca]
+        let hash = name.utf16.reduce(0) { hash, unit in
+            Int(unit) + Int(Int32(truncatingIfNeeded: hash) << 5) - hash
+        }
+        return Color(colors[abs(hash) % colors.count])
     }
 
     private var initials: String {

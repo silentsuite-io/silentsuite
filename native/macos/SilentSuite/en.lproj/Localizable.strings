@@ -393,3 +393,29 @@
 "twoFactor.offline" = "You’re offline. Reconnect to manage two-factor authentication.";
 "twoFactor.syncFailed" = "Couldn’t load your data. Sync again before changing two-factor authentication.";
 "twoFactor.statusChanged" = "Two-factor settings changed. Check the refreshed status.";
+
+/* Contacts */
+"1 contact" = "1 contact";
+"%lld contacts" = "%lld contacts";
+"Search contacts..." = "Search contacts...";
+"All" = "All";
+"Favorites" = "Favorites";
+"Select a contact" = "Select a contact";
+"Choose a contact from the list to view their details." = "Choose a contact from the list to view their details.";
+"No favorite contacts" = "No favorite contacts";
+"Star a contact to see it here." = "Star a contact to see it here.";
+"Remove %@ from favorites" = "Remove %@ from favorites";
+"Add %@ to favorites" = "Add %@ to favorites";
+"Remove from Favorites" = "Remove from Favorites";
+"Add to Favorites" = "Add to Favorites";
+"Edit" = "Edit";
+"%@ at %@" = "%@ at %@";
+"Phone" = "Phone";
+"Cell" = "Cell";
+"Email" = "Email";
+"Address" = "Address";
+"Work" = "Work";
+"Job title" = "Job title";
+"Personal" = "Personal";
+"Birthday" = "Birthday";
+"Labels" = "Labels";

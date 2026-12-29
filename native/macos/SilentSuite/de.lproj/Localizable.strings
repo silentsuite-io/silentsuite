@@ -393,3 +393,29 @@
 "twoFactor.offline" = "Du bist offline. Stelle die Verbindung wieder her, um die Zwei-Faktor-Authentifizierung zu verwalten.";
 "twoFactor.syncFailed" = "Deine Daten konnten nicht geladen werden. Synchronisiere erneut, bevor du die Zwei-Faktor-Authentifizierung änderst.";
 "twoFactor.statusChanged" = "Die Einstellungen für die Zwei-Faktor-Authentifizierung haben sich geändert. Prüfe den aktualisierten Status.";
+
+/* Contacts */
+"1 contact" = "1 Kontakt";
+"%lld contacts" = "%lld Kontakte";
+"Search contacts..." = "Kontakte suchen …";
+"All" = "Alle";
+"Favorites" = "Favoriten";
+"Select a contact" = "Kontakt auswählen";
+"Choose a contact from the list to view their details." = "Wähle einen Kontakt aus der Liste aus, um seine Details anzuzeigen.";
+"No favorite contacts" = "Keine Favoriten";
+"Star a contact to see it here." = "Markiere einen Kontakt als Favoriten, damit er hier erscheint.";
+"Remove %@ from favorites" = "%@ aus Favoriten entfernen";
+"Add %@ to favorites" = "%@ zu Favoriten hinzufügen";
+"Remove from Favorites" = "Aus Favoriten entfernen";
+"Add to Favorites" = "Zu Favoriten hinzufügen";
+"Edit" = "Bearbeiten";
+"%@ at %@" = "%@ bei %@";
+"Phone" = "Telefon";
+"Cell" = "Mobil";
+"Email" = "E-Mail";
+"Address" = "Adresse";
+"Work" = "Arbeit";
+"Job title" = "Berufsbezeichnung";
+"Personal" = "Persönliches";
+"Birthday" = "Geburtstag";
+"Labels" = "Labels";

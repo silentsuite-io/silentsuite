@@ -220,7 +220,11 @@ struct CalendarWindow: View {
             .padding(.horizontal, Look.Layout.contentPadding)
             .padding(.bottom, Look.Layout.contentPadding)
         case .tasks: TasksView(model: model, state: state)
-        case .contacts: ContactsView(model: model, state: state)
+        case .contacts:
+            if !model.isLocked {
+                ContactsView(model: model, state: state, owner: model.preferences)
+                    .id(ObjectIdentifier(model.preferences))
+            }
         case .notes:
             if !model.isLocked || state.noteInPane != nil {
                 NotesView(model: model, state: state)
@@ -301,6 +305,12 @@ private struct PageTools: View {
                             .foregroundStyle(Look.foreground)
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("page-title")
+                        if state.area == .contacts, !model.isLocked, !model.contactsFailed, !model.addressBooks.isEmpty {
+                            let total = model.contactCounts.values.reduce(0, +)
+                            Text(state.language.text(total == 1 ? "1 contact" : "\(total) contacts"))
+                                .line(.sm).monospacedDigit().foregroundStyle(Look.muted)
+                                .padding(.leading, 4)
+                        }
                         Spacer(minLength: 0)
                         addButton(new)
                     }
@@ -308,7 +318,8 @@ private struct PageTools: View {
                 if state.area == .tasks {
                     TaskTools(model: model, state: state)
                 } else if state.area != .calendar {
-                    SearchField(text: $state.search, requests: state.searchRequests)
+                    SearchField(text: $state.search, requests: state.searchRequests,
+                                prompt: state.area == .contacts ? state.language.text("Search contacts...") : "Search")
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         SearchField(text: $state.search, requests: state.searchRequests, prompt: "Search events...")

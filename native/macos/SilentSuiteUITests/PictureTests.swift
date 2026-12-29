@@ -88,9 +88,28 @@ final class PictureTests: AppTestCase {
 
         func takeContact(width: Int) {
             XCTAssertTrue(text("Ada Lovelace", in: app).waitForExistence(timeout: 5))
+            XCTAssertTrue(text("Select a contact", in: app).waitForExistence(timeout: 5))
+            if width == 768 { take("contacts-list", width: width) }
+            app.buttons["Favorites"].click()
+            XCTAssertTrue(text("Choir", in: app).waitForNonExistence(timeout: 5))
+            XCTAssertTrue(text("Ada Lovelace", in: app).exists)
+            take("contacts-favorites", width: width)
+            app.buttons["All"].click()
+            XCTAssertTrue(text("Choir", in: app).waitForExistence(timeout: 5))
             select("Ada Lovelace", in: app)
-            XCTAssertTrue(app.links["ada@example.org"].waitForExistence(timeout: 5))
+            let email = app.links["ada@example.org"]
+            XCTAssertTrue(email.waitForExistence(timeout: 5))
             take("contacts-detail", width: width)
+            let card = app.staticTexts["card"].frame
+            let star = app.buttons["Remove Ada Lovelace from favorites"].frame
+            let top = app.buttons["New Contact"].frame.minY - 64
+            XCTAssertEqual(card.midX - window.frame.minX, width == 768 ? 567 : 915, accuracy: 6)
+            XCTAssertEqual(card.midY - top, 364, accuracy: 6)
+            XCTAssertEqual(star.midX - window.frame.minX, width == 768 ? 316 : 500, accuracy: 12)
+            XCTAssertTrue(window.frame.contains(star))
+            XCTAssertTrue(window.frame.contains(email.frame))
+            XCTAssertTrue(app.buttons["Edit"].firstMatch.isHittable)
+            XCTAssertLessThan(star.maxX, email.frame.minX)
             app.buttons["Edit"].firstMatch.click()
             let middle = app.textFields["middleName"]
             XCTAssertTrue(middle.waitForExistence(timeout: 5))

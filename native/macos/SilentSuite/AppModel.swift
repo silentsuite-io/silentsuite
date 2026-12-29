@@ -282,6 +282,11 @@ final class AppModel {
                 offlineCopyProblem = nil
                 listChoices = ListChoices()
                 preferences = AccountPreferences()
+                addressBooks = []
+                contacts = []
+                contactCounts = [:]
+                contactSearch = ""
+                contactsFailed = false
             }
             refreshAccessNotices()
             await listChoices.load(self)
@@ -429,18 +434,19 @@ final class AppModel {
             contactsFailed = false
             return
         }
+        let owner = preferences
         let search = contactSearch
         do {
             let books = try await client.addressBooks()
             let found = try await client.contacts(search: search)
             // The user may have typed on meanwhile.
-            guard search == contactSearch else { return }
+            guard preferences === owner, search == contactSearch else { return }
             addressBooks = books
             contacts = found
             if search.isEmpty { contactCounts = Dictionary(grouping: found, by: \.bookId).mapValues(\.count) }
             contactsFailed = false
         } catch {
-            if search == contactSearch { contactsFailed = true }
+            if preferences === owner, search == contactSearch { contactsFailed = true }
         }
     }
 
