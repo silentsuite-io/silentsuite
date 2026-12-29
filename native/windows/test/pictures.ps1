@@ -158,26 +158,41 @@ function Take-Notes {
     Wait-For 'actions button refocused' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
     Select-NoteDestination 'Personal Notes'
     Wait-NotePane 'BodyBox'
-    Wait-For 'move and all other note commands fit' {
-        $body = (Find-Id 'BodyBox').Current.BoundingRectangle
+    Take 'notes-move'
+    # Check the painted rows in the saved picture. UI Automation can include
+    # extra space around a control, so also check the actual keyboard targets.
+    $shot = [Drawing.Bitmap]::new((Join-Path $Out "notes-move-$theme-$width.png"))
+    try {
+        $body = (Wait-Id 'BodyBox').Current.BoundingRectangle
         $right = $body.Left
-        $rowTop = (Find-Id 'CollectionBox').Current.BoundingRectangle.Top
+        $row = 116
+        $origin = $corner.Top + $edge + $strip
         foreach ($id in 'CollectionBox', 'MoveNoteButton', 'PreviewButton', 'DeleteButton', 'SaveButton', 'CloseButton') {
-            $command = Find-Id $id
-            if (-not $command -or $command.Current.IsOffscreen -or -not $command.Current.IsEnabled) { return $false }
-            $rect = $command.Current.BoundingRectangle
             if ($width -eq 768 -and $id -eq 'PreviewButton') {
                 $right = $body.Left
-                $rowTop += 44 * $scale
+                $row += 44
             }
-            if ([Math]::Abs($rect.Top - $rowTop) -gt 2 -or [Math]::Abs($rect.Height - 40 * $scale) -gt 2) { return $false }
-            if ($rect.Width -lt 36 -or $rect.Left -lt $right - 1 -or $rect.Right -gt $body.Right + 1) { return $false }
-            if ($id -eq 'CollectionBox' -and $rect.Width -lt 174 * $scale) { return $false }
+            $command = Wait-Id $id
+            $rect = $command.Current.BoundingRectangle
+            $description = "$id at $rect on row $row"
+            Assert ($command.Current.IsEnabled -and -not $command.Current.IsOffscreen) "available: $description"
+            Assert ($rect.Width -ge 36 -and $rect.Left -ge $right - 1 -and $rect.Right -le $body.Right + 1) "fits: $description"
+            Assert ([Math]::Abs($rect.Top + $rect.Height / 2 - $origin - $row - 20) -le 2) "centered: $description"
+            if ($id -eq 'CollectionBox') { Assert ($rect.Width -ge 174) "notebook width: $description" }
             $right = $rect.Right
+            if ($id -eq 'CloseButton') {
+                Assert ([Math]::Abs($rect.Height - 40) -le 2) "back button height: $description"
+                continue
+            }
+            # The other five controls have a visible border or fill. Sample
+            # through the middle, away from their rounded corners.
+            $x = [int]($rect.Left + $rect.Width / 2 - $corner.Left)
+            $blank = $shot.GetPixel($x, $row - 1).ToArgb()
+            Assert ($shot.GetPixel($x, $row).ToArgb() -ne $blank -and
+                $shot.GetPixel($x, $row + 39).ToArgb() -ne $blank -and
+                $shot.GetPixel($x, $row + 40).ToArgb() -eq $blank) "40px high: $description"
         }
-        return $true
-    } | Out-Null
-    Take 'notes-move'
+    } finally { $shot.Dispose() }
     (Wait-Id 'MoveNoteButton').SetFocus()
     foreach ($id in 'PreviewButton', 'DeleteButton', 'SaveButton', 'CloseButton') {
         Send '{TAB}'
