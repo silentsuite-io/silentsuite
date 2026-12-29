@@ -80,6 +80,7 @@ pub(crate) struct TestServer {
     pub(crate) revision_after_create: Cell<Option<u64>>,
     pub(crate) choice_reply: RefCell<Reply>,
     pub(crate) members: RefCell<Reply>,
+    pub(crate) outgoing: RefCell<Reply>,
     pub(crate) choices: RefCell<Vec<serde_json::Value>>,
     /// The session does not work any more.
     pub(crate) has_ended: Cell<bool>,
@@ -112,6 +113,7 @@ impl TestServer {
             revision_after_create: Cell::new(None),
             choice_reply: RefCell::new(missing()),
             members: RefCell::new(missing()),
+            outgoing: RefCell::new(missing()),
             choices: RefCell::default(),
             has_ended: Cell::new(false),
             page: Cell::new(usize::MAX),
@@ -425,6 +427,9 @@ impl Http for TestServer {
                 }
             }
             ["collection", _, "member"] => self.members.borrow().clone(),
+            ["invitation", "outgoing"] if request.method == crate::transport::Method::Get => {
+                self.outgoing.borrow().clone()
+            }
             ["collection", calendar, "item"] => self.list_items(calendar, &query),
             ["collection", calendar, "item", "transaction"] => {
                 if let Some(token) = query.get("stoken") {
