@@ -457,6 +457,16 @@ impl CoreClient {
         .await
     }
 
+    /// Only a complete, fresh calendar and membership listing can establish On or Off.
+    /// On any error the setting remains unknown and its switch must stay disabled.
+    pub async fn birthdays(&self, session: SessionState) -> Result<bool> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.birthday_status(&session),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
+        .await
+    }
+
     /// None means this server did not confirm support for two-factor settings.
     pub async fn two_factor_status(
         &self,

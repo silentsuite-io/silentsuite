@@ -39,6 +39,7 @@ use crate::view::{read_id, CollectionView, SharedView, StoredItem, View};
 use crate::wipe::Wipes;
 use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
+mod birthday_calendar;
 mod changes;
 pub(crate) mod connections;
 mod details;

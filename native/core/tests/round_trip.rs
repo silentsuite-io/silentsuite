@@ -985,11 +985,16 @@ fn changes_reach_the_other_client() {
         }
     }
     let has_birthdays = || calendars().iter().any(|one| one.name == "Birthdays");
+    let owner = block_on(app.client.session_state()).unwrap();
+    let enabled = || block_on(app.client.birthdays(owner.clone())).unwrap();
+    assert!(enabled());
     other_client(WRITER, &["birthdays", "retired"], "");
+    assert!(!enabled());
     app.sync_until("the end of the birthdays", || !has_birthdays());
     assert_eq!(calendars().len(), 2);
     other_client(WRITER, &["birthdays", "active"], "");
     app.sync_until("the birthdays again", has_birthdays);
+    assert!(enabled());
     block_on(app.client.sign_out(false)).unwrap();
 }
 
