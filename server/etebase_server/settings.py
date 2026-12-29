@@ -315,6 +315,8 @@ ETEBASE_CALENDAR_WAKE_ORIGIN = os.environ.get("ETEBASE_CALENDAR_WAKE_ORIGIN", ""
 
 # Purging cannot be undone and installed apps can stay old for long, so the server needs its own off switch.
 ETEBASE_ITEM_PURGE_ENABLED = env_flag("ETEBASE_ITEM_PURGE_ENABLED", default=True)
+# Hosted rollout requires an explicit sync user ID or "all". Missing or invalid means nobody.
+ETEBASE_HOSTED_ITEM_PURGE_SCOPE = os.environ.get("ETEBASE_HOSTED_ITEM_PURGE_SCOPE", "")
 
 # ──────────────────────────────────────────────────────────────────────
 # Production HTTPS and secure-cookie defaults (SEC-R7.8)

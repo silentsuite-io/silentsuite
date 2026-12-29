@@ -6,10 +6,8 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 import { SyncProvider } from '../sync-provider'
 
 const cleanUp = vi.hoisted(() => vi.fn(async () => {}))
-const rollout = vi.hoisted(() => ({ enabled: false }))
 vi.mock('@/app/lib/deleted-contact-cleanup', () => ({
   cleanUpDeletedContacts: cleanUp,
-  get AUTOMATIC_CONTACT_CLEANUP() { return rollout.enabled },
 }))
 vi.mock('@/app/stores/connected-calendars', () => ({ refreshConnectedCalendars: vi.fn() }))
 vi.mock('@/app/stores/use-preferences-sync-store', () => ({
@@ -43,7 +41,6 @@ function start(status: 'synced' | 'error' | null) {
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)) })
 
 beforeEach(() => {
-  rollout.enabled = true
   cleanUp.mockClear()
   onSuccessfulPoll = undefined
   duringStartup = () => {}
@@ -52,15 +49,6 @@ afterEach(() => {
   unmount?.()
   useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
   useSyncStore.setState(useSyncStore.getInitialState(), true)
-})
-
-it('does not request cleanup on startup or poll while automatic cleanup is off', async () => {
-  rollout.enabled = false
-  start('synced')
-  await settle()
-  expect(onSuccessfulPoll).toBeTypeOf('function')
-  act(() => onSuccessfulPoll!())
-  expect(cleanUp).not.toHaveBeenCalled()
 })
 
 it('starts the deleted-contact cleanup after a successful startup, without waiting for a poll', async () => {

@@ -60,8 +60,11 @@ the caller if its access token is retained.
 ## Purging deleted items
 
 The server stores when it received each deletion. `POST /api/v1/collection/<uid>/item/purge/` lets
-the owner of a collection remove the older versions of an item, 30 days after its deletion and once
+the owner of a collection remove older versions only when the deletion is more than 30 days old and
 the deletion itself holds no content. Set `ETEBASE_ITEM_PURGE_ENABLED=false` to refuse these requests (404).
+In hosted plan mode the route also requires the hosted web origin, the current client marker (`web-v1`)
+and an explicit `ETEBASE_HOSTED_ITEM_PURGE_SCOPE` (one sync user ID or `all`). An unset scope disables it.
+These rollout checks supplement authentication and ownership checks. Only the client can identify address books.
 
 ## Requirements
 

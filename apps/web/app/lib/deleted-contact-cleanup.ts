@@ -3,9 +3,17 @@ import { logger } from '@/app/lib/logger'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { isSelfHosted } from '@/app/lib/self-hosted'
 
-// Self-hosted servers can accept purge requests already. Shipping the client must not start irreversible cleanup.
-export const AUTOMATIC_CONTACT_CLEANUP = false
+// Custom servers can accept cleanup already. Check the actual SDK destination, including on restored sessions.
+function hostedWeb(serverUrl: string) {
+  return !isSelfHosted && !isAndroidBundle && !isDesktopBundle && !isIOSStore
+    && location.origin === 'https://app.silentsuite.io'
+    && (serverUrl === 'https://server.silentsuite.io' || serverUrl === 'https://server.silentsuite.io/')
+}
 
 const INTERVAL_MS = 24 * 60 * 60 * 1000
 const ADMIN = 1
@@ -20,20 +28,20 @@ function canCleanUp() {
 }
 
 /**
- * Permanently removes what the server still keeps of contacts deleted at least 30 days ago, in the
+ * Permanently removes what the server still keeps of contacts deleted more than 30 days ago, in the
  * address books this account owns. The server measures the 30 days.
  *
  * Called after a successful startup and after every successful poll; runs once per page load and
  * then at most once a day. It lists the address books itself instead of reading the contact store,
- * because it must also run in the Android app when contacts only sync to Android and the web
- * screens neither show nor load them. It stays quiet: a failure waits for the next run.
+ * so a user need not open Contacts. The hosted server decides whether cleanup is enabled
+ * on every request to the purge route. It stays quiet: a failure waits for the next run.
  */
 export async function cleanUpDeletedContacts(epoch: number): Promise<void> {
   if (running || !isCurrentAccountEpoch(epoch)) return
   if (lastRun?.epoch === epoch && Date.now() - lastRun.at < INTERVAL_MS) return
   if (!canCleanUp()) return
   const { account } = useEtebaseStore.getState()
-  if (!account) return
+  if (!account || !hostedWeb(account.serverUrl)) return
   running = true
   lastRun = { epoch, at: Date.now() }
   try {
@@ -41,7 +49,7 @@ export async function cleanUpDeletedContacts(epoch: number): Promise<void> {
     const beforeDispatch = () => {
       assertCurrentAccountEpoch(epoch)
       // The session can lose write access while the server is listing deletions.
-      if (useEtebaseStore.getState().account !== account || !canCleanUp()) throw new Error('Cleanup paused')
+      if (useEtebaseStore.getState().account !== account || !hostedWeb(account.serverUrl) || !canCleanUp()) throw new Error('Cleanup paused')
     }
     beforeDispatch()
     for (const book of await core.listCollections(account, core.COLLECTION_TYPE_CONTACTS)) {

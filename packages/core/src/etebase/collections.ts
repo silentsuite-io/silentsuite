@@ -518,7 +518,7 @@ export async function purgeDeletedItems(
     // The SDK's own request, so a session is renewed here like anywhere else.
     return await (itemManager as any).onlineManager.newCall(['purge'], {
       method: 'post',
-      body: encode({ items: emptied, iterator }),
+      body: encode({ items: emptied, iterator, client: 'web-v1' }),
     }) as { data: DeletedItemRef[]; iterator: string | null; done: boolean };
   };
 

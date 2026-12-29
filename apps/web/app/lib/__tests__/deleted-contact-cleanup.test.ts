@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
-import { AUTOMATIC_CONTACT_CLEANUP, _resetDeletedContactCleanupForTests, cleanUpDeletedContacts } from '@/app/lib/deleted-contact-cleanup'
+import { _resetDeletedContactCleanupForTests, cleanUpDeletedContacts } from '@/app/lib/deleted-contact-cleanup'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
@@ -20,11 +20,17 @@ const book = (uid: string, over: { type?: string; untyped?: boolean; accessLevel
   getCollectionType: () => over.type ?? 'etebase.vcard',
   encryptedCollection: { serialize: () => ({ collectionType: over.untyped ? null : new Uint8Array([1]) }) },
 })
-const account = { id: 'account' }
+const account = { id: 'account', serverUrl: 'https://server.silentsuite.io/' }
+const builds = vi.hoisted(() => ({ isSelfHosted: false, isAndroidBundle: false, isDesktopBundle: false, isIOSStore: false }))
+vi.mock('@/app/lib/self-hosted', () => builds)
+vi.mock('@/app/lib/android-bundle', () => builds)
+vi.mock('@/app/lib/desktop-bundle', () => builds)
+vi.mock('@/app/lib/ios-store', () => builds)
 const run = () => cleanUpDeletedContacts(getAccountEpoch())
 const cleaned = () => core.purgeDeletedItems.mock.calls.map(([, collection]) => collection.uid)
 
 beforeEach(() => {
+  vi.stubGlobal('location', { origin: 'https://app.silentsuite.io' })
   vi.useFakeTimers({ toFake: ['Date'] })
   _resetDeletedContactCleanupForTests()
   core.listCollections.mockReset().mockResolvedValue([book('contacts')])
@@ -35,14 +41,32 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.restoreAllMocks()
+  account.serverUrl = 'https://server.silentsuite.io/'
+  vi.unstubAllGlobals()
   vi.useRealTimers()
   useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
   useAuthStore.setState(useAuthStore.getInitialState(), true)
 })
 
 describe('cleaning up deleted contacts', () => {
-  it('ships with automatic cleanup disabled', () => {
-    expect(AUTOMATIC_CONTACT_CLEANUP).toBe(false)
+  it.each(['isAndroidBundle', 'isDesktopBundle', 'isIOSStore', 'isSelfHosted'] as const)('skips %s builds', async flag => {
+    builds[flag] = true
+    try {
+      await run()
+      expect(core.listCollections).not.toHaveBeenCalled()
+    } finally { builds[flag] = false }
+  })
+
+  it('skips other web origins', async () => {
+    vi.stubGlobal('location', { origin: 'https://preview.example.org' })
+    await run()
+    expect(core.listCollections).not.toHaveBeenCalled()
+  })
+
+  it.each(['', 'https://server.silentsuite.io.example.org', 'https://server.silentsuite.io/other', 'http://server.silentsuite.io'])('skips other account endpoints %s', async serverUrl => {
+    useEtebaseStore.setState({ account: { ...account, serverUrl } } as never)
+    await run()
+    expect(core.listCollections).not.toHaveBeenCalled()
   })
 
   it('cleans only address books this account owns', async () => {
@@ -115,6 +139,7 @@ describe('cleaning up deleted contacts', () => {
     ['offline', () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)],
     ['hidden', () => vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')],
     ['read-only', () => useAuthStore.setState({ canWrite: () => false })],
+    ['account endpoint changed', () => { account.serverUrl = 'https://example.org' }],
     ['account detached', () => useEtebaseStore.setState({ account: null } as never)],
   ])('stops before the next request if the session becomes %s', async (_label, change) => {
     const write = vi.fn()
