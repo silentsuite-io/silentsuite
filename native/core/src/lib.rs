@@ -616,7 +616,7 @@ impl CoreClient {
         .await
     }
 
-    /// One ICS or VCF, or a flat set of Markdown files. None selects all lists of
+    /// One ICS or VCF, or Markdown files by notebook. None selects all lists of
     /// this kind. Notes need a connection. Resolve waiting changes before export.
     pub async fn export_data(&self, kind: ListKind, list_id: Option<String>) -> Result<ExportData> {
         self.save(move |account| match account {

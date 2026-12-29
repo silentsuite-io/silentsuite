@@ -181,7 +181,7 @@ impl Card {
         let prop = Property::read(&line);
         let grouped = !prop.group.is_empty() && self.properties()
             .any(|(_, one)| one.group == prop.group && one.name == LABEL);
-        if grouped || prop.name == "X-ABDATE" {
+        if grouped || prop.name == "X-ABDATE" || label.chars().any(char::is_control) {
             let (prefix, _, _) = split(&line);
             let start = prefix.rfind('.').map_or(0, |i| i + 1);
             let group = self.new_group();
@@ -223,6 +223,13 @@ impl ContactField {
                 prefix.push_str(if is_text { ";VALUE=text" } else { ";VALUE=uri" });
             }
         }
+        // A kept row may have come from an explicitly text-valued URI property.
+        // When rebuilding it from a deleted card, never write raw line breaks.
+        if !is_text && self.value.contains(['\r', '\n']) {
+            prefix = header(line, &["ENCODING", "CHARSET", "VALUE"]);
+            prefix.push_str(";VALUE=text");
+            is_text = true;
+        }
         let value = if prop.name == "NICKNAME" {
             split_unescaped(&self.value, ',').into_iter()
                 .map(|part| escape(&part.replace("\\,", ",").replace("\\\\", "\\")))
@@ -262,7 +269,11 @@ impl Row for ContactField {
     }
 }
 
-pub(crate) fn check(rows: &mut Vec<ContactField>, before: &[ContactField]) -> Result<()> {
+pub(crate) fn check(
+    rows: &mut Vec<ContactField>,
+    before: &[ContactField],
+    kept: &[ContactField],
+) -> Result<()> {
     rows.retain(|row| !row.is_empty());
     rows.sort_by_key(|row| row.place().unwrap_or(usize::MAX));
     let mut last = None;
@@ -278,8 +289,11 @@ pub(crate) fn check(rows: &mut Vec<ContactField>, before: &[ContactField]) -> Re
         } else {
             None
         };
-        if (row.value.contains(['\r', '\n', '\0']) && !old.is_some_and(|o| o.value == row.value))
-            || (row.kind.chars().any(char::is_control) && !old.is_some_and(|o| o.kind == row.kind))
+        let mut known = old.into_iter().chain(kept).filter(|o| o.field == row.field);
+        if row.value.contains('\0')
+            || row.kind.contains('\0')
+            || (row.value.contains(['\r', '\n']) && !known.clone().any(|o| o.value == row.value))
+            || (row.kind.chars().any(char::is_control) && !known.any(|o| o.kind == row.kind))
         {
             return Err(invalid("use a single line for this field"));
         }
@@ -306,7 +320,7 @@ pub(crate) fn other(content: &str) -> Vec<crate::types::OtherContactField> {
         let name = prop.name.as_str();
         if matches!(name, "BEGIN" | "END" | "VERSION" | "UID" | "FN" | "N" | "TEL" | "EMAIL" |
             "ADR" | "ORG" | "TITLE" | "CATEGORIES" | "NOTE" | "BDAY" | "PHOTO" | "REV" |
-            "PRODID" | LABEL) || internal(name) || field(name).is_some() {
+            "PRODID" | LABEL) || internal(name) || (field(name).is_some() && prop.is_readable()) {
             continue;
         }
         let line = &card.lines[at].text;

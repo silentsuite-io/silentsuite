@@ -151,7 +151,8 @@ impl Open {
             let meta = book.meta().map_err(|_| Failure::Other)?;
             let name = meta.name().unwrap_or_default();
             let items = manager.item_manager(book).map_err(|e| self.failure(&e))?;
-            self.export_notebook(&items, name, export)?;
+            export.notebook(uid, name);
+            self.export_notebook(&items, uid, export)?;
         }
         if id.is_some() && books.is_empty() {
             return Err(Failure::Other);
@@ -159,7 +160,7 @@ impl Open {
         Ok(())
     }
 
-    fn export_notebook(&self, items: &ItemManager, name: &str, export: &mut Export) -> Attempt<()> {
+    fn export_notebook(&self, items: &ItemManager, book: &str, export: &mut Export) -> Attempt<()> {
         let mut token: Option<String> = None;
         let mut seen = HashSet::new();
         let mut listed = BTreeMap::new();
@@ -176,7 +177,7 @@ impl Open {
                     if item.is_deleted() {
                         continue;
                     }
-                    let added = contained(|| add_note(&item, name, export));
+                    let added = contained(|| add_note(&item, book, export));
                     if added.flatten().is_none() {
                         export.skipped += 1;
                     }
@@ -189,7 +190,7 @@ impl Open {
     }
 }
 
-fn add_note(item: &Item, name: &str, export: &mut Export) -> Option<()> {
+fn add_note(item: &Item, book: &str, export: &mut Export) -> Option<()> {
     let fields = crate::note::Fields::read(&item.meta_raw().ok()?)?;
     if fields.kind.is_some_and(|kind| !kind.is_empty()) {
         return Some(());
@@ -198,7 +199,7 @@ fn add_note(item: &Item, name: &str, export: &mut Export) -> Option<()> {
     let title = fields.name.as_ref().and_then(|value| value.as_str());
     let time = fields.mtime.and_then(|value| value.as_f64());
     let time = time.map(|n| n as i64);
-    export.note(name, title, time, &body);
+    export.note(book, item.uid(), title, time, &body);
     Some(())
 }
 

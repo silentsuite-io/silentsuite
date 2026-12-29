@@ -178,6 +178,11 @@ impl Line {
     fn new(text: String) -> Self {
         let mut raw = String::new();
         fold(&text, &mut raw);
+        // Keep a quoted-printable escape intact across a vCard fold. Otherwise
+        // readers consume the '=' as a soft break and lose the encoded byte.
+        if raw.contains("=\r\n ") && Property::read(&text).is_quoted_printable() {
+            raw = raw.replace("=\r\n ", "=\r\n=");
+        }
         Self {
             raw,
             text,
@@ -507,7 +512,7 @@ impl Card {
         let is_needed = !group.is_empty()
             && self
                 .properties()
-                .any(|(_, one)| one.group == group && one.name != LABEL);
+                .any(|(_, one)| one.group == group && !matches!(one.name.as_str(), LABEL | "X-ABADR"));
         if !is_needed && !group.is_empty() {
             let labels = self.properties();
             let labels = labels.filter(|(_, one)| one.name == LABEL && one.group == group);
