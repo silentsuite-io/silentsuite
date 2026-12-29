@@ -37,13 +37,13 @@ final class ExportTests: AppTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
     }
 
-    func testSaveAllDataWithNativePanel() throws {
-        let app = launchDemo()
-        openExport(in: app)
+    private func saveArchive(_ button: String, named name: String, in app: XCUIApplication) throws -> (Data, [String]) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
-        app.buttons["Export All Data (.zip)"].click()
+        XCTAssertTrue(app.buttons[button].wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        app.buttons[button].click()
         let sheet = app.sheets.firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 15))
         app.typeKey("g", modifierFlags: [.command, .shift])
@@ -56,11 +56,87 @@ final class ExportTests: AppTestCase {
         sheet.buttons["Save"].firstMatch.click()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["export-result"].waitForExistence(timeout: 5))
-        let data = try Data(contentsOf: directory.appendingPathComponent("silentsuite-export.zip"))
+        let archive = directory.appendingPathComponent(name)
+        let data = try Data(contentsOf: archive)
         XCTAssertTrue(data.starts(with: [0x50, 0x4b, 3, 4]))
+
+        // Read actual entry names, without extracting anything from the archive.
+        let listing = Process()
+        let pipe = Pipe()
+        listing.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
+        listing.arguments = ["-Z1", archive.path]
+        listing.standardOutput = pipe
+        try listing.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        listing.waitUntilExit()
+        XCTAssertEqual(listing.terminationStatus, 0)
+        let entries = String(decoding: output, as: UTF8.self).split(separator: "\n").map(String.init)
+        XCTAssertEqual(entries.count, Set(entries).count)
+        return (data, entries)
+    }
+
+    private func addEmptyNotebook(_ name: String = "Scratch", in app: XCUIApplication) {
+        app.buttons["Notes"].click()
+        XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
+        app.buttons["Add notebook"].click()
+        let field = app.textFields["list-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(name)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons[name].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testSaveAllDataWithNativePanel() throws {
+        let app = launchDemo()
+        addEmptyNotebook(in: app)
+        openExport(in: app)
+        // The area selection must not restrict Export All.
+        pick("Work", from: "export-list-notes", in: app)
+        let (data, entries) = try saveArchive("Export All Data (.zip)", named: "silentsuite-export.zip", in: app)
+        XCTAssertEqual(entries.filter { !$0.contains("/") }.sorted(),
+                       ["silentsuite-calendar.ics", "silentsuite-contacts.vcf", "silentsuite-tasks.ics"])
+        XCTAssertTrue(entries.contains("silentsuite-notes/Scratch/"))
+        XCTAssertTrue(entries.contains("silentsuite-notes/Work/Planning.md"))
+        XCTAssertTrue(entries.contains("silentsuite-notes/Personal Notes/Lisbon in December.md"))
+        let notes = entries.filter { $0.hasSuffix(".md") }
+        XCTAssertEqual(notes.count, 6)
+        XCTAssertTrue(notes.allSatisfy {
+            $0.hasPrefix("silentsuite-notes/") && $0.split(separator: "/").count == 3
+        })
         for suffix in ["calendar.ics", "tasks.ics", "contacts.vcf", ".md"] {
             XCTAssertNotNil(data.range(of: Data(suffix.utf8)), suffix)
         }
+    }
+
+    func testAllNotebooksAtArchiveRoot() throws {
+        let app = launchDemo()
+        openExport(in: app)
+        let (_, entries) = try saveArchive("export-notes", named: "silentsuite-notes.zip", in: app)
+        XCTAssertTrue(entries.contains("Work/Planning.md"))
+        XCTAssertTrue(entries.contains("Personal Notes/Empty page.md"))
+        XCTAssertEqual(entries.filter { $0.hasSuffix(".md") }.count, 6)
+        XCTAssertTrue(entries.allSatisfy { $0.hasPrefix("Work/") || $0.hasPrefix("Personal Notes/") })
+    }
+
+    func testSingleNotebookUsesItsSuggestedName() throws {
+        let app = launchDemo()
+        openExport(in: app)
+        pick("Work", from: "export-list-notes", in: app)
+        let (_, entries) = try saveArchive("export-notes", named: "silentsuite-notes-work.zip", in: app)
+        XCTAssertTrue(entries.contains("Work/Planning.md"))
+        XCTAssertEqual(entries.filter { $0.hasSuffix(".md") }.count, 2)
+        XCTAssertTrue(entries.allSatisfy { $0.hasPrefix("Work/") })
+    }
+
+    func testEmptyNotebookSavesItsFolder() throws {
+        let app = launchDemo()
+        // The user-facing slash must not create another level inside the ZIP.
+        addEmptyNotebook("Scratch/Books", in: app)
+        openExport(in: app)
+        pick("Scratch/Books", from: "export-list-notes", in: app)
+        let (_, entries) = try saveArchive("export-notes", named: "silentsuite-notes-scratch-books.zip", in: app)
+        XCTAssertEqual(entries, ["Scratch_Books/"])
+        XCTAssertTrue(text("Exported one empty notebook.", in: app).exists)
     }
 
     func testOfflineNotesDoNotProduceAPartialArchive() {

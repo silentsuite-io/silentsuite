@@ -27,6 +27,10 @@ struct ExportForm: View {
         !Task.isCancelled && model.account == account && !model.isLocked && !model.hasEnded
     }
 
+    private var hasData: Bool {
+        sources[.notes]?.isEmpty == false || sources.values.joined().contains { $0.count > 0 }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             if loading { ProgressView("Checking lists…") }
@@ -49,7 +53,7 @@ struct ExportForm: View {
                 HStack { Icon(.download, 16); Text("Export All Data (.zip)") }.frame(maxWidth: .infinity)
             }
             .buttonStyle(WebButton())
-            .disabled(loading || sources.count != areas.count || !sources.values.joined().contains { $0.count > 0 })
+            .disabled(loading || sources.count != areas.count || !hasData)
             Text("Includes calendars, task lists, address books and notes. Exports are unencrypted. Choose a safe location.")
                 .paragraph(.xs).foregroundStyle(Look.muted)
         }
@@ -71,7 +75,8 @@ struct ExportForm: View {
         }
         let selected = selections[area] ?? ""
         // Keep a removed selection disabled instead of expanding it to every list.
-        let count = lists.filter { selected.isEmpty || $0.id == selected }.reduce(0) { $0 + $1.count }
+        let matching = lists.filter { selected.isEmpty || $0.id == selected }
+        let count = matching.reduce(0) { $0 + $1.count }
         return VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: labels.0).line(.sm, .medium)
             Picker(labels.0, selection: Binding(get: { selected }, set: { selections[area] = $0 })) {
@@ -91,9 +96,9 @@ struct ExportForm: View {
             }
             .buttonStyle(WebButton(kind: .main))
             .accessibilityIdentifier("export-" + area.rawValue)
-            .disabled(loading || count == 0)
+            .disabled(loading || (area == .notes ? matching.isEmpty : count == 0))
             if area == .notes {
-                Text("One Markdown file per note in a ZIP. Notes require a connection. Counts are estimates.")
+                Text("ZIP with one folder per notebook and one Markdown file per note. Requires a connection. Counts are estimates.")
                     .paragraph(.xs).foregroundStyle(Look.muted)
             }
         }
@@ -134,7 +139,9 @@ struct ExportForm: View {
         let all = requested.count > 1
         let zip = all || requested == [.notes]
         do {
-            var files: [ExportFile] = []
+            var rootFiles: [ExportFile] = []
+            var notes: ExportData?
+            var suggestedName = "silentsuite-export.zip"
             var included = 0, skipped = 0
             for (index, area) in requested.enumerated() {
                 guard current, let kind = area.listKind else { return }
@@ -144,23 +151,34 @@ struct ExportForm: View {
                 guard current else { return }
                 included += Int(data.count)
                 skipped += Int(data.skipped)
-                files.append(contentsOf: data.files)
+                if !all { suggestedName = try ExportArchive.checkedName(data.suggestedName) }
+                if area == .notes {
+                    notes = data
+                } else {
+                    guard data.folders.isEmpty, data.files.count == 1, let file = data.files.first,
+                          file.folder == nil else { throw CocoaError(.fileReadCorruptFile) }
+                    rootFiles.append(file)
+                }
             }
-            guard included > 0, let first = files.first else {
+            guard included > 0 || notes?.folders.isEmpty == false else {
                 result = "Nothing exported. \(skipped) items skipped."
                 return
             }
             progress = zip ? "Preparing ZIP…" : "Preparing file…"
             let bytes: Data
-            if zip { bytes = try await ExportArchive.make(files) }
-            else { bytes = Data(first.bytes) }
+            if let notes {
+                bytes = try await ExportArchive.make(notes, alongside: rootFiles)
+            } else {
+                guard !zip, let file = rootFiles.first else { throw CocoaError(.fileReadCorruptFile) }
+                bytes = Data(file.bytes)
+            }
             guard current else { return }
             guard let window = owner.window else {
                 result = "Could not open Save. Return to Export and try again."
                 return
             }
             let picker = NSSavePanel()
-            picker.nameFieldStringValue = all ? "silentsuite-export.zip" : zip ? "silentsuite-notes.zip" : first.name
+            picker.nameFieldStringValue = suggestedName
             picker.message = "This file is unencrypted. Choose a safe location."
             picker.canCreateDirectories = true
             panel = picker
@@ -168,7 +186,11 @@ struct ExportForm: View {
             let response = await picker.beginSheetModal(for: window)
             guard current, response == .OK, let url = picker.url, url.isFileURL else { return }
             try bytes.write(to: url, options: .atomic)
-            result = "Exported \(included) items. \(skipped) skipped."
+            if included == 0, skipped == 0, let notes {
+                result = notes.folders.count == 1 ? "Exported one empty notebook." : "Exported \(notes.folders.count) empty notebooks."
+            } else {
+                result = "Exported \(included) items. \(skipped) skipped."
+            }
         } catch CoreError.WaitingChanges {
             if current { result = "Some changes are waiting to sync. Sync before exporting." }
         } catch {
