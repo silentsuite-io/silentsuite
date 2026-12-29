@@ -496,6 +496,27 @@ fn hosted_plan_limits_keep_online_and_offline_edits_pending_across_restart() {
 }
 
 #[test]
+fn a_plan_limit_does_not_resolve_a_lost_reply() {
+    let device = Device::new(true);
+    let mut account = started(&device);
+    device.server.refuses.set(Some((403, "hosted_limit")));
+    waits(create(&mut account, &device.calendar, "Swim"));
+    device.line.loses.set(Loses::Requests);
+    sync(&mut account);
+    assert_eq!(entries(&account)[0].waiting_reason, None);
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let pending = entries(&account);
+    assert_eq!(pending[0].waiting_reason, Some(RefusalReason::PlanLimit));
+    let queue = &account.opened().unwrap().queue;
+    assert!(queue.waiting().next().unwrap().was_sent());
+    assert!(queue.plan_destination().is_none());
+    device.server.refuses.set(None);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(on_server(&device), ["Swim"]);
+}
+
+#[test]
 fn what_the_server_refuses_can_be_sent_again() {
     let device = Device::new(false);
     device.sync_once();
@@ -1021,7 +1042,12 @@ fn weekly(title: &str, hour: u32) -> String {
 
 #[test]
 fn retry_does_not_repeat_a_refused_split() {
-    let device = Device::new(false);
+    check_refused_split(false);
+    check_refused_split(true);
+}
+
+fn check_refused_split(hosted: bool) {
+    let device = Device::new(hosted);
     device.other.add(&device.calendar, &weekly("Old", 10));
     device.sync_once();
     let mut account = device.start_offline();

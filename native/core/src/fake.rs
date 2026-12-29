@@ -309,6 +309,7 @@ impl FakeAccount {
         Ok(FreeLists {
             revision: self.free_revision,
             lists,
+            limited_to: None,
         })
     }
 

@@ -162,6 +162,7 @@ impl RealAccount {
         Ok(FreeLists {
             revision: selection.revision,
             lists,
+            limited_to: open.queue.plan_destination().map(str::to_owned),
         })
     }
 
@@ -188,7 +189,7 @@ impl RealAccount {
         if open.copy.is_unread() || open.import.is_some() {
             return Err(CoreError::AccessUnconfirmed);
         }
-        if !open.queue.is_empty() {
+        if !open.queue.is_empty() && choices.limited_to.as_deref() != Some(id) {
             return Err(CoreError::WaitingChanges {
                 count: open.queue.count().max(1) as i32,
             });
@@ -287,6 +288,45 @@ mod tests {
             device.server.choices.borrow().as_slice(),
             [serde_json::json!({"revision": 8, "editableCollection": work})]
         );
+    }
+
+    #[test]
+    fn choosing_the_paused_list_can_release_its_pending_work() {
+        use crate::account::offline_tests::sync;
+        use crate::account::queue_tests::{create, waits};
+
+        let (device, mut account, owner, work) = free_pair();
+        device.server.refuses.set(Some((403, "hosted_limit")));
+        waits(create(&mut account, &work, "Swim"));
+        let choices = account.free_lists(&owner).unwrap();
+        assert_eq!(choices.limited_to.as_ref(), Some(&work));
+        *device.server.choice_reply.borrow_mut() = crate::transport::script::answer(204, &[]);
+        assert_eq!(
+            account.choose_free_list(&owner, 8, &work).unwrap(),
+            ListStatus::Done
+        );
+        device.server.refuses.set(None);
+        assert_eq!(sync(&mut account), SyncPhase::Idle);
+        assert!(account.opened().unwrap().queue.is_empty());
+        let events = device.other.contents(&work);
+        assert_eq!(events.len(), 1);
+        assert!(events.values().next().unwrap().contains("SUMMARY:Swim"));
+    }
+
+    #[test]
+    fn a_choice_must_not_pause_other_pending_work() {
+        use crate::account::queue_tests::{create, waits};
+
+        let (device, mut account, owner, work) = free_pair();
+        device.server.refuses.set(Some((403, "hosted_limit")));
+        waits(create(&mut account, &work, "Swim"));
+        waits(create(&mut account, &device.calendar, "Walk"));
+        assert!(account.free_lists(&owner).unwrap().limited_to.is_none());
+        assert!(matches!(
+            account.choose_free_list(&owner, 8, &work),
+            Err(CoreError::WaitingChanges { count: 2 })
+        ));
+        assert!(device.server.choices.borrow().is_empty());
     }
 
     #[test]
