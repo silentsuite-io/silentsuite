@@ -494,7 +494,8 @@ final class ContactTests: AppTestCase {
         changeAccount(to: "kept", in: app)
         app.buttons["Check Again"].click()
         let ada = text("“Ada Lovelace” was not saved", in: app)
-        for _ in 0..<10 where !ada.waitForExistence(timeout: 2) {
+        for _ in 0..<10 {
+            if ada.waitForExistence(timeout: 2) { break }
             app.typeKey(.escape, modifierFlags: [])
         }
         app.windows.sheets.buttons["Edit"].firstMatch.click()

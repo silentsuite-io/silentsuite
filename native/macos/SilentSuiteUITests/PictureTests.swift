@@ -492,7 +492,8 @@ final class PictureTests: AppTestCase {
         app.buttons["Contacts"].hover()
         take("shell-hover-navigation", keepsPointer: true)
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.999, dy: 0.02)).hover()
-        for _ in 0..<40 where !focused("Contacts") {
+        for _ in 0..<40 {
+            if focused("Contacts") { break }
             app.typeKey(.tab, modifierFlags: [])
         }
         XCTAssertTrue(focused("Contacts"), app.debugDescription)
