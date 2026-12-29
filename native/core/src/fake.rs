@@ -582,6 +582,27 @@ impl FakeAccount {
                 });
             }
         }
+        if matches!(&self.session, SessionState::SignedIn { hosted: false, username, .. } if username == "replica") {
+            for (name, state, exchange) in [
+                ("Workshop", "active", Some("2026-03-24T15:00:00Z")),
+                ("Archive", "paused", None),
+            ] {
+                calendars.push(Calendar {
+                    id: format!("caldav:replica:demo:{name}:1"),
+                    name: name.into(),
+                    color: "#047857".into(),
+                    can_write: false,
+                    provider: Some(ProviderStatus {
+                        replica: Some(ReplicaStatus {
+                            state: state.into(),
+                            last_confirmed_exchange: exchange.map(str::to_owned),
+                        }),
+                        stale: false,
+                        pending: 0,
+                    }),
+                });
+            }
+        }
         for calendar in &mut calendars {
             calendar.can_write &= self.require_access().is_ok();
         }

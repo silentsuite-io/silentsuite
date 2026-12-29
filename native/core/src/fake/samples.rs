@@ -50,7 +50,11 @@ impl FakeAccount {
         self.last_synced = Some(SystemTime::now());
 
         let mut appointments = events(self.monday()?)?;
-        for calendar in self.calendars()?.iter().filter(|c| c.provider.is_some()) {
+        for calendar in self
+            .calendars()?
+            .iter()
+            .filter(|c| c.provider.as_ref().is_some_and(|p| p.replica.is_none()))
+        {
             appointments.push(sample(
                 &calendar.id,
                 "Studio visit",
