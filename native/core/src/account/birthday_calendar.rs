@@ -83,23 +83,33 @@ impl RealAccount {
         owner: &SessionState,
         action: BirthdayAction,
     ) -> Result<BirthdayProgress> {
-        let SessionState::SignedIn { username, hosted: false, .. } = owner else {
+        let SessionState::SignedIn {
+            username,
+            hosted: false,
+            ..
+        } = owner
+        else {
             return Err(CoreError::AccessUnconfirmed);
         };
         let open = self.sharing_write(owner, true)?;
-        if !open.is_read || !open.kept.is_saved.get() || open.copy.is_unread() || !open.queue.is_empty() {
+        if !open.is_read
+            || !open.kept.is_saved.get()
+            || open.copy.is_unread()
+            || !open.queue.is_empty()
+        {
             return Err(CoreError::AccessUnconfirmed);
         }
         let answer = open.birthday_step(username, action);
         if let Some(open) = &mut self.open {
             open.birthday_watch.due = None;
         }
-        if matches!(answer, Ok(BirthdayProgress::More | BirthdayProgress::Changed | BirthdayProgress::Unconfirmed)) {
+        let progress = answer.map_err(|error| self.report(&error))?;
+        if !matches!(progress, BirthdayProgress::Done | BirthdayProgress::Refused) {
             // Publish Syncing before returning. Otherwise a caller that sees
             // Idle can submit its next batch just as the refresh begins.
             self.sync_now()?;
         }
-        answer.map_err(|error| self.report(&error))
+        Ok(progress)
     }
 }
 
@@ -126,12 +136,21 @@ impl Open {
             Ok(true)
         };
         for root in inventory.values() {
-            let bytes = contained(|| root.content().ok()).flatten().ok_or(Failure::Other)?;
+            let bytes = contained(|| root.content().ok())
+                .flatten()
+                .ok_or(Failure::Other)?;
             match read_marker(&bytes) {
                 Some(Birthdays::Active)
                     if root.access_level() == CollectionAccessLevel::Admin
-                        && self.other_members(root, me)?.is_empty() => active.push(root),
-                Some(Birthdays::Retired) if root.access_level() != CollectionAccessLevel::ReadOnly => retired.push(root),
+                        && self.other_members(root, me)?.is_empty() =>
+                {
+                    active.push(root)
+                }
+                Some(Birthdays::Retired)
+                    if root.access_level() != CollectionAccessLevel::ReadOnly =>
+                {
+                    retired.push(root)
+                }
                 _ => {}
             }
         }
@@ -168,7 +187,8 @@ impl Open {
                 let mut meta = ItemMetadata::new();
                 meta.set_name(Some("Birthdays"));
                 meta.set_mtime(Some(now()));
-                let list = manager.create(Kind::Event.collection_type(), &meta, ACTIVE)
+                let list = manager
+                    .create(Kind::Event.collection_type(), &meta, ACTIVE)
                     .map_err(|e| self.failure(&e))?;
                 self.admit(std::slice::from_ref(&list))?;
                 return self.birthday_result(&list, manager.transaction(&list, None));
@@ -187,11 +207,22 @@ impl Open {
             return self.birthday_result(&list, manager.transaction(&list, None));
         }
 
-        for (root, current) in active.into_iter().map(|r| (r, true)).chain(retired.into_iter().map(|r| (r, false))) {
+        for (root, current) in active
+            .into_iter()
+            .map(|r| (r, true))
+            .chain(retired.into_iter().map(|r| (r, false)))
+        {
             let items = manager.item_manager(root).map_err(|e| self.failure(&e))?;
             let (token, rows) = self.birthday_items(&items, root.uid())?;
-            let contents = rows.iter().map(|(id, item)| (id.clone(), readable(item).ok())).collect();
-            let snapshot = plan::Snapshot { active: current, complete: true, items: contents };
+            let contents = rows
+                .iter()
+                .map(|(id, item)| (id.clone(), readable(item).ok()))
+                .collect();
+            let snapshot = plan::Snapshot {
+                active: current,
+                complete: true,
+                items: contents,
+            };
             let calendars = BTreeMap::from([(root.uid().to_owned(), snapshot)]);
             let mut changes = plan::build(&wanted, &calendars).map_err(|_| Failure::Other)?;
             if !current {
@@ -205,13 +236,16 @@ impl Open {
             }
             for (id, uid) in changes.update.iter().take(20 - batch.len()) {
                 let mut item = rows[id].clone();
-                item.set_content(wanted[uid].content(uid).as_bytes()).map_err(|_| Failure::Other)?;
+                item.set_content(wanted[uid].content(uid).as_bytes())
+                    .map_err(|_| Failure::Other)?;
                 batch.push(item);
             }
             for uid in changes.create.iter().take(20 - batch.len()) {
                 let mut meta = ItemMetadata::new();
                 meta.set_mtime(Some(now()));
-                let item = items.create(&meta, wanted[uid].content(uid).as_bytes()).map_err(|_| Failure::Other)?;
+                let item = items
+                    .create(&meta, wanted[uid].content(uid).as_bytes())
+                    .map_err(|_| Failure::Other)?;
                 batch.push(item);
             }
             if batch.is_empty() {
@@ -222,17 +256,23 @@ impl Open {
             }
             // The root dependency checks the marker under the transaction lock.
             // A fresh membership read also keeps shared calendars out of generation.
-            let fresh = manager.fetch(root.uid(), None).map_err(|e| self.failure(&e))?;
-            if !matches!(fresh.verify(), Ok(true)) || fresh.is_deleted()
-                || fresh.uid() != root.uid() || fresh.etag() != root.etag()
-                || fingerprint(&fresh) != fingerprint(root) || fresh.access_level() != root.access_level()
+            let fresh = manager
+                .fetch(root.uid(), None)
+                .map_err(|e| self.failure(&e))?;
+            if !matches!(fresh.verify(), Ok(true))
+                || fresh.is_deleted()
+                || fresh.uid() != root.uid()
+                || fresh.etag() != root.etag()
+                || fingerprint(&fresh) != fingerprint(root)
+                || fresh.access_level() != root.access_level()
                 || (current && !self.other_members(&fresh, me)?.is_empty())
             {
                 return Ok(BirthdayProgress::Changed);
             }
             let dependency = root.item().map_err(|_| Failure::Other)?;
             let options = FetchOptions::new().stoken(token.as_deref());
-            let sent = items.transaction_deps(batch.iter(), std::iter::once(&dependency), Some(&options));
+            let sent =
+                items.transaction_deps(batch.iter(), std::iter::once(&dependency), Some(&options));
             return self.birthday_result(root, sent);
         }
         if !still_current()? || (!disabling && !self.birthday_sources_current(&sources)?) {
@@ -241,7 +281,11 @@ impl Open {
         Ok(BirthdayProgress::Done)
     }
 
-    fn birthday_result(&self, root: &Collection, result: std::result::Result<(), SdkError>) -> Attempt<BirthdayProgress> {
+    fn birthday_result(
+        &self,
+        root: &Collection,
+        result: std::result::Result<(), SdkError>,
+    ) -> Attempt<BirthdayProgress> {
         Ok(match self.outcome(root, result)?.status {
             ListStatus::Done => BirthdayProgress::More,
             ListStatus::Conflict => BirthdayProgress::Changed,
@@ -250,12 +294,18 @@ impl Open {
         })
     }
 
-    fn birthday_items(&self, items: &ItemManager, root: &str) -> Attempt<(Option<String>, BTreeMap<String, Item>)> {
+    fn birthday_items(
+        &self,
+        items: &ItemManager,
+        root: &str,
+    ) -> Attempt<(Option<String>, BTreeMap<String, Item>)> {
         let mut token: Option<String> = None;
         let mut seen = HashSet::new();
         let mut rows = BTreeMap::new();
         for _ in 0..MOST_COLLECTION_PAGES {
-            let options = FetchOptions::new().stoken(token.as_deref()).limit(ITEMS_IN_A_PAGE);
+            let options = FetchOptions::new()
+                .stoken(token.as_deref())
+                .limit(ITEMS_IN_A_PAGE);
             let page = items.list(Some(&options)).map_err(|e| self.failure(&e))?;
             for item in page.data() {
                 if item.uid() == root || !matches!(item.verify(), Ok(true)) {
@@ -279,7 +329,10 @@ impl Open {
         Err(Failure::Other)
     }
 
-    fn birthday_sources_current(&self, sources: &BTreeMap<String, Option<String>>) -> Attempt<bool> {
+    fn birthday_sources_current(
+        &self,
+        sources: &BTreeMap<String, Option<String>>,
+    ) -> Attempt<bool> {
         let manager = self
             .account
             .collection_manager()
@@ -301,7 +354,9 @@ impl Open {
 }
 
 fn readable(item: &Item) -> Attempt<String> {
-    let bytes = contained(|| item.content().ok()).flatten().ok_or(Failure::Other)?;
+    let bytes = contained(|| item.content().ok())
+        .flatten()
+        .ok_or(Failure::Other)?;
     String::from_utf8(bytes).map_err(|_| Failure::Other)
 }
 
@@ -316,13 +371,22 @@ pub(super) struct Watch {
 
 impl Open {
     pub(super) fn schedule_birthdays(&mut self, view: &View) {
-        if !matches!(view.session, SessionState::SignedIn {
-            hosted: false, remembered: true, access: AccountAccess::ReadWrite, ..
-        }) || view.is_locked || !self.queue.is_empty() || self.import.is_some() {
+        let eligible = matches!(
+            view.session,
+            SessionState::SignedIn {
+                hosted: false,
+                remembered: true,
+                access: AccountAccess::ReadWrite,
+                ..
+            }
+        );
+        if !eligible || view.is_locked || !self.queue.is_empty() || self.import.is_some() {
             self.birthday_watch.due = None;
             return;
         }
-        let active: BTreeSet<_> = view.collections.iter()
+        let active: BTreeSet<_> = view
+            .collections
+            .iter()
             .filter(|(_, c)| c.birthdays)
             .map(|(id, _)| id.clone())
             .collect();
@@ -330,8 +394,14 @@ impl Open {
             self.birthday_watch = Watch::default();
             return;
         }
-        let books = self.collections.iter()
-            .filter(|(id, _)| view.collections.get(*id).is_some_and(|c| c.kind == Kind::Contact))
+        let books = self
+            .collections
+            .iter()
+            .filter(|(id, _)| {
+                view.collections
+                    .get(*id)
+                    .is_some_and(|c| c.kind == Kind::Contact)
+            })
             .map(|(id, list)| (id.clone(), list.stoken.clone()))
             .collect();
         let watch = &mut self.birthday_watch;

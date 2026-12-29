@@ -1004,7 +1004,9 @@ fn check_birthday_writes(app: &Writer, owner: &SessionState) {
     use BirthdayProgress::*;
     assert_eq!(remembered(&app.client), Some(true));
     let step = |action| {
-        wait_until("idle before the birthday step", || phase(&app.client) == SyncPhase::Idle);
+        wait_until("idle before the birthday step", || {
+            phase(&app.client) == SyncPhase::Idle
+        });
         assert!(app.waiting().is_empty());
         block_on(app.client.set_birthdays(owner.clone(), action))
             .unwrap_or_else(|error| panic!("birthday {action:?} failed: {error:?}"))

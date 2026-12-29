@@ -63,7 +63,11 @@ pub(crate) fn build(
                     plan.remove.insert(item);
                 }
             }
-            plan.create = wanted.keys().filter(|k| !kept.contains(*k)).cloned().collect();
+            plan.create = wanted
+                .keys()
+                .filter(|k| !kept.contains(*k))
+                .cloned()
+                .collect();
         } else {
             if calendar.active {
                 plan.retire.push(id.clone());
@@ -111,18 +115,29 @@ mod tests {
                 }
                 let active = list["state"] == "active";
                 let complete = list["complete"] == true;
-                calendars.insert(list["uid"].as_str().unwrap().to_owned(), Snapshot { active, complete, items });
+                calendars.insert(
+                    list["uid"].as_str().unwrap().to_owned(),
+                    Snapshot {
+                        active,
+                        complete,
+                        items,
+                    },
+                );
             }
             let actual = match build(&wanted, &calendars) {
                 Err(reason) => json!({"kind":"skip", "reason":reason}),
                 Ok(plan) => {
                     let create: Vec<_> = plan.create.iter().map(|k| input[k]).collect();
-                    let update: Vec<_> = plan.update.iter().map(|(item, uid)| {
-                        json!({"itemUid":item, "event":input[uid]})
-                    }).collect();
-                    let cleanup: Vec<_> = plan.cleanup.iter().map(|(id, items)| {
-                        json!({"calendarUid":id, "itemUids":items})
-                    }).collect();
+                    let update: Vec<_> = plan
+                        .update
+                        .iter()
+                        .map(|(item, uid)| json!({"itemUid":item, "event":input[uid]}))
+                        .collect();
+                    let cleanup: Vec<_> = plan
+                        .cleanup
+                        .iter()
+                        .map(|(id, items)| json!({"calendarUid":id, "itemUids":items}))
+                        .collect();
                     json!({"kind":"plan","plan":{
                         "canonical":plan.canonical,"create":create,"update":update,
                         "remove":plan.remove,"retire":plan.retire,"cleanup":cleanup
