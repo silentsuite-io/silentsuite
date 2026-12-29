@@ -20,6 +20,16 @@ final class ExportTests: AppTestCase {
         app.buttons["export-calendar"].scroll(byDeltaX: 0, deltaY: -120)
     }
 
+    func testConnectedCalendarDoesNotBlockExport() {
+        let app = launchDemo()
+        changeAccount(to: "connected", in: app)
+        XCTAssertTrue(app.checkBoxes["provider-visibility"].waitForExistence(timeout: 5))
+        openExport(in: app)
+        XCTAssertTrue(app.buttons["Export All Data (.zip)"].isEnabled)
+        pick("Work", from: "export-list-calendar", in: app)
+        XCTAssertTrue(app.buttons["export-calendar"].isEnabled)
+    }
+
     func testListAndArchiveSavePanelsCanBeCancelled() {
         let app = launchDemo()
         openExport(in: app)

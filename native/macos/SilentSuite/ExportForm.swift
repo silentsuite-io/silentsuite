@@ -110,7 +110,7 @@ struct ExportForm: View {
             guard current else { return }
             do {
                 let rows: [(String, String)] = switch area {
-                case .calendar: try await model.client.calendars().map { ($0.id, $0.name) }
+                case .calendar: try await model.client.calendars().filter { $0.provider == nil }.map { ($0.id, $0.name) }
                 case .tasks: try await model.client.taskLists().map { ($0.id, $0.name) }
                 case .contacts: try await model.client.addressBooks().map { ($0.id, $0.name) }
                 default: try await model.client.notebooks().map { ($0.id, $0.name) }

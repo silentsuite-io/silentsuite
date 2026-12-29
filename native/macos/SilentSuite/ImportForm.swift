@@ -13,7 +13,7 @@ func yieldImportBatch(changed: Bool) async {
 extension WindowArea {
     @MainActor func importLists(_ client: CoreClient) async throws -> [ItemList] {
         switch self {
-        case .calendar: try await client.calendars().map {
+        case .calendar: try await client.calendars().filter { $0.provider == nil }.map {
             ItemList(id: $0.id, name: $0.name, color: $0.color, canWrite: $0.canWrite)
         }
         case .tasks: try await client.taskLists()
