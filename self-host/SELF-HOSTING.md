@@ -521,6 +521,14 @@ codes. Before changing hosts, have users verify their codes and remove old
 keys. They must register again on the new host. Clearing the setting disables
 key sign-in and management while keeping codes and registered keys intact.
 
+## Automatic backups to a user's own cloud (experimental)
+
+Users can have the server save encrypted copies of their account to their own Nextcloud or WebDAV server. This is off by default and needs a second container. [Operating automatic backups](https://github.com/silentsuite-io/silentsuite/blob/main/server/cloud-backups.md) has the steps.
+
+If you use it, run `docker compose stop cloud-backup` before every upgrade. `backup.sh` does not save the key of this feature, so keep a copy of it yourself.
+
+These backups are for single accounts. You still need to [back up the server](#backup-and-recovery).
+
 ## Closing Open Signups
 
 The server ships with `ETEBASE_DISABLE_SIGNUP=false` so your first account can be created from the SilentSuite app. The installer also generates `ETEBASE_BOOTSTRAP_ADMIN_TOKEN` in `.env`; while the server has zero users, the first signup must include that token in the server URL query string:
@@ -575,7 +583,7 @@ An installed updater only accepts the server settings it knows. It refuses a
 release that adds others, with “The target changes the installed Compose
 services or resource bindings.” It stops before taking sync offline. Use the
 staged steps below for that upgrade. They are needed when you move from
-`v0.6.0-beta` or earlier to a later release.
+`v0.6.0-beta` or earlier to a later release. Also use them when upgrading from `v0.6.1-beta` to a release that adds the optional backup worker.
 
 When upgrading from `v0.5.21-beta.2`, `v0.5.22-beta` or `v0.5.23-beta`,
 skip `v0.5.24-beta`. Its server runs under a different numeric user and cannot
@@ -778,6 +786,10 @@ procedures with expert assistance against the dump and archive inside it.
 
 To stop the stack without deleting data:
 
+If you use the optional backup worker, use `docker compose --profile cloud-backup down` to stop it with the other services. This preserves the separate key volume. To resume, run `docker compose --profile cloud-backup up -d`.
+
+For the default stack, run:
+
 ```bash
 docker compose down
 ```
@@ -814,6 +826,11 @@ from the verified `server-image.json` in your install directory to set
 or re-install into a fresh directory from a published release.
 
 ### Stopping the stack
+
+If you use the optional backup worker, run `docker compose --profile cloud-backup down` instead. This also removes the worker container and preserves its private key in the separate `cloud_backup_key` volume.
+
+For the default stack, run:
+
 ```bash
 docker compose down
 ```

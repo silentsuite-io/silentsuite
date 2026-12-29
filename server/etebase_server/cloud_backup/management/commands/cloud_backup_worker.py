@@ -41,6 +41,8 @@ def _child(jobs, checks_only):
                 finally:
                     jobs.send(None)
                 continue
+            if worker.revoke_next():
+                continue
         except Exception:
             # Usually the database. A traceback could hold a user's data. Say it once, not at every try.
             if not failing:
@@ -93,7 +95,7 @@ class Command(BaseCommand):
 
         from etebase_server.hosted_caldav.keys import KeyUnavailable, read_keyring
 
-        from ... import control, sealing, worker
+        from ... import control, gdrive, sealing, worker
 
         # Works with the feature turned off, when it is needed most.
         if options["purge"]:
@@ -105,12 +107,19 @@ class Command(BaseCommand):
             ring = read_keyring(settings.ETEBASE_CLOUD_BACKUP_KEYRING)
         except KeyUnavailable:
             raise CommandError("Cannot load the backup keyring.") from None
+        if control.google() and not options["public_key"]:
+            try:
+                gdrive.client_secret()
+            except KeyUnavailable:
+                raise CommandError("Cannot load the Google client secret.") from None
         if options["public_key"]:
             self.stdout.write(str(sealing.public_key(ring)))
         elif options["once"]:
             worker.sweep()
             while ticket := worker.claim():
                 worker.process(ticket)
+            while worker.revoke_next():
+                pass
         elif options["children"] < 2:
             raise CommandError("At least 2 children: the first one only checks new connections.")
         else:
@@ -170,6 +179,10 @@ def _lost(ticket):
 
     from ... import worker
 
+    if ticket.google and ticket.check:
+        # It may have just received a permission that it still has to give back. It sends nothing large, and stops
+        # by itself at its next request.
+        return False
     try:
         close_old_connections()
         return not worker.held(ticket)
