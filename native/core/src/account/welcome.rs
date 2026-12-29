@@ -2,41 +2,6 @@
 //! empty page in the UI as evidence that the account itself is empty.
 use super::*;
 use crate::admission::Plan;
-use crate::transport::Method;
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Selection {
-    revision: u64,
-    owned_collections: Vec<String>,
-    incoming_collections: Vec<String>,
-    editable_collections: Vec<String>,
-}
-
-impl Selection {
-    fn owned_destinations(self, free: bool) -> Result<BTreeSet<String>> {
-        let owned: BTreeSet<_> = self.owned_collections.into_iter().collect();
-        let incoming: BTreeSet<_> = self.incoming_collections.into_iter().collect();
-        let mut editable = BTreeSet::new();
-        if self.revision > (1 << 53) - 1
-            || owned.contains("")
-            || incoming.contains("")
-            || !owned.is_disjoint(&incoming)
-            || self.editable_collections.iter().any(|id| {
-                (!owned.contains(id) && !incoming.contains(id)) || !editable.insert(id.clone())
-            })
-        {
-            return Err(CoreError::AccessUnconfirmed);
-        }
-        // Hosted file imports only target personal lists. The server returns
-        // Free slot choices even on Premium, where they do not restrict writes.
-        if !free {
-            return Ok(owned);
-        }
-        editable.retain(|id| owned.contains(id));
-        Ok(editable)
-    }
-}
 
 impl RealAccount {
     pub(crate) fn first_import(&mut self) -> Result<bool> {
@@ -112,31 +77,7 @@ impl RealAccount {
                 _ => return Err(CoreError::AccessUnconfirmed),
             }
         };
-        let usage = open.session.ask(Method::Get, "hosted-plan/");
-        if open.session.has_ended() {
-            return Err(self.report(&Failure::SessionEnded));
-        }
-        let confirmed = usage
-            .ok()
-            .filter(|reply| reply.status == 200)
-            .and_then(|reply| serde_json::from_slice::<serde_json::Value>(&reply.body).ok())
-            .is_some_and(|body| {
-                body["plan"] == plan
-                    && (plan != "free" || body["storagePercent"].as_u64().is_some_and(|n| n <= 100))
-            });
-        if !confirmed {
-            return Err(CoreError::AccessUnconfirmed);
-        }
-        let choices = open.session.ask(Method::Get, "hosted-plan/selection/");
-        if open.session.has_ended() {
-            return Err(self.report(&Failure::SessionEnded));
-        }
-        let allowed = choices
-            .ok()
-            .filter(|reply| reply.status == 200)
-            .and_then(|reply| serde_json::from_slice::<Selection>(&reply.body).ok())
-            .ok_or(CoreError::AccessUnconfirmed)?
-            .owned_destinations(plan == "free")?;
+        let allowed = self.plan_destinations(plan)?;
         ids.retain(|id| allowed.contains(id));
         Ok(ids)
     }
