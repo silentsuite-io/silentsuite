@@ -575,6 +575,7 @@ impl FakeAccount {
                     color: "#047857".to_owned(),
                     can_write: false,
                     provider: Some(ProviderStatus {
+                        replica: None,
                         stale: source.stale,
                         pending: source.pending,
                     }),
