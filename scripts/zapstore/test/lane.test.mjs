@@ -1238,7 +1238,7 @@ test('nsec preflight: derives the account locally, binds only the approved publi
   assert.throws(() => decodeNsec('nsec1' + 'q'.repeat(10)), /well-formed nsec1/)
 })
 
-test('0.6.2 carries the reviewed listing only with its first release over the signed 0.6.1 set', () => {
+test('0.6.2 carries the reviewed listing only with its first release over the signed 0.6.1 set', async () => {
   const prior = JSON.parse(fixture('predecessor-061.json'))
   const template = loadTemplate(join(here, '..', 'release-template.json'))
   const { app, release, apk } = expectedSet(structuredClone(prior))
@@ -1268,6 +1268,21 @@ test('0.6.2 carries the reviewed listing only with its first release over the si
   const assess = (candidate = expected, events = prior) => assessRelayState({ expected: candidate, observed: events, schnorr })
   const action = (assessment, publishable = true) => publicationAction({ assessment, publishable }).action
   assert.equal(action(assess()), 'publish')
+  // Only the relay visibility changes between reads. No second write.
+  const next = await signedTransition()
+  const phase = observed => assessRelayState({ expected: next, observed, schnorr })
+  const pending = phase([next.app])
+  assert.equal(pending.outcome, 'partial')
+  assert.equal(pending.recoverable, false)
+  assert.deepEqual(pending.missing, ['release', 'apk'])
+  assert.equal(action(pending), 'fail')
+  const forever = await settleReadback(() => pending, { reads: 3, sleep: async () => {} })
+  assert.equal(forever.reads, 3)
+  assert.throws(() => requireReadbackComplete(forever.assessment))
+  const states = [assess(), pending, phase([next.app, next.release]), phase([next.app, next.release, next.apk])]
+  const result = await settleReadback(() => states.shift(), { sleep: async () => {} })
+  assert.equal(result.reads, 4)
+  assert.equal(requireReadbackComplete(result.assessment), true)
   assert.equal(action(assess(), false), 'skip')
   assert.throws(() => requireReadbackComplete(assess()), 'old metadata is never successful readback')
   assert.equal(action(assess(expected, [...prior, prior[0]])), 'fail')
@@ -1289,14 +1304,7 @@ test('0.6.2 carries the reviewed listing only with its first release over the si
 })
 
 test('0.6.2 never repairs partial events or signs twice after promotion', async () => {
-  const { app, release, apk } = await signedCopies(event => {
-    for (const tag of event.tags) {
-      if (tag[0] === 'version') tag[1] = '0.6.2-beta'
-      if (tag[0] === 'version_code') tag[1] = '48'
-      if (event.kind === 30063 && tag[0] === 'd') tag[1] = 'io.silentsuite.android@0.6.2-beta'
-    }
-    return event
-  })
+  const { app, release, apk } = await signedTransition()
   const expected = { app, release, apk }
   const action = observed => publicationAction({ assessment: assessRelayState({ expected, observed, schnorr }), publishable: true })
   for (const events of [[app], [release], [apk], [app, release], [app, apk], [release, apk]]) {
@@ -1304,3 +1312,14 @@ test('0.6.2 never repairs partial events or signs twice after promotion', async 
   }
   assert.deepEqual(action([app, release, apk]), { action: 'skip', reason: 'complete-match', verifyCdn: true })
 })
+
+function signedTransition() {
+  return signedCopies(event => {
+    for (const tag of event.tags) {
+      if (tag[0] === 'version') tag[1] = '0.6.2-beta'
+      if (tag[0] === 'version_code') tag[1] = '48'
+      if (event.kind === 30063 && tag[0] === 'd') tag[1] = 'io.silentsuite.android@0.6.2-beta'
+    }
+    return event
+  })
+}

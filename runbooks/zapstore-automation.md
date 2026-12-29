@@ -28,6 +28,9 @@ signed 0.6.1 event IDs, the new APK hash, version, certificate and commit,
 and a digest of the complete replacement app event with timestamp zero
 and platform tags in canonical order. Neither a release nor an APK event
 for the new version may already exist. A partial set requires inspection.
+The new text and image links may appear before the images are served. If
+promotion stalls, inspect relay and CDN state before any further action.
+An exact new listing alone permits bounded read-back only.
 The newest-release gate, fresh second check, normal signing and post-promotion
 read-back of all events and CDN bytes still apply. A complete match skips.
 
@@ -170,7 +173,8 @@ Sibling paths:
 | Eligible but not the newest tag | Verify-only: reconciled and CDN-checked if present, never published. |
 | Release published before assets exist | Binding fails; the next schedule retries. |
 | Tag moved / asset replaced / ruleset drift | Fails closed at binding, at `publish` drift check, and at revalidation before signing. |
-| Relay: nothing for this version, app metadata absent or exactly equal to the template | `absent` → publish (newest only). |
+| Relay: nothing for this version, app metadata absent or exactly equal to the template (except 0.6.2-beta) | `absent` → publish (newest only). |
+| Relay: 0.6.2-beta listing alone or missing | Exact new listing alone → unrecoverable partial, wait on read-back only. Missing listing → stop. Only the pinned predecessor permits first publication. |
 | Relay: nothing for this version, unapproved app metadata difference | `app-drift` → fail closed; the template must be updated by a reviewed change, or the listing reviewed by hand. |
 | Relay: exact lane set present | `complete-match` → skip, CDN verified. |
 | Relay: pre-lane set (APK without `commit` tag) whose identity tuple matches and whose release e-links it | `legacy-complete` → skip (newest or not), CDN verified, never rewritten; same-hash duplicate APK events from earlier manual publications are tolerated. The identity tuple is exact (one value each) except the release `c` tag, which is the zsp release channel, not a commit: a `vX.Y.Z-beta` release published by hand on channel `beta` (0.5.0-beta, 0.5.3-beta) matches the lane's `main`. No other channel, version shape, or cardinality is accepted, and lane-owned sets or a release without its APK still compare `c` exactly. |

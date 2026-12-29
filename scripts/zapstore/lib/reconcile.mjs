@@ -170,6 +170,13 @@ export function assessRelayState({ expected, observed, schnorr }) {
   if (sameVersionApks.length === 0 && !release) {
     if (newest > versionCode) return verdict('superseded', `no events for ${version} (code ${versionCode}); relay already carries version_code ${newest}`)
     if (version === '0.6.2-beta') {
+      // The relay can expose the new listing before the release and APK.
+      // Poll on read-back, but never let this state authorize another write.
+      if (apps.length === 1 && appDiffs.length === 0) {
+        return verdict('partial', '0.6.2 app visible before release and APK', {
+          present: { app: app.id }, missing: ['release', 'apk'], recoverable: false,
+        })
+      }
       if (!approvedListingTransition(expected, apps, releases, apks)) {
         return verdict('app-drift', '0.6.2 listing transition does not match the approved predecessor or candidate', { present: { app: app?.id }, appDiffs })
       }
