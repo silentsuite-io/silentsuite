@@ -441,14 +441,6 @@ impl Document {
         &self.components[self.main]
     }
 
-    pub(crate) fn siblings(&self, kind: &'static str) -> impl Iterator<Item = &Component> {
-        self.components
-            .iter()
-            .enumerate()
-            .filter(move |(i, part)| *i != self.main && part.is_a(kind))
-            .map(|(_, part)| part)
-    }
-
     pub(crate) fn main_mut(&mut self) -> &mut Component {
         &mut self.components[self.main]
     }
@@ -523,6 +515,15 @@ pub(crate) struct CalendarItem {
 impl CalendarItem {
     /// `component` is the kind to read, such as `VEVENT`.
     pub(crate) fn read(text: &str, component: &str) -> Option<Self> {
+        Self::read_with_siblings(text, component, |_| {})
+    }
+
+    /// Inspect other components of the same kind before discarding unrelated ones.
+    pub(crate) fn read_with_siblings(
+        text: &str,
+        component: &str,
+        inspect: impl FnOnce(&[Component]),
+    ) -> Option<Self> {
         let lines = unfold(text);
         let begin = format!("BEGIN:{component}");
         let end = format!("END:{component}");
@@ -549,6 +550,7 @@ impl CalendarItem {
             return None;
         }
         let main = found.remove(main);
+        inspect(&found);
         let uid = main.property("UID").map(|uid| uid.value.to_owned());
         let overrides = found
             .into_iter()
