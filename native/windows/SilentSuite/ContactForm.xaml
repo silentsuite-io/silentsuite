@@ -4,6 +4,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
   <local:EditorForm.Resources>
+    <Style x:Key="FieldPicker" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource Menu}">
+      <Setter Property="MaxHeight" Value="400" />
+      <Setter Property="MinWidth" Value="240" />
+    </Style>
     <Style x:Key="ContactCard" TargetType="StackPanel">
       <Setter Property="Background" Value="{ThemeResource surface}" />
       <Setter Property="BorderBrush" Value="{ThemeResource border}" />
@@ -94,6 +98,11 @@
             TextWrapping="Wrap" />
         <local:LabelEditor x:Name="LabelChips" Width="560" />
         <CheckBox x:Name="FavoriteBox" Content="Favorite" />
+      </StackPanel>
+      <StackPanel x:Name="MoreCard" Style="{StaticResource ContactCard}">
+        <StackPanel x:Name="MoreRows" Spacing="12" />
+        <Button x:Name="MoreButton" Click="OnMore" Content="More fields"
+            Style="{StaticResource QuietButton}" Foreground="{ThemeResource primary-text}" />
       </StackPanel>
     </StackPanel>
   </StackPanel>

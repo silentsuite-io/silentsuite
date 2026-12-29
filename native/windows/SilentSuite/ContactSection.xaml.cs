@@ -83,6 +83,7 @@ public sealed partial class ContactSection : Section
                 Phones = [.. draft.Phones.Select(row => row with { StoredRow = null })],
                 Emails = [.. draft.Emails.Select(row => row with { StoredRow = null })],
                 Addresses = [.. draft.Addresses.Select(row => row with { StoredRow = null })],
+                More = [.. draft.More.Select(row => row with { StoredRow = null })],
             };
             var stored = kept.Photo is PhotoEdit.Keep && details is not null
                 ? await Core.ContactPhoto(details.ContactId) : null;
@@ -120,7 +121,7 @@ public sealed partial class ContactSection : Section
         Page.Edit(new ContactForm(Core, Collections, null, new ContactDraft(
             BookId: book, ShownName: "", Prefix: "", Given: "", Middle: "", Family: "", Suffix: "",
             Company: "", Departments: [], JobTitle: "",
-            Notes: "", Phones: [], Emails: [], Addresses: [], Born: null, Labels: [], Favorite: false),
+            Notes: "", Phones: [], Emails: [], Addresses: [], More: [], Born: null, Labels: [], Favorite: false),
             new PhotoEdit.Keep()));
     }
 

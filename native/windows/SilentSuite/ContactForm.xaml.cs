@@ -69,6 +69,9 @@ public sealed partial class ContactForm : EditorForm
         NameText.Text = Picture.DisplayName = draft.ShownName;
         NameText.Visibility = VisibleIf(draft.ShownName.Length > 0);
 
+        foreach (var row in draft.More) AddMore(row);
+        MoreCard.Visibility = VisibleIf(CanWrite || more.Count != 0);
+        MoreButton.Visibility = VisibleIf(CanWrite);
         foreach (var department in draft.Departments) AddDepartment(department);
         AddDepartmentButton.Click += (_, _) => Focus(AddDepartment(null));
         foreach (var row in draft.Phones) AddRow(PhoneRows, phones, row, "phone", phoneKinds);
@@ -188,7 +191,8 @@ public sealed partial class ContactForm : EditorForm
                 "phone" => AddPhoneButton,
                 "email" => AddEmailButton,
                 "department" => AddDepartmentButton,
-                _ => AddAddressButton,
+                "address" => AddAddressButton,
+                _ => MoreButton,
             };
             add.Focus(FocusState.Programmatic);
         };
@@ -380,6 +384,9 @@ public sealed partial class ContactForm : EditorForm
         Card("PERSONAL", ("Address book", books.FirstOrDefault(b => b.Id == draft.BookId)?.Name ?? ""),
             ("Birthday", birthday), ("Notes", draft.Notes), ("Labels", string.Join(", ", draft.Labels)),
             ("Favorite", draft.Favorite ? "Yes" : ""));
+        Card("MORE FIELDS", [.. draft.More.Select(Describe)]);
+        if (opened is not null)
+            Card("OTHER FIELDS", [.. opened.OtherFields.Select(row => (row.Name, row.Value))]);
     }
 
     // --- Saving
@@ -407,6 +414,8 @@ public sealed partial class ContactForm : EditorForm
             Emails: [.. emails.Select(row => row.Read()).Where(row => row.StoredRow is not null || !IsBlank(row.Value))],
             Addresses: [.. addresses.Select(row => row.Read()).Where(row => row.StoredRow is not null
                 || !IsBlank(row.PoBox + row.SecondLine + row.Street + row.City + row.Region + row.PostalCode + row.Country))],
+            More: [.. more.Select(row => row.Read()).Where(row =>
+                row.StoredRow is not null || !IsBlank(row.Value) || !IsBlank(row.Kind))],
             Born: Born,
             Labels: LabelChips.Value,
             Favorite: FavoriteBox.IsChecked == true);
@@ -422,8 +431,9 @@ public sealed partial class ContactForm : EditorForm
         return now with
         {
             Phones = safe.Phones, Emails = safe.Emails, Addresses = safe.Addresses,
-            Departments = safe.Departments, Labels = safe.Labels,
+            Departments = safe.Departments, More = safe.More, Labels = safe.Labels,
         } != safe
+            || !now.More.SequenceEqual(safe.More)
             || !now.Departments.SequenceEqual(safe.Departments)
             || !now.Phones.SequenceEqual(safe.Phones) || !now.Emails.SequenceEqual(safe.Emails)
             || !now.Addresses.SequenceEqual(safe.Addresses) || !now.Labels.SequenceEqual(safe.Labels);
@@ -435,7 +445,7 @@ public sealed partial class ContactForm : EditorForm
         {
             var now = Read();
             return IsBlank(now.ShownName + now.Given + now.Family + now.Company)
-                ? "Enter a given name, family name, or organization." : null;
+                ? "Enter a given name, family name, or organization." : CheckMore(now.More);
         }
     }
 

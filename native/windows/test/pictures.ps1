@@ -691,6 +691,25 @@ function Take-ContactFields {
     Send '{ESC}'
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Line 'Ada Lovelace' | Out-Null
+
+    Open-Line 'Choir' 'GivenBox'
+    (Wait-Id 'MoreButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Nickname' $types::MenuItem | Out-Null
+    Take 'contacts-more'
+    Invoke-Element (Wait-Name 'Group member' $types::MenuItem)
+    Wait-For 'member focus' { $auto::FocusedElement.Current.Name -eq 'Group member' -and
+        $auto::FocusedElement.Current.ControlType -eq $types::Edit } | Out-Null
+    (Get-FocusedField).SetValue('mailto:ada@example.test')
+    (Wait-Id 'MoreButton').SetFocus()
+    Take 'contacts-group'
+    (Wait-Id 'DetailsButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Group member: mailto:ada@example.test' | Out-Null
+    Take 'contacts-group-detail'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Line 'Choir' | Out-Null
 }
 
 function Take-TaskMove {

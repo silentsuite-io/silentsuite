@@ -51,7 +51,7 @@ function New-ContactText([string] $Given, [string] $Family) {
 }
 
 $whole = 'FN:Ada Lovelace', 'N:Lovelace;Ada;;;', 'item1.TEL:+49 30 1', 'item1.X-ABLabel:Boat',
-    "PHOTO;ENCODING=b;TYPE=JPEG:$photo"
+    "PHOTO;ENCODING=b;TYPE=JPEG:$photo", 'item2.URL;TYPE=archive:https://example.test/ada', 'X-SKYPE;LANGUAGE=it:changed'
 
 # The one that the other client made still is the same item and has all that this app does not show.
 function Assert-Whole([string] $List, [string] $Uid, [string[]] $Lines) {
@@ -890,7 +890,9 @@ Check 'contacts with a real account, which the other client reads whole' {
     Open-Section 'Contacts'
     Wait-Name 'No contacts' | Out-Null
     node $otherClient contacts make
-    $uids.Ada = New-ContactText 'Ada' 'Lovelace' | node $otherClient contacts add
+    $ada = (New-ContactText 'Ada' 'Lovelace').Replace('END:VCARD',
+        "item2.URL;TYPE=archive:https://example.test/ada`r`nX-SKYPE;LANGUAGE=it:initial`r`nEND:VCARD")
+    $uids.Ada = $ada | node $otherClient contacts add
     New-ContactText 'Old' 'Card' | node $otherClient contacts add | Out-Null
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Name 'Hide Fixture contacts' $types::Button | Out-Null
@@ -903,6 +905,12 @@ Check 'contacts with a real account, which the other client reads whole' {
     Open-Line 'Ada Lovelace' 'GivenBox'
     Assert ((Get-Choice 'Kind of phone') -eq 'Boat') 'the kind on the card'
     Wait-Name 'Change photo' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'DetailsButton')
+    Wait-Name 'X-OTHER: kept' | Out-Null
+    Wait-Name 'Website (archive): https://example.test/ada' | Out-Null
+    Invoke-Element (Wait-Id 'DetailsButton')
+    Assert ((Get-Choice 'Website label') -eq 'archive') 'imported label available on its own row'
+    (Get-Pattern (Wait-Name 'Instant messaging' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('changed')
     Set-Text 'CompanyBox' 'Engine Ltd'
     Invoke-Element (Wait-Id 'AddEmailButton')
     Wait-For 'the new address to have the focus' { $auto::FocusedElement.Current.Name -eq 'Email address' } | Out-Null
@@ -922,11 +930,18 @@ Check 'contacts with a real account, which the other client reads whole' {
     Invoke-Element (Wait-Id 'AddAddressButton')
     (Get-Pattern (Wait-Name 'PO box' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('Box 42')
     (Get-Pattern (Wait-Name 'Address line 2' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('Floor 3')
+    (Wait-Id 'MoreButton').SetFocus()
+    Send '{ENTER}'
+    Invoke-Element (Wait-Name 'Role' $types::MenuItem)
+    Wait-For 'role focus' { $auto::FocusedElement.Current.Name -eq 'Role' -and
+        $auto::FocusedElement.Current.ControlType -eq $types::Edit } | Out-Null
+    (Get-FocusedField).SetValue('Engineer')
     Save-Editor
     Wait-Line 'Grace Hopper' | Out-Null
     Wait-Stored 'N:Hopper;Grace;Brewster' 'contacts'
     $card = (Get-Stored 'N:Hopper;Grace;Brewster' 'contacts').content
     Assert ($card.Contains('ORG:Engine Lab;Research\; Maps') -and $card.Contains(':Box 42;Floor 3;;;;;')) 'structured vCard components'
+    Assert ($card.Contains('ROLE:Engineer')) 'additional property stored on the same vCard'
     Save-Screenshot 'real-contacts'
     Open-Line 'Grace Hopper' 'GivenBox'
     Invoke-Element (Wait-Id 'DeleteButton')

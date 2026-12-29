@@ -2069,15 +2069,109 @@ Check 'the contact list' {
     Invoke-Element (Wait-Name 'Add Ada Lovelace to favorites' $types::Button)
     Wait-Name 'Remove Ada Lovelace from favorites' $types::Button | Out-Null
     Assert (-not (Wait-Name 'Add Old Card to favorites' $types::Button).Current.IsEnabled) 'no changes to a card that cannot be changed'
-    Open-Line 'Choir' 'GivenBox'
+    Open-Line 'Old Card' 'GivenBox'
     Wait-Name 'Contact (read-only)' | Out-Null
-    Assert (-not (Find-Id 'PhotoButton')) 'nothing to change in a group'
+    Assert (!(Find-Id 'PhotoButton') -and !(Find-Id 'MoreButton') -and !(Find-Id 'SaveButton')) 'old card stays read-only'
 }
 
 function Get-ContactValues([string] $Name) {
     Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Name)) |
         Where-Object { $_.Current.ControlType -eq $types::Edit } |
         ForEach-Object { Get-Pattern $_ ([Windows.Automation.ValuePattern]::Pattern) }
+}
+
+function Add-ContactField([string] $Name, [string] $Value) {
+    (Wait-Id 'MoreButton').SetFocus()
+    Send '{ENTER}'
+    Invoke-Element (Wait-Name $Name $types::MenuItem)
+    Wait-For "$Name ready to type" { $auto::FocusedElement.Current.Name -eq $Name -and
+        $auto::FocusedElement.Current.ControlType -eq $types::Edit } | Out-Null
+    (Get-FocusedField).SetValue($Value)
+}
+
+Check 'group member edits keep the other rows and a new group appears as a group' {
+    Open-Section 'Contacts'
+    Open-Line 'Choir' 'GivenBox'
+    Assert (@(Get-ContactValues 'Contact kind')[0].Current.Value -eq 'group') 'Choir starts as a group'
+    (Wait-Id 'MoreButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Nickname' $types::MenuItem | Out-Null
+    Assert (!(Find-Name 'Contact kind' $types::MenuItem)) 'only one kind'
+    Send '{ESC}'
+    Wait-For 'Escape closes only the field menu' { (Find-Id 'MoreButton').Current.HasKeyboardFocus } | Out-Null
+    Send '{ENTER}'
+    Wait-Name 'Nickname' $types::MenuItem | Out-Null
+    Send '{END}'
+    Wait-For 'last field reached by keyboard' {
+        $auto::FocusedElement.Current.Name -eq 'Mailing label' -and !$auto::FocusedElement.Current.IsOffscreen
+    } | Out-Null
+    Send '{HOME}{ENTER}'
+    Wait-For 'first field ready' { $auto::FocusedElement.Current.Name -eq 'Nickname' -and
+        $auto::FocusedElement.Current.ControlType -eq $types::Edit } | Out-Null
+    (Get-FocusedField).SetValue('Singers')
+    Add-ContactField 'Group member' 'mailto:first@example.test'
+    Add-ContactField 'Group member' 'mailto:second@example.test'
+    Save-Editor
+    Open-Line 'Choir' 'GivenBox'
+    $members = @(Get-ContactValues 'Group member')
+    Assert ($members.Count -eq 2 -and $members[0].Current.Value -eq 'mailto:first@example.test' -and
+        $members[1].Current.Value -eq 'mailto:second@example.test') 'both saved members'
+    $members[1].SetValue('mailto:third@example.test')
+    Invoke-Element (Wait-Name 'Remove Group member' $types::Button)
+    Wait-For 'focus after removing the first member' { (Find-Id 'MoreButton').Current.HasKeyboardFocus } | Out-Null
+    Save-Editor
+    Open-Line 'Choir' 'GivenBox'
+    $members = @(Get-ContactValues 'Group member')
+    Assert ($members.Count -eq 1 -and $members[0].Current.Value -eq 'mailto:third@example.test') 'edited member survived removal'
+    Invoke-Element (Wait-Id 'DetailsButton')
+    foreach ($line in 'Contact kind: group', 'Nickname: Singers', 'Group member: mailto:third@example.test') {
+        Wait-Name $line | Out-Null
+    }
+    Send '{ESC}'
+    Wait-For 'no draft prompt after preview' { !(Find-Id 'SaveButton') } | Out-Null
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'CompanyBox' 'Book club'
+    Add-ContactField 'Contact kind' 'group'
+    Add-ContactField 'Group member' 'mailto:reader@example.test'
+    Save-Editor
+    Assert ((Wait-Line 'Book club').Current.Name -match '^Book club, group(,|$)') 'new group announced'
+    Open-Line 'Book club' 'GivenBox'
+    Assert (@(Get-ContactValues 'Group member')[0].Current.Value -eq 'mailto:reader@example.test') 'new group member saved'
+}
+
+Check 'labels and social profile validation protect the draft' {
+    Open-Section 'Contacts'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Add-ContactField 'Website' 'https://example.test/work'
+    $websiteLabel = Get-Pattern (Wait-Name 'Website label' $types::ComboBox) ([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $websiteLabel.Expand()
+    (Get-Pattern (Wait-Name 'Work' $types::ListItem) ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    $websiteLabel.Collapse()
+    Wait-For 'website label' { (Get-Choice 'Website label') -eq 'Work' } | Out-Null
+    (Wait-Id 'MoreButton').SetFocus()
+    Send '{ENTER}'
+    Invoke-Element (Wait-Name 'Social profile' $types::MenuItem)
+    Wait-For 'network first' { $auto::FocusedElement.Current.Name -eq 'Social network' -and
+        $auto::FocusedElement.Current.ControlType -eq $types::Edit } | Out-Null
+    @(Get-ContactValues 'Social profile')[0].SetValue('ada')
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Enter a profile URL or fill in the social network first to use a username.' | Out-Null
+    @(Get-ContactValues 'Social network')[0].SetValue('Example')
+    Save-Editor
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Invoke-Element (Wait-Id 'DetailsButton')
+    Wait-Name 'Website (Work): https://example.test/work' | Out-Null
+    Wait-Name 'Social profile (Example): ada' | Out-Null
+    Invoke-Element (Wait-Id 'DetailsButton')
+    (Wait-Name 'Website' $types::Edit).SetFocus()
+    (Get-FocusedField).SetValue('')
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Enter a value for Website or remove the field.' | Out-Null
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-For 'discarded only the unsaved value' { !(Find-Id 'SaveButton') } | Out-Null
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Assert (@(Get-ContactValues 'Website')[0].Current.Value -eq 'https://example.test/work') 'restored website'
 }
 
 Check 'structured contact fields survive preview, save and unrelated edits' {
@@ -2127,7 +2221,7 @@ Check 'structured contact fields survive preview, save and unrelated edits' {
     Wait-For 'discarded removal' { -not (Find-Id 'GivenBox') } | Out-Null
     Open-Line 'Front Desk' 'GivenBox'
     Assert ((Get-Pattern (Wait-Id 'MiddleBox') ([Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly -and
-        !(Find-Id 'AddDepartmentButton') -and !(Find-Id 'AddAddressButton')) 'read-only fields stay protected'
+        !(Find-Id 'AddDepartmentButton') -and !(Find-Id 'AddAddressButton') -and !(Find-Id 'MoreButton')) 'read-only fields stay protected'
 }
 
 Check 'changing a contact' {
@@ -3307,7 +3401,7 @@ Check 'the keyboard reaches everything, and everything has a name' {
     Invoke-Element (Wait-Id 'AddAddressButton')
     Test-View 'Contact' 'CloseButton', 'PhotoButton', 'GivenBox', 'AddPhoneButton', 'AddAddressButton', 'CompanyBox',
         'NotesBox', 'FavoriteBox', 'Phone number', 'Street', 'Remove address', 'MiddleBox', 'AddDepartmentButton',
-        'PO box', 'Address line 2', 'DetailsButton'
+        'PO box', 'Address line 2', 'DetailsButton', 'MoreButton'
     Assert-NoGaps
 }
 

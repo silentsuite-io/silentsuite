@@ -452,7 +452,7 @@ public sealed partial class ItemEditor : UserControl
         if (ChoosingNotebook || Messages.IsAsking || form is EventForm { ZoneOpen: true } or NoteForm { NotebookOpen: true }
             or TaskForm { ListOpen: true }) return;
         args.Handled = true;
-        if (noteActions is { } menu)
+        if ((noteActions ?? (form as ContactForm)?.FieldMenu) is { } menu)
         {
             menu.Hide();
             return;
