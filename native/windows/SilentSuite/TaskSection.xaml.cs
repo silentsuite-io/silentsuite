@@ -38,7 +38,7 @@ public sealed partial class TaskSection : Section
     private protected override CoreChange CollectionsChange => CoreChange.Tasks;
     private protected override CoreChange ItemsChange => CoreChange.Tasks;
 
-    private protected override Task<ItemList[]> ReadCollections() => Core.TaskLists();
+    private protected override async Task<Collection[]> ReadCollections() => Lists(await Core.TaskLists());
 
     private protected override async Task LoadItems()
     {

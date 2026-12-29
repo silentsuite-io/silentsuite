@@ -230,7 +230,7 @@ public sealed partial class WeekView : UserControl
             for (var lane = 0; lane < places[i].Lanes; lane++) lanes.ColumnDefinitions.Add(new ColumnDefinition());
             lanes.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(places[i].Lanes / 19d, GridUnitType.Star) });
             Place(lanes, button, 0, places[i].Lane);
-            if (item.CanMove) ConnectSelection(button, column, item);
+            if (item.CanMove && buttons.CalendarOf(item).Provider is null) ConnectSelection(button, column, item);
             area.Children.Add(lanes);
         }
     }

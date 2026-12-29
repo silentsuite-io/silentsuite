@@ -906,6 +906,9 @@ function Take-SignIn {
     Send-Name 'connected'
     Wait-Event 'Stand-up' | Out-Null
     if ($width -eq 768 -and (Find-Name 'Collapse sidebar')) { Click-On 'Collapse sidebar' }
+    $provider = Wait-Id 'ProviderCalendar0'
+    Assert ($provider.Current.Name -eq 'Studio' -and $provider.Current.HelpText -eq 'Out of date · View only · Pending changes (2)') 'provider status ready'
+    Take 'calendar-connected'
     Open-Preferences 'Import'
     Wait-Name 'Studio' | Out-Null
     Wait-Id 'ManageConnections' | Out-Null

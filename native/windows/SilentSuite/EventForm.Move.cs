@@ -23,6 +23,12 @@ public sealed partial class EventForm
     internal void Connect(MainPage page)
     {
         Owner = page;
+        if (connected)
+        {
+            ConnectedHint.Text = page.Translate("Connected event") + " · " + page.Translate("View only");
+            ConnectedHint.Visibility = Visibility.Visible;
+            AutomationProperties.GetDescribedBy(TitleBox).Add(ConnectedHint);
+        }
         moveOwner = page.TaskSession;
     }
 

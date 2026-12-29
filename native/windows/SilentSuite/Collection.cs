@@ -11,6 +11,7 @@ internal sealed partial class Collection(ItemList item, bool isShown, bool isLoc
 {
     private static readonly Dictionary<string, SolidColorBrush> brushes = [];
 
+    public ProviderStatus? Provider { get; init; }
     public string Id => item.Id;
     public string Name => item.Name;
     public string Hex => item.Color;

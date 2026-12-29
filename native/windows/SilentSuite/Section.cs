@@ -34,7 +34,18 @@ public abstract partial class Section : UserControl
     private protected abstract CoreChange CollectionsChange { get; }
     private protected abstract CoreChange ItemsChange { get; }
 
-    private protected abstract Task<ItemList[]> ReadCollections();
+    private protected abstract Task<Collection[]> ReadCollections();
+
+    // Only mark individual lists read-only when others can be changed.
+    private protected Collection[] Lists(ItemList[] lists)
+    {
+        var writable = lists.Any(c => c.CanWrite);
+        return [.. lists.Select(list => ListFor(list, writable))];
+    }
+
+    private protected Collection ListFor(ItemList list, bool anyWritable, ProviderStatus? provider = null) =>
+        new(list, !hidden.Contains(list.Id), anyWritable && !list.CanWrite) { Provider = provider };
+
     private protected abstract Task LoadItems();
     internal abstract void ShowItems();
 
@@ -83,10 +94,8 @@ public abstract partial class Section : UserControl
         }
         var read = await ReadCollections();
         if (request != latestLists) return;
-        // If nothing can be changed at all, that is about the account, and a note says it.
-        var canWrite = read.Any(c => c.CanWrite);
-        Collections = [.. read.Select(c => new Collection(c, !hidden.Contains(c.Id), canWrite && !c.CanWrite))];
-        New.IsEnabled = canWrite;
+        Collections = read;
+        New.IsEnabled = read.Any(c => c.CanWrite);
         Page.ShowCollections(this);
         ShowItems();
     }

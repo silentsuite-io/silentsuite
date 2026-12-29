@@ -41,7 +41,7 @@ public sealed partial class NoteSection : Section
     private protected override Button New => NewButton;
     private protected override CoreChange CollectionsChange => CoreChange.Notes;
     private protected override CoreChange ItemsChange => CoreChange.Notes;
-    private protected override Task<ItemList[]> ReadCollections() => Core.Notebooks();
+    private protected override async Task<Collection[]> ReadCollections() => Lists(await Core.Notebooks());
 
     internal void ShowSetup(string? message, bool retry, bool ready)
     {

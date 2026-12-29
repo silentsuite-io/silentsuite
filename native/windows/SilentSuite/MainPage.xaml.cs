@@ -299,6 +299,11 @@ public sealed partial class MainPage : UserControl
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
 
         ShowEndedBanner();
+        if (Current is CalendarSection calendar && calendar.Collections.Any(c => c.Provider is not null))
+        {
+            calendar.ShowProviders();
+            ShowLists();
+        }
         Tasks.ShowLock(isLocked);
         Contacts.ShowLock(isLocked);
         if (EditorArea.Content is ItemEditor modal) modal.SetContactLocked(isLocked);
@@ -893,7 +898,10 @@ public sealed partial class MainPage : UserControl
     private void ShowLists()
     {
         Side.AllowListCreation(CanManageLists && !SetupPending);
-        Side.ShowLists(place, Current?.Collections ?? [], Current?.Preferred, listId => Current?.CountOf(listId),
+        var lists = Current?.Collections ?? [];
+        if (Current is CalendarSection calendar && !calendar.CanShowProviders)
+            lists = [.. lists.Where(list => list.Provider is null)];
+        Side.ShowLists(place, lists, Current?.Preferred, listId => Current?.CountOf(listId),
             CanManageLists && !IsLocked, Notes.Filter);
         if (Current is { } section && unconfirmedLists.TryGetValue(section, out var pending)
             && section.Collections.Any(list => list.Id == pending.Id)) unconfirmedLists.Remove(section);

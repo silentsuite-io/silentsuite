@@ -90,7 +90,7 @@ public sealed partial class ContactSection : Section
     private protected override CoreChange CollectionsChange => CoreChange.Contacts;
     private protected override CoreChange ItemsChange => CoreChange.Contacts;
 
-    private protected override Task<ItemList[]> ReadCollections() => Core.AddressBooks();
+    private protected override async Task<Collection[]> ReadCollections() => Lists(await Core.AddressBooks());
 
     private protected override Task LoadItems() => latestLoad = ReadContacts();
 

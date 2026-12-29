@@ -84,6 +84,7 @@
         <TextBlock Text="DETAILS" FontSize="11" FontWeight="SemiBold" CharacterSpacing="120"
             Foreground="{ThemeResource muted}" AutomationProperties.HeadingLevel="Level2" />
       </StackPanel>
+      <TextBlock x:Name="ConnectedHint" Visibility="Collapsed" TextWrapping="Wrap" Foreground="{ThemeResource muted}" />
       <StackPanel x:Name="BirthdayLink" Visibility="Collapsed" Spacing="6">
         <TextBlock x:Name="BirthdayHint" TextWrapping="Wrap" />
         <Button x:Name="OpenBirthdayContact" Style="{StaticResource QuietButton}"

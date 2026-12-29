@@ -32,6 +32,7 @@ public sealed partial class EventForm : EditorForm
     private DateTime lastStart;
     internal override LabelEditor LabelInput => LabelChips;
     private readonly bool keptDraft;
+    private readonly bool connected;
     private bool restoreMidnight;
     internal static readonly (string Value, string Label)[] ReminderOptions =
     [
@@ -49,6 +50,7 @@ public sealed partial class EventForm : EditorForm
         this.collections = collections;
         this.opened = opened;
         original = opened?.Draft ?? draft;
+        connected = collections.Any(c => c.Id == original.CalendarId && c.Provider is not null);
         shown = draft;
         this.keptDraft = keptDraft;
         InitializeComponent();
@@ -146,7 +148,7 @@ public sealed partial class EventForm : EditorForm
 
     internal override string Kind => "event";
     internal override bool IsNew => opened is null;
-    internal override bool CanWrite => opened?.CanWrite ?? true;
+    internal override bool CanWrite => !connected && (opened?.CanWrite ?? true);
     internal override string? Revision => opened?.Revision;
     internal bool HasTitle => !string.IsNullOrWhiteSpace(title.Value);
     internal override Control FirstField => TitleBox;

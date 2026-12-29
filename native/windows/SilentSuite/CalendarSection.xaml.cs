@@ -5,6 +5,7 @@ using Windows.System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
@@ -36,6 +37,7 @@ public sealed partial class CalendarSection : Section
         };
         DatePickerFlyout.Closed += (_, _) => PickerArrow.Symbol = "chevron-down";
         Results.ItemsSource = results;
+        ActualThemeChanged += (_, _) => ShowProviders();
         Month.DayPicked += date =>
         {
             if (Page.IsEditing) return;
@@ -79,8 +81,74 @@ public sealed partial class CalendarSection : Section
     private protected override CoreChange CollectionsChange => CoreChange.Calendars;
     private protected override CoreChange ItemsChange => CoreChange.Events;
 
-    private protected override async Task<ItemList[]> ReadCollections() =>
-        [.. (await Core.Calendars()).Select(c => new ItemList(c.Id, c.Name, c.Color, c.CanWrite))];
+    private protected override async Task<Collection[]> ReadCollections()
+    {
+        // Keep metadata and permissions in the same versioned read, including count-only changes.
+        var calendars = await Core.Calendars();
+        var writable = calendars.Any(c => c.Provider is null && c.CanWrite);
+        return [.. calendars.Select(c => ListFor(
+            new ItemList(c.Id, c.Name, c.Color, c.Provider is null && c.CanWrite), writable, c.Provider))];
+    }
+
+    internal bool CanShowProviders => !Page.IsLocked &&
+        Page.TaskSession is SessionState.SignedIn { Hosted: true, Access: not AccountAccess.Unconfirmed };
+
+    internal void ShowProviders()
+    {
+        var rows = ProviderRows.Children;
+        var index = 0;
+        if (CanShowProviders)
+        {
+            foreach (var list in Collections)
+            {
+                if (list.Provider is not { } status) continue;
+                // The core includes this suffix on real stale snapshots for plain list consumers.
+                const string suffix = " (out of date)";
+                var label = status.Stale && list.Name.EndsWith(suffix, StringComparison.Ordinal)
+                    ? list.Name[..^suffix.Length] : list.Name;
+                if (string.IsNullOrWhiteSpace(label)) label = Page.Translate("Connected calendar");
+                var hint = status.Stale ? Page.Translate("Out of date · View only") : Page.Translate("View only");
+                if (status.Pending > 0) hint += $" · {Page.Translate("Pending changes")} ({status.Pending})";
+
+                // Preserve keyboard focus on a count-only refresh or a toggle from either location.
+                var box = index < rows.Count ? (CheckBox)rows[index] : null;
+                if (box is null || (string)box.Tag != list.Id)
+                {
+                    if (box is not null) rows.RemoveAt(index);
+                    box = new CheckBox { Tag = list.Id, HorizontalAlignment = HorizontalAlignment.Stretch };
+                    AutomationProperties.SetAutomationId(box, $"ProviderCalendar{index}");
+                    box.Checked += OnProviderChanged;
+                    box.Unchecked += OnProviderChanged;
+                    rows.Insert(index, box);
+                }
+                var text = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                text.Inlines.Add(new Run { Text = label });
+                text.Inlines.Add(new Run { Text = "  " + hint, Foreground = (Brush)Application.Current.Resources["muted"] });
+                box.Content = text;
+                box.IsChecked = list.IsShown;
+                AutomationProperties.SetName(box, label);
+                AutomationProperties.SetHelpText(box, hint);
+                index++;
+            }
+        }
+        while (rows.Count > index) rows.RemoveAt(rows.Count - 1);
+        ProviderArea.Visibility = VisibleIf(index > 0);
+    }
+
+    private void OnProviderChanged(object sender, RoutedEventArgs e)
+    {
+        var box = (CheckBox)sender;
+        var list = Collections.FirstOrDefault(c => c.Provider is not null && c.Id == (string)box.Tag);
+        if (list is null || list.IsShown == box.IsChecked) return; // Rendering or sidebar update.
+        if (!IsLoaded || !CanShowProviders || Page.IsEditing)
+        {
+            box.IsChecked = list.IsShown;
+            return;
+        }
+        list.IsShown = box.IsChecked == true;
+        Toggle(list);
+        Page.ShowCollections(this);
+    }
 
     internal override async Task<EditorForm?> FormFor(WaitingChange change)
     {
@@ -342,6 +410,7 @@ public sealed partial class CalendarSection : Section
 
     internal override void ShowItems()
     {
+        ShowProviders();
         ShowResults();
         if (days.Length == 0) return;
         var focused = XamlRoot is null ? null : (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;

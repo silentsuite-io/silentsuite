@@ -46,6 +46,7 @@ public sealed partial class ListRow : UserControl
             NewInBook.Click += (_, _) => createNote(list);
         }
         Star.Symbol = isDefault ? "star" : "";
+        if (list.Provider is not null) MenuButton.Visibility = Visibility.Collapsed;
         AutomationProperties.SetName(MenuButton, $"Open {list.Name} actions");
         if (isDefault) AutomationProperties.SetFullDescription(ShowButton, $"Default {place.List}");
         AutomationProperties.SetHelpText(ShowButton, list.Hint);

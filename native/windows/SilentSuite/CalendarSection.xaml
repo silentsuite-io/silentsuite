@@ -186,6 +186,10 @@
         <ColumnDefinition Width="*" MaxWidth="448" />
       </Grid.ColumnDefinitions>
       <StackPanel>
+        <ScrollViewer x:Name="ProviderArea" MaxHeight="112" Margin="0,0,0,10" Visibility="Collapsed"
+            IsTabStop="False" HorizontalContentAlignment="Stretch">
+          <StackPanel x:Name="ProviderRows" Spacing="4" />
+        </ScrollViewer>
         <TextBox x:Name="SearchBox" CornerRadius="12" AutomationProperties.Name="Search events" PlaceholderText="Search events..."
             Style="{StaticResource SearchField}" TextChanged="OnSearch" KeyDown="OnSearchInput">
           <TextBox.KeyboardAccelerators>

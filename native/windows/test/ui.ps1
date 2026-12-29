@@ -2679,6 +2679,7 @@ Check 'a read-only calendar cannot be changed' {
     Open-Agenda
     Open-Event 'Office closed'
     Assert (-not (Find-Id 'AddReminder')) 'no reminder edits in a read-only calendar'
+    Assert (-not (Find-Id 'ConnectedHint')) 'ordinary shared events have no provider hint'
     Assert (-not (Find-Id 'SaveButton')) 'no save button'
     Assert (-not (Find-Id 'DeleteButton')) 'no delete button'
     $title = Get-Pattern (Wait-Id 'TitleBox') ([Windows.Automation.ValuePattern]::Pattern)
@@ -3456,6 +3457,31 @@ Check 'empty account offers import without taking over and Settings can reopen i
     Assert (-not (Find-Id 'BringData') -and -not (Find-Id 'WelcomeFiles')) 'no first account offer in the next account'
 }
 
+Check 'connected calendar visibility is shared with the sidebar and hidden on lock' {
+    Wait-Event 'Stand-up' | Out-Null
+    Assert (-not (Find-Id 'ProviderCalendar0')) 'ordinary calendars have no connection status'
+    Switch-Account 'connected'
+    Wait-Event 'Stand-up' | Out-Null
+    $row = Wait-Id 'ProviderCalendar0'
+    Assert ($row.Current.Name -eq 'Studio' -and $row.Current.HelpText -eq 'Out of date · View only · Pending changes (2)') 'one label, freshness, permission and pending count'
+    Assert ($row.Current.BoundingRectangle.Bottom -le (Wait-Id 'SearchBox').Current.BoundingRectangle.Top) 'provider appears above search'
+    Assert ((Test-On 'ProviderCalendar0') -and -not (Find-Name 'Open Studio actions')) 'visible without provider actions'
+    $row.SetFocus()
+    Send ' '
+    Wait-Name 'Show Studio' $types::Button | Out-Null
+    Assert (-not (Test-On 'ProviderCalendar0')) 'keyboard hides the calendar'
+    Assert ($auto::FocusedElement.Current.AutomationId -eq 'ProviderCalendar0') 'focus stays on the checkbox'
+    Invoke-Element (Wait-Name 'Show Studio' $types::Button)
+    Wait-For 'sidebar toggle reflected above search' { Test-On 'ProviderCalendar0' } | Out-Null
+    Wait-Name 'Hide Studio' $types::Button | Out-Null
+    Hide-List 'Studio'
+    New-Event 'locked later'
+    Wait-Closed
+    Wait-Name 'Connect to the internet to see your data.' | Out-Null
+    Assert (-not (Find-Id 'ProviderCalendar0') -and -not (Find-Name 'Studio') -and
+        -not (Find-Name 'Show Studio') -and -not (Find-Name 'Hide Studio')) 'lock conceals even hidden provider names'
+}
+
 Check 'connected calendars use the current account and support keyboard refresh' {
     Choose-Page 'Settings'
     (Wait-Id 'SettingsImport').SetFocus()
@@ -3486,6 +3512,7 @@ Check 'connected calendars use the current account and support keyboard refresh'
     Assert (-not (Find-Name 'People with access · Team holidays · Calendar')) 'hosted accounts cannot leave'
     Switch-Account 'offline'
     Wait-Event 'Stand-up' | Out-Null
+    Assert (-not (Find-Id 'ProviderCalendar0') -and -not (Find-Name 'Studio')) 'calendar status belongs to the previous account'
     Open-Preferences 'Import'
     Wait-Name 'Could not load connected calendars. Check your connection and refresh.' | Out-Null
     Assert (-not (Find-Name 'Studio') -and -not (Find-Id 'ManageConnections')) 'no old account data or actions on failure'
