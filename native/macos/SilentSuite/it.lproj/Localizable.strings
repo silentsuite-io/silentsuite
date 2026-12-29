@@ -150,3 +150,9 @@
 "Free trial, %lld days left. Subscription details" = "Prova gratuita, restano %lld giorni. Dettagli abbonamento";
 "· 1 day left" = "· Resta 1 giorno";
 "· %lld days left" = "· Restano %lld giorni";
+"Your free trial ended." = "La tua prova gratuita è terminata.";
+"Your access ended." = "Il tuo accesso è terminato.";
+"Your data is safe and read-only." = "I tuoi dati sono al sicuro e in sola lettura.";
+"Subscribe" = "Abbonati";
+"Export data" = "Esporta dati";
+"Export your data" = "Esporta i tuoi dati";

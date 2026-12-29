@@ -73,6 +73,9 @@ struct SettingsDetail: View {
                 }
             case .subscription:
                 card("Subscription") {
+                    if let notice = model.endedNotice {
+                        EndedMessage(model: model, state: state, notice: notice, inCard: true)
+                    }
                     value("Account access", access)
                     value("Your plan", status)
                     if account.showsFreePlan(model, state) {

@@ -392,6 +392,69 @@ private struct PageTools: View {
     }
 }
 
+/// Only the trial has a known history. Access alone says nothing about a previous subscription.
+struct EndedMessage: View {
+    let model: AppModel
+    let state: WindowState
+    let notice: EndedNotice
+    let inCard: Bool
+
+    var body: some View {
+        let title = state.language.string(notice == .trial ? "Your free trial ended." : "Your access ended.")
+        let detail = state.language.string("Your data is safe and read-only.")
+        if inCard {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: title).paragraph(.base, .semibold)
+                    .accessibilityIdentifier("ended-title")
+                Text(verbatim: detail).paragraph(.sm).foregroundStyle(Look.muted)
+                link(.export, "Export your data")
+                    .buttonStyle(Bare())
+            }
+        } else {
+            Banner(icon: .lock, multiline: true) {
+                Text(verbatim: "\(title) \(detail)")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("ended-banner")
+                HStack(spacing: 12) {
+                    link(.subscription, notice == .trial ? "Subscribe" : "Subscription")
+                        .buttonStyle(Bare())
+                        .help(Text(state.language.text("Subscription")))
+                    link(.export, "Export data")
+                }
+                .fixedSize()
+            }
+        }
+    }
+
+    private func link(_ topic: SettingsTopic, _ label: LocalizedStringResource) -> some View {
+        let owner = model.preferences
+        let session = model.session
+        return Button {
+            guard state.canOpenAccountSettings(model), model.preferences === owner,
+                  model.session == session, model.endedNotice == notice else { return }
+            state.area = .settings
+            state.settingsTopic = topic
+        } label: {
+            if topic == .subscription {
+                Text(state.language.text(label)).line(.sm, .semibold)
+                    .foregroundStyle(Color(light: 0xffffff, dark: 0x451a03))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .panel(Color(light: 0xb45309, dark: 0xfbbf24), line: .clear, radius: Look.Radius.lg)
+                    .focusMark(gap: 2, color: Color(light: 0x92400e, dark: 0xfcd34d))
+            } else if inCard {
+                Text(state.language.text(label)).line(.sm, .medium)
+                    .foregroundStyle(Look.primaryText)
+                    .frame(minHeight: 44).contentShape(.rect).focusMark()
+            } else {
+                Text(state.language.text(label))
+            }
+        }
+        .disabled(!state.canOpenAccountSettings(model) ||
+                  (state.area == .settings && state.settingsTopic == topic))
+        .accessibilityIdentifier("ended-" + topic.rawValue)
+    }
+}
+
 /// Why the whole account cannot be changed, if it cannot, and changes that wait.
 private struct AccessBar: View {
     let model: AppModel
@@ -451,7 +514,13 @@ private struct AccessBar: View {
     @ViewBuilder private var access: some View {
         switch model.session {
         case .signedIn(_, _, _, .readOnly, _):
-            bar(.lock) { Text("This account is read-only.") }
+            if let notice = model.endedNotice {
+                if state.area != .settings || state.settingsTopic != .subscription {
+                    EndedMessage(model: model, state: state, notice: notice, inCard: false)
+                }
+            } else {
+                bar(.lock) { Text("This account is read-only.") }
+            }
         // The core asks the hosted service before it syncs, so the answer is there when it is done.
         case .signedIn(_, _, _, .unconfirmed, _)
             where !model.isLocked && model.sync.map({ $0.phase != .syncing }) ?? false:

@@ -61,24 +61,16 @@ struct Sidebar: View {
         .accessibilityLabel("Main navigation")
     }
 
-    private var canOpenTrial: Bool {
-        state.editor == nil && !state.editorHasChanges && !state.hasQuickTaskDraft &&
-            state.listEditing.field == nil && !state.listEditing.busy && state.listConfirmation == nil &&
-            state.firstImport == nil && state.importSelection == nil && model.importID == nil &&
-            !state.choosingFreePlan && model.offlineCopyTarget == nil && !state.isSigningInAgain &&
-            !state.isAskingToQuit && !state.isChecking && state.changing.isEmpty
-    }
-
     private func trialLink(_ trial: TrialStatus) -> some View {
         let owner = model.preferences
         let title = state.language.text(trial.label)
         return SidebarRow(icon: .info, title: title, isCollapsed: state.isCollapsed,
                           trialLabel: state.language.text(trial.spoken)) {
-            guard canOpenTrial, model.preferences === owner, model.activeTrial == trial else { return }
+            guard state.canOpenAccountSettings(model), model.preferences === owner, model.activeTrial == trial else { return }
             state.area = .settings
             state.settingsTopic = .subscription
         }
-        .disabled(!canOpenTrial)
+        .disabled(!state.canOpenAccountSettings(model))
         .help(Text(title))
         .accessibilityIdentifier("trial-status")
     }

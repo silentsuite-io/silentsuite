@@ -74,9 +74,15 @@ final class AppModel {
     @ObservationIgnored private var taskSearch = ""
     @ObservationIgnored private var contactSearch = ""
 
+    private var ended: (session: SessionState, notice: EndedNotice)?
+    var endedNotice: EndedNotice? {
+        guard let ended, session == ended.session, !isLocked, !preferences.signingOut else { return nil }
+        return ended.notice
+    }
+
     private var trial: TrialStatus?
     @ObservationIgnored private var trialDeadline: Task<Void, Never>?
-    @ObservationIgnored private var trialTask: Task<Void, Never>?
+    @ObservationIgnored private var noticeTask: Task<Void, Never>?
 
     var activeTrial: TrialStatus? {
         guard let trial, session == trial.session, !isLocked, !preferences.signingOut,
@@ -91,14 +97,25 @@ final class AppModel {
     }
 
     /// The local notice may change without a new lastSynced value. Only core decides eligibility.
-    func refreshTrial() {
-        trialTask?.cancel()
-        trialTask = nil
+    func refreshAccessNotices() {
+        noticeTask?.cancel()
+        noticeTask = nil
         // Keep the current deadline armed even if the next read takes us past it.
         if activeTrial == nil { clearTrial() }
-        guard let session, case .signedIn(_, _, true, .readWrite, _) = session, !isLocked else { return }
+        if endedNotice == nil { ended = nil }
+        guard let session, case .signedIn(_, _, true, let access, _) = session, !isLocked else { return }
         let owner = preferences
-        trialTask = Task { [weak self, client] in
+        if access == .readOnly {
+            noticeTask = Task { [weak self, client] in
+                let result = try? await client.endedNotice(session: session)
+                guard !Task.isCancelled, let self, self.session == session, self.preferences === owner,
+                      !self.isLocked else { return }
+                self.ended = result.map { (session, $0) }
+            }
+            return
+        }
+        guard access == .readWrite else { return }
+        noticeTask = Task { [weak self, client] in
             let start = ContinuousClock().now
             let result = try? await client.trialCountdown(session: session)
             guard !Task.isCancelled, let self, self.session == session, self.preferences === owner,
@@ -117,7 +134,7 @@ final class AppModel {
                 catch { return }
                 guard !Task.isCancelled else { return }
                 self?.trial = nil
-                self?.refreshTrial()
+                self?.refreshAccessNotices()
             }
         }
     }
@@ -221,7 +238,7 @@ final class AppModel {
             case .sync:
                 let last = sync?.lastSynced
                 await readSync()
-                refreshTrial()
+                refreshAccessNotices()
                 if sync?.lastSynced != last { preferences.read(self) }
                 if !listChoices.failed { await listChoices.load(self) }
                 comeUp()
@@ -266,13 +283,14 @@ final class AppModel {
                 listChoices = ListChoices()
                 preferences = AccountPreferences()
             }
-            refreshTrial()
+            refreshAccessNotices()
             await listChoices.load(self)
             if account != nil { preferences.read(self) }
             reminders.follow(session)
             comeUp()
         } catch {
-            trialTask?.cancel()
+            noticeTask?.cancel()
+            ended = nil
             clearTrial()
             failed = true
         }

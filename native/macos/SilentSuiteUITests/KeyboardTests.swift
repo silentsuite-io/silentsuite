@@ -13,6 +13,26 @@ final class KeyboardTests: AppTestCase {
         XCTFail("Expected keyboard focus on \(id)")
     }
 
+    func testEndedAccountLinksByKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        changeAccount(to: "access-ended", in: app)
+        for id in ["ended-subscription", "ended-export"] {
+            XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 5))
+            for _ in 0..<45 {
+                if controls().contains(where: { $0.hasFocus && $0.text.contains(id) }) { break }
+                app.typeKey(.tab, modifierFlags: [])
+            }
+            waitForFocus(id)
+            app.typeKey(.return, modifierFlags: [])
+            if id == "ended-subscription" {
+                XCTAssertTrue(text("Your access ended.", in: app).waitForExistence(timeout: 5))
+                XCTAssertFalse(app.staticTexts["ended-banner"].exists)
+            }
+        }
+        XCTAssertTrue(app.staticTexts["settings-heading-export"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["ended-banner"].exists)
+    }
+
     func testCompactTrialByKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         changeAccount(to: "trial", in: app)

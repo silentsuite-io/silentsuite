@@ -83,6 +83,15 @@ final class WindowState {
     var language = AppLanguage.en {
         didSet { preferences?.set(language.rawValue, forKey: "appLanguage") }
     }
+
+    func canOpenAccountSettings(_ model: AppModel) -> Bool {
+        editor == nil && !editorHasChanges && !hasQuickTaskDraft &&
+            listEditing.field == nil && !listEditing.busy && listConfirmation == nil &&
+            firstImport == nil && importSelection == nil && model.importID == nil &&
+            !choosingFreePlan && model.offlineCopyTarget == nil && !isSigningInAgain &&
+            !isAskingToQuit && !isChecking && changing.isEmpty
+    }
+
     var settingsTopic: SettingsTopic?
     var choosingFreePlan = false
     var hasQuickTaskDraft = false

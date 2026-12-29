@@ -659,6 +659,65 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(app.buttons["settings-security"].isEnabled)
     }
 
+    func testEndedNoticeFollowsHostedSessionAndProtectsCalendarDraft() {
+        let app = launchDemo()
+        let banner = app.staticTexts["ended-banner"]
+        let subscription = app.buttons["ended-subscription"]
+        let export = app.buttons["ended-export"]
+        changeAccount(to: "trial-ended", in: app)
+        XCTAssertTrue(text("Your free trial ended. Your data is safe and read-only.", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(subscription.label, "Subscribe")
+        XCTAssertFalse(app.buttons["trial-status"].exists)
+        app.buttons["Add calendar"].click()
+        let field = app.textFields["list-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("Draft")
+        XCTAssertTrue(subscription.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        XCTAssertFalse(export.isEnabled)
+        XCTAssertEqual(field.value as? String, "Draft")
+        app.buttons["cancel-list"].click()
+        XCTAssertTrue(export.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        export.click()
+        XCTAssertTrue(app.staticTexts["settings-heading-export"].waitForExistence(timeout: 5))
+        XCTAssertTrue(banner.exists)
+        XCTAssertFalse(export.isEnabled)
+        subscription.click()
+        XCTAssertTrue(text("Your free trial ended.", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Your data is safe and read-only.", in: app).exists)
+        XCTAssertFalse(banner.exists)
+        XCTAssertFalse(subscription.exists)
+        XCTAssertEqual(export.label, "Export your data")
+        app.buttons["settings-region"].click()
+        app.buttons["Deutsch"].click()
+        XCTAssertTrue(subscription.wait(for: \.label, toEqual: "Abonnieren", timeout: 5))
+        XCTAssertEqual(export.label, "Daten exportieren")
+        app.buttons["Italiano"].click()
+        XCTAssertTrue(subscription.wait(for: \.label, toEqual: "Abbonati", timeout: 5))
+        XCTAssertEqual(export.label, "Esporta dati")
+        app.buttons["English"].click()
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "access-ended", in: app)
+        XCTAssertTrue(text("Your access ended. Your data is safe and read-only.", in: app).waitForExistence(timeout: 5))
+        XCTAssertEqual(subscription.label, "Subscription")
+        changeAccount(to: "read-only", in: app)
+        XCTAssertTrue(text("This account is read-only.", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(banner.exists)
+        XCTAssertFalse(subscription.exists)
+        app.typeKey(",", modifierFlags: .command)
+        let topic = app.buttons["settings-subscription"]
+        XCTAssertTrue(topic.waitForExistence(timeout: 5))
+        topic.click()
+        XCTAssertTrue(text("Account access", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("This account is read-only.", in: app).exists)
+        XCTAssertFalse(app.staticTexts["ended-title"].exists)
+        XCTAssertFalse(export.exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "trial-ended", server: "https://sync.example.com", in: app)
+        XCTAssertFalse(banner.exists)
+        XCTAssertFalse(subscription.exists)
+        XCTAssertFalse(export.exists)
+    }
+
     func testTrialFollowsHostedLoginAndProtectsDraft() {
         let app = launchDemo()
         let trial = app.buttons["trial-status"]

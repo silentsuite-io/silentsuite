@@ -607,6 +607,31 @@ final class PictureTests: AppTestCase {
             XCTAssertTrue(text("Account access", in: app).waitForExistence(timeout: 5))
             take("settings-trial", width: width)
         }
+        func takeEnded(width: Int) {
+            for name in ["trial-ended", "access-ended"] {
+                app.typeKey("1", modifierFlags: [.command, .option])
+                changeAccount(to: name, shows: nil, in: app)
+                let subscription = app.buttons["ended-subscription"]
+                XCTAssertTrue(subscription.waitForExistence(timeout: 5))
+                let compact = width == 768
+                let toggle = app.buttons[compact ? "Collapse sidebar" : "Expand sidebar"]
+                if toggle.exists { toggle.click() }
+                XCTAssertTrue(app.buttons[compact ? "Expand sidebar" : "Collapse sidebar"].waitForExistence(timeout: 5))
+                XCTAssertEqual(window.frame.width, CGFloat(width), accuracy: 1)
+                let banner = app.staticTexts["ended-banner"]
+                let export = app.buttons["ended-export"]
+                XCTAssertTrue(window.frame.contains(banner.frame))
+                XCTAssertLessThanOrEqual(banner.frame.maxX, subscription.frame.minX)
+                XCTAssertLessThanOrEqual(subscription.frame.maxX, export.frame.minX)
+                XCTAssertTrue(window.frame.contains(export.frame))
+                take(name, width: width)
+                subscription.click()
+                XCTAssertTrue(app.staticTexts["ended-title"].waitForExistence(timeout: 5))
+                XCTAssertFalse(banner.exists)
+                XCTAssertTrue(export.isHittable)
+                take("settings-" + name, width: width)
+            }
+        }
         func takeSignIn(width: Int) {
             signOut(app)
             let username = app.textFields["username"]
@@ -632,6 +657,7 @@ final class PictureTests: AppTestCase {
         takeConnections(width: 1280)
         takeFreePlan(width: 1280)
         takeTrial(width: 1280)
+        takeEnded(width: 1280)
         takeSignIn(width: 1280)
 
         app.launchArguments = ["--demo", "--narrow-window"]
@@ -699,6 +725,7 @@ final class PictureTests: AppTestCase {
         takeConnections(width: 768)
         takeFreePlan(width: 768)
         takeTrial(width: 768)
+        takeEnded(width: 768)
         takeSignIn(width: 768)
     }
 }
