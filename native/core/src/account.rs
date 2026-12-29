@@ -1788,9 +1788,10 @@ mod tests {
                 .create_account(url.into(), name, pass, false)
                 .is_err());
         }
-        let other = store.folder.0.join("server");
+        let other = store.folder.0.join("offline").join("server");
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("other.db"), b"unreadable").unwrap();
+        assert_eq!(account.wipes.store_files(), [other.join("other.db")]);
         assert_eq!(
             account.create_account(own.into(), email, &password, false),
             Err(CoreError::WaitingChanges { count: 1 })
