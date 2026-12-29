@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// A separate sender on the disposable Mac test server. Its fingerprint is the independent
-// comparison value for the receiving app. No account or invitation is reused by other tests.
+// Separate accounts on the disposable Mac test server. The first sender's fingerprint
+// is the independent comparison value for the receiving app.
 import assert from 'node:assert/strict'
 import { lookup } from 'node:dns/promises'
 import { createRequire } from 'node:module'
@@ -31,4 +31,19 @@ for (const [type, name, role] of [
   await manager.upload(collection)
   await invites.invite(collection, recipient, pubkey, role)
 }
+// Seed a separate accepted share before the test harness starts counting writes.
+const { SS_FIXTURE_MEMBER_OWNER: owner, SS_FIXTURE_MEMBER: member } = process.env
+assert.match(owner, /@example\.test$/)
+assert.match(member, /@example\.test$/)
+const admin = await Etebase.Account.signup({ username: owner, email: owner }, password, SYNC_A)
+const reader = await Etebase.Account.signup({ username: member, email: member }, password, SYNC_A)
+const calendars = admin.getCollectionManager()
+const calendar = await calendars.create('etebase.vevent', { name: 'Member calendar', color: '#3b82f6' }, '')
+await calendars.upload(calendar)
+const incoming = reader.getInvitationManager()
+await admin.getInvitationManager().invite(calendar, member, incoming.pubkey, Etebase.CollectionAccessLevel.ReadOnly)
+const { data } = await incoming.listIncoming()
+assert.equal(data.length, 1)
+await incoming.accept(data[0])
+
 console.log(Etebase.getPrettyFingerprint(invites.pubkey).replace(/\s/g, ''))

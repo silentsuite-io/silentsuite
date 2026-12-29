@@ -304,6 +304,27 @@ final class ServerTests: AppTestCase {
         XCTAssertFalse(review.exists)
         XCTAssertEqual(shared.count, 1)
         try signal("inbox-refreshed", expecting: "1,1")
+
+        shared.firstMatch.click()
+        let leave = app.buttons["sharing-leave"]
+        XCTAssertTrue(leave.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["sharing-add"].exists)
+        leave.click()
+        XCTAssertTrue(text("Leave shared Peer calendar? This removes it from this account.", in: app)
+            .waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
+        try signal("leave-back", expecting: "0")
+        leave.click()
+        app.buttons["sharing-confirm"].click()
+        XCTAssertTrue(text("Left Peer calendar.", in: app).waitForExistence(timeout: 60))
+        XCTAssertTrue(app.buttons["sharing-new"].waitForExistence(timeout: 30))
+        XCTAssertEqual(shared.count, 0)
+        try signal("leave-left", expecting: "1")
+        refresh.click()
+        XCTAssertTrue(app.buttons["sharing-new"].waitForExistence(timeout: 30))
+        XCTAssertEqual(shared.count, 0)
+        try signal("leave-refreshed", expecting: "1")
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
@@ -593,6 +614,100 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(share.waitForExistence(timeout: 30))
         XCTAssertEqual(pending.count, 3)
         try signal("sharing-refreshed", expecting: "3")
+
+        calendar.click()
+        let cancel = app.buttons["sharing-cancel-invite"]
+        XCTAssertTrue(cancel.waitForExistence(timeout: 10))
+        XCTAssertEqual(cancel.label, "Cancel invite for \(recipient)")
+        cancel.click()
+        XCTAssertTrue(text("Cancelled the invite for \(recipient) to Fixture calendar.", in: app)
+            .waitForExistence(timeout: 60))
+        XCTAssertTrue(share.waitForExistence(timeout: 30))
+        XCTAssertEqual(pending.count, 2)
+        XCTAssertFalse(calendar.exists)
+        try signal("outgoing-cancel", expecting: "1")
+        app.buttons["sharing-refresh"].click()
+        XCTAssertTrue(share.waitForExistence(timeout: 30))
+        XCTAssertEqual(pending.count, 2)
+        try signal("outgoing-refreshed", expecting: "1")
+        app.buttons["sharing-all"].click()
+        XCTAssertTrue(calendar.waitForExistence(timeout: 10))
+        XCTAssertEqual(calendar.label, "Fixture calendar · Only you")
+        let birthdays = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'sharing-row-' AND label BEGINSWITH 'Birthdays · '")).firstMatch
+        XCTAssertTrue(birthdays.waitForExistence(timeout: 10))
+        birthdays.click()
+        XCTAssertFalse(app.buttons["sharing-leave"].exists)
+        XCTAssertFalse(app.buttons["sharing-remove"].exists)
+        XCTAssertFalse(app.buttons["sharing-add"].exists)
+        XCTAssertFalse(cancel.exists)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
+    func testVerifySharingMembers() throws {
+        let owner = try setting("MEMBER_OWNER")
+        let member = try setting("MEMBER")
+        let app = launch()
+        try signIn(app, user: "MEMBER_OWNER")
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 60))
+        isolatedOwner = owner
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(app.checkBoxes["Member calendar"].waitForExistence(timeout: 60))
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-sharing"].click()
+        let ready = app.buttons["sharing-new"]
+        let row = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'sharing-row-' AND label == %@", "Member calendar · \(member)")).firstMatch
+        let role = app.popUpButtons["sharing-role"]
+        let confirm = app.buttons["sharing-confirm"]
+        let remove = app.buttons["sharing-remove"]
+        func open(_ access: String) {
+            XCTAssertTrue(ready.waitForExistence(timeout: 60))
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            row.click()
+            XCTAssertTrue(role.waitForExistence(timeout: 10))
+            XCTAssertEqual(role.value as? String, access)
+            XCTAssertEqual(remove.label, "Remove \(member)")
+            XCTAssertFalse(app.buttons["sharing-leave"].exists)
+        }
+        open("Read-only")
+        pick("Read/write", from: "sharing-role", in: app)
+        XCTAssertTrue(text("\(member) can now edit Member calendar.", in: app).waitForExistence(timeout: 60))
+        try signal("members-editor", expecting: "1,0")
+        open("Read/write")
+        pick("Admin", from: "sharing-role", in: app)
+        XCTAssertTrue(text("Make \(member) an admin of Member calendar? Admins can invite and remove people, including you.",
+                           in: app).waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(role.value as? String, "Read/write")
+        try signal("members-back", expecting: "1,0")
+        pick("Admin", from: "sharing-role", in: app)
+        confirm.click()
+        XCTAssertTrue(text("\(member) is now an admin of Member calendar.", in: app).waitForExistence(timeout: 60))
+        try signal("members-admin", expecting: "2,0")
+        open("Admin")
+        remove.click()
+        XCTAssertTrue(text("Remove \(member) from Member calendar? Removing someone does not revoke a key they already received.",
+                           in: app).waitForExistence(timeout: 5))
+        app.buttons["sharing-back"].click()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        try signal("members-keep", expecting: "2,0")
+        remove.click()
+        confirm.click()
+        XCTAssertTrue(text("Removed \(member) from Member calendar.", in: app).waitForExistence(timeout: 60))
+        XCTAssertTrue(ready.waitForExistence(timeout: 30))
+        XCTAssertFalse(row.exists)
+        try signal("members-removed", expecting: "2,1")
+        app.buttons["sharing-refresh"].click()
+        XCTAssertTrue(ready.waitForExistence(timeout: 30))
+        XCTAssertFalse(row.exists)
+        app.buttons["sharing-all"].click()
+        let privateCalendar = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'sharing-row-' AND label == 'Member calendar · Only you'")).firstMatch
+        XCTAssertTrue(privateCalendar.waitForExistence(timeout: 10))
+        try signal("members-refreshed", expecting: "2,1")
         signOut(app)
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }

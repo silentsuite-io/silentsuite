@@ -21,6 +21,7 @@ private enum SharingRead<Item> {
 }
 
 private struct SharingRow: Identifiable {
+    let snapshot: UUID
     let list: SharingList
     let name: String
     var people: SharingRead<SharingMember> = .loading
@@ -65,6 +66,14 @@ struct SharingSettings: View {
         let single: Bool
     }
 
+    private struct Review: Identifiable {
+        let id = UUID()
+        let row: SharingRow
+        let change: SharingChange
+        let warning: SharingChange.Warning
+    }
+
+    @State private var review: Review?
     @State private var invite: Presentation?
     @State private var refresh = 0
     @State private var displayed: Request?
@@ -92,6 +101,79 @@ struct SharingSettings: View {
 
     private var writable: Bool {
         canShare && !loading && !failed && displayed == request && checkedGeneration == model.listGeneration
+    }
+
+    private var canManage: Bool {
+        guard writable, let sync = model.sync, sync.waitingChanges == 0, model.waiting.isEmpty,
+              sync.copyState == .kept || sync.copyState == .notKept else { return false }
+        return !model.preferences.busy
+    }
+
+    private func canOffer(_ change: SharingChange, on row: SharingRow) -> Bool {
+        guard canManage, !row.list.managed else { return false }
+        switch change {
+        case .leave:
+            return !row.administered && !row.invites.isLoading && !row.invites.didFail
+        case .cancel(let sent):
+            return row.canInvite && sent.listId == row.id && !sent.username.isEmpty
+        case .member(let member, let role):
+            return row.canInvite && !member.username.isEmpty && member.username != model.username && role != member.role
+        }
+    }
+
+    private func allowed(_ change: SharingChange, on row: SharingRow) -> Bool {
+        guard let current = rows.first(where: { $0.id == row.id }), current.snapshot == row.snapshot,
+              current.list == row.list, canOffer(change, on: current) else { return false }
+        switch change {
+        case .leave: return true
+        case .cancel(let sent): return current.invites.items.contains(sent)
+        case .member(let member, _): return current.people.items.contains(member)
+        }
+    }
+
+    private func propose(_ change: SharingChange, on row: SharingRow) {
+        guard !state.navigationBlocked, review == nil, invite == nil, allowed(change, on: row) else { return }
+        if let warning = change.warning(row.name) {
+            review = Review(row: row, change: change, warning: warning)
+        } else {
+            apply(change, on: row)
+        }
+    }
+
+    private func apply(_ change: SharingChange, on row: SharingRow) {
+        guard !state.navigationBlocked, let key = request, allowed(change, on: row) else { return }
+        let owner = model.preferences
+        // Use the same window and quit interlock as sending an invite. Retire this snapshot
+        // before releasing it, including when the server's acknowledgement was lost.
+        state.sendingInvitation = true
+        Task {
+            defer { state.sendingInvitation = false }
+            guard request == key, model.preferences === owner else { return }
+            guard allowed(change, on: row) else {
+                owner.invitationResults = [change.result(.refused, for: row.name)]
+                refresh += 1
+                return
+            }
+            let status: ListStatus
+            do {
+                switch change {
+                case .cancel(let sent):
+                    status = try await model.client.cancelInvitation(session: key.session, sent: sent)
+                case .member(let member, let role):
+                    status = try await model.client.changeMember(session: key.session, listId: row.id,
+                                                                 member: member, newRole: role)
+                case .leave:
+                    status = try await model.client.leaveList(session: key.session, list: row.list)
+                }
+            } catch let error as CoreError {
+                if case .Internal = error { status = .unconfirmed } else { status = .refused }
+            } catch {
+                status = .unconfirmed
+            }
+            guard model.preferences === owner else { return }
+            owner.invitationResults = [change.result(status, for: row.name)]
+            refresh += 1
+        }
     }
 
     private func readInbox(_ key: Request?) async {
@@ -132,6 +214,7 @@ struct SharingSettings: View {
             inbox = .loading
             displayed = nil
             invite = nil
+            review = nil
             rows = []
             return
         }
@@ -145,6 +228,7 @@ struct SharingSettings: View {
             return
         }
         invite = nil
+        review = nil
         expanded = nil
         showAll = false
         rows = []
@@ -156,6 +240,7 @@ struct SharingSettings: View {
             loading = false
             return
         }
+        let snapshot = UUID()
         var counts: [ListKind: Int] = [:]
         var used: [ListKind: Set<String>] = [:]
         rows = inventory.map { list in
@@ -169,12 +254,12 @@ struct SharingSettings: View {
                 number += 1
                 title = "\(base) (\(number))"
             }
-            return SharingRow(list: list, name: title)
+            return SharingRow(snapshot: snapshot, list: list, name: title)
         }
         let sent = try? await model.client.sentInvitations(session: key.session)
         guard current() else { return }
         let grouped = sent.map { Dictionary(grouping: $0, by: \.listId) }
-        for index in rows.indices where rows[index].administered {
+        for index in rows.indices where !rows[index].list.managed {
             let id = rows[index].id
             rows[index].invites = grouped.map { SharingRead.ready($0[id] ?? []) } ?? .failed
         }
@@ -300,6 +385,21 @@ struct SharingSettings: View {
                 heading("sharing.unknownMembers").accessibilityIdentifier("sharing-unavailable")
             }
         }
+        .disabled(state.sendingInvitation)
+        .onChange(of: canManage) { _, ready in
+            if !ready { review = nil }
+        }
+        .sheet(item: $review) { item in
+            if review?.id == item.id && allowed(item.change, on: item.row) {
+                SharingWarning(language: language, warning: item.warning, cancel: {
+                    if review?.id == item.id { review = nil }
+                }, confirm: {
+                    guard review?.id == item.id else { return }
+                    review = nil
+                    apply(item.change, on: item.row)
+                })
+            }
+        }
         .task(id: read) { await load(read) }
         .task(id: inboxRequest) { await readInbox(inboxRequest) }
         .sheet(item: $invite) { item in
@@ -401,6 +501,30 @@ struct SharingSettings: View {
         return ""
     }
 
+    @ViewBuilder private func memberControls(_ member: SharingMember, on row: SharingRow) -> some View {
+        if canOffer(.member(member, nil), on: row) {
+            HStack(spacing: 8) {
+                Text(verbatim: member.username).paragraph(.sm)
+                Spacer(minLength: 0)
+                Picker(selection: Binding(get: { member.role }, set: { propose(.member(member, $0), on: row) })) {
+                    ForEach([SharingRole.reader, .editor, .admin], id: \.self) { choice in
+                        Text(verbatim: role(choice)).tag(choice)
+                    }
+                } label: { Text(language.text("Access for \(member.username)")) }
+                .labelsHidden().pickerStyle(.menu).fixedSize()
+                // Recreate the popup from the confirmed role when an admin warning closes.
+                .id(review?.id)
+                .accessibilityIdentifier("sharing-role")
+                Button { propose(.member(member, nil), on: row) } label: { Text(language.text("sharing.remove")) }
+                    .buttonStyle(WebButton(isSmall: true))
+                    .accessibilityLabel(Text(language.text("Remove \(member.username)")))
+                    .accessibilityIdentifier("sharing-remove")
+            }
+        } else {
+            Text(verbatim: member.username + " · " + role(member.role)).paragraph(.sm)
+        }
+    }
+
     @ViewBuilder private func collection(_ row: SharingRow) -> some View {
         let name = row.name
         let open = expanded == row.id
@@ -427,11 +551,18 @@ struct SharingSettings: View {
                 } else if !row.administered {
                     Text(language.text("Shared with you · \(role(row.list.role)). Only its admins can change who has access."))
                         .paragraph(.sm).accessibilityIdentifier("sharing-incoming")
+                    if canOffer(.leave, on: row) {
+                        Button { propose(.leave, on: row) } label: { Text(language.text("sharing.leave")) }
+                            .buttonStyle(WebButton(isSmall: true))
+                            .accessibilityIdentifier("sharing-leave")
+                    } else if row.invites.didFail {
+                        Text(language.text("sharing.unknownInvites")).paragraph(.sm).foregroundStyle(Look.dangerText)
+                    }
                 } else {
                     heading("sharing.people")
                     Text(verbatim: language.string("sharing.you") + " · " + role(.admin)).paragraph(.sm)
                     ForEach(Array(row.people.items.enumerated()), id: \.offset) { _, member in
-                        Text(verbatim: member.username + " · " + role(member.role)).paragraph(.sm)
+                        memberControls(member, on: row)
                     }
                     if row.people.didFail {
                         Text(language.text("sharing.unknownOthers")).paragraph(.sm).foregroundStyle(Look.dangerText)
@@ -442,7 +573,18 @@ struct SharingSettings: View {
                     if !row.invites.items.isEmpty || row.invites.didFail || row.invites.isLoading {
                         heading("sharing.invitesYouSent")
                         ForEach(row.invites.items, id: \.invitationId) { invite in
-                            Text(verbatim: recipient(invite) + " · " + role(invite.role)).paragraph(.sm)
+                            HStack {
+                                Text(verbatim: recipient(invite) + " · " + role(invite.role)).paragraph(.sm)
+                                if canOffer(.cancel(invite), on: row) {
+                                    Spacer()
+                                    Button { propose(.cancel(invite), on: row) } label: {
+                                        Text(language.text("sharing.cancel"))
+                                    }
+                                    .buttonStyle(WebButton(isSmall: true))
+                                    .accessibilityLabel(Text(language.text("Cancel invite for \(invite.username)")))
+                                    .accessibilityIdentifier("sharing-cancel-invite")
+                                }
+                            }
                         }
                         if row.invites.didFail {
                             Text(language.text("sharing.unknownInvites")).paragraph(.sm).foregroundStyle(Look.dangerText)

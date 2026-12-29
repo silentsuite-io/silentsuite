@@ -31,6 +31,8 @@ const settings = {
   SS_FIXTURE_RECIPIENT: 'macos-recipient@example.test',
   SS_FIXTURE_INBOX_USER: 'macos-inbox@example.test',
   SS_FIXTURE_INBOX_SENDER: 'macos-inbox-sender@example.test',
+  SS_FIXTURE_MEMBER_OWNER: 'macos-member-owner@example.test',
+  SS_FIXTURE_MEMBER: 'macos-member@example.test',
   SS_FIXTURE_MOVE_USER: 'macos-move@example.test',
   SS_FIXTURE_ZONE_USER: 'macos-zone@example.test',
   SS_FIXTURE_SPLIT_USER: 'macos-split@example.test',
@@ -189,6 +191,21 @@ try {
     request.method === 'POST' && request.path.endsWith('/invitation/outgoing/')).length)
   for (const step of ['cancelled', 'verified', 'sent', 'multiple', 'refreshed']) {
     actions.set(prefix + 'sharing-' + step, invites)
+  }
+  const membership = () => {
+    const changes = requests().slice(before).filter(request => request.path.includes('/member/'))
+    return ['PATCH', 'DELETE'].map(method => changes.filter(request => request.method === method).length).join(',')
+  }
+  for (const step of ['editor', 'back', 'admin', 'keep', 'removed', 'refreshed']) {
+    actions.set(prefix + 'members-' + step, membership)
+  }
+  for (const step of ['back', 'left', 'refreshed']) {
+    actions.set(prefix + 'leave-' + step, () => String(requests().slice(before).filter(request =>
+      request.method === 'POST' && request.path.endsWith('/member/leave/')).length))
+  }
+  for (const step of ['cancel', 'refreshed']) {
+    actions.set(prefix + 'outgoing-' + step, () => String(requests().slice(before).filter(request =>
+      request.method === 'DELETE' && request.path.includes('/invitation/outgoing/')).length))
   }
   const answers = () => {
     const incoming = requests().slice(before).filter(request => request.path.includes('/invitation/incoming/'))

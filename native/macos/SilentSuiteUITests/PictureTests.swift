@@ -173,6 +173,14 @@ final class PictureTests: AppTestCase {
             let share = app.buttons["sharing-new"]
             XCTAssertTrue(share.waitForExistence(timeout: 5))
             take("settings-sharing", width: width)
+            let holidays = app.buttons["sharing-row-holidays"]
+            holidays.click()
+            let leave = app.buttons["sharing-leave"]
+            XCTAssertTrue(leave.waitForExistence(timeout: 5))
+            XCTAssertTrue(window.frame.contains(leave.frame))
+            take("settings-sharing-one", width: width)
+            holidays.click()
+            XCTAssertTrue(leave.waitForNonExistence(timeout: 5))
             share.click()
             let recipient = app.textFields["invite-recipient"]
             XCTAssertTrue(recipient.waitForExistence(timeout: 5))

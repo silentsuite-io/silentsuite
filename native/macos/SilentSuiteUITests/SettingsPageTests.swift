@@ -796,7 +796,14 @@ final class SettingsPageTests: AppTestCase {
         activate("sharing-row-holidays")
         let detail = app.staticTexts["sharing-incoming"]
         XCTAssertTrue(detail.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Leave"].exists)
+        activate("sharing-leave")
+        let confirm = app.buttons["sharing-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Leave shared Team holidays? This removes it from this account.", in: app).exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(detail.exists)
+        XCTAssertFalse(app.staticTexts["sharing-result-0"].exists)
         XCTAssertFalse(app.buttons["sharing-add"].exists)
         activate("sharing-row-holidays")
         XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
@@ -807,6 +814,8 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(text("You · Admin", in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Invite"].exists)
         XCTAssertTrue(app.buttons["sharing-add"].exists)
+        XCTAssertFalse(app.buttons["Leave"].exists)
+        XCTAssertFalse(app.buttons["sharing-leave"].exists)
         app.buttons["sharing-refresh"].click()
         XCTAssertTrue(personal.waitForNonExistence(timeout: 5))
         XCTAssertTrue(all.waitForExistence(timeout: 5))
@@ -814,6 +823,21 @@ final class SettingsPageTests: AppTestCase {
         app.buttons["sharing-security"].click()
         XCTAssertTrue(app.staticTexts["Account fingerprint"].waitForExistence(timeout: 5))
         XCTAssertFalse(all.exists)
+    }
+
+    func testSharingDoesNotOfferLeaveWithPendingChanges() {
+        let app = launchDemo()
+        create("waiting for plan", in: app)
+        saveWithoutAnswer(in: app)
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-sharing"].click()
+        let refresh = app.buttons["sharing-refresh"]
+        XCTAssertTrue(refresh.waitForExistence(timeout: 5))
+        XCTAssertTrue(refresh.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        app.buttons["sharing-row-holidays"].click()
+        XCTAssertTrue(app.staticTexts["sharing-incoming"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["sharing-leave"].exists)
+        XCTAssertFalse(app.buttons["sharing-confirm"].exists)
     }
 
     func testSharingReadsStayWithTheConfirmedLogin() {
@@ -827,6 +851,13 @@ final class SettingsPageTests: AppTestCase {
             app.typeKey(",", modifierFlags: .command)
             app.buttons["settings-sharing"].click()
         }
+        func cannotLeave() {
+            incoming.click()
+            XCTAssertTrue(app.staticTexts["sharing-incoming"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["sharing-leave"].exists)
+            XCTAssertFalse(app.buttons["Leave"].exists)
+            incoming.click()
+        }
         func noInbox() {
             XCTAssertFalse(app.buttons["inbox-review"].exists)
             XCTAssertFalse(app.buttons["inbox-decline"].exists)
@@ -838,8 +869,10 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(refresh.wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssertFalse(app.buttons["sharing-new"].exists)
         noInbox()
+        cannotLeave()
         open("read-only")
         XCTAssertTrue(all.waitForExistence(timeout: 5))
+        cannotLeave()
         XCTAssertTrue(all.wait(for: \.label, toEqual: "Not shared (8)", timeout: 10))
         all.click()
         let personal = app.buttons["sharing-row-personal"]
@@ -854,6 +887,7 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(refresh.waitForExistence(timeout: 5))
         XCTAssertTrue(refresh.wait(for: \.isEnabled, toEqual: true, timeout: 10))
         XCTAssertEqual(incoming.label, "Team holidays · Shared with you · Read-only")
+        cannotLeave()
         XCTAssertFalse(all.exists)
         XCTAssertEqual(personal.label, "Personal · Couldn’t check who has access")
         personal.click()
