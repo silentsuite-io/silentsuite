@@ -924,6 +924,7 @@ pub struct FreeLists {
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct PlanNote {
+    /// Opaque selection key. Never compare with a desktop NoteEntry ID.
     pub id: String,
     pub title: String,
     pub selected: bool,
