@@ -115,7 +115,7 @@ impl Read {
             let page = manager.list(TYPE, Some(&options)).map_err(|e| open.failure(&e))?;
             for root in page.data() {
                 // Older servers also return memberships without a type here.
-                if root.is_deleted() || root.access_level() != CollectionAccessLevel::Admin
+                if !root.has_explicit_type() || root.is_deleted() || root.access_level() != CollectionAccessLevel::Admin
                     || root.collection_type().ok().as_deref() != Some(TYPE)
                 {
                     self.roots.remove(root.uid());
@@ -172,7 +172,7 @@ impl Read {
         // A change during pagination invalidates the entire generation, including
         // access checks and the control record from which the epoch was read.
         let fresh = manager.fetch(id, None).map_err(|e| open.failure(&e))?;
-        if fresh.uid() != id || !matches!(fresh.verify(), Ok(true)) || fresh.is_deleted()
+        if !fresh.has_explicit_type() || fresh.uid() != id || !matches!(fresh.verify(), Ok(true)) || fresh.is_deleted()
             || fresh.collection_type().ok().as_deref() != Some(TYPE)
             || fresh.access_level() != CollectionAccessLevel::Admin
             || fresh.etag() != root.etag() || fresh.stoken() != root.stoken()
