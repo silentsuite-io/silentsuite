@@ -45,11 +45,11 @@ public sealed partial class SettingsPage
             }
             if (request != detailRequest) return;
             if (kind == ListKind.Note && lists.Length == 0) continue;
-            available |= lists.Length > 0;
+            available |= counts.Sum() > 0;
             AddExport(kind, lists, counts);
         }
         ExportAll.IsEnabled = available;
-        ExportMessage = available ? "" : "No lists are available. Sync again, then export.";
+        ExportMessage = available ? "" : "No items are available. Sync again, then export.";
     }
 
     private void AddExport(ListKind kind, ItemList[] lists, List<long> counts)
@@ -87,8 +87,8 @@ public sealed partial class SettingsPage
             var count = index < 0 ? counts.Sum() : counts[index];
             caption.Text = $"Export {title} ({count} {unit}{(count == 1 ? "" : "s")})";
             AutomationProperties.SetName(button, caption.Text);
-            // A notebook with no notes still has a folder in the ZIP.
-            button.IsEnabled = count > 0 || (kind == ListKind.Note && lists.Length > 0);
+            // Empty notebooks keep their folder when exporting a selection with notes.
+            button.IsEnabled = count > 0;
         };
         box.SelectedIndex = 0;
         button.Click += (_, _) => Export(kind, id);

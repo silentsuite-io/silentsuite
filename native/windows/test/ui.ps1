@@ -3049,7 +3049,7 @@ Check 'export from Settings shows counts and cancelling the save picker writes n
     Cancel-ExportPicker '^1001\|silentsuite-export(\.zip)?$'
 }
 
-Check 'an empty notebook can be saved as a folder in its own ZIP' {
+Check 'an empty notebook disables export until another notebook is chosen' {
     Open-Section 'Notes'
     Wait-Line 'Planning' | Out-Null
     Invoke-Element (Wait-Name 'Add notebook' $types::Button)
@@ -3060,12 +3060,13 @@ Check 'an empty notebook can be saved as a folder in its own ZIP' {
     Invoke-Element (Wait-Id 'SettingsExport')
     Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
     Select-Item 'ExportNoteList' 'Empty Book'
-    Wait-For 'empty notebook export enabled' {
+    Wait-For 'empty notebook export disabled' {
         $button = (Find-Id 'ExportNote').Current
-        $button.Name -eq 'Export Notes (0 notes)' -and $button.IsEnabled
+        $button.Name -eq 'Export Notes (0 notes)' -and -not $button.IsEnabled
     } | Out-Null
+    Select-Item 'ExportNoteList' 'Personal Notes'
     Invoke-Element (Wait-Id 'ExportNote')
-    Cancel-ExportPicker '^1001\|silentsuite-notes-empty-book(\.zip)?$'
+    Cancel-ExportPicker '^1001\|silentsuite-notes-personal-notes(\.zip)?$'
 }
 
 Check 'offline copy is opt-in and does not lose queued edits' {
