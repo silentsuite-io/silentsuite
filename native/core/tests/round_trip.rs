@@ -403,8 +403,12 @@ fn check_private_links(client: &CoreClient, link: NoteContactLink) {
         contact_id: link.contact_id.clone(),
     };
     wait_until("idle before move", || phase(client) == SyncPhase::Idle);
-    let request = client.set_note_link(owner.clone(), moving.clone(), true);
-    assert_eq!(block_on(request), Ok(ListStatus::Done));
+    // A v2 unlink must override this older link even at a lower counter.
+    other_client(
+        LISTER,
+        &["legacy-link", &moving.note_id, &moving.contact_id],
+        "",
+    );
     assert_eq!(read(), vec![moving.clone()]);
     let result = block_on(client.move_note(note.note_id, note.revision, target)).unwrap();
     let MoveResult::Saved { item_id } = result.outcome else {
