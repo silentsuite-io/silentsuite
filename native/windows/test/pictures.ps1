@@ -701,18 +701,25 @@ function Take-Planning {
 function Take-ContactFields {
     Open-Section 'Contacts'
     Open-Line 'Ada Lovelace' 'GivenBox'
-    Set-Text 'MiddleBox' 'Augusta'
     Take 'contacts-edit'
-    (Get-Pattern (Wait-Name 'PO box' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('42')
-    (Get-Pattern (Wait-Name 'Address line 2' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('Floor 3')
-    Invoke-Element (Wait-Id 'AddDepartmentButton')
-    Wait-For 'department focus' { $auto::FocusedElement.Current.Name -eq 'Department' } | Out-Null
-    (Get-FocusedField).SetValue('Research')
-    Take 'contacts-structured'
+    Invoke-Element (Wait-Id 'DetailsButton')
+    Wait-Name 'Edit' $types::Button | Out-Null
+    Take 'contacts-detail'
+    Invoke-Element (Wait-Id 'DetailsButton')
+    Set-Text 'MiddleBox' 'Augusta'
+    (Get-Pattern (Wait-Name 'PO box' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('412')
+    (Get-Pattern (Wait-Name 'Address line 2' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('Building B')
+    foreach ($value in 'Design; Research', 'Engines, East') {
+        (Wait-Id 'AddDepartmentButton').SetFocus()
+        Send '{ENTER}'
+        Wait-For 'department focus' { $auto::FocusedElement.Current.Name -eq 'Department' } | Out-Null
+        (Get-FocusedField).SetValue($value)
+    }
+    Take 'contacts-edit-structured'
     (Wait-Id 'DetailsButton').SetFocus()
     Send '{ENTER}'
     Wait-Name 'Middle name: Augusta' | Out-Null
-    Take 'contacts-detail'
+    Take 'contacts-detail-structured'
     Send '{ESC}'
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Line 'Ada Lovelace' | Out-Null
@@ -725,13 +732,25 @@ function Take-ContactFields {
     Invoke-Element (Wait-Name 'Group member' $types::MenuItem)
     Wait-For 'member focus' { $auto::FocusedElement.Current.Name -eq 'Group member' -and
         $auto::FocusedElement.Current.ControlType -eq $types::Edit } | Out-Null
-    (Get-FocusedField).SetValue('mailto:ada@example.test')
+    (Get-FocusedField).SetValue('mailto:ada@example.org')
     (Wait-Id 'MoreButton').SetFocus()
-    Take 'contacts-group'
+    Send '{ENTER}'
+    Invoke-Element (Wait-Name 'Website' $types::MenuItem)
+    Wait-For 'website focus' { $auto::FocusedElement.Current.Name -eq 'Website' -and
+        $auto::FocusedElement.Current.ControlType -eq $types::Edit } | Out-Null
+    (Get-FocusedField).SetValue('https://example.org/choir')
+    $websiteLabel = Get-Pattern (Wait-Name 'Website label' $types::ComboBox) ([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $websiteLabel.Expand()
+    (Get-Pattern (Wait-Name 'Work' $types::ListItem) ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    $websiteLabel.Collapse()
+    Wait-For 'website label' { (Get-Choice 'Website label') -eq 'Work' } | Out-Null
+    (Wait-Id 'MoreButton').SetFocus()
+    Take 'contacts-edit-more'
     (Wait-Id 'DetailsButton').SetFocus()
     Send '{ENTER}'
-    Wait-Name 'Group member: mailto:ada@example.test' | Out-Null
-    Take 'contacts-group-detail'
+    Wait-Name 'Group member: mailto:ada@example.org' | Out-Null
+    Wait-Name 'Website (Work): https://example.org/choir' | Out-Null
+    Take 'contacts-detail-more'
     Send '{ESC}'
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Line 'Choir' | Out-Null
