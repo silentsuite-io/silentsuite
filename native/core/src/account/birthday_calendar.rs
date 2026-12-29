@@ -213,7 +213,13 @@ impl Open {
             .chain(retired.into_iter().map(|r| (r, false)))
         {
             let items = manager.item_manager(root).map_err(|e| self.failure(&e))?;
-            let (token, rows) = self.birthday_items(&items, root.uid())?;
+            // The item cursor excludes the calendar marker. Retirement changes
+            // the collection token even when no event has changed. Bind the
+            // transaction to the collection as it was before listing its items.
+            let Some(token) = root.stoken().filter(|s| !s.is_empty()) else {
+                return Err(Failure::Other);
+            };
+            let (_, rows) = self.birthday_items(&items, root.uid())?;
             let contents = rows
                 .iter()
                 .map(|(id, item)| (id.clone(), readable(item).ok()))
@@ -263,6 +269,7 @@ impl Open {
                 || fresh.is_deleted()
                 || fresh.uid() != root.uid()
                 || fresh.etag() != root.etag()
+                || fresh.stoken() != Some(token)
                 || fingerprint(&fresh) != fingerprint(root)
                 || fresh.access_level() != root.access_level()
                 || (current && !self.other_members(&fresh, me)?.is_empty())
@@ -270,7 +277,7 @@ impl Open {
                 return Ok(BirthdayProgress::Changed);
             }
             let dependency = root.item().map_err(|_| Failure::Other)?;
-            let options = FetchOptions::new().stoken(token.as_deref());
+            let options = FetchOptions::new().stoken(Some(token));
             let sent =
                 items.transaction_deps(batch.iter(), std::iter::once(&dependency), Some(&options));
             return self.birthday_result(root, sent);
