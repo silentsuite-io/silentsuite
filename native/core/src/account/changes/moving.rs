@@ -152,7 +152,10 @@ impl RealAccount {
         }
         let key = crate::import::key(ListKind::Task, &opened.text)
             .ok_or_else(|| edit::unsupported("missing task identity"))?;
-        if self.import_index(ListKind::Task, target)?.contains_key(&key) {
+        if self
+            .import_index(ListKind::Task, target)?
+            .contains_key(&key)
+        {
             return Ok(MoveResult::Conflict);
         }
         let mut before = details.draft;
@@ -293,7 +296,9 @@ impl RealAccount {
             Ok(SaveResult::Saved) => MoveResult::Saved { item_id },
             Ok(SaveResult::Waiting { .. }) => MoveResult::RemovalPending { item_id },
             // The new task might already have acquired a child in the target list.
-            Ok(SaveResult::Refused { .. }) if kind == Kind::Task => MoveResult::CheckBoth { item_id },
+            Ok(SaveResult::Refused { .. }) if kind == Kind::Task => {
+                MoveResult::CheckBoth { item_id }
+            }
             Ok(SaveResult::Refused { reason, .. }) => {
                 let Some(open) = self.open.as_mut() else {
                     return Ok(MoveResult::CheckBoth { item_id });
