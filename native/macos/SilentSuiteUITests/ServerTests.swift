@@ -457,7 +457,7 @@ final class ServerTests: AppTestCase {
               try setting("SERVER") == "https://server.ss-fixture.test:8445" else {
             return XCTFail("Note links require the disposable sync fixture")
         }
-        let app = launch()
+        let app = launch(arguments: ["--slow-link-refresh"])
         try signIn(app, user: "NOTE_LINK_USER")
         let notes = app.buttons["Notes"].firstMatch
         XCTAssertTrue(notes.waitForExistence(timeout: 60))
@@ -577,6 +577,30 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(edit.waitForExistence(timeout: 10))
         edit.click()
         let notebook = app.popUpButtons["move-notebook"]
+        XCTAssertTrue(notebook.waitForExistence(timeout: 30))
+        XCTAssertTrue(contact.waitForExistence(timeout: 30))
+        XCTAssertTrue(contact.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+
+        let title = titleField(app)
+        let body = app.textViews["note-body"]
+        let top = [title, body, contact].map { $0.frame.minY }
+        func checkPositions() {
+            for (control, y) in zip([title, body, contact], top) {
+                XCTAssertTrue(control.exists)
+                XCTAssertEqual(control.frame.minY, y, accuracy: 1)
+            }
+        }
+        type("Updated packing notes", into: body)
+        XCTAssertFalse(contact.isEnabled)
+        checkPositions()
+        XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 30))
+        // The text is saved, but the refreshed links are still pending.
+        XCTAssertTrue(contact.exists && remove.exists)
+        XCTAssertFalse(contact.isEnabled || remove.isEnabled)
+        checkPositions()
+        XCTAssertTrue(contact.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        checkPositions()
+        XCTAssertEqual(body.value as? String, "Updated packing notes")
         XCTAssertTrue(notebook.waitForExistence(timeout: 30))
         notebook.click()
         app.menuItems["Trips"].firstMatch.click()

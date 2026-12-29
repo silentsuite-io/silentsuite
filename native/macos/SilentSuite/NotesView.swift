@@ -159,7 +159,7 @@ private struct NoteBrowser: View {
     @State private var shown: [NoteEntry] = []
     @State private var selection: String?
     @Binding var opened: String?
-    @State private var loaded: Query?
+    @State private var loaded: Refresh?
     @State private var failed = false
     @State private var retry = 0
     @FocusState private var listFocused: Bool
@@ -167,6 +167,7 @@ private struct NoteBrowser: View {
 
     private struct Refresh: Equatable {
         let query: Query
+        let session: SessionState?
         let generation: Int
     }
 
@@ -180,13 +181,19 @@ private struct NoteBrowser: View {
         Query(search: state.search, ids: books.map(\.id), retry: retry)
     }
 
+    private var requested: Refresh {
+        Refresh(query: query, session: model.session, generation: model.notesGeneration)
+    }
+
     var body: some View {
-        let request = query
-        let refresh = Refresh(query: request, generation: model.notesGeneration)
+        let refresh = requested
+        let request = refresh.query
         GeometryReader { proxy in
             let editing = state.noteInPane != nil
             let wide = editing || proxy.size.width >= notesSplitWidth
-            let current = loaded == request ? shown.first { $0.id == opened } : nil
+            // Keep the preview mounted during a same-session list refresh, with its actions disabled.
+            let sameList = loaded?.query == request && loaded?.session == model.session
+            let current = sameList ? shown.first { $0.id == opened } : nil
             HStack(spacing: 16) {
                 if wide || current == nil {
                     VStack(alignment: .leading, spacing: 8) {
@@ -203,14 +210,16 @@ private struct NoteBrowser: View {
                 }
                 if !editing, let current {
                     NotePreview(model: model, state: state, note: current, wide: wide, edit: { details in
-                        guard state.editor == nil, !model.preferences.signingOut, !state.isAskingToQuit,
-                              !state.isSigningInAgain, !state.isChecking, model.allowsNoteWrites else { return }
+                        guard loaded == requested, state.editor == nil, !model.preferences.signingOut,
+                              !state.isAskingToQuit, !state.isSigningInAgain, !state.isChecking,
+                              model.allowsNoteWrites else { return }
                         state.editor = .note(details)
                     }) {
                         opened = nil
                         listFocused = true
                     }
                     .id(current.id)
+                    .disabled(loaded != refresh)
                     .focusSection()
                 } else if wide && !editing {
                     Text(model.allowsNoteWrites ? "Select a note to edit, or create a new one." : "Select a note to read.")
@@ -233,33 +242,38 @@ private struct NoteBrowser: View {
             guard !Task.isCancelled else { return }
             // A save rebuilds the list. Keep the requested row through that
             // reload, then verify it is still in the refreshed search below.
-            if let loaded, loaded != request { opened = nil }
+            if let loaded, loaded.query != request { opened = nil }
             selection = nil
-            loaded = nil
-            shown = []
+            if loaded?.query != request || loaded?.session != refresh.session {
+                loaded = nil
+                shown = []
+            }
             failed = false
             do {
                 let entries = try await model.client.notes(search: request.search, notebookIds: request.ids)
-                guard !Task.isCancelled, request == query, refresh.generation == model.notesGeneration else { return }
+                guard !Task.isCancelled, refresh == requested else { return }
                 if let id = opened, !entries.contains(where: { $0.id == id }) { opened = nil }
                 shown = entries
-                loaded = request
+                loaded = refresh
             } catch {
-                if !Task.isCancelled && request == query { failed = true }
+                guard !Task.isCancelled, refresh == requested else { return }
+                loaded = nil
+                shown = []
+                failed = true
             }
         }
     }
 
     private func openRow(_ id: String) {
-        guard loaded == query, !state.isSigningInAgain, !state.isChecking else { return }
+        guard loaded == requested, !state.isSigningInAgain, !state.isChecking else { return }
         if let note = state.activeNote {
             // Switching rows must not retry a refused save or abandon a proposed move.
             guard note.id != id, note.moveTarget == nil, note.problem == nil,
                   !note.conflict, !note.blocked else { return }
         }
-        let requested = query
+        let originalQuery = query
         state.changeNotebooks(model, stillCurrent: {
-            requested == query && state.activeNote?.moveTarget == nil && !state.isChecking
+            originalQuery == query && state.activeNote?.moveTarget == nil && !state.isChecking
         }) {
             selection = id
             opened = id
@@ -302,7 +316,7 @@ private struct NoteBrowser: View {
             }
         } else if books.isEmpty {
             EmptyPage(.stickyNote, "No visible notes", "Show a notebook to see its notes here.")
-        } else if loaded != query {
+        } else if loaded != requested {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if shown.isEmpty {
             if state.search.isEmpty, state.selectedNotebooks.count == 1, let book = books.first {
@@ -457,7 +471,7 @@ private struct NotePreview: View {
                     NoteBookLabel(book: book)
                 }
             } actions: {
-                if let details {
+                if let details, details.revision == note.revision {
                     NotePreviewButton(active: !source) { source.toggle() }
                     if details.canWrite, model.allowsNoteWrites {
                         Button("Edit") { edit(details) }.buttonStyle(WebButton())
@@ -467,11 +481,13 @@ private struct NotePreview: View {
             Text(verbatim: note.title).lineLimit(1)
                 .modifier(NoteTitleRow(inline: true))
                 .help(note.title)
-            if !note.waiting, details?.revision == note.revision {
+            if !note.waiting, details != nil {
                 NoteLinks(model: model, state: state, source: .note(id: note.id, revision: note.revision,
                                                                    notebook: note.notebookId))
+                    .disabled(details?.revision != note.revision)
             }
-            if let text = details?.draft.text {
+            if let details, details.revision == note.revision {
+                let text = details.draft.text
                 NoteReading(model: model, noteID: note.id, text: text, source: source).padding(.top, 4)
             } else if failed {
                 Text("Couldn’t open this note.").foregroundStyle(Look.dangerText)
@@ -490,12 +506,17 @@ private struct NotePreview: View {
                       model.session == session, !model.isLocked else { return }
                 guard details.noteId == note.id, details.revision == note.revision,
                       details.draft.notebookId == note.notebookId else {
+                    self.details = nil
                     failed = true
                     return
                 }
                 self.details = details
+                failed = false
             } catch {
-                if !Task.isCancelled, scope === model.preferences, model.session == session { failed = true }
+                if !Task.isCancelled, scope === model.preferences, model.session == session {
+                    details = nil
+                    failed = true
+                }
             }
         }
     }

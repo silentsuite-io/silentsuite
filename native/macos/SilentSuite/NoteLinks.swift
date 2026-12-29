@@ -24,6 +24,20 @@ struct NoteLinks: View {
         let hiddenBooks: Set<String>
         let hiddenNotebooks: Set<String>
         let refresh: Int
+        let offline: Bool
+
+        // A revision or sync generation change still requires a fresh read before any action.
+        func canDisplay(_ previous: Request?) -> Bool {
+            guard let previous, owner == previous.owner, session == previous.session,
+                  hiddenBooks == previous.hiddenBooks, hiddenNotebooks == previous.hiddenNotebooks else { return false }
+            switch (source, previous.source) {
+            case let (.note(id, _, book), .note(oldID, _, oldBook)),
+                 let (.contact(id, _, book), .contact(oldID, _, oldBook)):
+                return id == oldID && book == oldBook
+            default:
+                return false
+            }
+        }
     }
 
     private struct Row: Identifiable {
@@ -36,7 +50,9 @@ struct NoteLinks: View {
     }
 
     @State private var refresh = 0
+    @State private var displayed: Request?
     @State private var loaded: Request?
+    @State private var unsent: [String: String] = [:]
     @State private var failed: Request?
     @State private var rows: [Row] = []
     @State private var picking = false
@@ -68,7 +84,8 @@ struct NoteLinks: View {
         }
         return Request(owner: ObjectIdentifier(model.preferences), session: session, source: source,
                        contacts: model.contactsGeneration, notes: model.notesGeneration,
-                       hiddenBooks: hiddenBooks, hiddenNotebooks: hiddenNotebooks, refresh: refresh)
+                       hiddenBooks: hiddenBooks, hiddenNotebooks: hiddenNotebooks, refresh: refresh,
+                       offline: model.sync?.phase == .offline)
     }
 
     private func inventory(_ key: Request) async throws -> [Row] {
@@ -102,24 +119,36 @@ struct NoteLinks: View {
 
     private func load(_ key: Request) async {
         guard !Task.isCancelled, request == key else { return }
+        // Keep the chips in place through autosave, but never let them authorize a stale action.
         loaded = nil
         failed = nil
-        rows = []
+        let sameRecord = key.canDisplay(displayed)
+        if !sameRecord { rows = [] }
+        else { rows.removeAll { !$0.linked } }
+        if !sameRecord || displayed?.source != key.source { unsent = [:] }
+        displayed = key
         picking = false
         selected = []
         query = ""
+        guard !key.offline else { return }
         do {
             let result = try await inventory(key)
+            // Let the loopback UI test inspect the editor between autosave and publication.
+            if editor != nil, !rows.isEmpty, CommandLine.arguments.contains("--slow-link-refresh") {
+                try await Task.sleep(for: .seconds(4))
+            }
             guard !Task.isCancelled, request == key else { return }
             rows = result
             loaded = key
         } catch {
-            if !Task.isCancelled, request == key { failed = key }
+            guard !Task.isCancelled, request == key else { return }
+            rows = []
+            failed = key
         }
     }
 
     private func ready(_ key: Request, writing: Bool) -> Bool {
-        guard key == request, loaded == key, !state.isSigningInAgain, !state.isAskingToQuit,
+        guard key == request, loaded == key, !key.offline, !state.isSigningInAgain, !state.isAskingToQuit,
               !model.preferences.busy, state.securitySheet == nil,
               state.canLeavePage(model, closing: editor == nil ? nil : state.noteInPane),
               editor?.readyForLinks != false else { return false }
@@ -173,6 +202,9 @@ struct NoteLinks: View {
               choices.allSatisfy({ $0.linked == (action != .link) }) else { return }
         let owner = model.preferences
         state.changingNoteLinks = true
+        if action == .link {
+            unsent = Dictionary(uniqueKeysWithValues: choices.map { ($0.id, $0.revision) })
+        }
         picking = false
         Task {
             defer {
@@ -196,10 +228,16 @@ struct NoteLinks: View {
                     }
                     return
                 }
+                // A missing acknowledgement must never preselect a submitted change for another attempt.
+                if action == .link { unsent.removeValue(forKey: row.id) }
                 let result = try? await model.client.setNoteLink(session: key.session, link: pair(row),
                                                                  active: action == .link)
                 switch result {
-                case .done: continue
+                case .done:
+                    if action == .unlink, key.canDisplay(displayed) {
+                        rows.removeAll { $0.id == row.id }
+                    }
+                    continue
                 case .conflict: owner.noteLinkNotice = "links.changed"
                 case .refused: owner.noteLinkNotice = "links.refused"
                 case .unconfirmed, nil: owner.noteLinkNotice = "links.uncertain"
@@ -216,7 +254,8 @@ struct NoteLinks: View {
     private func beginPicking(_ key: Request) {
         guard ready(key, writing: true), !state.navigationBlocked else { return }
         query = ""
-        selected = []
+        selected = Set(rows.filter { !$0.linked && unsent[$0.id] == $0.revision }.map(\.id))
+        unsent = [:]
         picking = true
     }
 
@@ -243,7 +282,7 @@ struct NoteLinks: View {
                     .accessibilityIdentifier("link-contacts")
                     .disabled(!writable)
                 }
-                if loaded == key, !linked.isEmpty {
+                if key.canDisplay(displayed), !linked.isEmpty {
                     let title = language.text(source.isNote ? "links.linkedContacts" : "links.linkedNotes")
                     if source.isNote {
                         ScrollView(.horizontal) {
@@ -272,6 +311,9 @@ struct NoteLinks: View {
         .onChange(of: editor?.contactPickerRequests) { beginPicking(key) }
         .onDisappear {
             editor?.canLinkContacts = nil
+            displayed = nil
+            failed = nil
+            unsent = [:]
             loaded = nil
             rows = []
             query = ""
