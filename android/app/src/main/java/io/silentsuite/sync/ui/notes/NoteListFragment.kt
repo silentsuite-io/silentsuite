@@ -1,7 +1,6 @@
 package io.silentsuite.sync.ui.notes
 
 import io.silentsuite.sync.HostedPlan
-import io.silentsuite.sync.ui.Haptics
 import android.accounts.Account
 import android.content.Context
 import android.os.Bundle
@@ -98,8 +97,7 @@ class NoteListFragment : Fragment(), NotesSyncCoordinator.Listener {
             // list itself whether it can still scroll up.
             setOnChildScrollUpCallback { _, _ -> list?.canScrollVertically(-1) == true }
         }
-        view.findViewById<View>(R.id.notes_new_note).setOnClickListener { addButton ->
-            Haptics.tap(addButton)
+        view.findViewById<View>(R.id.notes_new_note).setOnClickListener {
             val host = host() ?: return@setOnClickListener
             if (!host.exactAccountStillCurrent()) { host.finish(); return@setOnClickListener }
             if (parentFragmentManager.isStateSaved) return@setOnClickListener
