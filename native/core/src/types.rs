@@ -491,6 +491,8 @@ pub struct TaskDetails {
     pub can_write: bool,
     /// The rule cannot be changed. Marking the task as done ends all of it, as in the web app.
     pub repeats: bool,
+    /// Another client linked this task to a parent or child. Keep them together.
+    pub has_relations: bool,
     pub draft: TaskDraft,
 }
 

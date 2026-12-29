@@ -22,6 +22,8 @@ pub(crate) struct Task {
     due: Option<When>,
     start: Option<When>,
     pub(crate) repeats: bool,
+    pub(crate) uid: String,
+    pub(crate) related: Vec<String>,
     /// False if a change could lose something.
     pub(crate) can_change: bool,
     pub(crate) alarms: Vec<Alarm>,
@@ -34,11 +36,17 @@ impl Task {
     pub(crate) fn read(content: &str) -> Option<Self> {
         let item = CalendarItem::read(content, TODO)?;
         let (alarms, as_event) = Event::of_task(&item);
+        let mut task = Self::of(&item.main);
+        for changed in &item.overrides {
+            for property in changed.properties().filter(|p| p.name == "RELATED-TO") {
+                task.related.push(property.text().trim().to_owned());
+            }
+        }
         Some(Self {
             can_change: Document::read(content, TODO).is_some(),
             alarms,
             as_event: as_event.map(Box::new),
-            ..Self::of(&item.main)
+            ..task
         })
     }
 
@@ -60,9 +68,13 @@ impl Task {
         let mut status = None;
         let mut has_ended = false;
         let mut repeats = false;
+        let mut uid = String::new();
+        let mut related = Vec::new();
         // The last of two equal properties counts.
         for property in component.properties() {
             match property.name.as_str() {
+                "UID" => uid = property.text(),
+                "RELATED-TO" => related.push(property.text().trim().to_owned()),
                 "SUMMARY" => draft.title = property.text(),
                 "DESCRIPTION" => draft.notes = property.text(),
                 "LOCATION" => draft.place = property.text(),
@@ -101,6 +113,8 @@ impl Task {
             due,
             start,
             repeats,
+            uid,
+            related,
             can_change: true,
             alarms: Vec::new(),
             as_event: None,

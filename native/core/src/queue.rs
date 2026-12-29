@@ -75,6 +75,9 @@ impl ItemChange {
 /// A source deletion is conditional on this exact copy still being visible.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MovedCopy {
+    /// A newly linked child in the original task list must also stop a delayed deletion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_token: Option<String>,
     pub(crate) list: String,
     pub(crate) uid: String,
     pub(crate) revision: String,

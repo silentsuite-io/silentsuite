@@ -426,7 +426,16 @@ impl Http for TestServer {
             }
             ["collection", _, "member"] => self.members.borrow().clone(),
             ["collection", calendar, "item"] => self.list_items(calendar, &query),
-            ["collection", calendar, "item", "transaction"] => self.save(calendar, request.body),
+            ["collection", calendar, "item", "transaction"] => {
+                if let Some(token) = query.get("stoken") {
+                    let state = self.state.borrow();
+                    let stored = state.collections.get(*calendar);
+                    if stored.and_then(|list| list.collection.stoken.as_ref()) != Some(token) {
+                        return answer(409, &[("code", "wrong_stoken")]);
+                    }
+                }
+                self.save(calendar, request.body)
+            }
             ["collection", _, "item", _] if self.is_broken.get() => answer(200, &[]),
             ["collection", _, "item", _] if self.has_no_route.get() => answer(404, &[]),
             ["collection", calendar, "item", item] => self.item(calendar, item),
