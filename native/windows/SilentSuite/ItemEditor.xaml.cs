@@ -129,7 +129,11 @@ public sealed partial class ItemEditor : UserControl
     private async void OnSave(object sender, RoutedEventArgs e)
     {
         if (Messages.IsAsking || SaveButton.Visibility != Visibility.Visible || !SaveButton.IsEnabled) return;
-        if (form.Mistake is { } mistake) Tell(InfoBarSeverity.Error, mistake);
+        if (form.Mistake is { } mistake)
+        {
+            if (form is ContactForm contact) contact.RevealFields();
+            Tell(InfoBarSeverity.Error, mistake);
+        }
         else if (form is NoteForm note)
         {
             if (!note.NeedsCopy && !note.IsNew && !HasUnsavedText) Closed?.Invoke();

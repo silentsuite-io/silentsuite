@@ -2165,8 +2165,11 @@ Check 'labels and social profile validation protect the draft' {
     Invoke-Element (Wait-Id 'DetailsButton')
     (Wait-Name 'Website' $types::Edit).SetFocus()
     (Get-FocusedField).SetValue('')
+    Invoke-Element (Wait-Id 'DetailsButton')
+    Wait-Name 'Edit' $types::Button | Out-Null
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Name 'Enter a value for Website or remove the field.' | Out-Null
+    Wait-Name 'Website' $types::Edit | Out-Null
     Send '{ESC}'
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-For 'discarded only the unsaved value' { !(Find-Id 'SaveButton') } | Out-Null

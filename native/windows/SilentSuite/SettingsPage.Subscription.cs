@@ -31,7 +31,17 @@ public sealed partial class SettingsPage
     {
         if (overview) return;
         if (selected == "Subscription") SectionTitle.Focus(FocusState.Keyboard);
-        if (selected == "Export") ExportHeading.Focus(FocusState.Keyboard);
+        if (selected != "Export") return;
+        // The notice button is being removed. Let WinUI finish its fallback
+        // focus move and lay out the newly visible Export panel first.
+        var owner = page.TaskSession;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded || overview || selected != "Export" || page.IsLocked ||
+                !ReferenceEquals(page.TaskSession, owner)) return;
+            ExportArea.UpdateLayout();
+            ExportHeading.Focus(FocusState.Keyboard);
+        });
     }
 
     internal void ShowAccountNotice()

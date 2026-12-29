@@ -327,8 +327,15 @@ public sealed partial class ContactForm : EditorForm
 
     // Preview the current draft. Keep the controls alive for unsaved text, row identities and the photo.
     private void OnDetails(object sender, RoutedEventArgs e)
+        => DisplayDetails(EditPanel.Visibility == Visibility.Visible);
+
+    internal void RevealFields()
     {
-        var preview = EditPanel.Visibility == Visibility.Visible;
+        if (EditPanel.Visibility != Visibility.Visible) DisplayDetails(false);
+    }
+
+    private void DisplayDetails(bool preview)
+    {
         DetailsPanel.Children.Clear();
         var draft = Read();
         var name = draft.ShownName;
