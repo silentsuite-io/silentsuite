@@ -37,6 +37,8 @@ import {
   type VisibleDateRange,
 } from '../lib/calendar-grid-events'
 import {
+  getCompactMoreEventsLabel,
+  getMonthDensity,
   getMonthEventsPerDay,
   getMonthWeekCount,
   getScheduleXWeekLayout,
@@ -549,8 +551,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     monthWeekCount,
     displayView === 'month' ? 3 : 4,
   )
-  const monthDensity =
-    calendarPaneHeight > 0 && calendarPaneHeight / monthWeekCount < 153 ? 'compact' : undefined
+  const monthDensity = getMonthDensity(calendarPaneHeight, monthWeekCount)
 
   const calendar = useNextCalendarApp({
     views,
@@ -857,6 +858,21 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     let resizeObserver: ResizeObserver | null = null
 
     const applyAll = () => {
+      // The month "+n more" button shows the full translation, which covers
+      // the date when the sidebar narrows the cells. Shrink only the visible
+      // text to "+n"; Schedule-X already puts the full label in aria-label
+      // for screen readers, and it becomes the hover title here.
+      root.querySelectorAll('.sx__month-grid-day__events-more').forEach((el) => {
+        const compact = getCompactMoreEventsLabel(el.textContent || '')
+        if (compact && el.textContent !== compact) {
+          const fullLabel = el.getAttribute('aria-label')
+          if (fullLabel && el.getAttribute('title') !== fullLabel) {
+            el.setAttribute('title', fullLabel)
+          }
+          el.textContent = compact
+        }
+      })
+
       root.querySelectorAll(selector).forEach((el) => {
         const text = (el.textContent || '').replace(/\s+/g, ' ').trim()
         if (text && el.getAttribute('title') !== text) {
@@ -886,7 +902,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     resizeObserver = new ResizeObserver(schedule)
     applyAll()
     const observer = new MutationObserver(schedule)
-    observer.observe(root, { childList: true, subtree: true })
+    observer.observe(root, { childList: true, subtree: true, characterData: true })
     return () => {
       if (raf) cancelAnimationFrame(raf)
       resizeObserver.disconnect()

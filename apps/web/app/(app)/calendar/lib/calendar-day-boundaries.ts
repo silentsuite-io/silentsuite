@@ -99,11 +99,65 @@ export function getMonthWeekCount(date: Date, firstDayOfWeek = 1): number {
  * and keep four. The "+n more" affordance overlays the cell corner, so it
  * never needs a row of its own. An unmeasured pane keeps four.
  */
+/**
+ * First-row content heights, measured in the browser from globals.css.
+ * The first week row is the tallest case because it carries the weekday
+ * names above the date. Compact: 2px padding, 27px header, then chips on
+ * a 19px pitch. Regular: 6px padding, 49px header, chips on a 26px pitch.
+ * Every density and chip-count decision below is derived from these, so
+ * the invariant holds at any pane height: the chips shown always fit
+ * inside their row, with margin, instead of spilling into the next row.
+ */
+export const MONTH_COMPACT_FIRST_ROW_BASE_PX = 31
+export const MONTH_COMPACT_CHIP_PITCH_PX = 19
+export const MONTH_REGULAR_FIRST_ROW_BASE_PX = 61
+export const MONTH_REGULAR_CHIP_PITCH_PX = 26
+/** Margin kept below the last chip so font rendering differences cannot spill. */
+export const MONTH_ROW_SAFETY_MARGIN_PX = 8
+
 export function getMonthEventsPerDay(availableHeight = 0, weekCount = 6, maxEvents = 4): number {
   if (availableHeight <= 0 || weekCount <= 0) return maxEvents
   const rowHeight = availableHeight / weekCount
-  const fits = rowHeight >= 108 ? 4 : rowHeight >= 88 ? 3 : rowHeight >= 68 ? 2 : 1
+  // Compact density applies whenever rows are short, so chip count follows
+  // compact content: n chips need base + n pitches, plus the safety margin
+  // for the fourth chip where the row is closest to the regular switch.
+  const fits =
+    rowHeight >= MONTH_COMPACT_FIRST_ROW_BASE_PX + 4 * MONTH_COMPACT_CHIP_PITCH_PX + 1
+      ? 4
+      : rowHeight >= MONTH_COMPACT_FIRST_ROW_BASE_PX + 3 * MONTH_COMPACT_CHIP_PITCH_PX
+        ? 3
+        : rowHeight >= MONTH_COMPACT_FIRST_ROW_BASE_PX + 2 * MONTH_COMPACT_CHIP_PITCH_PX
+          ? 2
+          : 1
   return Math.min(fits, maxEvents)
+}
+
+/**
+ * Month density from the height each week row gets. The first row also
+ * carries the weekday names above the date, so regular density needs room
+ * for those plus four full-size chips: measured in the browser, that
+ * first-row content is about 153px tall, and switching out of compact at
+ * a 153px row left no margin, so the fourth chip spilled into the next
+ * row (September 1, 2026 at 1280x960). Compact density keeps the smaller
+ * header and chips until the row clears that content with room to spare.
+ */
+export function getMonthDensity(availableHeight = 0, weekCount = 6): 'compact' | undefined {
+  if (availableHeight <= 0 || weekCount <= 0) return undefined
+  const regularFourChipRow =
+    MONTH_REGULAR_FIRST_ROW_BASE_PX + 4 * MONTH_REGULAR_CHIP_PITCH_PX + MONTH_ROW_SAFETY_MARGIN_PX
+  return availableHeight / weekCount < regularFourChipRow ? 'compact' : undefined
+}
+
+/**
+ * Compact visual label for the month "+n more" button. Schedule-X renders
+ * the full translation ("+ 4 more", "+ 4 weitere"), which is wide enough
+ * to cover the date when the sidebar narrows the cells. The button keeps
+ * its full aria-label for screen readers; only the visible text shrinks.
+ * Returns null when there is no count to compact.
+ */
+export function getCompactMoreEventsLabel(text: string): string | null {
+  const match = text.match(/\d+/)
+  return match ? `+${match[0]}` : null
 }
 
 export function getScheduleXWeekLayout(

@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatDayBoundary,
+  getCompactMoreEventsLabel,
+  getMonthDensity,
   getMonthEventsPerDay,
+  MONTH_COMPACT_CHIP_PITCH_PX,
+  MONTH_COMPACT_FIRST_ROW_BASE_PX,
+  MONTH_REGULAR_CHIP_PITCH_PX,
+  MONTH_REGULAR_FIRST_ROW_BASE_PX,
   getMonthWeekCount,
   getScheduleXWeekLayout,
   hourToScheduleXTimePoint,
@@ -57,6 +63,68 @@ describe('calendar day boundaries', () => {
     // The mobile month grid caps at three and scrolls its rows.
     expect(getMonthEventsPerDay(708, 6, 3)).toBe(3)
     expect(getMonthEventsPerDay(0, 6, 3)).toBe(3)
+  })
+
+  it('keeps compact density until the first row clears the weekday names', () => {
+    // September 2026 has five rows; at 1280x960 the pane leaves roughly
+    // 770px, about 154px per row. Regular density there spilled the fourth
+    // chip into the next row because the first row also carries the weekday
+    // names, so compact must still apply.
+    expect(getMonthDensity(770, 5)).toBe('compact')
+    expect(getMonthDensity(822, 5)).toBe('compact')
+    // A 1280x720 laptop with a six-week month stays compact, and a tall
+    // pane switches to regular density with room to spare.
+    expect(getMonthDensity(582, 6)).toBe('compact')
+    expect(getMonthDensity(942, 5)).toBeUndefined()
+    expect(getMonthDensity(0, 5)).toBeUndefined()
+  })
+
+  it('compacts the visible more-events label to the count', () => {
+    // English and German full labels both shrink to the same compact form;
+    // the full wording stays in the button aria-label.
+    expect(getCompactMoreEventsLabel('+ 4 more')).toBe('+4')
+    expect(getCompactMoreEventsLabel('+ 4 weitere')).toBe('+4')
+    expect(getCompactMoreEventsLabel('+12 more')).toBe('+12')
+    expect(getCompactMoreEventsLabel('+4')).toBe('+4')
+    expect(getCompactMoreEventsLabel('more')).toBeNull()
+  })
+
+  it('never spills chips at any pane height, week count, or density', () => {
+    // Sweep every realistic pane height and month shape. Sidebar open or
+    // closed and language only change cell width, handled by the compact
+    // label; height is what decides density and chip count. The invariant:
+    // first-row content for the chosen density and chip count fits the row.
+    for (const weekCount of [4, 5, 6]) {
+      for (let paneHeight = 320; paneHeight <= 1400; paneHeight += 7) {
+        const rowHeight = paneHeight / weekCount
+        const chips = getMonthEventsPerDay(paneHeight, weekCount)
+        const density = getMonthDensity(paneHeight, weekCount)
+        const content =
+          density === 'compact'
+            ? MONTH_COMPACT_FIRST_ROW_BASE_PX + chips * MONTH_COMPACT_CHIP_PITCH_PX
+            : MONTH_REGULAR_FIRST_ROW_BASE_PX + chips * MONTH_REGULAR_CHIP_PITCH_PX
+        expect(content).toBeLessThanOrEqual(rowHeight)
+        // Four chips are only promised when they fit; fewer chips must be
+        // because one more genuinely would not fit compact content.
+        if (chips < 4) {
+          const oneMore =
+            MONTH_COMPACT_FIRST_ROW_BASE_PX + (chips + 1) * MONTH_COMPACT_CHIP_PITCH_PX
+          expect(oneMore).toBeGreaterThan(rowHeight - 1)
+        }
+      }
+    }
+  })
+
+  it('compacts every language and count to a date-safe width', () => {
+    for (const label of ['+ 1 more', '+ 4 more', '+ 4 weitere', '+ 9 more', '+ 12 weitere']) {
+      const compact = getCompactMoreEventsLabel(label)
+      expect(compact).toMatch(/^\+\d+$/)
+      // At the measured 0.68rem semibold size each character is about 7px
+      // and the pill padding adds 14px, so even a two-digit count stays
+      // narrower than the narrowest sidebar-open desktop cell (67px at
+      // 768px wide) minus the date label.
+      expect(compact!.length * 7 + 14).toBeLessThan(67 - 16)
+    }
   })
 
   it('expands outward to include required timed-event hours without shrinking preferences', () => {
