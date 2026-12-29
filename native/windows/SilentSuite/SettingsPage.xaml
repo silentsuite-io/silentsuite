@@ -211,6 +211,20 @@
             <StackPanel x:Name="RegionFields" Spacing="8" />
             <StackPanel x:Name="CalendarFields" Spacing="8" />
             <StackPanel x:Name="ExtrasFields" Spacing="8">
+              <StackPanel Style="{StaticResource Card}" Background="{ThemeResource surface}" Padding="12" Spacing="6">
+                <Grid ColumnSpacing="8">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <CheckBox x:Name="BirthdaysCalendar" IsEnabled="False" Click="OnBirthdays" />
+                  <Button x:Name="RefreshBirthdays" Grid.Column="1" Style="{StaticResource QuietButton}"
+                      IsEnabled="False" Click="OnRefreshBirthdays" />
+                </Grid>
+                <TextBlock x:Name="BirthdayStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <TextBlock x:Name="BirthdayOutcome" TextWrapping="Wrap" Visibility="Collapsed"
+                    AutomationProperties.LiveSetting="Polite" />
+              </StackPanel>
               <TextBlock Text="Task list" FontWeight="Medium" />
               <CheckBox x:Name="ShowCompleted" Content="Expand completed tasks" Click="OnTaskPreference" />
               <CheckBox x:Name="ShowCancelled" Content="Expand cancelled tasks" Click="OnTaskPreference" />

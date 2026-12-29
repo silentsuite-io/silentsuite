@@ -1383,6 +1383,28 @@ function Select-DueDay([int] $After) {
     Wait-For 'the calendar to close' { -not (Get-Days) } | Out-Null
 }
 
+Check 'Birthdays in Extras requires a known state and a writable self-hosted account' {
+    Open-Preferences 'Extras'
+    Wait-Name 'Birthdays state is unavailable.' | Out-Null
+    $box = Wait-Id 'BirthdaysCalendar'
+    Assert (-not $box.Current.IsEnabled -and $box.Current.Name -eq 'Birthdays calendar') 'no change from an unknown demo state'
+    Assert ((Get-Pattern $box ([Windows.Automation.TogglePattern]::Pattern)).Current.ToggleState -eq 'Indeterminate') 'unknown is not off'
+    (Wait-Id 'RefreshBirthdays').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Birthdays state is unavailable.' | Out-Null
+    Assert (-not (Wait-Id 'BirthdaysCalendar').Current.IsEnabled) 'refresh cannot grant write access'
+    Choose-Page 'Calendar'
+    Open-Event 'Stand-up'
+    Assert (-not (Find-Id 'OpenBirthdayContact')) 'an ordinary event has no contact link'
+    Send '{ESC}'
+    Wait-Closed
+    Switch-Account 'free'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Extras'
+    Wait-Name 'The birthday calendar is available on Premium.' | Out-Null
+    Assert (-not (Wait-Id 'BirthdaysCalendar').Current.IsEnabled) 'Free never enables the switch'
+}
+
 Check 'plan an open task with the keyboard and show scheduled tasks' {
     Assert (-not (Find-Id 'ShowPlanner')) 'planning starts off'
     Open-Preferences 'Extras'

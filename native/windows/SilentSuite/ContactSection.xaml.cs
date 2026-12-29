@@ -170,6 +170,21 @@ public sealed partial class ContactSection : Section
         if (e.ClickedItem is ContactLine line) Page.Try(() => Open(line.Id));
     }
 
+    internal async Task OpenLinked(string id, SessionState owner)
+    {
+        var request = ++openRequest;
+        bool Current() => request == openRequest && !Page.IsEditing && !Page.IsLocked &&
+            ReferenceEquals(Page.TaskSession, owner);
+        SearchBox.Text = "";
+        AllContacts.IsChecked = true;
+        await LoadCollections();
+        if (!Current()) return;
+        await LoadItems();
+        if (!Current() || !IsLoaded) return;
+        if (lines.Any(line => line.Id == id)) await Open(id);
+        else Page.Tell(Page.Translate("This linked contact is unavailable."));
+    }
+
     internal override async Task Open(string id)
     {
         if (InlineEditor is not null && id == lastOpened)

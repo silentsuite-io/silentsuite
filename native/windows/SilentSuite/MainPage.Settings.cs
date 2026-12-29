@@ -95,7 +95,32 @@ public sealed partial class MainPage
     internal bool SendingInvite { get; private set; }
     internal bool IsDemo { get; init; }
     internal bool ChangingTwoFactor { get; private set; }
-    internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree || PlanningBusy || SendingInvite || ChangingTwoFactor;
+    // MainPage lives for just one account. Keep the last reading across
+    // Settings visits, never permission to write.
+    internal bool? LastBirthdays { get; set; }
+    internal bool ChangingBirthdays { get; private set; }
+    internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree || PlanningBusy ||
+        SendingInvite || ChangingTwoFactor || ChangingBirthdays;
+
+    internal bool BirthdayOwner(SettingsPage source, SessionState.SignedIn owner) =>
+        ReferenceEquals(SectionArea.Content, source) && ReferenceEquals(session, owner) &&
+        IsLoaded && !IsDemo && !IsEditing && !IsLocked && !writingList && !SavingLabel && !savingSettings &&
+        isStored && owner is { Hosted: false, Remembered: true, Access: AccountAccess.ReadWrite } &&
+        waiting.Length == 0 && CopyStatus is { LastSynced: not null, WaitingChanges: 0,
+            CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed), Phase: SyncPhase.Idle or SyncPhase.Syncing };
+
+    internal bool BeginBirthdays(SettingsPage source, SessionState.SignedIn owner)
+    {
+        if (IsSaving || !BirthdayOwner(source, owner) || CopyStatus?.Phase != SyncPhase.Idle) return false;
+        ChangingBirthdays = true;
+        return HoldSettings(source);
+    }
+
+    internal bool EndBirthdays(SettingsPage source, SessionState.SignedIn owner)
+    {
+        ChangingBirthdays = false;
+        return ReleaseSettings(source, owner);
+    }
 
     private bool ReadyForAccountChange => CanManageLists && !IsLocked && !IsSaving && !SavingLabel && !writingList &&
         CopyStatus is { Phase: SyncPhase.Idle, WaitingChanges: 0 };

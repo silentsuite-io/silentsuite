@@ -842,6 +842,10 @@ function Take-FreePlan {
             $list.Top -gt $bar.Bottom -and $note.Top -gt $list.Bottom -and $note.Width -gt 0
     } | Out-Null
     Take 'settings-free'
+    Show-SettingsSection 'Extras'
+    Wait-Name 'The birthday calendar is available on Premium.' | Out-Null
+    Assert (-not (Wait-Id 'BirthdaysCalendar').Current.IsEnabled) 'Free birthday setting is read-only'
+    Take 'settings-birthdays-free'
     if ($width -eq 768) { Click-On 'Expand sidebar' }
 }
 
@@ -1041,7 +1045,10 @@ foreach ($theme in 'light', 'dark') {
         Assert ($contrast.Right -le $corner.Left + $width -and $contrast.Width -gt 0) 'contrast control fits the window'
         Show-SettingsSection 'Extras'
         Wait-Id 'ShowCompleted' | Out-Null
+        Wait-Name 'Birthdays state is unavailable.' | Out-Null
         Take 'settings-extras'
+        (Wait-Id 'RefreshBirthdays').SetFocus()
+        Take 'settings-birthdays'
         Show-SettingsSection 'Export'
         Wait-For 'export available' { (Find-Id 'ExportAll').Current.IsEnabled } | Out-Null
         Take 'settings-export'

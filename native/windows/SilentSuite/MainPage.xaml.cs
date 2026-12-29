@@ -378,6 +378,7 @@ public sealed partial class MainPage : UserControl
                 current.ShowInviteAccess();
                 current.RefreshInboxAccess();
                 current.RefreshTwoFactorAccess();
+                current.OnBirthdaySync(previous, status);
             }
         }
         ShowPlanning();
@@ -389,7 +390,11 @@ public sealed partial class MainPage : UserControl
         if (request != syncRequest) return;
         waiting = changes;
         // The reason can change without a new count or sync phase.
-        if (SectionArea.Content is SettingsPage subscription) subscription.ShowPlanWait();
+        if (SectionArea.Content is SettingsPage subscription)
+        {
+            subscription.ShowPlanWait();
+            subscription.ShowBirthdayAccess();
+        }
         Top.ShowSync(status, needsAnswer: waiting.Any(change => change.State is not WaitingState.Waiting));
         // Each try to sync without a connection begins as if there was one.
         if (!syncing)
@@ -606,6 +611,16 @@ public sealed partial class MainPage : UserControl
         ClearAccountNotice();
         foreach (var section in sections.Values) section.OnTimeChanged();
         LoadSync();
+    }
+
+    internal void OpenBirthdayContact(SessionState owner, string id)
+    {
+        if (!IsLoaded || IsLocked || !ReferenceEquals(session, owner) || owner is not SessionState.SignedIn ||
+            place != Place.Calendar || Editor is not { Kind: "event", HasUnsavedText: false } ||
+            IsSaving || SavingLabel || writingList || Messages.IsAsking || !Contacts.Leave()) return;
+        CloseEditor();
+        Side.Choose(Place.Contacts);
+        if (Current == Contacts && !IsEditing) Try(() => Contacts.OpenLinked(id, owner));
     }
 
     // Unless an editor is open: what was typed there comes first.

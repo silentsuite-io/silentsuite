@@ -65,7 +65,7 @@ public sealed partial class SettingsPage : UserControl
         Group("Account", ("Account", "Profile"),
             ("Security", "Password & account fingerprint"), (hosted ? "Subscription" : "", "Plan & billing"));
         Group("Preferences", ("Language and time", "Date, time zone and formats"), ("Calendar", "Day hours and reminders"),
-            ("Appearance", "Contrast, colour and sound"), ("Extras", "Task list views"));
+            ("Appearance", "Contrast, colour and sound"), ("Extras", "Birthdays, planning and task lists"));
         Group("Data", ("Sharing", "Invitations & members"), ("Import", "Calendars, tasks & contacts"),
             ("Export", "Download your data"));
         Group("Get the apps", ("Mobile app", "Android install options"), ("Desktop bridge", "Use desktop calendar clients"));
@@ -312,6 +312,7 @@ public sealed partial class SettingsPage : UserControl
         }
         foreach (var link in links.Values) link.IsEnabled = !saving;
         Back.IsEnabled = !saving;
+        if (page.ChangingBirthdays || !saving) Preferences.IsEnabled = !saving;
         RefreshConnections.IsEnabled = ManageConnections.IsEnabled = !saving;
         ShowImportAccess();
         ShowOfflineCopy();
@@ -360,6 +361,7 @@ public sealed partial class SettingsPage : UserControl
     {
         ShowOfflineCopy();
         ShowPlanning();
+        ShowBirthdayAccess();
         var settings = Dates.Settings;
         var enabled = !busy && signedIn && !page.IsLocked && settings is not null;
         var showSync = !page.IsLocked && page.CanManageLists && (selected != "Calendar" || settings?.Unsent == true);
@@ -438,6 +440,7 @@ public sealed partial class SettingsPage : UserControl
     private void ClearDetails()
     {
         detailRequest++;
+        ClearBirthdayCheck();
         ClearSubscription();
         securityStop?.Cancel();
         ResetTwoFactorActions();
@@ -463,6 +466,11 @@ public sealed partial class SettingsPage : UserControl
         if (administration is not null)
             administration.Visibility = narrow && signedIn && !page.IsLocked ? Visibility.Visible : Visibility.Collapsed;
         if (!IsLoaded || overview) return;
+        if (selected == "Extras")
+        {
+            CheckBirthdays();
+            return;
+        }
         if (selected is "Import" or "Experimental")
         {
             if (selected == "Import") ShowConnections();
@@ -691,7 +699,7 @@ public sealed partial class SettingsPage : UserControl
                 _ => $"{links[selected].Tag}. Open Settings in the web app to use this section.",
             };
         }
-        if (page.Importing || page.ChoosingFree || page.SendingInvite || page.ChangingTwoFactor) return;
+        if (page.Importing || page.ChoosingFree || page.SendingInvite || page.ChangingTwoFactor || page.ChangingBirthdays) return;
         Scroll.ChangeView(null, 0, null, true);
         ShowDetails();
     }

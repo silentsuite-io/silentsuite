@@ -334,7 +334,10 @@ Check 'signing in to stay signed in' {
     Wait-For 'one edit queued without an offline copy' { (Get-Sync) -match '^Offline \(1 queued\)' } | Out-Null
     Wait-Event 'Kept' | Out-Null
     Assert (-not (Find-Id 'UnavailableText')) 'losing the connection keeps data loaded in this session'
-    Open-Preferences 'Security'
+    Open-Preferences 'Extras'
+    Wait-Name 'Birthdays state is unavailable.' | Out-Null
+    Assert (-not (Wait-Id 'BirthdaysCalendar').Current.IsEnabled) 'no birthday changes with a pending edit offline'
+    Show-SettingsSection 'Security'
     Wait-Name "Couldn't check two-factor status." | Out-Null
     Assert (-not (Find-Id 'EnableTwoFactor') -and -not (Find-Id 'ReplaceCodes') -and
         -not (Find-Id 'DisableTwoFactor')) 'no security actions while offline with pending changes'
@@ -932,7 +935,7 @@ Check 'contacts with a real account, which the other client reads whole' {
     $ada = (New-ContactText 'Ada' 'Lovelace').Replace('END:VCARD',
         "item2.URL;TYPE=archive:https://example.test/ada`r`nX-SKYPE;LANGUAGE=it:initial`r`nEND:VCARD")
     $uids.Ada = $ada | node $otherClient contacts add
-    New-ContactText 'Old' 'Card' | node $otherClient contacts add | Out-Null
+    (New-ContactText 'Old' 'Card').Replace('END:VCARD', "BDAY:1990-06-15`r`nEND:VCARD") | node $otherClient contacts add | Out-Null
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Name 'Hide Fixture contacts' $types::Button | Out-Null
     Wait-Line 'Old Card' | Out-Null
@@ -988,6 +991,61 @@ Check 'contacts with a real account, which the other client reads whole' {
     Wait-NoLine 'Grace Hopper'
     Assert (-not (Get-Stored 'N:Hopper;Grace' 'contacts')) 'no deleted contact on the server'
     Assert (@(Get-Stored 'BEGIN:VCARD' 'contacts').Count -eq 2) 'the two others'
+}
+
+function Wait-Birthdays([bool] $Enabled) {
+    Wait-For "confirmed Birthdays calendar ($Enabled)" {
+        (Find-Id 'BirthdaysCalendar').Current.IsEnabled -and (Test-On 'BirthdaysCalendar') -eq $Enabled
+    } 70 | Out-Null
+}
+
+Check 'the private birthday calendar opens its source contact and can be turned off' {
+    Wait-Synced
+    Open-Preferences 'Extras'
+    Wait-Birthdays $false
+    (Wait-Id 'BirthdaysCalendar').SetFocus()
+    Send ' '
+    Wait-Birthdays $true
+    Save-Screenshot 'real-birthdays'
+    Set-Content $lose 'everything'
+    try {
+        Invoke-Element (Wait-Id 'RefreshBirthdays')
+        Wait-Name 'Birthdays state is unavailable.' | Out-Null
+        Assert ((Test-On 'BirthdaysCalendar') -and -not (Wait-Id 'BirthdaysCalendar').Current.IsEnabled) 'failed listing preserves the confirmed value without allowing changes'
+    } finally {
+        Remove-Item $lose
+    }
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Synced
+    Invoke-Element (Wait-For 'Refresh after connection returns' {
+        $button = Find-Id 'RefreshBirthdays'
+        if ($button.Current.IsEnabled) { $button }
+    })
+    Wait-Birthdays $true
+    Choose-Page 'Calendar'
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Name 'Hide Birthdays' $types::Button | Out-Null
+    Wait-Synced
+    Set-Text 'SearchBox' 'Old Card'
+    Open-Line "$([char]::ConvertFromUtf32(0x1f382)) Old Card" 'TitleBox'
+    Wait-Name 'This birthday comes from your contacts. Edit the contact to change it.' | Out-Null
+    Save-Screenshot 'real-birthday-event'
+    (Wait-Id 'OpenBirthdayContact').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'linked card in Contacts' { (Find-Id 'NameText').Current.Name -eq 'Old Card' -and
+        (Find-Name 'Contacts' $types::List) } | Out-Null
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Name 'Select a contact' | Out-Null
+    Open-Preferences 'Extras'
+    Wait-Birthdays $true
+    (Wait-Id 'BirthdaysCalendar').SetFocus()
+    Send ' '
+    Wait-Birthdays $false
+    Choose-Page 'Calendar'
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-Synced
+    Wait-For 'retired calendar is hidden' { -not (Find-Name 'Hide Birthdays' $types::Button) } | Out-Null
+    Assert (@(Get-Stored 'BDAY:1990-06-15' 'contacts').Count -eq 1) 'turning off birthdays leaves the source card intact'
 }
 
 Set-Content $lose 'everything'

@@ -84,6 +84,11 @@
         <TextBlock Text="DETAILS" FontSize="11" FontWeight="SemiBold" CharacterSpacing="120"
             Foreground="{ThemeResource muted}" AutomationProperties.HeadingLevel="Level2" />
       </StackPanel>
+      <StackPanel x:Name="BirthdayLink" Visibility="Collapsed" Spacing="6">
+        <TextBlock x:Name="BirthdayHint" TextWrapping="Wrap" />
+        <Button x:Name="OpenBirthdayContact" Style="{StaticResource QuietButton}"
+            Foreground="{ThemeResource primary-text}" />
+      </StackPanel>
       <TextBox x:Name="TitleBox" PlaceholderText="Event title" AutomationProperties.Name="Title"
           MinHeight="44" FontSize="16" FontWeight="Medium" CornerRadius="4" />
       <Grid ColumnSpacing="12">

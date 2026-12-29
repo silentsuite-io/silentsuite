@@ -184,11 +184,13 @@ public sealed partial class CalendarSection : Section
         if (e.ClickedItem is not EventLine line || Page.IsEditing) return;
         Page.Try(async () =>
         {
+            var owner = Page.TaskSession;
             var details = await Core.EventDetails(line.Id);
-            if (!IsLoaded || Page.IsEditing || !results.Contains(line)) return;
+            if (!IsLoaded || Page.IsLocked || Page.IsEditing || !ReferenceEquals(owner, Page.TaskSession) ||
+                !results.Contains(line)) return;
             openedResult = line.Id;
             GoTo(line.Date);
-            Page.Edit(new EventForm(Core, Collections, details, details.Draft));
+            ShowEvent(details);
         });
     }
 
@@ -387,10 +389,30 @@ public sealed partial class CalendarSection : Section
 
     internal override async Task Open(string id)
     {
+        var owner = Page.TaskSession;
         var details = await Core.EventDetails(id);
-        if (Page.IsEditing) return;
+        if (Page.IsLocked || Page.IsEditing || !ReferenceEquals(owner, Page.TaskSession)) return;
         lastOpened = XamlRoot is null ? null : (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;
-        Page.Edit(new EventForm(Core, Collections, details, details.Draft));
+        ShowEvent(details);
+    }
+
+    private void ShowEvent(EventDetails details)
+    {
+        var form = new EventForm(Core, Collections, details, details.Draft);
+        // Only the core can match a generated event to a contact. Neither the
+        // calendar name nor the title is an identity.
+        string? Match() => days.SelectMany(day => day.Occurrences).Concat(matches ?? [])
+            .FirstOrDefault(row => row.Id == details.OccurrenceId && row.Revision == details.Revision)?.BirthdayOf;
+        if (Match() is { } id)
+        {
+            var owner = Page.TaskSession;
+            form.ShowBirthday(Page, () =>
+            {
+                if (Match() == id) Page.OpenBirthdayContact(owner, id);
+                else Page.Tell(Page.Translate("This linked contact is unavailable."));
+            });
+        }
+        Page.Edit(form);
     }
 
     private void OnMove(Occurrence item, DateTime start, DateTime end) => Page.Try(async () =>
