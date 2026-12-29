@@ -162,8 +162,9 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 119, f"expected 119 Android resource XML files, found {len(files)}"
+    assert len(files) == 120, f"expected 120 Android resource XML files, found {len(files)}"
     assert {
+        "values-it/strings.xml",
         "layout/dialog_task_reminder_dismiss.xml",
         # AppTheme's text colour state lists (disabled rows at 38%).
         "color/theme_text_primary.xml", "color/theme_text_secondary.xml",
@@ -1180,13 +1181,27 @@ def test_first_run_bars_take_the_page_colour_with_readable_foreground():
         for activity in manifest.find("application").findall("activity")
         if activity.attrib.get(f"{ANDROID_NS}theme") == "@style/AppTheme.Material3.FirstRun"
     }
-    # The three first-run screens, and the three native pages that the web app leads to.
-    names = ("setup/LoginActivity", "setup/PostLoginSetupActivity", "webapp/WebSignInActivity",
-             "webapp/WebRecoveryActivity", "UnsyncedNotesActivity", "LoggingControlsActivity")
-    assert first_run == {f".ui.{name.replace('/', '.')}" for name in names}
-    for name in names:
-        activity = source(f"android/app/src/main/java/io/silentsuite/sync/ui/{name}.kt")
+    # Web sign-in draws a toolbar over the page instead of reserving an action bar.
+    native = ("setup/LoginActivity", "setup/PostLoginSetupActivity",
+              "webapp/WebRecoveryActivity", "UnsyncedNotesActivity", "LoggingControlsActivity")
+    assert first_run == {f".ui.{name.replace('/', '.')}" for name in native}
+    sign_in = manifest.find(f"application/activity[@{ANDROID_NS}name='.ui.webapp.WebSignInActivity']")
+    assert sign_in is not None
+    assert sign_in.attrib[f"{ANDROID_NS}theme"] == "@style/AppTheme.Material3.NoActionBar"
+    ui = "android/app/src/main/java/io/silentsuite/sync/ui"
+    for name in (*native, "webapp/WebSignInActivity"):
+        activity = source(f"{ui}/{name}.kt")
         assert "override val statusBarMatchesPage get() = true" in activity, name
+        if name in ("setup/LoginActivity", "setup/PostLoginSetupActivity", "webapp/WebSignInActivity"):
+            assert "override val firstRunBackground get() = true" in activity, name
+
+    web = source(f"{ui}/webapp/WebSignInActivity.kt")
+    assert "setSupportActionBar(toolbar)" in web
+    assert "view.setBackgroundColor(Color.TRANSPARENT)" in web
+    base = source(f"{ui}/BaseActivity.kt")
+    assert "supportActionBar?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))" in base
+    assert "val transparent = SystemBarStyle.dark(Color.TRANSPARENT)" in base
+    assert "enableEdgeToEdge(transparent, transparent)" in base
 
     # Only the day file declares it; the night colours come from its parent and the colour roles.
     assert "AppTheme.Material3.FirstRun" not in styles("values-night")
