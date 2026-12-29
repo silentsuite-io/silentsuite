@@ -49,7 +49,15 @@ const proxy = createServer({
     }
     if (incoming.method === 'GET' && pathname === '/api/v1/authentication/mfa/status/') {
       const failure = path.join(work, 'mfa-failure')
-      if (existsSync(failure)) return answer.writeHead(readFileSync(failure, 'utf8').trim() === 'unsupported' ? 404 : 503).end()
+      if (existsSync(failure)) {
+        const mode = readFileSync(failure, 'utf8').trim()
+        // Only a sync API error identifies an unsupported endpoint. A bare
+        // 404 can come from an intermediary and leaves the status unknown.
+        if (mode === 'unsupported') {
+          return answer.writeHead(404, { 'content-type': 'application/msgpack' }).end(encode({ code: 'not_found' }))
+        }
+        return answer.writeHead(mode === 'bare-404' ? 404 : 503).end()
+      }
     }
     // Record operations without invitation identifiers. Lose only the acknowledgement,
     // leaving the subsequent sync and inbox read intact.

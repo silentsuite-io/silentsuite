@@ -1998,6 +1998,16 @@ Check 'the next sign-in stores the session again' {
         Wait-Name "Couldn't check two-factor status." | Out-Null
         Assert (-not (Find-Id 'TwoFactorHint')) 'a failed read does not imply disabled protection'
         Assert (-not (Find-Id 'ReplaceCodes') -and -not (Find-Id 'DisableTwoFactor')) 'failed read clears prior actions'
+
+        # Change the visible status first so a stale 503 result cannot pass the next check.
+        Set-Content $failure 'unsupported'
+        Invoke-Element (Wait-Id 'RefreshTwoFactor')
+        Wait-Name 'This server does not report two-factor status.' | Out-Null
+        Set-Content $failure 'bare-404'
+        Invoke-Element (Wait-Id 'RefreshTwoFactor')
+        Wait-Name "Couldn't check two-factor status." | Out-Null
+        Assert (-not (Find-Id 'TwoFactorHint') -and -not (Find-Id 'EnableTwoFactor') -and
+            -not (Find-Id 'ReplaceCodes') -and -not (Find-Id 'DisableTwoFactor')) 'a bare 404 supplies no status or actions'
     } finally { Remove-Item $failure }
     Invoke-Element (Wait-Id 'RefreshTwoFactor')
     Wait-Name $remaining | Out-Null
