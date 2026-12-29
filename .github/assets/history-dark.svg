@@ -1,8 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="168" viewBox="0 16 600 168" role="img" aria-labelledby="title">
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="64" viewBox="0 0 420 64" role="img" aria-labelledby="title">
   <title id="title">EteSync (2017), EteSync 2.0 (2020), Etebase (2020), SilentSuite (2026)</title>
   <style>
     .names { fill: #f0f6fc }
     .years { fill: #34d399 }
+    @media (max-width: 360px) { text { font-size: 17px } }
   </style>
   <!-- EteSync and Etebase share the same official mark.
        https://www.etesync.com/static/img/logo.9725d5d60ec6.svg
@@ -135,30 +136,30 @@
     </symbol>
   </defs>
 
-  <use href="#ete" x="42" y="29" width="44" height="44"/>
-  <use href="#ete" x="193" y="29" width="44" height="44"/>
-  <use href="#ete" x="350" y="29" width="44" height="44"/>
-  <use href="#suite" x="502" y="31" width="40" height="40"/>
+  <use href="#ete" x="27" y="0" width="22" height="22"/>
+  <use href="#ete" x="133" y="0" width="22" height="22"/>
+  <use href="#ete" x="239" y="0" width="22" height="22"/>
+  <use href="#suite" x="346" y="1" width="20" height="20"/>
 
-  <g font-family="Arial, Helvetica, sans-serif" font-weight="bold" text-anchor="middle">
-    <g class="names" font-size="25" letter-spacing="-0.6">
-      <text x="64" y="104">EteSync</text>
-      <text x="215" y="104">EteSync 2.0</text>
-      <text x="372" y="104">Etebase</text>
-      <text x="522" y="104">SilentSuite</text>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="15" text-anchor="middle">
+    <g class="names">
+      <text x="38" y="36">EteSync</text>
+      <text x="144" y="36">EteSync 2.0</text>
+      <text x="250" y="36">Etebase</text>
+      <text x="356" y="36">SilentSuite</text>
     </g>
     <g fill="#10b981">
-      <path d="M64 126H590 M578 115L590 126 578 137" fill="none" stroke="#10b981" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
-      <circle cx="64" cy="126" r="7"/>
-      <circle cx="215" cy="126" r="7"/>
-      <circle cx="372" cy="126" r="7"/>
-      <circle cx="522" cy="126" r="7"/>
+      <path d="M38 43.5H416 M411 39L416 43.5 411 48" fill="none" stroke="#10b981" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="38" cy="43.5" r="2.5"/>
+      <circle cx="144" cy="43.5" r="2.5"/>
+      <circle cx="250" cy="43.5" r="2.5"/>
+      <circle cx="356" cy="43.5" r="2.5"/>
     </g>
-    <g class="years" font-size="26">
-      <text x="64" y="166">2017</text>
-      <text x="215" y="166">2020</text>
-      <text x="372" y="166">2020</text>
-      <text x="522" y="166">2026</text>
+    <g class="years">
+      <text x="38" y="61">2017</text>
+      <text x="144" y="61">2020</text>
+      <text x="250" y="61">2020</text>
+      <text x="356" y="61">2026</text>
     </g>
   </g>
 </svg>
