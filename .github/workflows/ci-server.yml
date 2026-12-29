@@ -2,7 +2,7 @@ name: CI Server
 
 on:
   push:
-    branches: [main]
+    branches: [main, test/contacts-cleanup-1229]
     paths:
       - 'server/**'
       - 'bridge/src/silentsuite_bridge/external_dav_parse.py'
