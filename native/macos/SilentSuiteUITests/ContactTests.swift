@@ -1,6 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import XCTest
 
+extension AppTestCase {
+    func fillStructuredContact(_ app: XCUIApplication) {
+        type("Augusta", into: app.textFields["middleName"])
+        type("412", into: app.textFields["poBox"])
+        type("Building B", into: app.textFields["secondLine"])
+        for (index, value) in ["Design; Research", "Engines, East"].enumerated() {
+            app.buttons["Add department"].click()
+            let field = app.textFields.matching(identifier: "department").element(boundBy: index)
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            type(value, into: field)
+        }
+    }
+}
+
 /// The contacts of the core's made-up account.
 final class ContactTests: AppTestCase {
     private func launchContacts() -> XCUIApplication {
@@ -141,6 +155,73 @@ final class ContactTests: AppTestCase {
 
         edit("Ada Lovelace", in: app)
         screenshot(app, "contact-editor")
+    }
+
+    func testStructuredContactSurvivesEdits() {
+        let app = launchContacts()
+        edit("Ada Lovelace", in: app)
+        fillStructuredContact(app)
+        // Duplicate values are distinct components. Adding an unused field must not add another.
+        let departments = app.textFields.matching(identifier: "department")
+        app.buttons["Add department"].click()
+        type("Engines, East", into: departments.element(boundBy: 2))
+        app.buttons["Add department"].click()
+        save(in: app)
+        select("Ada Lovelace", in: app)
+        for value in ["Augusta", "412", "Building B", "Design; Research", "Engines, East"] {
+            XCTAssertTrue(text(value, in: app).waitForExistence(timeout: 5), value)
+        }
+        XCTAssertTrue(app.links["ada@example.org"].exists)
+
+        edit("Ada Lovelace", in: app)
+        XCTAssertEqual(app.textFields["middleName"].value as? String, "Augusta")
+        XCTAssertEqual(app.textFields["city"].value as? String, "Berlin")
+        XCTAssertEqual(app.textFields["poBox"].value as? String, "412")
+        XCTAssertEqual(app.textFields["secondLine"].value as? String, "Building B")
+        XCTAssertEqual(departments.count, 3)
+        XCTAssertEqual(departments.element(boundBy: 0).value as? String, "Design; Research")
+        XCTAssertEqual(departments.element(boundBy: 1).value as? String, "Engines, East")
+        app.buttons.matching(identifier: "removeDepartment").element(boundBy: 0).click()
+        XCTAssertEqual(departments.count, 2)
+        XCTAssertEqual(departments.element(boundBy: 0).value as? String, "Engines, East")
+        XCTAssertEqual(departments.element(boundBy: 1).value as? String, "Engines, East")
+        save(in: app)
+        select("Ada Lovelace", in: app)
+        XCTAssertTrue(text("Design; Research", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text("Engines, East", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Building B", in: app).exists)
+    }
+
+    func testStandaloneAddressPartsAndMiddleNameDraft() {
+        let app = launchContacts()
+        create("Alex", in: app)
+        let boxes = app.textFields.matching(identifier: "poBox")
+        let lines = app.textFields.matching(identifier: "secondLine")
+        app.buttons["Add Address"].click()
+        type("314", into: boxes.firstMatch)
+        app.buttons["Add Address"].click()
+        type("West wing", into: lines.element(boundBy: 1))
+        save(in: app)
+        edit("Alex", in: app)
+        XCTAssertEqual(boxes.count, 2)
+        XCTAssertEqual(boxes.element(boundBy: 0).value as? String, "314")
+        XCTAssertEqual(lines.element(boundBy: 1).value as? String, "West wing")
+        titleField(app).click()
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeText("Sam")
+        let middle = app.textFields["middleName"]
+        XCTAssertEqual(middle.value as? String, "Sam")
+        app.typeKey("q", modifierFlags: .command)
+        let question = text("Quit and delete changes?", in: app)
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(middle.value as? String, "Sam")
+        save(in: app)
+        select("Alex", in: app)
+        for value in ["Sam", "314", "West wing"] {
+            XCTAssertTrue(text(value, in: app).waitForExistence(timeout: 5), value)
+        }
     }
 
     func testRowsAreRemoved() {

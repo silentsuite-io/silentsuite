@@ -24,6 +24,7 @@ struct ContactEditor: View {
     /// The contact has to become a new one, which cannot get the photo it had.
     @State private var isPhotoLost = false
     @FocusState private var isNameFocused: Bool
+    @FocusState private var focusedDepartment: UUID?
 
     init(model: AppModel, state: WindowState, target: EditorTarget) {
         self.target = target
@@ -96,6 +97,8 @@ struct ContactEditor: View {
                 TextField("Given Name", text: form.given)
                     .focused($isNameFocused)
                     .accessibilityIdentifier("title")
+                TextField("Middle name", text: form.middle)
+                    .accessibilityIdentifier("middleName")
                 TextField("Family Name", text: form.family)
                     .accessibilityIdentifier("familyName")
                 TextField("Prefix", text: form.prefix)
@@ -116,7 +119,13 @@ struct ContactEditor: View {
             Section {
                 rows(form.addresses, RowKind.place, "removeAddress") { row in
                     VStack {
+                        TextField("PO box", text: row.poBox, prompt: Text("PO box"))
+                            .accessibilityLabel("PO box")
+                            .accessibilityIdentifier("poBox")
                         TextField("Street", text: row.street, prompt: Text("Street"), axis: .vertical)
+                        TextField("Address line 2", text: row.secondLine, prompt: Text("Address line 2"))
+                            .accessibilityLabel("Address line 2")
+                            .accessibilityIdentifier("secondLine")
                         TextField("Postal Code", text: row.postalCode, prompt: Text("Postal Code"))
                         TextField("City", text: row.city, prompt: Text("City"))
                             .accessibilityIdentifier("city")
@@ -129,6 +138,24 @@ struct ContactEditor: View {
             Section {
                 TextField("Company", text: form.company)
                 TextField("Job Title", text: form.jobTitle)
+                ForEach(form.departments) { department in
+                    HStack {
+                        TextField("Department", text: department.name, prompt: Text("Department"))
+                            .focused($focusedDepartment, equals: department.id)
+                            .accessibilityIdentifier("department")
+                        Button("Remove department", systemImage: "minus.circle") {
+                            form.departments.wrappedValue.removeAll { $0.id == department.id }
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("removeDepartment")
+                    }
+                }
+                Button("Add department") {
+                    let department = ContactForm.Department()
+                    form.departments.wrappedValue.append(department)
+                    focusedDepartment = department.id
+                }
             }
             Section {
                 // The core cannot move a contact to another address book yet.

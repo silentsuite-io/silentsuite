@@ -34,7 +34,7 @@ extension ContactRow: EditedRow {
 
 extension AddressRow: EditedRow {
     var isEmpty: Bool {
-        [street, city, region, postalCode, country].allSatisfy {
+        [poBox, secondLine, street, city, region, postalCode, country].allSatisfy {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
     }
@@ -52,7 +52,15 @@ struct ContactForm {
         var value: Value
     }
 
+    struct Department: Identifiable {
+        let id = UUID()
+        var name = ""
+        // An imported ORG can have an empty component between two departments.
+        var keepEmpty = false
+    }
+
     var given = ""
+    var middle = ""
     var family = ""
     var prefix = ""
     var suffix = ""
@@ -60,6 +68,7 @@ struct ContactForm {
     var emails: [Row<ContactRow>] = []
     var addresses: [Row<AddressRow>] = []
     var company = ""
+    var departments: [Department] = []
     var jobTitle = ""
     var bookID: String
     var birthday = BirthdayForm(nil)
@@ -77,6 +86,7 @@ struct ContactForm {
 
     init(_ draft: ContactDraft) {
         given = draft.given
+        middle = draft.middle
         family = draft.family
         prefix = draft.prefix
         suffix = draft.suffix
@@ -84,6 +94,7 @@ struct ContactForm {
         emails = draft.emails.map { Row(value: $0) }
         addresses = draft.addresses.map { Row(value: $0) }
         company = draft.company
+        departments = draft.departments.map { Department(name: $0, keepEmpty: $0.isEmpty) }
         jobTitle = draft.jobTitle
         bookID = draft.bookId
         birthday = BirthdayForm(draft.born)
@@ -103,7 +114,8 @@ struct ContactForm {
 
     mutating func addAddress() {
         addresses.append(Row(value: AddressRow(
-            storedRow: nil, kind: "home", street: "", city: "", region: "", postalCode: "", country: "")))
+            storedRow: nil, kind: "home", poBox: "", secondLine: "",
+            street: "", city: "", region: "", postalCode: "", country: "")))
     }
 
     /// The core needs one of them, or the name an imported card came with.
@@ -121,8 +133,10 @@ struct ContactForm {
 
     var draft: ContactDraft {
         ContactDraft(
-            bookId: bookID, shownName: shownName, prefix: prefix, given: given, family: family, suffix: suffix,
-            company: company, jobTitle: jobTitle, notes: notes, phones: filled(phones), emails: filled(emails),
+            bookId: bookID, shownName: shownName, prefix: prefix, given: given, middle: middle,
+            family: family, suffix: suffix, company: company,
+            departments: departments.filter { $0.keepEmpty || !$0.name.isEmpty }.map(\.name),
+            jobTitle: jobTitle, notes: notes, phones: filled(phones), emails: filled(emails),
             addresses: filled(addresses), born: birthday.value, labels: labels.all, favorite: favorite)
     }
 

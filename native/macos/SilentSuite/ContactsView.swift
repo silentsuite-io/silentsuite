@@ -159,6 +159,14 @@ private struct ContactCard: View {
     }
 
     @ViewBuilder private func sections(_ draft: ContactDraft) -> some View {
+        if !draft.middle.isEmpty || draft.departments.contains(where: { !$0.isEmpty }) {
+            Section {
+                if !draft.middle.isEmpty { LabeledContent("Middle name", value: draft.middle) }
+                ForEach(Array(draft.departments.enumerated()), id: \.offset) { _, department in
+                    if !department.isEmpty { LabeledContent("Department", value: department) }
+                }
+            }
+        }
         if !draft.phones.isEmpty {
             Section {
                 ForEach(Array(draft.phones.enumerated()), id: \.offset) { _, row in
@@ -175,10 +183,14 @@ private struct ContactCard: View {
                 }
             }
         }
-        if !draft.addresses.isEmpty {
-            Section {
-                ForEach(Array(draft.addresses.enumerated()), id: \.offset) { _, row in
-                    LabeledContent(RowKind.name(row.kind), value: row.text)
+        ForEach(Array(draft.addresses.enumerated()), id: \.offset) { _, row in
+            if row.poBox.isEmpty && row.secondLine.isEmpty {
+                Section { LabeledContent(RowKind.name(row.kind), value: row.text) }
+            } else {
+                Section(RowKind.name(row.kind)) {
+                    if !row.text.isEmpty { Text(row.text) }
+                    if !row.poBox.isEmpty { LabeledContent("PO box", value: row.poBox) }
+                    if !row.secondLine.isEmpty { LabeledContent("Address line 2", value: row.secondLine) }
                 }
             }
         }

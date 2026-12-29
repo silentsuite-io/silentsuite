@@ -86,6 +86,23 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30))
         XCTAssertEqual(window.frame.width, 1280, accuracy: 1)
 
+        func takeContact(width: Int) {
+            XCTAssertTrue(text("Ada Lovelace", in: app).waitForExistence(timeout: 5))
+            select("Ada Lovelace", in: app)
+            XCTAssertTrue(app.links["ada@example.org"].waitForExistence(timeout: 5))
+            take("contacts-detail", width: width)
+            app.buttons["Edit"].firstMatch.click()
+            let middle = app.textFields["middleName"]
+            XCTAssertTrue(middle.waitForExistence(timeout: 5))
+            XCTAssertTrue(window.frame.contains(middle.frame))
+            take("contacts-edit", width: width)
+            fillStructuredContact(app)
+            take("contacts-edit-structured", width: width)
+            save(in: app)
+            select("Ada Lovelace", in: app)
+            XCTAssertTrue(text("Engines, East", in: app).waitForExistence(timeout: 5))
+            take("contacts-detail-structured", width: width)
+        }
         func takeTaskMove(width: Int) {
             openTask("Tax return", in: app)
             let destination = app.buttons["task-list-work-tasks"]
@@ -457,6 +474,7 @@ final class PictureTests: AppTestCase {
                 XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
             }
             take("\(name)-list")
+            if name == "contacts" { takeContact(width: 1280) }
             if name == "tasks" {
                 text("Tax return", in: app).hover()
                 XCTAssertTrue(app.buttons["Edit task"].firstMatch.waitForExistence(timeout: 5))
@@ -725,6 +743,8 @@ final class PictureTests: AppTestCase {
         take("notes-list", width: 768)
         takeNotePreview(width: 768)
         takeNotebookFilters(width: 768)
+        app.buttons["Contacts"].click()
+        takeContact(width: 768)
         app.buttons["Settings"].firstMatch.click()
         let back = app.buttons["settings-back"]
         for name in ["account", "calendar", "region", "appearance", "import", "experimental"] {
