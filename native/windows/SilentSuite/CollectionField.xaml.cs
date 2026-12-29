@@ -21,7 +21,7 @@ public sealed partial class CollectionField : UserControl
         CollectionBox.Header = null;
         CollectionBox.Width = double.NaN;
         CollectionBox.MinWidth = 0;
-        CollectionBox.Height = 40;
+        CollectionBox.MinHeight = 40;
         CollectionBox.HorizontalAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch;
     }
 

@@ -454,7 +454,7 @@ public sealed partial class MainPage : UserControl
             else task.ExplainKeptTask();
         }
         EditorArea.Content = editor;
-        ShowPane(false, form is EventForm);
+        ShowPane(false, form is EventForm or TaskForm);
     }
 
     internal void CloseEditor()
@@ -477,8 +477,8 @@ public sealed partial class MainPage : UserControl
         Current?.OnEditorClosed();
     }
 
-    // The calendar is only a backdrop. Its shortcuts and sign-out controls
-    // must not be reachable behind an event draft.
+    // The workspace is only a backdrop. Its shortcuts and sign-out controls
+    // must not be reachable behind an event or task draft.
     private void ShowPane(bool show, bool modal = false)
     {
         Workspace.IsEnabled = Workspace.IsHitTestVisible = show;

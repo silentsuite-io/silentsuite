@@ -638,6 +638,14 @@ function Take-TaskMove {
     Open-Section 'Tasks'
     Open-Line 'Tax return' 'TitleBox'
     Wait-For 'task lists loaded' { (Find-Id 'CollectionBox').Current.IsEnabled } | Out-Null
+    Wait-For 'task dialog is centered with the workspace disabled behind it' {
+        $quick = Find-Id 'QuickTitle'
+        $panel = (Find-Id 'EditorScroll').Current.BoundingRectangle
+        $middle = $corner.Left + $width * $scale / 2
+        [Math]::Abs($panel.Width / $scale - 510) -le 2 -and
+            [Math]::Abs($panel.Left + $panel.Width / 2 - $middle) -le 2 -and
+            $null -ne $quick -and !$quick.Current.IsEnabled
+    } | Out-Null
     Take 'tasks-edit'
     Select-TaskDestination 'Work'
     (Wait-Id 'CollectionBox').SetFocus()
