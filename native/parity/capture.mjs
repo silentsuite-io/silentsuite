@@ -126,6 +126,7 @@ async function shoot(page, state, size, name, height) {
 async function capture(page, states, size) {
   for (const state of states) {
     if (size.width === 768 && !['calendar-week', 'calendar-add', 'calendar-rename', 'calendar-picker', 'calendar-month', 'calendar-new', 'calendar-new-all-day', 'calendar-reminders', 'calendar-reminders-all-day', 'calendar-edit', 'calendar-repeat', 'calendar-series-question',
+      'contacts-list', 'contacts-detail', 'contacts-edit', 'contacts-edit-structured', 'contacts-edit-more',
       'notes-list', 'notes-filter', 'notes-editor', 'notes-preview', 'notes-move', 'notes-new-menu', 'notes-actions', 'notes-delete',
       'tasks-list', 'tasks-edit', 'tasks-move', 'tasks-open', 'tasks-label-suggestions', 'tasks-label-color', 'signin-form', 'signin-reveal', 'settings-account', 'settings-calendar', 'settings-region', 'settings-appearance', 'settings-security', 'settings-import', 'settings-import-guide', 'settings-import-guide-calendar', 'settings-experimental', 'settings-export', 'settings-extras'].includes(state.name)) continue
     if (only && !only.test(state.name)) continue

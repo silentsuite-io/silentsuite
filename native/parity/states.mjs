@@ -8,6 +8,17 @@ const main = page => page.locator('#main-content')
 const sidebar = page => page.getByRole('navigation', { name: 'Main navigation' })
 const event = (page, title) => page.locator('.sx__event:visible', { hasText: title }).first()
 const task = (page, title) => main(page).locator('div.group', { hasText: title }).first()
+async function addContactField(page, key, label, value, kind) {
+  const form = dialog(page)
+  await button(form, 'More fields').click()
+  await form.getByRole('combobox', { name: 'Add field', exact: true }).selectOption(key)
+  if (kind) await form.getByRole('combobox', { name: 'Label', exact: true }).last().selectOption(kind)
+  const field = form.getByRole('textbox', { name: label, exact: true }).last()
+  await field.fill(value)
+  await field.blur()
+  await button(form, 'More fields').scrollIntoViewIfNeeded()
+}
+
 const contact = (page, name) => main(page).getByRole('button', { name: new RegExp(`^(?!Add|Remove).*${name}`) }).first()
 const note = (page, title) => main(page).getByRole('list').getByRole('button', { name: title }).first()
 const moneyColor = page => main(page).locator('input[type=color][aria-label="Change label Money color"]')
@@ -330,6 +341,23 @@ export const signedIn = [
   { name: 'contacts-read-only', path: '/contacts', what: 'A contact that can only be read', open: page => contact(page, 'Front Desk').click() },
   { name: 'contacts-edit', path: '/contacts', what: 'Edit a contact', whole: true,
     open: async page => { await contact(page, 'Ada').click(); await button(page, 'Edit contact').click() } },
+  { name: 'contacts-edit-structured', path: '/contacts', what: 'Additional name, address and department fields',
+    open: async page => {
+      await contact(page, 'Ada').click()
+      await button(page, 'Edit contact').click()
+      await addContactField(page, 'additional', 'Middle name', 'Augusta')
+      await addContactField(page, 'poBox', 'PO box', '412')
+      await addContactField(page, 'extended', 'Address line 2', 'Building B')
+      await addContactField(page, 'department', 'Department', 'Design; Research')
+      await addContactField(page, 'department', 'Department', 'Engines, East')
+    } },
+  { name: 'contacts-edit-more', path: '/contacts', what: 'Group member and website',
+    open: async page => {
+      await contact(page, 'Choir').click()
+      await button(page, 'Edit contact').click()
+      await addContactField(page, 'member', 'Group member', 'mailto:ada@example.org')
+      await addContactField(page, 'website', 'Website', 'https://example.org/choir', 'work')
+    } },
   { name: 'contacts-new', path: '/contacts', what: 'New contact', whole: true,
     open: page => button(main(page), 'New Contact').click() },
   { name: 'contacts-new-open', path: '/contacts', what: 'New contact with a row of each kind', whole: true,
