@@ -26,6 +26,7 @@ mod queue;
 #[allow(dead_code)] // A part is for ending a series, which the interface cannot ask for yet.
 mod recurrence;
 mod reminders;
+mod report;
 mod server;
 mod sign_in;
 mod store;
@@ -1389,6 +1390,27 @@ impl CoreClient {
     pub async fn sync_status(&self) -> Result<SyncStatus> {
         self.read(|fake| Ok(fake.sync_status()), |view| Ok(view.sync.clone()))
             .await
+    }
+
+    /// Local, opt-in report preview. No request is sent or recorded.
+    pub async fn report_details(&self, session: SessionState) -> Result<String> {
+        if !matches!(session, SessionState::SignedIn { .. }) {
+            return Err(CoreError::NotSignedIn);
+        }
+        let owner = session.clone();
+        self.read(
+            move |fake| {
+                let sync = fake.sync_status();
+                if fake.session != owner || sync.copy_state == OfflineCopy::Locked {
+                    return Err(CoreError::AccessUnconfirmed);
+                }
+                let changes = fake.waiting_changes()?;
+                let queue = changes.iter().map(|c| (c.state, c.waiting_reason));
+                Ok(report::details(&sync, queue))
+            },
+            move |view| view.report_details(&session),
+        )
+        .await
     }
 
     /// Starts a sync and returns before it is done. The listener hears how it goes. A hosted account
