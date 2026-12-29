@@ -88,14 +88,20 @@ public sealed partial class MainPage : UserControl
         Side.CreateNoteRequested += book =>
         {
             if (place == Place.Notes && !Side.EditingNotebook && !SetupPending && !writingList
-                && Notes.Collections.Contains(book)) Try(() => Notes.CreateIn(book.Id));
+                && Notes.Collections.Any(b => b.Id == book.Id)) Try(() => Notes.CreateIn(book.Id));
         };
         Notes.Loaded += (_, _) => CheckFirstNotebook();
-        Side.Collapsed += isCollapsed => choices.IsCollapsed = isCollapsed;
+        Side.Collapsed += collapsed =>
+        {
+            choices.IsCollapsed = collapsed;
+            Notes.ShowManageNotebooks(collapsed);
+        };
         // The web app starts without it in a window that is not wide.
         Loaded += (_, _) =>
         {
-            Side.SetCollapsed(choices.IsCollapsed ?? XamlRoot.Size.Width < WideWindow);
+            var collapsed = choices.IsCollapsed ?? XamlRoot.Size.Width < WideWindow;
+            Side.SetCollapsed(collapsed);
+            Notes.ShowManageNotebooks(collapsed);
             // Or Windows would choose something, and draw a ring around it.
             if (!IsEditing) Side.FocusOn(place);
         };
@@ -692,6 +698,11 @@ public sealed partial class MainPage : UserControl
         ShowSectionAvailability();
         ShowLists();
         CheckFirstNotebook();
+    }
+
+    internal void RevealNotebooks()
+    {
+        if (Current == Notes) Side.RevealNotebooks();
     }
 
     internal void MarkNotebooks()

@@ -276,6 +276,14 @@ public sealed partial class Sidebar : UserControl
         AutomationProperties.SetName(CollapseButton, translate(collapsed ? "Expand sidebar" : "Collapse sidebar"));
     }
 
+    internal void RevealNotebooks()
+    {
+        SetCollapsed(false);
+        Collapsed?.Invoke(false);
+        UpdateLayout();
+        AllBooksButton.Focus(FocusState.Keyboard);
+    }
+
     private void OnCollapse(object sender, RoutedEventArgs e)
     {
         SetCollapsed(!isCollapsed);

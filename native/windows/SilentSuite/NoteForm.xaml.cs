@@ -65,8 +65,8 @@ public sealed partial class NoteForm : EditorForm
         int row = wrap ? 1 : 0;
         if (Grid.GetRow(Commands) == row) return;
         Grid.SetRow(Commands, row);
-        Grid.SetColumn(Commands, wrap ? 0 : 2);
-        Grid.SetColumnSpan(Commands, wrap ? 3 : 1);
+        Grid.SetColumn(Commands, wrap ? 0 : 3);
+        Grid.SetColumnSpan(Commands, wrap ? 4 : 1);
         Commands.Margin = new Thickness(0, wrap ? 4 : 0, 0, 0);
     }
 

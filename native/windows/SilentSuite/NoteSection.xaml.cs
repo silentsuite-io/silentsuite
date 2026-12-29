@@ -14,7 +14,8 @@ namespace SilentSuite;
 public sealed partial class NoteSection : Section
 {
     private readonly ObservableCollection<NoteLine> lines = [];
-    private const double Wide = 720;
+    // A 768 px window with a collapsed sidebar leaves 320 for the list, 16 for the gap and 344 for the editor.
+    private const double Wide = 320 + 16 + 344;
     private int latestSearch;
     private int latestOpen;
     private NoteLine? selected;
@@ -57,6 +58,10 @@ public sealed partial class NoteSection : Section
 
     private void OnRetryNotebook(object sender, RoutedEventArgs args) => Page.CheckFirstNotebook(retry: true);
 
+    internal void ShowManageNotebooks(bool collapsed) => ManageNotebooks.Visibility = VisibleIf(collapsed);
+
+    private void OnManageNotebooks(object sender, RoutedEventArgs args) => Page.RevealNotebooks();
+
     internal void ShowAccess()
     {
         PromptText.Text = Page.CanManageLists ? "Select a note to edit, or create a new one." : "Select a note to preview.";
@@ -65,8 +70,8 @@ public sealed partial class NoteSection : Section
         EditButton.Visibility = VisibleIf(Page.CanManageLists && previewed?.CanWrite == true);
     }
 
-    internal bool IsPending(NoteDetails note) => (selected is { Waiting: true } current && current.Id == note.NoteId)
-        || lines.Any(line => line.Id == note.NoteId && line.Waiting);
+    internal bool IsPending(NoteDetails note) => lines.FirstOrDefault(line => line.Id == note.NoteId)?.Waiting
+        ?? (selected is { Waiting: true } current && current.Id == note.NoteId);
 
     internal ItemEditor? InlineEditor => InlineHost.Content as ItemEditor;
 
@@ -91,7 +96,7 @@ public sealed partial class NoteSection : Section
         if (filter.Count == 0 && SearchBox.Text.Length == 0) return;
         filter.Clear();
         SearchBox.Text = "";
-        ShowItems();
+        ShowItems(announce: false);
     }
 
     private async void OnClearFilter(object sender, RoutedEventArgs args)
@@ -105,7 +110,7 @@ public sealed partial class NoteSection : Section
         if (requested is null && filter.Count == 0) return;
         var owner = Page.TaskSession;
         if (!IsLoaded || !Page.CanReadNotes(owner) || Messages.IsAsking
-            || (requested is not null && !Collections.Contains(requested)) || !await Page.LeaveNote()) return;
+            || (requested is not null && !Collections.Any(b => b.Id == requested.Id)) || !await Page.LeaveNote()) return;
         // A flush may have refreshed the collection instances, or left this account.
         if (!IsLoaded || !Page.CanReadNotes(owner) || Page.IsEditing) return;
         moved = null;
@@ -116,7 +121,8 @@ public sealed partial class NoteSection : Section
             if (Collections.FirstOrDefault(b => b.Id == requested.Id) is not { } book) return;
             if (visibility)
             {
-                book.IsShown = !book.IsShown;
+                // The sidebar retains the old row until an open notebook name form closes.
+                requested.IsShown = book.IsShown = !book.IsShown;
                 Toggle(book);
                 return;
             }
@@ -124,9 +130,13 @@ public sealed partial class NoteSection : Section
             if (!additive) filter.Clear();
             if (remove) filter.Remove(book.Id);
             else filter.Add(book.Id);
+            // Choosing a different notebook in a single pane returns to the results.
+            // A resize or a background refresh alone must never dismiss the reader.
+            if (ActualWidth < Wide && selected is { } open && filter.Count != 0 && !filter.Contains(open.BookId))
+                ClearPreview();
             if (!book.IsShown)
             {
-                book.IsShown = true;
+                requested.IsShown = book.IsShown = true;
                 Toggle(book);
                 return;
             }
@@ -134,7 +144,7 @@ public sealed partial class NoteSection : Section
         ShowItems();
     }
 
-    private void ShowFilter()
+    private void ShowFilter(bool announce)
     {
         var books = Collections.Where(b => b.IsShown && filter.Contains(b.Id)).ToArray();
         filter.IntersectWith(books.Select(b => b.Id));
@@ -150,7 +160,7 @@ public sealed partial class NoteSection : Section
             _ => $"{books[0].Name} and {books.Length - 1} more",
         };
         var names = string.Join(", ", books.Select(b => b.Name));
-        if (IsLoaded && names != AutomationProperties.GetName(FilterLabel))
+        if (announce && IsLoaded && names != AutomationProperties.GetName(FilterLabel))
             FrameworkElementAutomationPeer.FromElement(List)?.RaiseNotificationEvent(
                 AutomationNotificationKind.Other, AutomationNotificationProcessing.MostRecent,
                 names.Length == 0 ? "Showing notes from all notebooks" : $"Showing notes in {FilterLabel.Text}", "NotebookFilter");
@@ -254,6 +264,7 @@ public sealed partial class NoteSection : Section
         if (!IsLoaded || Page.IsEditing || Page.IsLocked || owner != Page.TaskSession || !Page.CanManageLists
             || Collections.FirstOrDefault(b => b.Id == id && b.CanWrite) is not { } book) return;
         ClearPreview();
+        SearchBox.Text = "";
         RevealBook(book);
         Page.Edit(new NoteForm(Core, Collections, null, new NoteDraft(id, "", "")));
     }
@@ -270,6 +281,7 @@ public sealed partial class NoteSection : Section
     {
         ClearPreview();
         if (!ReferenceEquals(owner, Page.TaskSession) || Page.IsLocked || !IsLoaded) return;
+        SearchBox.Text = "";
         if (Collections.FirstOrDefault(b => b.Id == target) is { } book) RevealBook(book);
         moved = (id, target, owner);
     }
@@ -277,7 +289,7 @@ public sealed partial class NoteSection : Section
     // A sidebar plus, a new draft's own picker and a move can all target a book outside the results.
     internal void RevealBook(Collection book)
     {
-        SearchBox.Text = "";
+        // The first autosave can arrive after the user has started a different search.
         if (filter.Count != 0) filter.Add(book.Id);
         if (!book.IsShown)
         {
@@ -312,9 +324,11 @@ public sealed partial class NoteSection : Section
         return new NoteForm(Core, Collections, details, draft, conflict: true);
     }
 
-    internal override void ShowItems()
+    internal override void ShowItems() => ShowItems(announce: true);
+
+    private void ShowItems(bool announce)
     {
-        ShowFilter();
+        ShowFilter(announce);
         ShowBooks();
         InlineEditor?.RefreshNoteMoves();
         Page.Try(LoadItems);
@@ -323,12 +337,11 @@ public sealed partial class NoteSection : Section
     private protected override async Task LoadItems()
     {
         var request = ++latestSearch;
-        // Narrow the rows, but keep a wide reader up to date until its notebook is hidden or gone.
+        // A resize can hide the list. Keep the reader current until its notebook is hidden or gone.
         var books = Collections.Where(c => c.IsShown).ToDictionary(c => c.Id);
         if (selected is { } current && !books.ContainsKey(current.BookId)) ClearPreview();
         var query = SearchBox.Text;
-        var ids = books.Keys.Where(id => filter.Count == 0 || filter.Contains(id)
-            || (ActualWidth >= Wide && id == selected?.BookId)).ToArray();
+        var ids = books.Keys.Where(id => filter.Count == 0 || filter.Contains(id) || id == selected?.BookId).ToArray();
         var notes = await Core.Notes(query, ids);
         if (request != latestSearch) return;
         var showBook = (filter.Count == 0 ? books.Count : filter.Count) > 1;
@@ -354,6 +367,15 @@ public sealed partial class NoteSection : Section
         if (selected is null) return;
         var match = visible.FirstOrDefault(line => line.Id == selected.Id);
         if (match is null) ClearPreview();
+        else if (InlineEditor is { } editor)
+        {
+            // Sync can confirm the note while editing. Keep the revision the user opened.
+            if (selected.Waiting != match.Waiting)
+            {
+                selected = selected with { Waiting = match.Waiting };
+                editor.RefreshNoteMoves();
+            }
+        }
         else if (match.Revision != selected.Revision || match.CanWrite != selected.CanWrite
             || match.Book != selected.Book || match.Color != selected.Color) await ReadNote(match, focus: false);
         else selected = match;
@@ -436,6 +458,7 @@ public sealed partial class NoteSection : Section
         var editing = InlineHost.Content is not null;
         var browsing = selected is null && !editing;
         ListWidth.Width = wide ? new GridLength(320) : browsing ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        Grid.SetColumnSpan(Browser, wide ? 1 : 2);
         Browser.Visibility = VisibleIf(wide || browsing);
         Browser.BorderThickness = new Thickness(0, 0, wide ? 1 : 0, 0);
         Browser.Padding = new Thickness(0, 0, wide ? 16 : 0, 0);

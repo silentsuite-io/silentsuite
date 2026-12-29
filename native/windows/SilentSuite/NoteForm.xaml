@@ -74,16 +74,18 @@
       </Grid.RowDefinitions>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="180" />
+        <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
       <local:CollectionField x:Name="Notebook" />
-      <TextBlock x:Name="StatusText" Grid.Column="1" Foreground="{ThemeResource muted}"
+      <Button x:Name="MoveNoteButton" Grid.Column="1" Content="Move" Height="40" Visibility="Collapsed"
+          Style="{StaticResource OutlineButton}" Click="OnMove" ToolTipService.ToolTip="Move note" />
+      <TextBlock x:Name="StatusText" Grid.Column="2" Foreground="{ThemeResource muted}"
           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis"
           Style="{StaticResource text-xs}" ToolTipService.ToolTip="{Binding Text, ElementName=StatusText}" />
-      <StackPanel x:Name="Commands" Grid.Column="2" HorizontalAlignment="Right" Orientation="Horizontal" Spacing="4">
-        <Button x:Name="MoveNoteButton" Content="Move" Height="40" Visibility="Collapsed"
-            Style="{StaticResource OutlineButton}" Click="OnMove" ToolTipService.ToolTip="Move note" />
+      <StackPanel x:Name="Commands" Grid.Row="1" Grid.ColumnSpan="4" Margin="0,4,0,0"
+          HorizontalAlignment="Right" Orientation="Horizontal" Spacing="4">
         <ToggleButton x:Name="PreviewButton" AutomationProperties.Name="Preview" Height="40"
             MinWidth="100" CornerRadius="8" UseSystemFocusVisuals="True" FocusVisualMargin="-4"
             Template="{StaticResource PreviewTemplate}"
@@ -104,7 +106,7 @@
         VerticalAlignment="Stretch" VerticalContentAlignment="Top" Background="{ThemeResource surface}"
         BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="6" FontSize="15"
         Padding="12" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" />
-    <ScrollViewer x:Name="Formatted" Grid.Row="2" Margin="0,16,0,0" Background="{ThemeResource surface}"
+    <ScrollViewer x:Name="Formatted" AutomationProperties.AutomationId="Formatted" Grid.Row="2" Margin="0,16,0,0" Background="{ThemeResource surface}"
         BorderThickness="1" CornerRadius="6" BorderBrush="{ThemeResource border}" Padding="12" Visibility="Collapsed">
       <local:NoteMarkdown x:Name="FormattedText" />
     </ScrollViewer>

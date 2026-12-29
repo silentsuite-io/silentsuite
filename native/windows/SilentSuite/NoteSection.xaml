@@ -15,55 +15,60 @@
     </Grid.RowDefinitions>
     <TextBlock Text="Notes" VerticalAlignment="Center" Style="{StaticResource text-lg}"
         FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level1" />
-    <TextBlock x:Name="ReadOnlyLabel" Text="Read-only" HorizontalAlignment="Right" VerticalAlignment="Center"
-        Foreground="{ThemeResource muted}" Style="{StaticResource text-sm}" />
-    <StackPanel x:Name="CreateBar" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
-      <Button x:Name="NewButton" Click="OnNew" Style="{StaticResource MainButton}" Height="40"
-          AutomationProperties.Name="New note" CornerRadius="8,0,0,8" IsEnabled="False">
-        <Button.KeyboardAccelerators>
-          <KeyboardAccelerator Key="N" Modifiers="Control" />
-        </Button.KeyboardAccelerators>
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <local:Icon Symbol="plus" FontSize="16" Foreground="White" />
-          <TextBlock Text="New note" />
-        </StackPanel>
-      </Button>
-      <Button x:Name="ChooseBook" Height="40" MaxWidth="178" Style="{StaticResource MainButton}"
-          CornerRadius="0,8,8,0" BorderBrush="#4DFFFFFF" BorderThickness="1,0,0,0" Padding="12,0"
-          AutomationProperties.Name="Notebook for new notes">
-        <Button.Flyout>
-          <Flyout x:Name="BookMenu" Placement="BottomEdgeAlignedRight" Opened="OnBooksOpened" Closed="OnBooksClosed">
-            <StackPanel Width="260" Spacing="8" PreviewKeyDown="OnChooserKey">
-              <TextBlock Text="New note in" FontWeight="SemiBold" />
-              <TextBox x:Name="BookSearch" PlaceholderText="Find a notebook" AutomationProperties.Name="Find a notebook"
-                  TextChanged="OnFilterBooks" PreviewKeyDown="OnBookKey" />
-              <ListView x:Name="BookChoices" MaxHeight="280" SelectionMode="None" IsItemClickEnabled="True"
-                  AutomationProperties.Name="Notebooks" ItemClick="OnChooseBook">
-                <ListView.ItemTemplate>
-                  <DataTemplate x:DataType="local:NotebookChoice">
-                    <Grid ColumnSpacing="8">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="16" />
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                      </Grid.ColumnDefinitions>
-                      <local:Icon Symbol="check" FontSize="16" Visibility="{x:Bind Current}" />
-                      <Ellipse Grid.Column="1" Width="10" Height="10" Fill="{x:Bind Book.Brush}" />
-                      <TextBlock Grid.Column="2" Text="{x:Bind Book.Name}" TextTrimming="CharacterEllipsis" />
-                    </Grid>
-                  </DataTemplate>
-                </ListView.ItemTemplate>
-              </ListView>
-              <TextBlock x:Name="NoBooks" Text="No matching notebooks" Foreground="{ThemeResource muted}" />
-            </StackPanel>
-          </Flyout>
-        </Button.Flyout>
-        <StackPanel Orientation="Horizontal" Spacing="6">
-          <Ellipse x:Name="BookDot" Width="10" Height="10" />
-          <TextBlock x:Name="BookName" MaxWidth="110" TextTrimming="CharacterEllipsis" />
-          <local:Icon Symbol="chevron-down" FontSize="14" Foreground="White" />
-        </StackPanel>
-      </Button>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button x:Name="ManageNotebooks" Style="{StaticResource TinyButton}" Tag="folder" Visibility="Collapsed"
+          FontSize="20" Width="40" Height="40" AutomationProperties.Name="Manage notebooks"
+          ToolTipService.ToolTip="Manage notebooks" Click="OnManageNotebooks" />
+      <TextBlock x:Name="ReadOnlyLabel" Text="Read-only" HorizontalAlignment="Right" VerticalAlignment="Center"
+          Foreground="{ThemeResource muted}" Style="{StaticResource text-sm}" />
+      <StackPanel x:Name="CreateBar" Orientation="Horizontal" HorizontalAlignment="Right" Visibility="Collapsed">
+        <Button x:Name="NewButton" Click="OnNew" Style="{StaticResource MainButton}" Height="40"
+            AutomationProperties.Name="New note" CornerRadius="8,0,0,8" IsEnabled="False">
+          <Button.KeyboardAccelerators>
+            <KeyboardAccelerator Key="N" Modifiers="Control" />
+          </Button.KeyboardAccelerators>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <local:Icon Symbol="plus" FontSize="16" Foreground="White" />
+            <TextBlock Text="New note" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="ChooseBook" Height="40" MaxWidth="178" Style="{StaticResource MainButton}"
+            CornerRadius="0,8,8,0" BorderBrush="#4DFFFFFF" BorderThickness="1,0,0,0" Padding="12,0"
+            AutomationProperties.Name="Notebook for new notes">
+          <Button.Flyout>
+            <Flyout x:Name="BookMenu" Placement="BottomEdgeAlignedRight" Opened="OnBooksOpened" Closed="OnBooksClosed">
+              <StackPanel Width="260" Spacing="8" PreviewKeyDown="OnChooserKey">
+                <TextBlock Text="New note in" FontWeight="SemiBold" />
+                <TextBox x:Name="BookSearch" PlaceholderText="Find a notebook" AutomationProperties.Name="Find a notebook"
+                    TextChanged="OnFilterBooks" PreviewKeyDown="OnBookKey" />
+                <ListView x:Name="BookChoices" MaxHeight="280" SelectionMode="None" IsItemClickEnabled="True"
+                    AutomationProperties.Name="Notebooks" ItemClick="OnChooseBook">
+                  <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:NotebookChoice">
+                      <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width="16" />
+                          <ColumnDefinition Width="Auto" />
+                          <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <local:Icon Symbol="check" FontSize="16" Visibility="{x:Bind Current}" />
+                        <Ellipse Grid.Column="1" Width="10" Height="10" Fill="{x:Bind Book.Brush}" />
+                        <TextBlock Grid.Column="2" Text="{x:Bind Book.Name}" TextTrimming="CharacterEllipsis" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListView.ItemTemplate>
+                </ListView>
+                <TextBlock x:Name="NoBooks" Text="No matching notebooks" Foreground="{ThemeResource muted}" />
+              </StackPanel>
+            </Flyout>
+          </Button.Flyout>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <Ellipse x:Name="BookDot" Width="10" Height="10" />
+            <TextBlock x:Name="BookName" MaxWidth="110" TextTrimming="CharacterEllipsis" />
+            <local:Icon Symbol="chevron-down" FontSize="14" Foreground="White" />
+          </StackPanel>
+        </Button>
+      </StackPanel>
     </StackPanel>
     <Grid Grid.Row="1">
       <Grid.ColumnDefinitions>

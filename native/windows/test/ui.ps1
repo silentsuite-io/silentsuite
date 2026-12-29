@@ -1466,6 +1466,33 @@ Check 'deleting the selected notebook restores the visible list' {
     Assert (-not (Find-Id 'FilterLabel')) 'deleted selection removed'
 }
 
+Check 'a resized reader and draft survive a notebook refresh outside the selection' {
+    Open-Section 'Notes'
+    Open-Line 'Planning' 'NoteBody'
+    Invoke-Element (Wait-Name 'Show notes from: Personal Notes' $types::Button)
+    Wait-NoLine 'Planning'
+    Wait-Line 'Lisbon in December' | Out-Null
+    (Get-Frame).SetWindowVisualState([Windows.Automation.WindowVisualState]::Normal)
+    Wait-For 'restored window' { (Get-Frame).Current.WindowVisualState -eq 'Normal' } | Out-Null
+    [Native]::Resize($handle, 880, 660) | Out-Null
+    Wait-For 'only the reader remains' { (Find-Id 'NoteBody') -and -not (Find-Id 'SearchBox') } | Out-Null
+    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Set-Text 'ListName' 'Spare'
+    Invoke-Element (Wait-Name 'Create' $types::Button)
+    Wait-Name 'Open Spare actions' $types::Button | Out-Null
+    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Agenda')) 'refresh kept the open reader'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Set-Text 'BodyBox' 'Draft across resize'
+    Maximize-Window
+    Wait-Line 'Lisbon in December' | Out-Null
+    Wait-NoLine 'Planning'
+    Assert ((Get-Text 'BodyBox') -eq 'Draft across resize') 'same draft beside the filtered list'
+    (Wait-Id 'BodyBox').SetFocus()
+    Send '^s'
+    Wait-Closed
+    Wait-For 'saved text in the reader' { (Find-Id 'NoteBody').Current.Name -eq 'Draft across resize' } | Out-Null
+}
+
 Check 'filtering flushes a new note to the selected notebook' {
     Open-Section 'Notes'
     Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
@@ -1735,6 +1762,51 @@ Check 'create, edit and delete a Markdown note' {
     Invoke-Element (Wait-Name 'Delete note' $types::Button)
     Wait-Closed
     Wait-NoLine 'Return tickets'
+}
+
+Check 'the first autosave keeps a later search and sidebar rows survive a deferred refresh' {
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'Saved during search'
+    Set-Text 'SearchBox' 'Lisbon'
+    Wait-Name 'Saved' | Out-Null
+    Assert ((Get-Text 'SearchBox') -eq 'Lisbon') 'first save preserved the newer search'
+    Wait-NoLine 'Saved during search'
+    Set-Text 'SearchBox' ''
+    Wait-Line 'Saved during search' | Out-Null
+    Invoke-Element (Wait-Name 'Add notebook' $types::Button)
+    Wait-Id 'ListName' | Out-Null
+    Set-Text 'BodyBox' 'New excerpt'
+    Wait-For 'note list refreshed with the notebook form open' {
+        Get-Lines 'Saved during search' | Where-Object { $_.Current.Name.EndsWith(', New excerpt') }
+    } | Out-Null
+    Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
+    Wait-Closed
+    Assert ((Wait-Id 'FilterLabel').Current.Name -eq 'Work') 'matched the refreshed notebook by ID'
+    Hide-List 'Work'
+    Wait-NoLine 'Planning'
+    Wait-Line 'Lisbon in December' | Out-Null
+    (Wait-Id 'ListName').SetFocus()
+    Send '{ESC}'
+}
+
+Check 'confirmation restores the notebook picker without reopening an edited note' {
+    Open-Section 'Notes'
+    Wait-Line 'Planning' | Out-Null
+    Invoke-Element (Wait-Id 'NewButton')
+    Set-Text 'TitleBox' 'unconfirmed'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Open-Line 'unconfirmed' 'NoteBody'
+    Invoke-Element (Wait-Name 'Edit note' $types::Button)
+    Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'no move while waiting for confirmation'
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Select-NoteDestination 'Work'
+    (Wait-Id 'MoveNoteButton').SetFocus()
+    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed') 'the same editor is open'
+    Send '{ESC}'
+    Wait-Closed
 }
 
 Check 'autosave keeps editing the same note and Escape flushes the last change' {

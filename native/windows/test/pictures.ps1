@@ -79,15 +79,50 @@ function Take([string] $Name, [switch] $KeepsPointer) {
     $graphics.Dispose(); $image.Dispose()
 }
 
+# Compare client coordinates, excluding the Windows title strip as in Take.
+function Wait-NotePane([string] $Id) {
+    $left = if ($width -eq 768) { 72 } else { 256 }
+    $top = if ($width -eq 768) { 261 } else { 217 }
+    Wait-For "notebook list and $Id fit side by side at $width" {
+        $search = (Find-Id 'SearchBox').Current.BoundingRectangle
+        $pane = (Find-Id $Id).Current.BoundingRectangle
+        $origin = $corner.Top + $edge + $strip * $scale
+        [Math]::Abs($search.Left - $corner.Left - $left * $scale) -le 2 -and
+            [Math]::Abs($search.Width - 303 * $scale) -le 2 -and
+            [Math]::Abs($search.Top - $origin - 116 * $scale) -le 2 -and
+            [Math]::Abs($pane.Left - $corner.Left - ($left + 336) * $scale) -le 2 -and
+            [Math]::Abs($pane.Right - $corner.Left - ($width - 16) * $scale) -le 2 -and
+            [Math]::Abs($pane.Top - $origin - $top * $scale) -le 2 -and
+            $pane.Height -ge 500 * $scale
+    } | Out-Null
+}
+
 function Take-Notes {
-    if ($width -eq 768) { Click-On 'Expand sidebar' }
+    Wait-For 'two panes before opening a note' {
+        $search = (Find-Id 'SearchBox').Current.BoundingRectangle
+        $prompt = (Find-Id 'PromptText').Current.BoundingRectangle
+        [Math]::Abs($search.Width - 303 * $scale) -le 2 -and $prompt.Left -gt $search.Right
+    } | Out-Null
+    if ($width -eq 768) {
+        $folder = Wait-Name 'Manage notebooks' $types::Button
+        $box = $folder.Current.BoundingRectangle
+        Assert ($box.Width -ge 39 -and $box.Right -le (Wait-Id 'NewButton').Current.BoundingRectangle.Left) 'folder fits before New note'
+        $folder.SetFocus()
+        Send '{ENTER}'
+        Wait-For 'folder reveals and focuses the notebook list' {
+            (Find-Name 'All notebooks' $types::Button).Current.HasKeyboardFocus -and
+                -not (Find-Name 'Manage notebooks') -and
+                [Math]::Abs((Find-Id 'SearchBox').Current.BoundingRectangle.Width - 496) -le 2
+        } | Out-Null
+    }
+    else { Assert (-not (Find-Name 'Manage notebooks')) 'no folder beside an expanded sidebar' }
     Click-On 'Show notes from: Work'
     Wait-NoLine 'Lisbon in December'
     Wait-Line 'Planning' | Out-Null
     Wait-Name 'Show all notebooks' $types::Button | Out-Null
     if ($width -eq 768) { Click-On 'Collapse sidebar' }
     Take 'notes-notebook'
-    if ($width -eq 768) { Click-On 'Expand sidebar' }
+    if ($width -eq 768) { Click-On 'Manage notebooks' }
     Click-On 'Open Personal Notes actions'
     Invoke-Element (Wait-Name 'Add to selection' $types::MenuItem)
     Wait-Line 'Lisbon in December' | Out-Null
@@ -122,13 +157,20 @@ function Take-Notes {
     Wait-For 'delete cancelled' { -not (Find-Name 'Cancel' $types::Button) } | Out-Null
     Wait-For 'actions button refocused' { (Find-Id 'DeleteButton').Current.HasKeyboardFocus } | Out-Null
     Select-NoteDestination 'Personal Notes'
+    Wait-NotePane 'BodyBox'
     Wait-For 'move and all other note commands fit' {
         $body = (Find-Id 'BodyBox').Current.BoundingRectangle
         $right = $body.Left
+        $rowTop = (Find-Id 'CollectionBox').Current.BoundingRectangle.Top
         foreach ($id in 'CollectionBox', 'MoveNoteButton', 'PreviewButton', 'DeleteButton', 'SaveButton', 'CloseButton') {
             $command = Find-Id $id
             if (-not $command -or $command.Current.IsOffscreen -or -not $command.Current.IsEnabled) { return $false }
             $rect = $command.Current.BoundingRectangle
+            if ($width -eq 768 -and $id -eq 'PreviewButton') {
+                $right = $body.Left
+                $rowTop += 44 * $scale
+            }
+            if ([Math]::Abs($rect.Top - $rowTop) -gt 2 -or [Math]::Abs($rect.Height - 40 * $scale) -gt 2) { return $false }
             if ($rect.Width -lt 36 -or $rect.Left -lt $right - 1 -or $rect.Right -gt $body.Right + 1) { return $false }
             if ($id -eq 'CollectionBox' -and $rect.Width -lt 174 * $scale) { return $false }
             $right = $rect.Right
@@ -136,6 +178,11 @@ function Take-Notes {
         return $true
     } | Out-Null
     Take 'notes-move'
+    (Wait-Id 'MoveNoteButton').SetFocus()
+    foreach ($id in 'PreviewButton', 'DeleteButton', 'SaveButton', 'CloseButton') {
+        Send '{TAB}'
+        Wait-For "keyboard reaches $id" { (Find-Id $id).Current.HasKeyboardFocus } | Out-Null
+    }
     Select-NoteDestination 'Work'
     (Wait-Id 'DeleteButton').SetFocus()
     Send '{ESC}'
@@ -144,7 +191,8 @@ function Take-Notes {
     Open-Line 'Lisbon in December' 'NoteBody'
     Invoke-Element (Wait-Name 'Edit note' $types::Button)
     Wait-Id 'BodyBox' | Out-Null
-    Wait-For 'note body below a single toolbar and title' {
+    Wait-NotePane 'BodyBox'
+    Wait-For 'note body below the last command row and title' {
         $body = (Find-Id 'BodyBox').Current.BoundingRectangle
         $tools = (Find-Id 'PreviewButton').Current.BoundingRectangle
         $title = (Find-Id 'TitleBox').Current.BoundingRectangle
@@ -155,6 +203,7 @@ function Take-Notes {
     Toggle-Element (Wait-Id 'PreviewButton')
     Wait-Id 'FormattedText' | Out-Null
     Wait-Id 'Cell1_1' | Out-Null
+    Wait-NotePane 'Formatted'
     Assert (Test-On 'PreviewButton') 'Preview stays selected'
     Assert ((Get-Choice 'Notebook') -eq 'Personal Notes') 'preview notebook'
     # The dot, padding and arrow use about 68 px beside the notebook name.
@@ -165,6 +214,17 @@ function Take-Notes {
         Assert ([Math]::Abs($box.Width - 14 * $scale) -le 1 -and [Math]::Abs($box.Height - 14 * $scale) -le 1) "square Markdown task ($box)"
     }
     Take 'notes-preview'
+    if ($width -eq 768) {
+        Click-On 'Manage notebooks'
+        Wait-For 'the preview fills a single pane with the sidebar open' {
+            $pane = (Find-Id 'Formatted').Current.BoundingRectangle
+            -not (Find-Id 'SearchBox') -and [Math]::Abs($pane.Width - 496) -le 2
+        } | Out-Null
+        Click-On 'Collapse sidebar'
+        Wait-NotePane 'Formatted'
+        Assert (Test-On 'PreviewButton') 'changing the sidebar did not exit Preview'
+        (Wait-Id 'PreviewButton').SetFocus()
+    }
     Send '{ESC}'
     Wait-Closed
     Invoke-Element (Wait-Name 'Close note preview' $types::Button)
