@@ -829,12 +829,24 @@ def test_failure_notification_skips(connected, notifications, monkeypatch, reaso
     transport.return_value.request.assert_not_called()
 
 
-@pytest.mark.parametrize("change", ["inactive", "replaced", "recovered"])
-def test_failure_notification_rechecks_owner_and_result(connected, notifications, change):
+def test_disabled_notifications_preserve_plan_outage_backoff(connected, notifications, monkeypatch):
+    monkeypatch.delenv("BACKUP_FAILURE_EMAIL_ENABLED")
+    hosted._lookup.side_effect = hosted.unavailable()
+    connected.step()
+    connected.step()
+    assert connected.row.attempts == 2
+    assert connected.row.next_run_at >= timezone.now() + timedelta(minutes=59)
+    notifications[0].return_value.request.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["inactive", "replaced", "recovered", "excluded"])
+def test_failure_notification_rechecks_owner_and_result(connected, notifications, change, settings):
     transport, _ = notifications
     BackupConfig.objects.update(attempts=3, state="error", error="unreachable")
     result = connected.row
-    if change == "inactive":
+    if change == "excluded":
+        settings.ETEBASE_CLOUD_BACKUP_ONLY = "another@example.invalid"
+    elif change == "inactive":
         worker.User.objects.filter(pk=result.pk).update(is_active=False)
     elif change == "replaced":
         BackupConfig.objects.update(generation=uuid4())

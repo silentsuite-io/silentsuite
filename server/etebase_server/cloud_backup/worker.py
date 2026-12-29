@@ -230,7 +230,7 @@ def process(ticket):
     except CloudError as error:
         code, retry_after = error.code, error.retry_after
     except HttpError as error:
-        if error.code == "hosted_unavailable":
+        if error.code == "hosted_unavailable" and os.environ.get("BACKUP_FAILURE_EMAIL_ENABLED") == "true":
             # A plan lookup outage should retry without counting as a failed backup.
             return fail(ticket, "internal", plan_unavailable=True)
         code = "internal"
@@ -274,11 +274,15 @@ def _notify_failure(row):
         if token in (access_token, os.environ.get("CALENDAR_ACCESS_TOKEN"), os.environ.get("HOSTED_PLAN_TOKEN")):
             return
         # The lease has been released. Check that this is still the latest result for an active hosted owner.
-        if not BackupConfig.objects.filter(
+        current = BackupConfig.objects.filter(
             pk=row.pk, generation=row.generation, checked=True, state="error", attempts=row.attempts,
             last_attempt_at=row.last_attempt_at, last_success_at=row.last_success_at, user__is_active=True,
             pk__in=HostedAccount.objects.filter(legacy=False).values("pk"),
-        ).exclude(pk__in=DeletionOperation.objects.values("principal")).exists():
+        ).exclude(pk__in=DeletionOperation.objects.values("principal"))
+        names = control.only()
+        if names is not None:
+            current = current.filter(user__username__in=names)
+        if not current.exists():
             return
         incident = hashlib.sha256(f"{row.generation}:{row.last_success_at}".encode()).hexdigest()
         try:
