@@ -39,6 +39,7 @@ impl FakeAccount {
         Occurrence {
             id: occurrence_id(id, day),
             revision: revision.to_string(),
+            birthday_of: None,
             can_move: !waiting && single_day_block(&span) && self.can_write(&draft.calendar_id),
             own_zone: match draft.span {
                 EventSpan::Timed { zone, .. } => zone,

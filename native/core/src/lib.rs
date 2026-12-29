@@ -5,6 +5,7 @@
 
 mod account;
 mod admission;
+mod birthdays;
 mod contact;
 mod copy;
 mod days;
@@ -453,6 +454,30 @@ impl CoreClient {
                     .filter(|_| !view.is_locked && view.session == session))
             },
         )
+        .await
+    }
+
+    /// Only a complete, fresh calendar and membership listing can establish On or Off.
+    /// On any error the setting remains unknown and its switch must stay disabled.
+    pub async fn birthdays(&self, session: SessionState) -> Result<bool> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.birthday_status(&session),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
+        .await
+    }
+
+    /// One confirmed batch at a time. After Enable returns More, continue with
+    /// Refresh, which never creates a calendar. Never repeat an uncertain write.
+    pub async fn set_birthdays(
+        &self,
+        session: SessionState,
+        action: BirthdayAction,
+    ) -> Result<BirthdayProgress> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.set_birthdays(&session, action),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
         .await
     }
 
