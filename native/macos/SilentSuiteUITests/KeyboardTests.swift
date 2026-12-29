@@ -14,7 +14,8 @@ final class KeyboardTests: AppTestCase {
     }
 
     func testFreeChoicesByKeyboard() {
-        let app = launchDemo(arguments: ["--narrow-window"])
+        // Keep the disabled interval visible before each focus restoration.
+        let app = launchDemo(arguments: ["--narrow-window", "--slow-free-choice"])
         openDemoFreePlan(app)
         func tabTo(_ id: String) {
             for _ in 0..<45 {
@@ -30,11 +31,19 @@ final class KeyboardTests: AppTestCase {
         app.typeKey("w", modifierFlags: [])
         app.typeKey(.return, modifierFlags: [])
         let work = NSPredicate(format: "enabled == true AND value == %@", "Work")
-        wait(for: [expectation(for: work, evaluatedWith: picker)], timeout: 5)
+        wait(for: [expectation(for: work, evaluatedWith: picker)], timeout: 10)
+        waitForFocus("free-list-calendar")
         tabTo("free-note-0")
         app.typeKey(.space, modifierFlags: [])
         let checked = NSPredicate(format: "enabled == true AND value == 1")
-        wait(for: [expectation(for: checked, evaluatedWith: app.checkBoxes["free-note-0"])], timeout: 5)
+        wait(for: [expectation(for: checked, evaluatedWith: app.checkBoxes["free-note-0"])], timeout: 10)
+        waitForFocus("free-note-0")
+        app.typeKey(.tab, modifierFlags: [])
+        waitForFocus("free-note-1")
+        app.typeKey(.space, modifierFlags: [])
+        wait(for: [expectation(for: checked, evaluatedWith: app.checkBoxes["free-note-1"])], timeout: 10)
+        waitForFocus("free-note-1")
+        XCTAssertEqual(app.checkBoxes["free-note-0"].value as? Int, 1)
     }
 
     func testManageNotebooksByKeyboard() {

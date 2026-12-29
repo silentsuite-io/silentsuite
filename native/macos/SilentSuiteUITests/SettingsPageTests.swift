@@ -568,6 +568,19 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertFalse(note(0).exists)
     }
 
+    func testSyncBeforeFreeChoiceRefreshesWithoutSendingOrReportingFailure() {
+        let app = launchDemo(arguments: ["--slow-free-choice", "--sync-before-free-choice"])
+        openDemoFreePlan(app)
+        let note = app.checkBoxes["free-note-0"]
+        XCTAssertEqual(note.value as? Int, 0)
+        note.click()
+        XCTAssertTrue(note.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        XCTAssertTrue(note.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertEqual(note.value as? Int, 0)
+        XCTAssertFalse(app.staticTexts["free-error"].exists)
+        XCTAssertFalse(app.buttons["free-refresh"].exists)
+    }
+
     func testLostFreeChoiceResponseReadsBackTheConfirmedValue() {
         let app = launchDemo(arguments: ["--lose-free-response"])
         openDemoFreePlan(app)

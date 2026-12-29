@@ -111,8 +111,8 @@ final class SettingsAccount {
         case notes([String])
     }
 
-    func choose(_ change: Change, from snapshot: Choices, model: AppModel, state: WindowState) {
-        guard canChoose(snapshot, model, state), let session = snapshot.request.session else { return }
+    func choose(_ change: Change, from snapshot: Choices, model: AppModel, state: WindowState) -> Bool {
+        guard canChoose(snapshot, model, state), let session = snapshot.request.session else { return false }
         confirmed = false
         state.choosingFreePlan = true
         loading = true
@@ -125,17 +125,21 @@ final class SettingsAccount {
             }
             let outcome: ListStatus?
             do {
-                if CommandLine.arguments.contains("--demo") && CommandLine.arguments.contains("--slow-free-choice") {
-                    try await Task.sleep(for: .seconds(3))
+                if CommandLine.arguments.contains("--demo") {
+                    if CommandLine.arguments.contains("--slow-free-choice") {
+                        try await Task.sleep(for: .seconds(3))
+                    }
+                    if CommandLine.arguments.contains("--sync-before-free-choice") {
+                        try await model.client.syncNow()
+                    }
                 }
+                // A sync can invalidate the reviewed snapshot before dispatch. Nothing
+                // was sent in that case, so refresh without reporting a lost response.
                 guard try await model.client.sessionState() == session,
                       current(snapshot.request, model, state),
                       try await model.client.syncStatus() == snapshot.request.sync,
                       current(snapshot.request, model, state), showsFreePlan(model, state),
-                      model.waiting.isEmpty, !model.failed, !state.isAskingToQuit, !state.isSigningInAgain else {
-                    writeFailed = true
-                    return
-                }
+                      model.waiting.isEmpty, !model.failed, !state.isAskingToQuit, !state.isSigningInAgain else { return }
                 switch change {
                 case .list(let id):
                     guard snapshot.lists.lists.contains(where: { $0.id == id && !$0.selected }) else { return }
@@ -155,5 +159,6 @@ final class SettingsAccount {
             let lost = CommandLine.arguments.contains("--demo") && CommandLine.arguments.contains("--lose-free-response")
             writeFailed = outcome != .done || lost
         }
+        return true
     }
 }

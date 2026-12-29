@@ -661,13 +661,29 @@ final class NoteTests: AppTestCase {
         let app = launchDemo(arguments: ["--slow-note-response"])
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
-        create("First version", in: app)
-        XCTAssertTrue(app.sheets.firstMatch.exists)
+        app.typeKey("n", modifierFlags: .command)
+        let title = titleField(app)
+        XCTAssertTrue(title.waitForExistence(timeout: 5), app.debugDescription)
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.exists)
+        let controls = [title, sheet.textViews["note-body"], sheet.buttons["Preview"]]
+        let top = controls.map { $0.frame.minY }
+        func checkPositions() {
+            for (control, y) in zip(controls, top) {
+                XCTAssertEqual(control.frame.minY, y, accuracy: 1)
+            }
+        }
+        XCTAssertFalse(text("Saved", in: app).exists)
+        replaceTitle("First version", in: app)
+        XCTAssertTrue(text("Unsaved changes", in: app).exists)
+        checkPositions()
         XCTAssertTrue(text("Saving…", in: app).waitForExistence(timeout: 5))
+        checkPositions()
         replaceTitle("Newest version", in: app)
         type("## Keep this text", into: app.textViews["note-body"])
         XCTAssertTrue(text("Saved", in: app).waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, "Newest version")
+        checkPositions()
         screenshot(app, "notes-saved")
         app.buttons["Done"].firstMatch.click()
         let row = noteRow("Newest version", in: app)

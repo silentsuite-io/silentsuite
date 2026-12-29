@@ -5,7 +5,13 @@ struct FreePlanChoices: View {
     let model: AppModel
     let state: WindowState
     let account: SettingsAccount
-    @FocusState private var focused: String?
+    private enum Control: Hashable {
+        case list(String)
+        case note(String)
+    }
+
+    @FocusState private var focused: Control?
+    @State private var restoreFocus: Control?
 
     private var language: AppLanguage { state.language }
 
@@ -45,6 +51,30 @@ struct FreePlanChoices: View {
                     .disabled(account.readFailed || !account.canChoose(snapshot, model, state))
             }
         }
+        .task(id: account.choices?.id) {
+            // The window is disabled during a write. Wait for the refreshed controls
+            // and follow the same note even if sync has reordered the list.
+            guard let target = restoreFocus, let snapshot = account.choices else { return }
+            await Task.yield()
+            guard !Task.isCancelled, restoreFocus == target else { return }
+            restoreFocus = nil
+            guard KeyUse.shared.isOn, account.canChoose(snapshot, model, state) else { return }
+            switch target {
+            case .list(let id):
+                guard groups(snapshot.lists.lists).contains(where: { $0.id == id }) else { return }
+            case .note(let id):
+                guard !account.readFailed, let rows = snapshot.notes?.notes, rows.count > 10,
+                      let row = rows.first(where: { $0.id == id }),
+                      row.selected || rows.count(where: \.selected) < 10 else { return }
+            }
+            focused = target
+        }
+    }
+
+    private func choose(_ change: SettingsAccount.Change, from snapshot: SettingsAccount.Choices, control: Control) {
+        guard account.choose(change, from: snapshot, model: model, state: state) else { return }
+        restoreFocus = KeyUse.shared.isOn ? control : nil
+        focused = nil
     }
 
     private var busy: Bool { account.loading || model.sync?.phase == .syncing }
@@ -116,7 +146,7 @@ struct FreePlanChoices: View {
         let placeholder = language.string("Choose a collection")
         let selection = Binding<String?>(get: { selected.map { group.rows[$0].id } }, set: { id in
             guard let id, group.rows.contains(where: { $0.id == id && !$0.selected }) else { return }
-            account.choose(.list(id), from: snapshot, model: model, state: state)
+            choose(.list(id), from: snapshot, control: .list(group.id))
         })
         return VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: group.title).line(.sm)
@@ -129,7 +159,7 @@ struct FreePlanChoices: View {
             .labelsHidden()
             .pickerStyle(.menu)
             .controlSize(.large)
-            .focused($focused, equals: group.id)
+            .focused($focused, equals: .list(group.id))
             .frame(minWidth: 0, maxWidth: .infinity, minHeight: 40)
             .contentShape(.rect)
             .overlay {
@@ -144,7 +174,7 @@ struct FreePlanChoices: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .focusMark(focused: focused == group.id)
+            .focusMark(focused: focused == .list(group.id))
             .accessibilityLabel(Text(verbatim: group.title))
             .accessibilityIdentifier("free-list-" + group.id)
         }
@@ -164,12 +194,13 @@ struct FreePlanChoices: View {
                         Toggle(isOn: Binding(get: { note.selected }, set: { on in
                             guard on != note.selected, !on || selected.count < 10 else { return }
                             let ids = on ? selected + [note.id] : selected.filter { $0 != note.id }
-                            account.choose(.notes(ids), from: snapshot, model: model, state: state)
+                            choose(.notes(ids), from: snapshot, control: .note(note.id))
                         })) {
                             Text(verbatim: titles[index]).line(.sm)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
                         .toggleStyle(WebCheckbox())
+                        .focused($focused, equals: .note(note.id))
                         .accessibilityIdentifier("free-note-\(index)")
                         .disabled(!note.selected && selected.count >= 10)
                     }

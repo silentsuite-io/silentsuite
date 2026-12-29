@@ -136,15 +136,16 @@ struct NoteEditor: View {
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("note-notebook")
                 .disabled(note.busy || !note.canWrite)
-                .frame(maxWidth: 250)
+                // The 548-point sheet also needs the status (128), actions (176) and gaps (12).
+                .frame(maxWidth: 232)
             } else if let book = note.model.notebooks.first(where: { $0.id == note.draft.notebookId })
                         ?? note.books.first(where: { $0.id == note.draft.notebookId }) {
                 NoteBookLabel(book: book)
             }
             if !note.queued {
-                // Leave room for "Unsaved changes" even while the status reads "Saved".
+                // Reserve "Unsaved changes" before the first keystroke and throughout autosave.
                 status.line(.xs).foregroundStyle(Look.muted)
-                    .frame(width: inline ? 128 : nil, alignment: .leading)
+                    .frame(width: 128, alignment: .leading)
             }
         } actions: {
             if inline { buttons }
@@ -261,6 +262,7 @@ struct NoteEditor: View {
         else if note.changed { Text("Unsaved changes") }
         else if note.queued { Text("Saved on this device. Waiting for a connection.") }
         else if note.id != nil { Text("Saved") }
+        else { Text(verbatim: "").hidden() }
     }
 
     private var canDiscard: Bool {
