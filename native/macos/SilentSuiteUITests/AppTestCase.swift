@@ -195,7 +195,8 @@ class AppTestCase: XCTestCase {
     func saveWithoutAnswer(in app: XCUIApplication) {
         app.buttons["Save"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(app.buttons["Check Again"].wait(for: \.isHittable, toEqual: true, timeout: 5), app.debugDescription)
+        // Notification Center can cover the trailing action until the banners disappear.
+        XCTAssertTrue(app.buttons["Check Again"].wait(for: \.isHittable, toEqual: true, timeout: 30), app.debugDescription)
     }
 
     func signInAgain(as username: String? = nil, server: String? = nil, in app: XCUIApplication) {

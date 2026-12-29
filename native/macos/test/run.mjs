@@ -6,7 +6,8 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -71,6 +72,17 @@ const requests = () => readFileSync(path.join(work, 'logs', 'sync-a.jsonl'), 'ut
 // As in the core round trip, enrolling the fixture's second client ends the app session.
 process.env.ETEBASE_MFA_ENCRYPTION_KEY = randomBytes(32).toString('base64url')
 process.env.ETEBASE_MFA_ENROLLMENT_ENABLED = 'true'
+// The XCUITest runner cannot write into this process's temporary directory.
+// Expose only the one-shot test actions, on loopback for this test run.
+const prefix = '/' + randomBytes(24).toString('hex') + '/'
+const actions = new Map()
+const signals = createServer((request, response) => {
+  const action = actions.get(request.url)
+  if (request.method !== 'POST' || !action) return response.writeHead(404).end()
+  actions.delete(request.url)
+  const result = action()
+  response.writeHead(200).end(result)
+})
 const fixtures = await startFixtures({ work, ca, python })
 delete process.env.ETEBASE_MFA_ENCRYPTION_KEY
 delete process.env.ETEBASE_MFA_ENROLLMENT_ENABLED
@@ -142,6 +154,15 @@ try {
   otherClient('add', event('First', 10).replace('END:VEVENT',
     'CATEGORIES:Money,Quarterly\r\n' + imported + '\r\nEND:VEVENT'))
   const before = requests().length
+  actions.set(prefix + 'note-open', () => { noteClient('notes edit ' + noteID, 'Changed by another client') })
+  actions.set(prefix + 'note-moved', () => String(JSON.parse(noteClient('notes show')).length))
+  actions.set(prefix + 'review-open', () => { management('tasks add', task('Arrived during review')) })
+  for (const [action, user] of interruptions) {
+    actions.set(prefix + 'end-' + action, () => { otherClient('two-factor', '', user) })
+  }
+  signals.listen(0, '127.0.0.1')
+  await once(signals, 'listening')
+  settings.SS_FIXTURE_SIGNAL = 'http://127.0.0.1:' + signals.address().port + prefix
   const tests = spawn(command, commandArguments, {
     stdio: 'inherit',
     // xcodebuild hands variables with this prefix to the tests, without the prefix.
@@ -159,36 +180,7 @@ try {
     otherClient('add', event('Second', 12))
     console.log('The app has read the calendar; the other client added an event')
   }, 500)
-  const editNote = setInterval(() => {
-    if (!existsSync(path.join(work, 'note-open'))) return
-    clearInterval(editNote)
-    noteClient('notes edit ' + noteID, 'Changed by another client')
-  }, 200)
-  const checkNote = setInterval(() => {
-    if (!existsSync(path.join(work, 'note-moved'))) return
-    clearInterval(checkNote)
-    const source = JSON.parse(noteClient('notes show'))
-    writeFileSync(path.join(work, 'note-source-count'), String(source.length))
-  }, 200)
-  const change = setInterval(() => {
-    if (!existsSync(path.join(work, 'review-open'))) return
-    clearInterval(change)
-    management('tasks add', task('Arrived during review'))
-    writeFileSync(path.join(work, 'review-changed'), '')
-  }, 500)
-  const endings = interruptions.map(([action, user]) => {
-    const timer = setInterval(() => {
-      if (!existsSync(path.join(work, 'end-' + action))) return
-      clearInterval(timer)
-      otherClient('two-factor', '', user)
-    }, 200)
-    return timer
-  })
   const [status] = await once(tests, 'exit')
-  endings.forEach(clearInterval)
-  clearInterval(editNote)
-  clearInterval(checkNote)
-  clearInterval(change)
   clearInterval(watch)
   process.exitCode = status ?? 1
   if (status === 0) {
@@ -282,5 +274,6 @@ try {
     assert.match(contacts[0].text, /23125 102\r$/m)
   }
 } finally {
+  signals.close()
   await fixtures.stop()
 }

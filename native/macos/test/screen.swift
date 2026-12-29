@@ -12,4 +12,5 @@ guard CGDisplaySetDisplayMode(CGMainDisplayID(), mode, nil) == .success else { f
 print("The screen has \(mode.width) x \(mode.height)")
 fflush(stdout)
 // It lasts as long as this process.
-Thread.sleep(forTimeInterval: 3600)
+// The workflow stops this process on exit. The app suite can exceed an hour.
+dispatchMain()

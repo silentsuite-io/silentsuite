@@ -15,6 +15,22 @@ final class ServerTests: AppTestCase {
         return value
     }
 
+    /// Wait for the second client to finish before proceeding in the app.
+    private func signal(_ action: String, expecting body: String = "") throws {
+        let base = try setting("SIGNAL")
+        let url = try XCTUnwrap(URL(string: base + action))
+        var request = URLRequest(url: url, timeoutInterval: 30)
+        request.httpMethod = "POST"
+        let finished = expectation(description: action)
+        URLSession.shared.dataTask(with: request) { data, response, error in
+            defer { finished.fulfill() }
+            XCTAssertNil(error)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            XCTAssertEqual(data, Data(body.utf8))
+        }.resume()
+        wait(for: [finished], timeout: 35)
+    }
+
     private func signIn(_ app: XCUIApplication, user: String = "USER") throws {
         let username = app.textFields["username"]
         XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
@@ -207,7 +223,6 @@ final class ServerTests: AppTestCase {
 
     func testVerifyNotebookMove() throws {
         _ = try setting("NOTE_MOVE_USER")
-        let work = URL(fileURLWithPath: try setting("WORK"), isDirectory: true)
         let app = launch()
         try signIn(app, user: "NOTE_MOVE_USER")
         let notes = app.buttons["Notes"].firstMatch
@@ -255,7 +270,7 @@ final class ServerTests: AppTestCase {
 
         // Wait for the list to see the other client's edit. The open editor must
         // still hold its original text and revision, even if the title is unchanged.
-        try Data().write(to: work.appendingPathComponent("note-open"))
+        try signal("note-open")
         let updated = app.buttons.matching(NSPredicate(
             format: "identifier == 'note-row' AND value CONTAINS 'Changed by another client'")).firstMatch
         XCTAssertTrue(updated.waitForExistence(timeout: 90), app.debugDescription)
@@ -273,11 +288,7 @@ final class ServerTests: AppTestCase {
         type("Keep this itinerary", into: body)
         move(to: "Trips")
 
-        try Data().write(to: work.appendingPathComponent("note-moved"))
-        let count = work.appendingPathComponent("note-source-count")
-        let ready = NSPredicate { _, _ in FileManager.default.fileExists(atPath: count.path) }
-        wait(for: [expectation(for: ready, evaluatedWith: app)], timeout: 30)
-        XCTAssertEqual(try String(contentsOf: count, encoding: .utf8), "0")
+        try signal("note-moved", expecting: "0")
         app.terminate()
         app.launch()
         XCTAssertTrue(notes.waitForExistence(timeout: 30))
@@ -565,7 +576,6 @@ final class ServerTests: AppTestCase {
     }
 
     func testVerifyTaskListManagement() throws {
-        let work = URL(fileURLWithPath: try setting("WORK"), isDirectory: true)
         let app = launch()
         try signIn(app, user: "MANAGE_USER")
         XCTAssertTrue(event("Keep", in: app).waitForExistence(timeout: 60))
@@ -594,10 +604,7 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 10))
         review(20)
         // The second client changes the reviewed list before the user approves.
-        try Data().write(to: work.appendingPathComponent("review-open"))
-        let changed = work.appendingPathComponent("review-changed")
-        let ready = NSPredicate { _, _ in FileManager.default.fileExists(atPath: changed.path) }
-        wait(for: [expectation(for: ready, evaluatedWith: app)], timeout: 30)
+        try signal("review-open")
         XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 30))
         confirm.click()
         finish("The list changed. Sync and review it again.", 0)
@@ -637,7 +644,6 @@ final class ServerTests: AppTestCase {
     }
 
     func testVerifyTaskSessionLoss() throws {
-        let work = URL(fileURLWithPath: try setting("WORK"), isDirectory: true)
         let app = launch(arguments: ["--slow-import-batches"])
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".ics")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -669,7 +675,7 @@ final class ServerTests: AppTestCase {
         }
 
         func endSession(_ action: String, destination: String) throws {
-            try Data().write(to: work.appendingPathComponent("end-" + action))
+            try signal("end-" + action)
             let notice = "Sign in again, sync and check the \(destination). The last change may not have been confirmed."
             XCTAssertTrue(text(notice, in: app).waitForExistence(timeout: 60))
             XCTAssertTrue(app.sheets.firstMatch.exists)
