@@ -370,6 +370,11 @@ function Assert-CalendarFields {
 }
 
 function Wait-Import {
+    Wait-For 'guide and file import share the top row' {
+        $guide = (Find-Id 'ImportGuide').Current.BoundingRectangle
+        $resume = (Find-Id 'ResumeWelcome').Current.BoundingRectangle
+        $guide.Height -ge 44 -and $guide.Right -lt $resume.Left -and [Math]::Abs($guide.Top - $resume.Top) -lt 2
+    } | Out-Null
     Wait-Name 'No connected calendars.' | Out-Null
     if ((Get-Sync) -notlike 'Synced *') { Invoke-Element (Wait-Id 'SyncButton') }
     Wait-For 'writable import destinations' { (Find-Id 'ImportContact').Current.IsEnabled } | Out-Null

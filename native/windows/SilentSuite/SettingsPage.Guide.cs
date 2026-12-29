@@ -22,6 +22,12 @@ public sealed partial class SettingsPage
     private bool CanGuide => selected == "Import" && !overview && page.CanManageLists && !page.IsLocked;
     private bool CanChangeStep => IsLoaded && CanGuide && !page.Importing && importStop is null;
 
+    private void OnImportActionsSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var actions = (StackPanel)sender;
+        actions.Orientation = e.NewSize.Width >= 540 ? Orientation.Horizontal : Orientation.Vertical;
+    }
+
     private void GuideAccess(string? restriction)
     {
         ImportGuide.Visibility = CanGuide ? Visibility.Visible : Visibility.Collapsed;

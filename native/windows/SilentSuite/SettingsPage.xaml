@@ -304,10 +304,14 @@
                   AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
             <StackPanel x:Name="StandardImport" Spacing="24">
-              <Button x:Name="ResumeWelcome" Style="{StaticResource OutlineButton}" Click="OnResumeWelcome"
-                  Visibility="Collapsed" MinHeight="44" />
-              <Button x:Name="ImportGuide" Content="Guide me through importing my data"
-                  MinHeight="44" Foreground="{ThemeResource primary-text}" Visibility="Collapsed" Click="OnGuideStart" />
+              <StackPanel x:Name="ImportActions" SizeChanged="OnImportActionsSizeChanged" Spacing="12">
+                <Button x:Name="ImportGuide" AutomationProperties.Name="Guide me through importing my data" MinHeight="44" FontSize="16" Foreground="{ThemeResource primary-text}"
+                    Visibility="Collapsed" Click="OnGuideStart">
+                  <TextBlock Text="Guide me through importing my data" TextWrapping="Wrap" />
+                </Button>
+                <Button x:Name="ResumeWelcome" Style="{StaticResource OutlineButton}" Click="OnResumeWelcome"
+                    Visibility="Collapsed" MinHeight="44" />
+              </StackPanel>
               <StackPanel x:Name="ConnectionsCard" Style="{StaticResource Card}" Visibility="Collapsed">
                 <TextBlock Text="Connected calendars" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
                 <TextBlock Text="Connect a calendar from another provider to keep it in sync. Importing a file copies events once."
