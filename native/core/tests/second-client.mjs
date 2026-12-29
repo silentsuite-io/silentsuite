@@ -84,9 +84,16 @@ async function replica(account, action, recipient) {
       Buffer.from(control.metaHex, 'hex'), Buffer.from(control.body.text)))
     const entry = await items.create({}, replicaFrame(
       Buffer.from(event.metaHex, 'hex'), readFileSync(new URL(event.body.fixture, fixtures))))
+    const operations = []
+    for (const name of ['pending', 'disposition-conflict']) {
+      const row = records.find(record => record.name === name)
+      const body = { ...JSON.parse(row.body.text), eventUid: entry.uid }
+      operations.push(await items.create({}, replicaFrame(
+        Buffer.from(row.metaHex, 'hex'), Buffer.from(JSON.stringify(body)))))
+    }
     await root.setContent(JSON.stringify({ ...JSON.parse(collection.text), controlUid: marker.uid }))
     await manager.upload(root)
-    await items.transaction([marker, entry])
+    await items.transaction([marker, entry, ...operations])
     return
   }
 
