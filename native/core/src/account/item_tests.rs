@@ -50,7 +50,11 @@ const HOME: &str = "TEL;TYPE=HOME;X-A=1:111";
 const WORK: &str = "TEL;TYPE=WORK;X-B=2:222";
 
 fn lists() -> Lists {
-    let device = Device::new(false);
+    lists_for(false)
+}
+
+fn lists_for(hosted: bool) -> Lists {
+    let device = Device::new(hosted);
     let list = device.other.add_collection(Kind::Task, "Errands");
     let book = device.other.add_collection(Kind::Contact, "Friends");
     let milk = task("SUMMARY:Milk\r\nLOCATION:Market");
@@ -1091,6 +1095,8 @@ fn task_move_preserves_identity_and_untouched_fields() {
         let MoveResult::Saved { item_id } = answer else {
             panic!("{answer:?}");
         };
+        assert_eq!(lock(&account.view).sync.phase, SyncPhase::Syncing);
+        assert_eq!(finish_sync(&mut account), SyncPhase::Idle);
         assert!(other.contents(&data.list).is_empty());
         let target = other.contents(&to);
         let text = target.values().next().unwrap();
@@ -1187,4 +1193,287 @@ fn task_move_after_restart_only_removes_from_an_unchanged_list() {
         assert_eq!(remaining.len(), if linked { 2 } else { 0 });
         assert_eq!(data.device.other.contents(&to).len(), 1);
     }
+}
+
+fn placement(data: &Lists, action: PlannedTaskAction) -> TaskPlacement {
+    TaskPlacement {
+        calendar_id: data.device.calendar.clone(),
+        start: CivilDateTime {
+            date: TODAY,
+            hour: 10,
+            minute: 30,
+            second: 0,
+        },
+        zone: "Europe/Berlin".to_owned(),
+        minutes: 45,
+        action,
+    }
+}
+
+fn planning(data: &Lists) -> (crate::Account, SessionState, String) {
+    let mut account = data.device.start();
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let owner = lock(&account.view).session.clone();
+    let revision = task_now(&account, &data.task_id()).unwrap().revision;
+    account
+        .set_device_value("calendar.planning".to_owned(), Some("true".to_owned()))
+        .unwrap();
+    (crate::Account::Real(Box::new(account)), owner, revision)
+}
+
+#[test]
+fn placing_a_task_copies_its_fields_and_changes_only_the_original_revision() {
+    let data = lists();
+    let text = task(
+        "SUMMARY:Milk\r\nLOCATION:Market\r\nDESCRIPTION:Two\r\nURL:https://example.org\r\nCATEGORIES:Food",
+    );
+    data.device.other.edit(&data.list, &data.task, &text);
+    let (mut account, owner, revision) = planning(&data);
+    let slot = placement(&data, PlannedTaskAction::Label);
+    let id = data.task_id();
+    assert!(account
+        .plan_task(&SessionState::SignedOut, &id, &revision, slot.clone())
+        .is_err());
+    let stale = account.plan_task(&owner, &id, "old", slot.clone()).unwrap();
+    assert_eq!(stale.event, SaveResult::Conflict);
+    assert!(data.device.other.contents(&data.device.calendar).is_empty());
+    let result = account.plan_task(&owner, &id, &revision, slot).unwrap();
+    assert_eq!(result.event, SaveResult::Saved);
+    assert_eq!(result.task, Some(SaveResult::Saved));
+    assert!(data.task_text().contains("CATEGORIES:Food,Scheduled"));
+    assert!(data.task_text().contains("X-KEPT:yes"));
+    let events = data.device.other.contents(&data.device.calendar);
+    assert_eq!(events.len(), 1);
+    let event = events.values().next().unwrap();
+    assert!(event.contains("SUMMARY:Milk"));
+    assert!(event.contains("LOCATION:Market"));
+    assert!(event.contains("CATEGORIES:Food"));
+    assert!(event.contains("DESCRIPTION:Two\\n\\nhttps://example.org"));
+    assert!(event.contains("DTEND;TZID=Europe/Berlin:20260602T111500"));
+}
+
+#[test]
+fn two_placements_can_delete_from_the_same_task_list() {
+    let data = lists();
+    let other = &data.device.other;
+    let second = task("SUMMARY:Bread").replace("UID:1", "UID:2");
+    let uid = other.add(&data.list, &second);
+    let (mut account, owner, _) = planning(&data);
+    for id in [data.task_id(), format!("{}/{uid}", data.list)] {
+        let crate::Account::Real(real) = &account else {
+            unreachable!()
+        };
+        let revision = task_now(real, &id).unwrap().revision;
+        let slot = placement(&data, PlannedTaskAction::Delete);
+        let result = account.plan_task(&owner, &id, &revision, slot).unwrap();
+        assert_eq!(result.event, SaveResult::Saved);
+        assert_eq!(result.task, Some(SaveResult::Saved));
+        let crate::Account::Real(real) = &mut account else {
+            unreachable!()
+        };
+        assert_eq!(lock(&real.view).sync.phase, SyncPhase::Syncing);
+        assert_eq!(finish_sync(real), SyncPhase::Idle);
+    }
+    assert!(other.contents(&data.list).is_empty());
+    assert_eq!(other.contents(&data.device.calendar).len(), 2);
+}
+
+#[test]
+fn an_unseen_task_change_blocks_placement_before_the_event_write() {
+    let data = lists();
+    let (mut account, owner, revision) = planning(&data);
+    let other = &data.device.other;
+    other.add(&data.list, &task("SUMMARY:Bread").replace("UID:1", "UID:2"));
+    let slot = placement(&data, PlannedTaskAction::Delete);
+    let reply = account.plan_task(&owner, &data.task_id(), &revision, slot);
+    assert_eq!(reply, Err(CoreError::AccessUnconfirmed));
+    assert!(other.contents(&data.device.calendar).is_empty());
+    assert_eq!(other.contents(&data.list).len(), 2);
+}
+
+#[test]
+fn a_lost_event_reply_never_queues_the_requested_task_deletion() {
+    let data = lists();
+    let before = data.task_text();
+    let (mut account, owner, revision) = planning(&data);
+    let slot = placement(&data, PlannedTaskAction::Delete);
+    data.device.line.loses.set(Loses::Answers);
+    let result = account
+        .plan_task(&owner, &data.task_id(), &revision, slot)
+        .unwrap();
+    assert!(matches!(result.event, SaveResult::Waiting { .. }));
+    assert_eq!(result.task, None);
+    drop(account);
+    data.device.line.loses.set(Loses::Nothing);
+    data.device.sync_once();
+    assert_eq!(data.device.other.contents(&data.device.calendar).len(), 1);
+    assert_eq!(data.task_text(), before);
+}
+
+#[test]
+fn planning_does_not_remove_a_task_changed_during_event_creation() {
+    let data = lists();
+    let (mut account, owner, revision) = planning(&data);
+    let slot = placement(&data, PlannedTaskAction::Delete);
+    let server = data.device.server.clone();
+    let (list, uid) = (data.list.clone(), data.task.clone());
+    *data.device.line.before_save.borrow_mut() = Some(Box::new(move || {
+        let peer = crate::test_server::Other::new(&server);
+        peer.edit(&list, &uid, &task("SUMMARY:Bread"));
+    }));
+    let result = account
+        .plan_task(&owner, &data.task_id(), &revision, slot)
+        .unwrap();
+    assert_eq!(result.event, SaveResult::Saved);
+    assert_eq!(result.task, Some(SaveResult::Conflict));
+    assert!(data.task_text().contains("SUMMARY:Bread"));
+}
+
+#[test]
+fn planning_accepts_a_writable_share_but_not_a_read_only_calendar() {
+    for access in [0, 2] {
+        let data = lists();
+        data.device.server.set_access(&data.device.calendar, access);
+        let (mut account, owner, revision) = planning(&data);
+        let slot = placement(&data, PlannedTaskAction::Complete);
+        let before = data.task_text();
+        let reply = account.plan_task(&owner, &data.task_id(), &revision, slot);
+        let events = data.device.other.contents(&data.device.calendar);
+        if access == 0 {
+            assert_eq!(reply, Err(CoreError::ReadOnly));
+            assert!(events.is_empty());
+            assert_eq!(data.task_text(), before);
+        } else {
+            let result = reply.unwrap();
+            assert_eq!(result.event, SaveResult::Saved);
+            assert_eq!(result.task, Some(SaveResult::Saved));
+            assert_eq!(events.len(), 1);
+            assert!(data.task_text().contains("STATUS:COMPLETED"));
+        }
+    }
+}
+
+#[test]
+fn hosted_planning_accepts_writable_shares_but_imports_remain_personal() {
+    use crate::admission::Plan;
+
+    for (premium, shared_task, selected) in [
+        (true, false, false),
+        (true, true, false),
+        (false, true, true),
+        (false, false, true),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        let data = lists_for(true);
+        let (shared, own) = if shared_task {
+            (&data.list, &data.device.calendar)
+        } else {
+            (&data.device.calendar, &data.list)
+        };
+        let server = &data.device.server;
+        server.set_access(shared, 2);
+        let (mut account, _, revision) = planning(&data);
+        let crate::Account::Real(real) = &mut account else {
+            unreachable!()
+        };
+        let mut admission = crate::admission::tests::admission(false);
+        admission.plan = if premium { Plan::Premium } else { Plan::Free };
+        real.opened().unwrap().kept.set_admission(Some(admission));
+        server.premium.set(premium);
+        let editable = if selected {
+            vec![own, shared]
+        } else {
+            vec![own]
+        };
+        *server.selection.borrow_mut() = Ok(crate::transport::Answer {
+            status: 200,
+            body: serde_json::to_vec(&serde_json::json!({
+                "revision": 8, "ownedCollections": [own], "incomingCollections": [shared],
+                "editableCollections": editable,
+            }))
+            .unwrap(),
+            retry_after: None,
+        });
+        assert_eq!(real.import_destinations().unwrap(), vec![own.clone()]);
+        let owner = lock(&real.view).session.clone();
+        let slot = placement(&data, PlannedTaskAction::Complete);
+        let before = data.task_text();
+        let reply = account.plan_task(&owner, &data.task_id(), &revision, slot);
+        let events = data.device.other.contents(&data.device.calendar);
+        if premium || selected {
+            let result = reply.unwrap();
+            assert_eq!(result.event, SaveResult::Saved);
+            assert_eq!(result.task, Some(SaveResult::Saved));
+            assert_eq!(events.len(), 1);
+        } else {
+            assert_eq!(reply, Err(CoreError::ReadOnly));
+            assert!(events.is_empty());
+            assert_eq!(data.task_text(), before);
+        }
+    }
+}
+
+#[test]
+fn a_newly_read_only_task_stays_intact_after_the_event_is_saved() {
+    let data = lists();
+    let before = data.task_text();
+    let (mut account, owner, revision) = planning(&data);
+    let slot = placement(&data, PlannedTaskAction::Delete);
+    let server = data.device.server.clone();
+    let list = data.list.clone();
+    *data.device.line.before_save.borrow_mut() = Some(Box::new(move || {
+        server.set_access(&list, 0);
+    }));
+    let result = account
+        .plan_task(&owner, &data.task_id(), &revision, slot)
+        .unwrap();
+    assert_eq!(result.event, SaveResult::Saved);
+    assert!(!matches!(result.task, Some(SaveResult::Saved)));
+    assert_eq!(data.device.other.contents(&data.device.calendar).len(), 1);
+    assert_eq!(data.task_text(), before);
+}
+
+#[test]
+fn isolated_recurrence_properties_block_task_placement() {
+    for line in ["EXDATE:20260603T100000Z", "RECURRENCE-ID:20260602T100000Z"] {
+        let data = lists();
+        let text = task(&format!("SUMMARY:Milk\r\nDTSTART:20260602T100000Z\r\n{line}"));
+        data.device.other.edit(&data.list, &data.task, &text);
+        let (mut account, owner, revision) = planning(&data);
+        let slot = placement(&data, PlannedTaskAction::Complete);
+        assert!(account
+            .plan_task(&owner, &data.task_id(), &revision, slot)
+            .is_err());
+        assert!(data.device.other.contents(&data.device.calendar).is_empty());
+        assert_eq!(data.task_text(), text);
+    }
+}
+
+#[test]
+fn planning_keeps_the_elapsed_minutes_over_a_clock_change() {
+    let data = lists();
+    let (mut account, owner, revision) = planning(&data);
+    let mut slot = placement(&data, PlannedTaskAction::Delete);
+    slot.start.hour = 1;
+    slot.start.date.month = 10;
+    slot.start.date.day = 25;
+    // Ending at either 02:15 cannot be represented unambiguously in a TZID event.
+    assert!(account
+        .plan_task(&owner, &data.task_id(), &revision, slot.clone())
+        .is_err());
+    assert!(data.device.other.contents(&data.device.calendar).is_empty());
+    slot.start.date.month = 3;
+    slot.start.date.day = 29;
+    let result = account
+        .plan_task(&owner, &data.task_id(), &revision, slot)
+        .unwrap();
+    assert_eq!(result.event, SaveResult::Saved);
+    assert_eq!(result.task, Some(SaveResult::Saved));
+    let events = data.device.other.contents(&data.device.calendar);
+    assert_eq!(events.len(), 1);
+    let event = events.values().next().unwrap();
+    assert!(event.contains("DTSTART;TZID=Europe/Berlin:20260329T013000"));
+    assert!(event.contains("DTEND;TZID=Europe/Berlin:20260329T031500"));
+    assert!(data.device.other.contents(&data.list).is_empty());
 }

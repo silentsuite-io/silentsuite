@@ -30,6 +30,20 @@ impl RealAccount {
     /// The file picker and each approved batch use the same permission check.
     /// No plan is queried on an own server. Notes have separate selection rules.
     pub(crate) fn import_destinations(&mut self) -> Result<Vec<String>> {
+        self.writable_destinations(false)
+    }
+
+    pub(super) fn check_planning_access(&mut self, list: &str, calendar: &str) -> Result<()> {
+        if self.opened()?.kept.signed_in.borrow().server.hosted {
+            let ids = self.writable_destinations(true)?;
+            if !ids.iter().any(|id| id == list) || !ids.iter().any(|id| id == calendar) {
+                return Err(CoreError::ReadOnly);
+            }
+        }
+        Ok(())
+    }
+
+    fn writable_destinations(&mut self, include_shared: bool) -> Result<Vec<String>> {
         let open = self.opened()?;
         let mut ids = Vec::new();
         {
@@ -77,7 +91,7 @@ impl RealAccount {
                 _ => return Err(CoreError::AccessUnconfirmed),
             }
         };
-        let allowed = self.plan_destinations(plan)?;
+        let allowed = self.plan_destinations(plan, include_shared)?;
         ids.retain(|id| allowed.contains(id));
         Ok(ids)
     }

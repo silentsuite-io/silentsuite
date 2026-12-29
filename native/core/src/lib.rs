@@ -876,6 +876,18 @@ impl CoreClient {
         .await
     }
 
+    /// Place one open task on the calendar. No follow-up is attached to a queued event.
+    pub async fn plan_task(
+        &self,
+        session: SessionState,
+        task_id: String,
+        revision: String,
+        placement: TaskPlacement,
+    ) -> Result<TaskPlacementResult> {
+        self.save(move |account| account.plan_task(&session, &task_id, &revision, placement))
+            .await
+    }
+
     /// Move an unlinked task, including edits, to another owned list on this server.
     pub async fn move_task(
         &self,
