@@ -1068,6 +1068,15 @@ foreach ($theme in 'light', 'dark') {
             if ($route[0] -eq 'Import') { Wait-Import }
             if ($route[0] -eq 'Experimental') { Wait-OfflineCopy $false }
             Take "settings-$($route[1])"
+            if ($route[0] -eq 'Reportaproblem') {
+                Assert (-not (Find-Id 'ReportDetails')) 'report details hidden until requested'
+                Invoke-Element (Wait-Id 'ReportPreview')
+                $summary = (Wait-Id 'ReportDetails').Current.Name
+                Assert ($summary.Contains('Waiting changes:') -and -not $summary.Contains('@')) 'bounded report preview'
+                Take 'settings-report-details'
+                Invoke-Element (Wait-Id 'ReportPreview')
+                Wait-For 'hide report details' { -not (Find-Id 'ReportDetails') } | Out-Null
+            }
             if ($route[0] -eq 'Import') {
                 Take-ImportGuide
                 Take-ManagedLists

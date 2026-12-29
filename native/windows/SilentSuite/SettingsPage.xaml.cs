@@ -437,6 +437,51 @@ public sealed partial class SettingsPage : UserControl
         ShowDetails();
     }
 
+    private void ShowReportPreview(SessionState.SignedIn owner, int request)
+    {
+        bool Current() => request == detailRequest && IsLoaded && !page.IsLocked
+            && page.TaskSession == owner && selected == "Report a problem" && !overview;
+        var show = page.Translate("Show sync details");
+        var toggle = new Button { Content = show };
+        var text = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, Visibility = Visibility.Collapsed };
+        AutomationProperties.SetAutomationId(toggle, "ReportPreview");
+        AutomationProperties.SetAutomationId(text, "ReportDetails");
+        toggle.Click += async (_, _) =>
+        {
+            if (!Current() || !toggle.IsEnabled) return;
+            if (text.Visibility == Visibility.Visible)
+            {
+                text.Text = "";
+                text.Visibility = Visibility.Collapsed;
+                toggle.Content = show;
+                return;
+            }
+            toggle.IsEnabled = false;
+            string summary;
+            try
+            {
+                var details = await core.ReportDetails(owner);
+                summary = $"SilentSuite Windows {Product.Version}\n{details}";
+            }
+            catch (CoreException)
+            {
+                summary = page.Translate("Sync details are unavailable.");
+            }
+            if (!Current()) return;
+            text.Text = summary;
+            text.Visibility = Visibility.Visible;
+            toggle.Content = page.Translate("Hide sync details");
+            toggle.IsEnabled = true;
+        };
+        AccountDetails.Children.Add(new TextBlock
+        {
+            Text = page.Translate("You can copy these details into a report. Nothing is sent automatically."),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        AccountDetails.Children.Add(toggle);
+        AccountDetails.Children.Add(text);
+    }
+
     private void ClearDetails()
     {
         detailRequest++;
@@ -496,6 +541,11 @@ public sealed partial class SettingsPage : UserControl
         if (selected == "Subscription")
         {
             if (hostedSession && !page.ChoosingFree) LoadSubscription();
+            return;
+        }
+        if (selected == "Report a problem" && page.TaskSession is SessionState.SignedIn owner)
+        {
+            ShowReportPreview(owner, detailRequest);
             return;
         }
         if (selected == "Security") LoadTwoFactor();
@@ -694,6 +744,7 @@ public sealed partial class SettingsPage : UserControl
             AutomationProperties.SetName(SectionTitle, page.Translate(selected));
             Description.Text = selected switch
             {
+                "Report a problem" => page.Translate("Open Settings in the web app to report a problem. Leave out passwords, recovery codes and private entries."),
                 "Subscription" => page.Translate("To manage billing, open Settings in the web app."),
                 "Security" => page.Translate("To manage two-factor authentication or change your password, open Settings → Security in the web app."),
                 _ => $"{links[selected].Tag}. Open Settings in the web app to use this section.",
