@@ -510,9 +510,9 @@ impl Card {
     /// Removes the label of a group unless another property still uses it.
     fn drop_label(&mut self, group: &str) -> bool {
         let is_needed = !group.is_empty()
-            && self
-                .properties()
-                .any(|(_, one)| one.group == group && !matches!(one.name.as_str(), LABEL | "X-ABADR"));
+            && self.properties().any(|(_, one)| {
+                one.group == group && !matches!(one.name.as_str(), LABEL | "X-ABADR")
+            });
         if !is_needed && !group.is_empty() {
             let labels = self.properties();
             let labels = labels.filter(|(_, one)| one.name == LABEL && one.group == group);

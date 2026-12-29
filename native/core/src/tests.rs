@@ -759,7 +759,11 @@ fn planning_is_opt_in_and_only_places_open_non_repeating_tasks() {
     for date in [day(2026, 3, 29), day(2026, 10, 25)] {
         assert!(plan("Tax return", complete, at(date, 2, 30), 30).is_err());
     }
+    let (sender, heard) = mpsc::channel();
+    client.set_listener(Arc::new(Recorder(sender, client.clone())));
     let saved = plan("Tax return", complete, start, 30).unwrap();
+    let changes = [CoreChange::Events, CoreChange::Tasks, CoreChange::Sync];
+    hears(&heard, &changes);
     assert_eq!(saved.event, SaveResult::Saved);
     assert_eq!(saved.task, Some(SaveResult::Saved));
     assert_eq!(titled(&client, "Tax return").len(), 1);
