@@ -139,6 +139,7 @@ impl CoreClient {
     /// - `no-access`, `read-only`, `unconfirmed`
     /// - `offline`: every change waits.
     /// - `free`: local sample plan choices.
+    /// - `trial`: a fixed sample with three trial days left.
     /// - `connected`: a connected calendar with two pending updates.
     /// - `kept`: there is an entry of each kind in `waiting_changes`.
     /// - `locked`: `OfflineCopy::Locked` until `sync_now`.
@@ -421,6 +422,16 @@ impl CoreClient {
         .await
     }
 
+    /// Local display only. Refresh on Session, Sync, foreground and the returned deadline.
+    pub async fn trial_countdown(&self, session: SessionState) -> Result<Option<TrialCountdown>> {
+        let owner = session.clone();
+        self.read(
+            move |fake| Ok(fake.trial_countdown().filter(|_| fake.session == owner)),
+            move |view| Ok(view.trial_countdown().filter(|_| view.session == session)),
+        )
+        .await
+    }
+
     pub async fn account_details(&self) -> Result<DesktopAccount> {
         self.save(|account| match account {
             Account::Real(account) => account.account_details(),
@@ -430,7 +441,7 @@ impl CoreClient {
                     fingerprint: None,
                     plan: account.free_sample().then(|| "free".to_owned()),
                     storage_percent: account.free_sample().then_some(82),
-                    trial_days_left: None,
+                    trial_days_left: account.trial_countdown().map(|t| t.days_left),
                 })
             }
         })
