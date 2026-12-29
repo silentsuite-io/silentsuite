@@ -144,7 +144,7 @@ struct TaskEditor: View {
         let source = details.draft.listId
         if canMove {
             TaskListSelection(lists: destinations, source: source, taskID: details.taskId,
-                              destination: Binding(get: { destination }, set: selectDestination))
+                              destination: Binding(get: { destination }, set: { selectDestination($0) }))
         } else {
             let name = editor.model.taskLists.first { $0.id == source }?.name ?? lists.first { $0.id == source }?.name
             LabeledContent("List", value: name ?? "")
@@ -519,7 +519,7 @@ private struct TaskListSelection: View {
                         }
                         .fixedSize(horizontal: true, vertical: false)
                     }
-                    Picker("List", selection: Binding(get: { selected }, set: select)) {
+                    Picker("List", selection: Binding(get: { selected }, set: { select($0) })) {
                         ForEach(lists, id: \.id) { list in Text(verbatim: list.name).tag(list.id) }
                     }
                     .labelsHidden()

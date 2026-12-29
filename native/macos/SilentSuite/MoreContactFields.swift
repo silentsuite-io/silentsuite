@@ -62,7 +62,7 @@ struct MoreContactFields: View {
             ForEach($form.more) { row in
                 field(row.value, id: row.id)
             }
-            Picker("More fields", selection: Binding(get: { "" }, set: add)) {
+            Picker("More fields", selection: Binding(get: { "" }, set: { add($0) })) {
                 Text("Add field").tag("")
                 ForEach(available, id: \.self) { key in
                     Text(ContactField.title(key)).tag(key)
