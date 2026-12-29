@@ -944,6 +944,13 @@ pub struct FreeNotes {
     pub notes: Vec<PlanNote>,
 }
 
+/// What the latest account summary explicitly says has ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum EndedNotice {
+    Trial,
+    Access,
+}
+
 /// Display only. Re-read locally at the next day boundary or expiry.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct TrialCountdown {
