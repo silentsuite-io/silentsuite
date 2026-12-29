@@ -115,8 +115,20 @@ impl Account {
                     return Err(edit::unsupported("planning requires a remembered account"));
                 }
                 a.check_planning_access(&task.list_id, &draft.calendar_id)?;
-                a.check_transfer(ListKind::Task, &task.list_id)?;
-                a.check_transfer(ListKind::Event, &draft.calendar_id)?;
+                for (kind, list) in [
+                    (ListKind::Task, &task.list_id),
+                    (ListKind::Event, &draft.calendar_id),
+                ] {
+                    // A stale cursor or interrupted check precedes any write.
+                    // Refresh the snapshot, never replay the placement.
+                    if let Err(error) = a.check_transfer(kind, list) {
+                        if matches!(error, CoreError::ServerUnreachable { .. }) {
+                            let _ = a.sync_now();
+                            return Err(CoreError::AccessUnconfirmed);
+                        }
+                        return Err(error);
+                    }
+                }
                 a.create_event_with_reminder(&draft, None, None)?
             }
         };
@@ -155,6 +167,12 @@ impl Account {
             }
         }
         .ok();
+        if action == PlannedTaskAction::Delete && result.task == Some(SaveResult::Saved) {
+            if let Self::Real(account) = self {
+                // Consume our own deletion before checking this list again.
+                let _ = account.sync_now();
+            }
+        }
         Ok(result)
     }
 }

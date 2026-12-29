@@ -1253,6 +1253,45 @@ fn placing_a_task_copies_its_fields_and_changes_only_the_original_revision() {
 }
 
 #[test]
+fn two_placements_can_delete_from_the_same_task_list() {
+    let data = lists();
+    let other = &data.device.other;
+    let second = task("SUMMARY:Bread").replace("UID:1", "UID:2");
+    let uid = other.add(&data.list, &second);
+    let (mut account, owner, _) = planning(&data);
+    for id in [data.task_id(), format!("{}/{uid}", data.list)] {
+        let crate::Account::Real(real) = &account else {
+            unreachable!()
+        };
+        let revision = task_now(real, &id).unwrap().revision;
+        let slot = placement(&data, PlannedTaskAction::Delete);
+        let result = account.plan_task(&owner, &id, &revision, slot).unwrap();
+        assert_eq!(result.event, SaveResult::Saved);
+        assert_eq!(result.task, Some(SaveResult::Saved));
+        let crate::Account::Real(real) = &mut account else {
+            unreachable!()
+        };
+        assert_eq!(lock(&real.view).sync.phase, SyncPhase::Syncing);
+        assert_eq!(finish_sync(real), SyncPhase::Idle);
+    }
+    assert!(other.contents(&data.list).is_empty());
+    assert_eq!(other.contents(&data.device.calendar).len(), 2);
+}
+
+#[test]
+fn an_unseen_task_change_blocks_placement_before_the_event_write() {
+    let data = lists();
+    let (mut account, owner, revision) = planning(&data);
+    let other = &data.device.other;
+    other.add(&data.list, &task("SUMMARY:Bread").replace("UID:1", "UID:2"));
+    let slot = placement(&data, PlannedTaskAction::Delete);
+    let reply = account.plan_task(&owner, &data.task_id(), &revision, slot);
+    assert_eq!(reply, Err(CoreError::AccessUnconfirmed));
+    assert!(other.contents(&data.device.calendar).is_empty());
+    assert_eq!(other.contents(&data.list).len(), 2);
+}
+
+#[test]
 fn a_lost_event_reply_never_queues_the_requested_task_deletion() {
     let data = lists();
     let before = data.task_text();
