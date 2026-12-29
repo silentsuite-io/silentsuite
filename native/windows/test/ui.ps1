@@ -3484,6 +3484,11 @@ Check 'connected calendar visibility is shared with the sidebar and hidden on lo
     Assert ($auto::FocusedElement.Current.AutomationId -eq 'ProviderCalendar0') 'focus stays on the checkbox'
     Invoke-Element (Wait-Name 'Show Studio' $types::Button)
     Wait-For 'sidebar toggle reflected above search' { Test-On 'ProviderCalendar0' } | Out-Null
+    Open-Event 'Studio visit'
+    Wait-Name 'Connected event · View only' | Out-Null
+    Assert (-not (Find-Id 'SaveButton') -and -not (Find-Id 'DeleteButton')) 'view only after showing again'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
     Wait-Name 'Hide Studio' $types::Button | Out-Null
     Hide-List 'Studio'
     New-Event 'locked later'

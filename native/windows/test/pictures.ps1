@@ -909,6 +909,11 @@ function Take-SignIn {
     $provider = Wait-Id 'ProviderCalendar0'
     Assert ($provider.Current.Name -eq 'Studio' -and $provider.Current.HelpText -eq 'Out of date · View only · Pending changes (2)') 'provider status ready'
     Take 'calendar-connected'
+    Open-Event 'Studio visit'
+    Wait-Name 'Connected event · View only' | Out-Null
+    Take 'calendar-connected-event'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
     Open-Preferences 'Import'
     Wait-Name 'Studio' | Out-Null
     Wait-Id 'ManageConnections' | Out-Null
