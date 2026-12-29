@@ -258,6 +258,37 @@ class AppTestCase: XCTestCase {
         if let title { XCTAssertTrue(event(title, in: app).waitForExistence(timeout: 5), app.debugDescription) }
     }
 
+    // Compare the content area with the desktop layout, excluding the native title bar.
+    func assertNoteSplit(_ app: XCUIApplication, width: Int, preview: Bool) {
+        let window = app.windows.firstMatch.frame
+        let narrow = width == 768
+        let row = noteRow("Lisbon in December", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(window.width, CGFloat(width), accuracy: 1)
+        XCTAssertEqual(row.frame.minX - window.minX, narrow ? 72 : 256, accuracy: 2)
+        let title = titleField(app).frame
+        XCTAssertEqual(title.minX - row.frame.minX, 320 + 16, accuracy: 2)
+        XCTAssertEqual(title.width, narrow ? 344 : 672, accuracy: 2)
+        let actions = app.buttons["Note actions"].frame
+        let picker = app.popUpButtons["move-notebook"].frame
+        let toggle = app.buttons[preview ? "Show source" : "Preview"].frame
+        XCTAssertEqual(actions.midY - picker.midY, narrow ? 44 : 0, accuracy: 3)
+        XCTAssertEqual(actions.midY, toggle.midY, accuracy: 2)
+        XCTAssertLessThanOrEqual(toggle.maxX, actions.minX)
+        XCTAssertLessThanOrEqual(actions.maxY, title.minY)
+        for frame in [picker, toggle, actions, title] {
+            XCTAssertTrue(window.contains(frame))
+            XCTAssertGreaterThan(frame.minX, row.frame.maxX)
+        }
+        let contentTop = app.buttons["New note"].frame.minY - 64
+        let body = preview ? app.staticTexts["note-text"] : app.textViews["note-body"]
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        // The text view and the first formatted heading both have a 13-point inset.
+        XCTAssertEqual(body.frame.minY - contentTop - 13, narrow ? 261 : 217, accuracy: 3)
+        XCTAssertGreaterThan(body.frame.minX, title.minX)
+        XCTAssertLessThanOrEqual(body.frame.maxX, title.maxX + 1)
+    }
+
     func noteRow(_ title: String, in app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "identifier == 'note-row' AND label == %@", title)).firstMatch
     }

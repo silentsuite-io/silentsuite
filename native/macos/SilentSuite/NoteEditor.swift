@@ -126,7 +126,7 @@ struct NoteEditor: View {
 
     @ViewBuilder private var fields: some View {
         @Bindable var session = note
-        HStack(spacing: 4) {
+        NoteToolbar {
             if inline && note.offersMove {
                 movePicker
             } else if note.id == nil && !note.conflict && note.books.count > 1 {
@@ -141,8 +141,8 @@ struct NoteEditor: View {
                         ?? note.books.first(where: { $0.id == note.draft.notebookId }) {
                 NoteBookLabel(book: book)
             }
-            Spacer(minLength: 4)
             if !note.queued { status.line(.xs).foregroundStyle(Look.muted) }
+        } actions: {
             if inline { buttons }
             NotePreviewButton(active: preview) {
                 preview.toggle()
@@ -151,7 +151,6 @@ struct NoteEditor: View {
             .disabled(covered || note.deleting)
             if inline { actions }
         }
-        .frame(height: 40)
         if note.queued { status.paragraph(.xs).foregroundStyle(Look.muted) }
         if inline && note.offersMove, let destination = note.moveTarget {
             HStack {

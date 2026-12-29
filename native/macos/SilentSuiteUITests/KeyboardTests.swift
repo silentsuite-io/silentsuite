@@ -13,6 +13,25 @@ final class KeyboardTests: AppTestCase {
         XCTFail("Expected keyboard focus on \(id)")
     }
 
+    func testManageNotebooksByKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        app.buttons["Notes"].click()
+        let folder = app.buttons["Manage notebooks"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["All notebooks"].exists)
+        for _ in 0..<45 {
+            if controls().contains(where: { $0.hasFocus && $0.text.contains("Manage notebooks") }) { break }
+            app.typeKey(.tab, modifierFlags: [])
+        }
+        waitForFocus("Manage notebooks")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["All notebooks"].waitForExistence(timeout: 5))
+        XCTAssertTrue(folder.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["notebook-filter-work-notes"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.buttons["Collapse sidebar"].click()
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+    }
+
     func testNotebookFilterKeyboard() {
         let app = launchDemo()
         app.buttons["Notes"].click()

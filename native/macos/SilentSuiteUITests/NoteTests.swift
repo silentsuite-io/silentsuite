@@ -235,6 +235,54 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(noteRow("Trip agenda", in: app).waitForExistence(timeout: 5))
     }
 
+    func testNewNoteUsesPreviewBeforeClearingSearch() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let plan = noteRow("Planning", in: app)
+        let trip = noteRow("Lisbon in December", in: app)
+        let search = app.textFields["search"]
+        for shortcut in [false, true] {
+            XCTAssertTrue(trip.waitForExistence(timeout: 5))
+            type("plan", into: search)
+            XCTAssertTrue(trip.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(plan.waitForExistence(timeout: 5))
+            plan.click()
+            XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertEqual(app.buttons["new-note-in"].label, "New note in Work")
+            if shortcut { app.typeKey("n", modifierFlags: .command) }
+            else { app.buttons["New note"].click() }
+            let picker = app.popUpButtons["note-notebook"]
+            XCTAssertTrue(picker.waitForExistence(timeout: 5))
+            XCTAssertEqual(picker.value as? String, "Work")
+            app.buttons["Done"].firstMatch.click()
+            XCTAssertTrue(picker.waitForNonExistence(timeout: 5))
+        }
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+    }
+
+    func testEmptySelectionKeepsTheWayBackToOtherNotes() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let plan = noteRow("Planning", in: app)
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        for name in ["Alpha", "Beta"] {
+            app.buttons["Add notebook"].click()
+            let field = app.textFields["list-name"]
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.typeText(name)
+            app.typeKey(.return, modifierFlags: [])
+            XCTAssertTrue(app.buttons[name].firstMatch.waitForExistence(timeout: 5))
+        }
+        app.buttons["Alpha"].firstMatch.click()
+        XCTAssertTrue(text("No notes in Alpha", in: app).waitForExistence(timeout: 5))
+        app.buttons["Open Beta actions"].click()
+        app.buttons["Add to selection"].click()
+        XCTAssertTrue(text("No notes in the selected notebooks", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(text("No notes yet", in: app).exists)
+        app.buttons["Show all notebooks"].click()
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+    }
+
     func testNotebookFilterKeepsTheStarAndResetsAcrossAccounts() {
         let app = launchDemo()
         app.buttons["Notes"].click()
@@ -431,6 +479,46 @@ final class NoteTests: AppTestCase {
         screenshot(app, "notes-read-only")
     }
 
+    func testManageNotebooksPreservesTheNarrowEditor() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        app.buttons["Notes"].click()
+        let trip = noteRow("Lisbon in December", in: app)
+        let folder = app.buttons["Manage notebooks"]
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        XCTAssertTrue(folder.isHittable)
+        XCTAssertLessThanOrEqual(folder.frame.maxX, app.buttons["New note"].frame.minX)
+        trip.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(app.popUpButtons["move-notebook"].waitForExistence(timeout: 5))
+        assertNoteSplit(app, width: 768, preview: false)
+        app.buttons["Preview"].click()
+        assertNoteSplit(app, width: 768, preview: true)
+        app.buttons["Show source"].click()
+        let body = app.textViews["note-body"]
+        XCTAssertTrue(body.waitForExistence(timeout: 5))
+        replaceTitle("refused", in: app)
+        type("Draft across both layouts", into: body)
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 6))
+        folder.click()
+        XCTAssertTrue(app.buttons["All notebooks"].waitForExistence(timeout: 5))
+        XCTAssertTrue(folder.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(trip.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "refused")
+        XCTAssertEqual(body.value as? String, "Draft across both layouts")
+        XCTAssertFalse(app.buttons["Tasks"].isEnabled)
+        app.buttons["Collapse sidebar"].click()
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        XCTAssertTrue(trip.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(titleField(app).frame.minX, trip.frame.maxX)
+        XCTAssertEqual(body.value as? String, "Draft across both layouts")
+        XCTAssertTrue(problem(app).exists)
+        replaceTitle("Saved after resizing", in: app)
+        app.buttons["Done"].firstMatch.click()
+        XCTAssertTrue(noteRow("Saved after resizing", in: app).waitForExistence(timeout: 5))
+    }
+
     func testExistingNoteSurvivesResizeAndFailedQuit() {
         let app = launchDemo()
         app.buttons["Notes"].click()
@@ -464,7 +552,7 @@ final class NoteTests: AppTestCase {
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
             .withOffset(CGVector(dx: -1, dy: 0))
         edge.click(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: -350, dy: 0)))
-        XCTAssertLessThan(window.frame.width, 1050)
+        XCTAssertLessThan(window.frame.width, 952)
         XCTAssertFalse(trip.exists)
         XCTAssertEqual(title.value as? String, "refused")
         XCTAssertEqual(body.value as? String, "Keep my unsaved text")
@@ -590,6 +678,12 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(text("Saved on this device. Waiting for a connection.", in: app).waitForExistence(timeout: 6))
         app.buttons["Done"].firstMatch.click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        // Recovery can be opened from another page. Its search belongs to that page.
+        app.buttons["Tasks"].click()
+        let search = app.textFields["search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        type("Tax", into: search)
+        XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5))
         app.buttons["Check Again"].click()
         let edit = app.windows.buttons["Edit"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 5))
@@ -604,6 +698,7 @@ final class NoteTests: AppTestCase {
         XCTAssertEqual(titleField(app).value as? String, "unconfirmed conflict (conflicted copy)")
         app.buttons["Done"].firstMatch.click()
         XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "Tax")
     }
 
     func testMarkdownKeepsTypedQuotesAndDashesThroughSave() {

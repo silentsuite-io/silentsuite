@@ -1,6 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
+// Move the entire action group below the notebook on narrow panes.
+// Layout keeps the original controls and their keyboard focus during a resize.
+struct NoteToolbar<Leading: View, Actions: View>: View {
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let actions: Actions
+
+    var body: some View {
+        ToolbarRows(trailingLast: true, rowGap: 4) {
+            HStack(spacing: 4) { leading }
+                .frame(minWidth: 224, minHeight: 40, alignment: .leading)
+            HStack(spacing: 4) { actions }
+                .frame(minHeight: 40)
+        }
+    }
+}
+
 struct NoteTitleRow: ViewModifier {
     let inline: Bool
 

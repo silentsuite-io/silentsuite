@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
+// A 320-point list, 16-point gutter and at least 344 points for the note.
+private let notesSplitWidth: CGFloat = 680
+
+private func notebookSummary(_ first: ItemList, count: Int) -> String {
+    count == 1 ? first.name : String(localized: "\(first.name) and \(count - 1) more")
+}
+
 struct NotesView: View {
     let model: AppModel
     let state: WindowState
@@ -27,6 +34,16 @@ struct NotesView: View {
                 Text("Notes").line(.lg, .semibold).foregroundStyle(Look.foreground)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
+                if state.isCollapsed && !model.isLocked {
+                    IconButton(icon: .folder, name: "Manage notebooks", kind: .quiet, size: 20, box: 40) {
+                        state.toggleSidebar(model.settings)
+                    }
+                    .help("Manage notebooks")
+                    .onKeyPress(.return) {
+                        state.toggleSidebar(model.settings)
+                        return .handled
+                    }
+                }
                 if model.allowsNoteWrites {
                     NewNoteButton(model: model, state: state)
                 } else {
@@ -39,7 +56,7 @@ struct NotesView: View {
                 let editing = state.noteInPane != nil
                 HStack(spacing: 16) {
                     // On resize, remove only the list. The editor keeps its draft and pending save.
-                    if !model.isLocked && (!editing || proxy.size.width >= 820) {
+                    if !model.isLocked && (!editing || proxy.size.width >= notesSplitWidth) {
                         // Only the list and preview are rebuilt by sync, including our own saves.
                         NotesContent(model: model, state: state, sawNotebook: $sawNotebook, opened: opened)
                             .id(model.notesGeneration)
@@ -54,6 +71,19 @@ struct NotesView: View {
         .padding(16)
         .onChange(of: model.isLocked) { if model.isLocked { reading = nil } }
         .onChange(of: model.account) { reading = nil }
+        .onChange(of: state.selectedNotebooks) { _, ids in
+            guard state.area == .notes, !model.isLocked, model.account != nil else { return }
+            let books = model.orderedNotebooks.filter { ids.contains($0.id) }
+            guard books.count == ids.count else { return }
+            let message: String
+            if let first = books.first {
+                let summary = notebookSummary(first, count: books.count)
+                message = String(localized: "Showing notes in \(summary)")
+            } else {
+                message = String(localized: "Showing notes from all notebooks")
+            }
+            AccessibilityNotification.Announcement(message).post()
+        }
     }
 }
 
@@ -138,7 +168,7 @@ private struct NoteBrowser: View {
         let request = query
         GeometryReader { proxy in
             let editing = state.noteInPane != nil
-            let wide = editing || proxy.size.width >= 680
+            let wide = editing || proxy.size.width >= notesSplitWidth
             let current = loaded == request ? shown.first { $0.id == opened } : nil
             HStack(spacing: 16) {
                 if wide || current == nil {
@@ -211,13 +241,10 @@ private struct NoteBrowser: View {
                 }
             }
             .accessibilityHidden(true)
-            Group {
-                if books.count == 1 { Text(verbatim: first.name) }
-                else { Text("\(first.name) and \(books.count - 1) more") }
-            }
-            .line(.xs, .medium)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityLabel(Text(verbatim: names))
+            Text(verbatim: notebookSummary(first, count: books.count))
+                .line(.xs, .medium)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel(Text(verbatim: names))
             IconButton(icon: .x, name: "Show all notebooks", kind: .quiet, size: 16, box: 28) {
                 state.changeNotebooks(model) {
                     state.selectedNotebooks = []
@@ -247,6 +274,9 @@ private struct NoteBrowser: View {
             if state.search.isEmpty, state.selectedNotebooks.count == 1, let book = books.first {
                 EmptyPage(.stickyNote, "No notes in \(book.name)",
                           book.canWrite && model.allowsNoteWrites ? "New notes go here while this notebook is selected." : nil)
+            } else if state.search.isEmpty && state.selectedNotebooks.count > 1 {
+                EmptyPage(.stickyNote, "No notes in the selected notebooks",
+                          state.newNoteTarget(model) == nil ? nil : "New notes go to the notebook named on New note.")
             } else if state.search.isEmpty {
                 EmptyPage(.stickyNote, "No notes yet")
             } else {
@@ -385,14 +415,14 @@ private struct NotePreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 4) {
+            NoteToolbar {
                 if !wide {
                     IconButton(icon: .arrowLeft, name: "Back to notes", kind: .quiet, size: 20, action: back)
                 }
                 if let book = model.notebooks.first(where: { $0.id == note.notebookId }) {
                     NoteBookLabel(book: book)
                 }
-                Spacer(minLength: 4)
+            } actions: {
                 if let details {
                     NotePreviewButton(active: !source) { source.toggle() }
                     if details.canWrite, model.allowsNoteWrites {
@@ -400,7 +430,6 @@ private struct NotePreview: View {
                     }
                 }
             }
-            .frame(height: 40)
             Text(verbatim: note.title).lineLimit(1)
                 .modifier(NoteTitleRow(inline: true))
                 .help(note.title)
@@ -451,7 +480,7 @@ private struct NewNoteButton: View {
         HStack(spacing: 0) {
             Button {
                 guard enabled else { return }
-                state.createNew()
+                state.createNew(model)
             } label: {
                 HStack(spacing: 6) {
                     Icon(.plus, 16)
@@ -462,7 +491,7 @@ private struct NewNoteButton: View {
             .accessibilityLabel("New note")
             .onKeyPress(.return) {
                 guard enabled else { return .ignored }
-                state.createNew()
+                state.createNew(model)
                 return .handled
             }
             if let target {

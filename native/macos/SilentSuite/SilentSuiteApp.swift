@@ -172,7 +172,7 @@ private struct MenuCommands: Commands {
                 .disabled(model.importID != nil || model.offlineCopyTarget != nil)
         }
         CommandGroup(replacing: .newItem) {
-            Button { state.createNew() } label: { Text(state.area.newTitle ?? (state.area == .notes ? "New Note" : "New Event")) }
+            Button { state.createNew(model) } label: { Text(state.area.newTitle ?? (state.area == .notes ? "New Note" : "New Event")) }
                 .keyboardShortcut("n")
                 .disabled(isOff || !state.canCreateNew(model))
         }

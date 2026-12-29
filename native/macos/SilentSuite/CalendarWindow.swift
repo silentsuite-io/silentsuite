@@ -303,7 +303,7 @@ private struct PageTools: View {
     private func addButton(_ new: LocalizedStringResource) -> some View {
         let calendar = state.area == .calendar
         let sidebar = state.isCollapsed ? Look.Layout.sidebarCollapsed : Look.Layout.sidebarExpanded
-        return Button { state.createNew() } label: {
+        return Button { state.createNew(model) } label: {
             HStack(spacing: 6) {
                 Icon(.plus, 16)
                 if state.area == .tasks { Text("New task") }
@@ -524,10 +524,12 @@ private struct EventResult: View {
     }
 }
 
-/// Wrap the navigation controls first, then move the view switcher and Add together.
-/// Keep the same button instances as a new date changes the title's width and focus.
-private struct ToolbarRows: Layout {
+/// Wrap whole groups without replacing their controls. Calendar spreads groups on
+/// the same row. Notes keeps the last group trailing even when it wraps.
+struct ToolbarRows: Layout {
     var spread = false
+    var trailingLast = false
+    var rowGap: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let frames = frames(for: subviews, width: proposal.width ?? .infinity)
@@ -562,11 +564,13 @@ private struct ToolbarRows: Layout {
             var x: CGFloat = 0
             for index in start..<end {
                 let size = sizes[index]
-                if spread && index > start && width.isFinite { x = width - size.width }
+                if width.isFinite && ((spread && index > start) || (trailingLast && index == sizes.count - 1)) {
+                    x = width - size.width
+                }
                 frames.append(CGRect(x: x, y: y + (height - size.height) / 2, width: size.width, height: size.height))
                 x += size.width + 8
             }
-            y += height + 8
+            y += height + rowGap
             start = end
         }
         return frames

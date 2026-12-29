@@ -294,6 +294,13 @@ private struct ListRow: View {
 
     private var selected: Bool { state.area == .notes && state.selectedNotebooks.contains(list.id) }
 
+    private var visibilityHint: String {
+        let access = list.canWrite ? "" : String(localized: "Read-only")
+        guard state.area == .notes else { return access }
+        let action = isShown ? String(localized: "Hide \(list.name)") : String(localized: "Show \(list.name)")
+        return [access, action].filter { !$0.isEmpty }.joined(separator: ". ")
+    }
+
     private var canCreateNote: Bool {
         state.area == .notes && list.canWrite && model.allowsNoteWrites && !model.hasEnded
     }
@@ -325,9 +332,7 @@ private struct ListRow: View {
             Toggle(list.name, isOn: $isShown)
                 .disabled(!model.listChoices.ready)
                 .toggleStyle(ColorBox(color: Color(hex: list.color)))
-                .accessibilityHint(state.area == .notes
-                    ? (isShown ? String(localized: "Hide \(list.name)") : String(localized: "Show \(list.name)"))
-                    : list.canWrite ? "" : String(localized: "Read-only"))
+                .accessibilityHint(visibilityHint)
             if editing.field?.list?.id == list.id {
                 ListNameField(model: model, editing: editing)
             } else if state.area == .notes {

@@ -39,11 +39,11 @@ final class NoteSession {
         session = model.session
         if case .note = target { stored = true } else { stored = false }
         let lists = state.writableNotebooks(model)
-        if case .newNote(let id?, true) = target { books = lists.filter { $0.id == id } }
+        if case .newNote(let id, true) = target { books = lists.filter { $0.id == id } }
         else { books = lists }
         let initial: NoteDraft
         switch target {
-        case .newNote(let requested?, _):
+        case .newNote(let requested, _):
             // A disappearing destination must not redirect a new draft to the default notebook.
             initial = NoteDraft(notebookId: requested, title: "", text: "")
             if !lists.contains(where: { $0.id == requested }) {
@@ -64,9 +64,7 @@ final class NoteSession {
             keptID = change.changeId
             conflict = true
         default:
-            let preferred = state.newNoteTarget(model)
-            initial = NoteDraft(notebookId: preferred?.id ?? lists.first?.id ?? "", title: "", text: "")
-            blocked = lists.isEmpty
+            preconditionFailure("Expected a note editor target")
         }
         draft = initial
         saved = initial
@@ -132,7 +130,7 @@ final class NoteSession {
                 switch response.result {
                 case .saved, .waiting:
                     if (id == nil || copy), let window, window.activeNote === self, owner === model.preferences {
-                        window.revealNote(in: sent.notebookId)
+                        window.revealNote(in: sent.notebookId, clearSearch: !copy)
                     }
                     if case .waiting = response.result { queued = true } else { queued = false }
                     conflict = false

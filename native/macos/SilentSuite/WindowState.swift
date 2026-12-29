@@ -64,7 +64,7 @@ enum EditorTarget: Hashable, Identifiable {
     case new(Date, minutes: Range<Int>?)
     case existing(occurrenceID: String)
     case reschedule(id: String, revision: String, start: Date, end: Date, display: CalendarDisplay)
-    case newNote(notebookID: String?, fixed: Bool = false)
+    case newNote(notebookID: String, fixed: Bool = false)
     case note(NoteDetails)
     case newTask
     case taskInRow(UUID)
@@ -133,9 +133,11 @@ final class WindowState {
         }
     }
 
-    func revealNote(in id: String) {
+    func revealNote(in id: String, clearSearch: Bool = true) {
+        // A kept note can be recovered while another page owns the search field.
+        guard area == .notes else { return }
         if !selectedNotebooks.isEmpty { selectedNotebooks.insert(id) }
-        search = ""
+        if clearSearch { search = "" }
     }
 
     var mode = CalendarMode.week
@@ -296,7 +298,7 @@ final class WindowState {
 
     func isToday(_ day: Date) -> Bool { calendar.isDate(day, inSameDayAs: today) }
 
-    func createNew() {
+    func createNew(_ model: AppModel) {
         switch area {
         case .calendar: editor = .new(dayForNewEvent, minutes: nil)
         case .tasks:
@@ -304,9 +306,10 @@ final class WindowState {
             editor = .newTask
         case .contacts: editor = .newContact
         case .notes:
-            guard editor == nil else { return }
+            // Clearing a search can close the preview that supplies the destination.
+            guard editor == nil, let target = newNoteTarget(model) else { return }
             search = ""
-            editor = .newNote(notebookID: nil)
+            editor = .newNote(notebookID: target.id)
         case .admin, .settings: break
         }
     }

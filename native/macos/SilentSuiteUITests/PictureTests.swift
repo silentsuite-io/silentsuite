@@ -351,7 +351,10 @@ final class PictureTests: AppTestCase {
             let trip = noteRow("Lisbon in December", in: app)
             let plan = noteRow("Planning", in: app)
             let clear = app.buttons["Show all notebooks"]
-            if narrow { expand.click() }
+            if narrow {
+                app.buttons["Manage notebooks"].click()
+                XCTAssertTrue(collapse.waitForExistence(timeout: 5))
+            }
             let work = app.buttons["notebook-filter-work-notes"]
             XCTAssertTrue(work.waitForExistence(timeout: 5))
             work.click()
@@ -381,16 +384,19 @@ final class PictureTests: AppTestCase {
         func takeNotePreview(width: Int) {
             noteRow("Lisbon in December", in: app).click()
             XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
-            take("notes-preview", width: width)
+            take("notes-reader", width: width)
             app.buttons["Edit"].firstMatch.click()
             XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
             let notebook = app.popUpButtons["move-notebook"]
             XCTAssertTrue(notebook.waitForExistence(timeout: 5))
             XCTAssertEqual(notebook.value as? String, "Personal Notes")
             XCTAssertTrue(window.frame.contains(notebook.frame))
+            assertNoteSplit(app, width: width, preview: false)
             take("notes-editor", width: width)
             app.buttons["Preview"].click()
             XCTAssertTrue(app.staticTexts["note-text"].waitForExistence(timeout: 5))
+            assertNoteSplit(app, width: width, preview: true)
+            take("notes-preview", width: width)
             take("notes-editor-preview", width: width)
             app.buttons["Show source"].click()
             XCTAssertTrue(app.textViews["note-body"].waitForExistence(timeout: 5))
@@ -437,6 +443,7 @@ final class PictureTests: AppTestCase {
                 take("tasks-quick-add-due")
             }
             if name == "notes" {
+                XCTAssertFalse(app.buttons["Manage notebooks"].exists)
                 takeNotePreview(width: 1280)
                 noteRow("Planning", in: app).click()
                 XCTAssertTrue(app.buttons["Edit"].firstMatch.waitForExistence(timeout: 5))
@@ -589,6 +596,8 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.textViews["task-description"].waitForNonExistence(timeout: 5))
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Lisbon in December", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Manage notebooks"].isHittable)
+        take("notes-list", width: 768)
         takeNotePreview(width: 768)
         takeNotebookFilters(width: 768)
         app.buttons["Settings"].firstMatch.click()
