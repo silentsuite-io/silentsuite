@@ -2,7 +2,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -13,14 +12,50 @@ public sealed partial class SettingsPage
     private readonly List<Control> freeControls = [];
     private bool choiceFailed;
 
-    private void ClearSubscription()
+    // A session notification and sync can each replace the same controls. Keep the
+    // target across those requests, but don't pull focus back if the user moved on.
+    private string? freeFocus;
+
+    private static string FocusKey(Control control) =>
+        control.Tag as string ?? AutomationProperties.GetAutomationId(control);
+
+    private void ClearSubscription(string? chosen = null)
     {
+        var active = IsLoaded && !overview && selected == "Subscription" && signedIn && !page.IsLocked;
+        if (!active) freeFocus = null;
+        if (chosen is null && freeControls.FirstOrDefault(c => c.FocusState != FocusState.Unfocused) is { } focused)
+            chosen = FocusKey(focused);
         foreach (var control in freeControls)
         {
             if (control is DropDownButton button) button.Flyout?.Hide();
             control.IsEnabled = false;
         }
         freeControls.Clear();
+        if (active && chosen is not null)
+        {
+            freeFocus = chosen;
+            SectionTitle.Focus(FocusState.Keyboard);
+        }
+    }
+
+    private void RestoreSubscriptionFocus(int request, SessionState.SignedIn owner)
+    {
+        if (freeFocus is null) return;
+        var target = freeControls.FirstOrDefault(c => c.IsEnabled && FocusKey(c) == freeFocus);
+        if (target is null)
+        {
+            // A group with a single newly selected list disappears. Stay on the heading.
+            freeFocus = null;
+            return;
+        }
+        void Restore()
+        {
+            if (!CurrentSubscription(request, owner)) return;
+            freeFocus = null;
+            if (SectionTitle.FocusState != FocusState.Unfocused) target.Focus(FocusState.Keyboard);
+        }
+        if (target.IsLoaded) Restore();
+        else target.Loaded += (_, _) => Restore();
     }
 
     private static bool ReadyForChoice(SyncStatus? status) =>
@@ -39,7 +74,7 @@ public sealed partial class SettingsPage
         detailRequest == request && IsLoaded && !overview && selected == "Subscription" &&
         signedIn && hostedSession && !page.IsLocked && ReferenceEquals(page.TaskSession, owner);
 
-    private void LoadSubscription(string? focus = null)
+    private void LoadSubscription()
     {
         if (page.TaskSession is not SessionState.SignedIn { Hosted: true } owner) return;
         var request = ++detailRequest;
@@ -50,7 +85,8 @@ public sealed partial class SettingsPage
         });
         // Keep the last confirmed choices disabled during sync and readback.
         if (AccountDetails.Children.Count == 0) Message("Loading…");
-        if (page.CopyStatus?.Phase == SyncPhase.Syncing) return;
+        // A session refresh clears CopyStatus until RefreshSubscription receives the new snapshot.
+        if (page.CopyStatus?.Phase == SyncPhase.Syncing || (page.CopyStatus is null && freeFocus is not null)) return;
         bool Current() => CurrentSubscription(request, owner);
         page.Try(async () =>
         {
@@ -91,7 +127,11 @@ public sealed partial class SettingsPage
                 Value(AccountDetails, page.Translate("Your plan"), account.Plan == "premium" ? "Premium" : "Free");
             if (account?.TrialDaysLeft is { } days)
                 Value(AccountDetails, page.Translate("Trial days left"), days.ToString());
-            if (account?.Plan == "premium") return;
+            if (account?.Plan == "premium")
+            {
+                freeFocus = null;
+                return;
+            }
             if (account is { Plan: "free", StoragePercent: uint used } && used <= 100)
             {
                 var storage = page.Translate("Storage");
@@ -99,7 +139,7 @@ public sealed partial class SettingsPage
                 var bar = new ProgressBar
                 {
                     Value = used, Maximum = 100, Height = 8,
-                    Foreground = (Brush)Application.Current.Resources[used >= 80 ? "amber-500" : "primary-text"],
+                    Style = (Style)Resources[used >= 80 ? "FreeStorageWarning" : "FreeStorageBar"],
                 };
                 AutomationProperties.SetName(bar, storage);
                 AutomationProperties.SetAutomationId(bar, "FreeStorage");
@@ -112,7 +152,10 @@ public sealed partial class SettingsPage
             }
             if (lists is null || notes is null)
             {
-                if (!choiceFailed) Message(ChoiceFailed);
+                // Legacy and unknown plans both have no plan name. Neither implies a failed request.
+                var expectedChoices = account?.Plan == "free" && owner.Access == AccountAccess.ReadWrite &&
+                    ReadyForChoice(page.CopyStatus);
+                if (!choiceFailed && (account is null || expectedChoices)) Message(ChoiceFailed);
                 var check = new Button { Content = page.Translate("Check storage and collections") };
                 AutomationProperties.SetAutomationId(check, "CheckUsage");
                 check.Click += (_, _) =>
@@ -124,8 +167,7 @@ public sealed partial class SettingsPage
                 freeControls.Add(check);
                 AccountDetails.Children.Add(check);
             }
-            if (focus is not null)
-                freeControls.FirstOrDefault(c => AutomationProperties.GetAutomationId(c) == focus)?.Focus(FocusState.Keyboard);
+            RestoreSubscriptionFocus(request, owner);
         });
     }
 
@@ -209,6 +251,8 @@ public sealed partial class SettingsPage
             var box = new CheckBox
             {
                 Content = new TextBlock { Text = names[index], TextWrapping = TextWrapping.Wrap },
+                // Use the opaque ID internally so a reorder cannot put focus on another note.
+                Tag = "note:" + note.Id,
                 MinHeight = 44, IsChecked = note.Selected, IsEnabled = note.Selected || chosen.Length < limit,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
@@ -221,7 +265,7 @@ public sealed partial class SettingsPage
                 box.IsChecked = note.Selected;
                 var ids = note.Selected ? chosen.Where(uid => uid != note.Id).ToArray() : chosen.Append(note.Id).ToArray();
                 if (ids.Length <= limit)
-                    SaveChoice(request, owner, id, () => core.ChooseFreeNotes(owner, notes.Revision, notes.NoteRevision, ids));
+                    SaveChoice(request, owner, FocusKey(box), () => core.ChooseFreeNotes(owner, notes.Revision, notes.NoteRevision, ids));
             }
             box.Checked += Toggle;
             box.Unchecked += Toggle;
@@ -241,7 +285,7 @@ public sealed partial class SettingsPage
             var confirmed = false;
             try
             {
-                foreach (var control in freeControls) control.IsEnabled = false;
+                ClearSubscription(focus);
                 // The core compares the reviewed revision again at the point of mutation.
                 if (await core.SessionState() != owner || !Current()) return;
                 if (await core.AccountDetails() is not { Plan: "free", StoragePercent: <= 100 } || !Current()) return;
@@ -257,7 +301,7 @@ public sealed partial class SettingsPage
                     if (CurrentSubscription(request, owner))
                     {
                         choiceFailed = !confirmed;
-                        LoadSubscription(focus);
+                        LoadSubscription();
                     }
                     else ShowDetails();
                 }

@@ -843,6 +843,9 @@ Check 'data that is locked until there is a connection' {
     Assert (-not (Find-Id 'ImportEvent')) 'no import destinations while locked'
     Assert (-not (Find-Id 'ImportGuide')) 'no manual guide for this account state'
     Assert (-not (Find-Id 'ClearEvent0')) 'no management while locked'
+    Show-SettingsSection 'Subscription'
+    Wait-Name 'To manage billing, open Settings in the web app.' | Out-Null
+    Assert (-not (Find-Id 'CheckUsage') -and -not (Find-Id 'FreeStorage')) 'billing guidance without locked details'
     Show-SettingsSection 'Experimental'
     Wait-Name 'Connect to the internet to change the offline copy.' | Out-Null
     Wait-Name 'Offline copy setting unavailable' | Out-Null
@@ -2215,6 +2218,7 @@ Check 'hosted Free choices by keyboard use the confirmed calendar and ten person
     Open-Preferences 'Subscription'
     Wait-Name '82%' | Out-Null
     Wait-Name 'Calendar: Personal' | Out-Null
+    Wait-Name 'To manage billing, open Settings in the web app.' | Out-Null
     (Wait-Id 'FreeEvent').SetFocus()
     Send '{ENTER}'
     Wait-Name 'Work' $types::MenuItem | Out-Null
@@ -2229,6 +2233,20 @@ Check 'hosted Free choices by keyboard use the confirmed calendar and ten person
     (Wait-Name 'Work' $types::MenuItem).SetFocus()
     Send '{ENTER}'
     Wait-Name 'Calendar: Work' | Out-Null
+    Wait-For 'calendar focus survives the account notification' {
+        $auto::FocusedElement.Current.AutomationId -eq 'FreeEvent'
+    } | Out-Null
+    # F5 syncs without moving focus. Wait for a replacement control before checking it.
+    $beforeSync = Get-Key (Wait-Id 'FreeEvent')
+    Send '{F5}'
+    Wait-For 'calendar focus after a later sync' {
+        $calendar = Find-Id 'FreeEvent'
+        $calendar -and $calendar.Current.IsEnabled -and (Get-Key $calendar) -ne $beforeSync -and
+            $auto::FocusedElement.Current.AutomationId -eq 'FreeEvent'
+    } | Out-Null
+    Send '{ENTER}'
+    Wait-Name 'Work' $types::MenuItem | Out-Null
+    Send '{ESC}'
     Wait-Id 'FreeNote11' | Out-Null
     Assert (-not (Find-Id 'FreeNote12') -and -not (Find-Name 'Planning' $types::CheckBox)) 'twelve personal choices only'
     foreach ($index in 0..9) {
@@ -2236,7 +2254,9 @@ Check 'hosted Free choices by keyboard use the confirmed calendar and ten person
         Assert (-not (Test-On $id)) 'no guessed selection'
         (Wait-Id $id).SetFocus()
         Send ' '
-        Wait-For "confirmed note $index" { (Find-Id $id).Current.IsEnabled -and (Test-On $id) } | Out-Null
+        Wait-For "confirmed note $index keeps focus" {
+            (Find-Id $id).Current.IsEnabled -and (Test-On $id) -and $auto::FocusedElement.Current.AutomationId -eq $id
+        } | Out-Null
     }
     Assert (-not (Wait-Id 'FreeNote10').Current.IsEnabled) 'eleventh choice disabled'
     (Wait-Id 'FreeNote1').SetFocus()
@@ -2258,6 +2278,8 @@ Check 'hosted Free choices by keyboard use the confirmed calendar and ten person
     Open-Preferences 'Subscription'
     Wait-Id 'CheckUsage' | Out-Null
     Assert (-not (Find-Id 'FreeStorage') -and -not (Find-Id 'FreeEvent') -and -not (Find-Id 'FreeNote0')) 'unknown plan inherits no usage or choices'
+    Wait-Name 'To manage billing, open Settings in the web app.' | Out-Null
+    Assert (-not (Find-Name "Couldn’t confirm your choices. Check your connection and try again.")) 'an unnamed plan does not imply a connection failure'
 }
 
 Check 'hosted Free waits for pending changes before offering choices' {

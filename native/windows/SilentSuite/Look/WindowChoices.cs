@@ -82,6 +82,7 @@ internal sealed class WindowChoices
             "Untitled" => german ? "Ohne Titel" : "Senza titolo",
             "Notebook" => german ? "Notizbuch" : "Blocco appunti",
             "Subscription" => german ? "Abonnement" : "Abbonamento",
+            "To manage billing, open Settings in the web app." => german ? "Öffne die Einstellungen in der Web-App, um die Abrechnung zu verwalten." : "Per gestire la fatturazione, apri le impostazioni nell’app web.",
             "Plan & billing" => german ? "Tarif und Abrechnung" : "Piano e fatturazione",
             "Loading…" => german ? "Wird geladen…" : "Caricamento…",
             "Trial days left" => german ? "Verbleibende Testtage" : "Giorni di prova rimasti",

@@ -645,9 +645,12 @@ public sealed partial class SettingsPage : UserControl
         Other.Visibility = preference || selected is "Account" or "Import" or "Export" or "Experimental" ? Visibility.Collapsed : Visibility.Visible;
         if (Other.Visibility == Visibility.Visible)
         {
-            SectionTitle.Text = page.Translate(selected);
-            Description.Visibility = selected == "Subscription" ? Visibility.Collapsed : Visibility.Visible;
-            Description.Text = $"{links[selected].Tag}. Open Settings in the web app to use this section.";
+            SectionTitle.Content = page.Translate(selected);
+            SectionTitle.IsTabStop = selected == "Subscription";
+            AutomationProperties.SetName(SectionTitle, page.Translate(selected));
+            Description.Text = selected == "Subscription"
+                ? page.Translate("To manage billing, open Settings in the web app.")
+                : $"{links[selected].Tag}. Open Settings in the web app to use this section.";
         }
         if (page.Importing || page.ChoosingFree) return;
         Scroll.ChangeView(null, 0, null, true);
