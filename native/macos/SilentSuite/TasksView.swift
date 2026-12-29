@@ -173,6 +173,7 @@ struct TasksView: View {
                     }
                 } else {
                     heading(group)
+                        .padding(.leading, -10)
                         .selectionDisabled()
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
@@ -184,9 +185,8 @@ struct TasksView: View {
         .focused($listFocused)
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
-        // The outline reserves space for the Completed and Cancelled disclosure triangles.
-        .padding(.leading, -10)
-        .clipped() // Keep wide row backgrounds inside the page beside the sidebar.
+        // Inset the cards, never the outline. Its disclosure triangles need the full gutter.
+        .clipped()
         .padding(.bottom, Look.Layout.contentPadding)
         .accessibilityLabel("Tasks")
         .contextMenu(forSelectionType: String.self) { ids in
@@ -349,6 +349,7 @@ struct TasksView: View {
         ForEach(group.tasks, id: \.id) { task in
             let gap: CGFloat = task.id == group.tasks.last?.id ? 18 : 6
             row(task)
+                .padding(.leading, -10)
                 // Cover the native selection fill in the outline gutter and row gap.
                 // The card border still identifies the keyboard selection.
                 .background {

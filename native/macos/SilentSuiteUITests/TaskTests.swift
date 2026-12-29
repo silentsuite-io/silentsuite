@@ -31,7 +31,24 @@ final class TaskTests: AppTestCase {
         let app = launchTasks()
         type("Bake bread", into: app.textFields["search"])
         XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))
-        app.outlines["Tasks"].disclosureTriangles.firstMatch.click()
+        let list = app.outlines["Tasks"]
+        let triangle = list.disclosureTriangles.firstMatch
+        for collapsed in [true, false] {
+            let toggle = app.buttons[collapsed ? "Collapse sidebar" : "Expand sidebar"]
+            if toggle.exists { toggle.click() }
+            XCTAssertTrue(app.buttons[collapsed ? "Expand sidebar" : "Collapse sidebar"].waitForExistence(timeout: 5))
+            XCTAssertTrue(triangle.isHittable)
+            XCTAssertGreaterThanOrEqual(triangle.frame.midX, list.frame.minX + 4)
+            let layout = collapsed ? "collapsed" : "expanded"
+            screenshot(app, "completed-closed-\(layout)")
+            triangle.click()
+            XCTAssertTrue(app.checkBoxes["Bake bread"].waitForExistence(timeout: 5))
+            screenshot(app, "completed-open-\(layout)")
+            if collapsed {
+                triangle.click()
+                XCTAssertTrue(app.checkBoxes["Bake bread"].waitForNonExistence(timeout: 5))
+            }
+        }
         _ = expand("Bake bread", in: app)
         screenshot(app, "selected-completed-task")
         XCTAssertEqual(app.checkBoxes["Bake bread"].value as? Int, 1)

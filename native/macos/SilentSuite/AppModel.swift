@@ -127,7 +127,8 @@ final class AppModel {
 
     var planWaitMessage: LocalizedStringResource? {
         guard case .signedIn = session, !isLocked else { return nil }
-        return waiting.lazy.compactMap(\.planWaitMessage).first
+        let temporary = waiting.first { !$0.stored && $0.planWaitMessage != nil }
+        return temporary?.planWaitMessage ?? waiting.lazy.compactMap(\.planWaitMessage).first
     }
 
     var canCreate: Bool { calendars.contains(where: \.canWrite) }

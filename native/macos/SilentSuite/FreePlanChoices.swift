@@ -33,7 +33,7 @@ struct FreePlanChoices: View {
                 }
             }
             if let snapshot = account.choices, case .only(let id) = snapshot.access,
-               snapshot.allows(.list(id)), account.canChoose(snapshot, model, state) {
+               snapshot.allows(.list(id)), model.planWaitMessage != nil, !account.readFailed {
                 Text(language.text("Only the collection with pending changes can be selected until they sync."))
                     .paragraph(.sm).foregroundStyle(Look.muted)
                     .accessibilityIdentifier("free-plan-limited")

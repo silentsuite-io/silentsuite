@@ -359,6 +359,7 @@ final class WindowState {
     /// Report why a change is still pending. Refused changes can also be handled offline.
     private func checkAll(_ model: AppModel, owner: AccountPreferences, session: SessionState?) async -> String? {
         var unanswered: String?
+        var planNotice: String?
         for change in model.waiting {
             guard model.preferences === owner, model.session == session, !model.isLocked else { return nil }
             var problem: SaveProblem? = switch change.state {
@@ -387,7 +388,8 @@ final class WindowState {
                         problem = nil
                         let pending = (try? await model.client.waitingChanges()) ?? model.waiting
                         if let reason = pending.first(where: { $0.changeId == id })?.planWaitMessage {
-                            unanswered = language.string(reason)
+                            // A plan refusal on this list need not block the next change.
+                            planNotice = language.string(reason)
                         } else {
                             unanswered = String(localized: "The server did not answer.")
                         }
@@ -408,7 +410,7 @@ final class WindowState {
             // Nothing may come over an editor that was opened meanwhile. The change stays in the list.
             if await isEdited(change, problem, model) { return nil }
         }
-        return unanswered
+        return unanswered ?? planNotice
     }
 
     /// Asks what to do with a change that was not saved. Unless the user discards it, or edits and
