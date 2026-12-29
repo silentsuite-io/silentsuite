@@ -138,6 +138,9 @@ public abstract partial class Section : UserControl
 
     private string Key(string name) => $"{name}.{Kind.ToString().ToLowerInvariant()}";
 
+    // A linked item must not surface a hidden book if preferences failed to load.
+    internal bool VisibilityKnown { get; private set; }
+
     private async Task ReadChoices()
     {
         var ids = await Core.DeviceValue(Key("hidden"));
@@ -145,6 +148,7 @@ public abstract partial class Section : UserControl
         try
         {
             if (ids is not null) hidden.UnionWith(JsonSerializer.Deserialize<string[]>(ids) ?? []);
+            VisibilityKnown = true;
         }
         catch (JsonException)
         {

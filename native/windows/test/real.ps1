@@ -1562,6 +1562,51 @@ Check 'a stale note stays in its original notebook on the isolated server' {
     Wait-Closed
 }
 
+Check 'link a saved note to a visible contact and follow both directions' {
+    Open-Section 'Contacts'
+    Wait-Line 'Ada Lovelace' | Out-Null
+    Invoke-Element (Wait-Name 'Hide Fixture contacts' $types::Button)
+    Wait-Name 'Show Fixture contacts' $types::Button | Out-Null
+    Open-Section 'Notes'
+    Open-Line 'Shopping' 'NoteBody'
+    $originalMarkdown = (Get-Stored 'Changed elsewhere' 'notes').content
+    Wait-For 'ready to link' { (Find-Id 'LinkContacts').Current.IsEnabled } | Out-Null
+    Invoke-Element (Wait-Id 'LinkContacts')
+    Set-Text 'LinkSearch' 'Ada Lovelace'
+    Wait-Name 'No matching contacts.' | Out-Null
+    Assert (-not (Wait-Name 'Link contacts' $types::Button).Current.IsEnabled) 'no implicit selection'
+    Send '{ESC}'
+    Wait-For 'picker dismissed' { -not (Find-Id 'LinkSearch') } | Out-Null
+    Open-Section 'Contacts'
+    Invoke-Element (Wait-Name 'Show Fixture contacts' $types::Button)
+    Wait-Line 'Ada Lovelace' | Out-Null
+    Open-Section 'Notes'
+    Open-Line 'Shopping' 'NoteBody'
+    Wait-For 'visible address book' { (Find-Id 'LinkContacts').Current.IsEnabled } | Out-Null
+    (Wait-Id 'LinkContacts').SetFocus()
+    Send '{ENTER}'
+    Set-Text 'LinkSearch' 'Ada Lovelace'
+    $ada = Wait-For 'Ada in the visible address book' {
+        Search ([Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::CheckBox)) |
+            Where-Object { $_.Current.Name.StartsWith('Ada Lovelace · Fixture contacts') } | Select-Object -First 1
+    }
+    $ada.SetFocus()
+    Send ' '
+    Wait-Name 'Link 1 contact' $types::Button | Out-Null
+    Save-Screenshot 'real-note-link-picker'
+    Invoke-Element (Wait-Name 'Link 1 contact' $types::Button)
+    Wait-Name 'Remove link to Ada Lovelace' $types::Button | Out-Null
+    Save-Screenshot 'real-note-linked-contacts'
+    Invoke-Element (Wait-Name 'Ada Lovelace' $types::Button)
+    Wait-For 'linked contact' { (Find-Id 'NameText').Current.Name -eq 'Ada Lovelace' } | Out-Null
+    Wait-Name 'Remove link to Shopping' $types::Button | Out-Null
+    Save-Screenshot 'real-contact-linked-notes'
+    Invoke-Element (Wait-Name 'Shopping' $types::Button)
+    Wait-Name 'Remove link to Ada Lovelace' $types::Button | Out-Null
+    Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Changed elsewhere')) 'opened the saved note'
+    Assert ((Get-Stored 'Changed elsewhere' 'notes').content -ceq $originalMarkdown) 'link kept out of Markdown'
+}
+
 Check 'move a note with pending text on the isolated server' {
     Open-Section 'Notes'
     Open-Line 'Shopping' 'NoteBody'
@@ -1596,6 +1641,7 @@ Check 'moved note survives restart and returns with the same Markdown' {
     Wait-Synced
     Assert ((Wait-Line 'Shopping').Current.Name.Contains('Archive notes')) 'reopened the destination'
     Open-Line 'Shopping' 'NoteBody'
+    Wait-Name 'Remove link to Ada Lovelace' $types::Button | Out-Null
     Invoke-Element (Wait-Name 'Edit note' $types::Button)
     Assert ((Get-Text 'BodyBox') -ceq '## Packed oats') 'Markdown survived restart'
     Select-NoteDestination 'Fixture notes'
@@ -1605,6 +1651,12 @@ Check 'moved note survives restart and returns with the same Markdown' {
     Wait-Synced
     Wait-Stored '## Packed oats' 'notes'
     Assert ((Get-Stored '## Packed oats' 'notes').meta.name -eq 'Shopping') 'title preserved on return'
+    Wait-For 'link followed both moves' { (Find-Name 'Remove link to Ada Lovelace' $types::Button).Current.IsEnabled } | Out-Null
+    Invoke-Element (Wait-Name 'Remove link to Ada Lovelace' $types::Button)
+    Wait-For 'link removed' {
+        (Find-Id 'LinkContacts').Current.IsEnabled -and -not (Find-Name 'Remove link to Ada Lovelace' $types::Button)
+    } | Out-Null
+    Assert ((Get-Stored '## Packed oats' 'notes').content -ceq '## Packed oats') 'unlink left Markdown untouched'
 }
 
 Check 'move an event to a second owned calendar on the isolated server' {

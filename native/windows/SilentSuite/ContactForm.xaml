@@ -36,6 +36,7 @@
       </StackPanel>
       <Button x:Name="DetailsButton" HorizontalAlignment="Center" Content="View details" Click="OnDetails" VerticalAlignment="Center" />
     </StackPanel>
+    <ScrollViewer x:Name="LinkRows" MaxHeight="156" Visibility="Collapsed" />
     <StackPanel x:Name="DetailsPanel" Spacing="20" Visibility="Collapsed" />
     <StackPanel x:Name="EditPanel" Spacing="20">
       <StackPanel Style="{StaticResource ContactCard}">

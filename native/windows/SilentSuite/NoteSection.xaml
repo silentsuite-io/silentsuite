@@ -164,6 +164,7 @@
         <Grid.RowDefinitions>
           <RowDefinition Height="40" />
           <RowDefinition Height="45" />
+          <RowDefinition Height="Auto" />
           <RowDefinition Height="*" />
         </Grid.RowDefinitions>
         <Grid ColumnSpacing="8">
@@ -195,7 +196,8 @@
               Style="{StaticResource text-lg}" FontWeight="SemiBold" VerticalAlignment="Center"
               TextTrimming="CharacterEllipsis" IsTextSelectionEnabled="True" />
         </Border>
-        <ScrollViewer x:Name="Reader" Grid.Row="2" Margin="0,16,0,0" Background="{ThemeResource surface}" CornerRadius="6"
+        <ScrollViewer x:Name="LinkRows" Grid.Row="2" MaxHeight="124" Visibility="Collapsed" />
+        <ScrollViewer x:Name="Reader" Grid.Row="3" Margin="0,16,0,0" Background="{ThemeResource surface}" CornerRadius="6"
             BorderBrush="{ThemeResource border}" BorderThickness="1" Padding="12">
           <local:NoteMarkdown x:Name="NoteBody" />
         </ScrollViewer>

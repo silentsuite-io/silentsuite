@@ -342,6 +342,9 @@ public sealed partial class ContactForm : EditorForm
     }
 
     internal event Action? PhotoPickFinished;
+    internal event Action? PreviewChanged;
+    internal LinkSource? LinkedNotes => Previewing && opened is not null
+        ? new(LinkRows, false, opened.ContactId, opened.Revision, opened.Draft.BookId) : null;
 
     // Preview the current draft. Keep the controls alive for unsaved text, row identities and the photo.
     internal bool Previewing => DetailsPanel.Visibility == Visibility.Visible;
@@ -374,6 +377,7 @@ public sealed partial class ContactForm : EditorForm
         DetailsPanel.Visibility = VisibleIf(preview);
         PhotoButtons.Visibility = VisibleIf(!preview && CanWrite);
         DetailsButton.Content = preview ? (CanWrite ? "Edit" : "Back to fields") : "View details";
+        PreviewChanged?.Invoke();
     }
 
     private void ShowDetails(ContactDraft draft)

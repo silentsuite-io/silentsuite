@@ -51,6 +51,20 @@ public sealed partial class ItemEditor
                 Tell(InfoBarSeverity.Warning, "The note could not be deleted. Review your edits and try again.");
         };
         menu.Items.Add(save);
+        if (notePage is { IsDemo: false, TaskSession: SessionState.SignedIn { Hosted: false } } page &&
+            note.Stored is not null && replaces is null && !note.NeedsCopy)
+        {
+            var link = new MenuItem
+            {
+                Text = page.Translate("Link contacts…"), Style = MenuStyle("SmallMenuItem"),
+                IsEnabled = page.CanPickContacts,
+            };
+            link.Click += (_, _) =>
+            {
+                if (IsLoaded && page.Notes.InlineEditor == this) page.PickContacts();
+            };
+            menu.Items.Add(link);
+        }
         menu.Items.Add(delete);
         MenuItem.EnableNavigation(menu, DeleteButton);
         menu.Closed += (_, _) => noteActions = null;
@@ -145,7 +159,11 @@ public sealed partial class ItemEditor
         }
         finally
         {
-            if (!forMove) SetBusy(false);
+            if (!forMove)
+            {
+                SetBusy(false);
+                notePage?.RefreshNoteLinks();
+            }
         }
         note.StopSave();
         return false;

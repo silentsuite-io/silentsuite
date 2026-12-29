@@ -1835,6 +1835,7 @@ Check 'new note notebook choice and actions keep keyboard focus' {
     Send '{ESC}'
     Wait-For 'chooser returned focus' { (Find-Id 'ChooseBook').Current.HasKeyboardFocus } | Out-Null
     Assert ((Wait-Id 'NoteBody').Current.Name.Contains('Agenda')) 'Escape preserved preview'
+    Assert (-not (Find-Id 'LinkContacts')) 'no real contact picker in demo'
     Invoke-Element (Wait-Name 'Edit note' $types::Button)
     Set-Text 'BodyBox' 'Still editing'
     Invoke-Element (Wait-Id 'ChooseBook')
@@ -1846,6 +1847,7 @@ Check 'new note notebook choice and actions keep keyboard focus' {
     (Wait-Id 'DeleteButton').SetFocus()
     Send '{ENTER}'
     Wait-Name 'Delete note' $types::MenuItem | Out-Null
+    Assert (-not (Find-Name 'Link contacts…' $types::MenuItem)) 'no link writes in demo'
     Send '{END}'
     Wait-For 'last action' { (Find-Name 'Delete note' $types::MenuItem).Current.HasKeyboardFocus } | Out-Null
     Send '{ESC}'

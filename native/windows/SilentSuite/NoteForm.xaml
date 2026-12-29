@@ -65,6 +65,7 @@
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="45" />
+      <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
     <Grid ColumnSpacing="6" SizeChanged="OnToolbarSizeChanged">
@@ -102,11 +103,12 @@
           AutomationProperties.Name="Note title" PlaceholderText="Note title" Padding="0,4"
           Background="Transparent" BorderThickness="0" CornerRadius="0" />
     </Border>
-    <TextBox x:Name="BodyBox" Grid.Row="2" Margin="0,16,0,0" AutomationProperties.Name="Markdown"
+    <ScrollViewer x:Name="LinkRows" Grid.Row="2" MaxHeight="124" Visibility="Collapsed" />
+    <TextBox x:Name="BodyBox" Grid.Row="3" Margin="0,16,0,0" AutomationProperties.Name="Markdown"
         VerticalAlignment="Stretch" VerticalContentAlignment="Top" Background="{ThemeResource surface}"
         BorderBrush="{ThemeResource border}" BorderThickness="1" CornerRadius="6" FontSize="15"
         Padding="12" AcceptsReturn="True" TextWrapping="Wrap" ScrollViewer.VerticalScrollBarVisibility="Auto" />
-    <ScrollViewer x:Name="Formatted" AutomationProperties.AutomationId="Formatted" Grid.Row="2" Margin="0,16,0,0" Background="{ThemeResource surface}"
+    <ScrollViewer x:Name="Formatted" AutomationProperties.AutomationId="Formatted" Grid.Row="3" Margin="0,16,0,0" Background="{ThemeResource surface}"
         BorderThickness="1" CornerRadius="6" BorderBrush="{ThemeResource border}" Padding="12" Visibility="Collapsed">
       <local:NoteMarkdown x:Name="FormattedText" />
     </ScrollViewer>

@@ -148,9 +148,12 @@ public sealed partial class ItemEditor
                 return;
             }
 
-            var result = await core.MoveNote(current.NoteId, current.Revision, target);
+            var move = await core.MoveNote(current.NoteId, current.Revision, target);
+            var result = move.Outcome;
             if (result is MoveResult.Saved saved)
             {
+                if (!move.LinksConfirmed)
+                    page.ShowMoveWarning(page.Translate("Note moved. Check the contact links after syncing. Do not repeat the move."));
                 page.Notes.AfterMove(saved.ItemId, target, noteOwner!);
                 Closed?.Invoke();
                 return;
@@ -164,6 +167,7 @@ public sealed partial class ItemEditor
             };
             if (warning is not null)
             {
+                if (!move.LinksConfirmed) warning += " " + page.Translate("Check the contact links after syncing.");
                 page.ShowMoveWarning(warning + " Check both notebooks after sync. Do not repeat the move.");
                 Closed?.Invoke();
                 return;

@@ -124,6 +124,7 @@ public sealed partial class ContactSection : Section
         SelectContact.Visibility = VisibleIf(InlineEditor is null && now.Length > 0);
         Lines.KeepFocus(List, () => Lines.Update(lines, now));
         EmptyText.Visibility = VisibleIf(now.Length == 0);
+        if (InlineEditor is not null) Page.RefreshNoteLinks();
     }
 
     internal override void OnEditorClosed()
@@ -173,7 +174,10 @@ public sealed partial class ContactSection : Section
         if (e.ClickedItem is ContactLine line) Page.Try(() => Open(line.Id));
     }
 
-    internal async Task OpenLinked(string id, SessionState owner)
+    internal bool SavedContact(string id, string revision) =>
+        lines.Any(line => line.Id == id && line.Revision == revision && !line.Waiting);
+
+    internal async Task OpenLinked(string id, SessionState owner, string? revision = null)
     {
         var request = ++openRequest;
         bool Current() => request == openRequest && !Page.IsEditing && !Page.IsLocked &&
@@ -192,7 +196,8 @@ public sealed partial class ContactSection : Section
             if (load == latestLoad) break;
             load = latestLoad;
         }
-        if (lines.Any(line => line.Id == id)) await Open(id);
+        if (lines.Any(line => line.Id == id && (revision is null || (VisibilityKnown && line.Revision == revision && !line.Waiting))))
+            await ReadContact(id, null, request, expectedRevision: revision);
         else Page.Tell(Page.Translate("This linked contact is unavailable."));
     }
 
@@ -219,7 +224,7 @@ public sealed partial class ContactSection : Section
             Page.Try(() => ReadContact(id, current, ++openRequest));
     }
 
-    private async Task ReadContact(string id, ItemEditor? previous, int request, bool afterFavorite = false)
+    private async Task ReadContact(string id, ItemEditor? previous, int request, bool afterFavorite = false, string? expectedRevision = null)
     {
         var owner = Page.TaskSession;
         bool CanOpen() => request == openRequest && IsLoaded && !Page.IsLocked &&
@@ -239,6 +244,11 @@ public sealed partial class ContactSection : Section
             return;
         }
         if (!CanOpen() || (!afterFavorite && previous?.MatchesContact(details) == true)) return;
+        if (expectedRevision is not null && details.Revision != expectedRevision)
+        {
+            Page.Tell(Page.Translate("This linked contact is unavailable."));
+            return;
+        }
         var photo = await Core.ContactPhoto(id);
         if (!CanOpen()) return;
         lastOpened = id;

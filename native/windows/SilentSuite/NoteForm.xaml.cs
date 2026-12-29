@@ -106,6 +106,7 @@ public sealed partial class NoteForm : EditorForm
     private void Changed()
     {
         timer.Stop();
+        PreviewPage?.RefreshNoteLinks();
         if (!HasChanges(false))
         {
             StatusText.Text = "";
@@ -129,12 +130,18 @@ public sealed partial class NoteForm : EditorForm
 
     internal bool NotebookOpen => Notebook.IsOpen;
     internal NoteDetails? Stored => opened;
+    internal LinkSource? LinkedContacts => opened is not null && !NeedsCopy && !MissingRevision && QueuedId is null &&
+        Destination is null ? new(LinkRows, true, opened.NoteId, opened.Revision, opened.Draft.NotebookId) : null;
     internal string? Destination => !IsNew && !NeedsCopy && Notebook.Id != safe.NotebookId ? Notebook.Id : null;
     internal event Action<string>? MoveRequested;
 
     internal void EnableMoves()
     {
-        Notebook.OnChoice(() => MoveNoteButton.Visibility = VisibleIf(Destination is not null));
+        Notebook.OnChoice(() =>
+        {
+            MoveNoteButton.Visibility = VisibleIf(Destination is not null);
+            PreviewPage?.RefreshNoteLinks();
+        });
     }
 
     private bool movesEnabled;

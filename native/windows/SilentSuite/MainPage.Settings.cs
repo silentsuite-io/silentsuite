@@ -100,7 +100,7 @@ public sealed partial class MainPage
     internal bool? LastBirthdays { get; set; }
     internal bool ChangingBirthdays { get; private set; }
     internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree || PlanningBusy ||
-        SendingInvite || ChangingTwoFactor || ChangingBirthdays;
+        SendingInvite || ChangingTwoFactor || ChangingBirthdays || writingNoteLinks;
 
     internal bool BirthdayOwner(SettingsPage source, SessionState.SignedIn owner) =>
         ReferenceEquals(SectionArea.Content, source) && ReferenceEquals(session, owner) &&
@@ -218,14 +218,19 @@ public sealed partial class MainPage
     {
         Top.IsEnabled = Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = true;
         if (ReferenceEquals(ImportPage, source)) source.SettingsBusy(false);
+        return !ResumeReminder(owner) && ReferenceEquals(ImportPage, source);
+    }
+
+    private bool ResumeReminder(SessionState.SignedIn owner)
+    {
         var target = deferredReminder;
         deferredReminder = null;
         if (target is not null && IsLoaded && !IsLocked && ReferenceEquals(session, owner))
         {
             Open(target);
-            return false;
+            return true;
         }
-        return ReferenceEquals(ImportPage, source);
+        return false;
     }
 
     // MainPage belongs to one account and server. Keep only the outcome and counts

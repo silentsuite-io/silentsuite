@@ -74,8 +74,13 @@ public sealed partial class MainPage : UserControl
             ReadPlanning();
             RefreshAccountNotice();
             CheckWelcome();
+            RefreshNoteLinks();
         };
-        Unloaded += (_, _) => ClearAccountNotice();
+        Unloaded += (_, _) =>
+        {
+            ClearAccountNotice();
+            ClearNoteLinks();
+        };
         Top.SyncRequested += () => Try(core.SyncNow);
         Top.ThemeChosen += theme => choices.Theme = theme;
         Top.SettingsRequested += () => Side.Choose(Place.Settings);
@@ -226,6 +231,7 @@ public sealed partial class MainPage : UserControl
             Editor?.ResetNotePreview();
         }
         Editor?.Labels?.DismissSuggestions();
+        ClearNoteLinks();
         (session, isStored) = (newSession, isNowStored);
         LoadLabelColors();
         CopyStatus = null;
@@ -240,6 +246,7 @@ public sealed partial class MainPage : UserControl
         {
             Editor?.OnSignedIn();
             Contacts.RefreshPreview();
+            RefreshNoteLinks();
             if (IsLoaded && Dates.Settings is null) ReadSettings();
         }
         else settingsRequest++;
@@ -322,6 +329,7 @@ public sealed partial class MainPage : UserControl
     {
         foreach (var section in sections.Values) section.OnCoreChanged(change);
         if (change == CoreChange.Contacts) Contacts.RefreshPreview();
+        if (change is CoreChange.Contacts or CoreChange.Notes) RefreshNoteLinks(force: true);
         if (change == CoreChange.Tasks) ShowPlanning(reload: true);
         // After signing in again, what was open is only there again once it was read.
         // Inline contacts also need revision and photo refreshes, handled above.
@@ -354,6 +362,7 @@ public sealed partial class MainPage : UserControl
         if (status.CopyState != copyState)
         {
             copyState = status.CopyState;
+            if (IsLocked) ClearNoteLinks();
             ReadPlanning();
             LoadLabelColors();
             if (SectionArea.Content is SettingsPage settings) settings.ShowDetails();
@@ -389,6 +398,7 @@ public sealed partial class MainPage : UserControl
         var changes = await core.WaitingChanges();
         if (request != syncRequest) return;
         waiting = changes;
+        RefreshNoteLinks(force: ManagedList.SyncFinished(previous, status));
         // The reason can change without a new count or sync phase.
         if (SectionArea.Content is SettingsPage subscription)
         {
@@ -478,7 +488,9 @@ public sealed partial class MainPage : UserControl
                 if (IsLocked && Contacts.InlineEditor == editor) ShowAccount();
             };
             if (refreshingContact && Contacts.InlineEditor is { } previous) editor.KeepContactPosition(previous);
+            contact.PreviewChanged += () => RefreshNoteLinks();
             Contacts.Host(editor);
+            RefreshNoteLinks();
             if (IsLocked) ShowAccount();
             return;
         }
@@ -491,6 +503,7 @@ public sealed partial class MainPage : UserControl
         {
             if (replaces is null) editor.ConnectNote(this);
             Notes.Host(editor);
+            RefreshNoteLinks();
             return;
         }
         if (form is TaskForm task)
@@ -526,6 +539,7 @@ public sealed partial class MainPage : UserControl
         ShowPane(true);
         UpdateLayout();
         Current?.OnEditorClosed();
+        RefreshNoteLinks();
     }
 
     // The workspace is only a backdrop. Its shortcuts and sign-out controls
@@ -817,6 +831,7 @@ public sealed partial class MainPage : UserControl
         ShowLists();
         ShowAccount();
         Current?.Start();
+        RefreshNoteLinks();
         ShowPlanning(reload: true);
         CheckFirstNotebook();
         Renamed?.Invoke();

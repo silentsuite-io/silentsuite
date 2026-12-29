@@ -17,6 +17,7 @@ public sealed partial class NoteSection : Section
     // A 768 px window with a collapsed sidebar leaves 320 for the list, 16 for the gap and 344 for the editor.
     private const double Wide = 320 + 16 + 344;
     private int latestSearch;
+    private Task latestLoad = Task.CompletedTask;
     private int latestOpen;
     private NoteLine? selected;
     private NoteDetails? previewed;
@@ -334,7 +335,9 @@ public sealed partial class NoteSection : Section
         Page.Try(LoadItems);
     }
 
-    private protected override async Task LoadItems()
+    private protected override Task LoadItems() => latestLoad = ReadNotes();
+
+    private async Task ReadNotes()
     {
         var request = ++latestSearch;
         // A resize can hide the list. Keep the reader current until its notebook is hidden or gone.
@@ -379,11 +382,37 @@ public sealed partial class NoteSection : Section
         else if (match.Revision != selected.Revision || match.CanWrite != selected.CanWrite
             || match.Book != selected.Book || match.Color != selected.Color) await ReadNote(match, focus: false);
         else selected = match;
+        Page.RefreshNoteLinks();
     }
 
     private void OnOpen(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is NoteLine line) Page.Try(() => Open(line.Id));
+    }
+
+    internal LinkSource? PreviewLinks => previewed is { } note && !IsPending(note)
+        ? new(LinkRows, true, note.NoteId, note.Revision, note.Draft.NotebookId) : null;
+
+    internal async Task OpenLinked(string id, string revision, SessionState owner)
+    {
+        ClearPreview();
+        ResetFilter();
+        var request = ++latestOpen;
+        bool Current() => request == latestOpen && !Page.IsEditing && !Page.IsLocked &&
+            ReferenceEquals(Page.TaskSession, owner);
+        await LoadCollections();
+        if (!Current()) return;
+        var load = LoadItems();
+        while (true)
+        {
+            await load;
+            if (!Current() || !IsLoaded || SearchBox.Text.Length != 0 || filter.Count != 0) return;
+            if (load == latestLoad) break;
+            load = latestLoad;
+        }
+        if (VisibilityKnown && lines.FirstOrDefault(line => line.Id == id && line.Revision == revision && !line.Waiting) is { } target)
+            await ReadNote(target, focus: true);
+        else Page.Tell(Page.Translate("This linked note is unavailable."));
     }
 
     internal override async Task Open(string id)
@@ -418,6 +447,7 @@ public sealed partial class NoteSection : Section
         NoteTitle.Text = line.Title;
         ArrangePanes();
         if (!sameBody) NoteBody.Show(Page, details.Draft.Text);
+        Page.RefreshNoteLinks();
         if (focus)
         {
             Reader.ChangeView(null, 0, null, true);
@@ -431,6 +461,7 @@ public sealed partial class NoteSection : Section
         selected = null;
         Highlight(null);
         previewed = null;
+        Page.RefreshNoteLinks();
         ShowBooks();
         ShowAccess();
         PreviewBook.Text = NoteTitle.Text = "";
