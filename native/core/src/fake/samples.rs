@@ -27,6 +27,7 @@ impl FakeAccount {
             ("holidays", "Team holidays", "#8B5CF6", false),
         ]
         .map(|(id, name, color, can_write)| Calendar {
+            provider: None,
             id: id.to_owned(),
             name: name.to_owned(),
             color: color.to_owned(),

@@ -32,6 +32,14 @@ fn connected_calendar_examples_do_not_need_a_provider() {
     let source = &connected.sources[0];
     assert!(source.stale && source.pending == 2);
     assert_eq!(source.label.as_deref(), Some("Studio"));
+    let app = App::new("connected", true);
+    let calendars = block_on(app.0.calendars()).unwrap();
+    let mut providers = calendars.iter().filter(|c| c.provider.is_some());
+    let studio = providers.next().unwrap();
+    assert_eq!(studio.name, "Studio");
+    assert!(!studio.can_write);
+    assert_eq!(studio.provider.as_ref().unwrap().pending, 2);
+    assert!(providers.next().is_none());
     assert!(list("read-only").unwrap().unwrap().sources.is_empty());
     assert!(matches!(
         list("offline"),
