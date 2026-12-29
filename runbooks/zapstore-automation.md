@@ -10,20 +10,16 @@ hand. That boundary is unchanged: this lane never publishes, edits, or moves a
 GitHub release, and it is not a second `repository_dispatch` or
 `workflow_dispatch` control plane.
 
-## Pending listing update
+## Listing updates
 
-The active template uses the six published images in
-`scripts/zapstore/published-screenshots/` so scheduled checks still match the
-relay while Fastlane carries the new gallery. The publisher does not read
-`scripts/zapstore/next-listing.json`. This file stages the English text and
-seven images for the single listing supported by this workflow.
+The active template uses the seven English Fastlane screenshots. The tests
+compare the template and tagged YAML with the text and image order in
+`scripts/zapstore/next-listing.json`. The publisher reads the protected
+template directly.
 
-Before the next release, the release maintainer must coordinate a reviewed
-listing transition. Update the replaceable app listing on the relay under
-separate publication approval and align the protected template, screenshot
-allowlist, tagged YAML and tests with the staged fields. Verify the resulting
-app event against the new template. A template change alone triggers
-`app-drift` and blocks publication. Keep the drift check in place.
+Coordinate any listing change with an approved replacement of the app
+event on the relay. Verify the text and every image before publication.
+A difference triggers `app-drift`. Stop and reconcile it under section 5.3.
 
 ## 1. Architecture
 

@@ -1,4 +1,4 @@
-# Store listing paste copy for SilentSuite v0.6.1-beta
+# Store listing paste copy for SilentSuite v0.6.2-beta
 
 ## App title
 

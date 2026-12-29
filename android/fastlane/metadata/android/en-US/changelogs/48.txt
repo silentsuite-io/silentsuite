@@ -1,0 +1,5 @@
+You can create notes and tasks in notebooks and lists already available offline. Changes sync when you reconnect.
+
+The calendar has more room on your phone. Week view lines up appointments with the right hour, and you can move an event without scrolling the calendar.
+
+The setup guide helps you copy calendars and contacts. Todoist imports keep task comments in order.

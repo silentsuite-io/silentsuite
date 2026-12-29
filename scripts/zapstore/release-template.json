@@ -7,19 +7,20 @@
   "channel": "main",
   "expectedCertificateSha256": "8035a4ff1511e2045c579c905d26e93af6009b239e741ef78542ae04e7a7ca79",
   "name": "SilentSuite",
-  "summary": "End-to-end encrypted sync for calendar, contacts, and tasks",
-  "description": "Your calendar, contacts, and tasks should stay in sync wherever you work: Android, macOS, Windows, Linux, and the web. SilentSuite keeps that data available across your devices while applying end-to-end encryption before anything leaves your device.\n\nEncryption and decryption happen on your device, and your keys stay there. The server stores only ciphertext, so it cannot read what you keep on it. This is what zero-knowledge means in practice: the privacy guarantee is a technical constraint, not a policy statement.\n\nSilentSuite is built to fit into each system you use. On Android it works as a native sync adapter for compatible calendar, contacts, and task apps. On macOS, Windows, and Linux it integrates through a lightweight desktop bridge, so your encrypted data can appear in the tools already built into your workflow. The web app gives you browser access when you are away from your own devices. iPhone support is coming soon.\n\nThe app is fully open source. Anyone can read the code, review the encryption, and confirm the privacy claims for themselves. There are no proprietary components to take on trust.\n\nYou choose where your data lives. Use the hosted service, or run your own server on hardware you control. Your data stays portable: export it at any time in standard formats, with no lock-in.\n\nThis is a beta release. Calendar, contacts, and task sync are the focus of this version and form its stable core. Feedback and bug reports are welcome through the link in the app.\n\nRequires a SilentSuite account. Self-hosting documentation is available at docs.silentsuite.io.\n",
+  "summary": "End-to-end encrypted sync for calendar, contacts, tasks and notes",
+  "description": "Keep your calendar, contacts, tasks and notes in one app, in sync between your phone and your computer. By default, your device encrypts each entry before it syncs, so our server can't read it.\n\nEverything in one app\n• Calendar: agenda, week and month views, repeating events and reminders\n• Contacts: search and favorites\n• Tasks: due dates, priorities and reminders\n• Notes: Markdown, checklists and search\n\nYour devices hold the keys\nYour phone encrypts an entry, our server stores the encrypted copy and your other devices decrypt it. With Premium, you can invite people to a calendar, list or notebook. What you share this way stays end-to-end encrypted.\n\nWorks with the apps you already use\nDuring setup, choose where to see your calendar, contacts and tasks: in SilentSuite or in compatible apps on your phone. Apps you give permission to can read the copies on your phone. On Windows, macOS and Linux, SilentSuite Bridge connects Thunderbird, Apple Calendar and other calendar and contacts apps. You can also open SilentSuite in your browser. An iPhone app is coming soon.\n\nOpen source\nAnyone can read the code and check how the encryption works. Use our hosted service or run your own server. Both work in this app and with compatible apps on your phone.\n\nFree plan\nOur hosted Free plan has no time limit and needs no card. It includes one calendar, one address book, one task list, one notebook with up to 10 notes, limited storage and the Bridge for your computer.\n\nGood to know\nSilentSuite is in beta and needs an account, hosted by us or on your own server. A few optional features, such as connecting a calendar from another provider or sharing with people outside SilentSuite, work without end-to-end encryption. They stay off until you set them up. Read more at docs.silentsuite.io.\n",
   "tags": ["productivity", "privacy", "calendar", "contacts", "tasks", "sync"],
   "license": "GPL-3.0-only",
   "website": "https://silentsuite.io",
   "icon": "android/fastlane/metadata/android/en-US/images/icon.png",
   "images": [
-    "scripts/zapstore/published-screenshots/1-encrypted-sync.png",
-    "scripts/zapstore/published-screenshots/2-cross-platform-sync.png",
-    "scripts/zapstore/published-screenshots/3-calendar-contacts-tasks.png",
-    "scripts/zapstore/published-screenshots/4-collections-sharing.png",
-    "scripts/zapstore/published-screenshots/5-import-export.png",
-    "scripts/zapstore/published-screenshots/6-encryption-fingerprint.png"
+    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/1-encrypted.png",
+    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/2-everything.png",
+    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/3-calendar.png",
+    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/4-tasks.png",
+    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/5-contacts.png",
+    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/6-notes.png",
+    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/7-devices.png"
   ],
   "changelogDirectory": "android/fastlane/metadata/android/en-US/changelogs"
 }

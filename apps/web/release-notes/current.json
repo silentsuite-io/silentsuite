@@ -1,32 +1,38 @@
 {
-  "version": "0.6.1-beta",
+  "version": "0.6.2-beta",
   "en": {
     "changes": [
-      "Your calendar follows your device’s time zone unless you choose another one.",
-      "You can set a due time for a task without losing its reminders.",
-      "In Notes, you can discard a recovered draft even if the original note was deleted.",
-      "If a task changed on another device, you’ll see the change before you can delete it.",
-      "When an import finds duplicates, you can skip them, add copies or update existing items."
+      "You can create notes and tasks in notebooks and lists already available offline. Changes sync when you reconnect.",
+      "Week view now lines up appointments with the right hour on your phone.",
+      "You can drag an event without scrolling the calendar.",
+      "When you import tasks from Todoist, comments stay in order."
     ],
     "experimental": []
   },
   "it": {
     "changes": [
-      "Il calendario usa il fuso orario del dispositivo, a meno che tu non ne scelga un altro.",
-      "Puoi impostare l’ora di scadenza di un’attività senza perdere i promemoria.",
-      "In Note puoi scartare una bozza recuperata anche se la nota originale è stata eliminata.",
-      "Se un’attività è cambiata su un altro dispositivo, vedrai la modifica prima di poterla eliminare.",
-      "Se durante l’importazione trovi duplicati, puoi saltarli, aggiungere copie o aggiornare gli elementi esistenti."
+      "Puoi creare note e attività nei taccuini e negli elenchi già disponibili offline. Le modifiche si sincronizzano quando torni online.",
+      "Nella vista settimanale sul telefono, gli appuntamenti sono ora allineati con l’ora corretta.",
+      "Puoi trascinare un evento senza far scorrere il calendario.",
+      "Quando importi attività da Todoist, i commenti mantengono il loro ordine."
     ],
     "experimental": []
   },
   "de": {
     "changes": [
-      "Dein Kalender verwendet die Zeitzone deines Geräts, solange du keine andere auswählst.",
-      "Wenn du für eine Aufgabe eine Fälligkeitszeit festlegst, bleiben ihre Erinnerungen erhalten.",
-      "In Notizen kannst du einen wiederhergestellten Entwurf auch dann verwerfen, wenn die ursprüngliche Notiz gelöscht wurde.",
-      "Wurde eine Aufgabe auf einem anderen Gerät geändert, siehst du die Änderung, bevor du die Aufgabe löschen kannst.",
-      "Findet der Import Duplikate, kannst du sie überspringen, Kopien hinzufügen oder vorhandene Einträge aktualisieren."
+      "In offline verfügbaren Notizbüchern und Listen kannst du neue Notizen und Aufgaben anlegen. Sobald du wieder online bist, werden sie synchronisiert.",
+      "In der Wochenansicht auf dem Handy stehen Termine jetzt auf der richtigen Höhe im Zeitraster.",
+      "Du kannst einen Termin verschieben, ohne dass der Kalender dabei scrollt.",
+      "Wenn du Aufgaben aus Todoist importierst, bleibt die Reihenfolge der Kommentare erhalten."
+    ],
+    "experimental": []
+  },
+  "ru": {
+    "changes": [
+      "В блокнотах и списках, доступных без интернета, можно создавать заметки и задачи. Изменения синхронизируются, когда связь восстановится.",
+      "В режиме недели на телефоне события теперь отображаются на уровне нужного часа.",
+      "При перетаскивании события календарь больше не прокручивается.",
+      "При импорте задач из Todoist сохраняется порядок комментариев."
     ],
     "experimental": []
   }
