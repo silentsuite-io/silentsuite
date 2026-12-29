@@ -6,6 +6,7 @@
 //   delete <uid>
 //   damage <uid>   cuts what the server has stored of an event down to a few bytes
 //   share          another user shares a calendar that this one can only read
+//   replica <create|advance|invite>   creates a private calendar, changes its epoch, or invites a reader
 //   birthdays <active|retired>   turns the calendar of the web app for birthdays on or off
 //   two-factor     turns it on, which ends all other sessions, and prints the recovery codes
 //   expire         makes the access tokens of all sessions that can be renewed too old
@@ -58,6 +59,57 @@ async function addList(account, name, content) {
 async function signUp(username, name) {
   const account = await Etebase.Account.signup({ username, email: username }, password, server)
   return { account, collection: await addList(account, name, '') }
+}
+
+// Web replica v1 keeps the original MessagePack header and ICS bytes inside
+// encrypted SDK content. The SDK metadata itself is not part of this format.
+function replicaFrame(header, body) {
+  const bytes = new Uint8Array(4 + header.length + body.length)
+  new DataView(bytes.buffer).setUint32(0, header.length)
+  bytes.set(header, 4)
+  bytes.set(body, 4 + header.length)
+  return bytes
+}
+
+async function replica(account, action, recipient) {
+  const fixtures = new URL('../../../tests/fixtures/external-caldav/', import.meta.url)
+  const { collection, records } = JSON.parse(readFileSync(new URL('wire-v1.json', fixtures), 'utf8'))
+  const control = records.find(row => row.name === 'control')
+  const manager = account.getCollectionManager()
+  if (action === 'create') {
+    const event = records.find(row => row.name === 'event')
+    const root = await manager.create(collection.type, { name: 'Workshop', color: '#047857' }, '')
+    const items = manager.getItemManager(root)
+    const marker = await items.create({}, replicaFrame(
+      Buffer.from(control.metaHex, 'hex'), Buffer.from(control.body.text)))
+    const entry = await items.create({}, replicaFrame(
+      Buffer.from(event.metaHex, 'hex'), readFileSync(new URL(event.body.fixture, fixtures))))
+    await root.setContent(JSON.stringify({ ...JSON.parse(collection.text), controlUid: marker.uid }))
+    await manager.upload(root)
+    await items.transaction([marker, entry])
+    return
+  }
+
+  const roots = await manager.list(collection.type)
+  if (!roots.done || roots.data.length !== 1) throw new Error('Expected one replica')
+  const root = roots.data[0]
+  if (action === 'advance') {
+    const items = manager.getItemManager(root)
+    const { controlUid } = JSON.parse(await root.getContent(Etebase.OutputFormat.String))
+    const marker = await items.fetch(controlUid)
+    // Only the control moves to epoch 2. Leave the old event on the server.
+    const body = { ...JSON.parse(control.body.text), epoch: 2, lastConfirmedExchange: '2026-03-24T15:00:00Z' }
+    await marker.setContent(replicaFrame(encode({ ...control.meta, epoch: 2 }), Buffer.from(JSON.stringify(body))))
+    await items.transaction([marker])
+  } else if (action === 'invite') {
+    const invitations = account.getInvitationManager()
+    const { pubkey } = await invitations.fetchUserProfile(recipient)
+    await invitations.invite(root, recipient, pubkey, Etebase.CollectionAccessLevel.ReadOnly)
+    const sent = await invitations.listOutgoing()
+    if (!sent.data.some(row => row.collection === root.uid)) throw new Error('Missing outgoing replica invitation')
+  } else {
+    throw new Error('Unknown replica action')
+  }
 }
 
 function database(use) {
@@ -121,6 +173,8 @@ if (command === 'fixture-code') {
     await invitations.invite(collection, user, pubkey, Etebase.CollectionAccessLevel.ReadOnly)
     const received = await account.getInvitationManager().listIncoming()
     await account.getInvitationManager().accept(received.data[0])
+  } else if (command === 'replica') {
+    await replica(account, uid, words[2])
   } else if (command === 'legacy-link') {
     // The released web SDK stored an authenticated collection inside the root.
     const type = 'silentsuite.note-contact-links'

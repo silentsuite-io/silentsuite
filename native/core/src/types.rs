@@ -48,7 +48,14 @@ pub enum EventSpan {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReplicaStatus {
+    pub state: String,
+    pub last_confirmed_exchange: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ProviderStatus {
+    pub replica: Option<ReplicaStatus>,
     pub stale: bool,
     pub pending: u32,
 }

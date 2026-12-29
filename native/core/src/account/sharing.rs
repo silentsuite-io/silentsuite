@@ -155,7 +155,10 @@ impl Open {
         Ok(rows)
     }
 
-    fn sharing_pages(&self, mut load: impl FnMut(&FetchOptions<'_>) -> PageResult) -> Attempt<()> {
+    pub(super) fn sharing_pages(
+        &self,
+        mut load: impl FnMut(&FetchOptions<'_>) -> PageResult,
+    ) -> Attempt<()> {
         let mut token: Option<String> = None;
         let mut seen = HashSet::new();
         for _ in 0..100 {

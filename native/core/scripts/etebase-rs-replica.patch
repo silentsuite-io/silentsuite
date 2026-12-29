@@ -1,0 +1,24 @@
+diff --git a/src/encrypted_models.rs b/src/encrypted_models.rs
+index 5c15f3f..017b3b4 100644
+--- a/src/encrypted_models.rs
++++ b/src/encrypted_models.rs
+@@ -420,2 +420,7 @@ impl EncryptedCollection {
+
++    /// Legacy collections can infer their type from item metadata instead.
++    pub(crate) fn has_explicit_type(&self) -> bool {
++        self.collection_type.is_some()
++    }
++
+     pub fn collection_type(&self, account_crypto_manager: &AccountCryptoManager) -> Result<String> {
+diff --git a/src/service.rs b/src/service.rs
+index 0a9a767..36999f4 100644
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -868,2 +868,7 @@ impl Collection {
+
++    /// Legacy collections can infer their type from item metadata instead.
++    pub fn has_explicit_type(&self) -> bool {
++        self.col.has_explicit_type()
++    }
++
+     pub fn collection_type(&self) -> Result<String> {

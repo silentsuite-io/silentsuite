@@ -48,6 +48,8 @@ pub(crate) struct View {
     pub(crate) collections: BTreeMap<String, CollectionView>,
     /// Display only. Never an encrypted collection, export, alarm or write destination.
     pub(crate) connected: BTreeMap<String, Connected>,
+    /// Private SDK mirrors must never enter the editable or persisted inventory.
+    pub(crate) replicas: BTreeMap<String, Connected>,
     /// Collections with changes that are not here yet. `None` before the first list of them.
     pub(crate) behind: Option<BTreeSet<String>>,
     /// Too much time has passed since the hosted service has confirmed the account. Nothing of it is
@@ -172,6 +174,7 @@ impl Default for View {
             changed: BTreeMap::new(),
             collections: BTreeMap::new(),
             connected: BTreeMap::new(),
+            replicas: BTreeMap::new(),
             behind: None,
             is_locked: false,
             is_from_disk: false,
@@ -509,6 +512,7 @@ impl View {
         let active = !self.is_locked && matches!(self.session, SessionState::SignedIn { .. });
         self.connected
             .iter()
+            .chain(&self.replicas)
             .filter(move |(_, c)| active && c.valid())
     }
 
@@ -839,7 +843,7 @@ impl View {
     ) -> Result<EventDetails> {
         self.require_shown()?;
         let (calendar_id, item, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
-        let (calendar, stored, event) = if calendar_id.starts_with("caldav:hosted:") {
+        let (calendar, stored, event) = if calendar_id.starts_with("caldav:") {
             let connected = self
                 .connected_calendars()
                 .find(|(id, _)| *id == calendar_id);
