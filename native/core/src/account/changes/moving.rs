@@ -127,7 +127,52 @@ impl RealAccount {
             items: vec![item],
             ..new_change()
         };
-        self.move_copy(source, uid, id, &opened, copy, item_id)
+        self.move_copy((source, uid), id, &opened, copy, item_id, None)
+    }
+
+    pub(crate) fn move_task(
+        &mut self,
+        id: &str,
+        revision: &str,
+        draft: TaskDraft,
+    ) -> Result<MoveResult> {
+        let (source, uid) = crate::view::items::read_item_id(id).ok_or(CoreError::NotFound)?;
+        let target = &draft.list_id;
+        let token = self.check_move(ListKind::Task, source, target)?;
+        if token.as_deref().is_none_or(str::is_empty) {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let open = self.opened()?;
+        let Some(opened) = open.version_at(&self.view, source, uid, revision)? else {
+            return Ok(MoveResult::Conflict);
+        };
+        let details = lock(&self.view).task_details(id)?;
+        if details.has_relations || !details.can_write || opened.after.is_some() {
+            return Err(edit::unsupported("cannot move a linked or read-only task"));
+        }
+        let key = crate::import::key(ListKind::Task, &opened.text)
+            .ok_or_else(|| edit::unsupported("missing task identity"))?;
+        if self.import_index(ListKind::Task, target)?.contains_key(&key) {
+            return Ok(MoveResult::Conflict);
+        }
+        let mut before = details.draft;
+        before.list_id.clone_from(target);
+        let content = if before == draft {
+            opened.text.clone()
+        } else {
+            let typed = crate::task::checked(draft.clone())?;
+            with_stamp(|stamp| crate::task::update(&opened.text, &typed, stamp))?
+        };
+        let item = open.new_item(target, content)?;
+        let item_id = crate::view::items::item_id(target, &item.uid);
+        let copy = Change {
+            kind: Kind::Task,
+            calendar: draft.list_id,
+            title: draft.title,
+            items: vec![item],
+            ..new_change()
+        };
+        self.move_copy((source, uid), id, &opened, copy, item_id, token)
     }
 
     pub(crate) fn move_note(
@@ -170,10 +215,10 @@ impl RealAccount {
             items: vec![item],
             ..new_change()
         };
-        self.move_copy(source, uid, id, &opened, copy, item_id)
+        self.move_copy((source, uid), id, &opened, copy, item_id, None)
     }
 
-    fn check_move(&mut self, kind: ListKind, source: &str, target: &str) -> Result<()> {
+    fn check_move(&mut self, kind: ListKind, source: &str, target: &str) -> Result<Option<String>> {
         if source == target || self.opened()?.kept.signed_in.borrow().server.hosted {
             return Err(edit::unsupported("choose another list on your own server"));
         }
@@ -181,22 +226,23 @@ impl RealAccount {
             if !self.list_controls(list)?.can_edit {
                 return Err(CoreError::ReadOnly);
             }
-            self.check_transfer(kind, list)?;
         }
         if self.opened()?.import.is_some() {
             return Err(CoreError::AccessUnconfirmed);
         }
-        Ok(())
+        let token = self.check_transfer(kind, source)?;
+        self.check_transfer(kind, target)?;
+        Ok(token)
     }
 
     fn move_copy(
         &mut self,
-        source: &str,
-        uid: &str,
+        (source, uid): (&str, &str),
         id: &str,
         opened: &Opened,
         copy: Change,
         item_id: String,
+        source_token: Option<String>,
     ) -> Result<MoveResult> {
         let kind = copy.kind;
         let target = copy.calendar.clone();
@@ -223,11 +269,13 @@ impl RealAccount {
             return Ok(MoveResult::CheckBoth { item_id });
         };
         let proof = MovedCopy {
+            source_token,
             list: target,
             uid: to,
             revision: saved.etag().to_owned(),
         };
         let original = MovedCopy {
+            source_token: None,
             list: source.to_owned(),
             uid: uid.to_owned(),
             revision,
@@ -244,6 +292,8 @@ impl RealAccount {
         Ok(match self.save(remove) {
             Ok(SaveResult::Saved) => MoveResult::Saved { item_id },
             Ok(SaveResult::Waiting { .. }) => MoveResult::RemovalPending { item_id },
+            // The new task might already have acquired a child in the target list.
+            Ok(SaveResult::Refused { .. }) if kind == Kind::Task => MoveResult::CheckBoth { item_id },
             Ok(SaveResult::Refused { reason, .. }) => {
                 let Some(open) = self.open.as_mut() else {
                     return Ok(MoveResult::CheckBoth { item_id });

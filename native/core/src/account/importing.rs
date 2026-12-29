@@ -54,10 +54,10 @@ impl RealAccount {
         {
             return Err(invalid("enable markdown import first"));
         }
-        self.check_transfer(kind, id)
+        self.check_transfer(kind, id).map(|_| ())
     }
 
-    pub(super) fn check_transfer(&mut self, kind: ListKind, id: &str) -> Result<()> {
+    pub(super) fn check_transfer(&mut self, kind: ListKind, id: &str) -> Result<Option<String>> {
         let open = self.opened()?;
         let domain = match kind {
             ListKind::Note => Kind::Note,
@@ -116,8 +116,8 @@ impl RealAccount {
         // A stale local match table could turn an update into a second creation.
         // Confirm both collection rights and the latest item cursor before consent.
         match open.check_destination(synced) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(incomplete()),
+            Ok(Some(root)) => Ok(root.stoken().map(str::to_owned)),
+            Ok(None) => Err(incomplete()),
             Err(error) => Err(self.report(&error)),
         }
     }
@@ -154,7 +154,7 @@ impl RealAccount {
 }
 
 impl Open {
-    fn check_destination(&self, synced: &Synced) -> Attempt<bool> {
+    fn check_destination(&self, synced: &Synced) -> Attempt<Option<Collection>> {
         let root = &synced.collection;
         let manager = self
             .account
@@ -170,7 +170,7 @@ impl Open {
             || fresh.access_level() != root.access_level()
             || !matches!(fresh.verify(), Ok(true))
         {
-            return Ok(false);
+            return Ok(None);
         }
         let items = manager.item_manager(root).map_err(|e| self.failure(&e))?;
         let mut token = synced.stoken.clone();
@@ -184,25 +184,25 @@ impl Open {
             // have already been acknowledged and reflected in the local view.
             for item in page.data() {
                 let Some(old) = synced.items.get(item.uid()) else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 if item.is_deleted()
                     || old.etag() != item.etag()
                     || !matches!(item.verify(), Ok(true))
                 {
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
             if page.done() {
-                return Ok(true);
+                return Ok(Some(fresh));
             }
             let next = page.stoken().map(str::to_owned);
             if next.is_none() || next == token || !seen.insert(next.clone()) {
-                return Ok(false);
+                return Ok(None);
             }
             token = next;
         }
-        Ok(false)
+        Ok(None)
     }
 }
 

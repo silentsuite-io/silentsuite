@@ -78,6 +78,7 @@ impl FakeAccount {
             revision,
             can_write: task.can_change && self.can_write(&task.draft.list_id),
             repeats: task.repeats,
+            has_relations: false,
             draft: task.draft.clone(),
         })
     }
@@ -123,6 +124,35 @@ impl FakeAccount {
             can_change: true,
         };
         self.write(edit(id, None, task), replaces)
+    }
+
+    pub(crate) fn move_task(
+        &mut self,
+        task_id: &str,
+        revision: &str,
+        draft: TaskDraft,
+    ) -> Result<MoveResult> {
+        let Some((id, mut task)) = self.writable_task(task_id, revision)? else {
+            return Ok(MoveResult::Conflict);
+        };
+        if !self.is_online || self.last_waiting(id).is_some() {
+            return Err(invalid("sync before moving"));
+        }
+        if task.draft.list_id == draft.list_id {
+            return Err(invalid("choose another task list"));
+        }
+        if !self.task_lists.iter().any(|list| list.id == draft.list_id) {
+            return Err(CoreError::NotFound);
+        }
+        self.require_writable(&draft.list_id)?;
+        task.draft = checked(draft)?;
+        let item_id = task_id.to_owned();
+        Ok(match self.write(edit(id, Some(task_id), task), None)? {
+            SaveResult::Saved => MoveResult::Saved { item_id },
+            SaveResult::Waiting { .. } => MoveResult::CopyPending { item_id },
+            SaveResult::Conflict => MoveResult::Conflict,
+            SaveResult::Refused { reason, .. } => MoveResult::Refused { reason },
+        })
     }
 
     pub(crate) fn update_task(
