@@ -79,16 +79,21 @@ impl RealAccount {
             return Ok((result, None));
         }
         for note in notes {
-            let (_, uid) = crate::view::items::read_item_id(&note.id)
-                .ok_or(CoreError::AccessUnconfirmed)?;
+            let (_, uid) =
+                crate::view::items::read_item_id(&note.id).ok_or(CoreError::AccessUnconfirmed)?;
             result.notes.push(PlanNote {
                 id: uid.to_owned(),
                 title: note.title,
                 selected: false,
             });
         }
-        let remote = self.opened()?.read_records(settings::KIND).map_err(|e| self.report(&e))?;
-        let root = remote.roots.into_iter()
+        let remote = self
+            .opened()?
+            .read_records(settings::KIND)
+            .map_err(|e| self.report(&e))?;
+        let root = remote
+            .roots
+            .into_iter()
             .find(|(id, _)| selection.owned_collections.contains(id))
             .map(|(_, root)| root)
             .ok_or(CoreError::AccessUnconfirmed)?;
@@ -99,8 +104,10 @@ impl RealAccount {
             [] => None,
             [(id, item)] if id == root.uid() => {
                 let bytes = content_of(item).ok_or(CoreError::AccessUnconfirmed)?;
-                let choice = std::str::from_utf8(&bytes).ok()
-                    .and_then(Choice::read).ok_or(CoreError::AccessUnconfirmed)?;
+                let choice = std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(Choice::read)
+                    .ok_or(CoreError::AccessUnconfirmed)?;
                 for note in &mut result.notes {
                     note.selected = choice.notes.contains(&note.id);
                 }
@@ -141,7 +148,9 @@ impl RealAccount {
         }
         // A lost readback is not a reason to repeat a completed transaction.
         match self.free_notes(session) {
-            Ok(fresh) if fresh.note_revision.as_ref() == Some(&choice.revision) => Ok(ListStatus::Done),
+            Ok(fresh) if fresh.note_revision.as_ref() == Some(&choice.revision) => {
+                Ok(ListStatus::Done)
+            }
             _ => Ok(ListStatus::Unconfirmed),
         }
     }
@@ -153,19 +162,30 @@ impl FreeNotes {
             && revision == self.revision
             && previous == self.note_revision.as_deref()
             && self.notes.len() > LIMIT
-            && ids.iter().all(|id| self.notes.iter().any(|note| &note.id == id))
+            && ids
+                .iter()
+                .all(|id| self.notes.iter().any(|note| &note.id == id))
     }
 }
 
 impl Open {
     fn write_note_choice(&self, target: Target, choice: &Choice) -> Attempt<ListStatus> {
         let Target { root, item } = target;
-        let token = root.stoken().filter(|s| !s.is_empty()).ok_or(Failure::Other)?;
-        let manager = self.account.collection_manager().map_err(|e| self.failure(&e))?;
-        let members = manager.member_manager(&root).map_err(|e| self.failure(&e))?;
+        let token = root
+            .stoken()
+            .filter(|s| !s.is_empty())
+            .ok_or(Failure::Other)?;
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
+        let members = manager
+            .member_manager(&root)
+            .map_err(|e| self.failure(&e))?;
         let options = FetchOptions::new().limit(2);
         let page = members.list(Some(&options)).map_err(|e| self.failure(&e))?;
-        if !page.done() || page.data().len() != 1
+        if !page.done()
+            || page.data().len() != 1
             || page.data()[0].username() != self.kept.signed_in.borrow().username
         {
             return Ok(ListStatus::Refused);
@@ -176,7 +196,9 @@ impl Open {
             item.set_content(&bytes).map_err(|_| Failure::Other)?;
             item
         } else {
-            items.create(&ItemMetadata::new(), &bytes).map_err(|_| Failure::Other)?
+            items
+                .create(&ItemMetadata::new(), &bytes)
+                .map_err(|_| Failure::Other)?
         };
         let dependency = root.item().map_err(|_| Failure::Other)?;
         let options = FetchOptions::new().stoken(Some(token));
