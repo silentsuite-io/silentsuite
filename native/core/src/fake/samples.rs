@@ -578,6 +578,7 @@ impl FakeAccount {
             .map_err(|_| invalid("the date is out of range"))?
             .timestamp()
             .as_millisecond();
+        let free = self.free_sample();
         let mut add = |book: &str, title: &str, text: &str, hours: i64| {
             let draft = NoteDraft {
                 notebook_id: book.to_owned(),
@@ -602,6 +603,11 @@ impl FakeAccount {
             24 * 9,
         );
         add(personal, "Empty page", "", 24 * 30);
+        if free {
+            for i in 1..=8 {
+                add(personal, &format!("Travel journal {i}"), "", 24 * (30 + i));
+            }
+        }
         add(
             work,
             "Planning",

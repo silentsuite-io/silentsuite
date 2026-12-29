@@ -459,6 +459,30 @@ impl CoreClient {
         .await
     }
 
+    /// Only the selected personal notebook participates in the ten-note choice.
+    pub async fn free_notes(&self, session: SessionState) -> Result<FreeNotes> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.free_notes(&session),
+            Account::Fake(account) => account.free_notes(&session),
+        })
+        .await
+    }
+
+    /// Send only the reviewed choice. Reload after any response, never replay.
+    pub async fn choose_free_notes(
+        &self,
+        session: SessionState,
+        revision: u64,
+        previous: Option<String>,
+        ids: Vec<String>,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.choose_free_notes(&session, revision, previous, ids),
+            Account::Fake(account) => account.choose_free_notes(&session, revision, previous, ids),
+        })
+        .await
+    }
+
     pub async fn time_zones(&self) -> Result<Vec<String>> {
         let mut names: Vec<_> = jiff::tz::db()
             .available()

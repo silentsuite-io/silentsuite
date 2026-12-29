@@ -4,10 +4,10 @@ use crate::labels::index::Index;
 use crate::{preferences, FakeAccount};
 use serde_json::Value;
 
-const KIND: &str = "silentsuite.preferences";
+pub(super) const KIND: &str = "silentsuite.preferences";
 const LABELS: &str = "silentsuite.labelindex";
 const LOCAL: &str = "core.preferences";
-const CHOICE: &str = "silentsuite-note-choice-v1\n";
+pub(super) const CHOICE: &str = "silentsuite-note-choice-v1\n";
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Local {
@@ -205,7 +205,9 @@ impl RealAccount {
 }
 
 #[derive(Default)]
-struct Remote {
+pub(super) struct Remote {
+    pub(super) roots: BTreeMap<String, Collection>,
+    pub(super) choices: Vec<(String, Item)>,
     records: Vec<Value>,
     has_collection: bool,
     has_items: bool,
@@ -243,6 +245,10 @@ impl Remote {
         let bytes = content_of(item).ok_or(Failure::Other)?;
         let text = std::str::from_utf8(&bytes).map_err(|_| Failure::Other)?;
         if kind == KIND && text.starts_with(CHOICE) {
+            // Keep at most two. A second choice makes the selection ambiguous.
+            if self.choices.len() < 2 {
+                self.choices.push((root.uid().to_owned(), item.clone()));
+            }
             return Ok(());
         }
         self.has_items = true;
@@ -275,7 +281,7 @@ impl Remote {
 }
 
 impl Open {
-    fn read_records(&self, kind: &str) -> Attempt<Remote> {
+    pub(super) fn read_records(&self, kind: &str) -> Attempt<Remote> {
         let manager = self
             .account
             .collection_manager()
@@ -307,6 +313,9 @@ impl Open {
                     {
                         return Err(Failure::Other);
                     }
+                }
+                if kind == KIND {
+                    remote.roots.insert(root.uid().to_owned(), root.clone());
                 }
                 remote.has_collection = true;
                 let writable = root.access_level() != CollectionAccessLevel::ReadOnly;
