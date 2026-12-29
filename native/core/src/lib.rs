@@ -1037,7 +1037,10 @@ impl CoreClient {
                 (_, MoveResult::RemovalPending { .. } | MoveResult::CheckBoth { .. }) => false,
                 _ => true,
             };
-            Ok(NoteMoveResult { outcome, links_confirmed })
+            Ok(NoteMoveResult {
+                outcome,
+                links_confirmed,
+            })
         })
         .await
     }

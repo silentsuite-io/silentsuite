@@ -381,7 +381,10 @@ fn check_private_links(client: &CoreClient, link: NoteContactLink) {
         assert_eq!(created.status, ListStatus::Done);
         wait_until("link test notebook", || {
             phase(client) == SyncPhase::Idle
-                && block_on(client.notebooks()).unwrap().iter().any(|b| b.id == created.id)
+                && block_on(client.notebooks())
+                    .unwrap()
+                    .iter()
+                    .any(|b| b.id == created.id)
         });
         created.id
     };

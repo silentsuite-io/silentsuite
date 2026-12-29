@@ -69,7 +69,8 @@ mod tests {
             (WaitingState::Waiting, None),
             (WaitingState::Conflict, None),
         ];
-        let expected = "Sync: offline\nOffline copy: off\nWaiting changes: 4\nQueue errors: conflict, plan_limit";
+        let expected =
+            "Sync: offline\nOffline copy: off\nWaiting changes: 4\nQueue errors: conflict, plan_limit";
         assert_eq!(details(&status, queue.into_iter()), expected);
         assert_eq!(details(&status, queue.into_iter().rev()), expected);
     }
