@@ -88,6 +88,9 @@ impl RealAccount {
         if root.access_level() != CollectionAccessLevel::Admin || birthdays(root).is_some() {
             return Err(CoreError::ReadOnly);
         }
+        let SessionState::SignedIn { username: me, .. } = session else {
+            return Err(CoreError::NotSignedIn);
+        };
         self.sharing_read(session, |open| {
             let root = &open.collections.get(id).ok_or(Failure::Other)?.collection;
             let manager = open
@@ -101,7 +104,7 @@ impl RealAccount {
                 let page = manager.list(Some(options))?;
                 for member in page.data() {
                     let username = member.username();
-                    if matches!(session, SessionState::SignedIn { username: me, .. } if me == username) {
+                    if me == username {
                         own_role = Some(member.access_level());
                     } else {
                         rows.push(SharingMember {
