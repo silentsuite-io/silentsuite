@@ -1438,7 +1438,9 @@ fn a_newly_read_only_task_stays_intact_after_the_event_is_saved() {
 fn isolated_recurrence_properties_block_task_placement() {
     for line in ["EXDATE:20260603T100000Z", "RECURRENCE-ID:20260602T100000Z"] {
         let data = lists();
-        let text = task(&format!("SUMMARY:Milk\r\nDTSTART:20260602T100000Z\r\n{line}"));
+        let text = task(&format!(
+            "SUMMARY:Milk\r\nDTSTART:20260602T100000Z\r\n{line}"
+        ));
         data.device.other.edit(&data.list, &data.task, &text);
         let (mut account, owner, revision) = planning(&data);
         let slot = placement(&data, PlannedTaskAction::Complete);
