@@ -51,6 +51,24 @@ pub enum EventSpan {
 pub struct ReplicaStatus {
     pub state: String,
     pub last_confirmed_exchange: Option<String>,
+    /// Open changes reported by the mirror. No mutation handles cross this boundary.
+    pub proposals: Vec<ReplicaProposal>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReplicaProposal {
+    pub title: String,
+    pub action: String,
+    pub state: String,
+    pub paused: bool,
+    pub occurrence: Option<String>,
+    pub changes: Vec<ReplicaField>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReplicaField {
+    pub field: String,
+    pub proposed: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
