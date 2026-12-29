@@ -339,7 +339,9 @@ mod tests {
         assert!(!series(&main.replace("UID:1", "UID:")));
         assert!(!series(&main.repeat(2)));
         assert!(!series(&format!("{main}{change}{change}")));
-        assert!(!series(&format!("{main}{change}").replace("UID:1\nREC", "UID:2\nREC")));
+        assert!(!series(
+            &format!("{main}{change}").replace("UID:1\nREC", "UID:2\nREC")
+        ));
     }
 
     fn vectors() -> (Header, Value) {
