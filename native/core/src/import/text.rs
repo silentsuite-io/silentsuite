@@ -1,5 +1,6 @@
 //! File previews only. Import identities are assigned across the entire selection.
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use icu_normalizer::ComposingNormalizerBorrowed;
 
@@ -104,8 +105,15 @@ fn contact(content: String) -> Option<Entry> {
         let text = match property.name.as_str() {
             "FN" | "N" | "ORG" | "TITLE" | "CATEGORIES" | "NOTE" | "TEL" | "EMAIL" | "ADR" => true,
             "X-ABLABEL" => {
-                let used = labels.get_or_insert_with(|| card.labels());
-                used.contains_key(&property.group)
+                // Import reads only the labels consumed by the web parser.
+                // Other groups stay opaque even when their labels cannot be decoded.
+                let used = labels.get_or_insert_with(|| {
+                    card.properties()
+                        .filter(|(_, p)| matches!(p.name.as_str(), "TEL" | "EMAIL" | "ADR"))
+                        .map(|(_, p)| p.group)
+                        .collect::<BTreeSet<_>>()
+                });
+                !property.group.is_empty() && used.contains(&property.group)
             }
             _ => false,
         };
