@@ -79,4 +79,4 @@ certificates that `native-core.yml` sets up on its runners.
 ## Etebase
 
 `scripts/prepare-etebase.sh` puts etebase-rs in `vendor/`, at the revision and with the patches the
-Android app uses, followed by a desktop patch to preview invitation types and address members. Run it once before the first `cargo` command. etebase-rs is LGPL-2.1-only; its notices stay in that copy.
+Android app uses, followed by desktop patches to preview invitation types, address members and sign two-factor settings requests. Run it once before the first `cargo` command. etebase-rs is LGPL-2.1-only; its notices stay in that copy.

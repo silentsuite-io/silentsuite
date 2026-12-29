@@ -1,0 +1,51 @@
+diff --git a/src/service.rs b/src/service.rs
+index 5e43c21..b0cfe24 100644
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -221,2 +221,46 @@ impl Account {
+
++    /// SilentSuite desktop: prepare a request for the user's own two-factor settings.
++    /// Keep signing inside the SDK and bind the action, account and service here.
++    pub fn two_factor_request(&self, challenge: &[u8], action: &str, factor: Option<(&str, &str)>) -> Result<Vec<u8>> {
++        #[derive(Serialize)]
++        #[serde(rename_all = "camelCase")]
++        struct Proof<'a> {
++            username: &'a str,
++            #[serde(with = "serde_bytes")]
++            challenge: &'a [u8],
++            host: &'a str,
++            action: &'a str,
++            #[serde(skip_serializing_if = "Option::is_none")]
++            mfa_method: Option<&'a str>,
++            #[serde(skip_serializing_if = "Option::is_none")]
++            mfa_code: Option<&'a str>,
++        }
++        #[derive(Serialize)]
++        struct Request {
++            #[serde(with = "serde_bytes")]
++            response: Vec<u8>,
++            #[serde(with = "serde_bytes")]
++            signature: Vec<u8>,
++        }
++        if challenge.is_empty() {
++            return Err(Error::ProgrammingError("Missing server challenge"));
++        }
++        match (action, factor) {
++            ("mfaEnroll", None) => {}
++            ("mfaDisable" | "mfaRegenerate", Some(("totp" | "recovery", code))) if !code.is_empty() => {}
++            _ => return Err(Error::ProgrammingError("Invalid two-factor action")),
++        }
++        let response = rmp_serde::to_vec_named(&Proof {
++            username: &self.user.username,
++            challenge,
++            host: self.client.api_base().host_str().ok_or(Error::ProgrammingError("Missing server host"))?,
++            action,
++            mfa_method: factor.map(|pair| pair.0),
++            mfa_code: factor.map(|pair| pair.1),
++        })?;
++        let manager = MainCryptoManager::new(try_into!(&self.main_key[..])?, self.version)?;
++        let signature = manager.login_crypto_manager()?.sign_detached(&response)?;
++        Ok(rmp_serde::to_vec_named(&Request { response, signature })?)
++    }
++
+     pub fn fetch_token(&mut self) -> Result<()> {
