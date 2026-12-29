@@ -792,3 +792,15 @@ fn sharing_reads_belong_to_one_account_and_distinguish_incoming_lists() {
     assert!(block_on(client.sharing_members(owner.clone(), "work".into())).is_err());
     assert!(block_on(client.sent_invitations(owner)).is_err());
 }
+
+#[test]
+fn two_factor_status_is_bound_to_the_displayed_session() {
+    let client = client();
+    let owner = block_on(client.session_state()).unwrap();
+    let status = || block_on(client.two_factor_status(owner.clone()));
+    let initial = status().unwrap().unwrap();
+    assert!(!initial.enabled);
+    assert_eq!(initial.recovery_codes_remaining, 0);
+    block_on(client.sign_out(false)).unwrap();
+    assert!(status().is_err());
+}

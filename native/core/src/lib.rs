@@ -456,6 +456,15 @@ impl CoreClient {
         .await
     }
 
+    /// None means this server did not confirm support for two-factor settings.
+    pub async fn two_factor_status(&self, session: SessionState) -> Result<Option<TwoFactorStatus>> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.two_factor_status(&session),
+            Account::Fake(a) => a.two_factor_status(&session),
+        })
+        .await
+    }
+
     pub async fn account_details(&self) -> Result<DesktopAccount> {
         self.save(|account| match account {
             Account::Real(account) => account.account_details(),

@@ -1555,3 +1555,26 @@ fn a_free_or_unconfirmed_hosted_plan_cannot_prepare_an_invitation() {
         assert!(account.opened().unwrap().pending_invite.is_none());
     }
 }
+
+#[test]
+fn an_unreadable_security_status_never_means_protection_is_off() {
+    use serde_json::json;
+
+    let device = Device::new(false);
+    let mut account = started(&device);
+    let owner = lock(&account.view).session.clone();
+    let answer = |body| crate::sign_in::tests::encoded(200, &body);
+    let before = device.server.asked.borrow().len();
+    assert!(account.two_factor_status(&SessionState::SignedOut).is_err());
+    assert_eq!(device.server.asked.borrow().len(), before);
+    assert_eq!(account.two_factor_status(&owner), Ok(None));
+    *device.server.protection.borrow_mut() = answer(json!({"enabled": false}));
+    assert!(account.two_factor_status(&owner).is_err());
+    *device.server.protection.borrow_mut() = answer(json!({
+        "enabled": true, "methods": ["totp"], "recoveryCodesRemaining": 0,
+        "enrollmentAvailable": false
+    }));
+    let status = account.two_factor_status(&owner).unwrap().unwrap();
+    assert!(status.enabled);
+    assert_eq!(status.recovery_codes_remaining, 0);
+}

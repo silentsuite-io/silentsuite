@@ -1120,6 +1120,12 @@ fn one_occurrence_is_kept_while_the_rule_changes(app: &Writer) {
 /// A change without an answer outlives the end of the session.
 fn two_factor_ends_the_session(app: &Writer, password: String) {
     app.sync();
+    let status = || {
+        let owner = block_on(app.client.session_state()).unwrap();
+        block_on(app.client.two_factor_status(owner))
+    };
+    let before = status().unwrap().unwrap();
+    assert!(!before.enabled && before.enrollment_available);
     let lost = Lost::requests();
     change_id(app.create("Waiting", 5));
     let codes = other_client(WRITER, &["two-factor"], "");
@@ -1145,6 +1151,9 @@ fn two_factor_ends_the_session(app: &Writer, password: String) {
     let code = codes.lines().next().unwrap();
     assert_eq!(confirm(TwoFactorMethod::RecoveryCode, code), Ok(()));
     wait_until("the sync", || phase(&app.client) == SyncPhase::Idle);
+    let enabled = status().unwrap().unwrap();
+    assert!(enabled.enabled && !enabled.enrollment_available);
+    assert_eq!(enabled.recovery_codes_remaining, 9);
     assert!(app.waiting().is_empty());
     stored_with("SUMMARY:Waiting");
 }

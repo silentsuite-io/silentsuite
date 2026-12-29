@@ -1129,3 +1129,12 @@ pub struct ReceivedInvitation {
     /// An unrecognized type can be declined but never accepted.
     pub kind: Option<ListKind>,
 }
+
+/// Display only. Never persist codes or infer that protection is off after a failed read.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct TwoFactorStatus {
+    pub enabled: bool,
+    pub recovery_codes_remaining: u32,
+    pub enrollment_available: bool,
+}
