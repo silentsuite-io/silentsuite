@@ -18,6 +18,7 @@ public sealed partial class ContactSection : Section
     private Dictionary<string, int>? counts; // Of all contacts, by address book.
     private int latestRequest;
     private int openRequest;
+    private (string Id, int Ticket)? openingContact;
     private readonly Dictionary<string, Task> favoritesInFlight = [];
 
     internal const string DraftWarning = "Save or close this contact before leaving it.";
@@ -177,18 +178,23 @@ public sealed partial class ContactSection : Section
             return;
         }
         if (!Leave() || Page.IsEditing || Page.IsLocked) return;
-        await ReadContact(id, null);
+        var ticket = (Id: id, Ticket: ++openRequest);
+        openingContact = ticket;
+        try { await ReadContact(id, null, ticket.Ticket); }
+        finally
+        {
+            if (openingContact == ticket) openingContact = null;
+        }
     }
 
     internal void RefreshPreview()
     {
         if (!Page.IsLocked && lastOpened is { } id && InlineEditor is { CanRefreshContact: true } current)
-            Page.Try(() => ReadContact(id, current));
+            Page.Try(() => ReadContact(id, current, ++openRequest));
     }
 
-    private async Task ReadContact(string id, ItemEditor? previous, bool afterFavorite = false)
+    private async Task ReadContact(string id, ItemEditor? previous, int request, bool afterFavorite = false)
     {
-        var request = ++openRequest;
         var owner = Page.TaskSession;
         bool CanOpen() => request == openRequest && IsLoaded && !Page.IsLocked &&
             ReferenceEquals(owner, Page.TaskSession) && (previous is null
@@ -252,17 +258,22 @@ public sealed partial class ContactSection : Section
         // old one, even if the notification arrives before the write returns.
         var owner = Page.TaskSession;
         var current = lastOpened == line.Id ? InlineEditor : null;
-        if (InlineEditor is null || current is not null) openRequest++;
+        if (current is not null) openRequest++;
+        // Restart only a pending read of the changed row. The replacement
+        // read will wait for the favorite and take its confirmed revision.
+        bool reopen = InlineEditor is null && openingContact == (line.Id, openRequest);
+        if (reopen) openRequest++;
         current?.SetContactFavoriteBusy(true);
         try
         {
             var pending = SaveOnce(line.Id, line.Revision, line.Name,
                 () => Core.SetContactFavorite(line.Id, line.Revision, !line.IsFavorite));
             favoritesInFlight.Add(line.Id, pending);
+            if (reopen) Page.Try(() => Open(line.Id));
             await pending;
             if (current is not null && InlineEditor == current && IsLoaded && !Page.IsLocked &&
                 ReferenceEquals(owner, Page.TaskSession))
-                await ReadContact(line.Id, current, afterFavorite: true);
+                await ReadContact(line.Id, current, ++openRequest, afterFavorite: true);
         }
         finally
         {

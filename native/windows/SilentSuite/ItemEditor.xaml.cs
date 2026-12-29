@@ -141,10 +141,10 @@ public sealed partial class ItemEditor : UserControl
     {
         var offset = previous.EditorScroll.VerticalOffset;
         var focused = previous.XamlRoot is null ? null : FocusManager.GetFocusedElement(previous.XamlRoot);
-        Control? target = focused == previous.CloseButton ? CloseButton :
-            focused == previous.SaveButton ? SaveButton :
-            focused == previous.DeleteButton ? DeleteButton :
-            focused == previous.form.FirstField ? form.FirstField : null;
+        Control? target = ReferenceEquals(focused, previous.CloseButton) ? CloseButton :
+            ReferenceEquals(focused, previous.SaveButton) ? SaveButton :
+            ReferenceEquals(focused, previous.DeleteButton) ? DeleteButton :
+            ReferenceEquals(focused, previous.form.FirstField) ? form.FirstField : null;
         if (target is null && focused is UIElement child)
         {
             // Selectable detail text may have focus but no corresponding row
