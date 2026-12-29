@@ -24,7 +24,8 @@ import type { CalendarEvent, DateRange, FirstDayOfWeek, TimeFormat } from '@sile
 import { isInvitedEvent } from '@silentsuite/core'
 import { useUserTimezone } from '@/app/hooks/use-user-timezone'
 import { instantFromWallClock } from '@/app/lib/tz'
-import { startOfWeek, endOfWeek } from '@/app/lib/date'
+import { bindMonthScroll } from '../lib/month-scroll'
+import { addMonths, startOfWeek, endOfWeek } from '@/app/lib/date'
 import {
   expandGridEventsForRange,
   floatingFromDisplay,
@@ -278,6 +279,15 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   const effectiveWeekDays = effectiveView === 'threeDay' ? 3 : 7
 
   const rootRef = useRef<HTMLDivElement>(null)
+  const monthTurn = useRef<-1 | 1 | null>(null)
+  useEffect(() => {
+    if (effectiveView !== 'month' || !rootRef.current) return
+    return bindMonthScroll(rootRef.current, direction => {
+      monthTurn.current = direction
+      setCurrentDate(addMonths(useCalendarStore.getState().currentDate, direction))
+    })
+  }, [effectiveView, setCurrentDate])
+
   const [calendarPaneHeight, setCalendarPaneHeight] = useState(0)
   const [rootFontScale, setRootFontScale] = useState(1)
   const lastClickPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
@@ -760,6 +770,16 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     // Clear sync flag after SX signals settle (next animation frame)
     const raf = requestAnimationFrame(() => {
       isSyncingToSxRef.current = false
+      // Only now does scrollHeight reflect the incoming month's week count.
+      const direction = monthTurn.current
+      monthTurn.current = null
+      if (!direction || effectiveView !== 'month') return
+      const pane = rootRef.current?.querySelector<HTMLElement>('.sx__view-container')
+      if (!pane) return
+      pane.scrollTop = direction > 0 ? 0 : pane.scrollHeight
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        pane.animate?.([{ transform: `translateY(${direction * 24}px)` }, { transform: 'none' }], 180)
+      }
     })
     return () => {
       cancelAnimationFrame(raf)

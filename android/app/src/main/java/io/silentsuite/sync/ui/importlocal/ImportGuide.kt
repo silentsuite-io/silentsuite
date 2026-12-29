@@ -13,6 +13,7 @@ internal object ImportGuide {
     // missing preferences on an existing installation or after process death.
     private var offer: String? = null
     fun offer(id: String) { offer = id }
+    fun hasOffer(id: String) = offer == id
     fun takeOffer(id: String): Boolean = (offer == id).also { offer = null }
 
     fun current(context: Context, account: Account, id: String) =

@@ -82,6 +82,16 @@ describe('Android first-open sync choice', () => {
     expect(bridge.commands[0].args).toEqual({ calendar: 'androidOnly', contacts: 'webOnly', tasks: 'androidOnly' })
   })
 
+  it('keeps tasks in SilentSuite while granting calendar and contacts integration', async () => {
+    const bridge = install(true)
+    renderSetup()
+    custom()
+    pick('Tasks', 'SilentSuite')
+    next()
+    await waitFor(() => expect(bridge.commands).toHaveLength(1))
+    expect(bridge.commands[0].args).toEqual({ calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'webOnly' })
+  })
+
   it('says nothing about access when everything stays in SilentSuite', async () => {
     const bridge = install(true)
     renderSetup()

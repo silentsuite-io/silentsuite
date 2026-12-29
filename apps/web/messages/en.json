@@ -139,6 +139,7 @@
     "close": "Close"
   },
   "Premium": {
+    "upgrade": "Upgrade to Premium",
     "yourPlan": "Your plan",
     "storage": "Storage",
     "title": "Get more with Premium",
@@ -157,6 +158,8 @@
     "choiceFailed": "Couldn’t confirm your choices. Check your connection and try again.",
     "chooseNotes": "Choose up to 10 notes to edit on Free. The rest stay readable.",
     "benefits": {
+      "moreNotes": "Keep more than 10 notes",
+      "webCalendars": "Connect external calendars in the web app",
       "collections": "More calendars, lists and notebooks",
       "sharing": "Share with others, encrypted",
       "connectedCalendars": "Connect external calendars",
@@ -241,6 +244,8 @@
     "connect": "Connect your phone or computer"
   },
   "Signup": {
+    "creatingAccount": "Creating your account…",
+    "activatingFree": "Activating your Free plan…",
     "suggestDomain": "Did you mean {domain}?"
   },
   "AuthLayout": {
@@ -287,6 +292,8 @@
     "setupExists": "This account is already on this phone.",
     "setupSignInFailed": "Sign-in failed.",
     "setupWrongCredentials": "Username or password is incorrect.",
+    "setupAccountReady": "Your account is ready. Log in with the email and password you just chose.",
+    "setupOpening": "Opening your account…",
     "setupStaysSignedIn": "This device stays signed in.",
     "invalidEmail": "Please enter a valid email address",
     "requiredPassword": "Password is required",
@@ -1826,7 +1833,7 @@
     "moveOffline": "Connect to move this task.",
     "moveLinked": "Subtasks and tasks with subtasks can't be moved.",
     "moveUnconfirmed": "Move not confirmed: the task may be in both lists. Check after the next sync.",
-    "offline": "You are offline. New tasks and edits need a connection.",
+    "offline": "You are offline. To add tasks offline, you need a saved copy on this device.",
     "offlineWithCopy": "You are offline. New tasks are saved on this device.",
     "invalidDateFormat": "Use {dateExample} format",
     "openCalendar": "Open calendar",

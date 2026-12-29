@@ -1655,6 +1655,16 @@ export default function SignupPage() {
   return <SignupJourney initialPaymentRecovery={paymentRecovery} />
 }
 
+function FreeSignupProgress({ activatingFree }: { activatingFree: boolean }) {
+  const t = useTranslations('Signup')
+  return (
+    <div role="status" className="flex flex-col items-center gap-3 py-6 text-center">
+      <span aria-hidden="true" className="h-8 w-8 motion-safe:animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
+      {t(activatingFree ? 'activatingFree' : 'creatingAccount')}
+    </div>
+  )
+}
+
 function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecovery?: boolean }) {
   const router = useRouter()
   const prepareSignupDraft = useAuthStore((s) => s.prepareSignupDraft)
@@ -1697,6 +1707,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const [emailOwnershipToken, setEmailOwnershipToken] = useState<string | null>(null)
   const [signupOptions, setSignupOptions] = useState<SignupOptions | null>({ available: false })
   const freeAvailable = signupOptions?.available ?? null
+  const [activatingFree, setActivatingFree] = useState(false)
   const [freeSignup, setFreeSignup] = useState(false)
   const [premiumSelected, setPremiumSelected] = useState(false)
   const canChoose = freeAvailable === true && signupOptions?.premiumUpfront === true
@@ -2479,6 +2490,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       if (!useAuthStore.getState().pendingSignup?.provisionedUser) {
         await createVerifiedAccount(data.password, undefined, authority)
       }
+      setActivatingFree(true)
       await provisionAnnualNoCard(authority)
       setNoCardAcknowledged(true)
       setStep('vault')
@@ -2491,6 +2503,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       } else setProvisionError(error instanceof Error ? error.message : 'Could not create your Free account.')
     } finally {
       operationRef.current = false
+      setActivatingFree(false)
       setProvisioning(false)
     }
   }
@@ -3222,7 +3235,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             {provisionError ? <>
               <p role="alert">{provisionError}</p>
               <Button disabled={provisioning} onClick={handleCreateFree}>Retry setup</Button>
-            </> : <p role="status">Creating your account…</p>}
+            </> : <FreeSignupProgress activatingFree={activatingFree} />}
           </div> : planView === 'choice' ? <StepPlanChoice
             busy={provisioning}
             freeLocked={hasPaymentEvidence() || claimAttemptedRef.current}

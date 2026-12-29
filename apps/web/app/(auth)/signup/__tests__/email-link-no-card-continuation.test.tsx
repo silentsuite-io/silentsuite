@@ -1,5 +1,6 @@
 import { emailOwnershipToken as signedEmailProof, checkoutIntentToken as signedCheckoutIntent, signedAuthorityFixture } from '@/src/__tests__/fixtures/annual-authority'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BillingResponseError, type AnnualDisclosure } from '@/app/lib/billing-v2'
 import { referralsAvailable } from '@/app/lib/hosted-referrals'
@@ -444,7 +445,11 @@ describe('email-link seven-day no-card continuation', () => {
 
   it('chooses Free on its own plan screen after the password and creates the account without checkout', async () => {
     recordedSteps.length = 0
+    let created!: () => void
+    let activated!: () => void
+    authState.createEtebaseAccount.mockImplementationOnce(() => new Promise<void>(resolve => { created = resolve }))
     authState.provisionAnnualNoCard.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { activated = resolve })
       storeState.pendingSignup = { ...storeState.pendingSignup, provisionedUser: { id: requestId, planId: 'free', isAdmin: false }, provisionedSubscriptionStatus: 'none' }
     })
     await reachChoice()
@@ -452,6 +457,10 @@ describe('email-link seven-day no-card continuation', () => {
     expect(await screen.findByLabelText(/^password$/i)).toHaveValue('ValidPass1')
     await enterPasswordAndContinue()
     fireEvent.click(await screen.findByRole('button', { name: 'Continue for free' }))
+    expect(await screen.findByText('Creating your account…')).toHaveAttribute('role', 'status')
+    await act(async () => created())
+    expect(await screen.findByText('Activating your Free plan…')).toHaveAttribute('role', 'status')
+    await act(async () => activated())
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledTimes(1))
     expect(authState.createEtebaseAccount).toHaveBeenCalledWith('new@example.test', 'ValidPass1', undefined, undefined,
       { kind: 'ownership', requestId, emailOwnershipToken: ownershipToken })

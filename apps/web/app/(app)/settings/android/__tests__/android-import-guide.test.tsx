@@ -36,6 +36,24 @@ afterEach(() => {
 })
 
 describe('Android import guide', () => {
+  it('keeps the plain navigation actions outside the source and step cards', () => {
+    mount()
+    const dialog = screen.getByRole('dialog')
+    for (const label of ['From an account on this phone', 'From a file']) {
+      expect(screen.getByRole('button', { name: label }).querySelector('svg[aria-hidden]')).toBeTruthy()
+    }
+    click('From a file')
+    expect(dialog.querySelectorAll('section button')).toHaveLength(5)
+    click('Your Android apps')
+    const back = screen.getByRole('button', { name: 'Back to steps' })
+    expect(back.closest('section')).toBeNull()
+    expect(back.previousElementSibling).toBe(dialog.querySelector('section'))
+    expect(back.nextElementSibling).toBe(screen.getByRole('button', { name: 'Not now' }))
+    expect(back.parentElement?.lastElementChild).toBe(back.nextElementSibling)
+    fireEvent.click(back)
+    expect(screen.getByText('From a file')).toBeVisible()
+  })
+
   it('ends in the app after signup and offers Done once a step is ticked', () => {
     mount()
     click('From an account on this phone')

@@ -347,8 +347,12 @@ internal class WebSettingsChannel(
                     if (error == null && request.operation == Operation.readPresentation && request.args["restored"] == true) {
                         upgradeSession?.invoke(true)
                         // Called for every restored session: Android's permission questions wait for it.
-                        if (offerReady() && guide != null && result != null && ImportGuide.takeOffer(row.creationId))
-                            result.put("guideOffer", true)
+                        val ready = offerReady()
+                        if (guide != null && result != null) {
+                            // Focus triggers a new read. Keep the calendar covered until then.
+                            if (ready && ImportGuide.takeOffer(row.creationId)) result.put("guideOffer", true)
+                            else if (!ready && ImportGuide.hasOffer(row.creationId)) result.put("guidePending", true)
+                        }
                     }
                     send(reply, id, result, error)
                 }

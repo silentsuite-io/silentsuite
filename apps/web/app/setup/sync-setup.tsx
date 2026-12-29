@@ -80,7 +80,7 @@ export function AndroidSyncSetup() {
   )
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col gap-6 bg-[rgb(var(--background))] px-5 py-6 text-[rgb(var(--foreground))]">
+    <main data-android-first-run className="mx-auto flex min-h-screen max-w-md flex-col gap-6 px-5 py-6 text-[rgb(var(--foreground))]">
       <header className="space-y-3">
         <span aria-hidden className="block h-14 w-14 rounded-2xl bg-[url('/logo-mark-dark.svg')] bg-cover" />
         <h1 className="text-2xl font-semibold tracking-tight">{t('welcomeTitle')}</h1>

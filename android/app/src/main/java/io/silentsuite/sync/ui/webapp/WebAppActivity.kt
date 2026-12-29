@@ -100,6 +100,7 @@ class WebAppActivity : BaseActivity() {
     private var homeStatus: WebHomeStatus? = null
     private val isInternalEntry get() = intent.component?.className == WebAppActivity::class.java.name
     internal val isHome get() = isInternalEntry && intent.getBooleanExtra(EXTRA_HOME, false)
+    override val firstRunBackground get() = isSetup
     /** The first-open sync choice of a row still in setup. Every exit reports a [SetupOutcome]. */
     internal val isSetup get() = isInternalEntry && !isHome && intent.getBooleanExtra(EXTRA_SETUP, false)
     internal val isUpgrading get() = upgrading
@@ -620,7 +621,7 @@ class WebAppActivity : BaseActivity() {
     private fun applyPageTheme(dark: Boolean) {
         webDarkTheme = dark
         val colors = pageColors(dark)
-        webView?.setBackgroundColor(ContextCompat.getColor(colors, R.color.semantic_background))
+        webView?.setBackgroundColor(if (isSetup) android.graphics.Color.TRANSPARENT else ContextCompat.getColor(colors, R.color.semantic_background))
         homeStatus?.applyColors(colors)
     }
 
