@@ -126,9 +126,9 @@
           <TextBlock Text="SCHEDULE" FontSize="11" FontWeight="SemiBold" CharacterSpacing="120"
               Foreground="{ThemeResource muted}" AutomationProperties.HeadingLevel="Level2" />
         </StackPanel>
-        <Border HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="19"
+        <Border HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="19" Padding="12,0"
             Background="{ThemeResource background}" BorderThickness="1" BorderBrush="{ThemeResource border}">
-          <CheckBox x:Name="AllDayBox" Content="All day" MinHeight="36" Padding="12,0" MinWidth="0" />
+          <CheckBox x:Name="AllDayBox" Content="All day" MinHeight="36" MinWidth="0" />
         </Border>
       </Grid>
       <Grid Style="{StaticResource ReminderRowStyle}" Padding="12" MinHeight="66">
