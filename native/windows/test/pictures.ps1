@@ -666,11 +666,20 @@ function Take-Planning {
     Wait-Id 'PlanAdd' | Out-Null
     $meeting = (Wait-Event 'Stand-up').Current.BoundingRectangle
     [Native]::Click($meeting.X + $meeting.Width / 2, $meeting.Y + 96)
+    Wait-Name 'Event added. Task still open with the label “Scheduled”.' | Out-Null
     Wait-Event 'Send the offer' | Out-Null
     Wait-For 'slot placement finished' {
         (Find-Id 'ShowScheduled').Current.IsEnabled -and -not (Find-Name 'Place Send the offer')
     } | Out-Null
     Assert (-not (Find-Id 'TitleBox') -and @(Get-Events 'Send the offer').Count -eq 1) 'armed click placed one event'
+    Wait-For 'event drawn at the clicked slot in Personal' {
+        $placed = Get-Events 'Send the offer' | Select-Object -First 1
+        if (!$placed -or $placed.Current.IsOffscreen) { return $false }
+        $box = $placed.Current.BoundingRectangle
+        $placed.Current.Name.EndsWith(', Personal') -and [Math]::Abs($box.Left - $meeting.Left) -lt 2 -and
+            [Math]::Abs($box.Top - $meeting.Top - 96) -lt 2
+    } | Out-Null
+    Take 'experimental-planning-placed'
 }
 
 function Take-ContactFields {

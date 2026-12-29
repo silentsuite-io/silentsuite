@@ -162,6 +162,11 @@ public sealed partial class MainPage
 
             submitted = true;
             var result = await core.PlanTask(owner, task.Id, task.Revision, slot);
+            // The follow-up task save can leave only a task notification. Read the
+            // calendar again after either event outcome that changes the local copy.
+            if (result.Event is (SaveResult.Saved or SaveResult.Waiting) && IsLoaded && !IsLocked
+                && ReferenceEquals(session, owner) && Current == calendar)
+                calendar.OnCoreChanged(CoreChange.Events);
             // These notices contain no item data. The account's MainPage keeps them through a lock or reauthentication.
             switch (result.Event)
             {
