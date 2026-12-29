@@ -477,7 +477,6 @@
 "kept.failed" = "The kept changes couldn’t be deleted. Check the changes before trying again.";
 
 "signup.own" = "Sign up on your server";
-"signup.hosted" = "Sign up with SilentSuite in your browser";
 "signup.link" = "Sign up";
 "signup.title" = "Create your account";
 "signup.subtitle" = "No phone number required. Just email and password.";

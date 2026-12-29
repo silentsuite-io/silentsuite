@@ -477,7 +477,6 @@
 "kept.failed" = "Die aufbewahrten Änderungen konnten nicht gelöscht werden. Prüfe sie vor einem weiteren Versuch.";
 
 "signup.own" = "Auf deinem Server registrieren";
-"signup.hosted" = "Im Browser bei SilentSuite registrieren";
 "signup.link" = "Registrieren";
 "signup.title" = "Konto erstellen";
 "signup.subtitle" = "Keine Telefonnummer nötig. E-Mail und Passwort genügen.";

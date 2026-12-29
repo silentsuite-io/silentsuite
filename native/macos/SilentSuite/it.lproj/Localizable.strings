@@ -477,7 +477,6 @@
 "kept.failed" = "Non è stato possibile eliminare le modifiche conservate. Controllale prima di riprovare.";
 
 "signup.own" = "Registrati sul tuo server";
-"signup.hosted" = "Registrati a SilentSuite nel browser";
 "signup.link" = "Registrati";
 "signup.title" = "Crea il tuo account";
 "signup.subtitle" = "Nessun numero di telefono richiesto. Bastano email e password.";

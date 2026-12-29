@@ -153,13 +153,11 @@ struct SignInView: View {
                 actions
                 if !needsCode { serverChoice(size: narrow ? .base : .xs).disabled(isBusy) }
             }
-            if !needsCode {
+            if !needsCode && !isOwnServer {
                 HStack(spacing: 4) {
-                    if !isOwnServer {
-                        Text("Don't have an account?").line(.sm).foregroundStyle(Look.muted)
-                    }
+                    Text("Don't have an account?").line(.sm).foregroundStyle(Look.muted)
                     Link(destination: Self.signup) {
-                        Text(state.language.text(isOwnServer ? "signup.hosted" : "signup.link"))
+                        Text(state.language.text("signup.link"))
                             .line(.sm).focusMark()
                     }
                     .buttonStyle(Bare())

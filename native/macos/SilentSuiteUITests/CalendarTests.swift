@@ -1224,16 +1224,17 @@ final class CalendarTests: AppTestCase {
         type("sample", into: username)
         type("made-up", into: app.secureTextFields["password"])
         XCTAssertTrue(submit.isEnabled)
+        let controls = app.descendants(matching: .any)
+        XCTAssertEqual(controls["password-help"].firstMatch.value as? String,
+                       "https://docs.silentsuite.io/user-guide/faq#can-i-reset-my-password")
+        XCTAssertEqual(controls["signup"].firstMatch.value as? String, "https://app.silentsuite.io/signup/")
         app.buttons["Own server"].click()
         XCTAssertTrue(server.waitForExistence(timeout: 5))
         XCTAssertFalse(submit.isEnabled)
         type("https://sync.example.com/Team/", into: server)
         XCTAssertTrue(submit.isEnabled)
         // Inspect the destinations without opening a browser or sending the test credentials.
-        let controls = app.descendants(matching: .any)
-        XCTAssertEqual(controls["password-help"].firstMatch.value as? String,
-                       "https://docs.silentsuite.io/user-guide/faq#can-i-reset-my-password")
-        XCTAssertEqual(controls["signup"].firstMatch.value as? String, "https://app.silentsuite.io/signup/")
+        XCTAssertFalse(controls["signup"].firstMatch.exists)
         app.buttons["signup-own"].click()
         let signupServer = app.textFields["signup-server"]
         XCTAssertTrue(signupServer.waitForExistence(timeout: 5))
