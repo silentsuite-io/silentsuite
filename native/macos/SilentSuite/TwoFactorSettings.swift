@@ -16,6 +16,7 @@ struct TwoFactorSettings: View {
         case confirmed(TwoFactorStatus)
     }
 
+    @State private var flow: TwoFactorFlow?
     @State private var refresh = 0
     @State private var response: (key: Request, check: Check)?
 
@@ -55,6 +56,72 @@ struct TwoFactorSettings: View {
 
     var body: some View {
         let key = request
+        VStack(alignment: .leading, spacing: 12) {
+            // Do not show the old status behind a successful setup. Wait until the user
+            // has saved the codes before a new read could end the session.
+            if let flow, flow.current, !flow.codes.isEmpty {
+                Text(language.text("twoFactor.on")).line(.xs, .medium).foregroundStyle(Look.primaryText)
+            } else {
+                statusRow(key)
+                if let key, case .confirmed(let status) = check(for: key),
+                   TwoFactorFlow.selfHosted(key.session), status.enabled || status.enrollmentAvailable {
+                    if TwoFactorFlow.available(model, state, session: key.session) {
+                        HStack(spacing: 8) {
+                            if status.enabled {
+                                action(.replace, status, key)
+                                action(.disable, status, key)
+                            } else {
+                                action(.enable, status, key)
+                            }
+                        }
+                    } else {
+                        Text(language.text("twoFactor.wait")).paragraph(.xs).foregroundStyle(Look.muted)
+                    }
+                }
+            }
+            if flow == nil, let key, let notice = model.preferences.twoFactorNotice {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(language.text(notice)).paragraph(.sm)
+                        .accessibilityIdentifier("two-factor-notice")
+                    Button {
+                        if request == key { model.preferences.twoFactorNotice = nil }
+                    } label: {
+                        Text(language.text("twoFactor.close"))
+                    }.buttonStyle(WebButton(isSmall: true))
+                }
+            }
+        }
+        .task(id: key) { await load(key) }
+        .sheet(item: $flow) { item in
+            TwoFactorSheet(flow: item)
+        }
+        .onChange(of: flow?.closed) {
+            guard let flow, flow.closed else { return }
+            if flow.needsReload { refresh += 1 }
+            self.flow = nil
+        }
+        .onDisappear {
+            flow?.close()
+            flow = nil
+        }
+    }
+
+    private func action(_ action: TwoFactorFlow.Action, _ status: TwoFactorStatus, _ key: Request) -> some View {
+        Button {
+            guard flow == nil, !state.navigationBlocked, request == key,
+                  case .confirmed(let current) = check(for: key), current == status,
+                  TwoFactorFlow.available(model, state, session: key.session) else { return }
+            let item = TwoFactorFlow(model: model, state: state, session: key.session, status: current, action: action)
+            state.securitySheet = item.id
+            flow = item
+        } label: {
+            Text(language.text(action.title))
+        }
+        .buttonStyle(WebButton(kind: action == .enable ? .main : .quiet, isSmall: true))
+        .accessibilityIdentifier("two-factor-" + action.rawValue)
+    }
+
+    private func statusRow(_ key: Request?) -> some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 switch check(for: key) {
@@ -70,13 +137,15 @@ struct TwoFactorSettings: View {
                 case .confirmed(let status):
                     confirmed(status)
                 }
-                Text(language.text("Manage authenticator codes and recovery codes in the web app."))
-                    .paragraph(.xs).foregroundStyle(Look.muted)
+                if !TwoFactorFlow.selfHosted(model.session) {
+                    Text(language.text("Manage authenticator codes and recovery codes in the web app."))
+                        .paragraph(.xs).foregroundStyle(Look.muted)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let key {
                 Button {
-                    guard key == request, response?.key == key else { return }
+                    guard flow == nil, key == request, response?.key == key else { return }
                     refresh += 1
                 } label: {
                     HStack(spacing: 6) {
@@ -85,11 +154,10 @@ struct TwoFactorSettings: View {
                     }
                 }
                 .buttonStyle(WebButton(isSmall: true))
-                .disabled(response?.key != key)
+                .disabled(flow != nil || response?.key != key)
                 .accessibilityIdentifier("two-factor-refresh")
             }
         }
-        .task(id: key) { await load(key) }
     }
 
     @ViewBuilder private func confirmed(_ status: TwoFactorStatus) -> some View {
@@ -100,7 +168,7 @@ struct TwoFactorSettings: View {
             Text(language.text("Recovery codes left: \(count)")).paragraph(.xs)
                 .accessibilityIdentifier("two-factor-count")
             if status.recoveryCodesRemaining <= 2 {
-                Text(language.text("twoFactor.low")).paragraph(.xs)
+                Text(language.text(TwoFactorFlow.selfHosted(model.session) ? "twoFactor.lowHere" : "twoFactor.low")).paragraph(.xs)
             }
         } else {
             Text(language.text("twoFactor.off")).line(.xs, .medium)

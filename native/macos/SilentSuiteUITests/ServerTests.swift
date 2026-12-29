@@ -1481,8 +1481,31 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(text("An authenticator code protects sign-in, and your password still unlocks your encrypted data.",
                            in: app).exists)
         XCTAssertFalse(app.staticTexts["two-factor-count"].exists)
-        XCTAssertFalse(app.buttons["Turn on"].exists)
+        let turnOn = app.buttons["two-factor-enable"]
+        XCTAssertTrue(turnOn.waitForExistence(timeout: 30))
+        XCTAssertEqual(turnOn.label, "Turn on")
+        XCTAssertFalse(app.buttons["two-factor-replace"].exists)
+        XCTAssertFalse(app.buttons["two-factor-disable"].exists)
         try signal("security-loaded", expecting: "1,0")
+
+        // Stop at the explanation. Never initiate enrollment in a UI test or its attachments.
+        let cancelSetup = app.buttons["two-factor-cancel"]
+        for keyboard in [true, false] {
+            turnOn.click()
+            XCTAssertTrue(cancelSetup.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["two-factor-sessions"].exists)
+            XCTAssertTrue(text("This change signs you out of all other sessions. You’ll also need to sign in again on this Mac when the current session expires.",
+                               in: app).exists)
+            XCTAssertEqual(app.checkBoxes["two-factor-understand"].value as? Int, 0)
+            XCTAssertTrue(app.buttons["two-factor-submit"].exists)
+            XCTAssertFalse(app.buttons["two-factor-submit"].isEnabled)
+            XCTAssertFalse(app.sheets.secureTextFields.firstMatch.exists)
+            if keyboard { app.typeKey(.escape, modifierFlags: []) } else { cancelSetup.click() }
+            XCTAssertTrue(cancelSetup.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(off.exists)
+            XCTAssertFalse(app.staticTexts["two-factor-notice"].exists)
+        }
+        try signal("security-cancelled", expecting: "1,0")
         let refreshStatus = app.buttons["two-factor-refresh"]
         refreshStatus.click()
         XCTAssertTrue(refreshStatus.wait(for: \.isEnabled, toEqual: true, timeout: 30))

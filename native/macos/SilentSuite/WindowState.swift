@@ -96,7 +96,10 @@ final class WindowState {
     var choosingFreePlan = false
     var planningBusy = false
     var sendingInvitation = false
-    var navigationBlocked: Bool { choosingFreePlan || planningBusy || sendingInvitation }
+    // The modal sheet must stay interactive until recovery codes have been acknowledged.
+    var securitySheet: UUID?
+    var contentBlocked: Bool { choosingFreePlan || planningBusy || sendingInvitation }
+    var navigationBlocked: Bool { contentBlocked || securitySheet != nil }
     var hasQuickTaskDraft = false
     var area = WindowArea.calendar {
         didSet {

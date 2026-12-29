@@ -66,8 +66,8 @@ private struct RootView: View {
             case .signedIn, .ended:
                 if model.listChoices.ready || model.listChoices.failed || model.hasEnded || model.isLocked || state.editor != nil {
                     CalendarWindow(model: model, state: state)
-                        .disabled(model.offlineCopyTarget != nil || state.navigationBlocked)
-                        .allowsHitTesting(model.offlineCopyTarget == nil && !state.navigationBlocked)
+                        .disabled(model.offlineCopyTarget != nil || state.contentBlocked)
+                        .allowsHitTesting(model.offlineCopyTarget == nil && !state.contentBlocked)
                 } else {
                     StartView()
                 }
@@ -164,7 +164,8 @@ private struct MenuCommands: Commands {
             .disabled(isOff)
             SettingsLink { Text(state.language.string("Reminders") + "…") }
                 .keyboardShortcut(",", modifiers: [.command, .option])
-                .disabled(state.planningBusy || state.sendingInvitation || model.importID != nil || state.firstImport != nil)
+                .disabled(state.planningBusy || state.sendingInvitation || state.securitySheet != nil ||
+                          model.importID != nil || state.firstImport != nil)
         }
         CommandGroup(replacing: .appTermination) {
             Button("Quit \(AppInfo.name)") { delegate.quit() }

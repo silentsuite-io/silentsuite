@@ -44,6 +44,17 @@ final class SettingsPageTests: AppTestCase {
         let unavailable = app.staticTexts["two-factor-unavailable"]
         let refresh = app.buttons["two-factor-refresh"]
 
+        func noManagement() {
+            XCTAssertFalse(app.buttons["two-factor-enable"].exists)
+            XCTAssertFalse(app.buttons["two-factor-replace"].exists)
+            XCTAssertFalse(app.buttons["two-factor-disable"].exists)
+        }
+
+        app.typeKey(",", modifierFlags: .command)
+        app.buttons["settings-security"].click()
+        XCTAssertTrue(off.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Turn on"].exists)
+        noManagement()
         signInToTwoFactorDemo(app)
         app.typeKey(",", modifierFlags: .command)
         XCTAssertTrue(app.buttons["settings-security"].waitForExistence(timeout: 5))
@@ -54,6 +65,7 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertFalse(off.exists)
         XCTAssertFalse(app.buttons["Turn off"].exists)
         XCTAssertFalse(app.buttons["New recovery codes"].exists)
+        noManagement()
         activate("two-factor-refresh", in: app)
         XCTAssertTrue(count.waitForExistence(timeout: 5))
         XCTAssertTrue(text("Recovery codes left: 10", in: app).exists)
@@ -70,6 +82,7 @@ final class SettingsPageTests: AppTestCase {
         open("offline")
         XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["two-factor-unsupported"].exists)
+        noManagement()
         XCTAssertFalse(count.exists)
         XCTAssertFalse(on.exists)
         XCTAssertFalse(off.exists)
@@ -81,9 +94,11 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertFalse(unavailable.exists)
         XCTAssertFalse(count.exists)
         XCTAssertFalse(app.buttons["Turn on"].exists)
+        noManagement()
         open("unconfirmed")
         XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
         XCTAssertFalse(refresh.exists)
+        noManagement()
         XCTAssertFalse(off.exists)
         app.typeKey("1", modifierFlags: [.command, .option])
         changeAccount(to: "locked", shows: nil, in: app)
@@ -91,6 +106,7 @@ final class SettingsPageTests: AppTestCase {
         app.typeKey(",", modifierFlags: .command)
         XCTAssertFalse(app.buttons["settings-security"].exists)
         XCTAssertFalse(refresh.exists)
+        noManagement()
         XCTAssertFalse(count.exists)
     }
 
