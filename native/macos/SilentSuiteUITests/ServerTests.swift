@@ -1669,6 +1669,7 @@ final class ServerTests: AppTestCase {
         type("not-the-password", into: app.secureTextFields["password"])
         app.buttons["Sign In"].click()
         waitForProblem(containing: "Wrong email", in: app)
+        try signal("connections-start")
 
         type(password, into: app.secureTextFields["password"])
         app.buttons["Sign In"].click()
@@ -1677,6 +1678,7 @@ final class ServerTests: AppTestCase {
 
         // Nobody asks for this sync. The core looks for changes every 30 seconds.
         XCTAssertTrue(event("Second", in: app).waitForExistence(timeout: 90), app.debugDescription)
+        try signal("connections-read", expecting: "1")
 
         create("Third", in: app)
         pick("30 minutes before", from: "event-reminder", in: app)

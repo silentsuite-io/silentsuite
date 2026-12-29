@@ -215,6 +215,10 @@ try {
   for (const step of ['cancelled', 'verified', 'sent', 'multiple', 'refreshed']) {
     actions.set(prefix + 'sharing-' + step, invites)
   }
+  let connectionsStart
+  actions.set(prefix + 'connections-start', () => { connectionsStart = requests().length })
+  actions.set(prefix + 'connections-read', () => String(requests().slice(connectionsStart).filter(request =>
+    request.authenticated && request.method === 'POST' && request.path === '/api/v1/hosted-caldav/sources').length))
   let securityStart
   actions.set(prefix + 'security-start', () => { securityStart = requests().length })
   for (const step of ['loaded', 'cancelled', 'refreshed']) {

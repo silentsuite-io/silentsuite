@@ -239,6 +239,7 @@ final class AppModel {
             case .sync:
                 let last = sync?.lastSynced
                 await readSync()
+                discoverConnections()
                 refreshAccessNotices()
                 if sync?.lastSynced != last { preferences.read(self) }
                 if !listChoices.failed { await listChoices.load(self) }
@@ -285,6 +286,7 @@ final class AppModel {
                 preferences = AccountPreferences()
                 clearContacts()
             }
+            discoverConnections()
             refreshAccessNotices()
             await listChoices.load(self)
             if account != nil { preferences.read(self) }
@@ -314,6 +316,25 @@ final class AppModel {
             if !reminders.areShown { needs.insert(.noReminders) }
         }
         if !needs.isSubset(of: before) { showWindow() }
+    }
+
+    // Discover sources once after login or unlock. The core schedules later
+    // refreshes only if this server supports connected calendars.
+    private var connectionsOwner: Account?
+
+    private func discoverConnections() {
+        guard let account, case .signedIn(_, _, _, let access, _) = session,
+              access != .unconfirmed, !isLocked else {
+            connectionsOwner = nil
+            return
+        }
+        guard connectionsOwner != account, sync?.phase == .idle, sync?.lastSynced != nil else { return }
+        connectionsOwner = account
+        Task { [weak self] in
+            guard let self, self.connectionsOwner == account, self.account == account,
+                  !self.isLocked, !self.hasEnded else { return }
+            _ = try? await self.client.calendarConnections()
+        }
     }
 
     private func readSync() async {
