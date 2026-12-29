@@ -1092,6 +1092,7 @@ final class CalendarTests: AppTestCase {
         waitForProblem(containing: "Sign out first", in: app)
         XCTAssertFalse(app.buttons["signin-theme"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["signup"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["signup-own"].exists)
 
         // Quitting asks over the editor too.
         app.buttons["cancel-sign-in"].click()
@@ -1201,9 +1202,63 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(controls["password-help"].firstMatch.value as? String,
                        "https://docs.silentsuite.io/user-guide/faq#can-i-reset-my-password")
         XCTAssertEqual(controls["signup"].firstMatch.value as? String, "https://app.silentsuite.io/signup/")
+        app.buttons["signup-own"].click()
+        let signupServer = app.textFields["signup-server"]
+        XCTAssertTrue(signupServer.waitForExistence(timeout: 5))
+        XCTAssertEqual(signupServer.value as? String, "https://sync.example.com/Team/")
+        XCTAssertFalse(app.buttons["submit"].exists)
+        app.buttons["signup-cancel"].click()
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled, "Opening signup must clear the login password")
         app.buttons["use-hosted"].click()
         XCTAssertTrue(server.waitForNonExistence(timeout: 5))
         XCTAssertEqual(username.value as? String, "sample")
+    }
+
+    func testOwnServerSignupValidationWithoutSubmitting() {
+        let app = launchDemo()
+        signOut(app)
+        XCTAssertTrue(app.buttons["Own server"].waitForExistence(timeout: 5))
+        let open = app.buttons["signup-own"]
+        XCTAssertFalse(open.exists)
+        XCTAssertEqual(app.descendants(matching: .any)["signup"].firstMatch.value as? String,
+                       "https://app.silentsuite.io/signup/")
+        enterOwnServer("https://SERVER.SILENTSUITE.IO.:443/path", in: app)
+        XCTAssertFalse(open.isEnabled)
+        type("https://sync.example.com", into: app.textFields["server"])
+        open.click()
+        let server = app.textFields["signup-server"]
+        XCTAssertTrue(server.waitForExistence(timeout: 5))
+        let create = app.buttons["signup-create"]
+        let error = app.staticTexts["signup-error"]
+        let remember = app.checkBoxes["signup-remember"]
+        XCTAssertEqual(remember.value as? Int, 1)
+        remember.click()
+        XCTAssertEqual(remember.value as? Int, 0)
+        XCTAssertFalse(create.isEnabled)
+        type("http://sync.example.com", into: server)
+        XCTAssertTrue(error.waitForExistence(timeout: 5))
+        type("https://silentsuite.io", into: server)
+        XCTAssertTrue(text("Sign up with SilentSuite in your browser.", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(create.isEnabled)
+        type("https://sync.example.com", into: server)
+        XCTAssertTrue(error.waitForNonExistence(timeout: 5))
+        let email = app.textFields["signup-email"]
+        type("invalid", into: email)
+        XCTAssertTrue(text("Enter a valid email address.", in: app).waitForExistence(timeout: 5))
+        type("Example@EXAMPLE.com", into: email)
+        let repeatEmail = app.textFields["signup-confirmEmail"]
+        type("different@example.com", into: repeatEmail)
+        XCTAssertTrue(text("Email addresses do not match.", in: app).waitForExistence(timeout: 5))
+        type(" example@example.com ", into: repeatEmail)
+        XCTAssertTrue(error.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(create.isEnabled)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(create.exists)
+        XCTAssertFalse(create.isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertFalse(server.exists)
     }
 
     func testSignOutAndIn() {

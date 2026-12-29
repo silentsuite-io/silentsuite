@@ -174,7 +174,7 @@ private struct MenuCommands: Commands {
             .disabled(isOff)
             SettingsLink { Text(state.language.string("Reminders") + "…") }
                 .keyboardShortcut(",", modifiers: [.command, .option])
-                .disabled(state.planningBusy || state.sendingInvitation || state.changingBirthdays ||
+                .disabled(state.registering || state.planningBusy || state.sendingInvitation || state.changingBirthdays ||
                           state.changingNoteLinks || state.securitySheet != nil || state.deletingKeptChanges ||
                           model.importID != nil || state.firstImport != nil)
         }

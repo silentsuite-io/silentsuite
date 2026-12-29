@@ -17,6 +17,8 @@ struct SignInView: View {
     /// While something is on top of it, Escape and Return must not reach its buttons.
     var isCovered = false
 
+    @State private var showsSignup = false
+    @State private var signupNotice: LocalizedStringResource?
     @State private var isOwnServer = false
     @State private var server = ""
     @State private var username = ""
@@ -31,7 +33,7 @@ struct SignInView: View {
     @FocusState private var focus: Field?
     @State private var layers = Layers()
 
-    private enum Field { case server, username, password, code }
+    private enum Field { case server, username, password, code, signup }
 
     init(model: AppModel, state: WindowState, selectTheme: ((Theme) -> Void)? = nil, editing: Bool = false,
          isCovered: Bool = false, close: (() -> Void)? = nil) {
@@ -99,46 +101,80 @@ struct SignInView: View {
             let narrow = window.size.width <= 768
             ScrollView {
                 VStack(spacing: 24) {
-                    header(selectTheme)
-                    VStack(spacing: 24) {
-                        VStack(spacing: 8) {
-                            Text(needsCode ? "Two-factor authentication" : "Welcome back")
-                                .line(.xl, .semibold).accessibilityAddTraits(.isHeader)
-                            Text("Log in to your encrypted workspace").line(.sm).foregroundStyle(Look.muted)
-                        }
-                        VStack(spacing: 16) {
-                            if needsCode {
-                                // Keep the field above the error, clear of the system's code suggestions.
-                                Form { codeFields }.disabled(isBusy)
-                                errorMessage
-                            } else {
-                                errorMessage
-                                credentials(size: narrow ? .base : .sm).disabled(isBusy)
+                    header(selectTheme).disabled(state.registering)
+                    Group {
+                        if showsSignup && isOwnServer && model.session == .signedOut {
+                            SignUpView(model: model, state: state, server: server, remember: keepsSession,
+                                       cancel: { showsSignup = false }) { url, email, remember, notice in
+                                server = url
+                                username = email
+                                keepsSession = remember
+                                signupNotice = notice
+                                showsSignup = false
                             }
-                            actions
-                            if !needsCode { serverChoice(size: narrow ? .base : .xs).disabled(isBusy) }
-                        }
-                        if !needsCode {
-                            HStack(spacing: 4) {
-                                Text("Don't have an account?").line(.sm).foregroundStyle(Look.muted)
-                                Link(destination: Self.signup) { Text("Sign up").line(.sm).focusMark() }
-                                    .buttonStyle(Bare())
-                                    .foregroundStyle(Look.primaryText)
-                                    .accessibilityIdentifier("signup")
-                                    .accessibilityValue(Text(verbatim: Self.signup.absoluteString))
-                            }
+                        } else {
+                            login(narrow: narrow)
                         }
                     }
                     .frame(width: 448)
-                    .padding(.vertical, 33)
+                    .padding(.vertical, showsSignup ? 24 : 33)
                     .frame(width: 640)
                     .background(card)
                 }
                 .padding(.vertical, 40)
                 .frame(maxWidth: .infinity, minHeight: window.size.height)
             }
+            .id(showsSignup)
             .scrollBounceBehavior(.basedOnSize)
             .background(SignInBackdrop())
+        }
+    }
+
+    private func login(narrow: Bool) -> some View {
+        VStack(spacing: 24) {
+            VStack(spacing: 8) {
+                Text(needsCode ? "Two-factor authentication" : "Welcome back")
+                    .line(.xl, .semibold).accessibilityAddTraits(.isHeader)
+                Text("Log in to your encrypted workspace").line(.sm).foregroundStyle(Look.muted)
+            }
+            VStack(spacing: 16) {
+                if needsCode {
+                    // Keep the field above the error, clear of the system's code suggestions.
+                    Form { codeFields }.disabled(isBusy)
+                    errorMessage
+                } else {
+                    if let signupNotice, problem == nil {
+                        Text(state.language.text(signupNotice)).paragraph(.sm, .medium)
+                            .accessibilityIdentifier("signup-notice")
+                    }
+                    errorMessage
+                    credentials(size: narrow ? .base : .sm).disabled(isBusy)
+                }
+                actions
+                if !needsCode { serverChoice(size: narrow ? .base : .xs).disabled(isBusy) }
+            }
+            if !needsCode {
+                HStack(spacing: 4) {
+                    if !isOwnServer {
+                        Text("Don't have an account?").line(.sm).foregroundStyle(Look.muted)
+                    }
+                    Link(destination: Self.signup) {
+                        Text(state.language.text(isOwnServer ? "signup.hosted" : "signup.link"))
+                            .line(.sm).focusMark()
+                    }
+                    .buttonStyle(Bare())
+                    .foregroundStyle(Look.primaryText)
+                    .accessibilityIdentifier("signup")
+                    .accessibilityValue(Text(verbatim: Self.signup.absoluteString))
+                }
+            }
+        }
+        .disabled(state.registering)
+        .onChange(of: server) { _, _ in signupNotice = nil }
+        .onChange(of: username) { _, _ in signupNotice = nil }
+        .onAppear {
+            if signupNotice != nil { focus = .password }
+            else if isOwnServer { focus = .signup }
         }
     }
 
@@ -263,7 +299,40 @@ struct SignInView: View {
     }
 
     @ViewBuilder private func serverChoice(size: TextSize) -> some View {
+        HStack {
+            serverDisclosure
+            Spacer()
+            if isOwnServer, model.session == .signedOut, signupNotice == nil {
+                Button {
+                    guard !isBusy, !needsCode, !state.navigationBlocked, !state.isAskingToQuit,
+                          model.session == .signedOut, isOwnServer, !SignUpView.isHosted(server) else { return }
+                    password = ""
+                    code = ""
+                    showsPassword = false
+                    problem = nil
+                    focus = nil
+                    showsSignup = true
+                } label: {
+                    Text(state.language.text("signup.own")).line(.sm, .medium).focusMark()
+                }
+                .buttonStyle(Bare())
+                .foregroundStyle(Look.primaryText)
+                .accessibilityIdentifier("signup-own")
+                .focused($focus, equals: .signup)
+                .disabled(SignUpView.isHosted(server))
+            }
+        }
+        if isOwnServer {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Own server URL").line(.xs, .medium).foregroundStyle(Look.muted)
+                credential(.server, size: size) { serverInput }
+            }
+        }
+    }
+
+    private var serverDisclosure: some View {
         Button {
+            signupNotice = nil
             isOwnServer.toggle()
             focus = isOwnServer ? .server : .username
         } label: {
@@ -278,13 +347,6 @@ struct SignInView: View {
         .buttonStyle(Bare())
         .accessibilityIdentifier(isOwnServer ? "use-hosted" : "Own server")
         .help(isOwnServer ? "Use SilentSuite" : "Sign in to your own server")
-        .frame(maxWidth: .infinity, alignment: .leading)
-        if isOwnServer {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Own server URL").line(.xs, .medium).foregroundStyle(Look.muted)
-                credential(.server, size: size) { serverInput }
-            }
-        }
     }
 
     @ViewBuilder private var errorMessage: some View {
@@ -311,7 +373,7 @@ struct SignInView: View {
                     .accessibilityIdentifier("cancel-sign-in")
             }
             Button {
-                guard !isBusy, !reviewing, !state.isAskingToQuit else { return }
+                guard !isBusy, !reviewing, !showsSignup, !state.registering, !state.isAskingToQuit else { return }
                 isBusy = true
                 Task { await submit() }
             } label: {

@@ -569,6 +569,27 @@ final class KeyboardTests: AppTestCase {
         XCTAssertEqual(problems, [])
     }
 
+    func testOwnServerSignupByKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        signOut(app)
+        let own = app.buttons["Own server"]
+        XCTAssertTrue(own.waitForExistence(timeout: 5))
+        own.click()
+        waitForFocus("server")
+        app.typeKey(.tab, modifierFlags: .shift)
+        waitForFocus("signup-own")
+        app.typeKey(.space, modifierFlags: [])
+        waitForFocus("signup-server")
+        for field in ["email", "confirmEmail", "password", "confirmPassword"] {
+            app.typeKey(.tab, modifierFlags: [])
+            waitForFocus("signup-" + field)
+        }
+        XCTAssertFalse(app.buttons["signup-create"].isEnabled)
+        app.typeKey(.escape, modifierFlags: [])
+        waitForFocus("signup-own")
+        XCTAssertFalse(app.buttons["signup-create"].exists)
+    }
+
     func testSignIn() throws {
         let app = launchDemo()
         signOut(app)

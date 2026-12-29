@@ -103,6 +103,7 @@ final class WindowState {
     var changingBirthdays = false
     var changingNoteLinks = false
     var deletingKeptChanges = false
+    var registering = false
     var linkedNote: (owner: ObjectIdentifier, id: String)?
     var linkedContact: (owner: ObjectIdentifier, id: String)?
     // The modal sheet must stay interactive until recovery codes have been acknowledged.
@@ -118,7 +119,7 @@ final class WindowState {
         return original
     }
 
-    var contentBlocked: Bool { choosingFreePlan || planningBusy || sendingInvitation || changingBirthdays || changingNoteLinks }
+    var contentBlocked: Bool { registering || choosingFreePlan || planningBusy || sendingInvitation || changingBirthdays || changingNoteLinks }
     var navigationBlocked: Bool { contentBlocked || securitySheet != nil || deletingKeptChanges }
     var hasQuickTaskDraft = false
     var area = WindowArea.calendar {
