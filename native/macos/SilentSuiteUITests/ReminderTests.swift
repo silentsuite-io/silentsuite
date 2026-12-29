@@ -135,6 +135,11 @@ final class ReminderTests: AppTestCase {
         let app = launchDemo()
         // Nothing is stored for this one.
         changeAccount(to: "somebody", remember: false, in: app)
+        // System notifications can cover Check Again indefinitely. Leave the right side of the
+        // display clear so the test still verifies the actual button is hittable.
+        let edge = app.windows["main"].coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+            .withOffset(CGVector(dx: -1, dy: 0))
+        edge.click(forDuration: 0.2, thenDragTo: edge.withOffset(CGVector(dx: -410, dy: 0)))
         turnRemindersOn(app)
         // The core keeps this change, so hiding the window loses nothing.
         create("unconfirmed", in: app)

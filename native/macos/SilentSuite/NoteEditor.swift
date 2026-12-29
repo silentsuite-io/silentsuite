@@ -127,7 +127,7 @@ struct NoteEditor: View {
     @ViewBuilder private var fields: some View {
         @Bindable var session = note
         NoteToolbar {
-            if inline && note.offersMove {
+            if inline && note.canChooseNotebook {
                 movePicker
             } else if note.id == nil && !note.conflict && note.books.count > 1 {
                 Picker("Notebook", selection: $session.draft.notebookId) {
@@ -157,7 +157,7 @@ struct NoteEditor: View {
             if inline { actions }
         }
         if note.queued { status.paragraph(.xs).foregroundStyle(Look.muted) }
-        if inline && note.offersMove, let destination = note.moveTarget {
+        if inline && note.canChooseNotebook, let destination = note.moveTarget {
             HStack {
                 Text("Move to “\(destination.name)”?").paragraph(.sm)
                 Spacer()
@@ -170,6 +170,7 @@ struct NoteEditor: View {
                     .buttonStyle(WebButton(kind: .main))
                     .focused($focus, equals: .move)
                     .accessibilityIdentifier("move-note")
+                    .disabled(!note.offersMove)
                     .onKeyPress(.return) { move(); return .handled }
             }
             .disabled(covered)
@@ -247,7 +248,7 @@ struct NoteEditor: View {
     }
 
     private func move() {
-        guard !covered, note.moveTarget != nil else { return }
+        guard !covered, note.offersMove, note.moveTarget != nil else { return }
         Task {
             guard !covered, state.activeNote === note else { return }
             refocusNotebook = true
@@ -335,7 +336,7 @@ struct NoteEditor: View {
                 }
             }
             .buttonStyle(WebButton(kind: inline ? .outline : .main))
-            .keyboardShortcut(note.moveTarget == nil || !note.offersMove ? .cancelAction : nil)
+            .keyboardShortcut(note.moveTarget == nil || !note.canChooseNotebook ? .cancelAction : nil)
             .disabled(note.deleting)
         }
         .disabled(covered)

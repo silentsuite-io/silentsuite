@@ -206,6 +206,13 @@ extension NoteSession {
         return MoveRequest(books: visible, generation: model.notesGeneration, source: saved.notebookId)
     }
 
+    // A note save changes the generation even when the visible notebooks are identical.
+    // Keep an open popup mounted during that check. Only the fresh result can authorize Move.
+    var canChooseNotebook: Bool {
+        guard let request = moveRequest, let checked else { return false }
+        return checked.source == request.source && checked.books == request.books && moveBooks.count > 1
+    }
+
     var offersMove: Bool {
         guard let request = moveRequest else { return false }
         return checked == request && moveBooks.count > 1
@@ -213,7 +220,7 @@ extension NoteSession {
 
     func chooseNotebook(_ id: String?) {
         guard !moving else { return }
-        moveTarget = offersMove ? moveBooks.first { $0.id == id && $0.id != saved.notebookId } : nil
+        moveTarget = canChooseNotebook ? moveBooks.first { $0.id == id && $0.id != saved.notebookId } : nil
         moveError = nil
     }
 
@@ -301,6 +308,10 @@ extension NoteSession {
                 return false
             }
             let result = try await client.moveNote(noteId: id, revision: revision, notebookId: destination.id)
+            // Autosave may have finished before confirmation. Exercise the busy state on the move itself.
+            if CommandLine.arguments.contains("--demo") && CommandLine.arguments.contains("--slow-note-response") {
+                try? await Task.sleep(for: .seconds(3))
+            }
             switch result {
             case .conflict:
                 moveError = stale

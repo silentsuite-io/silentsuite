@@ -221,8 +221,21 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
     }
 
+    private var notebookMoveOwner: String?
+
+    override func tearDown() async throws {
+        try await super.tearDown() // Capture the original failure before leaving the fixture.
+        guard let notebookMoveOwner, notebookMoveOwner.hasSuffix("@example.test"),
+              let testRun, testRun.totalFailureCount > 0 else { return }
+        // A failed move can leave a menu open and a remembered account for the next server test.
+        let app = launch()
+        guard app.menuBars.menuItems[notebookMoveOwner].firstMatch.waitForExistence(timeout: 10) else { return }
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     func testVerifyNotebookMove() throws {
-        _ = try setting("NOTE_MOVE_USER")
+        let owner = try setting("NOTE_MOVE_USER")
         let app = launch()
         try signIn(app, user: "NOTE_MOVE_USER")
         let notes = app.buttons["Notes"].firstMatch
@@ -242,10 +255,19 @@ final class ServerTests: AppTestCase {
             XCTAssertTrue(picker.waitForExistence(timeout: 30), app.debugDescription)
             XCTAssertEqual(picker.value as? String, notebook)
         }
+        func chooseDestination(_ destination: String) {
+            picker.click()
+            // AppKit tracks the open menu while autosave refreshes the editor's accessibility tree.
+            let choice = app.menuItems[destination].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 10), app.debugDescription)
+            choice.click()
+            XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+            XCTAssertTrue(confirm.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            XCTAssertEqual(picker.value as? String, destination)
+        }
         func move(to destination: String) {
             XCTAssertTrue(picker.waitForExistence(timeout: 30))
-            pick(destination, from: "move-notebook", in: app)
-            XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+            chooseDestination(destination)
             confirm.click()
             XCTAssertTrue(confirm.waitForNonExistence(timeout: 10))
             XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 60))
@@ -259,6 +281,7 @@ final class ServerTests: AppTestCase {
         }
 
         XCTAssertTrue(noteRow("fixture", in: app).waitForExistence(timeout: 60))
+        notebookMoveOwner = owner
         app.buttons["Add notebook"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
@@ -275,7 +298,7 @@ final class ServerTests: AppTestCase {
             format: "identifier == 'note-row' AND value CONTAINS 'Changed by another client'")).firstMatch
         XCTAssertTrue(updated.waitForExistence(timeout: 90), app.debugDescription)
         XCTAssertTrue(picker.waitForExistence(timeout: 30))
-        pick("Trips", from: "move-notebook", in: app)
+        chooseDestination("Trips")
         confirm.click()
         XCTAssertTrue(app.staticTexts["note-move-error"].waitForExistence(timeout: 30))
         XCTAssertTrue(picker.waitForExistence(timeout: 30))

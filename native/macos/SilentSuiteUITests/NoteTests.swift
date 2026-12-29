@@ -95,6 +95,7 @@ final class NoteTests: AppTestCase {
         type("## Team itinerary", into: body)
         pick("Work", from: "move-notebook", in: app)
         XCTAssertTrue(move.waitForExistence(timeout: 5))
+        XCTAssertTrue(move.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         move.click()
         let done = app.buttons["Done"].firstMatch
         XCTAssertTrue(text("Moving…", in: app).waitForExistence(timeout: 5))
@@ -248,7 +249,8 @@ final class NoteTests: AppTestCase {
         let search = app.textFields["search"]
         for shortcut in [false, true] {
             XCTAssertTrue(trip.waitForExistence(timeout: 5))
-            type("plan", into: search)
+            // Lisbon also matches "plan" in its Markdown heading.
+            type("planning", into: search)
             XCTAssertTrue(trip.waitForNonExistence(timeout: 5))
             XCTAssertTrue(plan.waitForExistence(timeout: 5))
             plan.click()
