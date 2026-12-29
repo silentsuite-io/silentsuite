@@ -223,6 +223,111 @@ fn an_event_from_another_client_is_shown() {
     block_on(client.sign_out(false)).unwrap();
 }
 
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn encrypted_calendar_follows_its_control_and_private_audience() {
+    const OWNER: &str = "replica-owner@example.test";
+    const GUEST: &str = "replica-reader@example.test";
+    const TITLE: &str = "Review the workshop agenda";
+    let date = CivilDate {
+        year: 2026,
+        month: 3,
+        day: 24,
+    };
+    other_client(OWNER, &["signup"], "");
+    other_client(OWNER, &["add"], &event("Ordinary appointment", ""));
+    other_client(OWNER, &["replica", "create"], "");
+    let client = open(&data_folder(OWNER), &Arc::default());
+    let login = sign_in(&client, OWNER, setting("SS_FIXTURE_PASSWORD"));
+    assert_eq!(login, Ok(SignInStep::Done));
+    let ordinary = [(2, "Ordinary appointment".to_owned())];
+    wait_until("ordinary calendar sync", || week(&client) == ordinary);
+
+    let refresh = || {
+        wait_until("idle before discovery", || phase(&client) == SyncPhase::Idle);
+        // An own server need not offer the hosted calendar endpoint.
+        let _ = block_on(client.calendar_connections()).unwrap();
+    };
+    let calendars = || block_on(client.calendars()).unwrap();
+    let replica = || {
+        calendars()
+            .into_iter()
+            .find(|c| c.provider.as_ref().is_some_and(|p| p.replica.is_some()))
+    };
+    let visits = || {
+        let days = block_on(client.days(date, 1, BERLIN.to_owned())).unwrap();
+        days.into_iter()
+            .flat_map(|day| day.occurrences)
+            .collect::<Vec<_>>()
+    };
+    refresh();
+    wait_until("private replica and workshop", || {
+        replica().is_some() && !visits().is_empty()
+    });
+    let calendar = replica().unwrap();
+    assert!(!calendar.can_write);
+    let status = calendar.provider.unwrap().replica.unwrap();
+    assert_eq!(status.state, "active");
+    assert_eq!(status.last_confirmed_exchange, None);
+    let items = visits();
+    assert_eq!(items.len(), 1);
+    let visit = &items[0];
+    assert_eq!(visit.calendar_id, calendar.id);
+    assert_eq!(visit.title, TITLE);
+    assert!(!visit.can_move);
+    let details = block_on(client.event_details(visit.id.clone())).unwrap();
+    assert!(!details.can_write);
+    assert_eq!(details.draft.calendar_id, calendar.id);
+    assert_eq!(details.draft.location, "Meeting room A");
+    let mut draft = details.draft;
+    draft.title = "Cannot edit this replica".to_owned();
+    let edit = client.update_event(
+        visit.id.clone(),
+        details.revision,
+        draft,
+        EditScope::AllOccurrences,
+        None,
+    );
+    assert!(matches!(
+        block_on(edit),
+        Err(CoreError::ReadOnly | CoreError::NotFound)
+    ));
+
+    let export = block_on(client.export_data(ListKind::Event, None)).unwrap();
+    assert_eq!((export.count, export.skipped), (1, 0));
+    let text = std::str::from_utf8(&export.files[0].bytes).unwrap();
+    assert!(text.contains("Ordinary appointment"));
+    assert!(!text.contains(TITLE));
+    assert!(!text.contains("editable-event@example.invalid"));
+
+    // The new exchange time proves we saw epoch 2 even if refresh cleared the old snapshot first.
+    other_client(OWNER, &["replica", "advance"], "");
+    refresh();
+    wait_until("next replica epoch", || {
+        replica()
+            .and_then(|c| c.provider?.replica?.last_confirmed_exchange)
+            .as_deref()
+            == Some("2026-03-24T15:00:00Z")
+    });
+    assert!(visits().is_empty());
+    assert_eq!(
+        block_on(client.event_details(visit.id.clone())),
+        Err(CoreError::NotFound)
+    );
+
+    // A sent invitation alone invalidates privacy, even before anyone accepts.
+    other_client(GUEST, &["signup"], "");
+    other_client(OWNER, &["replica", "invite", GUEST], "");
+    refresh();
+    wait_until("invited replica excluded", || {
+        let lists = calendars();
+        lists.len() == 1 && lists[0].provider.is_none() && lists[0].name == "Fixture calendar"
+    });
+    assert!(visits().is_empty());
+    assert_eq!(week(&client), ordinary);
+    block_on(client.sign_out(false)).unwrap();
+}
+
 /// The app of a second user, who makes changes.
 struct Writer {
     client: Arc<CoreClient>,
