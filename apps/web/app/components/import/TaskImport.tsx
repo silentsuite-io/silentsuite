@@ -135,8 +135,9 @@ function parseTodoistCsv(csv: string): VTodo[] {
         todo.due = due
         const timezone = timezoneIdx !== -1 ? cols[timezoneIdx]?.trim() : undefined
         if (due.includes('T') && timezone && isKnownTimeZone(timezone)) todo.dueParams = { TZID: timezone }
-      } else if (d) {
-        // Convert to iCal date format YYYYMMDD
+      } else if (/\b\d{4}\b|\d[./-]\d+[./-]\d/.test(d)) {
+        // Convert to iCal date format YYYYMMDD. Only when the value names a year: Date reads the
+        // recurring "every january 31" as a day in 2001.
         const parsed = new Date(d)
         if (!isNaN(parsed.getTime())) {
           const y = parsed.getFullYear()

@@ -424,6 +424,19 @@ describe('TaskImport Todoist due time of day', () => {
     expect(task.due_date).toEqual(new Date(2026, 11, 5, 14, 30))
   })
 
+  it.each(['every january 31', 'every other 5', 'Dec 5'])('gives "%s", which names no year, no due date', async (date) => {
+    const task = await importRow(date, '')
+
+    expect(task.due_ical).toBeUndefined()
+    expect(task.due_date).toBeNull()
+  })
+
+  it.each(['October 15 2026', '15 Oct 2026', '10/15/2026', '10/15/26'])('still reads the day of "%s"', async (date) => {
+    const task = await importRow(date, '')
+
+    expect(task.due_ical).toEqual({ kind: 'date', value: '20261015' })
+  })
+
   it('control: a date without a time stays a date', async () => {
     const task = await importRow('2026-12-05', 'Europe/Berlin')
 
