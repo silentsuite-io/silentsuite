@@ -29,6 +29,40 @@ impl RealAccount {
         Ok(self.http.send(&request).is_ok())
     }
 
+    pub(crate) fn two_factor_status(
+        &mut self,
+        owner: &SessionState,
+    ) -> Result<Option<TwoFactorStatus>> {
+        let open = self.opened()?;
+        let current = || {
+            let view = lock(&self.view);
+            &view.session == owner
+                && !open.is_locked()
+                && matches!(view.require_access(), Ok(()) | Err(CoreError::ReadOnly))
+        };
+        if !current() || open.due.is_none() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let answer = open.session.two_factor_status();
+        if open.session.has_ended() {
+            return Err(self.report(&Failure::SessionEnded));
+        }
+        if !current() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let unknown = || CoreError::ServerUnreachable {
+            detail: "could not check two-factor settings".into(),
+        };
+        let answer = answer.map_err(|_| unknown())?;
+        match answer.status {
+            200 => crate::transport::decode(&answer.body)
+                .map(Some)
+                .ok_or_else(unknown),
+            404 => Ok(None),
+            _ => Err(unknown()),
+        }
+    }
+
     pub(crate) fn account_details(&mut self) -> Result<DesktopAccount> {
         let open = self.opened()?;
         if open.due.is_none() {

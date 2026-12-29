@@ -81,6 +81,7 @@ pub(crate) struct TestServer {
     pub(crate) choice_reply: RefCell<Reply>,
     pub(crate) members: RefCell<Reply>,
     pub(crate) outgoing: RefCell<Reply>,
+    pub(crate) protection: RefCell<Reply>,
     pub(crate) choices: RefCell<Vec<serde_json::Value>>,
     /// The session does not work any more.
     pub(crate) has_ended: Cell<bool>,
@@ -114,6 +115,7 @@ impl TestServer {
             choice_reply: RefCell::new(missing()),
             members: RefCell::new(missing()),
             outgoing: RefCell::new(missing()),
+            protection: RefCell::new(missing()),
             choices: RefCell::default(),
             has_ended: Cell::new(false),
             page: Cell::new(usize::MAX),
@@ -398,6 +400,11 @@ impl Http for TestServer {
             ["authentication", "login_challenge"] => challenge(&SALT),
             ["authentication", "login"] => login(),
             _ if self.has_ended.get() => refused(),
+            ["authentication", "mfa", "status"] => {
+                assert_eq!(request.method, crate::transport::Method::Get);
+                assert!(request.body.is_empty() && !request.json);
+                self.protection.borrow().clone()
+            }
             ["authentication", "logout"] => answer(200, &[]),
             ["authentication", "whoami"] => whoami(),
             ["billing", "status-proof"] => proof(),
