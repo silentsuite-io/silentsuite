@@ -172,6 +172,7 @@
 "Enter a profile URL or fill in the social network first to use a username." = "Inserisci l’URL del profilo oppure indica prima il social network per usare un nome utente.";
 "Other fields" = "Altri campi";
 "Organization" = "Organizzazione";
+"Use one line for this field." = "Usa una sola riga per questo campo.";
 "Enter a value or remove this field." = "Inserisci un valore o rimuovi questo campo.";
 "contact.field.nickname" = "Soprannome";
 "contact.field.phoneticGiven" = "Nome fonetico";

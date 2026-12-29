@@ -2,18 +2,6 @@
 import Foundation
 
 enum ExportArchive {
-    // Even the suggested panel name must be one component, never a path.
-    static func checkedName(_ name: String) throws -> String {
-        let normalized = name.precomposedStringWithCompatibilityMapping
-        let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:"))
-        guard !normalized.isEmpty, normalized == normalized.trimmingCharacters(in: .whitespacesAndNewlines),
-              !normalized.hasPrefix("."), !normalized.hasSuffix("."),
-              normalized.rangeOfCharacter(from: forbidden) == nil else {
-            throw CocoaError(.fileWriteInvalidFileName)
-        }
-        return name
-    }
-
     static func make(_ notes: ExportData, alongside rootFiles: [ExportFile]) async throws -> Data {
         let manager = FileManager.default
         func directory(_ url: URL) throws {
@@ -21,7 +9,7 @@ enum ExportArchive {
         }
         func write(_ file: ExportFile, in folder: URL) throws {
             try Task.checkCancellation()
-            let url = folder.appendingPathComponent(try checkedName(file.name))
+            let url = folder.appendingPathComponent(try ExportName.checkedName(file.name))
             // Fail on collisions even on case-insensitive filesystems.
             try Data(file.bytes).write(to: url, options: .withoutOverwriting)
         }
@@ -45,7 +33,7 @@ enum ExportArchive {
         for name in notes.folders {
             try Task.checkCancellation()
             guard notebooks[name] == nil else { throw CocoaError(.fileWriteFileExists) }
-            let folder = parent.appendingPathComponent(try checkedName(name), isDirectory: true)
+            let folder = parent.appendingPathComponent(try ExportName.checkedName(name), isDirectory: true)
             try directory(folder)
             notebooks[name] = folder
         }

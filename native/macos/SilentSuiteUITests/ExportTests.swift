@@ -2,6 +2,15 @@
 import XCTest
 
 final class ExportTests: AppTestCase {
+    func testExportNamePreservesArabicVerseMarks() throws {
+        for name in ["آية \u{06DD} ١.md", "\u{0600}٢"] {
+            XCTAssertEqual(try ExportName.checkedName(name), name)
+        }
+        for name in ["a\u{0007}b", "a\u{0080}b", "../file", "a／b", "a\\b", "a:b", "."] {
+            XCTAssertThrowsError(try ExportName.checkedName(name))
+        }
+    }
+
     private func openExport(in app: XCUIApplication) {
         app.typeKey(",", modifierFlags: .command)
         XCTAssertTrue(app.buttons["Export"].waitForExistence(timeout: 5))

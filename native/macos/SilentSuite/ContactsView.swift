@@ -215,7 +215,7 @@ private struct ContactCard: View {
             Section("More fields") {
                 ForEach(Array(draft.more.enumerated()), id: \.offset) { _, row in
                     LabeledContent(row.displayTitle) {
-                        if row.field == "kind" && row.value == "org" {
+                        if row.field == "kind" && row.value.caseInsensitiveCompare("org") == .orderedSame {
                             Text("Organization")
                         } else if let url = row.link {
                             Link(destination: url) { Text(verbatim: row.value) }

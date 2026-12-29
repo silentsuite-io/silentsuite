@@ -113,7 +113,7 @@ struct MoreContactFields: View {
             } else if !row.kind.isEmpty {
                 Text(row.kind).foregroundStyle(.secondary)
             }
-            TextField(title, text: binding.value, prompt: Text(title))
+            TextField(title, text: binding.value, prompt: Text(title), axis: .vertical)
                 .labelsHidden()
                 .accessibilityLabel(Text(title))
                 .accessibilityIdentifier("contact-value-" + row.field)

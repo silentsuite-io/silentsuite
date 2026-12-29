@@ -157,6 +157,10 @@ struct ContactForm {
         if row.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return row.storedRow == nil && row.isEmpty ? nil : String(localized: "Enter a value or remove this field.")
         }
+        if row.value.contains(where: { $0 == "\r" || $0 == "\n" || $0 == "\r\n" }),
+           stored?.more.contains(where: { $0.field == row.field && $0.value == row.value }) != true {
+            return String(localized: "Use one line for this field.")
+        }
         if row.field == "social", row.kind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            !row.value.contains(/^[A-Za-z][A-Za-z0-9+.-]*:/), stored?.more.contains(row) != true {
             return String(localized: "Enter a profile URL or fill in the social network first to use a username.")

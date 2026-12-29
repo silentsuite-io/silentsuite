@@ -151,7 +151,7 @@ struct ExportForm: View {
                 guard current else { return }
                 included += Int(data.count)
                 skipped += Int(data.skipped)
-                if !all { suggestedName = try ExportArchive.checkedName(data.suggestedName) }
+                if !all { suggestedName = try ExportName.checkedName(data.suggestedName) }
                 if area == .notes {
                     notes = data
                 } else {
