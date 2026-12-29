@@ -1112,3 +1112,10 @@ pub struct SentInvitation {
     pub username: String,
     pub role: SharingRole,
 }
+
+/// Only this opaque confirmation and the recipient's display fingerprint cross the UI boundary.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct InviteCheck {
+    pub check_id: String,
+    pub fingerprint: String,
+}

@@ -511,6 +511,7 @@ fn tasks_and_contacts_go_both_ways() {
     let members = client.sharing_members(owner.clone(), book.list_id.clone());
     assert!(block_on(members).unwrap().is_empty());
     assert!(block_on(client.sent_invitations(owner)).unwrap().is_empty());
+    let expired = check_invitations(&client);
     let last = block_on(client.list_controls(lists[0].id.clone())).unwrap();
     assert_eq!(last.delete_block, Some(ListBlock::LastOne));
     let create = client.create_list(ListKind::Note, "Ideas".into(), "#975310".into());
@@ -593,6 +594,8 @@ fn tasks_and_contacts_go_both_ways() {
     wait_until("the second account sync", || {
         phase(&second) == SyncPhase::Idle
     });
+    let next = block_on(second.session_state()).unwrap();
+    assert!(block_on(second.send_invite(next, expired)).is_err());
     let settings = block_on(second.settings()).unwrap();
     assert!(settings.loaded && !settings.unsent);
     assert_eq!(settings.first_day_of_week, "sunday");
@@ -603,6 +606,45 @@ fn tasks_and_contacts_go_both_ways() {
     let matches = second.label_suggestions("BRASS".into(), vec![]);
     assert_eq!(block_on(matches).unwrap(), ["Brass ensemble"]);
     block_on(second.sign_out(false)).unwrap();
+}
+
+fn check_invitations(client: &CoreClient) -> String {
+    let owner = block_on(client.session_state()).unwrap();
+    let recipient = "invited@example.test";
+    other_client(recipient, &["signup"], "");
+    let fingerprint = other_client(recipient, &["fingerprint"], "");
+    let lists = block_on(client.sharing_lists(owner.clone())).unwrap();
+    let ids: Vec<_> = lists.iter().map(|list| list.list_id.clone()).collect();
+    assert!(ids.len() >= 3);
+    let prepare = |targets, name: &str| {
+        let request = client.prepare_invite(owner.clone(), targets, name.to_owned(), SharingRole::Reader);
+        block_on(request)
+    };
+    let pair = || ids[..2].to_vec();
+    assert!(prepare(pair(), LISTER).is_err());
+    assert!(prepare(vec![ids[0].clone(); 2], recipient).is_err());
+    let first = prepare(pair(), recipient).unwrap();
+    assert_eq!(first.fingerprint, fingerprint);
+    let replacement = prepare(pair(), recipient).unwrap();
+    assert_ne!(first.check_id, replacement.check_id);
+    assert!(block_on(client.send_invite(owner.clone(), first.check_id)).is_err());
+    assert!(block_on(client.sent_invitations(owner.clone())).unwrap().is_empty());
+    block_on(client.discard_invite(replacement.check_id.clone())).unwrap();
+    assert!(block_on(client.send_invite(owner.clone(), replacement.check_id)).is_err());
+    let check = prepare(pair(), recipient).unwrap();
+    let send = || block_on(client.send_invite(owner.clone(), check.check_id.clone()));
+    let results = send().unwrap();
+    assert_eq!(results.len(), 2);
+    assert!(results.iter().all(|row| row.status == ListStatus::Done));
+    assert!(send().is_err());
+    let sent = block_on(client.sent_invitations(owner.clone())).unwrap();
+    assert_eq!(sent.len(), 2);
+    for id in pair() {
+        assert!(sent.iter().any(|row| row.list_id == id
+            && row.username == recipient && row.role == SharingRole::Reader));
+    }
+    assert!(prepare(pair(), recipient).is_err());
+    prepare(vec![ids[2].clone()], recipient).unwrap().check_id
 }
 
 fn change_id(result: SaveResult) -> String {

@@ -80,14 +80,7 @@ impl RealAccount {
         id: &str,
     ) -> Result<Vec<SharingMember>> {
         let open = self.sharing_owner(session)?;
-        let root = &open
-            .collections
-            .get(id)
-            .ok_or(CoreError::NotFound)?
-            .collection;
-        if root.access_level() != CollectionAccessLevel::Admin || birthdays(root).is_some() {
-            return Err(CoreError::ReadOnly);
-        }
+        open.admin_root(id)?;
         let SessionState::SignedIn { username: me, .. } = session else {
             return Err(CoreError::NotSignedIn);
         };
@@ -173,5 +166,152 @@ impl Open {
             export::advance(&mut token, next.as_deref(), &mut seen)?;
         }
         Err(Failure::Other)
+    }
+}
+
+// Never persist confirmations or reconstruct them from form fields after sign-in.
+pub(super) struct PendingInvite {
+    check: InviteCheck,
+    owner: SessionState,
+    username: String,
+    key: [u8; 32],
+    role: SharingRole,
+    targets: Vec<(String, String)>,
+}
+
+impl RealAccount {
+    fn invite_owner(&self, owner: &SessionState) -> Result<&Open> {
+        let open = self.sharing_owner(owner)?;
+        let view = lock(&self.view);
+        view.require_access()?;
+        if !open.is_connected || open.due.is_none()
+            || view.sync.phase != SyncPhase::Idle || open.import.is_some()
+        {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let signed_in = open.kept.signed_in.borrow();
+        if signed_in.server.hosted && (!open.is_proven || !matches!(
+            signed_in.admission.map(|a| a.plan),
+            Some(admission::Plan::Premium | admission::Plan::Legacy)
+        )) {
+            return Err(CoreError::ReadOnly);
+        }
+        Ok(open)
+    }
+
+    pub(crate) fn prepare_invite(
+        &mut self,
+        owner: SessionState,
+        ids: Vec<String>,
+        username: String,
+        role: SharingRole,
+    ) -> Result<InviteCheck> {
+        self.open.as_mut().ok_or(CoreError::NotSignedIn)?.pending_invite = None;
+        let username = username.trim().to_owned();
+        if username.is_empty() || username.chars().any(char::is_control) || ids.is_empty()
+            || ids.iter().collect::<HashSet<_>>().len() != ids.len()
+            || matches!(&owner, SessionState::SignedIn { username: me, .. } if me.eq_ignore_ascii_case(&username))
+        {
+            return Err(invalid("choose a recipient and distinct collections"));
+        }
+        self.invite_owner(&owner)?;
+        let sent = self.sent_invitations(&owner)?;
+        let mut targets = Vec::new();
+        let mut key: Option<[u8; 32]> = None;
+        for id in ids {
+            let open = self.invite_owner(&owner)?;
+            let root = open.admin_root(&id)?;
+            if sent.iter().any(|i| i.list_id == id && i.username.eq_ignore_ascii_case(&username)) {
+                return Err(invalid("already invited"));
+            }
+            targets.push((id.clone(), root.etag().to_owned()));
+            if self.sharing_members(&owner, &id)?.iter().any(|m| m.username.eq_ignore_ascii_case(&username)) {
+                return Err(invalid("already shared"));
+            }
+            let next: [u8; 32] = self.sharing_read(&owner, |open| {
+                let profile = open.account.invitation_manager()
+                    .and_then(|manager| manager.fetch_user_profile(&username))
+                    .map_err(|e| open.failure(&e))?;
+                profile.pubkey().try_into().map_err(|_| Failure::Other)
+            })?;
+            if key.is_some_and(|prior| prior != next) || next.as_slice() == self.invite_owner(&owner)?.owner.1.as_slice() {
+                return Err(invalid("recipient identity could not be confirmed"));
+            }
+            key = Some(next);
+        }
+        let key = key.ok_or(CoreError::AccessUnconfirmed)?;
+        let check = InviteCheck {
+            check_id: with_stamp(|stamp| stamp.uid.to_owned()),
+            fingerprint: etebase::pretty_fingerprint(&key),
+        };
+        self.open.as_mut().ok_or(CoreError::NotSignedIn)?.pending_invite = Some(PendingInvite {
+            check: check.clone(), owner, username, key, role, targets,
+        });
+        Ok(check)
+    }
+
+    pub(crate) fn discard_invite(&mut self, check_id: &str) {
+        if let Some(open) = &mut self.open {
+            open.pending_invite.take_if(|p| p.check.check_id == check_id);
+        }
+    }
+
+    pub(crate) fn send_invite(&mut self, owner: SessionState, check_id: String) -> Result<Vec<ListOutcome>> {
+        let pending = self.open.as_mut().and_then(|open| {
+            open.pending_invite.take_if(|p| p.check.check_id == check_id && p.owner == owner)
+        })
+            .ok_or(CoreError::AccessUnconfirmed)?;
+        // Preflight every target before the first send. Never fetch the recipient key again.
+        self.invite_owner(&owner)?;
+        self.sharing_read(&owner, |open| {
+            let manager = open.account.collection_manager().map_err(|e| open.failure(&e))?;
+            for (id, etag) in &pending.targets {
+                let known = open.admin_root(id).map_err(|_| Failure::Other)?;
+                let fresh = manager.fetch(id, None).map_err(|e| open.failure(&e))?;
+                let expected = fingerprint(known).ok_or(Failure::Other)?;
+                if known.etag() != etag || fresh.uid() != id || fresh.etag() != etag
+                    || fresh.is_deleted() || fresh.access_level() != CollectionAccessLevel::Admin
+                    || !matches!(fresh.verify(), Ok(true)) || fingerprint(&fresh) != Some(expected)
+                {
+                    return Err(Failure::Other);
+                }
+            }
+            Ok(())
+        })?;
+        let open = self.invite_owner(&owner)?;
+        let invitations = open.account.invitation_manager().map_err(|_| CoreError::AccessUnconfirmed)?;
+        let level = match pending.role {
+            SharingRole::Admin => CollectionAccessLevel::Admin,
+            SharingRole::Editor => CollectionAccessLevel::ReadWrite,
+            SharingRole::Reader => CollectionAccessLevel::ReadOnly,
+        };
+        let mut results = Vec::new();
+        for (id, _) in pending.targets {
+            let status = if open.session.has_ended() || open.is_locked() {
+                ListStatus::Refused
+            } else {
+                let root = &open.collections[&id].collection;
+                match invitations.invite(root, &pending.username, &pending.key, level) {
+                    Ok(()) => ListStatus::Done,
+                    Err(_) if open.session.last_was_unanswered() => ListStatus::Unconfirmed,
+                    Err(_) => ListStatus::Refused,
+                }
+            };
+            results.push(ListOutcome { id, status });
+        }
+        if open.session.has_ended() {
+            self.report(&Failure::SessionEnded);
+        }
+        Ok(results)
+    }
+}
+
+impl Open {
+    fn admin_root(&self, id: &str) -> Result<&Collection> {
+        let root = &self.collections.get(id).ok_or(CoreError::NotFound)?.collection;
+        if root.access_level() != CollectionAccessLevel::Admin || birthdays(root).is_some() {
+            return Err(CoreError::ReadOnly);
+        }
+        Ok(root)
     }
 }
