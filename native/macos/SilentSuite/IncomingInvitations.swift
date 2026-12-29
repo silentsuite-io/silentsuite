@@ -1,12 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 
+private extension ReceivedInvitation {
+    var issue: InvitationProblem? {
+        if let problem { return problem }
+        return sender.isEmpty || fingerprint.isEmpty ? .missingIdentity : nil
+    }
+
+    var canAccept: Bool { issue == nil && kind != nil }
+}
+
 struct IncomingInvitations: View {
     let model: AppModel
     let state: WindowState
     let session: SessionState
     let items: [ReceivedInvitation]
     let role: (SharingRole) -> String
+    let kindName: (ListKind) -> String
     let current: () -> Bool
     let reload: () -> Void
 
@@ -19,7 +29,16 @@ struct IncomingInvitations: View {
     @State private var consumed = false
 
     private var language: AppLanguage { state.language }
-    private var ready: Bool { current() && !consumed && !state.navigationBlocked }
+    private var active: Bool {
+        current() && !consumed && !state.navigationBlocked && model.session == session &&
+            (model.sync?.phase == .idle || model.sync?.phase == .syncing)
+    }
+
+    private var ready: Bool { active && model.sync?.phase == .idle }
+
+    private func sender(_ item: ReceivedInvitation) -> String {
+        item.sender.isEmpty ? language.string("sharing.unknownSender") : item.sender
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -34,35 +53,83 @@ struct IncomingInvitations: View {
             }
             .panel(Look.background, radius: 8)
         }
-        .onChange(of: ready) { if !ready { review = nil } }
+        // A routine sync does not replace the reviewed snapshot. Keep the comparison
+        // visible, but require idle sync again both at confirmation and at dispatch.
+        .onChange(of: active) { if !active { review = nil } }
         .sheet(item: $review) { entry in
-            SenderReview(invitation: entry.invitation, language: language, access: role(entry.invitation.role),
-                         close: { review = nil }, accept: {
-                             guard review?.id == entry.id else { return }
-                             answer(entry.invitation, accept: true)
-                         })
-                .disabled(!ready || review?.id != entry.id)
+            let item = entry.invitation
+            if active, review?.id == entry.id {
+                if item.canAccept, let kind = item.kind {
+                    SenderReview(invitation: item, language: language,
+                                 access: kindName(kind) + " · " + role(item.role), ready: ready,
+                                 close: { review = nil }, accept: {
+                                     guard review?.id == entry.id else { return }
+                                     answer(item, accept: true)
+                                 })
+                } else if let warning = declineWarning(item) {
+                    SharingWarning(language: language, warning: warning, cancel: { review = nil }, confirm: {
+                        guard review?.id == entry.id else { return }
+                        answer(item, accept: false)
+                    }, canConfirm: ready)
+                }
+            }
         }
+    }
+
+    private func declineWarning(_ item: ReceivedInvitation) -> SharingChange.Warning? {
+        let prompt: LocalizedStringResource
+        switch item.issue {
+        case .missingIdentity:
+            prompt = "The sender’s identity couldn’t be verified. Decline this invitation listed under \(sender(item)) (\(role(item.role)))?"
+        case .unreadable:
+            prompt = "This invitation from \(sender(item)) (\(role(item.role))) cannot be opened. Decline it?"
+        case .ambiguous, nil: return nil
+        }
+        return SharingChange.Warning(prompt: prompt, button: "sharing.decline")
     }
 
     private func row(_ item: ReceivedInvitation) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: item.sender + " · " + role(item.role)).paragraph(.sm)
-                if item.kind == nil {
-                    Text(language.text("sharing.unsupportedType")).paragraph(.xs).foregroundStyle(Look.muted)
-                        .accessibilityIdentifier("inbox-unsupported")
-                } else if item.fingerprint.isEmpty {
-                    Text(language.text("sharing.missingKey")).paragraph(.xs).foregroundStyle(Look.dangerText)
+                Text(verbatim: sender(item) + " · " + role(item.role)).paragraph(.sm)
+                if let kind = item.kind {
+                    Text(verbatim: kindName(kind)).paragraph(.xs).foregroundStyle(Look.muted)
+                        .accessibilityIdentifier("inbox-kind")
+                }
+                switch item.issue {
+                case .ambiguous:
+                    Text(language.text("sharing.ambiguous")).paragraph(.xs).foregroundStyle(Look.dangerText)
+                        .accessibilityIdentifier("inbox-ambiguous")
+                case .missingIdentity:
+                    Text(language.text("sharing.missingIdentity")).paragraph(.xs).foregroundStyle(Look.dangerText)
+                        .accessibilityIdentifier("inbox-missing-identity")
+                case .unreadable:
+                    Text(language.text("sharing.cannotOpen")).paragraph(.xs).foregroundStyle(Look.dangerText)
+                        .accessibilityIdentifier("inbox-unreadable")
+                case nil:
+                    if item.kind == nil {
+                        Text(language.text("sharing.unsupportedType")).paragraph(.xs).foregroundStyle(Look.muted)
+                            .accessibilityIdentifier("inbox-unsupported")
+                    }
                 }
             }
             Spacer(minLength: 4)
-            Button { answer(item, accept: false) } label: {
-                Text(language.text("sharing.decline"))
+            if item.issue != .ambiguous {
+                Button {
+                    guard ready, review == nil else { return }
+                    if item.issue != nil {
+                        review = Review(invitation: item)
+                    } else {
+                        answer(item, accept: false)
+                    }
+                } label: {
+                    Text(language.text("sharing.decline"))
+                }
+                .buttonStyle(WebButton(isSmall: true))
+                .accessibilityIdentifier(item.issue != nil ? "inbox-decline-problem" :
+                    (item.kind == nil ? "inbox-decline-unsupported" : "inbox-decline"))
             }
-            .buttonStyle(WebButton(isSmall: true))
-            .accessibilityIdentifier(item.kind == nil ? "inbox-decline-unsupported" : "inbox-decline")
-            if item.kind != nil {
+            if item.canAccept {
                 Button {
                     guard ready, review == nil else { return }
                     review = Review(invitation: item)
@@ -70,7 +137,6 @@ struct IncomingInvitations: View {
                     Text(language.text("sharing.review"))
                 }
                 .buttonStyle(WebButton(kind: .main, isSmall: true))
-                .disabled(item.fingerprint.isEmpty)
                 .accessibilityIdentifier("inbox-review")
             }
         }
@@ -79,9 +145,11 @@ struct IncomingInvitations: View {
     }
 
     private func answer(_ item: ReceivedInvitation, accept: Bool) {
-        guard ready, items.contains(item), model.session == session else { return }
+        guard ready, items.contains(item), item.issue != .ambiguous else { return }
         if accept {
-            guard item.kind != nil, !item.fingerprint.isEmpty, review?.invitation == item else { return }
+            guard item.canAccept, review?.invitation == item else { return }
+        } else if item.issue != nil {
+            guard declineWarning(item) != nil, review?.invitation == item else { return }
         } else if review != nil { return }
         // Each read replaces the core checks. Retire this snapshot before yielding, even on failure.
         consumed = true
@@ -91,7 +159,7 @@ struct IncomingInvitations: View {
         Task {
             defer { state.sendingInvitation = false }
             let status: ListStatus
-            if current(), model.preferences === owner, model.session == session {
+            if current(), model.sync?.phase == .idle, model.preferences === owner, model.session == session {
                 do {
                     status = try await model.client.answerInvitation(session: session, checkId: item.checkId, accept: accept)
                 } catch let error as CoreError {
@@ -111,12 +179,14 @@ struct IncomingInvitations: View {
     private func message(_ status: ListStatus, _ item: ReceivedInvitation, accept: Bool) -> LocalizedStringResource {
         switch status {
         case .done:
+            if item.issue != nil { return "sharing.declinedProblem" }
             return accept ? "sharing.accepted" : "Declined the invitation from \(item.sender)."
         case .conflict:
             return "sharing.invitationChanged"
         case .refused:
             return accept ? "sharing.failed" : "sharing.declineFailed"
         case .unconfirmed:
+            if item.issue != nil { return "sharing.problemUnconfirmed" }
             return accept
                 ? "Acceptance of the invitation from \(item.sender) is unconfirmed. Check your shared collections before trying again."
                 : "Declining the invitation from \(item.sender) is unconfirmed. Refresh and check your invitations before trying again."
@@ -128,6 +198,7 @@ private struct SenderReview: View {
     let invitation: ReceivedInvitation
     let language: AppLanguage
     let access: String
+    let ready: Bool
     let close: () -> Void
     let accept: () -> Void
     @State private var compared = false
@@ -135,7 +206,11 @@ private struct SenderReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text(language.text("sharing.verify")).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(language.text("sharing.verify")).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if !ready { Text(language.text("sharing.syncing")).line(.xs).foregroundStyle(Look.muted) }
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(verbatim: invitation.sender + " · " + access).paragraph(.sm, .medium)
@@ -143,7 +218,7 @@ private struct SenderReview: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 130)
+            .frame(height: 148)
             .scrollBounceBehavior(.basedOnSize)
             InvitationFingerprint(fingerprint: invitation.fingerprint, language: language, compared: $compared)
             HStack(spacing: 8) {
@@ -154,12 +229,12 @@ private struct SenderReview: View {
                     .focused($cancelFocused)
                     .accessibilityIdentifier("inbox-cancel")
                 Button {
-                    guard compared else { return }
+                    guard ready, compared else { return }
                     compared = false
                     accept()
                 } label: { Text(language.text("sharing.confirm")) }
                 .buttonStyle(WebButton(kind: .main, isSmall: true))
-                .disabled(!compared)
+                .disabled(!ready || !compared)
                 .accessibilityIdentifier("inbox-accept")
             }
         }

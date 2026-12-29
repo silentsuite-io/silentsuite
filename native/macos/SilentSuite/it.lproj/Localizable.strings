@@ -345,3 +345,12 @@
 "Recovery codes left: %@" = "Codici di recupero rimasti: %@";
 "twoFactor.low" = "Crea nuovi codici di recupero nell’app web.";
 "Manage authenticator codes and recovery codes in the web app." = "Gestisci i codici di autenticazione e di recupero nell’app web.";
+"sharing.unknownSender" = "Mittente sconosciuto";
+"sharing.cannotOpen" = "Impossibile aprire questo invito.";
+"sharing.ambiguous" = "Impossibile identificare univocamente questo invito. Nessuna azione disponibile.";
+"sharing.missingIdentity" = "Impossibile verificare l’identità del mittente.";
+"sharing.syncing" = "Sincronizzazione…";
+"sharing.declinedProblem" = "Invito rifiutato.";
+"sharing.problemUnconfirmed" = "Il server non ha confermato il rifiuto. Aggiorna e controlla gli inviti prima di riprovare.";
+"The sender’s identity couldn’t be verified. Decline this invitation listed under %@ (%@)?" = "Impossibile verificare l’identità del mittente. Rifiutare l’invito a nome di %@ (%@)?";
+"This invitation from %@ (%@) cannot be opened. Decline it?" = "Impossibile aprire questo invito da %@ (%@). Rifiutarlo?";

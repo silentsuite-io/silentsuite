@@ -31,6 +31,12 @@ for (const [type, name, role] of [
   await manager.upload(collection)
   await invites.invite(collection, recipient, pubkey, role)
 }
+// An empty fixture calendar sealed for the sender's own test key is unreadable by
+// the recipient. The other inbox rows must remain reviewable alongside it.
+const unreadable = await manager.create('etebase.vevent', { name: 'Unreadable fixture' }, '')
+await manager.upload(unreadable)
+await invites.invite(unreadable, recipient, invites.pubkey, Etebase.CollectionAccessLevel.ReadOnly)
+
 // Seed a separate accepted share before the test harness starts counting writes.
 const { SS_FIXTURE_MEMBER_OWNER: owner, SS_FIXTURE_MEMBER: member } = process.env
 assert.match(owner, /@example\.test$/)

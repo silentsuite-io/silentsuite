@@ -345,3 +345,12 @@
 "Recovery codes left: %@" = "Verbleibende Wiederherstellungscodes: %@";
 "twoFactor.low" = "Erstelle in der Web-App neue Wiederherstellungscodes.";
 "Manage authenticator codes and recovery codes in the web app." = "Verwalte Authenticator-Codes und Wiederherstellungscodes in der Web-App.";
+"sharing.unknownSender" = "Unbekannter Absender";
+"sharing.cannotOpen" = "Diese Einladung kann nicht geöffnet werden.";
+"sharing.ambiguous" = "Diese Einladung ist nicht eindeutig. Es sind keine Aktionen verfügbar.";
+"sharing.missingIdentity" = "Die Identität des Absenders konnte nicht bestätigt werden.";
+"sharing.syncing" = "Synchronisierung läuft …";
+"sharing.declinedProblem" = "Einladung abgelehnt.";
+"sharing.problemUnconfirmed" = "Der Server hat die Ablehnung nicht bestätigt. Aktualisiere und prüfe deine Einladungen vor einem neuen Versuch.";
+"The sender’s identity couldn’t be verified. Decline this invitation listed under %@ (%@)?" = "Die Identität des Absenders konnte nicht bestätigt werden. Diese Einladung mit der Absenderangabe %@ (%@) ablehnen?";
+"This invitation from %@ (%@) cannot be opened. Decline it?" = "Diese Einladung von %@ (%@) kann nicht geöffnet werden. Ablehnen?";

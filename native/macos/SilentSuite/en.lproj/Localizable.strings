@@ -345,3 +345,12 @@
 "Recovery codes left: %@" = "Recovery codes left: %@";
 "twoFactor.low" = "Create new recovery codes in the web app.";
 "Manage authenticator codes and recovery codes in the web app." = "Manage authenticator codes and recovery codes in the web app.";
+"sharing.unknownSender" = "Unknown sender";
+"sharing.cannotOpen" = "This invitation cannot be opened.";
+"sharing.ambiguous" = "This invitation can’t be identified uniquely. No actions are available.";
+"sharing.missingIdentity" = "The sender’s identity couldn’t be verified.";
+"sharing.syncing" = "Syncing…";
+"sharing.declinedProblem" = "Invitation declined.";
+"sharing.problemUnconfirmed" = "The server didn’t confirm the decline. Refresh and check your invitations before trying again.";
+"The sender’s identity couldn’t be verified. Decline this invitation listed under %@ (%@)?" = "The sender’s identity couldn’t be verified. Decline this invitation listed under %@ (%@)?";
+"This invitation from %@ (%@) cannot be opened. Decline it?" = "This invitation from %@ (%@) cannot be opened. Decline it?";

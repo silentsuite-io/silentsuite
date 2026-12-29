@@ -223,7 +223,7 @@ try {
     const declines = incoming.filter(request => request.method === 'DELETE')
     return [accepts.length, declines.length].join(',')
   }
-  for (const step of ['cancelled', 'declined', 'accepted', 'refreshed']) {
+  for (const step of ['cancelled', 'declined', 'accepted', 'refreshed', 'kept', 'removed', 'checked']) {
     actions.set(prefix + 'inbox-' + step, answers)
   }
   actions.set(prefix + 'note-open', () => { noteClient('notes edit ' + noteID, 'Changed by another client') })

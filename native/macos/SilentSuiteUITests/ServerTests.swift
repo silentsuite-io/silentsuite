@@ -259,6 +259,7 @@ final class ServerTests: AppTestCase {
             XCTAssertTrue(review.wait(for: \.isEnabled, toEqual: true, timeout: 30))
             review.click()
             XCTAssertTrue(senderPrint.waitForExistence(timeout: 5))
+            XCTAssertTrue(text("\(sender) · Calendar · Read-only", in: app).exists)
             XCTAssertEqual((senderPrint.value as? String ?? senderPrint.label).filter { !$0.isWhitespace }, expected)
             XCTAssertTrue(text("The sender name is supplied by the server and is not verified. Ask the sender to read you the account fingerprint from Settings → Security in person or on a call. Accept only if every character matches.", in: app).exists)
             XCTAssertEqual(compared.value as? Int, 0)
@@ -269,6 +270,16 @@ final class ServerTests: AppTestCase {
 
         XCTAssertTrue(decline.waitForExistence(timeout: 60))
         XCTAssertTrue(app.staticTexts["inbox-unsupported"].exists)
+        let unreadable = app.staticTexts["inbox-unreadable"]
+        let problem = app.buttons["inbox-decline-problem"]
+        XCTAssertTrue(unreadable.exists)
+        XCTAssertTrue(text("This invitation cannot be opened.", in: app).exists)
+        XCTAssertTrue(problem.exists)
+        let kind = app.staticTexts["inbox-kind"]
+        XCTAssertTrue(kind.exists)
+        XCTAssertEqual(kind.value as? String ?? kind.label, "Calendar")
+        XCTAssertEqual(app.buttons.matching(identifier: "inbox-decline-unsupported").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "inbox-decline").count, 1)
         XCTAssertTrue(text("\(sender) · Read-only", in: app).exists)
         XCTAssertTrue(text("\(sender) · Read/write", in: app).exists)
         XCTAssertEqual(app.buttons.matching(identifier: "inbox-review").count, 1)
@@ -304,6 +315,37 @@ final class ServerTests: AppTestCase {
         XCTAssertFalse(review.exists)
         XCTAssertEqual(shared.count, 1)
         try signal("inbox-refreshed", expecting: "1,1")
+
+        // Only the unreadable invitation remains. It cannot reach the fingerprint sheet.
+        XCTAssertTrue(unreadable.exists)
+        XCTAssertFalse(kind.exists)
+        XCTAssertFalse(app.buttons["inbox-decline"].exists)
+        XCTAssertTrue(problem.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        problem.click()
+        let confirm = app.buttons["sharing-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("This invitation from \(sender) (Read-only) cannot be opened. Decline it?", in: app).exists)
+        XCTAssertFalse(senderPrint.exists)
+        XCTAssertFalse(accept.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(unreadable.exists)
+        try signal("inbox-kept", expecting: "1,1")
+        problem.click()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.click()
+        XCTAssertTrue(text("Invitation declined.", in: app).waitForExistence(timeout: 60))
+        XCTAssertTrue(unreadable.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["sharing-new"].waitForExistence(timeout: 30))
+        try signal("inbox-removed", expecting: "1,2")
+        refresh.click()
+        XCTAssertTrue(shared.firstMatch.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["sharing-new"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.staticTexts["inbox-loading"].waitForNonExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["inbox-error"].exists)
+        XCTAssertFalse(app.staticTexts["inbox-heading"].exists)
+        XCTAssertFalse(problem.exists)
+        try signal("inbox-checked", expecting: "1,2")
 
         shared.firstMatch.click()
         let leave = app.buttons["sharing-leave"]

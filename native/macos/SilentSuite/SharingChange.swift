@@ -51,6 +51,7 @@ struct SharingWarning: View {
     let warning: SharingChange.Warning
     let cancel: () -> Void
     let confirm: () -> Void
+    var canConfirm = true
     @FocusState private var cancelFocused: Bool
 
     var body: some View {
@@ -62,6 +63,7 @@ struct SharingWarning: View {
             .frame(height: 110)
             .scrollBounceBehavior(.basedOnSize)
             HStack(spacing: 8) {
+                if !canConfirm { Text(language.text("sharing.syncing")).line(.xs).foregroundStyle(Look.muted) }
                 Spacer()
                 Button { cancel() } label: { Text(language.text("sharing.cancel")) }
                     .buttonStyle(WebButton(isSmall: true))
@@ -70,6 +72,7 @@ struct SharingWarning: View {
                     .accessibilityIdentifier("sharing-back")
                 Button { confirm() } label: { Text(language.text(warning.button)) }
                     .buttonStyle(WebButton(kind: .main, isSmall: true))
+                    .disabled(!canConfirm)
                     .accessibilityIdentifier("sharing-confirm")
             }
         }

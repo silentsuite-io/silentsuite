@@ -94,10 +94,12 @@ struct SharingSettings: View {
         return Request(session: session, owner: ObjectIdentifier(model.preferences), refresh: refresh)
     }
 
-    private var canShare: Bool {
+    private var canReview: Bool {
         guard case .signedIn(_, _, false, .readWrite, _) = model.session else { return false }
-        return request != nil && model.sync?.phase == .idle && !model.failed && state.canOpenAccountSettings(model)
+        return request != nil && !model.failed && state.canOpenAccountSettings(model)
     }
+
+    private var canShare: Bool { canReview && model.sync?.phase == .idle }
 
     private var writable: Bool {
         canShare && !loading && !failed && displayed == request && checkedGeneration == model.listGeneration
@@ -113,7 +115,7 @@ struct SharingSettings: View {
         guard canManage, !row.list.managed else { return false }
         switch change {
         case .leave:
-            return !row.administered && !row.invites.isLoading && !row.invites.didFail
+            return !row.administered
         case .cancel(let sent):
             return row.canInvite && sent.listId == row.id && !sent.username.isEmpty
         case .member(let member, let role):
@@ -148,8 +150,8 @@ struct SharingSettings: View {
         state.sendingInvitation = true
         Task {
             defer { state.sendingInvitation = false }
-            guard request == key, model.preferences === owner else { return }
-            guard allowed(change, on: row) else {
+            guard model.preferences === owner else { return }
+            guard request == key, allowed(change, on: row) else {
                 owner.invitationResults = [change.result(.refused, for: row.name)]
                 refresh += 1
                 return
@@ -259,7 +261,7 @@ struct SharingSettings: View {
         let sent = try? await model.client.sentInvitations(session: key.session)
         guard current() else { return }
         let grouped = sent.map { Dictionary(grouping: $0, by: \.listId) }
-        for index in rows.indices where !rows[index].list.managed {
+        for index in rows.indices where rows[index].administered {
             let id = rows[index].id
             rows[index].invites = grouped.map { SharingRead.ready($0[id] ?? []) } ?? .failed
         }
@@ -324,7 +326,8 @@ struct SharingSettings: View {
                     } else if !inbox.items.isEmpty {
                         IncomingInvitations(model: model, state: state, session: key.session, items: inbox.items,
                                             role: { role($0) },
-                                            current: { request == key && receivedFor == key && canShare },
+                                            kindName: { language.string(label($0, plural: false)) },
+                                            current: { request == key && receivedFor == key && canReview },
                                             reload: { if request == key { refresh += 1 } })
                             .id(key.refresh)
                     }
@@ -555,8 +558,6 @@ struct SharingSettings: View {
                         Button { propose(.leave, on: row) } label: { Text(language.text("sharing.leave")) }
                             .buttonStyle(WebButton(isSmall: true))
                             .accessibilityIdentifier("sharing-leave")
-                    } else if row.invites.didFail {
-                        Text(language.text("sharing.unknownInvites")).paragraph(.sm).foregroundStyle(Look.dangerText)
                     }
                 } else {
                     heading("sharing.people")
