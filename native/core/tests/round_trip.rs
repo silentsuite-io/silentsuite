@@ -620,7 +620,8 @@ fn check_invitations(client: &CoreClient) -> String {
     let ids: Vec<_> = lists.iter().map(|list| list.list_id.clone()).collect();
     assert!(ids.len() >= 3);
     let prepare = |targets, name: &str| {
-        let request = client.prepare_invite(owner.clone(), targets, name.to_owned(), SharingRole::Reader);
+        let request =
+            client.prepare_invite(owner.clone(), targets, name.to_owned(), SharingRole::Reader);
         block_on(request)
     };
     let pair = || ids[..2].to_vec();
@@ -631,7 +632,9 @@ fn check_invitations(client: &CoreClient) -> String {
     let replacement = prepare(pair(), recipient).unwrap();
     assert_ne!(first.check_id, replacement.check_id);
     assert!(block_on(client.send_invite(owner.clone(), first.check_id)).is_err());
-    assert!(block_on(client.sent_invitations(owner.clone())).unwrap().is_empty());
+    assert!(block_on(client.sent_invitations(owner.clone()))
+        .unwrap()
+        .is_empty());
     block_on(client.discard_invite(replacement.check_id.clone())).unwrap();
     assert!(block_on(client.send_invite(owner.clone(), replacement.check_id)).is_err());
     let check = prepare(pair(), recipient).unwrap();
@@ -644,10 +647,49 @@ fn check_invitations(client: &CoreClient) -> String {
     assert_eq!(sent.len(), 2);
     for id in pair() {
         assert!(sent.iter().any(|row| row.list_id == id
-            && row.username == recipient && row.role == SharingRole::Reader));
+            && row.username == recipient
+            && row.role == SharingRole::Reader));
     }
     assert!(prepare(pair(), recipient).is_err());
-    prepare(vec![ids[2].clone()], recipient).unwrap().check_id
+    let expires = prepare(vec![ids[2].clone()], recipient).unwrap().check_id;
+    check_received(recipient, &pair());
+    expires
+}
+
+fn check_received(recipient: &str, ids: &[String]) {
+    let peer = open(&data_folder(recipient), &Arc::default());
+    let login = sign_in(&peer, recipient, setting("SS_FIXTURE_PASSWORD"));
+    assert_eq!(login, Ok(SignInStep::Done));
+    wait_until("recipient sync", || phase(&peer) == SyncPhase::Idle);
+    let owner = block_on(peer.session_state()).unwrap();
+    let inbox = || block_on(peer.received_invitations(owner.clone())).unwrap();
+    let answer = |row: &ReceivedInvitation, accept| {
+        block_on(peer.answer_invitation(owner.clone(), row.check_id.clone(), accept))
+    };
+    let stale = inbox();
+    let current = inbox();
+    assert_eq!(current.len(), 2);
+    assert!(answer(&stale[0], true).is_err());
+    let sender = other_client(LISTER, &["fingerprint"], "");
+    for row in &current {
+        assert_eq!(row.sender, LISTER);
+        assert_eq!(row.fingerprint, sender);
+        assert_eq!(row.role, SharingRole::Reader);
+        assert!(row.kind.is_some());
+    }
+    assert_eq!(answer(&current[0], false), Ok(ListStatus::Done));
+    assert!(answer(&current[0], true).is_err());
+    assert_eq!(answer(&current[1], true), Ok(ListStatus::Done));
+    assert!(answer(&current[1], true).is_err());
+    wait_until("accepted list", || phase(&peer) == SyncPhase::Idle);
+    assert!(inbox().is_empty());
+    let lists = block_on(peer.sharing_lists(owner.clone())).unwrap();
+    let mut shared = lists.iter().filter(|row| ids.contains(&row.list_id));
+    let accepted = shared.next().unwrap();
+    assert_eq!(Some(accepted.kind), current[1].kind);
+    assert_eq!(accepted.role, SharingRole::Reader);
+    assert!(shared.next().is_none());
+    block_on(peer.sign_out(false)).unwrap();
 }
 
 fn change_id(result: SaveResult) -> String {
