@@ -2539,7 +2539,14 @@ Check 'hosted Free choices by keyboard use the confirmed calendar and ten person
     } | Out-Null
     (Wait-Id 'FreeEvent').SetFocus()
     Send '{ENTER}'
-    (Wait-Name 'Work' $types::MenuItem).SetFocus()
+    # Wait for the flyout to take keyboard focus before navigating its choices.
+    Wait-For 'calendar menu takes focus' {
+        $auto::FocusedElement.Current.ControlType -eq $types::MenuItem
+    } | Out-Null
+    Send '{HOME}'
+    Wait-For 'first calendar focused' { $auto::FocusedElement.Current.Name -eq 'Personal' } | Out-Null
+    Send '{DOWN}'
+    Wait-For 'Work focused' { $auto::FocusedElement.Current.Name -eq 'Work' } | Out-Null
     Send '{ENTER}'
     Wait-Name 'Calendar: Work' | Out-Null
     Wait-For 'calendar focus survives the account notification' {

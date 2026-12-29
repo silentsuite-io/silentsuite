@@ -191,6 +191,12 @@ public sealed partial class MainPage
             }
         }
         catch (CoreException.InvalidInput) { Tell("Check the date, duration and time. Avoid skipped or repeated hours."); }
+        catch (CoreException error) when (error is CoreException.ReadOnly or CoreException.AccessUnconfirmed
+            or CoreException.Unsupported or CoreException.NotFound or CoreException.WaitingChanges)
+        {
+            if (ReferenceEquals(owner, session))
+                Tell("Couldn’t verify this placement. Check the task, calendar and sync status. No event was added.");
+        }
         catch (CoreException error)
         {
             if (submitted) ShowMoveWarning("The event could not be confirmed. Check the calendar and task after sync. Do not repeat the placement.");
