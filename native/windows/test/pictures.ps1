@@ -541,6 +541,16 @@ function Wait-Import {
     Wait-For 'enabled management buttons' { (Find-Id 'ClearEvent0').Current.IsEnabled } | Out-Null
 }
 
+function Take-ReportDetails {
+    Assert (-not (Find-Id 'ReportDetails')) 'report details hidden until requested'
+    Invoke-Element (Wait-Id 'ReportPreview')
+    $summary = (Wait-Id 'ReportDetails').Current.Name
+    Assert ($summary.Contains('Waiting changes:') -and -not $summary.Contains('@')) 'bounded report preview'
+    Take 'settings-report-details'
+    Invoke-Element (Wait-Id 'ReportPreview')
+    Wait-For 'hide report details' { -not (Find-Id 'ReportDetails') } | Out-Null
+}
+
 function Take-Security {
     Show-SettingsSection 'Security'
     Wait-For 'confirmed two-factor status' { (Find-Id 'TwoFactorMessage').Current.Name -eq 'Off' } | Out-Null
@@ -1068,15 +1078,7 @@ foreach ($theme in 'light', 'dark') {
             if ($route[0] -eq 'Import') { Wait-Import }
             if ($route[0] -eq 'Experimental') { Wait-OfflineCopy $false }
             Take "settings-$($route[1])"
-            if ($route[0] -eq 'Reportaproblem') {
-                Assert (-not (Find-Id 'ReportDetails')) 'report details hidden until requested'
-                Invoke-Element (Wait-Id 'ReportPreview')
-                $summary = (Wait-Id 'ReportDetails').Current.Name
-                Assert ($summary.Contains('Waiting changes:') -and -not $summary.Contains('@')) 'bounded report preview'
-                Take 'settings-report-details'
-                Invoke-Element (Wait-Id 'ReportPreview')
-                Wait-For 'hide report details' { -not (Find-Id 'ReportDetails') } | Out-Null
-            }
+            if ($route[0] -eq 'Reportaproblem') { Take-ReportDetails }
             if ($route[0] -eq 'Import') {
                 Take-ImportGuide
                 Take-ManagedLists
@@ -1206,6 +1208,14 @@ foreach ($theme in 'light', 'dark') {
         Take 'settings-experimental'
         Take-Sharing
         Take-Security
+        Show-SettingsSection 'Reportaproblem'
+        Wait-Id 'ReportPreview' | Out-Null
+        Take 'settings-report'
+        Take-ReportDetails
+        Show-SettingsSection 'Extras'
+        Wait-Name 'Birthdays state is unavailable.' | Out-Null
+        (Wait-Id 'RefreshBirthdays').SetFocus()
+        Take 'settings-birthdays'
         Show-SettingsSection 'Import'
         Wait-Import
         Take 'settings-import'
