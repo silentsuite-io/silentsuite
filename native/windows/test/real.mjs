@@ -41,6 +41,10 @@ const proxy = createServer({
     const body = Buffer.concat(await Array.fromAsync(incoming))
     const what = existsSync(lose) && readFileSync(lose, 'utf8').trim()
     const { pathname } = new URL(incoming.url, proxied)
+    if (pathname === '/api/v1/hosted-caldav/sources' && incoming.method === 'POST' &&
+        incoming.headers.authorization?.startsWith('Token ')) {
+      appendFileSync(path.join(work, 'connection-checks'), 'read\n')
+    }
     // The Settings tests stop before requesting any key or codes. Even a
     // regression must never put a live setup response in the test window.
     if (incoming.method === 'POST' && /^\/api\/v1\/authentication\/mfa\/(enroll|confirm|regenerate|disable)\/$/.test(pathname)) {

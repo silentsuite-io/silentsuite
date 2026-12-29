@@ -23,6 +23,7 @@ public sealed partial class MainPage : UserControl
     private SessionState session = new SessionState.Opening();
     private bool isStored = true;
     private bool awaitingFirstSync;
+    private bool checkedConnections;
     private OfflineCopy copyState = OfflineCopy.NotKept;
     private int syncRequest;
     internal SyncStatus? CopyStatus { get; private set; }
@@ -235,6 +236,7 @@ public sealed partial class MainPage : UserControl
         }
         Editor?.Labels?.DismissSuggestions();
         ClearNoteLinks();
+        if (!SameOwnerForConnections(newSession)) checkedConnections = false;
         (session, isStored) = (newSession, isNowStored);
         LoadLabelColors();
         CopyStatus = null;
@@ -352,6 +354,19 @@ public sealed partial class MainPage : UserControl
         else Try(RefreshSync);
     }
 
+    private bool SameOwnerForConnections(SessionState next) =>
+        session is SessionState.SignedIn a && next is SessionState.SignedIn b &&
+        a.Username == b.Username && a.ServerUrl == b.ServerUrl && a.Hosted == b.Hosted &&
+        b.Access != AccountAccess.Unconfirmed;
+
+    // Discover sources once after login or unlock. The core handles refreshes
+    // only after the server has confirmed support.
+    private async Task DiscoverConnections()
+    {
+        try { await core.CalendarConnections(); }
+        catch (CoreException) { } // Settings offers an explicit check with error reporting.
+    }
+
     private async Task RefreshSync()
     {
         // A notification can race the explicit read after changing the offline copy.
@@ -360,6 +375,13 @@ public sealed partial class MainPage : UserControl
         if (request != syncRequest) return;
         var previous = CopyStatus;
         CopyStatus = status;
+        if (status.CopyState == OfflineCopy.Locked) checkedConnections = false;
+        else if (!checkedConnections && status.Phase == SyncPhase.Idle && status.LastSynced is not null &&
+                 session is SessionState.SignedIn { Access: not AccountAccess.Unconfirmed })
+        {
+            checkedConnections = true;
+            Try(DiscoverConnections);
+        }
         var syncing = status.Phase == SyncPhase.Syncing;
         if (syncing) Notes.InlineEditor?.RefreshNoteMoves();
         // Keep the explanation visible during automatic retries. Turning on a

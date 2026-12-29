@@ -154,6 +154,9 @@ Check 'a real account from sign-in to sign-out' {
     Wait-Name 'Fixture calendar' | Out-Null
     Save-Screenshot 'real-week'
     Wait-Synced
+    Wait-For 'calendar connections checked before opening Settings' {
+        Test-Path "$env:SS_FIXTURE_WORK/connection-checks"
+    } | Out-Null
     $script:privateView = $true
     Open-Preferences 'Security'
     Wait-For 'enrollment is available after sync' { (Find-Id 'EnableTwoFactor').Current.IsEnabled } | Out-Null
