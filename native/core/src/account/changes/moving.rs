@@ -175,7 +175,14 @@ impl RealAccount {
             items: vec![item],
             ..new_change()
         };
-        self.move_copy((source, uid), id, &opened, copy, item_id, token)
+        let result = self.move_copy((source, uid), id, &opened, copy, item_id, token)?;
+        if matches!(result, MoveResult::Saved { .. }) {
+            // The local source no longer contains the deleted task, but the next
+            // cursor check would still see its deletion. Refresh before another
+            // move. A refresh failure cannot undo the confirmed move.
+            let _ = self.sync_now();
+        }
+        Ok(result)
     }
 
     pub(crate) fn move_note(

@@ -1095,6 +1095,8 @@ fn task_move_preserves_identity_and_untouched_fields() {
         let MoveResult::Saved { item_id } = answer else {
             panic!("{answer:?}");
         };
+        assert_eq!(lock(&account.view).sync.phase, SyncPhase::Syncing);
+        assert_eq!(finish_sync(&mut account), SyncPhase::Idle);
         assert!(other.contents(&data.list).is_empty());
         let target = other.contents(&to);
         let text = target.values().next().unwrap();
