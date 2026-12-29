@@ -222,7 +222,10 @@ impl FakeAccount {
         }))
     }
 
-    pub(crate) fn two_factor_status(&self, owner: &SessionState) -> Result<Option<TwoFactorStatus>> {
+    pub(crate) fn two_factor_status(
+        &self,
+        owner: &SessionState,
+    ) -> Result<Option<TwoFactorStatus>> {
         if owner != &self.session || self.is_locked() {
             return Err(CoreError::AccessUnconfirmed);
         }
