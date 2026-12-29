@@ -90,6 +90,7 @@ pub(crate) struct RealAccount {
 
 struct Open {
     pending_invite: Option<sharing::PendingInvite>,
+    inbox: BTreeMap<String, sharing::ReviewedInvitation>,
     // Best effort, scoped to this session. A history failure must never
     // change the result of an already accepted item save.
     label_uses: Vec<(Kind, Vec<String>, i64)>,
@@ -420,6 +421,7 @@ impl RealAccount {
         let hosted = server.hosted;
         Ok(Open {
             pending_invite: None,
+            inbox: BTreeMap::new(),
             label_uses: Vec::new(),
             import: None,
             account,

@@ -1119,3 +1119,13 @@ pub struct InviteCheck {
     pub check_id: String,
     pub fingerprint: String,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReceivedInvitation {
+    pub check_id: String,
+    pub sender: String,
+    pub fingerprint: String,
+    pub role: SharingRole,
+    /// An unrecognized type can be declined but never accepted.
+    pub kind: Option<ListKind>,
+}
