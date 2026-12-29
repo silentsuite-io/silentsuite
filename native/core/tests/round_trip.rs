@@ -226,8 +226,8 @@ fn an_event_from_another_client_is_shown() {
 #[test]
 #[ignore = "needs the server that round-trip.mjs starts"]
 fn encrypted_calendar_follows_its_control_and_private_audience() {
-    const OWNER: &str = "replica-owner@example.test";
-    const GUEST: &str = "replica-reader@example.test";
+    const OWNER: &str = "internal-qa-replica-owner@example.test";
+    const GUEST: &str = "internal-qa-replica-reader@example.test";
     const TITLE: &str = "Review the workshop agenda";
     let date = CivilDate {
         year: 2026,

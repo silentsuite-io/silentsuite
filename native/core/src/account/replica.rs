@@ -132,6 +132,9 @@ impl Read {
             if !page.done() {
                 return self.advance(page.stoken());
             }
+            if !self.roots.is_empty() && page.stoken().is_none_or(str::is_empty) {
+                return Err(Failure::Other);
+            }
             self.listed = true;
             self.token = None;
             self.seen.clear();
@@ -204,6 +207,9 @@ impl Read {
             let Some(text) = header.event(uid, bytes, control.epoch) else {
                 continue;
             };
+            if !wire::one_series(&text) {
+                continue;
+            }
             if let Some(event) = StoredItem::read(Kind::Event, revision.clone(), text) {
                 list.items.insert(uid.clone(), event);
             }

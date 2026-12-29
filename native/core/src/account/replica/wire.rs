@@ -293,10 +293,51 @@ fn calendar(bytes: &[u8]) -> Option<String> {
     (complete && event).then_some(text)
 }
 
+// The ordinary calendar reader tolerates unrelated siblings. A provider record
+// represents exactly one series, so silently selecting the first would be misleading.
+pub(super) fn one_series(text: &str) -> bool {
+    use crate::event::When;
+    use crate::ical::CalendarItem;
+
+    let mut siblings = None;
+    let item = CalendarItem::read_with_siblings(text, "VEVENT", |others| {
+        siblings = Some(others.len());
+    });
+    let Some(item) = item else { return false };
+    if siblings != Some(item.overrides.len())
+        || item.main.property("RECURRENCE-ID").is_some()
+        || item.main.property("UID").is_none_or(|p| p.value.is_empty())
+    {
+        return false;
+    }
+    let mut seen = HashSet::new();
+    item.overrides.iter().all(|part| {
+        part.property("RECURRENCE-ID").is_some_and(|p| {
+            let at = When::read(p.value, &p);
+            at.civil().is_some_and(|time| {
+                seen.insert((time, at.is_date(), at.is_utc(), at.zone))
+            })
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn only_project_one_unambiguous_series() {
+        let series = |events: &str| one_series(&format!("BEGIN:VCALENDAR\n{events}END:VCALENDAR"));
+        let main = "BEGIN:VEVENT\nUID:1\nEND:VEVENT\n";
+        let change = "BEGIN:VEVENT\nUID:1\nRECURRENCE-ID:20260601\nEND:VEVENT\n";
+        assert!(series(&format!("{change}{main}")));
+        assert!(!series(change));
+        assert!(!series(&main.replace("UID:1", "UID:")));
+        assert!(!series(&main.repeat(2)));
+        assert!(!series(&format!("{main}{change}{change}")));
+        assert!(!series(&format!("{main}{change}").replace("UID:1\nREC", "UID:2\nREC")));
+    }
 
     fn vectors() -> (Header, Value) {
         let data = include_str!("../../../../../tests/fixtures/external-caldav/wire-v1.json");
