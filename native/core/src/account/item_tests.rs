@@ -50,7 +50,11 @@ const HOME: &str = "TEL;TYPE=HOME;X-A=1:111";
 const WORK: &str = "TEL;TYPE=WORK;X-B=2:222";
 
 fn lists() -> Lists {
-    let device = Device::new(false);
+    lists_for(false)
+}
+
+fn lists_for(hosted: bool) -> Lists {
+    let device = Device::new(hosted);
     let list = device.other.add_collection(Kind::Task, "Errands");
     let book = device.other.add_collection(Kind::Contact, "Friends");
     let milk = task("SUMMARY:Milk\r\nLOCATION:Market");
@@ -1304,6 +1308,67 @@ fn planning_accepts_a_writable_share_but_not_a_read_only_calendar() {
             assert_eq!(result.task, Some(SaveResult::Saved));
             assert_eq!(events.len(), 1);
             assert!(data.task_text().contains("STATUS:COMPLETED"));
+        }
+    }
+}
+
+#[test]
+fn hosted_planning_accepts_writable_shares_but_imports_remain_personal() {
+    use crate::admission::Plan;
+
+    for (premium, shared_task, selected) in [
+        (true, false, false),
+        (true, true, false),
+        (false, true, true),
+        (false, false, true),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        let data = lists_for(true);
+        let (shared, own) = if shared_task {
+            (&data.list, &data.device.calendar)
+        } else {
+            (&data.device.calendar, &data.list)
+        };
+        let server = &data.device.server;
+        server.set_access(shared, 2);
+        let (mut account, _, revision) = planning(&data);
+        let crate::Account::Real(real) = &mut account else {
+            unreachable!()
+        };
+        let mut admission = crate::admission::tests::admission(false);
+        admission.plan = if premium { Plan::Premium } else { Plan::Free };
+        real.opened().unwrap().kept.set_admission(Some(admission));
+        server.premium.set(premium);
+        let editable = if selected {
+            vec![own, shared]
+        } else {
+            vec![own]
+        };
+        *server.selection.borrow_mut() = Ok(crate::transport::Answer {
+            status: 200,
+            body: serde_json::to_vec(&serde_json::json!({
+                "revision": 8, "ownedCollections": [own], "incomingCollections": [shared],
+                "editableCollections": editable,
+            }))
+            .unwrap(),
+            retry_after: None,
+        });
+        assert_eq!(real.import_destinations().unwrap(), vec![own.clone()]);
+        let owner = lock(&real.view).session.clone();
+        let slot = placement(&data, PlannedTaskAction::Complete);
+        let before = data.task_text();
+        let reply = account.plan_task(&owner, &data.task_id(), &revision, slot);
+        let events = data.device.other.contents(&data.device.calendar);
+        if premium || selected {
+            let result = reply.unwrap();
+            assert_eq!(result.event, SaveResult::Saved);
+            assert_eq!(result.task, Some(SaveResult::Saved));
+            assert_eq!(events.len(), 1);
+        } else {
+            assert_eq!(reply, Err(CoreError::ReadOnly));
+            assert!(events.is_empty());
+            assert_eq!(data.task_text(), before);
         }
     }
 }

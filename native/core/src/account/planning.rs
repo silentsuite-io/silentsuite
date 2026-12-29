@@ -114,6 +114,7 @@ impl Account {
                 if !a.opened()?.kept.is_saved.get() {
                     return Err(edit::unsupported("planning requires a remembered account"));
                 }
+                a.check_planning_access(&task.list_id, &draft.calendar_id)?;
                 a.check_transfer(ListKind::Task, &task.list_id)?;
                 a.check_transfer(ListKind::Event, &draft.calendar_id)?;
                 a.create_event_with_reminder(&draft, None, None)?

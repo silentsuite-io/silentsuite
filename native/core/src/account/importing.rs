@@ -54,6 +54,12 @@ impl RealAccount {
         {
             return Err(invalid("enable markdown import first"));
         }
+        // File imports only target personal lists. Calendar planning also
+        // accepts selected writable shares and checks both lists together.
+        let hosted = self.opened()?.kept.signed_in.borrow().server.hosted;
+        if hosted && !self.import_destinations()?.iter().any(|uid| uid == id) {
+            return Err(CoreError::ReadOnly);
+        }
         self.check_transfer(kind, id).map(|_| ())
     }
 
@@ -104,15 +110,6 @@ impl RealAccount {
         if damaged || !synced.unreadable.is_empty() || !synced.unseen.is_empty() {
             return Err(incomplete());
         }
-        let hosted = open.kept.signed_in.borrow().server.hosted;
-        if hosted && !self.import_destinations()?.iter().any(|uid| uid == id) {
-            return Err(CoreError::ReadOnly);
-        }
-        let open = self.opened()?;
-        if !open.kept.is_saved.get() {
-            return Err(CoreError::AccessUnconfirmed);
-        }
-        let synced = open.collections.get(id).ok_or(CoreError::NotFound)?;
         // A stale local match table could turn an update into a second creation.
         // Confirm both collection rights and the latest item cursor before consent.
         match open.check_destination(synced) {

@@ -43,8 +43,22 @@ impl Selection {
 }
 
 impl RealAccount {
-    pub(super) fn plan_destinations(&mut self, plan: &str) -> Result<BTreeSet<String>> {
-        self.selection(plan)?.owned_destinations(plan == "free")
+    pub(super) fn plan_destinations(
+        &mut self,
+        plan: &str,
+        include_shared: bool,
+    ) -> Result<BTreeSet<String>> {
+        let selection = self.selection(plan)?;
+        // Validate the entire selection, including incoming and paused IDs.
+        let mut allowed = selection.owned_destinations(plan == "free")?;
+        if include_shared {
+            if plan == "free" {
+                allowed.extend(selection.editable_collections);
+            } else {
+                allowed.extend(selection.incoming_collections);
+            }
+        }
+        Ok(allowed)
     }
 
     fn selection(&mut self, plan: &str) -> Result<Selection> {
