@@ -1,0 +1,34 @@
+diff --git a/src/service.rs b/src/service.rs
+index b0cfe24..0a9a767 100644
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -448,3 +448,29 @@ pub struct CollectionManager {
+
++fn note_link_mac(account: &AccountCryptoManager, binding: &[u8]) -> Result<Vec<u8>> {
++    let key = account.0.derive_subkey(b"silentsuite.note-contact-links.v2")?;
++    CollectionCryptoManager::new(try_into!(&key[..])?, 1)?.calculate_mac(binding)
++}
++
++#[cfg(test)]
++mod desktop_note_link_tests {
++    use super::*;
++
++    #[test]
++    fn matches_web_stamp() {
++        crate::init().unwrap();
++        // etebase-js 0.43.1, AccountCryptoManager and MinimalCollectionCryptoManager.
++        let account = AccountCryptoManager::new(&[13; 32], 1).unwrap();
++        let binding = br#"[2,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]"#;
++        let mac = note_link_mac(&account, binding).unwrap();
++        assert_eq!(to_base64(&mac).unwrap(), "7G4OpFUMDYgAPgomoCR2OGOXjx3NCBE8hLRGLM0zZU0");
++    }
++}
++
+ impl CollectionManager {
++    /// Authenticate the version, root ID and pinned collection fingerprint.
++    /// The account key and derived key stay inside the SDK.
++    pub fn private_note_link_mac(&self, binding: &[u8]) -> Result<Vec<u8>> {
++        note_link_mac(&self.account_crypto_manager, binding)
++    }
++
+     fn new(client: Arc<Client>, account_crypto_manager: Arc<AccountCryptoManager>) -> Result<Self> {

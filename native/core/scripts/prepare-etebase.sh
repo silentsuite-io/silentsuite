@@ -57,4 +57,11 @@ tr -d '\r' < "$repo/native/core/scripts/etebase-rs-security.patch" > "$file"
 expected="39a0ed98e072e876839934082e8a4ea8892395d4e4ca885dbd5e538bc8005838"
 [[ "$(sha256 "$file")" == "$expected" ]] || { echo "error: unexpected desktop security patch" >&2; exit 1; }
 git -C "$target" apply "$file"
-echo "etebase-rs $revision with four patches is in $target"
+
+# Use the same account-bound note link marker as the web client.
+file="$patches/links.patch"
+tr -d '\r' < "$repo/native/core/scripts/etebase-rs-links.patch" > "$file"
+expected="1cebb120c9c618b4f77361c34b837193829a2ac32dcaa20c6d5823c9b574fe20"
+[[ "$(sha256 "$file")" == "$expected" ]] || { echo "error: unexpected desktop link patch" >&2; exit 1; }
+git -C "$target" apply "$file"
+echo "etebase-rs $revision with five patches is in $target"

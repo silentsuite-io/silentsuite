@@ -269,7 +269,7 @@ jobs:
         run: |
           # Without its own network client, as the apps build it. A filter that
           # matches nothing still passes, so the number of tests is checked too.
-          for tests in chunk_index_tests:4 collection_mac_tests:2 desktop_sharing_tests:2; do
+          for tests in chunk_index_tests:4 collection_mac_tests:2 desktop_sharing_tests:2 desktop_note_link_tests:1; do
             cargo test --locked --no-default-features --lib "${tests%%:*}" 2>&1 | tee "$RUNNER_TEMP/tests.log"
             grep -q "^test result: ok\. ${tests##*:} passed; 0 failed" "$RUNNER_TEMP/tests.log"
           done
