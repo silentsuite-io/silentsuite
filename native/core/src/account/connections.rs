@@ -267,8 +267,15 @@ impl RealAccount {
             return Err(self.report(&Failure::SessionEnded));
         }
         let denied = matches!(&reply, Ok(a) if matches!(a.status, 401 | 403 | 404));
+        // Hosted discovery can recover from a transient failure at login. Own
+        // servers must first confirm support before we make periodic requests.
+        let retry_discovery = server.hosted
+            && match &reply {
+                Ok(a) => matches!(a.status, 429 | 500..=599),
+                Err(_) => true,
+            };
         let result = listed(reply);
-        if open.next_connections.is_some() {
+        if open.next_connections.is_some() || retry_discovery {
             let retry = match &result {
                 Err(CoreError::TooManyAttempts {
                     retry_after_seconds: Some(seconds),
