@@ -429,6 +429,7 @@
 "birthdays.web" = "Ändere diese Einstellung in der Web-App.";
 "birthdays.readOnly" = "Um diese Einstellung zu ändern, bleib auf deinem eigenen Server mit Schreibzugriff angemeldet und synchronisiere alle ausstehenden Änderungen.";
 "birthdays.check" = "Erneut prüfen";
+"birthdays.notStarted" = "Die Aktualisierung wurde nicht gestartet. Prüfe den Kalenderstatus erneut.";
 "birthdays.stopped" = "Die Aktualisierung wurde angehalten. Einige Geburtstage wurden möglicherweise bereits geändert. Prüfe den Kalender vor weiteren Änderungen.";
 "birthdays.changed" = "Der Kalender wurde anderswo geändert. Prüfe ihn vor weiteren Änderungen.";
 "birthdays.refused" = "Der Server hat die Aktualisierung abgelehnt. Prüfe, welche Änderungen im Kalender bereits übernommen wurden.";

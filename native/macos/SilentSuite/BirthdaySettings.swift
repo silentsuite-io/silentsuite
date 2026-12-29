@@ -9,12 +9,12 @@ struct BirthdaySettings: View {
 
     private struct Request: Equatable {
         let session: SessionState
-        let sync: SyncStatus
         let generation: Int
         let refresh: Int
     }
 
     @State private var refresh = 0
+    @State private var rechecking = false
     @State private var checked: Request?
     @State private var checking = false
     @State private var expected: Bool?
@@ -36,7 +36,7 @@ struct BirthdaySettings: View {
               case .signedIn(_, _, _, let access, _) = session, access != .unconfirmed, current(session),
               let sync = model.sync, sync.phase == .idle,
               sync.lastSynced != nil || CommandLine.arguments.contains("--demo") else { return nil }
-        return Request(session: session, sync: sync, generation: model.listGeneration, refresh: refresh)
+        return Request(session: session, generation: model.listGeneration, refresh: refresh)
     }
 
     private func load(_ key: Request?) async {
@@ -48,6 +48,8 @@ struct BirthdaySettings: View {
         guard !Task.isCancelled, request == key else { return }
         checking = false
         if let value {
+            if rechecking { owner.birthdayNotice = nil }
+            rechecking = false
             // Refresh deliberately does nothing if the calendar was disabled on another device.
             if let expected, expected != value { owner.birthdayNotice = "birthdays.changed" }
             expected = nil
@@ -77,7 +79,7 @@ struct BirthdaySettings: View {
     }
 
     private func change(_ enabled: Bool) {
-        guard canChange, let key = checked, owner.lastBirthdays == !enabled else { return }
+        guard canChange, let key = checked, let snapshot = model.sync, owner.lastBirthdays == !enabled else { return }
         state.changingBirthdays = true
         checked = nil
         owner.birthdayNotice = nil
@@ -87,39 +89,43 @@ struct BirthdaySettings: View {
                 refresh += 1
                 state.changingBirthdays = false
             }
-            let notice = await apply(enabled, key)
+            let notice = await apply(enabled, key, snapshot)
             guard owner === model.preferences else { return }
             owner.birthdayNotice = notice
             expected = notice == nil ? enabled : nil
         }
     }
 
-    private func apply(_ enabled: Bool, _ key: Request) async -> LocalizedStringResource? {
+    private func apply(_ enabled: Bool, _ key: Request, _ snapshot: SyncStatus) async -> LocalizedStringResource? {
         let session = key.session
         var action: BirthdayAction = enabled ? .enable : .disable
-        let deadline = ContinuousClock().now.advanced(by: .seconds(30))
+        var sent = false
         do {
+            // Bound both the number of batches and each wait for sync between batches.
             for step in 0..<100 {
+                let deadline = ContinuousClock().now.advanced(by: .seconds(30))
+                let stopped: LocalizedStringResource = sent ? "birthdays.stopped" : "birthdays.notStarted"
                 // The worker can already be syncing before the observer delivers its change.
                 while true {
                     guard !Task.isCancelled, eligible(session), state.changingBirthdays,
                           ContinuousClock().now < deadline,
-                          try await model.client.sessionState() == session else { return "birthdays.stopped" }
+                          try await model.client.sessionState() == session else { return stopped }
                     let sync = try await model.client.syncStatus()
                     guard !Task.isCancelled, state.changingBirthdays, eligible(session), readyCopy(sync),
                           ContinuousClock().now < deadline, let phase = model.sync?.phase,
                           phase == .idle || phase == .syncing,
-                          sync.phase == .idle || sync.phase == .syncing else { return "birthdays.stopped" }
+                          sync.phase == .idle || sync.phase == .syncing else { return stopped }
                     // The initial click needs the same idle snapshot that authorized the control.
                     // Only confirmed progress permits a wait for the next batch.
                     if step == 0 {
-                        guard key.generation == model.listGeneration, key.sync == sync, model.sync == sync,
-                              !owner.busy else { return "birthdays.stopped" }
+                        guard key.generation == model.listGeneration, snapshot == sync, model.sync == sync,
+                              !owner.busy else { return stopped }
                         break
                     }
                     if phase == .idle && sync.phase == .idle && !owner.busy { break }
                     try await Task.sleep(for: .milliseconds(150))
                 }
+                sent = true
                 switch try await model.client.setBirthdays(session: session, action: action) {
                 case .more:
                     // Only the original click may create a calendar. Never recreate one removed elsewhere.
@@ -133,7 +139,7 @@ struct BirthdaySettings: View {
             }
             return "birthdays.stopped"
         } catch {
-            return "birthdays.uncertain"
+            return sent ? "birthdays.uncertain" : "birthdays.notStarted"
         }
     }
 
@@ -166,7 +172,7 @@ struct BirthdaySettings: View {
                         .accessibilityIdentifier("birthdays-outcome")
                 }
                 if !state.changingBirthdays {
-                    Button { refresh += 1 } label: { Text(language.text("birthdays.check")) }
+                    Button { rechecking = true; refresh += 1 } label: { Text(language.text("birthdays.check")) }
                         .buttonStyle(WebButton(isSmall: true))
                         .accessibilityIdentifier("birthdays-refresh")
                         .disabled(key == nil || checking)

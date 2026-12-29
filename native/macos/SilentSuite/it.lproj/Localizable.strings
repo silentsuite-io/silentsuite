@@ -429,6 +429,7 @@
 "birthdays.web" = "Usa l’app web per modificare questa impostazione.";
 "birthdays.readOnly" = "Per modificare questa impostazione, mantieni l’accesso al tuo server con permessi di scrittura e sincronizza tutte le modifiche in sospeso.";
 "birthdays.check" = "Controlla di nuovo";
+"birthdays.notStarted" = "L’aggiornamento non è iniziato. Controlla di nuovo lo stato del calendario.";
 "birthdays.stopped" = "L’aggiornamento si è interrotto. Alcuni compleanni potrebbero essere già cambiati. Controlla il calendario prima di altre modifiche.";
 "birthdays.changed" = "Il calendario è stato modificato altrove. Controllalo prima di altre modifiche.";
 "birthdays.refused" = "Il server ha rifiutato l’aggiornamento. Controlla quali modifiche sono già state applicate al calendario.";

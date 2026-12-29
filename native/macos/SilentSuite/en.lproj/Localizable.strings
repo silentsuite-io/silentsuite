@@ -429,6 +429,7 @@
 "birthdays.web" = "Use the web app to change this setting.";
 "birthdays.readOnly" = "To change this setting, stay signed in to your own server with write access and sync all pending changes.";
 "birthdays.check" = "Check again";
+"birthdays.notStarted" = "The update didn’t start. Check the calendar status again.";
 "birthdays.stopped" = "The update stopped. Some birthdays may already have changed. Check the calendar before making another change.";
 "birthdays.changed" = "The calendar changed elsewhere. Check it before making another change.";
 "birthdays.refused" = "The server refused the update. Check the calendar for any changes already made.";

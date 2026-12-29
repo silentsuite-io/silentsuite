@@ -10,8 +10,10 @@ struct ContactsView: View {
     private struct Search: Equatable {
         let text: String
         let generation: Int
+        let retry: Int
     }
 
+    @State private var retry = 0
     @State private var matches: Set<String>?
     @State private var searchFailed = false
     @State private var selection: String?
@@ -22,7 +24,7 @@ struct ContactsView: View {
     var body: some View {
         let hidden = model.listChoices.hidden[.contacts] ?? []
         let visible = model.contacts.filter { !hidden.contains($0.bookId) }
-        let search = Search(text: state.search, generation: model.contactsGeneration)
+        let search = Search(text: state.search, generation: model.contactsGeneration, retry: retry)
         let shown = visible.filter {
             (!favorites || $0.favorite) && (search.text.isEmpty || matches?.contains($0.id) == true)
         }
@@ -35,7 +37,14 @@ struct ContactsView: View {
             .padding(4)
             .background(Look.surface, in: .rect(cornerRadius: 8))
             if searchFailed && !search.text.isEmpty {
-                EmptyPage(.triangleAlert, "Could Not Load Your Data")
+                HStack {
+                    Text("Could Not Load Your Data").paragraph(.sm)
+                    Button("Try Again") { retry += 1 }
+                        .buttonStyle(WebButton(isSmall: true))
+                }
+            }
+            if searchFailed && !search.text.isEmpty && selected == nil {
+                Spacer()
             } else if shown.isEmpty && selected == nil {
                 if !search.text.isEmpty && matches == nil {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
