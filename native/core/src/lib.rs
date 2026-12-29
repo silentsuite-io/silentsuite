@@ -468,6 +468,48 @@ impl CoreClient {
         .await
     }
 
+    pub async fn start_two_factor(&self, session: SessionState) -> Result<TwoFactorSetup> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.start_two_factor(session),
+            Account::Fake(_) => Err(event::edit::unsupported("two-factor setup requires a server")),
+        })
+        .await
+    }
+
+    pub async fn confirm_two_factor_setup(&self, session: SessionState, setup_id: String, code: String) -> Result<TwoFactorChange> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.confirm_two_factor_setup(session, setup_id, code),
+            Account::Fake(_) => Err(event::edit::unsupported("two-factor setup requires a server")),
+        })
+        .await
+    }
+
+    pub async fn renew_recovery_codes(&self, session: SessionState, method: TwoFactorMethod, code: String) -> Result<TwoFactorChange> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.change_two_factor(session, method, code, false),
+            Account::Fake(_) => Err(event::edit::unsupported("two-factor setup requires a server")),
+        })
+        .await
+    }
+
+    pub async fn turn_off_two_factor(&self, session: SessionState, method: TwoFactorMethod, code: String) -> Result<TwoFactorChange> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.change_two_factor(session, method, code, true),
+            Account::Fake(_) => Err(event::edit::unsupported("two-factor setup requires a server")),
+        })
+        .await
+    }
+
+    pub async fn cancel_two_factor_setup(&self, setup_id: String) -> Result<()> {
+        self.save(move |account| {
+            if let Account::Real(a) = account {
+                a.cancel_two_factor_setup(&setup_id);
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn account_details(&self) -> Result<DesktopAccount> {
         self.save(|account| match account {
             Account::Real(account) => account.account_details(),

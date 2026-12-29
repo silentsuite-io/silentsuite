@@ -405,6 +405,17 @@ impl Session {
         self.ask_with_format(method, path, body, true)
     }
 
+    // A settings 401 can mean a wrong code. Renewal would repeat the action.
+    pub(crate) fn security_post(&self, path: &str, body: &[u8]) -> Result<Answer, NoAnswer> {
+        let authorized = path != "authentication/login_challenge/";
+        self.send(
+            Method::Post,
+            &self.api.join(path).expect("a relative path"),
+            authorized,
+            body,
+        )
+    }
+
     pub(crate) fn two_factor_status(&self) -> Result<Answer, NoAnswer> {
         self.ask_with_format(Method::Get, "authentication/mfa/status/", &[], false)
     }

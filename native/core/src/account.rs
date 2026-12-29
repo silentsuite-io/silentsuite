@@ -49,6 +49,7 @@ mod list_edit;
 mod plan;
 mod planning;
 mod reminders;
+mod security;
 mod settings;
 mod sharing;
 mod welcome;
@@ -89,6 +90,7 @@ pub(crate) struct RealAccount {
 }
 
 struct Open {
+    enrollment: Option<security::Enrollment>,
     pending_invite: Option<sharing::PendingInvite>,
     inbox: BTreeMap<String, sharing::ReviewedInvitation>,
     // Best effort, scoped to this session. A history failure must never
@@ -420,6 +422,7 @@ impl RealAccount {
         let file = files::account_file(&folder, &server.url, identity.pubkey());
         let hosted = server.hosted;
         Ok(Open {
+            enrollment: None,
             pending_invite: None,
             inbox: BTreeMap::new(),
             label_uses: Vec::new(),
@@ -797,6 +800,7 @@ impl RealAccount {
             Failure::SessionEnded => {
                 if let Some(open) = &mut self.open {
                     open.due = None;
+                    open.enrollment = None;
                     open.downloads.clear();
                     open.copy.erase();
                 }
