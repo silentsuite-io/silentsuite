@@ -1589,9 +1589,12 @@ fn a_rejected_factor_is_not_renewed_or_replayed() {
     let mut account = started(&device);
     let owner = lock(&account.view).session.clone();
     let server = &device.server;
-    *server.protection.borrow_mut() = encoded(200, &json!({
-        "secret": "EXAMPLE", "enrollmentToken": "pending"
-    }));
+    *server.protection.borrow_mut() = encoded(
+        200,
+        &json!({
+            "secret": "EXAMPLE", "enrollmentToken": "pending"
+        }),
+    );
     let setup = account.start_two_factor(owner.clone()).unwrap();
     let id = setup.setup_id;
     let confirm = |account: &mut RealAccount, id| {
@@ -1601,14 +1604,27 @@ fn a_rejected_factor_is_not_renewed_or_replayed() {
     assert!(confirm(&mut account, "other".to_owned()).is_err());
     assert_eq!(server.asked.borrow().len(), before);
     *server.protection.borrow_mut() = encoded(401, &json!({"code": "mfa_invalid_code"}));
-    assert!(matches!(confirm(&mut account, id.clone()), Err(CoreError::WrongTwoFactorCode)));
+    assert!(matches!(
+        confirm(&mut account, id.clone()),
+        Err(CoreError::WrongTwoFactorCode)
+    ));
     assert_eq!(server.asked.borrow().len(), before + 1);
     assert_eq!(lock(&account.view).session, owner);
     *server.protection.borrow_mut() = Err(crate::transport::NoAnswer::Unanswered);
-    assert!(matches!(confirm(&mut account, id.clone()), Ok(TwoFactorChange::Unconfirmed)));
+    assert!(matches!(
+        confirm(&mut account, id.clone()),
+        Ok(TwoFactorChange::Unconfirmed)
+    ));
     assert!(confirm(&mut account, id).is_err());
     assert_eq!(server.asked.borrow().len(), before + 2);
-    let reset = || account.change_two_factor(owner.clone(), TwoFactorMethod::AuthenticatorCode, "123456".to_owned(), false);
+    let reset = || {
+        account.change_two_factor(
+            owner.clone(),
+            TwoFactorMethod::AuthenticatorCode,
+            "123456".to_owned(),
+            false,
+        )
+    };
     *server.protection.borrow_mut() = encoded(200, &json!({"recoveryCodes": []}));
     assert!(matches!(reset(), Ok(TwoFactorChange::Unconfirmed)));
     assert_eq!(server.asked.borrow().len(), before + 4);

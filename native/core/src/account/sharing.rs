@@ -420,7 +420,8 @@ impl RealAccount {
         }
         for row in rows {
             let key = row.sender_key().filter(|key| key.len() == 32);
-            let sender = row.from_username()
+            let sender = row
+                .from_username()
                 .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control));
             let (kind, problem) = if !invitation_id(row.uid()) || counts[row.uid()] != 1 {
                 (None, Some(InvitationProblem::Ambiguous))
@@ -429,12 +430,15 @@ impl RealAccount {
             } else {
                 match manager.invitation_collection_type(&row) {
                     Err(_) => (None, Some(InvitationProblem::Unreadable)),
-                    Ok(name) => (Kind::of_type(&name).map(|k| match k {
-                        Kind::Event => ListKind::Event,
-                        Kind::Contact => ListKind::Contact,
-                        Kind::Task => ListKind::Task,
-                        Kind::Note => ListKind::Note,
-                    }), None),
+                    Ok(name) => (
+                        Kind::of_type(&name).map(|k| match k {
+                            Kind::Event => ListKind::Event,
+                            Kind::Contact => ListKind::Contact,
+                            Kind::Task => ListKind::Task,
+                            Kind::Note => ListKind::Note,
+                        }),
+                        None,
+                    ),
                 }
             };
             let check_id = with_stamp(|stamp| stamp.uid.to_owned());
@@ -477,7 +481,9 @@ impl RealAccount {
         self.sharing_write(&owner, false)?;
         // Compare the entire SDK object, including the sender key, role and sealed contents.
         let fresh = self.inbox_rows(&owner)?;
-        let mut matching = fresh.iter().filter(|row| row.uid() == reviewed.original.uid());
+        let mut matching = fresh
+            .iter()
+            .filter(|row| row.uid() == reviewed.original.uid());
         if matching.next() != Some(&reviewed.original) || matching.next().is_some() {
             return Ok(ListStatus::Conflict);
         }
@@ -530,7 +536,8 @@ impl RealAccount {
         owner: SessionState,
         sent: SentInvitation,
     ) -> Result<ListStatus> {
-        self.sharing_write(&owner, false)?.admin_root(&sent.list_id)?;
+        self.sharing_write(&owner, false)?
+            .admin_root(&sent.list_id)?;
         if !invitation_id(&sent.invitation_id) {
             return Err(invalid("invalid invitation"));
         }
@@ -576,7 +583,8 @@ impl RealAccount {
         member: SharingMember,
         new_role: Option<SharingRole>,
     ) -> Result<ListStatus> {
-        self.sharing_write(&owner, new_role.is_some())?.admin_root(&id)?;
+        self.sharing_write(&owner, new_role.is_some())?
+            .admin_root(&id)?;
         let members = self.sharing_members(&owner, &id)?;
         let mut rows = members.iter().filter(|row| row.username == member.username);
         if rows.next() != Some(&member) || rows.next().is_some() {
