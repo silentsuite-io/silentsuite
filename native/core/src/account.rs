@@ -92,6 +92,7 @@ pub(crate) struct RealAccount {
 }
 
 struct Open {
+    ended_at_ms: Option<i64>,
     birthday_watch: birthday_calendar::Watch,
     enrollment: Option<security::Enrollment>,
     pending_invite: Option<sharing::PendingInvite>,
@@ -425,6 +426,7 @@ impl RealAccount {
         let file = files::account_file(&folder, &server.url, identity.pubkey());
         let hosted = server.hosted;
         Ok(Open {
+            ended_at_ms: None,
             birthday_watch: Default::default(),
             enrollment: None,
             pending_invite: None,
@@ -612,6 +614,61 @@ impl RealAccount {
 
     fn opened(&self) -> Result<&Open> {
         self.open.as_ref().ok_or(CoreError::NotSignedIn)
+    }
+
+    pub(crate) fn kept_changes(&self, session: &SessionState) -> Result<Option<KeptChanges>> {
+        let view = lock(&self.view);
+        if view.is_locked
+            || !matches!(session, SessionState::Ended { .. })
+            || view.session != *session
+        {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let open = self.opened()?;
+        if open.copy.is_unread() || open.queue.has_unreadable() {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let ended_at_ms = open.ended_at_ms.ok_or(CoreError::NotSignedIn)?;
+        let stored = open.queue.shown().filter(|change| change.is_stored);
+        Ok((!open.queue.is_empty()).then(|| KeptChanges {
+            count: i32::try_from(open.queue.count()).unwrap_or(i32::MAX),
+            stored_count: i32::try_from(stored.count()).unwrap_or(i32::MAX),
+            ended_at_ms,
+        }))
+    }
+
+    pub(crate) fn delete_kept_changes(
+        &mut self,
+        session: &SessionState,
+        review: &KeptChanges,
+    ) -> Result<()> {
+        // An ended session accepts no new edits. A discard reduces the count.
+        if self.kept_changes(session)?.as_ref() != Some(review) {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
+        // Commit first so a failed deletion leaves the in-memory drafts available.
+        if open.copy.has_store() {
+            let remove = |db: &Writer| {
+                for id in open.queue.known_ids() {
+                    db.remove_change(id)?;
+                }
+                // Refuse to close and unlink a file containing an unknown entry.
+                db.require_empty_queue()
+            };
+            if !open.copy.write_both(remove, |_| Ok(())) {
+                return Err(CoreError::Internal {
+                    detail: "could not delete local changes".to_owned(),
+                });
+            }
+            open.copy.close_if_unused();
+        } else if review.stored_count != 0 {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        open.queue.clear();
+        self.show_waiting();
+        self.tell(ACCOUNT_CHANGES);
+        Ok(())
     }
 
     fn show_waiting(&self) {
@@ -814,6 +871,7 @@ impl RealAccount {
             Failure::SessionEnded => {
                 if let Some(open) = &mut self.open {
                     open.due = None;
+                    open.ended_at_ms.get_or_insert_with(now);
                     open.enrollment = None;
                     open.downloads.clear();
                     open.copy.erase();
@@ -1410,7 +1468,7 @@ fn with_stamp<T>(edit: impl FnOnce(&Stamp) -> T) -> T {
 }
 
 /// As an instant.
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     now.map_or(0, |now| i64::try_from(now.as_millis()).unwrap_or(0))
 }

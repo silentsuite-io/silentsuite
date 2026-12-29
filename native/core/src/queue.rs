@@ -360,6 +360,16 @@ impl Queue {
         self.unwritten.extend(self.changes.keys());
     }
 
+    pub(crate) fn known_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.changes.keys().chain(&self.unwritten).copied()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        // Keep the high-water mark so reopening this account cannot reuse a draft ID.
+        self.changes.clear();
+        self.unwritten.clear();
+    }
+
     pub(crate) fn has_unreadable(&self) -> bool {
         let mut changes = self.changes.values();
         changes.any(|change| change.state == WaitingState::Unreadable)
