@@ -93,7 +93,7 @@ fn is_birthday(text: &str) -> bool {
 }
 
 // An incomplete or cycling listing must never look like the last page.
-fn advance(
+pub(super) fn advance(
     token: &mut Option<String>,
     next: Option<&str>,
     seen: &mut HashSet<String>,

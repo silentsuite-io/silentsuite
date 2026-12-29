@@ -8,6 +8,7 @@ mod list_edit;
 mod notes;
 mod reminders;
 mod samples;
+mod sharing;
 mod tasks;
 mod waiting;
 

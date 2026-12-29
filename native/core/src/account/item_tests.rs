@@ -1482,3 +1482,32 @@ fn planning_keeps_the_elapsed_minutes_over_a_clock_change() {
     assert!(event.contains("DTEND;TZID=Europe/Berlin:20260329T031500"));
     assert!(data.device.other.contents(&data.list).is_empty());
 }
+
+#[test]
+fn incomplete_membership_never_looks_like_a_private_calendar() {
+    use serde_json::json;
+
+    let device = Device::new(false);
+    device.server.set_access(&device.calendar, 1);
+    let mut account = started(&device);
+    let owner = lock(&account.view).session.clone();
+    let mut members = |body| {
+        *device.server.members.borrow_mut() = crate::sign_in::tests::encoded(200, &body);
+        account.sharing_members(&owner, &device.calendar)
+    };
+    let admin = json!({"username": "ada", "accessLevel": 1});
+    let reader = json!({"username": "sam", "accessLevel": 0});
+    for body in [
+        json!({"data": [], "done": true}),
+        json!({"data": [reader], "done": true}),
+        json!({"data": [{"username": "ada", "accessLevel": 2}], "done": true}),
+        json!({"data": [admin], "done": false, "iterator": null}),
+        json!({"data": [admin], "done": false, "iterator": "again"}),
+    ] {
+        assert!(members(body).is_err());
+    }
+    let complete = members(json!({"data": [admin, reader], "done": true})).unwrap();
+    assert_eq!(complete.len(), 1);
+    assert_eq!(complete[0].username, "sam");
+    assert_eq!(complete[0].role, SharingRole::Reader);
+}

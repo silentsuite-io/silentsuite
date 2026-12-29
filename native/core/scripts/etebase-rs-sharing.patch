@@ -1,0 +1,127 @@
+diff --git a/src/crypto.rs b/src/crypto.rs
+index 765e54a..7ea4315 100644
+--- a/src/crypto.rs
++++ b/src/crypto.rs
+@@ -248,6 +248,9 @@ impl BoxCryptoManager {
+     pub fn decrypt(&self, cipher: &[u8], pubkey: &[u8; sign::PUBLICKEYBYTES]) -> Result<Vec<u8>> {
+         let pubkey = box_::PublicKey(pubkey[..].try_into().unwrap());
+         let privkey = box_::SecretKey(self.privkey[..].try_into().unwrap());
++        if cipher.len() < box_::NONCEBYTES {
++            return Err(Error::Encryption("Missing nonce"));
++        }
+         let nonce = &cipher[..box_::NONCEBYTES];
+         let nonce: &[u8; box_::NONCEBYTES] = to_enc_error!(nonce.try_into(), "Got a nonce of a wrong size")?;
+         let cipher = &cipher[box_::NONCEBYTES..];
+diff --git a/src/encrypted_models.rs b/src/encrypted_models.rs
+index 0ae9c07..5c15f3f 100644
+--- a/src/encrypted_models.rs
++++ b/src/encrypted_models.rs
+@@ -205,7 +205,7 @@ pub(crate) struct SignedInvitationContent {
+     pub collection_type: String,
+ }
+
+-#[derive(Serialize, Deserialize, Clone)]
++#[derive(Serialize, Deserialize, Clone, PartialEq)]
+ #[serde(rename_all = "camelCase")]
+ pub struct SignedInvitation {
+     uid: StringBase64,
+@@ -245,6 +245,10 @@ impl SignedInvitation {
+         self.from_username.as_deref()
+     }
+
++    pub fn sender_key(&self) -> Option<&[u8]> {
++        self.from_pubkey.as_deref()
++    }
++
+     pub fn from_pubkey(&self) -> &[u8] {
+         match self.from_pubkey.as_deref() {
+             Some(from_pubkey) => from_pubkey,
+diff --git a/src/online_managers.rs b/src/online_managers.rs
+index a04ca1b..c8daae7 100644
+--- a/src/online_managers.rs
++++ b/src/online_managers.rs
+@@ -784,6 +784,38 @@ pub struct CollectionMemberManagerOnline {
+     client: Arc<Client>,
+ }
+
++fn member_url(base: &Url, username: &str) -> Result<Url> {
++    use super::error::Error;
++    if matches!(username, "" | "." | "..") || username.chars().any(char::is_control) {
++        return Err(Error::ProgrammingError("Invalid member name"));
++    }
++    let mut url = base.clone();
++    url.path_segments_mut()
++        .map_err(|_| Error::ProgrammingError("Invalid member address"))?
++        .pop_if_empty().push(username).push("");
++    Ok(url)
++}
++
++#[cfg(test)]
++mod desktop_sharing_tests {
++    use super::*;
++
++    #[test]
++    fn member_name_is_one_path_segment() {
++        let base = Url::parse("https://example.test/member/").unwrap();
++        let url = member_url(&base, "name+#?@example.test").unwrap();
++        assert_eq!(url.as_str(), "https://example.test/member/name+%23%3F@example.test/");
++        assert!(member_url(&base, "").is_err());
++    }
++
++    #[test]
++    fn incomplete_invitation_is_rejected() {
++        crate::crypto::init().unwrap();
++        let identity = crate::crypto::BoxCryptoManager::keygen(Some(&[1; 32])).unwrap();
++        assert!(identity.decrypt(&[], &[0; 32]).is_err());
++    }
++}
++
+ impl CollectionMemberManagerOnline {
+     pub fn new(client: Arc<Client>, collection: &EncryptedCollection) -> Self {
+         Self {
+@@ -804,7 +836,7 @@ impl CollectionMemberManagerOnline {
+     }
+
+     pub fn remove(&self, username: &str) -> Result<()> {
+-        let url = self.api_base.join(&format!("{}/", username))?;
++        let url = member_url(&self.api_base, username)?;
+
+         let res = self.client.delete(url.as_str())?;
+         res.error_for_status()?;
+@@ -822,7 +854,7 @@ impl CollectionMemberManagerOnline {
+     }
+
+     pub fn modify_access_level(&self, username: &str, access_level: CollectionAccessLevel) -> Result<()> {
+-        let url = self.api_base.join(&format!("{}/", username))?;
++        let url = member_url(&self.api_base, username)?;
+
+         #[derive(Serialize)]
+         #[serde(rename_all = "camelCase")]
+diff --git a/src/service.rs b/src/service.rs
+index d1f29b7..5e43c21 100644
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -637,9 +637,22 @@ impl CollectionInvitationManager {
+         self.invitation_manager_online.list_outgoing(options)
+     }
+
+-    pub fn accept(&self, invitation: &SignedInvitation) -> Result<()> {
++    fn invitation_content(&self, invitation: &SignedInvitation) -> Result<SignedInvitationContent> {
+         let raw_content = buffer_unpad(&invitation.decrypted_encryption_key(&self.identity_crypto_manager)?)?;
+         let content: SignedInvitationContent = rmp_serde::from_read_ref(&raw_content)?;
++        if content.encryption_key.len() != SYMMETRIC_KEY_SIZE {
++            return Err(Error::Encryption("Invalid collection key length"));
++        }
++        Ok(content)
++    }
++
++    /// Show the recipient the collection type before accepting, without exposing its key.
++    pub fn invitation_collection_type(&self, invitation: &SignedInvitation) -> Result<String> {
++        Ok(self.invitation_content(invitation)?.collection_type)
++    }
++
++    pub fn accept(&self, invitation: &SignedInvitation) -> Result<()> {
++        let content = self.invitation_content(invitation)?;
+         let collection_type_uid = self.account_crypto_manager.collection_type_to_uid(&content.collection_type)?;
+         let encryption_key = &self.account_crypto_manager.0.encrypt(&content.encryption_key, Some(&collection_type_uid))?;
+         self.invitation_manager_online.accept(invitation, &collection_type_uid, &encryption_key)
