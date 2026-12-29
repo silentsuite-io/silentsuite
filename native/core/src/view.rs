@@ -305,7 +305,9 @@ impl View {
             return Ok(Vec::new());
         }
         let collections = self.collections.iter();
-        let collections = collections.filter(|(_, collection)| collection.kind == kind);
+        let collections = collections.filter(|(_, collection)| {
+            collection.kind == kind && (!collection.birthdays || self.show_birthdays())
+        });
         let colors = collections
             .clone()
             .map(|(id, collection)| (id, read_color(&collection.color)));
@@ -386,8 +388,17 @@ impl View {
         arrange(first, day_count, shown)
     }
 
+    fn show_birthdays(&self) -> bool {
+        matches!(self.session, SessionState::SignedIn { hosted, .. } if !hosted || self.premium)
+    }
+
+    fn show_item(&self, list: &CollectionView, item: &StoredItem) -> bool {
+        !list.birthdays || (self.show_birthdays()
+            && matches!(&item.parsed, Parsed::Event(event) if event.generated_uid))
+    }
+
     fn link_birthdays(&self, shown: &mut [Occurrence]) {
-        if !matches!(self.session, SessionState::SignedIn { hosted, .. } if !hosted || self.premium) {
+        if !self.show_birthdays() {
             return;
         }
         // Build the index only if this window actually contains a generated event.
@@ -426,6 +437,9 @@ impl View {
     ) -> Vec<Reminder> {
         let mut due = Vec::new();
         for one in self.all(Kind::Event).chain(self.all(Kind::Task)) {
+            if !self.show_item(one.collection, one.item) {
+                continue;
+            }
             let (alarms, event, task) = match &one.item.parsed {
                 Parsed::Event(event) => (&event.alarms, Some(&**event), None),
                 Parsed::Task(task) => (&task.alarms, task.as_event.as_deref(), Some(task)),
@@ -500,7 +514,9 @@ impl View {
                 is_waiting: false,
             })
         });
-        self.all(Kind::Event).chain(providers)
+        self.all(Kind::Event)
+            .filter(|one| self.show_item(one.collection, one.item))
+            .chain(providers)
     }
 
     /// The items of one kind, as the user sees them.
@@ -820,6 +836,9 @@ impl View {
         } else {
             self.event(calendar_id, item)?
         };
+        if !self.show_item(calendar, stored) {
+            return Err(CoreError::NotFound);
+        }
         let occurrence = event.occurrence(key, device);
         let occurrence = occurrence.ok_or_else(|| self.absent(calendar_id))?;
         Ok(EventDetails {
@@ -973,7 +992,7 @@ mod tests {
         let id = crate::birthdays::uid("calendar1", "person");
         let entry = crate::birthdays::Entry::from_card(&crate::vcard::Card::read(text).unwrap()).unwrap();
         let event = StoredItem::read(Kind::Event, "r2".to_owned(), entry.content(&id)).unwrap();
-        let mut dates = calendar("Birthdays", "", &[]);
+        let mut dates = calendar("Birthdays", "", &["SUMMARY:Unrelated\nDTSTART:20260607T100000Z"]);
         dates.items.insert("event".to_owned(), event);
         let mut view = view(AccountAccess::ReadWrite, vec![dates, book]);
         let find = |view: &View| view.search_events("Alex", june(7), BERLIN).unwrap()[0].birthday_of.clone();
@@ -985,8 +1004,13 @@ mod tests {
         if let SessionState::SignedIn { hosted, .. } = &mut view.session {
             *hosted = true;
         }
-        assert_eq!(find(&view), None);
+        assert!(view.calendars().unwrap().is_empty());
+        assert!(view.search_events("Alex", june(7), BERLIN).unwrap().is_empty());
+        assert!(view.days(june(7), 1, BERLIN).unwrap()[0].occurrences.is_empty());
+        assert!(matches!(view.event_details(&days[0].occurrences[0].id, &TimeZone::UTC), Err(CoreError::NotFound)));
         view.premium = true;
+        assert_eq!(view.calendars().unwrap().len(), 1);
+        assert!(view.search_events("Unrelated", june(7), BERLIN).unwrap().is_empty());
         assert!(find(&view).is_some());
         view.collections.get_mut("calendar1").unwrap().items.clear();
         assert_eq!(find(&view), None);

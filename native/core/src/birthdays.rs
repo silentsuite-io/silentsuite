@@ -18,6 +18,12 @@ pub(crate) fn uid(book: &str, item: &str) -> String {
     format!("ss-bday1-{suffix}")
 }
 
+pub(crate) fn generated(value: &str) -> bool {
+    value.strip_prefix("ss-bday1-").is_some_and(|suffix| {
+        suffix.len() == 32 && suffix.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
 pub(crate) struct Entry {
     name: String,
     date: Date,
