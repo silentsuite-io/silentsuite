@@ -394,10 +394,14 @@ mod tests {
     fn note_choice_requires_private_preferences_and_a_current_revision() {
         let device = Device::new(true);
         let book = device.other.add_collection(Kind::Note, "Ideas");
-        let prefs = device.other.add_typed_collection(settings::KIND, "Preferences");
+        let prefs = device
+            .other
+            .add_typed_collection(settings::KIND, "Preferences");
         device.server.set_access(&prefs, 1);
         device.server.set_token(&prefs);
-        device.other.add_all(&book, (0..11).map(|i| format!("Draft {i}")));
+        device
+            .other
+            .add_all(&book, (0..11).map(|i| format!("Draft {i}")));
         let mut account = started(&device);
         let owner = lock(&account.view).session.clone();
         let mut admission = crate::admission::tests::admission(false);
@@ -416,9 +420,14 @@ mod tests {
         assert_eq!(initial.notes.len(), 11);
         let selected = vec![initial.notes[0].id.clone()];
         let members = |done: bool, names: &[&str]| {
-            let rows: Vec<_> = names.iter().map(|name| serde_json::json!({
-                "username": name, "accessLevel": 1,
-            })).collect();
+            let rows: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    serde_json::json!({
+                        "username": name, "accessLevel": 1,
+                    })
+                })
+                .collect();
             *device.server.members.borrow_mut() = crate::sign_in::tests::encoded(
                 200,
                 &serde_json::json!({"data": rows, "iterator": null, "done": done}),
@@ -431,14 +440,18 @@ mod tests {
         ] {
             members(done, &names);
             assert_eq!(
-                account.choose_free_notes(&owner, 8, None, selected.clone()).unwrap(),
+                account
+                    .choose_free_notes(&owner, 8, None, selected.clone())
+                    .unwrap(),
                 ListStatus::Refused
             );
         }
         members(true, &["ada"]);
         device.server.asked.borrow_mut().clear();
         assert_eq!(
-            account.choose_free_notes(&owner, 8, None, selected).unwrap(),
+            account
+                .choose_free_notes(&owner, 8, None, selected)
+                .unwrap(),
             ListStatus::Done
         );
         assert_eq!(
@@ -446,13 +459,18 @@ mod tests {
             ListStatus::Conflict
         );
         let transaction = format!("/collection/{prefs}/item/transaction/");
-        assert!(device.server.asked.borrow().iter().any(|url| {
-            url.contains(&transaction) && url.contains("stoken=")
-        }));
+        assert!(device
+            .server
+            .asked
+            .borrow()
+            .iter()
+            .any(|url| { url.contains(&transaction) && url.contains("stoken=") }));
         let updated = account.free_notes(&owner).unwrap();
         assert!(updated.notes[0].selected);
         assert_eq!(
-            account.choose_free_notes(&owner, 8, updated.note_revision, vec![]).unwrap(),
+            account
+                .choose_free_notes(&owner, 8, updated.note_revision, vec![])
+                .unwrap(),
             ListStatus::Done
         );
         assert!(device.server.choices.borrow().is_empty());
