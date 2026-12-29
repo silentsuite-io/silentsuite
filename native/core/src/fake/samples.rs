@@ -521,6 +521,12 @@ fn contacts() -> Vec<FakeContact> {
     plumber.phones = vec![row("work", "+49 30 23125 104")];
     let mut choir = person("contacts", "", "");
     choir.shown_name = "Choir".to_owned();
+    choir.more.push(ContactField {
+        stored_row: Some(0),
+        field: "kind".into(),
+        value: "group".into(),
+        kind: String::new(),
+    });
     let mut desk = person("team", "Front", "Desk");
     desk.phones = vec![row("main", "+49 30 23125 105")];
 
@@ -562,6 +568,7 @@ fn person(book_id: &str, given: &str, family: &str) -> ContactDraft {
         phones: Vec::new(),
         emails: Vec::new(),
         addresses: Vec::new(),
+        more: Vec::new(),
         born: None,
         labels: Vec::new(),
         favorite: false,

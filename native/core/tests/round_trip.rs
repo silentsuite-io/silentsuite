@@ -468,6 +468,7 @@ fn tasks_and_contacts_go_both_ways() {
         }],
         emails: Vec::new(),
         addresses: Vec::new(),
+        more: Vec::new(),
         born: None,
         labels: vec!["Brass ensemble".into()],
         favorite: false,

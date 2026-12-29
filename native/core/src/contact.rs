@@ -54,8 +54,14 @@ pub(crate) struct Contact {
     pub(crate) draft: ContactDraft,
     pub(crate) has_photo: bool,
     pub(crate) is_group: bool,
-    /// False if a change could lose something, and for a group.
+    /// False if a change could lose something.
     pub(crate) can_change: bool,
+}
+
+impl ContactDraft {
+    pub(crate) fn is_group(&self) -> bool {
+        self.more.iter().any(|row| row.field == "kind" && row.value.trim().eq_ignore_ascii_case("group"))
+    }
 }
 
 impl Contact {
@@ -89,6 +95,7 @@ impl Contact {
                 .into_iter()
                 .map(|(_, row)| row)
                 .collect(),
+            more: card.fields().into_iter().map(|(_, row)| row).collect(),
             born: None,
             labels: Vec::new(),
             favorite: false,
@@ -136,7 +143,7 @@ impl Contact {
             draft: rows::numbered(&draft),
             has_photo: photo_of(card).is_some(),
             is_group,
-            can_change: is_readable && !is_group && !is_old && card.is_whole(),
+            can_change: is_readable && !is_old && card.is_whole(),
         }
     }
 
@@ -408,6 +415,8 @@ pub(crate) fn checked(
     }
     let labels = std::mem::take(&mut draft.labels);
     add_labels(&mut draft.labels, labels);
+    let fields = before.map(|c| c.more.as_slice()).unwrap_or_default();
+    crate::vcard::fields::check(&mut draft.more, fields)?;
     let rows = |contact: Option<&ContactDraft>| match contact {
         Some(contact) => (
             contact.phones.clone(),
@@ -510,6 +519,7 @@ fn write(mut card: Card, typed: &ContactDraft, photo: &PhotoEdit, stamp: &Stamp)
     set_rows(&mut card, "TEL", stored_phones, &typed.phones);
     set_rows(&mut card, "EMAIL", stored_emails, &typed.emails);
     set_rows(&mut card, "ADR", stored_addresses, &typed.addresses);
+    card.set_fields(&typed.more)?;
     match photo {
         PhotoEdit::Keep => {}
         PhotoEdit::Remove => card.remove("PHOTO"),
@@ -533,6 +543,7 @@ fn write(mut card: Card, typed: &ContactDraft, photo: &PhotoEdit, stamp: &Stamp)
         saved.phones.len() == typed.phones.len()
             && saved.emails.len() == typed.emails.len()
             && saved.addresses.len() == typed.addresses.len()
+            && saved.more.len() == typed.more.len()
     });
     if !is_same {
         return Err(CoreError::Internal {
@@ -593,6 +604,7 @@ pub(crate) fn fit(typed: &mut ContactDraft, base: &ContactDraft, now: &ContactDr
     keep_change(&mut typed.born, &base.born, &now.born);
     keep_change(&mut typed.labels, &base.labels, &now.labels);
     keep_change(&mut typed.favorite, &base.favorite, &now.favorite);
+    rows::fit(&mut typed.more, &base.more, &now.more);
     rows::fit(&mut typed.phones, &base.phones, &now.phones);
     rows::fit(&mut typed.emails, &base.emails, &now.emails);
     rows::fit(&mut typed.addresses, &base.addresses, &now.addresses);

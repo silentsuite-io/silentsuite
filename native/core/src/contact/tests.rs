@@ -108,6 +108,7 @@ fn full() -> ContactDraft {
             postal_code: "12345".to_owned(),
             country: "Germany".to_owned(),
         }],
+        more: Vec::new(),
         born: Some(Birthday::Date {
             year: Some(1990),
             month: 1,
@@ -497,6 +498,7 @@ fn rows_are_changed_added_and_deleted_one_by_one() {
     let expected = [
         "FN:Example",
         "TEL;TYPE=home;PREF=1:111",
+        "item1.X-ABLabel:Boat",
         "item1.X-OTHER:c",
         "TEL;VALUE=uri;TYPE=work:tel:333",
         "NOTE:n",
@@ -743,7 +745,7 @@ fn what_is_not_understood_can_only_be_read() {
     assert!(!can_change(&card(&[]).replace("END:VCARD", "")));
     for line in ["KIND:group", "X-ADDRESSBOOKSERVER-KIND:Group"] {
         let group = read(&card(&[line, "MEMBER:urn:uuid:1"]));
-        assert!(group.is_group && !group.can_change);
+        assert!(group.is_group && group.can_change);
     }
     let person = read(&card(&["KIND:individual"]));
     assert!(!person.is_group && person.can_change);
@@ -834,4 +836,91 @@ fn a_kept_draft_takes_over_what_the_user_did_not_change() {
         row(0, "work", "+300"),
     ];
     assert_eq!(typed, expected);
+}
+
+#[test]
+fn older_kept_edits_still_point_to_the_right_address() {
+    let base = card(&[
+        "ADR;TYPE=home:Box 2;;;;;;",
+        "ADR;TYPE=work:;;Office;;;;",
+        "ADR;TYPE=work:;;Studio;;;;",
+        "URL:https://example.org",
+    ]);
+    let changed = base.replace("ADR;TYPE=work:;;Office;;;;\r\n", "").replace("Studio", "Shop");
+    let mut origins: rows::Origins = serde_json::from_str(
+        r#"{"phones":[],"emails":[],"addresses":[1]}"#
+    ).unwrap();
+    origins.upgrade(&base, &changed);
+    let mut typed = draft(&changed);
+    origins.apply(&mut typed);
+    assert_eq!(typed.addresses[0].stored_row, Some(0));
+    assert_eq!(typed.addresses[1].stored_row, Some(2));
+    assert_eq!(typed.more[0].stored_row, Some(0));
+    assert_eq!(saved(&base, typed, &PhotoEdit::Keep).matches("ADR;").count(), 2);
+}
+
+#[test]
+fn extended_fields_keep_their_aliases_and_isolate_group_label_edits() {
+    let content = card(&[
+        "item1.TEL:111",
+        "item1.X-ABDATE;X-APPLE-OMIT-YEAR=1604:1604-01-03",
+        "item1.X-ABLabel:Birthday",
+        "X-SKYPE;LANGUAGE=it:Original",
+        r"NICKNAME:A\,B,C",
+        "SOCIALPROFILE;SERVICE-TYPE=Mastodon:https://example.org/@name",
+        r"X-CUSTOM;LANGUAGE=en:Two\, values",
+        "X-SILENTSUITE-PRIVATE:private",
+    ]);
+    let other = crate::vcard::fields::other(&content);
+    assert_eq!(other.len(), 1);
+    assert_eq!(other[0].value, "Two, values");
+    let saved = edit(&content, |typed| {
+        assert_eq!(typed.more.len(), 4);
+        assert_eq!(typed.more[2].value, r"A\,B,C");
+        typed.more[0].kind = "Graduation".into();
+        typed.more[1].value = "Changed".into();
+        typed.more[2].value = r"A\,B,New".into();
+        typed.more[3].kind = "New; service".into();
+        typed.more[3].value = "@local".into();
+    });
+    assert!(saved.contains("X-SKYPE;LANGUAGE=it:Changed"));
+    assert!(saved.contains("item1.X-ABLabel:Birthday"));
+    assert!(saved.contains("item2.X-ABDATE;X-APPLE-OMIT-YEAR=1604:1604-01-03"));
+    assert!(saved.contains("item2.X-ABLabel:Graduation"));
+    assert!(saved.contains("X-SILENTSUITE-PRIVATE:private"));
+    assert_eq!(draft(&saved).phones[0].kind, "Birthday");
+}
+
+#[test]
+fn a_group_can_edit_members_without_replacing_unknown_properties() {
+    let content = card(&["KIND:group", "MEMBER:urn:uuid:1", "X-EXTRA:kept"]);
+    let changed = edit(&content, |typed| {
+        typed.more[1].value = "urn:uuid:2".into();
+        typed.more.push(ContactField {
+            stored_row: None,
+            field: "member".into(),
+            kind: String::new(),
+            value: "urn:uuid:3".into(),
+        });
+    });
+    assert!(read(&changed).is_group);
+    assert!(changed.contains("MEMBER:urn:uuid:2"));
+    assert!(changed.contains("MEMBER:urn:uuid:3"));
+    assert!(changed.contains("X-EXTRA:kept"));
+    let removed = edit(&changed, |d| { d.more.remove(1); });
+    assert!(!removed.contains("MEMBER:urn:uuid:2"));
+    assert!(removed.contains("MEMBER:urn:uuid:3"));
+}
+
+#[test]
+fn property_changes_cannot_add_lines_or_change_a_stored_field_key() {
+    let old = draft(&card(&["URL:https://example.org"]));
+    for field in ["website", "member", "made-up"] {
+        let mut typed = old.clone();
+        typed.more[0].field = field.into();
+        if field == "website" {
+            typed.more[0].value = "https://example.org\r\nFN:Other".into();
+        }
+        assert!(checked(typed, Some(&old), None).is_err());
+    }
 }

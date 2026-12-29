@@ -146,12 +146,14 @@ impl View {
     pub(crate) fn contact_details(&self, contact_id: &str) -> Result<ContactDetails> {
         self.require_shown()?;
         let (contact, revision, can_write) = self.contact(contact_id)?;
-        let (book, _) = read_item_id(contact_id).ok_or(CoreError::NotFound)?;
+        let (book, uid) = read_item_id(contact_id).ok_or(CoreError::NotFound)?;
+        let (_, item) = self.item(book, uid)?;
         Ok(ContactDetails {
             contact_id: contact_id.to_owned(),
             revision: revision.to_owned(),
             can_write,
             draft: contact.draft(book),
+            other_fields: crate::vcard::fields::other(&item.content),
         })
     }
 

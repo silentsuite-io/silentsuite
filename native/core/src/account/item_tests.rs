@@ -351,12 +351,12 @@ fn what_cannot_be_changed_is_refused() {
 
     let id = format!("{book}/{group}");
     let opened = contact_now(&account, &id).unwrap();
-    assert!(!opened.can_write && contacts(&account, "team")[0].is_group);
+    assert!(opened.can_write && contacts(&account, "team")[0].is_group);
     let revision = opened.revision.as_str();
-    assert!(is_unsupported(
-        account.set_contact_favorite(&id, revision, true)
-    ));
-    assert!(is_unsupported(account.delete_contact(&id, revision, None)));
+    assert_eq!(account.set_contact_favorite(&id, revision, true), SAVED);
+    assert!(contacts(&account, "team")[0].is_group);
+    let current = contact_now(&account, &id).unwrap();
+    assert_eq!(account.delete_contact(&id, &current.revision, None), SAVED);
     let id = lists.task_id();
     let opened = task_now(&account, &id).unwrap();
     let moved = new_task(&work, "Milk");

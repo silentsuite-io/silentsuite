@@ -562,6 +562,16 @@ pub enum Birthday {
     Text { words: String },
 }
 
+/// A property keeps its original spelling and parameters when edited in place.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ContactField {
+    pub stored_row: Option<i32>,
+    /// Stable field key shared with the web client.
+    pub field: String,
+    pub kind: String,
+    pub value: String,
+}
+
 /// What the contact editor shows and saves.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ContactDraft {
@@ -581,9 +591,16 @@ pub struct ContactDraft {
     pub phones: Vec<ContactRow>,
     pub emails: Vec<ContactRow>,
     pub addresses: Vec<AddressRow>,
+    pub more: Vec<ContactField>,
     pub born: Option<Birthday>,
     pub labels: Vec<String>,
     pub favorite: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct OtherContactField {
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -592,6 +609,7 @@ pub struct ContactDetails {
     pub revision: String,
     pub can_write: bool,
     pub draft: ContactDraft,
+    pub other_fields: Vec<OtherContactField>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
