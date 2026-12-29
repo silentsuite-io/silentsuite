@@ -84,11 +84,14 @@ impl RealAccount {
                 .and_then(|collections| collections.member_manager(root))
                 .map_err(|e| open.failure(&e))?;
             let mut rows = Vec::new();
+            let mut own_role = None;
             open.sharing_pages(|options| {
                 let page = manager.list(Some(options))?;
                 for member in page.data() {
                     let username = member.username();
-                    if !matches!(session, SessionState::SignedIn { username: me, .. } if me == username) {
+                    if matches!(session, SessionState::SignedIn { username: me, .. } if me == username) {
+                        own_role = Some(member.access_level());
+                    } else {
                         rows.push(SharingMember {
                             username: username.to_owned(),
                             role: role(member.access_level()),
@@ -97,6 +100,10 @@ impl RealAccount {
                 }
                 Ok((page.done(), page.iterator().map(str::to_owned)))
             })?;
+            // The signed-in admin must be present even on an otherwise private list.
+            if own_role != Some(CollectionAccessLevel::Admin) {
+                return Err(Failure::Other);
+            }
             Ok(rows)
         })
     }
