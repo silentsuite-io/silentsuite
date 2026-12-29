@@ -48,7 +48,15 @@ pub enum EventSpan {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ProviderStatus {
+    pub stale: bool,
+    pub pending: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Calendar {
+    /// Present only on a connected provider snapshot, always view-only here.
+    pub provider: Option<ProviderStatus>,
     pub id: String,
     pub name: String,
     /// Always `#RRGGBB`.

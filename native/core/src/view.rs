@@ -284,6 +284,7 @@ impl View {
     pub(crate) fn calendars(&self) -> Result<Vec<Calendar>> {
         let lists = self.lists(Kind::Event, "Calendar")?.into_iter();
         let calendars = lists.map(|list| Calendar {
+            provider: None,
             id: list.id,
             name: list.name,
             color: list.color,
@@ -292,6 +293,7 @@ impl View {
         let connected = self.connected_calendars().map(|(id, connected)| Calendar {
             id: id.clone(),
             name: connected.name(),
+            provider: Some(connected.status()),
             color: connected.list.color.clone(),
             can_write: false,
         });
