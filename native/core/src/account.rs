@@ -91,6 +91,7 @@ pub(crate) struct RealAccount {
 }
 
 struct Open {
+    birthday_watch: birthday_calendar::Watch,
     enrollment: Option<security::Enrollment>,
     pending_invite: Option<sharing::PendingInvite>,
     inbox: BTreeMap<String, sharing::ReviewedInvitation>,
@@ -423,6 +424,7 @@ impl RealAccount {
         let file = files::account_file(&folder, &server.url, identity.pubkey());
         let hosted = server.hosted;
         Ok(Open {
+            birthday_watch: Default::default(),
             enrollment: None,
             pending_invite: None,
             inbox: BTreeMap::new(),
@@ -643,6 +645,7 @@ impl RealAccount {
         let check = check.map(|left| Instant::now() + left);
         let ordinary = open.due?;
         let next = check.map_or(ordinary, |time| ordinary.min(time));
+        let next = open.birthday_watch.due.map_or(next, |t| t.min(next));
         Some(self.connection_deadline(open).map_or(next, |t| t.min(next)))
     }
 
@@ -667,6 +670,10 @@ impl RealAccount {
             }
             if !open.downloads.is_empty() {
                 self.connected_page();
+                return;
+            }
+            if open.birthday_watch.due.is_some_and(|at| at <= Instant::now()) {
+                self.refresh_birthdays();
                 return;
             }
             if open.next_connections.is_some_and(|at| at <= Instant::now()) {
@@ -775,6 +782,7 @@ impl RealAccount {
         self.pause();
         if let Some(open) = &mut self.open {
             open.copy.set_last_synced(now());
+            open.schedule_birthdays(&lock(&self.view));
             if open.has_new {
                 open.due = Some(Instant::now());
             }

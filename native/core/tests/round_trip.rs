@@ -1009,6 +1009,8 @@ fn check_birthday_writes(app: &Writer, owner: &SessionState) {
     let generated = || -> Vec<Value> {
         serde_json::from_str(&other_client(WRITER, &["generated", "show"], "")).unwrap()
     };
+    // Clear the timer from the preceding marker change before seeding the book.
+    assert_eq!(step(Refresh), Done);
     other_client(WRITER, &["contacts", "make"], "");
     let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Robin\r\nBDAY:1980-02-29\r\nEND:VCARD\r\n";
     let person = other_client(WRITER, &["contacts", "add"], card);
@@ -1022,8 +1024,14 @@ fn check_birthday_writes(app: &Writer, owner: &SessionState) {
     assert!(text.contains("SUMMARY:🎂 Robin"));
     assert!(text.contains("BYMONTHDAY=-1"));
     assert!(!text.contains("1980"));
-    other_client(WRITER, &["contacts", "edit", &person], &card.replace("Robin", "Sam"));
-    assert_eq!(step(Refresh), More);
+    let changed = card.replace("Robin", "Sam").replace("02-29", "06-03");
+    other_client(WRITER, &["contacts", "edit", &person], &changed);
+    // No change to Settings. Ordinary sync should refresh an enabled calendar.
+    app.sync_until("the contact's new birthday", || {
+        week(&app.client).contains(&(3, "🎂 Sam".to_owned()))
+    });
+    let link = app.occurrence("🎂 Sam", 3).birthday_of.unwrap();
+    assert!(link.ends_with(&format!("/{person}")));
     assert!(generated().iter().any(|r| r["uid"] == birthday["uid"]
         && r["content"].as_str().unwrap().contains("SUMMARY:🎂 Sam")));
     assert_eq!(step(Disable), More);

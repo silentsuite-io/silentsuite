@@ -92,6 +92,7 @@ impl RealAccount {
         }
         let answer = open.birthday_step(username, action);
         if let Some(open) = &mut self.open {
+            open.birthday_watch.due = None;
             if !matches!(answer, Ok(BirthdayProgress::Done)) {
                 open.hurry();
             }
@@ -300,4 +301,59 @@ impl Open {
 fn readable(item: &Item) -> Attempt<String> {
     let bytes = contained(|| item.content().ok()).flatten().ok_or(Failure::Other)?;
     String::from_utf8(bytes).map_err(|_| Failure::Other)
+}
+
+// A complete sync can wake the generator. Ordinary polling without new
+// contacts or a newly active calendar must not re-read every address book.
+#[derive(Default)]
+pub(super) struct Watch {
+    pub(super) due: Option<Instant>,
+    books: BTreeMap<String, Option<String>>,
+    active: BTreeSet<String>,
+}
+
+impl Open {
+    pub(super) fn schedule_birthdays(&mut self, view: &View) {
+        if !matches!(view.session, SessionState::SignedIn {
+            hosted: false, remembered: true, access: AccountAccess::ReadWrite, ..
+        }) || view.is_locked || !self.queue.is_empty() || self.import.is_some() {
+            self.birthday_watch.due = None;
+            return;
+        }
+        let active: BTreeSet<_> = view.collections.iter()
+            .filter(|(_, c)| c.birthdays)
+            .map(|(id, _)| id.clone())
+            .collect();
+        if active.is_empty() {
+            self.birthday_watch = Watch::default();
+            return;
+        }
+        let books = self.collections.iter()
+            .filter(|(id, _)| view.collections.get(*id).is_some_and(|c| c.kind == Kind::Contact))
+            .map(|(id, list)| (id.clone(), list.stoken.clone()))
+            .collect();
+        let watch = &mut self.birthday_watch;
+        if active != watch.active || books != watch.books {
+            watch.active = active;
+            watch.books = books;
+            watch.due = Some(Instant::now() + Duration::from_secs(3));
+        }
+    }
+}
+
+impl RealAccount {
+    pub(super) fn refresh_birthdays(&mut self) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        open.birthday_watch.due = None;
+        let owner = lock(&self.view).session.clone();
+        // Only a confirmed batch can schedule a continuation. A failed
+        // read or uncertain write must not become a periodic retry.
+        if self.set_birthdays(&owner, BirthdayAction::Refresh) == Ok(BirthdayProgress::More) {
+            if let Some(open) = &mut self.open {
+                open.birthday_watch.due = Some(Instant::now() + Duration::from_secs(3));
+            }
+        }
+    }
 }
