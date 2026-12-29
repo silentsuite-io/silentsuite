@@ -266,6 +266,38 @@
             </StackPanel>
             <StackPanel x:Name="ThemeFields" Style="{StaticResource Card}" Spacing="8" />
           </StackPanel>
+          <StackPanel x:Name="SharingFields" Visibility="Collapsed" Spacing="16">
+            <StackPanel Style="{StaticResource Card}" Orientation="Horizontal" Spacing="8" Padding="12,8"
+                Background="{ThemeResource primary-10}" BorderBrush="{ThemeResource primary-text}">
+              <local:Icon Symbol="lock" FontSize="16" VerticalAlignment="Center" />
+              <TextBlock x:Name="SharingEncryption" FontWeight="Medium" />
+            </StackPanel>
+            <StackPanel Spacing="6" Margin="0,8,0,4">
+              <TextBlock x:Name="SharingTitle" FontSize="16" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2" />
+              <Button x:Name="SharingSecurity" Click="OnSharingSecurity" Style="{StaticResource QuietButton}" Padding="0">
+                <TextBlock x:Name="SharingHint" Style="{StaticResource Label}" TextDecorations="Underline" />
+              </Button>
+            </StackPanel>
+            <Grid>
+              <TextBlock x:Name="SharedTitle" Style="{StaticResource ConnectionName}" VerticalAlignment="Center" />
+              <Button x:Name="RefreshSharing" Style="{StaticResource ManageButton}" HorizontalAlignment="Right"
+                  Click="OnRefreshSharing">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <local:Icon Symbol="refresh-cw" FontSize="14" VerticalAlignment="Center" />
+                  <TextBlock x:Name="SharingRefreshLabel" FontSize="12" />
+                </StackPanel>
+              </Button>
+            </Grid>
+            <TextBlock x:Name="SharingMessage" Style="{StaticResource Label}" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel x:Name="SharingRows" Spacing="12" />
+            <Button x:Name="ShowUnshared" Click="OnShowUnshared" Style="{StaticResource QuietButton}" Padding="0,4">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <local:Icon x:Name="UnsharedArrow" Symbol="chevron-right" FontSize="14" VerticalAlignment="Center" />
+                <TextBlock x:Name="UnsharedLabel" FontWeight="SemiBold" />
+              </StackPanel>
+            </Button>
+            <StackPanel x:Name="UnsharedRows" Spacing="12" />
+          </StackPanel>
           <ContentControl x:Name="ExportArea" Visibility="Collapsed" IsTabStop="False" HorizontalContentAlignment="Stretch">
             <StackPanel Spacing="20">
               <local:SettingsHeading x:Name="ExportHeading" Margin="0,2,0,8"

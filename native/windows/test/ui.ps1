@@ -847,6 +847,9 @@ Check 'data that is locked until there is a connection' {
     Assert (-not (Find-Id 'ImportEvent')) 'no import destinations while locked'
     Assert (-not (Find-Id 'ImportGuide')) 'no manual guide for this account state'
     Assert (-not (Find-Id 'ClearEvent0')) 'no management while locked'
+    Show-SettingsSection 'Sharing'
+    Wait-Name 'Connect and sync to see sharing details.' | Out-Null
+    Assert (-not (Find-Id 'RefreshSharing') -and -not (Find-Id 'ShowUnshared')) 'no sharing reads while locked'
     Show-SettingsSection 'Subscription'
     Wait-Name 'To manage billing, open Settings in the web app.' | Out-Null
     Assert (-not (Find-Id 'CheckUsage') -and -not (Find-Id 'FreeStorage')) 'billing guidance without locked details'
@@ -3171,6 +3174,42 @@ Check 'connected calendars use the current account and support keyboard refresh'
     Assert (-not (Find-Name 'Studio') -and -not (Find-Id 'ManageConnections')) 'no old account data or actions on failure'
     Assert ((Wait-Id 'RefreshConnections').Current.IsEnabled) 'retry stays available'
     Save-Screenshot 'settings-connected-offline'
+}
+
+Check 'Sharing distinguishes incoming access from confirmed and unknown lists' {
+    Choose-Page 'Settings'
+    (Wait-Id 'SettingsSharing').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Not shared (8)' $types::Button | Out-Null
+    foreach ($list in 'Team holidays', 'Team', 'Shared') {
+        Wait-Name "$list, Shared with you · Read-only" | Out-Null
+    }
+    Assert (-not (Find-Name 'Personal Notes, Only you')) 'unshared collections start collapsed'
+    (Wait-Id 'ShowUnshared').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Personal Notes, Only you' | Out-Null
+    Wait-Name 'Familie, Only you' | Out-Null
+    Send ' '
+    Wait-For 'keyboard collapses unshared lists' { -not (Find-Name 'Personal Notes, Only you') } | Out-Null
+    (Wait-Id 'RefreshSharing').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Not shared (8)' $types::Button | Out-Null
+    (Wait-Id 'SharingSecurity').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'fingerprint link opens Security' { (Find-Id 'SectionTitle').Current.Name -eq 'Security' } | Out-Null
+    Assert (-not (Find-Id 'ShowUnshared')) 'Security replaces sharing details'
+
+    Switch-Account 'offline'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Sharing'
+    Wait-Name "Couldn’t check who has access" | Out-Null
+    Wait-Name 'Team holidays, Shared with you · Read-only' | Out-Null
+    Wait-Name "Personal Notes, Couldn’t check who else has access.`nCouldn’t load sent invitations." | Out-Null
+    Assert (-not (Find-Id 'ShowUnshared') -and -not (Find-Name 'Personal Notes, Only you')) 'failed reads never imply private access'
+    Invoke-Element (Wait-Id 'RefreshSharing')
+    Show-SettingsSection 'Appearance'
+    Wait-Id 'SnoozeDuration' | Out-Null
+    Assert (-not (Find-Name "Couldn’t check who has access")) 'leaving during refresh drops results'
 }
 
 Check 'keyboard navigation in Settings' {

@@ -437,6 +437,7 @@ public sealed partial class SettingsPage : UserControl
         detailRequest++;
         ClearSubscription();
         choiceFailed = false;
+        ClearSharing();
         ClearConnections();
         ClearImport();
         if (hostedSession) status.Text = "Hosted";
@@ -458,6 +459,11 @@ public sealed partial class SettingsPage : UserControl
         {
             if (selected == "Import") ShowConnections();
             LoadImport(detailRequest);
+            return;
+        }
+        if (selected == "Sharing")
+        {
+            LoadSharing();
             return;
         }
         if (selected == "Export")
@@ -647,12 +653,13 @@ public sealed partial class SettingsPage : UserControl
         AppearanceTitle.Text = page.Translate("Appearance");
         ProfileTitle.Text = page.Translate("Profile");
         ImportFields.Visibility = selected == "Import" ? Visibility.Visible : Visibility.Collapsed;
+        SharingFields.Visibility = selected == "Sharing" ? Visibility.Visible : Visibility.Collapsed;
         ExportArea.Visibility = selected == "Export" ? Visibility.Visible : Visibility.Collapsed;
         ExportHeading.Content = page.Translate("Export Data");
         AutomationProperties.SetName(ExportHeading, page.Translate("Export Data"));
         ExperimentalFields.Visibility = selected == "Experimental" ? Visibility.Visible : Visibility.Collapsed;
         ExperimentalTitle.Text = page.Translate("Experimental");
-        Other.Visibility = preference || selected is "Account" or "Import" or "Export" or "Experimental" ? Visibility.Collapsed : Visibility.Visible;
+        Other.Visibility = preference || selected is "Account" or "Sharing" or "Import" or "Export" or "Experimental" ? Visibility.Collapsed : Visibility.Visible;
         if (Other.Visibility == Visibility.Visible)
         {
             SectionTitle.Content = page.Translate(selected);
