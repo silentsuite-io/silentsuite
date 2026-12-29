@@ -513,6 +513,23 @@
 "signup.notStored" = "Your session could not be stored. Sign in again the next time you open the app.";
 "signup.continue" = "Continue for free";
 
+"proposal.create" = "create";
+"proposal.update" = "update";
+"proposal.delete" = "delete";
+"proposal.queued" = "Waiting for provider";
+"proposal.conflict" = "Conflict";
+"proposal.denied" = "Permission denied";
+"proposal.unsupported" = "Unsupported change";
+"proposal.needsConfirmation" = "Needs confirmation";
+"proposal.SUMMARY" = "Title";
+"proposal.LOCATION" = "Location";
+"proposal.DESCRIPTION" = "Notes";
+"proposal.DTSTART" = "Start";
+"proposal.DTEND" = "End";
+"proposal.paused" = "Paused";
+"proposal.empty" = "(empty)";
+"proposal.proposed %@" = "Proposed %@";
+"proposal.occurrence %@" = "Occurrence %@";
 "provider.confirmed %@" = "Last confirmed exchange %@";
 "provider.awaiting" = "Awaiting first exchange";
 "provider.initializing" = "initializing";

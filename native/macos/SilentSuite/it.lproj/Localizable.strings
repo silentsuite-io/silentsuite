@@ -513,6 +513,23 @@
 "signup.notStored" = "Non è stato possibile salvare la sessione. Accedi di nuovo alla prossima apertura dell’app.";
 "signup.continue" = "Continua gratis";
 
+"proposal.create" = "creazione";
+"proposal.update" = "modifica";
+"proposal.delete" = "eliminazione";
+"proposal.queued" = "In attesa del provider";
+"proposal.conflict" = "Conflitto";
+"proposal.denied" = "Autorizzazione negata";
+"proposal.unsupported" = "Modifica non supportata";
+"proposal.needsConfirmation" = "Richiede conferma";
+"proposal.SUMMARY" = "Titolo";
+"proposal.LOCATION" = "Luogo";
+"proposal.DESCRIPTION" = "Note";
+"proposal.DTSTART" = "Inizio";
+"proposal.DTEND" = "Fine";
+"proposal.paused" = "In pausa";
+"proposal.empty" = "(vuoto)";
+"proposal.proposed %@" = "Proposta: %@";
+"proposal.occurrence %@" = "Occorrenza: %@";
 "provider.confirmed %@" = "Ultimo scambio confermato %@";
 "provider.awaiting" = "In attesa del primo scambio";
 "provider.initializing" = "inizializzazione";

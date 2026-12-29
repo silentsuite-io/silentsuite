@@ -513,6 +513,23 @@
 "signup.notStored" = "Deine Sitzung konnte nicht gespeichert werden. Melde dich beim nächsten Start der App wieder an.";
 "signup.continue" = "Kostenlos fortfahren";
 
+"proposal.create" = "Erstellen";
+"proposal.update" = "Ändern";
+"proposal.delete" = "Löschen";
+"proposal.queued" = "Wartet auf Anbieter";
+"proposal.conflict" = "Konflikt";
+"proposal.denied" = "Keine Berechtigung";
+"proposal.unsupported" = "Nicht unterstützte Änderung";
+"proposal.needsConfirmation" = "Bestätigung erforderlich";
+"proposal.SUMMARY" = "Titel";
+"proposal.LOCATION" = "Ort";
+"proposal.DESCRIPTION" = "Notizen";
+"proposal.DTSTART" = "Beginn";
+"proposal.DTEND" = "Ende";
+"proposal.paused" = "Pausiert";
+"proposal.empty" = "(leer)";
+"proposal.proposed %@" = "Vorgeschlagen: %@";
+"proposal.occurrence %@" = "Einzeltermin: %@";
 "provider.confirmed %@" = "Letzter bestätigter Austausch %@";
 "provider.awaiting" = "Warte auf ersten Austausch";
 "provider.initializing" = "wird eingerichtet";

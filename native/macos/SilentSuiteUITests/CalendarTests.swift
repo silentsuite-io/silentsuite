@@ -1169,6 +1169,16 @@ final class CalendarTests: AppTestCase {
         let archive = rows.matching(NSPredicate(format: "label == 'Archive · paused'")).firstMatch
         XCTAssertTrue(workshop.waitForExistence(timeout: 5))
         XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        let conflict = text("Design review · update · Conflict", in: app)
+        let paused = text("Design review · update · Paused", in: app)
+        XCTAssertTrue(conflict.waitForExistence(timeout: 5))
+        XCTAssertTrue(paused.waitForExistence(timeout: 5))
+        let changes = app.staticTexts.matching(NSPredicate(
+            format: "value == %@ OR label == %@", "Location · Proposed Room 2", "Location · Proposed Room 2"))
+        XCTAssertEqual(changes.count, 2)
+        XCTAssertLessThan(workshop.frame.maxY, conflict.frame.minY)
+        XCTAssertLessThan(conflict.frame.maxY, archive.frame.minY)
+        XCTAssertLessThan(archive.frame.maxY, paused.frame.minY)
         XCTAssertEqual(rows.count, 2)
         XCTAssertTrue(workshop.label.contains("2026"))
         XCTAssertTrue(workshop.label.contains("3:00:00"))
@@ -1181,6 +1191,11 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(sidebar.value as? Int, 0)
         sidebar.click()
         XCTAssertEqual(workshop.value as? Int, 1)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 5))
+        XCTAssertFalse(conflict.exists)
+        XCTAssertFalse(paused.exists)
+        XCTAssertEqual(changes.count, 0)
     }
 
     func testConnectedCalendarVisibilityAndLock() {

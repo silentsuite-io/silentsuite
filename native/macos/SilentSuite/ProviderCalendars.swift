@@ -11,7 +11,12 @@ struct ProviderCalendars: View {
 
     var body: some View {
         Group {
-            if calendars.count > 3 {
+            if calendars.contains(where: { $0.provider?.replica?.proposals.isEmpty == false }) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) { sources }
+                }
+                .frame(height: 164)
+            } else if calendars.count > 3 {
                 ScrollView { rows }.frame(height: 100)
             } else {
                 rows
@@ -23,12 +28,63 @@ struct ProviderCalendars: View {
     }
 
     private var rows: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(calendars, id: \.id) { calendar in
-                if let provider = calendar.provider {
-                    row(calendar, provider)
+        VStack(alignment: .leading, spacing: 8) { sources }
+    }
+
+    private var sources: some View {
+        ForEach(calendars, id: \.id) { calendar in
+            if let provider = calendar.provider {
+                row(calendar, provider)
+                if let replica = provider.replica {
+                    ForEach(replica.proposals.indices, id: \.self) { index in
+                        proposal(replica.proposals[index])
+                    }
                 }
             }
+        }
+    }
+
+    private func proposal(_ item: ReplicaProposal) -> some View {
+        let language = state.language
+        let status = item.paused ? "paused" : item.state
+        let heading = [item.title, label(item.action), label(status)].joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: heading).paragraph(.sm)
+            if item.state != "queued" {
+                ForEach(item.changes.indices, id: \.self) { index in
+                    let change = item.changes[index]
+                    let value = change.proposed ?? language.string("proposal.empty")
+                    let after = language.string("proposal.proposed \(value)")
+                    Text(verbatim: label(change.field) + " · " + after)
+                        .paragraph(.sm).foregroundStyle(Look.muted)
+                }
+            }
+            if let occurrence = item.occurrence {
+                Text(verbatim: language.string("proposal.occurrence \(occurrence)"))
+                    .paragraph(.sm).foregroundStyle(Look.muted)
+            }
+        }
+        .padding(.leading, 22)
+    }
+
+    private func label(_ key: String) -> String {
+        let language = state.language
+        switch key {
+        case "create": return language.string("proposal.create")
+        case "update": return language.string("proposal.update")
+        case "delete": return language.string("proposal.delete")
+        case "paused": return language.string("proposal.paused")
+        case "queued": return language.string("proposal.queued")
+        case "conflict": return language.string("proposal.conflict")
+        case "denied": return language.string("proposal.denied")
+        case "unsupported": return language.string("proposal.unsupported")
+        case "needs-confirmation": return language.string("proposal.needsConfirmation")
+        case "SUMMARY": return language.string("proposal.SUMMARY")
+        case "LOCATION": return language.string("proposal.LOCATION")
+        case "DESCRIPTION": return language.string("proposal.DESCRIPTION")
+        case "DTSTART": return language.string("proposal.DTSTART")
+        case "DTEND": return language.string("proposal.DTEND")
+        default: return key
         }
     }
 

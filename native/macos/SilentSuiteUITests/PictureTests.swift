@@ -728,6 +728,18 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.windows.buttons["Discard"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         take("app-question")
         choose("Discard", in: app)
+        func takeReplica(width: Int) {
+            app.typeKey("1", modifierFlags: [.command, .option])
+            changeAccount(to: "replica", server: "https://sync.example.com", shows: nil, in: app)
+            let paused = text("Design review · update · Paused", in: app)
+            XCTAssertTrue(paused.waitForExistence(timeout: 5))
+            let toggle = app.buttons[width == 768 ? "Collapse sidebar" : "Expand sidebar"]
+            if toggle.exists { toggle.click() }
+            XCTAssertEqual(window.frame.width, CGFloat(width), accuracy: 1)
+            XCTAssertTrue(text("Location · Proposed Room 2", in: app).exists)
+            XCTAssertTrue(window.frame.contains(paused.frame))
+            take("calendar-replica", width: width)
+        }
         func takeConnections(width: Int) {
             app.typeKey("1", modifierFlags: [.command, .option])
             changeAccount(to: "connected", shows: nil, in: app)
@@ -844,6 +856,7 @@ final class PictureTests: AppTestCase {
             app.buttons["Hide password"].click()
         }
         takeTwoFactor(width: 1280)
+        takeReplica(width: 1280)
         takeConnections(width: 1280)
         takeFreePlan(width: 1280)
         takeTrial(width: 1280)
@@ -918,6 +931,7 @@ final class PictureTests: AppTestCase {
             back.click()
         }
         takeTwoFactor(width: 768)
+        takeReplica(width: 768)
         takeConnections(width: 768)
         takeFreePlan(width: 768)
         takeTrial(width: 768)
