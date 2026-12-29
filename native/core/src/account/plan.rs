@@ -401,7 +401,11 @@ mod tests {
         let owner = lock(&account.view).session.clone();
         let mut admission = crate::admission::tests::admission(false);
         admission.plan = Plan::Free;
-        account.opened().unwrap().kept.set_admission(Some(admission));
+        account
+            .opened()
+            .unwrap()
+            .kept
+            .set_admission(Some(admission));
         let publish = |ids: &[&str]| {
             *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
                 status: 200,
