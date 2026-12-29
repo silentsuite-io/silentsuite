@@ -12,6 +12,15 @@ const contact = (page, name) => main(page).getByRole('button', { name: new RegEx
 const note = (page, title) => main(page).getByRole('list').getByRole('button', { name: title }).first()
 const moneyColor = page => main(page).locator('input[type=color][aria-label="Change label Money color"]')
 let previousMoneyColor
+async function openCalendarSidebar(page) {
+  const expand = button(page, 'Expand sidebar')
+  if (await expand.isVisible()) await expand.click()
+}
+
+async function closeCalendarSidebar(page) {
+  if (page.viewportSize().width === 768) await button(page, 'Collapse sidebar').click()
+}
+
 const month = page => button(page, 'Month').click()
 
 async function openEvent(page, title) {
@@ -207,12 +216,24 @@ export const signedIn = [
   { name: 'calendar-menu-shared', path: '/calendar', what: 'Menu of a calendar that can only be read', open: page => button(page, 'Open Team holidays actions').click() },
   { name: 'calendar-rename', path: '/calendar', what: 'Rename a calendar',
     open: async page => {
+      await openCalendarSidebar(page)
       await button(page, 'Open Work actions').click()
       await page.getByRole('menuitem', { name: 'Rename' }).click()
+    },
+    after: async page => {
+      await page.keyboard.press('Escape')
+      await closeCalendarSidebar(page)
     } },
   { name: 'calendar-add', path: '/calendar', what: 'Add a calendar',
-    open: async page => { await button(page, 'Add calendar').click(); await page.getByPlaceholder('Calendar name').fill('Sport') },
-    after: page => page.getByPlaceholder('Calendar name').press('Escape') },
+    open: async page => {
+      await openCalendarSidebar(page)
+      await button(page, 'Add calendar').click()
+      await page.getByPlaceholder('Calendar name').fill('Sport')
+    },
+    after: async page => {
+      await page.getByPlaceholder('Calendar name').press('Escape')
+      await closeCalendarSidebar(page)
+    } },
   { name: 'calendar-hidden', path: '/calendar', what: 'A hidden calendar',
     open: async page => { await button(page, 'Hide Work').click() },
     after: page => button(page, 'Show Work').click() },
