@@ -40,6 +40,17 @@ fn connected_calendar_examples_do_not_need_a_provider() {
     assert!(!studio.can_write);
     assert_eq!(studio.provider.as_ref().unwrap().pending, 2);
     assert!(providers.next().is_none());
+    let visits = app.events("Studio visit");
+    assert_eq!(visits.len(), 1);
+    let visit = &visits[0].1;
+    assert!(!visit.can_move);
+    let details = app.details(&visit.id).unwrap();
+    assert_eq!(details.draft.calendar_id, studio.id);
+    assert!(!details.can_write);
+    let export = block_on(app.0.export_data(ListKind::Event, None)).unwrap();
+    let calendar = std::str::from_utf8(&export.files[0].bytes).unwrap();
+    assert!(calendar.contains("Stand-up"));
+    assert!(!calendar.contains("Studio visit"));
     assert!(list("read-only").unwrap().unwrap().sources.is_empty());
     assert!(matches!(
         list("offline"),
