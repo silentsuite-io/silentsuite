@@ -364,3 +364,103 @@ impl Open {
         Ok(root)
     }
 }
+
+pub(super) struct ReviewedInvitation {
+    owner: SessionState,
+    original: etebase::SignedInvitation,
+    supported: bool,
+}
+
+impl RealAccount {
+    fn inbox_rows(&mut self, owner: &SessionState) -> Result<Vec<etebase::SignedInvitation>> {
+        self.sharing_read(owner, |open| {
+            let manager = open.account.invitation_manager().map_err(|e| open.failure(&e))?;
+            let mut rows = Vec::new();
+            open.sharing_pages(|options| {
+                let page = manager.list_incoming(Some(options))?;
+                rows.extend_from_slice(page.data());
+                Ok((page.done(), page.iterator().map(str::to_owned)))
+            })?;
+            let mut seen = HashSet::new();
+            for row in &rows {
+                if !seen.insert(row.uid()) || !invitation_id(row.uid()) {
+                    return Err(Failure::Other);
+                }
+            }
+            Ok(rows)
+        })
+    }
+
+    pub(crate) fn received_invitations(&mut self, owner: SessionState) -> Result<Vec<ReceivedInvitation>> {
+        self.open.as_mut().ok_or(CoreError::NotSignedIn)?.inbox.clear();
+        let rows = self.inbox_rows(&owner)?;
+        let open = self.sharing_owner(&owner)?;
+        let manager = open.account.invitation_manager().map_err(|_| CoreError::AccessUnconfirmed)?;
+        let mut reviewed = BTreeMap::new();
+        let mut result = Vec::new();
+        for row in rows {
+            let key = row.sender_key().filter(|key| key.len() == 32).ok_or(CoreError::AccessUnconfirmed)?;
+            let sender = row.from_username().filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
+                .ok_or(CoreError::AccessUnconfirmed)?;
+            let name = manager.invitation_collection_type(&row).map_err(|_| CoreError::AccessUnconfirmed)?;
+            let kind = Kind::of_type(&name).map(|k| match k {
+                Kind::Event => ListKind::Event,
+                Kind::Contact => ListKind::Contact,
+                Kind::Task => ListKind::Task,
+                Kind::Note => ListKind::Note,
+            });
+            let check_id = with_stamp(|stamp| stamp.uid.to_owned());
+            result.push(ReceivedInvitation {
+                check_id: check_id.clone(),
+                sender: sender.to_owned(),
+                fingerprint: etebase::pretty_fingerprint(key),
+                role: role(row.access_level()),
+                kind,
+            });
+            reviewed.insert(check_id, ReviewedInvitation {
+                owner: owner.clone(), original: row, supported: kind.is_some(),
+            });
+        }
+        self.open.as_mut().ok_or(CoreError::NotSignedIn)?.inbox = reviewed;
+        Ok(result)
+    }
+
+    pub(crate) fn answer_invitation(
+        &mut self,
+        owner: SessionState,
+        check_id: String,
+        accept: bool,
+    ) -> Result<ListStatus> {
+        let reviewed = self.open.as_mut().and_then(|open| open.inbox.remove(&check_id))
+            .filter(|item| item.owner == owner && (!accept || item.supported))
+            .ok_or(CoreError::AccessUnconfirmed)?;
+        self.invite_owner(&owner)?;
+        // Compare the entire SDK object, including the sender key, role and sealed contents.
+        if !self.inbox_rows(&owner)?.contains(&reviewed.original) {
+            return Ok(ListStatus::Conflict);
+        }
+        let open = self.invite_owner(&owner)?;
+        let manager = open.account.invitation_manager().map_err(|_| CoreError::AccessUnconfirmed)?;
+        let result = if accept {
+            manager.accept(&reviewed.original)
+        } else {
+            manager.reject(&reviewed.original)
+        };
+        let status = match result {
+            Ok(()) => ListStatus::Done,
+            Err(_) if open.session.last_was_unanswered() => ListStatus::Unconfirmed,
+            Err(_) => ListStatus::Refused,
+        };
+        if open.session.has_ended() {
+            self.report(&Failure::SessionEnded);
+        } else if accept && matches!(status, ListStatus::Done | ListStatus::Unconfirmed) {
+            let _ = self.sync_now();
+        }
+        Ok(status)
+    }
+}
+
+// The SDK inserts this unpadded base64url identifier in the invitation address.
+fn invitation_id(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}

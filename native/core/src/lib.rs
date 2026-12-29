@@ -710,6 +710,28 @@ impl CoreClient {
         .await
     }
 
+    pub async fn received_invitations(&self, session: SessionState) -> Result<Vec<ReceivedInvitation>> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.received_invitations(session),
+            Account::Fake(_) => Ok(Vec::new()),
+        })
+        .await
+    }
+
+    /// The check is valid once, for the current snapshot and signed-in recipient.
+    pub async fn answer_invitation(
+        &self,
+        session: SessionState,
+        check_id: String,
+        accept: bool,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.answer_invitation(session, check_id, accept),
+            Account::Fake(_) => Err(event::edit::unsupported("sharing requires a server")),
+        })
+        .await
+    }
+
     /// Replaces any prior confirmation. Editing the form requires a fresh check.
     pub async fn prepare_invite(
         &self,
