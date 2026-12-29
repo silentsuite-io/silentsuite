@@ -62,15 +62,12 @@ public sealed partial class SettingsPage
         else target.Loaded += (_, _) => Restore();
     }
 
-    private static bool ReadyForChoice(SyncStatus? status) =>
-        status is { Phase: SyncPhase.Idle, WaitingChanges: 0, LastSynced: not null,
-            CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) };
-
     internal void RefreshSubscription(SyncStatus? previous, SyncStatus status)
     {
+        // A manual check can change the permitted destination without changing the queue count.
         if (selected == "Subscription" && !overview && IsLoaded && !page.IsLocked && !page.ChoosingFree &&
-            (previous?.Phase != status.Phase || ReadyForChoice(previous) != ReadyForChoice(status) ||
-                ManagedList.SyncFinished(previous, status)))
+            (previous?.Phase != status.Phase || previous?.WaitingChanges != status.WaitingChanges ||
+                previous?.LastSynced != status.LastSynced || status is { Phase: SyncPhase.Idle, WaitingChanges: > 0 }))
             LoadSubscription();
     }
 
@@ -103,13 +100,16 @@ public sealed partial class SettingsPage
                 account = await core.AccountDetails();
                 if (!Current()) return;
                 if (account is { Plan: "free", StoragePercent: <= 100 } &&
-                    owner.Access == AccountAccess.ReadWrite && ReadyForChoice(page.CopyStatus))
+                    owner.Access == AccountAccess.ReadWrite && FreeChoice.CanReadLists(page.CopyStatus))
                 {
                     lists = await core.FreeLists(owner);
                     if (!Current()) return;
-                    notes = await core.FreeNotes(owner);
-                    if (!Current()) return;
-                    if (notes.Revision != lists.Revision) lists = null;
+                    if (lists.LimitedTo is null && FreeChoice.CanChooseNotes(page.CopyStatus))
+                    {
+                        notes = await core.FreeNotes(owner);
+                        if (!Current()) return;
+                        if (notes.Revision != lists.Revision) lists = null;
+                    }
                 }
             }
             catch (CoreException) { /* A note read can fail independently of the list choices. */ }
@@ -149,22 +149,20 @@ public sealed partial class SettingsPage
                 AutomationProperties.SetAutomationId(bar, "FreeStorage");
                 AccountDetails.Children.Add(bar);
             }
-            if (account?.Plan == "free")
+            var offered = lists is not null && ShowFreeLists(request, owner, lists);
+            if (account?.Plan == "free" && !offered)
             {
                 planWaitHint.Text = page.Translate("Collection and note choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again.");
                 ShowPlanWait();
                 AccountDetails.Children.Add(planWaitHint);
             }
-            if (lists is not null && ReadyForChoice(page.CopyStatus))
-            {
-                ShowFreeLists(request, owner, lists);
-                if (notes is not null) ShowFreeNotes(request, owner, notes);
-            }
+            if (lists is { LimitedTo: null } && notes is not null && FreeChoice.CanChooseNotes(page.CopyStatus))
+                ShowFreeNotes(request, owner, notes);
             if (lists is null || notes is null)
             {
                 // Legacy and unknown plans both have no plan name. Neither implies a failed request.
                 var expectedChoices = account?.Plan == "free" && owner.Access == AccountAccess.ReadWrite &&
-                    ReadyForChoice(page.CopyStatus);
+                    FreeChoice.CanChooseNotes(page.CopyStatus);
                 if (!choiceFailed && (account is null || expectedChoices)) Message(ChoiceFailed);
                 var check = new Button { Content = page.Translate("Check storage and collections") };
                 AutomationProperties.SetAutomationId(check, "CheckUsage");
@@ -194,11 +192,20 @@ public sealed partial class SettingsPage
         }).ToArray();
     }
 
-    private void ShowFreeLists(int request, SessionState.SignedIn owner, FreeLists lists)
+    private bool ShowFreeLists(int request, SessionState.SignedIn owner, FreeLists lists)
     {
         var groups = lists.Lists.GroupBy(row => row.OwnedKind)
-            .Where(group => group.Count() > 1 || !group.First().Selected).OrderBy(group => group.Key is null).ToArray();
-        if (groups.Length == 0) return;
+            .Where(group => group.Any(row => FreeChoice.CanChooseList(page.CopyStatus, lists.LimitedTo, row)))
+            .OrderBy(group => group.Key is null).ToArray();
+        if (groups.Length == 0) return false;
+        if (lists.LimitedTo is not null)
+        {
+            AccountDetails.Children.Add(new TextBlock
+            {
+                Text = page.Translate("Only the collection with pending changes can be chosen. Other choices are paused until those changes sync."),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
         AccountDetails.Children.Add(new TextBlock
         {
             Text = page.Translate("Choose which collections to use on Free. Your other collections stay available to read and export. Extra incoming shares are paused."),
@@ -222,11 +229,19 @@ public sealed partial class SettingsPage
             var index = 0;
             foreach (var row in group)
             {
+                bool Allowed(SyncStatus? status) => FreeChoice.CanChooseList(status, lists.LimitedTo, row);
                 var item = new MenuFlyoutItem { Text = names[index++] };
-                if (row.Selected) current = item.Text;
-                else item.Click += (_, _) => SaveChoice(request, owner, id,
-                    () => core.ChooseFreeList(owner, lists.Revision, row.Id));
-                menu.Items.Add(item);
+                if (row.Selected)
+                {
+                    current = item.Text;
+                    if (lists.LimitedTo is null) menu.Items.Add(item);
+                }
+                else if (Allowed(page.CopyStatus))
+                {
+                    item.Click += (_, _) => SaveChoice(request, owner, id, Allowed,
+                        () => core.ChooseFreeList(owner, lists.Revision, row.Id));
+                    menu.Items.Add(item);
+                }
             }
             AccountDetails.Children.Add(new TextBlock { Text = label, Style = (Style)Resources["Label"] });
             var button = new DropDownButton
@@ -239,6 +254,7 @@ public sealed partial class SettingsPage
             freeControls.Add(button);
             AccountDetails.Children.Add(button);
         }
+        return true;
     }
 
     private void ShowFreeNotes(int request, SessionState.SignedIn owner, FreeNotes notes)
@@ -275,7 +291,8 @@ public sealed partial class SettingsPage
                 box.IsChecked = note.Selected;
                 var ids = note.Selected ? chosen.Where(uid => uid != note.Id).ToArray() : chosen.Append(note.Id).ToArray();
                 if (ids.Length <= limit)
-                    SaveChoice(request, owner, FocusKey(box), () => core.ChooseFreeNotes(owner, notes.Revision, notes.NoteRevision, ids));
+                    SaveChoice(request, owner, FocusKey(box), FreeChoice.CanChooseNotes,
+                        () => core.ChooseFreeNotes(owner, notes.Revision, notes.NoteRevision, ids));
             }
             box.Checked += Toggle;
             box.Unchecked += Toggle;
@@ -285,10 +302,11 @@ public sealed partial class SettingsPage
         AccountDetails.Children.Add(new ScrollViewer { MaxHeight = 240, Content = rows });
     }
 
-    private void SaveChoice(int request, SessionState.SignedIn owner, string focus, Func<Task<ListStatus>> write)
+    private void SaveChoice(int request, SessionState.SignedIn owner, string focus,
+        Func<SyncStatus?, bool> allowed, Func<Task<ListStatus>> write)
     {
         bool Current() => CurrentSubscription(request, owner) && owner.Access == AccountAccess.ReadWrite &&
-            ReadyForChoice(page.CopyStatus);
+            allowed(page.CopyStatus);
         if (!Current() || !page.BeginFreeChoice(this)) return;
         page.Try(async () =>
         {
@@ -299,7 +317,7 @@ public sealed partial class SettingsPage
                 // The core compares the reviewed revision again at the point of mutation.
                 if (await core.SessionState() != owner || !Current()) return;
                 if (await core.AccountDetails() is not { Plan: "free", StoragePercent: <= 100 } || !Current()) return;
-                if (!ReadyForChoice(await core.SyncStatus()) || !Current()) return;
+                if (!allowed(await core.SyncStatus()) || !Current()) return;
                 if (await core.SessionState() != owner || !Current()) return;
                 confirmed = await write() == ListStatus.Done;
             }

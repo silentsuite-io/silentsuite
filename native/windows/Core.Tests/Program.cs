@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using SilentSuite.Core;
+using FreeChoice = SilentSuite.FreeChoice;
 using NoteDocument = SilentSuite.NoteDocument;
 
 var today = new CivilDate(2026, 12, 24);
@@ -548,6 +549,40 @@ await Check("the Windows event draft sends explicit reminder rows once and can c
     True(await core.UpdateEvent(item.Id, opened.Revision, opened.Draft with { Reminders = [] },
         EditScope.AllOccurrences, null) is SaveResult.Saved, "clear alarms");
     True((await core.EventDetails(item.Id)).Draft.Reminders is null or [], "no default when reopening");
+});
+
+await Check("queued Free choices allow only the exact destination approved by the core", () =>
+{
+    var idle = new SyncStatus(SyncPhase.Idle, DateTime.UtcNow, 0, OfflineCopy.Kept);
+    var queued = idle with { WaitingChanges = 2 };
+    var work = new PlanList("work", "Work", ListKind.Event, false);
+    var other = work with { Id = "Work" }; // Same display name, different opaque ID.
+    Equal(true, FreeChoice.CanReadLists(queued));
+    Equal(false, FreeChoice.CanChooseNotes(queued));
+    Equal(false, FreeChoice.CanChooseList(queued, null, work));
+    Equal(false, FreeChoice.CanChooseList(queued, "", work));
+    Equal(false, FreeChoice.CanChooseList(queued, work.Id, other));
+    Equal(false, FreeChoice.CanChooseList(queued, work.Id, work with { Selected = true }));
+    Equal(true, FreeChoice.CanChooseList(queued, work.Id, work));
+    Equal(true, FreeChoice.CanChooseList(queued, work.Id, work with { OwnedKind = null }));
+
+    // A changed queue needs a fresh snapshot in either direction.
+    Equal(false, FreeChoice.CanChooseList(idle, work.Id, work));
+    Equal(true, FreeChoice.CanChooseList(idle, null, other));
+    Equal(true, FreeChoice.CanChooseNotes(idle));
+    foreach (var blocked in new SyncStatus?[]
+    {
+        null, idle with { Phase = SyncPhase.Syncing }, queued with { Phase = SyncPhase.Syncing },
+        queued with { Phase = SyncPhase.Offline }, queued with { Phase = SyncPhase.Failed },
+        queued with { LastSynced = null }, queued with { CopyState = OfflineCopy.Locked },
+        queued with { CopyState = OfflineCopy.Failed },
+    })
+    {
+        Equal(false, FreeChoice.CanReadLists(blocked));
+        Equal(false, FreeChoice.CanChooseList(blocked, work.Id, work));
+        Equal(false, FreeChoice.CanChooseNotes(blocked));
+    }
+    return Task.CompletedTask;
 });
 
 await Check("incomplete managed lists refresh once when the queue drains or a sync completes", () =>

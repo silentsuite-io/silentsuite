@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="..\SilentSuite\Dates.cs" />
     <Compile Include="..\SilentSuite\ExportWriter.cs" />
+    <Compile Include="..\SilentSuite\FreeChoice.cs" />
     <Compile Include="..\SilentSuite\ImportReader.cs" />
     <Compile Include="..\SilentSuite\ManagedList.cs" />
     <Compile Include="..\SilentSuite\LabelData.cs" />
