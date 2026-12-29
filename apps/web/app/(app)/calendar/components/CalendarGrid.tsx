@@ -37,7 +37,7 @@ import {
   type VisibleDateRange,
 } from '../lib/calendar-grid-events'
 import {
-  getCompactMoreEventsLabel,
+  syncCompactMoreEventsLabel,
   getMonthDensity,
   getMonthEventsPerDay,
   getMonthWeekCount,
@@ -544,15 +544,13 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   )
 
   // Month density follows the height each week row gets: six-week months
-  // in a short pane show fewer chips instead of clipping or scrolling.
-  // The mobile month grid keeps three, its rows scroll instead.
+  // in a short pane show fewer chips instead of clipping. The phone month
+  // grid keeps up to four like the current app; its rows grow and scroll.
   const monthWeekCount = getMonthWeekCount(currentDateForSx, sxFirstDayOfWeek)
-  const monthEventsPerDay = getMonthEventsPerDay(
-    calendarPaneHeight,
-    monthWeekCount,
-    displayView === 'month' ? 3 : 4,
-    rootFontScale,
-  )
+  const monthEventsPerDay =
+    displayView === 'month'
+      ? 4
+      : getMonthEventsPerDay(calendarPaneHeight, monthWeekCount, 4, rootFontScale)
   const monthDensity = getMonthDensity(calendarPaneHeight, monthWeekCount, rootFontScale)
 
   const calendar = useNextCalendarApp({
@@ -870,17 +868,11 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     const applyAll = () => {
       // The month "+n more" button shows the full translation, which covers
       // the date when the sidebar narrows the cells. Shrink only the visible
-      // text to "+n"; Schedule-X already puts the full label in aria-label
-      // for screen readers, and it becomes the hover title here.
+      // text to "+n", derived from the aria-label Schedule-X keeps current
+      // and written into its existing text node so later count updates
+      // still reach the screen. The full label becomes the hover title.
       root.querySelectorAll('.sx__month-grid-day__events-more').forEach((el) => {
-        const compact = getCompactMoreEventsLabel(el.textContent || '')
-        if (compact && el.textContent !== compact) {
-          const fullLabel = el.getAttribute('aria-label')
-          if (fullLabel && el.getAttribute('title') !== fullLabel) {
-            el.setAttribute('title', fullLabel)
-          }
-          el.textContent = compact
-        }
+        syncCompactMoreEventsLabel(el)
       })
 
       root.querySelectorAll(selector).forEach((el) => {
@@ -912,7 +904,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     resizeObserver = new ResizeObserver(schedule)
     applyAll()
     const observer = new MutationObserver(schedule)
-    observer.observe(root, { childList: true, subtree: true, characterData: true })
+    observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-label'] })
     return () => {
       if (raf) cancelAnimationFrame(raf)
       resizeObserver.disconnect()

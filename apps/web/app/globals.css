@@ -646,6 +646,9 @@
 .sx-silentsuite-calendar .sx__month-grid-day {
   border: 1px solid rgb(var(--border) / max(0.32, var(--line-alpha-floor)));
   padding: 6px;
+  /* Equal columns at any content width, so a busy day can never widen and
+     push its date under the wrong weekday. */
+  min-width: 0;
   min-height: 0;
   background: rgb(var(--background));
   transition: background 0.12s ease;
@@ -816,6 +819,14 @@
    or a planning sidebar cannot leave the grid in the wrong density, and
    the chips-per-day count follows the week-row height there. */
 @media (min-width: 768px) {
+  /* One compact chip always stays visible: the row minimum is the compact
+     first-row base plus one chip pitch plus the safety margin, expressed
+     in rem so it grows with the root font. At 150% text in a short pane
+     the month scrolls a little instead of showing counts with no events. */
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-week {
+    min-height: calc(3.125rem + 8px);
+  }
+
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day {
     padding: 2px 6px;
   }
@@ -1017,7 +1028,19 @@
   /* Phone month rows keep a readable height and scroll vertically inside
      the view container instead of shrinking until chips or "+n events" clip. */
   .mobile-calendar-grid-scroll .sx__month-grid-week {
+    /* Rows grow to their content (up to four events plus the count) and
+       the month scrolls, instead of shrinking busy days to fewer events. */
+    flex: 1 0 auto;
     min-height: 148px;
+  }
+
+  /* On phones the count sits below the chips, not beside the date, so the
+     header needs no corner reserve. Keeping it widened busy days and
+     shifted their dates under the wrong weekday. */
+  .mobile-calendar-grid-scroll .sx__month-grid-day:has(.sx__month-grid-day__events-more) .sx__month-grid-day__header {
+    align-items: center;
+    justify-content: center;
+    padding-inline: 2px;
   }
 
   /* Phone month rows scroll vertically, so "+n events" stays in flow below

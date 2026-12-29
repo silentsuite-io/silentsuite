@@ -10,6 +10,7 @@ import {
   MONTH_REGULAR_FIRST_ROW_BASE_PX,
   MONTH_ROW_SAFETY_MARGIN_PX,
   getMonthWeekCount,
+  syncCompactMoreEventsLabel,
   getScheduleXWeekLayout,
   hourToScheduleXTimePoint,
   toScheduleXDayBoundariesExternal,
@@ -62,7 +63,6 @@ describe('calendar day boundaries', () => {
     expect(getMonthEventsPerDay(702, 6)).toBe(4)
     expect(getMonthEventsPerDay(900, 6)).toBe(4)
     expect(getMonthEventsPerDay(0, 6)).toBe(4)
-    // The mobile month grid caps at three and scrolls its rows.
     expect(getMonthEventsPerDay(708, 6, 3)).toBe(3)
     expect(getMonthEventsPerDay(0, 6, 3)).toBe(3)
   })
@@ -138,7 +138,9 @@ describe('calendar day boundaries', () => {
     // stay compact longer, so large text cannot spill at a threshold.
     expect(getMonthEventsPerDay(702, 6, 4, 2)).toBe(1)
     expect(getMonthEventsPerDay(900, 6, 4, 2)).toBe(2)
-    expect(getMonthEventsPerDay(362, 6, 4, 2)).toBe(0)
+    // At least one event stays visible even when it needs a taller row.
+    expect(getMonthEventsPerDay(362, 6, 4, 2)).toBe(1)
+    expect(getMonthEventsPerDay(300, 6, 4, 1.5)).toBe(1)
     expect(getMonthEventsPerDay(1404, 6, 4, 2)).toBe(4)
     expect(getMonthDensity(942, 5, 2)).toBe('compact')
     expect(getMonthDensity(1884, 5, 2)).toBeUndefined()
@@ -152,10 +154,39 @@ describe('calendar day boundaries', () => {
             (density === 'compact'
               ? MONTH_COMPACT_FIRST_ROW_BASE_PX + chips * MONTH_COMPACT_CHIP_PITCH_PX
               : MONTH_REGULAR_FIRST_ROW_BASE_PX + chips * MONTH_REGULAR_CHIP_PITCH_PX) * scale
-          if (chips >= 1) expect(content + MONTH_ROW_SAFETY_MARGIN_PX).toBeLessThanOrEqual(rowHeight)
+          expect(chips).toBeGreaterThanOrEqual(1)
+          // Two or more chips must fit the pane share. A single chip may
+          // exceed it at large text; the font-scaled row minimum in
+          // globals.css then grows the row and the month scrolls.
+          if (chips >= 2) expect(content + MONTH_ROW_SAFETY_MARGIN_PX).toBeLessThanOrEqual(rowHeight)
         }
       }
     }
+  })
+
+  it('syncs the compact count from aria-label without replacing the text node', () => {
+    const button = document.createElement('button')
+    button.setAttribute('aria-label', 'Show 4 more events')
+    button.textContent = '+ 4 more'
+    const textNode = button.firstChild
+    syncCompactMoreEventsLabel(button)
+    expect(button.textContent).toBe('+4')
+    expect(button.getAttribute('title')).toBe('Show 4 more events')
+    expect(button.firstChild).toBe(textNode)
+    // Schedule-X later writes the new count into the same text node and
+    // updates aria-label, as when a seventh event is added or a resize
+    // changes how many chips fit. The visible count must follow.
+    textNode!.nodeValue = '+ 5 more'
+    button.setAttribute('aria-label', 'Show 5 more events')
+    syncCompactMoreEventsLabel(button)
+    expect(button.textContent).toBe('+5')
+    expect(button.getAttribute('title')).toBe('Show 5 more events')
+    expect(button.firstChild).toBe(textNode)
+    // Even if only aria-label changes first, it is the source of truth.
+    button.setAttribute('aria-label', 'Show 2 more events')
+    syncCompactMoreEventsLabel(button)
+    expect(button.textContent).toBe('+2')
+    expect(button.firstChild).toBe(textNode)
   })
 
   it('expands outward to include required timed-event hours without shrinking preferences', () => {

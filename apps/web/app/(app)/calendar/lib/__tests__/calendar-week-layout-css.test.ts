@@ -105,6 +105,23 @@ describe('Schedule-X month layout CSS', () => {
     )
   })
 
+  it('keeps phone columns equal and rows growing for up to four events', () => {
+    // No corner reserve on phones, where the count sits below the chips:
+    // the reserve widened busy days and shifted dates off their weekday.
+    expect(globalsCss).toMatch(
+      /\.mobile-calendar-grid-scroll \.sx__month-grid-day:has\(\.sx__month-grid-day__events-more\) \.sx__month-grid-day__header\s*\{[^}]*padding-inline:\s*2px;/,
+    )
+    expect(globalsCss).toMatch(/\.mobile-calendar-grid-scroll \.sx__month-grid-week\s*\{[^}]*flex:\s*1 0 auto;/)
+    const day = globalsCss.match(/\.sx-silentsuite-calendar \.sx__month-grid-day\s*\{([^}]*padding:\s*6px;[^}]*)\}/)
+    expect(day![1]).toMatch(/min-width:\s*0;/)
+  })
+
+  it('keeps one compact chip visible at large text by growing the row', () => {
+    expect(globalsCss).toMatch(
+      /\.sx-silentsuite-calendar\[data-month-density="compact"\] \.sx__month-grid-week\s*\{[^}]*min-height:\s*calc\(3\.125rem \+ 8px\);/,
+    )
+  })
+
   it('positions the count pill logically so RTL cannot cover the date', () => {
     const rule = globalsCss.match(/\.sx-silentsuite-calendar \.sx__month-grid-day__events-more\s*\{([^}]*)\}/)
     expect(rule![1]).toMatch(/inset-inline-end:\s*4px;/)

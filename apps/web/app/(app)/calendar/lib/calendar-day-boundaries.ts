@@ -129,9 +129,10 @@ export function getMonthEventsPerDay(availableHeight = 0, weekCount = 6, maxEven
       (MONTH_COMPACT_FIRST_ROW_BASE_PX + n * MONTH_COMPACT_CHIP_PITCH_PX) * scale +
         MONTH_ROW_SAFETY_MARGIN_PX,
   )
-  // Even one chip can spill in a very short pane at a large root font;
-  // showing none keeps the date and the count, which opens the day.
-  return Math.min(fits ?? 0, maxEvents)
+  // Always keep one event visible. When even one chip is taller than the
+  // pane share, globals.css gives compact rows a font-scaled minimum
+  // height and the month scrolls instead of hiding every event.
+  return Math.min(Math.max(fits ?? 1, 1), maxEvents)
 }
 
 /**
@@ -159,6 +160,35 @@ export function getMonthDensity(availableHeight = 0, weekCount = 6, fontScale = 
  * its full aria-label for screen readers; only the visible text shrinks.
  * Returns null when there is no count to compact.
  */
+interface CompactMoreEventsButton {
+  getAttribute(name: string): string | null
+  setAttribute(name: string, value: string): void
+  childNodes: ArrayLike<{ nodeType: number; nodeValue: string | null }>
+  textContent: string | null
+}
+
+/**
+ * Sync the visible count from the button aria-label, which Schedule-X
+ * keeps current when events are added or a resize changes how many chips
+ * fit. Update its existing text node in place: assigning textContent
+ * replaces that node, after which Schedule-X writes the new count to the
+ * detached node and the visible count goes stale.
+ */
+export function syncCompactMoreEventsLabel(button: CompactMoreEventsButton): void {
+  const fullLabel = button.getAttribute('aria-label')
+  const compact = getCompactMoreEventsLabel(fullLabel || button.textContent || '')
+  if (!compact) return
+  if (fullLabel && button.getAttribute('title') !== fullLabel) {
+    button.setAttribute('title', fullLabel)
+  }
+  const textNode = Array.from(button.childNodes).find((node) => node.nodeType === 3)
+  if (textNode) {
+    if (textNode.nodeValue !== compact) textNode.nodeValue = compact
+  } else if (button.textContent !== compact) {
+    button.textContent = compact
+  }
+}
+
 export function getCompactMoreEventsLabel(text: string): string | null {
   // Localized counts use localized digits (Bengali, Arabic-Indic, and so
   // on), sometimes with grouping separators. Keep the digits as rendered.
