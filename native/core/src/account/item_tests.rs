@@ -1343,3 +1343,31 @@ fn isolated_recurrence_properties_block_task_placement() {
         assert_eq!(data.task_text(), text);
     }
 }
+
+#[test]
+fn planning_keeps_the_elapsed_minutes_over_a_clock_change() {
+    let data = lists();
+    let (mut account, owner, revision) = planning(&data);
+    let mut slot = placement(&data, PlannedTaskAction::Delete);
+    slot.start.hour = 1;
+    slot.start.date.month = 10;
+    slot.start.date.day = 25;
+    // Ending at either 02:15 cannot be represented unambiguously in a TZID event.
+    assert!(account
+        .plan_task(&owner, &data.task_id(), &revision, slot.clone())
+        .is_err());
+    assert!(data.device.other.contents(&data.device.calendar).is_empty());
+    slot.start.date.month = 3;
+    slot.start.date.day = 29;
+    let result = account
+        .plan_task(&owner, &data.task_id(), &revision, slot)
+        .unwrap();
+    assert_eq!(result.event, SaveResult::Saved);
+    assert_eq!(result.task, Some(SaveResult::Saved));
+    let events = data.device.other.contents(&data.device.calendar);
+    assert_eq!(events.len(), 1);
+    let event = events.values().next().unwrap();
+    assert!(event.contains("DTSTART;TZID=Europe/Berlin:20260329T013000"));
+    assert!(event.contains("DTEND;TZID=Europe/Berlin:20260329T031500"));
+    assert!(data.device.other.contents(&data.list).is_empty());
+}
