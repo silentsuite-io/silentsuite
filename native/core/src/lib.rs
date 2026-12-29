@@ -1395,6 +1395,32 @@ impl CoreClient {
             .await
     }
 
+    /// Only counts and the time this device detected the end of the session.
+    pub async fn kept_changes(&self, session: SessionState) -> Result<Option<KeptChanges>> {
+        self.run(move |worker| match &worker.account {
+            Account::Fake(account) => account.kept_changes(&session),
+            Account::Real(account) => account.kept_changes(&session),
+        })
+        .await
+    }
+
+    /// After explicit confirmation. Does not sign out or contact the server.
+    pub async fn delete_kept_changes(
+        &self,
+        session: SessionState,
+        review: KeptChanges,
+    ) -> Result<()> {
+        self.run(move |worker| {
+            match &mut worker.account {
+                Account::Fake(account) => account.delete_kept_changes(&session, &review)?,
+                Account::Real(account) => account.delete_kept_changes(&session, &review)?,
+            }
+            worker.tell_fake_changes();
+            Ok(())
+        })
+        .await
+    }
+
     /// Local, opt-in report preview. No request is sent or recorded.
     pub async fn report_details(&self, session: SessionState) -> Result<String> {
         if !matches!(session, SessionState::SignedIn { .. }) {

@@ -1208,3 +1208,25 @@ fn free_note_choices_are_scoped_and_revision_checked() {
     assert_eq!(select(after.note_revision, vec![]), Ok(ListStatus::Done));
     assert!(!get().notes.iter().any(|n| n.selected));
 }
+
+#[test]
+fn ended_notice_distinguishes_temporary_changes_and_requires_the_same_login() {
+    for remember in [true, false] {
+        let app = App::new("ada", remember);
+        app.create("waiting for plan", 2).unwrap();
+        assert_eq!(app.create("ended", 3), Err(CoreError::SessionEnded));
+        let session = block_on(app.0.session_state()).unwrap();
+        let notice = block_on(app.0.kept_changes(session.clone())).unwrap();
+        let review = notice.unwrap();
+        assert_eq!(review.count, 1);
+        assert_eq!(review.stored_count, i32::from(remember));
+        let wrong = SessionState::Ended {
+            username: "other".to_owned(),
+            server_url: "https://sync.example.com".to_owned(),
+            hosted: true,
+        };
+        assert!(block_on(app.0.delete_kept_changes(wrong, review.clone())).is_err());
+        block_on(app.0.delete_kept_changes(session.clone(), review)).unwrap();
+        assert_eq!(block_on(app.0.kept_changes(session)), Ok(None));
+    }
+}

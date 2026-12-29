@@ -390,6 +390,13 @@ impl Writer<'_> {
         Ok(())
     }
 
+    pub(crate) fn require_empty_queue(&self) -> rusqlite::Result<()> {
+        if self.0.prepare("SELECT 1 FROM changes LIMIT 1")?.exists([])? {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        Ok(())
+    }
+
     pub(crate) fn remove_change(&self, id: u32) -> rusqlite::Result<()> {
         self.0.execute("DELETE FROM changes WHERE id = ?1", [id])?;
         Ok(())
