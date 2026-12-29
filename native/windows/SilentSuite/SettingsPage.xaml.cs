@@ -429,6 +429,8 @@ public sealed partial class SettingsPage : UserControl
     private void ClearDetails()
     {
         detailRequest++;
+        ClearSubscription();
+        choiceFailed = false;
         ClearConnections();
         ClearImport();
         if (hostedSession) status.Text = "Hosted";
@@ -462,7 +464,12 @@ public sealed partial class SettingsPage : UserControl
             return;
         }
         if (!signedIn || page.IsLocked) return;
-        if (selected is not ("Security" or "Subscription") && !(selected == "Account" && hostedSession)) return;
+        if (selected == "Subscription")
+        {
+            if (hostedSession && !page.ChoosingFree) LoadSubscription();
+            return;
+        }
+        if (selected != "Security" && !(selected == "Account" && hostedSession)) return;
         var request = detailRequest;
         page.Try(async () =>
         {
@@ -471,13 +478,6 @@ public sealed partial class SettingsPage : UserControl
             if (selected == "Account")
             {
                 if (account.Plan == "free") status.Text = "Free";
-                return;
-            }
-            if (selected == "Subscription")
-            {
-                if (account.Plan is { } plan) Value(AccountDetails, "Plan", plan == "premium" ? "Premium" : "Free");
-                if (account.StoragePercent is { } used) Value(AccountDetails, "Storage used", $"{used}%");
-                if (account.TrialDaysLeft is { } days) Value(AccountDetails, "Trial days left", days.ToString());
                 return;
             }
             if (account.Fingerprint is not { Length: > 0 } fingerprint) return;
@@ -646,9 +646,10 @@ public sealed partial class SettingsPage : UserControl
         if (Other.Visibility == Visibility.Visible)
         {
             SectionTitle.Text = page.Translate(selected);
+            Description.Visibility = selected == "Subscription" ? Visibility.Collapsed : Visibility.Visible;
             Description.Text = $"{links[selected].Tag}. Open Settings in the web app to use this section.";
         }
-        if (page.Importing) return;
+        if (page.Importing || page.ChoosingFree) return;
         Scroll.ChangeView(null, 0, null, true);
         ShowDetails();
     }

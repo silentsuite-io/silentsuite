@@ -91,7 +91,8 @@ public sealed partial class MainPage
     }
 
     internal bool Importing { get; private set; }
-    internal bool HoldingSettings => ChangingOfflineCopy || Importing;
+    internal bool ChoosingFree { get; private set; }
+    internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree;
 
     internal string? ImportRestriction(bool approved = false, bool welcome = false) => session switch
     {
@@ -115,6 +116,18 @@ public sealed partial class MainPage
             !ReferenceEquals(ImportPage, source)) return false;
         ImportSummary.IsOpen = false;
         Importing = true;
+        return HoldSettings(source);
+    }
+
+    internal bool BeginFreeChoice(SettingsPage source)
+    {
+        if (IsSaving || SavingLabel || !ReferenceEquals(SectionArea.Content, source)) return false;
+        ChoosingFree = true;
+        return HoldSettings(source);
+    }
+
+    private bool HoldSettings(SettingsPage source)
+    {
         Top.IsEnabled = Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = false;
         source.SettingsBusy(true);
         return true;
@@ -123,6 +136,17 @@ public sealed partial class MainPage
     internal bool EndImport(SettingsPage source, SessionState.SignedIn owner)
     {
         Importing = false;
+        return ReleaseSettings(source, owner);
+    }
+
+    internal bool EndFreeChoice(SettingsPage source, SessionState.SignedIn owner)
+    {
+        ChoosingFree = false;
+        return ReleaseSettings(source, owner);
+    }
+
+    private bool ReleaseSettings(SettingsPage source, SessionState.SignedIn owner)
+    {
         Top.IsEnabled = Side.IsEnabled = Waiting.IsEnabled = SignInButton.IsEnabled = true;
         if (ReferenceEquals(ImportPage, source)) source.SettingsBusy(false);
         var target = deferredReminder;

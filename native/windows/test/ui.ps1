@@ -2205,6 +2205,71 @@ function Test-View([string] $View, [string[]] $Ids) {
 
 function Assert-NoGaps { Assert (-not $script:gaps) "no gaps, not:`n    $($script:gaps -join "`n    ")" }
 
+Check 'hosted Free choices by keyboard use the confirmed calendar and ten personal notes' {
+    Switch-Account 'free'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Subscription'
+    Wait-Name '82%' | Out-Null
+    Wait-Name 'Calendar: Personal' | Out-Null
+    (Wait-Id 'FreeEvent').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Work' $types::MenuItem | Out-Null
+    Wait-Name 'Familie' $types::MenuItem | Out-Null
+    Assert (-not (Find-Name 'Team holidays' $types::MenuItem)) 'only eligible calendars'
+    Send '{ESC}'
+    Wait-For 'menu closed without changing the selection' {
+        -not (Find-Name 'Work' $types::MenuItem) -and (Find-Id 'FreeEvent').Current.Name -eq 'Calendar: Personal'
+    } | Out-Null
+    (Wait-Id 'FreeEvent').SetFocus()
+    Send '{ENTER}'
+    (Wait-Name 'Work' $types::MenuItem).SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Calendar: Work' | Out-Null
+    Wait-Id 'FreeNote11' | Out-Null
+    Assert (-not (Find-Id 'FreeNote12') -and -not (Find-Name 'Planning' $types::CheckBox)) 'twelve personal choices only'
+    foreach ($index in 0..9) {
+        $id = "FreeNote$index"
+        Assert (-not (Test-On $id)) 'no guessed selection'
+        (Wait-Id $id).SetFocus()
+        Send ' '
+        Wait-For "confirmed note $index" { (Find-Id $id).Current.IsEnabled -and (Test-On $id) } | Out-Null
+    }
+    Assert (-not (Wait-Id 'FreeNote10').Current.IsEnabled) 'eleventh choice disabled'
+    (Wait-Id 'FreeNote1').SetFocus()
+    Send ' '
+    Wait-For 'removing a note opens one slot' {
+        (Find-Id 'FreeNote10').Current.IsEnabled -and -not (Test-On 'FreeNote1')
+    } | Out-Null
+    Show-SettingsSection 'Account'
+    Show-SettingsSection 'Subscription'
+    Wait-Name 'Calendar: Work' | Out-Null
+    Assert ((Test-On 'FreeNote9') -and -not (Test-On 'FreeNote1')) 'read back the saved choices'
+    Open-Section 'Notes'
+    Open-Line 'Lisbon in December' 'NoteBody'
+    Assert (-not (Find-Id 'NewButton') -and -not (Find-Id 'EditButton')) 'Free choices grant no hosted editor'
+    Send '^n'
+    Assert (-not (Find-Id 'TitleBox')) 'no hosted edit shortcut'
+    Switch-Account 'another'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Subscription'
+    Wait-Id 'CheckUsage' | Out-Null
+    Assert (-not (Find-Id 'FreeStorage') -and -not (Find-Id 'FreeEvent') -and -not (Find-Id 'FreeNote0')) 'unknown plan inherits no usage or choices'
+}
+
+Check 'hosted Free waits for pending changes before offering choices' {
+    Switch-Account 'free'
+    Wait-Event 'Stand-up' | Out-Null
+    New-Event 'unconfirmed'
+    Wait-Closed
+    Wait-Name 'Check again' $types::Button | Out-Null
+    Open-Preferences 'Subscription'
+    Wait-Id 'CheckUsage' | Out-Null
+    Assert (-not (Find-Id 'FreeEvent') -and -not (Find-Id 'FreeNote0')) 'no choices with pending changes'
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Wait-Id 'FreeEvent' | Out-Null
+    Wait-Id 'FreeNote0' | Out-Null
+}
+
 Check 'hosted notes stay read-only and the old preview is gone after switching accounts' {
     Open-Section 'Notes'
     Invoke-Element (Wait-Name 'Show notes from: Work' $types::Button)
@@ -2237,6 +2302,9 @@ Check 'hosted accounts that may not do everything' {
     Wait-Name 'No connected calendars.' | Out-Null
     Assert (-not (Find-Id 'ManageConnections')) 'no browser management on a read-only account'
     Assert (-not (Find-Id 'ImportGuide')) 'no manual guide for this account state'
+    Show-SettingsSection 'Subscription'
+    Wait-Id 'CheckUsage' | Out-Null
+    Assert (-not (Find-Id 'FreeEvent') -and -not (Find-Id 'FreeNote0')) 'no choices with read-only access'
     Open-Section 'Tasks'
     Wait-Line 'Tax return' | Out-Null
     foreach ($id in 'QuickTitle', 'DueButton', 'AddButton') {
@@ -2256,6 +2324,9 @@ Check 'hosted accounts that may not do everything' {
     Assert (-not (Find-Id 'SaveButton')) 'nothing to save with'
     Invoke-Element (Wait-Id 'CloseButton')
     Wait-Closed
+    Open-Preferences 'Subscription'
+    Wait-Id 'CheckUsage' | Out-Null
+    Assert (-not (Find-Id 'FreeEvent') -and -not (Find-Id 'FreeNote0')) 'no choices without confirmed access'
 }
 
 Check 'admin checks the self-hosted server without opening links' {

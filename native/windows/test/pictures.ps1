@@ -507,6 +507,25 @@ function Take-ManagedLists {
     Assert ($button.Width -gt 0 -and $button.Right -le $corner.Left + $width) 'file picker fits'
 }
 
+function Take-FreePlan {
+    Switch-Account 'free'
+    Wait-Event 'Stand-up' | Out-Null
+    if ($width -eq 768 -and (Find-Name 'Collapse sidebar')) { Click-On 'Collapse sidebar' }
+    Open-Preferences 'Subscription'
+    Wait-Name '82%' | Out-Null
+    Wait-Id 'FreeNote0' | Out-Null
+    Wait-For 'storage and choices fit the settings card' {
+        $bar = (Find-Id 'FreeStorage').Current.BoundingRectangle
+        $list = (Find-Id 'FreeEvent').Current.BoundingRectangle
+        $note = (Find-Id 'FreeNote0').Current.BoundingRectangle
+        $bar.Width -gt 0 -and $bar.Left -ge $corner.Left -and $bar.Right -le $corner.Left + $width -and
+            $list.Width -gt 0 -and $list.Left -ge $bar.Left - 1 -and $list.Right -le $bar.Right + 1 -and
+            $list.Top -gt $bar.Bottom -and $note.Top -gt $list.Bottom -and $note.Width -gt 0
+    } | Out-Null
+    Take 'settings-free'
+    if ($width -eq 768) { Click-On 'Expand sidebar' }
+}
+
 function Take-FirstImport {
     Open-EmptyAccount
     if ($width -eq 768 -and (Find-Name 'Collapse sidebar')) { Click-On 'Collapse sidebar' }
@@ -761,6 +780,7 @@ foreach ($theme in 'light', 'dark') {
     }
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
+    Check "free plan at $width, $theme" { Take-FreePlan }
 
     Check "calendar pointer interaction, $theme" {
         Wait-Name 'Week 52' | Out-Null
@@ -871,6 +891,7 @@ foreach ($theme in 'light', 'dark') {
     }
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
+    Check "free plan at $width, $theme" { Take-FreePlan }
     $width = 1280
 }
 
