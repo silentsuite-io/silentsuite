@@ -1036,7 +1036,7 @@ Check 'the private birthday calendar opens its source contact and can be turned 
     Save-Screenshot 'real-birthday-event'
     (Wait-Id 'OpenBirthdayContact').SetFocus()
     Send '{ENTER}'
-    Wait-For 'linked card in Contacts' { (Find-Id 'NameText').Current.Name -eq 'Old Card' -and
+    Wait-For 'linked card in Contacts' { (Find-Id 'ContactDisplayName').Current.Name -eq 'Old Card' -and
         (Find-Name 'Contacts' $types::List) } | Out-Null
     Invoke-Element (Wait-Id 'CloseButton')
     Wait-Name 'Select a contact' | Out-Null
@@ -1635,13 +1635,13 @@ Check 'link a saved note to a visible contact and follow both directions' {
     $open = Wait-Name 'Ada Lovelace' $types::Button
     Assert ($open.Current.HasKeyboardFocus -and ($open.GetRuntimeId() -join '.') -eq $rowId) 'unchanged link keeps focus across sync'
     Invoke-Element (Wait-Name 'Ada Lovelace' $types::Button)
-    Wait-For 'linked contact' { (Find-Id 'NameText').Current.Name -eq 'Ada Lovelace' } | Out-Null
+    Wait-For 'linked contact' { (Find-Id 'ContactDisplayName').Current.Name -eq 'Ada Lovelace' } | Out-Null
     Wait-Name 'Remove link to Shopping' $types::Button | Out-Null
     Save-Screenshot 'real-contact-linked-notes'
     Set-Text 'SearchBox' 'unmatched-contact-search'
     Wait-Name 'No contacts found' | Out-Null
     Wait-NoLine 'Ada Lovelace'
-    Assert ((Wait-Id 'NameText').Current.Name -eq 'Ada Lovelace') 'search kept the open contact'
+    Assert ((Wait-Id 'ContactDisplayName').Current.Name -eq 'Ada Lovelace') 'search kept the open contact'
     Wait-Name 'Remove link to Shopping' $types::Button | Out-Null
     Invoke-Element (Wait-Name 'Shopping' $types::Button)
     Wait-Name 'Remove link to Ada Lovelace' $types::Button | Out-Null

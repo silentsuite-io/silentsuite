@@ -1104,7 +1104,7 @@ function Start-ContactLock([string] $Field) {
 
 Check 'a lock hides clean contact details' {
     Start-ContactLock 'DetailsButton'
-    Assert (-not (Find-Id 'DetailsButton') -and -not (Find-Id 'NameText')) 'no clean preview'
+    Assert (-not (Find-Id 'DetailsButton') -and -not (Find-Id 'ContactDisplayName')) 'no clean preview'
     Invoke-Element (Wait-Id 'SyncButton')
     Wait-Line 'Ada Lovelace' | Out-Null
 }
@@ -2250,13 +2250,13 @@ Check 'contact selection and navigation protect the open draft' {
     Assert ((Wait-Line 'Ada Lovelace').Current.Name.EndsWith(', selected')) 'selected contact announced'
     Wait-Name 'Favorite: Yes' | Out-Null
     Invoke-Element (Wait-Name 'Remove Ada Lovelace from favorites' $types::Button)
-    Wait-For 'updated preview without closing' { (Find-Id 'NameText').Current.Name -eq 'Ada Lovelace' -and
+    Wait-For 'updated preview without closing' { (Find-Id 'ContactDisplayName').Current.Name -eq 'Ada Lovelace' -and
         -not (Find-Name 'Favorite: Yes') } | Out-Null
     Invoke-Element (Wait-Name 'Add Ada Lovelace to favorites' $types::Button)
     Wait-Name 'Favorite: Yes' | Out-Null
     (Wait-Line 'Choir').SetFocus()
     Send '{ENTER}'
-    Wait-For 'another contact selected' { (Find-Id 'NameText').Current.Name -eq 'Choir' } | Out-Null
+    Wait-For 'another contact selected' { (Find-Id 'ContactDisplayName').Current.Name -eq 'Choir' } | Out-Null
     (Wait-Id 'DetailsButton').SetFocus()
     Send '{ENTER}'
     Set-Text 'MiddleBox' 'Draft'

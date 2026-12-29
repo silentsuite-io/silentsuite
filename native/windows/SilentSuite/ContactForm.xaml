@@ -26,7 +26,8 @@
     <StackPanel Spacing="8">
       <PersonPicture x:Name="Picture" Width="64" Height="64" HorizontalAlignment="Center" AutomationProperties.Name="Photo" />
       <StackPanel VerticalAlignment="Center" Spacing="8">
-        <TextBlock x:Name="NameText" TextAlignment="Center" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" />
+        <TextBlock x:Name="NameText" AutomationProperties.AutomationId="ContactDisplayName"
+            TextAlignment="Center" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" />
         <TextBlock x:Name="JobText" TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource muted}" Visibility="Collapsed" />
         <StackPanel x:Name="PhotoButtons" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="8">
           <Button x:Name="PhotoButton" Click="OnPhoto" />
