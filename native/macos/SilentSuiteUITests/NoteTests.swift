@@ -400,6 +400,32 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(all.isSelected)
     }
 
+    func testSwitchingRowsSavesTheEditorAndKeepsRefusedText() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let plan = noteRow("Planning", in: app)
+        let trip = noteRow("Lisbon in December", in: app)
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        plan.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        replaceTitle("refused", in: app)
+        trip.click()
+        XCTAssertTrue(problem(app).waitForExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "refused")
+        XCTAssertFalse(text("Passport", in: app).exists)
+        replaceTitle("Before switching", in: app)
+        trip.click()
+        XCTAssertTrue(text("Passport", in: app).waitForExistence(timeout: 6))
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        let renamed = noteRow("Before switching", in: app)
+        XCTAssertTrue(renamed.waitForExistence(timeout: 5))
+        renamed.click()
+        XCTAssertTrue(text("Room 2 or the big one?", in: app).waitForExistence(timeout: 5))
+    }
+
     func testNotebookChangeFlushesEditorAndKeepsRefusedText() {
         let app = launchDemo()
         app.buttons["Notes"].click()

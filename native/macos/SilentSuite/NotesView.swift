@@ -177,8 +177,7 @@ private struct NoteBrowser: View {
                             filterLabel(first)
                         }
                         SearchField(text: $state.search, requests: state.searchRequests, prompt: "Search notes")
-                            .disabled(editing)
-                        results.disabled(editing).allowsHitTesting(!editing)
+                        results
                     }
                     .padding(.trailing, wide ? 17 : 0)
                     .frame(width: wide ? 320 : nil)
@@ -215,7 +214,9 @@ private struct NoteBrowser: View {
         }
         .task(id: request) {
             guard !Task.isCancelled else { return }
-            if !model.hasEnded || loaded != nil || state.noteInPane != nil { opened = nil }
+            // A save rebuilds the list. Keep the requested row through that
+            // reload, then verify it is still in the refreshed search below.
+            if loaded != nil { opened = nil }
             selection = nil
             loaded = nil
             shown = []
@@ -229,6 +230,22 @@ private struct NoteBrowser: View {
             } catch {
                 if !Task.isCancelled && request == query { failed = true }
             }
+        }
+    }
+
+    private func openRow(_ id: String) {
+        guard loaded == query, !state.isSigningInAgain, !state.isChecking else { return }
+        if let note = state.activeNote {
+            // Switching rows must not retry a refused save or abandon a proposed move.
+            guard note.id != id, note.moveTarget == nil, note.problem == nil,
+                  !note.conflict, !note.blocked else { return }
+        }
+        let requested = query
+        state.changeNotebooks(model, stillCurrent: {
+            requested == query && state.activeNote?.moveTarget == nil && !state.isChecking
+        }) {
+            selection = id
+            opened = id
         }
     }
 
@@ -293,8 +310,7 @@ private struct NoteBrowser: View {
                             let row = NoteRow(note: note, book: book, display: state.display, selected: current)
                             Button {
                                 listFocused = true
-                                selection = note.id
-                                opened = note.id
+                                openRow(note.id)
                             } label: {
                                 row
                                     .contentShape(.rect)
@@ -335,7 +351,7 @@ private struct NoteBrowser: View {
                     case .upArrow: selection = shown[max(0, index - 1)].id
                     case .downArrow: selection = shown[min(shown.count - 1, index + 1)].id
                     default:
-                        if key.phase == .down { opened = selection }
+                        if key.phase == .down, let selection { openRow(selection) }
                         return .handled
                     }
                     if let selection {

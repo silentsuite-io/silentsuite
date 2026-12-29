@@ -116,17 +116,20 @@ final class WindowState {
         previewNotebook = nil
     }
 
-    func changeNotebooks(_ model: AppModel, _ change: @escaping @MainActor () -> Void) {
+    func changeNotebooks(_ model: AppModel, stillCurrent: @escaping @MainActor () -> Bool = { true },
+                         _ change: @escaping @MainActor () -> Void) {
         guard area == .notes, !model.isLocked, !isAskingToQuit, !model.preferences.signingOut else { return }
         guard editor != nil else {
             change()
             return
         }
         guard noteInPane != nil, let note = activeNote, !note.moving, !note.deleting else { return }
+        let session = model.session
         Task {
             await note.flush()
             guard area == .notes, activeNote === note, noteInPane != nil, note.canPreview, !note.changed,
-                  !note.busy, !note.conflict, note.problem == nil, !isAskingToQuit else { return }
+                  !note.busy, !note.conflict, note.problem == nil, !isAskingToQuit,
+                  !isSigningInAgain, session == model.session, !model.preferences.signingOut, stillCurrent() else { return }
             editor = nil
             change()
         }
