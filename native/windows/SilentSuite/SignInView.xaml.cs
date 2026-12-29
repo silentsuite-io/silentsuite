@@ -22,7 +22,7 @@ public sealed partial class SignInView : UserControl
     // an editor may still have text.
     internal SignInView(
         CoreClient core, WindowChoices choices, SessionState.Ended? ended = null, Action? cancel = null, bool editorOpen = false,
-        bool isUnreadable = false)
+        bool isUnreadable = false, Func<bool>? canDeleteKept = null)
     {
         this.core = core;
         editorSession = editorOpen ? ended : null;
@@ -70,6 +70,7 @@ public sealed partial class SignInView : UserControl
             ServerField.Header = null;
             NameField.Text = ended.Username;
             if (!ended.Hosted) (OwnServer.IsChecked, ServerField.Text) = (true, ended.ServerUrl);
+            ConnectKept(ended, choices, canDeleteKept);
         }
         else
         {
@@ -175,6 +176,7 @@ public sealed partial class SignInView : UserControl
             server, username, PasswordField.Password, remember: RememberBox.IsChecked == true);
         PasswordField.Password = "";
         if (step == SignInStep.TwoFactorNeeded) ShowCodeStep(true);
+        else ClearKept();
     });
 
     private void OnConfirm(object sender, RoutedEventArgs e) => Run(async () =>
@@ -182,6 +184,7 @@ public sealed partial class SignInView : UserControl
         try
         {
             await core.ConfirmTwoFactor(method, CodeField.Text.Trim());
+            ClearKept();
         }
         catch (CoreException error) when (error is CoreException.NoSignInWaiting or CoreException.NoHostedAccess)
         {
@@ -192,7 +195,7 @@ public sealed partial class SignInView : UserControl
 
     private async void Run(Func<Task> work)
     {
-        if (!SignInButton.IsEnabled) return;
+        if (HoldingKept || !SignInButton.IsEnabled) return;
         SetBusy(true);
         Problem.IsOpen = false;
         try
@@ -214,6 +217,7 @@ public sealed partial class SignInView : UserControl
 
     private void SetBusy(bool busy)
     {
+        DeleteKept.IsEnabled = !busy;
         RevealPassword.IsEnabled = !busy;
         AdvancedSettings.IsEnabled = !busy;
         if (AdvancedSettings.Visibility == Visibility.Visible) ServerField.IsEnabled = !busy;
@@ -249,7 +253,10 @@ public sealed partial class SignInView : UserControl
         ShowCodeStep(false);
     }
 
-    private void OnCancel(object sender, RoutedEventArgs e) => cancel?.Invoke();
+    private void OnCancel(object sender, RoutedEventArgs e)
+    {
+        if (!HoldingKept && CancelButton.IsEnabled) cancel?.Invoke();
+    }
 
     private void OnAdvancedSettings(object sender, RoutedEventArgs e)
     {

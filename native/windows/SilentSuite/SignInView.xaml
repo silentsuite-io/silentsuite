@@ -114,6 +114,17 @@
             <InfoBar x:Name="Problem" IsClosable="False" Severity="Error" />
 
             <StackPanel x:Name="PasswordStep" Spacing="16">
+              <StackPanel x:Name="KeptNotice" Visibility="Collapsed" Spacing="6" Padding="16,12"
+                  Background="{ThemeResource banner-warning-fill}" BorderBrush="{ThemeResource banner-warning-line}"
+                  BorderThickness="1" CornerRadius="6">
+                <TextBlock x:Name="KeptHeading" FontWeight="Medium" TextWrapping="Wrap" FontSize="14"
+                    AutomationProperties.HeadingLevel="Level2" Foreground="{ThemeResource banner-warning-text}" />
+                <TextBlock x:Name="KeptSummary" TextWrapping="Wrap" FontSize="14" AutomationProperties.LiveSetting="Polite"
+                    Foreground="{ThemeResource banner-warning-text}" />
+                <Button x:Name="DeleteKept" Click="OnDeleteKept" Style="{StaticResource OutlineButton}" Visibility="Collapsed" />
+              </StackPanel>
+              <TextBlock x:Name="KeptResult" TextWrapping="Wrap" Visibility="Collapsed"
+                  AutomationProperties.LiveSetting="Polite" Foreground="{ThemeResource foreground}" />
               <TextBox
                   x:Name="NameField"
                   Header="Email or username"

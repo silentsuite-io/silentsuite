@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     private MainPage? main;
     private (string Name, string Server, bool Hosted) account; // The one `main` shows.
     private SessionState? session;
+    private int sessionRequest;
     private bool isBlockTold; // The user knows that Windows does not show the notifications.
     private bool mayClose;
     private bool isClosing;
@@ -157,6 +158,7 @@ public sealed partial class MainWindow : Window
         else main?.OnCoreChanged(change);
         if (change == CoreChange.Sync && main is not null)
         {
+            (Body.Content as SignInView)?.RefreshKept();
             icon.Show(reminders.IsOn);
             await reminders.Look();
         }
@@ -179,8 +181,18 @@ public sealed partial class MainWindow : Window
     {
         main?.ClearAccountNotice();
         var before = session;
-        session = await core.SessionState();
-        if (isClosed) return;
+        var request = ++sessionRequest;
+        var updated = await core.SessionState();
+        if (isClosed || request != sessionRequest) return;
+        // Clearing the queue also announces Session. Keep the same reauthentication
+        // form and its result while the exact ended account remains current.
+        if (updated is SessionState.Ended && updated == session && main is not null &&
+            ReferenceEquals(main.TaskSession, session) && Body.Content is SignInView reauth)
+        {
+            reauth.RefreshKept();
+            return;
+        }
+        session = updated;
         if (session is SessionState.Opening) return; // The window stays empty for this moment.
         if (session is SessionState.SignedOut)
         {
@@ -203,6 +215,7 @@ public sealed partial class MainWindow : Window
         if (main is null || now != account)
         {
             if (main is not null && reminders.IsOn) await reminders.Turn(false);
+            if (isClosed || request != sessionRequest) return;
             isBlockTold = false;
             Dates.Settings = null;
             main = new MainPage(core, reminders, choices, SignInAgain, firstLogin: main is null && Body.Content is SignInView)
@@ -224,8 +237,11 @@ public sealed partial class MainWindow : Window
 
     private void SignInAgain()
     {
-        if (session is not SessionState.Ended ended || main is null) return;
-        Body.Content = new SignInView(core, choices, ended, () => Body.Content = main, editorOpen: main.IsEditing);
+        if (session is not SessionState.Ended ended || main is not { } page ||
+            !ReferenceEquals(Body.Content, page) || isClosing || mayClose) return;
+        Body.Content = new SignInView(core, choices, ended, () => Body.Content = page, editorOpen: page.IsEditing,
+            canDeleteKept: () => !isClosing && !isClosed && !mayClose && ReferenceEquals(session, ended) &&
+                ReferenceEquals(main, page) && page.CanDeleteKept(ended));
     }
 
     private void OpenReminder(ReminderTarget target)
@@ -234,11 +250,13 @@ public sealed partial class MainWindow : Window
         (Body.Content as MainPage)?.Open(target); // Not while the user signs in again.
     }
 
+    private bool HoldingKept => Body.Content is SignInView { HoldingKept: true };
+
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
         if (mayClose) return;
         // Close only the modal first, so its focus returns to the sharing page.
-        if (main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) { e.Cancel = true; return; }
+        if (HoldingKept || main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) { e.Cancel = true; return; }
         main?.CancelPlanningQuestion();
         if (reminders.IsOn)
         {
@@ -285,7 +303,7 @@ public sealed partial class MainWindow : Window
     // What the core could not store is gone when it ends, and so is what was typed in an editor.
     private async void Quit()
     {
-        if (isClosed || main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) return;
+        if (isClosed || HoldingKept || main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) return;
         main?.CancelPlanningQuestion();
         // Let the writer finish or remove its temporary file before disposing the core.
         main?.StopImport();
@@ -302,7 +320,7 @@ public sealed partial class MainWindow : Window
             BringForward();
             if (!await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Close anyway")) return;
         }
-        if (main?.ChangingTwoFactor == true) return;
+        if (HoldingKept || main?.ChangingTwoFactor == true) return;
         mayClose = true;
         Close();
     }
@@ -320,6 +338,8 @@ public sealed partial class MainWindow : Window
                 var width = (int)Math.Ceiling(768 * GetDpiForWindow(window) / 96.0);
                 Marshal.WriteInt32(l, minWidthOffset, Math.Max(width, Marshal.ReadInt32(l, minWidthOffset)));
                 return result;
+            case queryEnd when HoldingKept:
+                return 0;
             case queryEnd when main?.WhatIsLost() is { } lost:
                 // Windows shows this and lets the user decide.
                 ShutdownBlockReasonCreate(handle, lost);

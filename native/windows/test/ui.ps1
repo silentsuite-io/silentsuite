@@ -924,6 +924,94 @@ Check 'a temporary account warns before closing with an unconfirmed change' {
     Close-Losing '1 change is not confirmed by the server.'
 }
 
+Check 'an ended session allows local deletion only after the editor closes and explicit confirmation' {
+    Open-Agenda
+    New-Event 'waiting for plan'
+    Wait-Closed
+    Wait-Marked 'waiting for plan'
+    New-Event 'ended'
+    Wait-Name 'Your session ended. Sign in to save.' | Out-Null
+    Invoke-Element (Wait-For 'editor sign-in action' {
+        Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, 'Sign in')) | Where-Object {
+            $_.Current.ControlType -eq $types::Button -and $_.Current.AutomationId -ne 'SignInButton'
+        } | Select-Object -First 1
+    })
+    Wait-Id 'KeptSummary' | Out-Null
+    Assert (-not (Find-Id 'DeleteKept')) 'no deletion with an editor open'
+    Invoke-Element (Wait-Id 'CancelButton')
+    Assert ((Get-Text 'TitleBox') -eq 'ended') 'cancel kept the open draft'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+
+    (Wait-Id 'SignInButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Changes kept on this device' | Out-Null
+    $summary = (Wait-Id 'KeptSummary').Current.Name
+    Assert ($summary -like 'This device detected the end of your session on ?*. Sign in to the same account to send 1 unconfirmed change.') 'one stored change and local date'
+    Assert (-not $summary.Contains('waiting for plan')) 'the notice does not expose a title'
+    Wait-Id 'DeleteKept' | Out-Null
+    Save-Screenshot 'sign-in-kept-changes'
+    $owner = Get-Text 'NameField'
+    Set-Text 'NameField' 'other'
+    Wait-For 'no notice for a different account' { -not (Find-Id 'KeptSummary') -and -not (Find-Id 'DeleteKept') } | Out-Null
+    Set-Text 'NameField' $owner
+    Toggle-Element (Wait-Id 'OwnServer')
+    Wait-For 'no delete for a different server' { -not (Find-Id 'DeleteKept') } | Out-Null
+    Toggle-Element (Wait-Id 'OwnServer')
+    (Wait-Id 'DeleteKept').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Delete 1 kept change?' | Out-Null
+    Wait-Name 'These changes will be deleted from this device. This cannot be undone.' | Out-Null
+    Send '{ENTER}'
+    Wait-For 'default cancel restores keyboard focus' { (Find-Id 'DeleteKept').Current.HasKeyboardFocus } | Out-Null
+    Assert ((Wait-Id 'KeptSummary').Current.Name -eq $summary) 'cancel preserved the reviewed change'
+    Send ' '
+    Wait-Name 'Delete 1 kept change?' | Out-Null
+    (Wait-Name 'Delete' $types::Button).SetFocus()
+    Send ' '
+    Wait-Name 'The kept changes were deleted from this device.' | Out-Null
+    Assert (-not (Find-Id 'DeleteKept') -and (Wait-Id 'SignInButton').Current.IsEnabled) 'no repeat action, login remains usable'
+    Invoke-Element (Wait-Id 'CancelButton')
+    Wait-For 'local queue cleared without signing in' {
+        (Find-Id 'SignInButton') -and -not (Find-Id 'NameField') -and -not (Find-Id 'WaitingButton')
+    } | Out-Null
+    Invoke-Element (Wait-Id 'SignInButton')
+    Wait-Id 'PasswordField' | Out-Null
+    Assert (-not (Find-Id 'KeptNotice')) 'the notice stays gone when reopened'
+}
+
+Check 'an ended temporary session explains which changes will be lost on quit' {
+    Log-Out
+    Invoke-Element (Wait-Id 'AdvancedSettings')
+    Set-Text 'ServerField' 'https://sync.example.org'
+    Switch-To 'RememberBox' $false
+    Send-Name 'temporary'
+    Wait-Event 'Stand-up' | Out-Null
+    New-Event 'waiting for plan'
+    Wait-Closed
+    New-Event 'ended later'
+    Wait-Closed
+    Wait-Name 'Your session ended. Sign in to sync and make changes.' | Out-Null
+    Invoke-Element (Wait-Id 'SignInButton')
+    Wait-For 'temporary loss warning' { (Find-Id 'KeptSummary').Current.Name.Contains('1 change will be lost if you quit before signing in.') } | Out-Null
+    Invoke-Element (Wait-Id 'CancelButton')
+    Wait-For 'back to the ended account' { -not (Find-Id 'NameField') } | Out-Null
+    Close-Losing '1 change is not confirmed by the server.'
+}
+
+Check 'a locked ended account reveals no queue and can still sign in' {
+    New-Event 'waiting for plan'
+    Wait-Closed
+    New-Event 'locked and ended later'
+    Wait-Closed
+    Wait-For 'session ends with the copy locked' { Find-Name 'Your session ended. Sign in to sync and make changes.' } 30 | Out-Null
+    Invoke-Element (Wait-Id 'SignInButton')
+    Wait-Name 'Could not check for kept changes. You can still sign in.' | Out-Null
+    Assert (-not (Find-Id 'KeptSummary') -and -not (Find-Id 'DeleteKept')) 'locked queue hidden'
+    Assert ((Wait-Id 'SignInButton').Current.IsEnabled) 'login is available without a summary'
+}
+
 Check 'the task list' {
     Open-Section 'Tasks'
     foreach ($heading in 'Overdue', 'Today', 'Next 7 days', 'Later') { Wait-Name $heading | Out-Null }

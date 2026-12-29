@@ -196,6 +196,9 @@ public sealed partial class MainPage : UserControl
     internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
 
     internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
+    internal bool CanDeleteKept(SessionState.Ended owner) =>
+        ReferenceEquals(session, owner) && !IsLocked && !IsEditing && !HasUnsavedText && !Side.EditingList &&
+        !IsSaving && !SavingLabel && !writingList && CopyStatus is { CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) };
     internal bool WritingExport { get; set; }
     internal bool IsSaving => settingUpNotebook || WritingExport || HoldingSettings || savingSettings || Editor?.IsSaving == true;
     internal Task<bool> FlushNote() => Editor?.FlushNote() ?? Task.FromResult(true);
