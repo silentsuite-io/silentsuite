@@ -5,6 +5,8 @@ import SwiftUI
 struct CalendarWindow: View {
     let model: AppModel
     @Bindable var state: WindowState
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var layers = Layers()
     @State private var navigationFrame = CGRect.zero
     @State private var pickingDate = false
@@ -12,6 +14,16 @@ struct CalendarWindow: View {
     @FocusState private var skipFocused: Bool
     @FocusState private var retryFocused: Bool
     @FocusState private var contentFocused: Bool
+
+    private var showingEvent: Bool {
+        switch state.sheetEditor {
+        case .new, .existing, .reschedule: return true
+        case .kept(let change, _):
+            if case .forEvent = change.content { return true }
+            return false
+        default: return false
+        }
+    }
 
     var body: some View {
         let editingInPlace = state.editingInPlace
@@ -122,6 +134,16 @@ struct CalendarWindow: View {
                 guard let next = clock.dateInterval(of: .day, for: Clock.now)?.end else { break }
                 do { try await Task.sleep(for: .seconds(max(1, next.timeIntervalSince(Clock.now)))) }
                 catch { break }
+            }
+        }
+        // AppKit already dims the parent window underneath a native sheet.
+        .blur(radius: showingEvent && !reduceTransparency ? 4 : 0)
+        .overlay {
+            if showingEvent {
+                Color(light: 0x020617, dark: 0x000000)
+                    .opacity(scheme == .dark ? 0.75 : 0.44)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
         }
         .sheet(item: $state.sheetEditor) { target in editor(target) }

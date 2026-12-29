@@ -47,7 +47,7 @@ struct EventEditor: View {
 
     var body: some View {
         EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true && (!moving || moveAction != nil),
-                    hasTyped: form.map { !$0.canSave || $0.draft != filled } ?? false,
+                    hasTyped: form.map { !$0.validSchedule || $0.draft != filled } ?? false,
                     isStored: details != nil, save: askOrSave, delete: askToDelete, reload: reload,
                     adopt: findSaved, eventSummary: summary, movingEvent: moving) {
             if let form = Binding($form) {
@@ -501,7 +501,7 @@ private struct EventFields: View {
     }
 
     private var details: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             heading(.pencil, "Details")
             TextField("Event title", text: $form.title)
                 .accessibilityLabel("Title")
@@ -510,9 +510,16 @@ private struct EventFields: View {
                 .focused($isTitleFocused)
                 .accessibilityIdentifier("title")
                 .padding(.horizontal, 12)
-                .frame(height: 42)
-                .panel(Look.background, radius: 4)
-                .focusMark(focused: isTitleFocused)
+                .frame(height: 44)
+                .panel(Look.surface, line: isTitleFocused ? Look.focusRing : Look.border, radius: 4)
+                .overlay {
+                    if isTitleFocused {
+                        RoundedRectangle(cornerRadius: 7, style: .circular)
+                            .stroke(Look.focusRing, lineWidth: 2)
+                            .padding(-3)
+                            .allowsHitTesting(false)
+                    }
+                }
             HStack(alignment: .top, spacing: 12) {
                 HStack {
                     Icon(.mapPin, 16).foregroundStyle(Look.primaryText)
@@ -522,7 +529,7 @@ private struct EventFields: View {
                         .accessibilityIdentifier("location")
                 }
                 .padding(.horizontal, 12)
-                .frame(width: 264, height: 42)
+                .frame(maxWidth: .infinity, minHeight: 42)
                 .panel(Look.background, radius: 12)
                 HStack(alignment: .top) {
                     Icon(.tag, 16).foregroundStyle(Look.primaryText).padding(.top, 4)
@@ -550,6 +557,9 @@ private struct EventFields: View {
                 }))
                 .disabled(!form.validReminders)
                 .accessibilityIdentifier("eventAllDay")
+                .padding(.horizontal, 12)
+                .frame(height: 38)
+                .panel(Look.background, radius: 19)
             }
             .frame(height: 42)
             if conversionFailed {

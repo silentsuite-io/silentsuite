@@ -43,7 +43,8 @@ struct EventForm {
     var count = "10"
     var lastDay: Date
 
-    var canSave: Bool { validReminders && validRepeat }
+    var validSchedule: Bool { validReminders && validRepeat }
+    var canSave: Bool { validSchedule && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var validRepeat: Bool {
         guard case .every = repeats else { return true }

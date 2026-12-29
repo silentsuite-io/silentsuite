@@ -437,6 +437,19 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(event("Workshop", in: app).label.contains("3:00"), event("Workshop", in: app).label)
     }
 
+    func testEventNeedsANonblankTitle() {
+        let app = launchDemo()
+        app.typeKey("n", modifierFlags: .command)
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        let save = app.buttons["Save"]
+        XCTAssertTrue(save.exists)
+        XCTAssertFalse(save.isEnabled)
+        replaceTitle("   ", in: app)
+        XCTAssertFalse(save.isEnabled)
+        replaceTitle("Picnic", in: app)
+        XCTAssertTrue(save.isEnabled)
+    }
+
     func testCreateAndDelete() {
         let app = launchDemo()
         create("Picnic", in: app)
