@@ -11,7 +11,7 @@ export const MICROSOFT_WORK_APPS_URL = 'https://myapps.microsoft.com'
 const LINK = 'text-emerald-500 hover:text-emerald-400'
 
 /** "Import from Microsoft": hidden unless the build has a Microsoft client ID (see ProviderImportButton). */
-export default function MicrosoftImportButton(props: ProviderImportButtonProps) {
+export default function MicrosoftImportButton(props: Exclude<ProviderImportButtonProps, { kind: 'tasks' }>) {
   const picker = useGuidePicker()
   const provider: ProviderDescriptor = {
     label: 'Microsoft',

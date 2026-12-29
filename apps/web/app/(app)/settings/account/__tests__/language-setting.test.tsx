@@ -79,10 +79,10 @@ describe('Language and time', () => {
     expect(screen.getByRole('combobox', { name: 'Default timezone' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Sync account preferences' })).toBeVisible()
     expect(group.compareDocumentPosition(timeFormat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(group).toHaveAccessibleDescription('German and Italian are partial; some screens stay in English. Saved in this browser.')
+    expect(group).toHaveAccessibleDescription('Some screens are still in English. Saved in this browser.')
     const buttons = within(group).getAllByRole('button')
-    expect(buttons.map(button => button.textContent)).toEqual(['English', 'Deutsch', 'Italiano'])
-    for (const [index, locale] of ['en', 'de', 'it'].entries()) {
+    expect(buttons.map(button => button.textContent)).toEqual(['English', 'Deutsch', 'Italiano', 'Русский'])
+    for (const [index, locale] of ['en', 'de', 'it', 'ru'].entries()) {
       expect(buttons[index]).toHaveAttribute('lang', locale)
       expect(buttons[index]).toHaveAttribute('aria-pressed', String(locale === 'en'))
       const flag = buttons[index].querySelector('svg')
@@ -127,6 +127,8 @@ describe('Language and time', () => {
   it.each([
     ['en', 'Language', 'English', 'Deutsch', 'de'],
     ['en', 'Language', 'English', 'Italiano', 'it'],
+    ['en', 'Language', 'English', 'Русский', 'ru'],
+    ['ru', 'Язык', 'Русский', 'English', 'en'],
     ['it', 'Lingua', 'Italiano', 'English', 'en'],
     ['de', 'Sprache', 'Deutsch', 'English', 'en'],
   ] as const)('shows %s and saves the selected language (%s, %s → %s)', (locale, title, selected, choice, next) => {
@@ -138,7 +140,7 @@ describe('Language and time', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
-  it('shows all three languages on the desktop Language page and saves the choice in the app', () => {
+  it('shows all languages on the desktop Language page and saves the choice in the app', () => {
     const choose = vi.fn()
     render(
       <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
@@ -150,7 +152,7 @@ describe('Language and time', () => {
     expect(screen.getByRole('heading', { name: 'Language' })).toBeVisible()
     const group = screen.getByRole('group', { name: 'Language' })
     expect(group).toHaveAccessibleDescription(/Saved in this app\./)
-    expect(within(group).getAllByRole('button').map(button => button.textContent)).toEqual(['English', 'Deutsch', 'Italiano'])
+    expect(within(group).getAllByRole('button').map(button => button.textContent)).toEqual(['English', 'Deutsch', 'Italiano', 'Русский'])
     fireEvent.click(screen.getByRole('button', { name: 'Deutsch' }))
     expect(choose).toHaveBeenCalledExactlyOnceWith('de')
     expect(cookieWrites).toEqual([])

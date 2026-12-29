@@ -10,7 +10,7 @@ from django.core.files.base import ContentFile
 from django.db import IntegrityError, connection, transaction
 from django.db.models import Exists, OuterRef, Prefetch as OrmPrefetch, Q, QuerySet, prefetch_related_objects
 from django.utils import timezone
-from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Path, Request, status
 
 from etebase_server.django import models
 from etebase_server.myauth.models import UserType
@@ -291,6 +291,7 @@ class ItemBatchIn(BaseModel):
 
 
 class ItemPurgeIn(BaseModel):
+    client: t.Optional[str] = None
     items: t.List[ItemDepIn]
     iterator: t.Optional[str] = None
 
@@ -928,6 +929,7 @@ def item_purge(
     # See item_transaction: Path(...) is required for prefix binding.
     collection_uid: str = Path(...),
     user: UserType = Depends(get_authenticated_user),
+    origin: t.Optional[str] = Header(default=None),
 ):
     """Purge the older revisions of the given deletions, then list deletions past the retention time.
 
@@ -935,7 +937,12 @@ def item_purge(
     still learns about the deletion. The caller has to replace a listed deletion with one that has no
     content first. Items that no longer match are skipped.
     """
-    if not settings.ETEBASE_ITEM_PURGE_ENABLED:
+    # Rollout checks for hosted clients only. Authentication and ownership are enforced separately.
+    if not settings.ETEBASE_ITEM_PURGE_ENABLED or (hosted.enabled() and (
+        settings.ETEBASE_HOSTED_ITEM_PURGE_SCOPE not in ("all", str(user.pk))
+        or origin != "https://app.silentsuite.io"
+        or data.client != "web-v1"
+    )):
         raise HttpError("does_not_exist", "Purging is turned off.", status_code=status.HTTP_404_NOT_FOUND)
     if len(data.items) > MAX_BULK_ITEMS:
         raise HttpError("too_many_items", "Request has too many items.", status_code=status.HTTP_400_BAD_REQUEST)
@@ -952,7 +959,7 @@ def item_purge(
         deletions = models.CollectionItemRevision.objects.filter(
             item__collection=collection, current=True, deleted=True
         )
-        expired = deletions.filter(deleted_at__lte=now - DELETED_ITEM_RETENTION)
+        expired = deletions.filter(deleted_at__lt=now - DELETED_ITEM_RETENTION)
         purge_items(expired, data.items)
         # Deleted before the server kept the time: the retention time starts now.
         deletions.filter(deleted_at__isnull=True).update(deleted_at=now)

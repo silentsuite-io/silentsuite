@@ -26,6 +26,7 @@ describe('Android bundle language', () => {
   it.each([
     ['de', 'de', 'Abmelden'],
     ['it', 'it', 'Esci'],
+    ['ru', 'ru', 'Выйти'],
     ['en', 'en', 'Sign out'],
     ['fr', 'en', 'Sign out'],
     ['de-DE', 'en', 'Sign out'],

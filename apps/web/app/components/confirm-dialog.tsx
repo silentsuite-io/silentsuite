@@ -59,7 +59,7 @@ export function ConfirmDialog({
   // hidden with it. aria-modal on the dialog already makes the rest inert.
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-[16px]"
       onClick={onCancel}
     >
       <div
@@ -68,10 +68,10 @@ export function ConfirmDialog({
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-message"
-        className="w-full max-w-sm rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-5 shadow-2xl"
+        className="max-h-full w-full max-w-sm overflow-y-auto overscroll-contain rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-[20px] shadow-2xl [overflow-wrap:anywhere]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start gap-3">
+        <div className="flex flex-wrap items-start gap-3">
           <div
             className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
               variant === 'danger' ? 'bg-red-500/10' : 'bg-amber-500/10'
@@ -83,7 +83,7 @@ export function ConfirmDialog({
               }`}
             />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 grow basis-44">
             <h3
               id="confirm-title"
               className="text-base font-semibold text-[rgb(var(--foreground))]"
@@ -100,7 +100,7 @@ export function ConfirmDialog({
           </div>
         </div>
 
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
           <button
             ref={cancelRef}
             onClick={onCancel}

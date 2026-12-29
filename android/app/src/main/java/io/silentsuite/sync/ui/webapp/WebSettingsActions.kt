@@ -1020,7 +1020,7 @@ internal class WebSettingsActions(
         // The selected override can be empty even when the bundled page is in German or Italian.
         .put("appLanguage", when (val language = AppCompatDelegate.getApplicationLocales()[0]?.language) {
             null -> "system"
-            "en", "de", "it" -> language
+            "en", "de", "it", "ru" -> language
             else -> JSONObject.NULL
         })
         .put("preferTasksOrg", prefs.preferTasksOrg)

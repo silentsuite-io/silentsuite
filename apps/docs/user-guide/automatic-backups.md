@@ -1,15 +1,25 @@
 # Automatic backups (Experimental)
 
-The SilentSuite server can save an encrypted copy of your account to your own Nextcloud or another WebDAV server, even while your devices are off. You open a backup with your SilentSuite password.
+The SilentSuite server can save an encrypted copy of your account to Nextcloud, another WebDAV server or Google Drive, even while your devices are off. You open a backup with your SilentSuite password.
 
 Automatic backups are not available yet on the hosted service. When available, they will require Premium. On a self-hosted server, the operator decides whether to offer them. The feature is off by default. It is under **Settings → Experimental → Automatic backups**. If it isn't there, it isn't available for your account on this server.
 
 ::: warning Before you turn it on
-- The server keeps a login to your cloud. With a Nextcloud folder link it can reach that one folder. With an app password it can reach all your files there.
+- The server keeps permission to upload files for you. With a Nextcloud folder link it can reach that one folder. With an app password it can reach all your files there.
 - Anyone who gets a backup file can try to guess your password, as often as they like. Two-factor authentication does not protect the file. Use a long password that you use nowhere else.
 :::
 
-These steps are for Nextcloud and WebDAV. You need a version of the web app that includes the Automatic backups setting. Updating the server alone does not add it.
+Use the web app in a browser to set up backups. Updating the server alone doesn't add the setting. The choices under **Cloud** depend on what your server supports.
+
+## Connect Google Drive
+
+1. Open **Settings → Experimental** and turn on **Automatic backups**.
+2. Under **Cloud**, choose **Google Drive**. Check the schedule and select **Continue to Google**.
+3. Choose the Google account where you want the backups. Grant SilentSuite access to the files it creates. If SilentSuite asks for a two-factor code, enter it and select **Connect**.
+
+Look for the **SilentSuite Backups** folder in Google Drive after the first backup. SilentSuite shows **Google Drive** without your Google email address. If you have several accounts, check which one you picked before you grant access.
+
+The server stores an encrypted Google permission and a hash of the account identifier so it can recognize the same destination. It doesn't store your Google email address.
 
 ## Connect Nextcloud with a folder link (recommended)
 
@@ -87,13 +97,13 @@ If you forget your password, a backup can't help you. Nobody can open it without
 
 ## If a backup fails
 
-The card shows the reason and when the last complete backup was made. In the browser where you set up backups, SilentSuite also shows a notice when you open it. It doesn't send an email, so look at the card from time to time.
+The card shows the reason and when the last complete backup was made. In the browser where you set up backups, SilentSuite also shows a notice when you open it. Check the card even if you haven't received an email. Some errors stop backups after one attempt. On the hosted service, if email alerts are enabled, SilentSuite can email your verified address after three failed backup attempts. A successful backup resets the count.
 
 If the message ends with "We'll keep trying", the server tries again by itself. After most other problems it stops until you choose **Reconnect** or **Back up now**.
 
 | Message | What to do |
 | --- | --- |
-| Your cloud refused the login. | The link or app password may have been deleted, changed or expired. Create a new one and choose **Reconnect**. |
+| Your cloud refused the login. | For Google Drive, choose **Reconnect** in your browser and grant access again. For WebDAV, create a new link or app password and choose **Reconnect**. |
 | Your cloud doesn't allow saving there. | Allow upload and editing for the folder link. |
 | Check the address.<br>Check the address and user name. | Use one of the address forms above, not the address of a page inside Nextcloud. |
 | Old copies can't be deleted in this folder. | Allow deleting for the link, then choose **Back up now**. |
@@ -102,18 +112,19 @@ If the message ends with "We'll keep trying", the server tries again by itself. 
 
 ## Stop backups and remove access
 
-1. Turn off **Automatic backups** and confirm with **Switch off**. The server deletes the login and stops.
-2. In your cloud, delete the folder link or the app password. If you used your normal password for a WebDAV server, change it there. The server can't do this for you. Until you do it, the login still works for anyone who has it.
+1. Turn off **Automatic backups** and confirm with **Switch off**. This stops uploads.
+2. For Google Drive, the server asks Google to revoke unused access and retries for up to 24 hours. Check the connections in your Google account and remove **SilentSuite Backups** if it still has access. This can affect other backups connected to the same Google account.
+3. For Nextcloud or WebDAV, delete the folder link or the app password. If you used your normal password for a WebDAV server, change it there. The server can't do this for you. Until you do it, the login still works for anyone who has it.
 
 Backups already in your cloud stay there. SilentSuite no longer deletes old ones, so remove them yourself when you don't need them. The same applies to the old folder if you connect a different one.
 
 ### Before you delete your SilentSuite account
 
-Turn backups off first, then delete the link or app password in your cloud. This stops further uploads even if your sync session has ended. Deleting your SilentSuite account leaves the files in your cloud.
+Turn backups off first, then remove access in your cloud as described above. This stops further uploads even if your sync session has ended. Deleting your SilentSuite account leaves the files in your cloud.
 
 If account deletion fails, check **Settings → Experimental → Automatic backups** before you retry. Backups may already be off even though your account is still active.
 
-If you already deleted your account, revoke the link or app password in your cloud. For help removing a stored login, contact your server operator. For the hosted service, email info@silentsuite.io.
+If you already deleted your account, remove access in your cloud. For help removing a stored login, contact your server operator. For the hosted service, email info@silentsuite.io.
 
 ## Who can see what
 

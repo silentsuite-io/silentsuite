@@ -7,7 +7,10 @@ Log the fixed code of a failure only, never an address, name, path or exception 
 """
 
 import hashlib
+import json
 import logging
+import os
+import re
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -23,6 +26,9 @@ from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Now
 from django.utils import timezone
 
+from etebase_server.django.models import DeletionOperation, HostedAccount
+from etebase_server.fastapi import hosted
+from etebase_server.fastapi.exceptions import HttpError
 from etebase_server.hosted_caldav.keys import read_keyring
 from etebase_server.myauth.models import get_typed_user_model
 
@@ -223,6 +229,11 @@ def process(ticket):
         return
     except CloudError as error:
         code, retry_after = error.code, error.retry_after
+    except HttpError as error:
+        if error.code == "hosted_unavailable" and os.environ.get("BACKUP_FAILURE_EMAIL_ENABLED") == "true":
+            # A plan lookup outage should retry without counting as a failed backup.
+            return fail(ticket, "internal", plan_unavailable=True)
+        code = "internal"
     except TooLarge:
         code = "too_large"
     except Exception:
@@ -230,21 +241,62 @@ def process(ticket):
     fail(ticket, code, retry_after)
 
 
-def fail(ticket, code, retry_after=None):
+def fail(ticket, code, retry_after=None, *, plan_unavailable=False):
     try:
         close_old_connections()  # The failure may have been the database connection.
         with _ending(ticket) as row:
             row.state, row.error, row.damaged = "error", code, 0
-            row.attempts += 1
+            attempt = row.attempts + 1
+            if not plan_unavailable:
+                row.attempts = attempt
             if code in FINAL:
                 row.next_run_at = None
             else:
-                wait = RETRY_AFTER[min(row.attempts, len(RETRY_AFTER)) - 1]
+                wait = RETRY_AFTER[min(attempt, len(RETRY_AFTER)) - 1]
                 asked = timedelta(seconds=min(retry_after or 0, MAX_RETRY_AFTER_SECONDS))
                 row.next_run_at = timezone.now() + max(wait, asked)
+            if not ticket.check and code != "plan" and not plan_unavailable and row.attempts >= 3:
+                transaction.on_commit(lambda: _notify_failure(row))
     except (Fenced, DatabaseError):
         return  # Without a database the lease runs out, and the job is taken again.
     logger.warning("cloud_backup=%s", code)
+
+
+def _notify_failure(row):
+    """Best effort. Only a later failed run can repeat this incident."""
+    if os.environ.get("BACKUP_FAILURE_EMAIL_ENABLED") != "true":
+        return
+    try:
+        token = os.environ.get("BACKUP_FAILURE_TOKEN", "")
+        if not re.fullmatch("[0-9a-f]{64}", token) or not hosted.enabled() or not control.enabled():
+            return
+        peer, _, access_token = hosted.plan_peer()
+        if token in (access_token, os.environ.get("CALENDAR_ACCESS_TOKEN"), os.environ.get("HOSTED_PLAN_TOKEN")):
+            return
+        # The lease has been released. Check that this is still the latest result for an active hosted owner.
+        current = BackupConfig.objects.filter(
+            pk=row.pk, generation=row.generation, checked=True, state="error", attempts=row.attempts,
+            last_attempt_at=row.last_attempt_at, last_success_at=row.last_success_at, user__is_active=True,
+            pk__in=HostedAccount.objects.filter(legacy=False).values("pk"),
+        ).exclude(pk__in=DeletionOperation.objects.values("principal"))
+        names = control.only()
+        if names is not None:
+            current = current.filter(user__username__in=names)
+        if not current.exists():
+            return
+        incident = hashlib.sha256(f"{row.generation}:{row.last_success_at}".encode()).hexdigest()
+        try:
+            peer.request(
+                "POST", "/internal/backup-failure", json.dumps({"principal": str(row.pk)}),
+                {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "X-Backup-Incident": incident},
+            )
+            if peer.getresponse().status == 204:
+                return
+        finally:
+            peer.close()
+    except Exception:
+        pass  # Never log a token, account, response or exception text.
+    logger.warning("cloud_backup=notification_failed")
 
 
 def _random():

@@ -6,6 +6,10 @@ import type { AnnualDisclosure, AnnualOffer, AnnualProvider, ReferralBenefit } f
  */
 export const upfrontGuarantee = '14-day money-back guarantee from your first payment. Email info@silentsuite.io for a full refund.'
 
+export function partnerBonusCopy(partner: string) {
+  return `Get 3 months extra because you used ${partner}'s link.`
+}
+
 function guaranteeCopy(disclosure: AnnualDisclosure): string {
   if (disclosure.refundWindowDays !== 14) return ''
   return disclosure.periodEndRule === 'account_confirmation_rules_v1'

@@ -623,7 +623,8 @@ function TaskDialog({
   const alarmsChanged = JSON.stringify(currentAlarms) !== JSON.stringify(taskAlarmBlocks(task))
   const startPresent = startDate === dateInputValue(task?.start_date) ? !!current?.start_date : !!startDate
   const timedStart = startPresent && requiresTimedDue(current)
-  const showTime = dueDate !== '' && (!repeating || dueTime !== '' || timedStart)
+  // Keep the input mounted while correcting a date, even for an incomplete time (null).
+  const showTime = dueDate !== '' && (dueTime !== '' || (dueDate !== null && (!repeating || timedStart)))
   // Untouched dates are omitted on save. Never require a guessed time just to rename a task.
   const dueEdited = dueDate !== dateInputValue(task?.due_date) || dueTime !== taskTime(task?.due_date, task?.due_ical)
   const datesValid = startDate !== null && dueDate !== null && (!dueDate || (dueTime !== null && (!timedStart || !dueEdited || !!dueTime)))
@@ -1493,6 +1494,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             {requiresTimedDue(task) && !taskTime(task.due_date, task.due_ical) ? (
               <button type="button" className="text-xs underline" disabled={!canWrite}
                 title={canWrite ? undefined : readOnlyTitle} onClick={() => onEdit(task)}>
+                {task.due_date && <span className="sr-only">{tp('taskDueDate')} </span>}
                 {task.due_date ? formatDate(task.due_date, 'system', { dateStyle: 'medium' }) : tp('taskDueDate')}
               </button>
             ) : (

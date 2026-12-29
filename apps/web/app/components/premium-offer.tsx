@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Check, ChevronDown, ChevronRight, Crown, X } from 'lucide-react'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { wholeEuros } from '@/app/lib/annual-offer-presentation'
+import { partnerBonusCopy, wholeEuros } from '@/app/lib/annual-offer-presentation'
 import { fetchAuthenticatedAccountOffer } from '@/app/lib/billing-v2'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
@@ -38,20 +38,23 @@ export function PremiumBenefits({ benefits = BENEFITS }: {
 }
 
 /** Price from this account's own offer, so nothing is shown that Billing did not quote. */
-function PremiumPrice() {
+function PremiumPrice({ showBonus = false }: { showBonus?: boolean }) {
   const t = useTranslations('Premium')
-  const [price, setPrice] = useState<string | null>(null)
+  const [quote, setQuote] = useState<{ price: string; partner?: string } | null>(null)
   useEffect(() => {
     let live = true
     fetchAuthenticatedAccountOffer({
       fetcher: (input, init) => fetch(input, { ...init, credentials: 'include' }),
       billingApiUrl: BILLING_API_URL,
-    }).then(({ offer: { offer } }) => {
-      if (live) setPrice(wholeEuros(offer.monthlyEquivalentMinor, offer.currency))
+    }).then(({ offer: { offer, partnerBonus } }) => {
+      if (live) setQuote({ price: wholeEuros(offer.monthlyEquivalentMinor, offer.currency), partner: partnerBonus?.partner })
     }, () => { /* No price here; the checkout shows it. */ })
     return () => { live = false }
   }, [])
-  return <p className="mt-1 min-h-5 text-sm text-[rgb(var(--primary-text))]">{price && t('price', { price })}</p>
+  return <>
+    <p className="mt-1 min-h-5 text-sm text-[rgb(var(--primary-text))]">{quote && t('price', { price: quote.price })}</p>
+    {showBonus && quote?.partner && <p className="mt-3 break-words rounded-lg bg-emerald-500/15 p-3 text-sm font-semibold text-[rgb(var(--primary-text))]">{partnerBonusCopy(quote.partner)}</p>}
+  </>
 }
 
 function GetPremium({ onClose, className, children }: {
@@ -115,6 +118,7 @@ const CLOSE = 'absolute right-1 top-1 grid h-11 w-11 place-items-center rounded-
 export function PremiumButton() {
   const t = useTranslations('Premium')
   const free = useAuthStore(s => s.hostedPlan === 'free')
+  const accountId = useAuthStore(s => s.user?.id)
   const [open, setOpen] = useState(false)
   const [small, setSmall] = useState(false)
   const areaRef = useRef<HTMLDivElement>(null)
@@ -187,7 +191,7 @@ export function PremiumButton() {
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
           <h2 className="px-7 text-lg font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
-          <PremiumPrice />
+          <PremiumPrice key={accountId} showBonus />
           <div className="mt-4"><PremiumBenefits /></div>
           <GetPremium onClose={() => setOpen(false)} />
           {!small && <button type="button" onClick={shrink} className={QUIET}>{t('dontShowAgain')}</button>}

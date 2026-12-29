@@ -36,6 +36,7 @@ internal object WebBundleResponses {
         return when (preferred?.language) {
             "de" -> "de"
             "it" -> "it"
+            "ru" -> "ru"
             else -> "en"
         }
     }

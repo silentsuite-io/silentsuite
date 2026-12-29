@@ -13,7 +13,7 @@ export const ANDROID_SETTINGS_REPLY_BYTES = 8192
 export const integrationTypes = ['calendar', 'contacts', 'tasks'] as const
 export const integrationModes = ['both', 'androidOnly', 'webOnly'] as const
 export const notesNetworkPolicies = ['wifiOnly', 'any'] as const
-export const androidAppLanguages = ['system', 'en', 'de', 'it'] as const
+export const androidAppLanguages = ['system', 'en', 'de', 'it', 'ru'] as const
 export const themeModes = ['system', 'light', 'dark'] as const
 export const syncIntervals = [-1, 900, 1800, 3600, 7200, 14400, 86400] as const
 

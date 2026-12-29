@@ -57,7 +57,7 @@ class WebCalendarChoiceContractTest {
     @Test
     fun appLanguageAcceptsOnlyNativeChoices() {
         val operation = WebSettingsProtocol.Operation.setAppLanguage
-        for (language in listOf("system", "en", "de", "it"))
+        for (language in listOf("system", "en", "de", "it", "ru"))
             assertTrue(operation.accepts(mapOf("language" to language)))
         for (language in listOf("", "fr", "de-DE", "en,de"))
             assertFalse(operation.accepts(mapOf("language" to language)))

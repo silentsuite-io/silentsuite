@@ -72,6 +72,11 @@ describe('MiniCalendar event dots', () => {
     storeMock.calendarState.events = []
   })
 
+  it('uses the selected language for the month even on an English device', () => {
+    render(<MiniCalendar />, { locale: 'ru' })
+    expect(screen.getByText(/май 2026/i)).toBeVisible()
+  })
+
   it('shows one dot per calendar color on days with events', () => {
     storeMock.calendarState.events = [
       makeEvent({
@@ -382,6 +387,16 @@ it('moves by day and week without selecting until activation', () => {
   fireEvent.keyDown(days[index]!, { key: 'ArrowRight' })
   fireEvent.click(days[index + 1]!)
   expect(calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2026, 4, 26))
+})
+
+it.each([
+  ['it', 'gennaio 2027', 'mercoledì 6 gennaio 2027'],
+  ['de', 'Januar 2027', 'Mittwoch, 6. Januar 2027'],
+] as const)('uses the app language %s for the month and day names', (locale, month, day) => {
+  storeMock.calendarState.currentDate = new Date(2027, 0, 6)
+  render(<MiniCalendar />, { locale })
+  expect(screen.getByText(month)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: day })).toHaveTextContent('6')
 })
 
 it('keeps focus on the chosen date when it opens another month', () => {

@@ -39,6 +39,25 @@ describe('ConfirmDialog', () => {
     expect(onCancel).toHaveBeenCalledTimes(3)
   })
 
+  it('lets long text scroll and actions wrap on narrow screens with enlarged text', () => {
+    renderWithIntl(
+      <ConfirmDialog
+        title="Notizbuch löschen?"
+        message="„Work“ und die 2 darin enthaltenen Notizen werden gelöscht. Das kann nicht rückgängig gemacht werden. Das Notizbuch und seine Notizen bleiben verschlüsselt auf dem Server gespeichert."
+        cancelLabel="Abbrechen"
+        confirmLabel="Notizbuch löschen"
+        onConfirm={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+
+    const dialog = screen.getByRole('dialog')
+    expect(dialog).toHaveClass('max-h-full', 'overflow-y-auto', '[overflow-wrap:anywhere]')
+    const cancel = within(dialog).getByRole('button', { name: 'Abbrechen' })
+    expect(cancel.parentElement).toHaveClass('flex-wrap')
+    expect(cancel.parentElement).toContainElement(within(dialog).getByRole('button', { name: 'Notizbuch löschen' }))
+  })
+
   it('gives both buttons a mobile-only 44px height', () => {
     renderWithIntl(<ConfirmDialog title="Delete note?" message="Gone for good." onConfirm={() => {}} onCancel={() => {}} />)
     for (const name of ['Cancel', 'Delete']) {

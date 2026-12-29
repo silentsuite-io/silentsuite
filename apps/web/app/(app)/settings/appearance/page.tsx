@@ -10,6 +10,7 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { haptic, readPhoneHapticFeedback } from '@/app/lib/haptics'
 
 export default function AppearancePage() {
+  const labels = useTranslations('SettingsAppearanceOptions')
   const notificationSound = usePreferencesStore((s) => s.notificationSound)
   const setNotificationSound = usePreferencesStore((s) => s.setNotificationSound)
   const snoozeMinutes = usePreferencesStore((s) => s.notificationSnoozeMinutes)
@@ -39,10 +40,10 @@ export default function AppearancePage() {
     <div className="space-y-4">
       <AppearanceSetting />
       <div className="space-y-2 rounded-lg border border-[rgb(var(--border))] p-4">
-        <p className="text-xs text-[rgb(var(--muted))]">Notification sound</p>
+        <p className="text-xs text-[rgb(var(--muted))]">{labels('sound')}</p>
         <label className="flex items-center justify-between cursor-pointer">
           <span className="text-sm text-[rgb(var(--foreground))]">
-            Play sound when reminders fire
+            {labels('play')}
           </span>
           <input
             type="checkbox"

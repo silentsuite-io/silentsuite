@@ -48,6 +48,16 @@ const languages = [
       </svg>
     ),
   },
+  {
+    value: 'ru', label: 'Русский',
+    flag: (
+      <svg {...flagProps} viewBox="0 0 4.5 3">
+        <path fill="white" d="M0 0h4.5v1H0z" />
+        <path fill="#0039A6" d="M0 1h4.5v1H0z" />
+        <path fill="#D52B1E" d="M0 2h4.5v1H0z" />
+      </svg>
+    ),
+  },
 ] as const
 
 export function LanguageSetting({ pageHeading = false }: { pageHeading?: boolean } = {}) {

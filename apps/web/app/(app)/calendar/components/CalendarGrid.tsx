@@ -74,6 +74,7 @@ export function scheduleXLocaleFor(appLocale: string, timeFormat: TimeFormat): s
   if (timeFormat !== '24h') return 'en-US'
   if (appLocale === 'de') return 'de-DE'
   if (appLocale === 'it') return 'it-IT'
+  if (appLocale === 'ru') return 'ru-RU'
   return 'en-GB'
 }
 

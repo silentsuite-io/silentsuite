@@ -192,11 +192,13 @@ export function TaskDatePicker({
       case 'Home': next = addDays(focused, -((focused.getDay() - weekStart + 7) % 7)); break
       case 'End': next = addDays(focused, 6 - ((focused.getDay() - weekStart + 7) % 7)); break
       case 'PageUp':
-        next = new Date(focused.getFullYear() - (event.shiftKey ? 1 : 0), focused.getMonth() - (event.shiftKey ? 0 : 1), focused.getDate())
-        break
-      case 'PageDown':
-        next = new Date(focused.getFullYear() + (event.shiftKey ? 1 : 0), focused.getMonth() + (event.shiftKey ? 0 : 1), focused.getDate())
-        break
+      case 'PageDown': {
+        event.preventDefault()
+        const delta = event.key === 'PageUp' ? -1 : 1
+        const target = new Date(focused.getFullYear(), focused.getMonth() + delta * (event.shiftKey ? 12 : 1), 1)
+        changeView(target.getFullYear(), target.getMonth())
+        return
+      }
       case 'Escape':
         event.preventDefault()
         event.stopPropagation()
@@ -273,14 +275,11 @@ export function TaskDatePicker({
           <div
             aria-hidden="true"
             data-testid="task-date-picker-backdrop"
-            onPointerDown={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-            }}
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.preventDefault()
               e.stopPropagation()
-              close(false)
+              close()
             }}
             className="fixed inset-0 z-[70] bg-black/40 sm:bg-transparent"
           />
@@ -369,7 +368,7 @@ export function TaskDatePicker({
                         tabIndex={iso === focusedIso ? 0 : -1}
                         onFocus={() => setFocusedIso(iso)}
                         onClick={() => pick(date)}
-                        className={`relative mx-auto flex h-10 w-10 items-center justify-center rounded-full text-sm transition-colors max-sm:h-11 max-sm:w-11 ${focusRing} ${
+                        className={`relative mx-auto flex h-10 w-10 max-w-full items-center justify-center rounded-full text-sm transition-colors max-sm:h-11 max-sm:w-11 ${focusRing} ${
                           isSelected
                             ? 'bg-[rgb(var(--primary-strong))] font-semibold text-white hover:bg-[rgb(var(--primary-strong-hover))]'
                             : isToday

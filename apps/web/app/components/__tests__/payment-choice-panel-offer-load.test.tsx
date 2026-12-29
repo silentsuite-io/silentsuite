@@ -148,7 +148,7 @@ describe('PaymentChoicePanel initial offer failures', () => {
     expect(screen.queryByRole('link')).toBeNull()
     expect(screen.getByRole('button', { name: /^Cancel/ })).toHaveProperty('disabled', false)
     expect(calls()).toBe(1)
-    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).every(url => /\/subscription\/(offers\/v2|payment-flows\/current)\?preview=1$/.test(url))).toBe(true)
+    expect(vi.mocked(fetch).mock.calls.map(([url]) => String(url)).every(url => /\/subscription\/(offers\/v2\?preview=1&partnerBonus=1|payment-flows\/current\?preview=1)$/.test(url))).toBe(true)
   })
 
   it.each([

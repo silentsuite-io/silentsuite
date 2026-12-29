@@ -111,21 +111,27 @@ def locked(principal, expected):
     return marker
 
 
-def _lookup(principal):
+def plan_peer():
+    """Use only the configured hosted peer, including for worker notifications."""
     token = os.environ.get("ETEBASE_HOSTED_PLAN_TOKEN", "")
+    url = urlsplit(os.environ.get("ETEBASE_HOSTED_PLAN_URL", ""))
+    if (
+        url.scheme not in ("http", "https") or not url.hostname or url.username is not None
+        or url.query or url.fragment or url.path != "/internal/hosted-access"
+        or not re.fullmatch("[0-9a-f]{64}", token)
+    ):
+        raise unavailable()
+    # A fixed private network peer. Never follow redirects or use ambient proxy credentials.
+    connection = (HTTPSConnection if url.scheme == "https" else HTTPConnection)(url.hostname, url.port, timeout=5)
+    return connection, url.path, token
+
+
+def _lookup(principal):
     try:
-        url = urlsplit(os.environ.get("ETEBASE_HOSTED_PLAN_URL", ""))
-        if (
-            url.scheme not in ("http", "https") or not url.hostname or url.username is not None
-            or url.query or url.fragment or url.path != "/internal/hosted-access"
-            or not re.fullmatch("[0-9a-f]{64}", token)
-        ):
-            raise unavailable()
-        # A fixed private network peer. Never follow redirects or use ambient proxy credentials.
-        connection = (HTTPSConnection if url.scheme == "https" else HTTPConnection)(url.hostname, url.port, timeout=5)
+        connection, path, token = plan_peer()
         try:
             connection.request(
-                "POST", url.path, json.dumps({"principal": str(principal)}),
+                "POST", path, json.dumps({"principal": str(principal)}),
                 {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
             )
             response = connection.getresponse()

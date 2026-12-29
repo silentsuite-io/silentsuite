@@ -1,3 +1,4 @@
+import { createTranslator } from 'next-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '../../messages/en.json'
 import it_ from '../../messages/it.json'
@@ -55,6 +56,28 @@ describe('i18n request config locale cookie', () => {
     expect(config.locale).toBe('de')
     expect(config.messages.Navigation.calendar).toBe(de.Navigation.calendar)
     expect(config.messages.Notes.deleteNotebookMessage).toBe(de.Notes.deleteNotebookMessage)
+  })
+
+  it('uses Russian plural forms and decimal punctuation when the cookie selects Russian', async () => {
+    cookieState.value = 'ru'
+    const { locale, messages } = await resolveConfig()
+    expect(locale).toBe('ru')
+    const t = createTranslator({ locale, messages, namespace: 'Collections' })
+    expect([1, 2, 11, 21, 22, 25, 1.5].map(count => t('contactCount', { count }))).toEqual([
+      '1 контакт', '2 контакта', '11 контактов', '21 контакт', '22 контакта', '25 контактов', '1,5 контакта',
+    ])
+  })
+
+  it('distinguishes one saved change from 21 despite the shared Russian plural category', async () => {
+    cookieState.value = 'ru'
+    const { locale, messages } = await resolveConfig()
+    const t = createTranslator({ locale, messages, namespace: 'KeptChanges' })
+    for (const key of ['kept', 'storedAfterEnd']) {
+      const single = t(key, { count: 1, date: '12 мая' })
+      expect(single).toContain('12 мая')
+      expect(single).not.toContain('30 дней')
+      expect(t(key, { count: 21, date: '12 мая' })).toContain('30 дней')
+    }
   })
 
   it.each([

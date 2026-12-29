@@ -8,7 +8,7 @@ The hosted web app cannot be deployed between this change and the published
 release: the deployment checks that the release is out with its Android, Bridge
 and self-host files.
 
-For each of `en`, `it` and `de`, write three to five short `changes` bullets in
+For each of `en`, `it`, `de` and `ru`, write three to five short `changes` bullets in
 plain language about what people can do in the web app. Leave Android, Bridge,
 self-hosting and build changes in the full release notes. Under `experimental`,
 give each opt-in feature a short `text` and an `href` to its control on
