@@ -117,6 +117,31 @@ mod tests {
     use crate::transport::script::{answer, Script};
 
     #[test]
+    fn only_a_matching_registration_reply_confirms_creation() {
+        let email = "ada@example.test";
+        let url = Url::parse("https://sync.example.com/").unwrap();
+        for (name, confirmed) in [(email, true), ("other@example.test", false), ("", false)] {
+            let body = serde_json::json!({"token": "test", "user": {"username": name}});
+            let http = Script::new([super::super::tests::encoded(201, &body)]);
+            let signup = SignupClient {
+                exchange: Exchange::new(http.clone(), &url, None),
+                email: email.to_owned(),
+                outcome: Rc::new(Cell::new(Registration::NotSent)),
+                attempted: Cell::new(false),
+            };
+            let path = "https://sync.example.com/api/v1/authentication/signup/";
+            let _ = signup.post(path, None, vec![]);
+            assert_eq!(signup.exchange.seen.borrow().login.is_some(), confirmed);
+            let expected = if confirmed {
+                Registration::SignInRequired
+            } else {
+                Registration::Unconfirmed
+            };
+            assert_eq!(signup.outcome.get(), expected);
+        }
+    }
+
+    #[test]
     fn registration_sends_only_one_request_even_after_a_lost_reply() {
         let http = Script::new([Err(NoAnswer::Unanswered)]);
         let url = Url::parse("https://sync.example.com/team/").unwrap();

@@ -1828,7 +1828,7 @@ fn file_import_asks_again_and_consumes_each_choice_once() {
 #[test]
 #[ignore = "needs the server that round-trip.mjs starts"]
 fn registration_is_explicit_and_only_on_own_servers() {
-    let email = "internal-qa-desktop-signup@example.test";
+    let email = "Internal-QA-Desktop-Signup@Example.test";
     let client = open(&data_folder(email), &Arc::default());
     let password = format!("Aa1{}", setting("SS_FIXTURE_PASSWORD"));
     let register =
@@ -1841,6 +1841,7 @@ fn registration_is_explicit_and_only_on_own_servers() {
         Err(CoreError::AccessUnconfirmed)
     ));
     block_on(client.sign_out(false)).unwrap();
-    assert_eq!(sign_in(&client, email, password), Ok(SignInStep::Done));
+    let canonical = email.to_ascii_lowercase();
+    assert_eq!(sign_in(&client, &canonical, password), Ok(SignInStep::Done));
     block_on(client.sign_out(false)).unwrap();
 }
