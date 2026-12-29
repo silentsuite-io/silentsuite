@@ -237,8 +237,13 @@ function Select-RepeatEnd([string] $End) {
 # Into the text of a number box, which stays focused.
 function Send-Number([string] $Box, [string] $Number) {
     $isText = [Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::Edit)
-    (Wait-For "the text of $Box" { (Wait-Id $Box).FindFirst($scope::Descendants, $isText) }).SetFocus()
-    Send "^a$Number"
+    $inputField = Wait-For "the text of $Box" { (Wait-Id $Box).FindFirst($scope::Descendants, $isText) }
+    $inputField.SetFocus()
+    # NumberBox selects its text on focus. Let that finish before sending the digits.
+    Wait-For "keyboard focus in $Box" { $inputField.Current.HasKeyboardFocus } | Out-Null
+    Send '^a'
+    Send $Number
+    Wait-For "typed value in $Box" { (Get-FocusedField).Current.Value -eq $Number } | Out-Null
 }
 
 function Get-Number([string] $Box) {
