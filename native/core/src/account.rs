@@ -343,14 +343,15 @@ impl RealAccount {
         if server.hosted || host == "silentsuite.io" || host.ends_with(".silentsuite.io") {
             return Err(invalid("use the web app for hosted registration"));
         }
-        let email = email.trim();
+        // Match the web form and the server's canonical username in the reply.
+        let email = email.trim().to_ascii_lowercase();
         let valid = email.split_once('@').is_some_and(|(local, domain)| {
             !local.is_empty()
                 && !domain.contains('@')
                 && domain.contains('.')
                 && !domain.split('.').any(str::is_empty)
         });
-        if !valid || email.contains(char::is_whitespace) || email.chars().any(char::is_control) {
+        if !valid || !email.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(invalid("check the email address"));
         }
         if password.encode_utf16().count() < 8
@@ -370,7 +371,7 @@ impl RealAccount {
             }
         }
         self.remember = remember;
-        let result = self.signing_in.register(server, email, password);
+        let result = self.signing_in.register(server, &email, password);
         if result == Registration::SignedIn && self.open().is_err() {
             return Ok(Registration::SignInRequired);
         }
@@ -1770,7 +1771,8 @@ mod tests {
     #[test]
     fn registration_checks_the_server_and_form_before_contacting_anyone() {
         let http = Script::new([]);
-        let mut account = account(&http, &Arc::default());
+        let store = Arc::default();
+        let mut account = account(&http, &store);
         account.load();
         let own = "https://sync.example.com/";
         let email = "ada@example.test";
@@ -1786,6 +1788,11 @@ mod tests {
                 .create_account(url.into(), name, pass, false)
                 .is_err());
         }
+        std::fs::write(store.folder.0.join("other.db"), b"unreadable").unwrap();
+        assert_eq!(
+            account.create_account(own.into(), email, &password, false),
+            Err(CoreError::WaitingChanges { count: 1 })
+        );
         assert!(http.asked.borrow().is_empty());
     }
 
