@@ -2074,6 +2074,62 @@ Check 'the contact list' {
     Assert (-not (Find-Id 'PhotoButton')) 'nothing to change in a group'
 }
 
+function Get-ContactValues([string] $Name) {
+    Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Name)) |
+        Where-Object { $_.Current.ControlType -eq $types::Edit } |
+        ForEach-Object { Get-Pattern $_ ([Windows.Automation.ValuePattern]::Pattern) }
+}
+
+Check 'structured contact fields survive preview, save and unrelated edits' {
+    Open-Section 'Contacts'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Set-Text 'MiddleBox' 'Augusta'
+    foreach ($value in 'Research; Labs', 'Maps, West') {
+        (Wait-Id 'AddDepartmentButton').SetFocus()
+        Send '{ENTER}'
+        Wait-For 'department focus' { $auto::FocusedElement.Current.Name -eq 'Department' } | Out-Null
+        (Get-FocusedField).SetValue($value)
+    }
+    # Two distinct new addresses with only one component each.
+    foreach ($part in 'PO box', 'Address line 2') {
+        Invoke-Element (Wait-Id 'AddAddressButton')
+        Wait-For 'new address' { $auto::FocusedElement.Current.Name -eq 'Street' } | Out-Null
+        @(Get-ContactValues $part)[-1].SetValue("$part value")
+    }
+    (Wait-Id 'DetailsButton').SetFocus()
+    Send '{ENTER}'
+    foreach ($line in 'Middle name: Augusta', 'Department: Research; Labs', 'Department: Maps, West',
+        'PO box: PO box value', 'Address line 2: Address line 2 value') {
+        Wait-Name $line | Out-Null
+    }
+    Invoke-Element (Wait-Id 'DetailsButton')
+    Assert ((Get-Text 'MiddleBox') -eq 'Augusta') 'preview kept the draft'
+    Save-Editor
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Set-Text 'JobBox' 'Programmer'
+    Save-Editor
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Assert ((Get-Text 'MiddleBox') -eq 'Augusta') 'middle name stored'
+    $departments = @(Get-ContactValues 'Department')
+    Assert ($departments.Count -eq 2 -and $departments[0].Current.Value -eq 'Research; Labs' -and
+        $departments[1].Current.Value -eq 'Maps, West') 'ordered departments with literal punctuation'
+    $boxes = @(Get-ContactValues 'PO box')
+    $lines = @(Get-ContactValues 'Address line 2')
+    Assert ($boxes.Count -eq 3 -and $lines.Count -eq 3 -and $boxes[1].Current.Value -eq 'PO box value' -and
+        !$lines[1].Current.Value -and !$boxes[2].Current.Value -and $lines[2].Current.Value -eq 'Address line 2 value') 'separate addresses'
+    Send '{ESC}'
+    Wait-For 'unchanged arrays close without a prompt' { -not (Find-Id 'GivenBox') } | Out-Null
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Invoke-Element (Wait-Name 'Remove department' $types::Button)
+    Wait-For 'one department' { @(Get-ContactValues 'Department').Count -eq 1 } | Out-Null
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-For 'discarded removal' { -not (Find-Id 'GivenBox') } | Out-Null
+    Open-Line 'Front Desk' 'GivenBox'
+    Assert ((Get-Pattern (Wait-Id 'MiddleBox') ([Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly -and
+        !(Find-Id 'AddDepartmentButton') -and !(Find-Id 'AddAddressButton')) 'read-only fields stay protected'
+}
+
 Check 'changing a contact' {
     Open-Section 'Contacts'
     Open-Line 'Ada Lovelace' 'GivenBox'
@@ -3250,7 +3306,8 @@ Check 'the keyboard reaches everything, and everything has a name' {
     Open-Line 'Ada Lovelace' 'GivenBox'
     Invoke-Element (Wait-Id 'AddAddressButton')
     Test-View 'Contact' 'CloseButton', 'PhotoButton', 'GivenBox', 'AddPhoneButton', 'AddAddressButton', 'CompanyBox',
-        'NotesBox', 'FavoriteBox', 'Phone number', 'Street', 'Remove address'
+        'NotesBox', 'FavoriteBox', 'Phone number', 'Street', 'Remove address', 'MiddleBox', 'AddDepartmentButton',
+        'PO box', 'Address line 2', 'DetailsButton'
     Assert-NoGaps
 }
 

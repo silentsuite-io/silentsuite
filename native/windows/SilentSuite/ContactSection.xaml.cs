@@ -104,9 +104,12 @@ public sealed partial class ContactSection : Section
 
     internal override async Task Open(string id)
     {
+        var owner = Page.TaskSession;
+        bool CanOpen() => IsLoaded && !Page.IsLocked && !Page.IsEditing && owner == Page.TaskSession;
         var details = await Core.ContactDetails(id);
+        if (!CanOpen()) return;
         var photo = await Core.ContactPhoto(id);
-        if (Page.IsEditing) return;
+        if (!CanOpen()) return;
         lastOpened = id;
         Page.Edit(new ContactForm(Core, Collections, details, details.Draft, new PhotoEdit.Keep(), photo));
     }
@@ -115,7 +118,8 @@ public sealed partial class ContactSection : Section
     {
         if (DefaultCollection is not { } book || Page.IsEditing) return;
         Page.Edit(new ContactForm(Core, Collections, null, new ContactDraft(
-            BookId: book, ShownName: "", Prefix: "", Given: "", Family: "", Suffix: "", Company: "", JobTitle: "",
+            BookId: book, ShownName: "", Prefix: "", Given: "", Middle: "", Family: "", Suffix: "",
+            Company: "", Departments: [], JobTitle: "",
             Notes: "", Phones: [], Emails: [], Addresses: [], Born: null, Labels: [], Favorite: false),
             new PhotoEdit.Keep()));
     }

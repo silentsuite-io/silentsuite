@@ -914,9 +914,19 @@ Check 'contacts with a real account, which the other client reads whole' {
     Invoke-Element (Wait-Id 'NewButton')
     Set-Text 'GivenBox' 'Grace'
     Set-Text 'FamilyBox' 'Hopper'
+    Set-Text 'MiddleBox' 'Brewster'
+    Set-Text 'CompanyBox' 'Engine Lab'
+    Invoke-Element (Wait-Id 'AddDepartmentButton')
+    Wait-For 'department focus' { $auto::FocusedElement.Current.Name -eq 'Department' } | Out-Null
+    (Get-FocusedField).SetValue('Research; Maps')
+    Invoke-Element (Wait-Id 'AddAddressButton')
+    (Get-Pattern (Wait-Name 'PO box' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('Box 42')
+    (Get-Pattern (Wait-Name 'Address line 2' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('Floor 3')
     Save-Editor
     Wait-Line 'Grace Hopper' | Out-Null
-    Wait-Stored 'N:Hopper;Grace' 'contacts'
+    Wait-Stored 'N:Hopper;Grace;Brewster' 'contacts'
+    $card = (Get-Stored 'N:Hopper;Grace;Brewster' 'contacts').content
+    Assert ($card.Contains('ORG:Engine Lab;Research\; Maps') -and $card.Contains(':Box 42;Floor 3;;;;;')) 'structured vCard components'
     Save-Screenshot 'real-contacts'
     Open-Line 'Grace Hopper' 'GivenBox'
     Invoke-Element (Wait-Id 'DeleteButton')

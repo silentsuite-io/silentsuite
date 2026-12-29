@@ -33,6 +33,7 @@ public sealed partial class ContactForm : EditorForm
     private readonly List<(UIElement Line, Func<ContactRow> Read)> phones = [];
     private readonly List<(UIElement Line, Func<ContactRow> Read)> emails = [];
     private readonly List<(UIElement Line, Func<AddressRow> Read)> addresses = [];
+    private readonly List<(UIElement Line, Func<string?> Read)> departments = [];
     private PhotoEdit photo;
     private Birthday? fixedBorn; // One that the picker cannot show. It stays or goes.
     private (DateTimeOffset?, bool?) bornShown;
@@ -53,7 +54,8 @@ public sealed partial class ContactForm : EditorForm
 
         foreach (var (box, text) in new[]
         {
-            (GivenBox, draft.Given), (FamilyBox, draft.Family), (PrefixBox, draft.Prefix), (SuffixBox, draft.Suffix),
+            (GivenBox, draft.Given), (MiddleBox, draft.Middle), (FamilyBox, draft.Family),
+            (PrefixBox, draft.Prefix), (SuffixBox, draft.Suffix),
             (CompanyBox, draft.Company), (JobBox, draft.JobTitle), (NotesBox, draft.Notes),
         })
         {
@@ -67,6 +69,8 @@ public sealed partial class ContactForm : EditorForm
         NameText.Text = Picture.DisplayName = draft.ShownName;
         NameText.Visibility = VisibleIf(draft.ShownName.Length > 0);
 
+        foreach (var department in draft.Departments) AddDepartment(department);
+        AddDepartmentButton.Click += (_, _) => Focus(AddDepartment(null));
         foreach (var row in draft.Phones) AddRow(PhoneRows, phones, row, "phone", phoneKinds);
         foreach (var row in draft.Emails) AddRow(EmailRows, emails, row, "email", places);
         foreach (var row in draft.Addresses) AddAddress(row);
@@ -74,9 +78,9 @@ public sealed partial class ContactForm : EditorForm
             AddRow(PhoneRows, phones, new ContactRow(null, "cell", ""), "phone", phoneKinds));
         AddEmailButton.Click += (_, _) => Focus(
             AddRow(EmailRows, emails, new ContactRow(null, "home", ""), "email", places));
-        AddAddressButton.Click += (_, _) => Focus(AddAddress(new AddressRow(null, "home", "", "", "", "", "")));
+        AddAddressButton.Click += (_, _) => Focus(AddAddress(new AddressRow(null, "home", "", "", "", "", "", "", "")));
         AddPhoneButton.Visibility = AddEmailButton.Visibility = AddAddressButton.Visibility =
-            PhotoButtons.Visibility = VisibleIf(CanWrite);
+            AddDepartmentButton.Visibility = PhotoButtons.Visibility = VisibleIf(CanWrite);
 
         FillBorn(draft.Born);
         ShowPhoto(photo switch
@@ -94,6 +98,19 @@ public sealed partial class ContactForm : EditorForm
     internal override string? Revision => opened?.Revision;
     internal override Control FirstField => GivenBox;
 
+    private TextBox AddDepartment(string? stored)
+    {
+        var box = Box("Department", 492, out var field, stored ?? "");
+        box.Header = "Department";
+        box.PlaceholderText = "";
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        line.Children.Add(box);
+        // Keep even empty components of an existing ORG. Ignore an unused new row.
+        Add<string?>(DepartmentRows, departments, line, line,
+            () => stored is null && IsBlank(field.Value) ? null : field.Value, "department");
+        return box;
+    }
+
     // --- Phone numbers, email addresses and addresses
 
     // Returns the field to type in.
@@ -101,7 +118,7 @@ public sealed partial class ContactForm : EditorForm
         StackPanel panel, List<(UIElement, Func<ContactRow>)> rows, ContactRow row, string what, (string, string)[] kinds)
     {
         var (kind, readKind) = KindBox(row.Kind, row.StoredRow is not null, what, kinds);
-        var box = Box(what == "phone" ? "Phone number" : "Email address", 360, out var value, row.Value);
+        var box = Box(what == "phone" ? "Phone number" : "Email address", 344, out var value, row.Value);
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         line.Children.Add(kind);
         line.Children.Add(box);
@@ -113,16 +130,25 @@ public sealed partial class ContactForm : EditorForm
     {
         var (kind, readKind) = KindBox(row.Kind, row.StoredRow is not null, "address", places);
         var street = Box("Street", 560, out var streetValue, row.Street);
+        var poBox = Box("PO box", 276, out var poValue, row.PoBox);
+        poBox.Header = "PO box";
+        poBox.PlaceholderText = "";
+        var second = Box("Address line 2", 276, out var secondValue, row.SecondLine);
+        second.Header = "Address line 2";
+        second.PlaceholderText = "";
         var city = Box("City", 276, out var cityValue, row.City);
         var region = Box("State", 276, out var regionValue, row.Region);
         var code = Box("Postal code", 276, out var codeValue, row.PostalCode);
         var country = Box("Country", 276, out var countryValue, row.Country);
         var top = Line(kind);
         var line = new StackPanel { Spacing = 8 };
-        foreach (var part in new UIElement[] { top, street, Line(city, region), Line(code, country) }) line.Children.Add(part);
+        foreach (var part in new UIElement[] { top, street, Line(poBox, second), Line(city, region), Line(code, country) })
+            line.Children.Add(part);
         Add(AddressRows, addresses, line, top, () => row with
         {
             Kind = readKind(),
+            PoBox = poValue.Value,
+            SecondLine = secondValue.Value,
             Street = streetValue.Value,
             City = cityValue.Value,
             Region = regionValue.Value,
@@ -149,6 +175,7 @@ public sealed partial class ContactForm : EditorForm
         var remove = new Button
         {
             Content = new FontIcon { FontSize = 12, Glyph = "" },
+            VerticalAlignment = VerticalAlignment.Bottom,
             Style = (Style)Application.Current.Resources["QuietButton"],
         };
         AutomationProperties.SetName(remove, $"Remove {what}");
@@ -156,7 +183,13 @@ public sealed partial class ContactForm : EditorForm
         {
             rows.RemoveAll(row => row.Line == line);
             panel.Children.Remove(line);
-            var add = what switch { "phone" => AddPhoneButton, "email" => AddEmailButton, _ => AddAddressButton };
+            var add = what switch
+            {
+                "phone" => AddPhoneButton,
+                "email" => AddEmailButton,
+                "department" => AddDepartmentButton,
+                _ => AddAddressButton,
+            };
             add.Focus(FocusState.Programmatic);
         };
         end.Children.Add(remove);
@@ -288,6 +321,67 @@ public sealed partial class ContactForm : EditorForm
         PhotoButton.Focus(FocusState.Programmatic);
     }
 
+    // Preview the current draft. Keep the controls alive for unsaved text, row identities and the photo.
+    private void OnDetails(object sender, RoutedEventArgs e)
+    {
+        var preview = EditPanel.Visibility == Visibility.Visible;
+        DetailsPanel.Children.Clear();
+        var draft = Read();
+        var name = draft.ShownName;
+        if (IsBlank(name)) name = $"{draft.Given.Trim()} {draft.Family.Trim()}".Trim();
+        if (IsBlank(name)) name = draft.Company.Trim();
+        NameText.Text = Picture.DisplayName = name;
+        NameText.Visibility = VisibleIf(!IsBlank(name));
+        if (preview) ShowDetails(draft);
+        EditPanel.Visibility = VisibleIf(!preview);
+        DetailsPanel.Visibility = VisibleIf(preview);
+        PhotoButtons.Visibility = VisibleIf(!preview && CanWrite);
+        DetailsButton.Content = preview ? (CanWrite ? "Edit" : "Back to fields") : "View details";
+    }
+
+    private void ShowDetails(ContactDraft draft)
+    {
+        void Card(string title, params (string Label, string Value)[] rows)
+        {
+            var panel = new StackPanel { Style = (Style)Resources["ContactCard"] };
+            panel.Children.Add(new TextBlock { Text = title, Style = (Style)Resources["CardTitle"] });
+            foreach (var (label, value) in rows)
+            {
+                if (IsBlank(value)) continue;
+                panel.Children.Add(new TextBlock
+                {
+                    Text = $"{label}: {value}", TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+                });
+            }
+            if (panel.Children.Count > 1) DetailsPanel.Children.Add(panel);
+        }
+
+        static string KindName(string kind, (string Id, string Name)[] kinds) =>
+            kinds.FirstOrDefault(k => k.Id == kind).Name ?? kind;
+
+        Card("NAME", ("Prefix", draft.Prefix), ("Given name", draft.Given), ("Middle name", draft.Middle),
+            ("Family name", draft.Family), ("Suffix", draft.Suffix));
+        Card("PHONE", [.. draft.Phones.Select(r => (KindName(r.Kind, phoneKinds), r.Value))]);
+        Card("EMAIL", [.. draft.Emails.Select(r => (KindName(r.Kind, places), r.Value))]);
+        foreach (var row in draft.Addresses)
+        {
+            Card($"ADDRESS · {KindName(row.Kind, places)}", ("Street", row.Street), ("PO box", row.PoBox),
+                ("Address line 2", row.SecondLine), ("City", row.City), ("State", row.Region),
+                ("Postal code", row.PostalCode), ("Country", row.Country));
+        }
+        Card("WORK", [("Organization", draft.Company), ("Job title", draft.JobTitle),
+            .. draft.Departments.Select(value => ("Department", value))]);
+        var birthday = draft.Born switch
+        {
+            Birthday.Date date => (date.Year is int year ? $"{year:0000}-" : "") + $"{date.Month:00}-{date.Day:00}",
+            Birthday.Text text => text.Words,
+            _ => "",
+        };
+        Card("PERSONAL", ("Address book", books.FirstOrDefault(b => b.Id == draft.BookId)?.Name ?? ""),
+            ("Birthday", birthday), ("Notes", draft.Notes), ("Labels", string.Join(", ", draft.Labels)),
+            ("Favorite", draft.Favorite ? "Yes" : ""));
+    }
+
     // --- Saving
 
     private ContactDraft Read()
@@ -301,16 +395,18 @@ public sealed partial class ContactForm : EditorForm
             ShownName: hasNewName ? "" : shown.ShownName,
             Prefix: fields[PrefixBox].Value,
             Given: given,
+            Middle: fields[MiddleBox].Value,
             Family: family,
             Suffix: fields[SuffixBox].Value,
             Company: company,
+            Departments: [.. departments.Select(row => row.Read()).OfType<string>()],
             JobTitle: fields[JobBox].Value,
             Notes: fields[NotesBox].Value,
             // The core leaves out empty rows. New ones are no reason to ask before closing.
             Phones: [.. phones.Select(row => row.Read()).Where(row => row.StoredRow is not null || !IsBlank(row.Value))],
             Emails: [.. emails.Select(row => row.Read()).Where(row => row.StoredRow is not null || !IsBlank(row.Value))],
             Addresses: [.. addresses.Select(row => row.Read()).Where(row => row.StoredRow is not null
-                || !IsBlank(row.Street + row.City + row.Region + row.PostalCode + row.Country))],
+                || !IsBlank(row.PoBox + row.SecondLine + row.Street + row.City + row.Region + row.PostalCode + row.Country))],
             Born: Born,
             Labels: LabelChips.Value,
             Favorite: FavoriteBox.IsChecked == true);
@@ -323,7 +419,12 @@ public sealed partial class ContactForm : EditorForm
         var (safe, now) = (isKept ? shown : original, Read());
         if (photo != (isKept ? photoShown : new PhotoEdit.Keep())) return true;
         // Generated records compare their lists by reference.
-        return now with { Phones = safe.Phones, Emails = safe.Emails, Addresses = safe.Addresses, Labels = safe.Labels } != safe
+        return now with
+        {
+            Phones = safe.Phones, Emails = safe.Emails, Addresses = safe.Addresses,
+            Departments = safe.Departments, Labels = safe.Labels,
+        } != safe
+            || !now.Departments.SequenceEqual(safe.Departments)
             || !now.Phones.SequenceEqual(safe.Phones) || !now.Emails.SequenceEqual(safe.Emails)
             || !now.Addresses.SequenceEqual(safe.Addresses) || !now.Labels.SequenceEqual(safe.Labels);
     }

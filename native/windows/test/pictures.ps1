@@ -673,6 +673,26 @@ function Take-Planning {
     Assert (-not (Find-Id 'TitleBox') -and @(Get-Events 'Send the offer').Count -eq 1) 'armed click placed one event'
 }
 
+function Take-ContactFields {
+    Open-Section 'Contacts'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Set-Text 'MiddleBox' 'Augusta'
+    Take 'contacts-edit'
+    (Get-Pattern (Wait-Name 'PO box' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('42')
+    (Get-Pattern (Wait-Name 'Address line 2' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('Floor 3')
+    Invoke-Element (Wait-Id 'AddDepartmentButton')
+    Wait-For 'department focus' { $auto::FocusedElement.Current.Name -eq 'Department' } | Out-Null
+    (Get-FocusedField).SetValue('Research')
+    Take 'contacts-structured'
+    (Wait-Id 'DetailsButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Middle name: Augusta' | Out-Null
+    Take 'contacts-detail'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Line 'Ada Lovelace' | Out-Null
+}
+
 function Take-TaskMove {
     Open-Section 'Tasks'
     Open-Line 'Tax return' 'TitleBox'
@@ -959,6 +979,7 @@ foreach ($theme in 'light', 'dark') {
     }
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
+    Check "contact fields at $width, $theme" { Take-ContactFields }
     Check "task move at $width, $theme" { Take-TaskMove }
     Check "free plan at $width, $theme" { Take-FreePlan }
     Check "trial at $width, $theme" { Take-Trial }
@@ -1087,6 +1108,7 @@ foreach ($theme in 'light', 'dark') {
     }
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
+    Check "contact fields at $width, $theme" { Take-ContactFields }
     Check "task move at $width, $theme" { Take-TaskMove }
     Check "free plan at $width, $theme" { Take-FreePlan }
     Check "trial at $width, $theme" { Take-Trial }
