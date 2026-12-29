@@ -314,9 +314,12 @@ struct PlanningPanel: View {
             }
             .onEnded { value in
                 guard !cancelled, var slot = drag, slot.task == task, plan.armed == nil,
-                      let grid = dragGrid, grid == plan.grid, grid.zone == state.display.zone,
-                      grid.days == state.days(for: .week), plan.viewport.contains(value.location),
-                      let date = grid.date(at: value.location) else { return }
+                      let grid = dragGrid, plan.viewport.contains(value.location) else { return }
+                guard grid == plan.grid, grid.zone == state.display.zone,
+                      grid.days == state.days(for: .week), let date = grid.date(at: value.location) else {
+                    plan.note = String(localized: "The calendar changed. Drop the task again. No event was added.")
+                    return
+                }
                 slot.start = date
                 plan.place(slot, model, state)
             }

@@ -299,12 +299,21 @@ final class TaskPlanning {
             } catch {
                 guard model.listChoices.planning === self else { return }
                 note = nil
+                let notAdded = String(localized: "Couldn’t verify this placement. Check the task, calendar and sync status. No event was added.")
+                let uncertain = String(localized: "Event not confirmed. Check the calendar and task after sync. Don’t repeat this placement.")
                 if !submitted {
-                    note = "Couldn’t verify this placement. Check the task, calendar and sync status. No event was added."
-                } else if let core = error as? CoreError, case .InvalidInput = core {
-                    note = "Choose a valid, unambiguous start and end time in the calendar time zone."
+                    note = notAdded
+                } else if let core = error as? CoreError {
+                    switch core {
+                    case .InvalidInput:
+                        note = String(localized: "Choose a valid, unambiguous start and end time in the calendar time zone.")
+                    case .ReadOnly, .AccessUnconfirmed, .Unsupported, .NotFound, .WaitingChanges:
+                        note = notAdded
+                    default:
+                        warning = uncertain
+                    }
                 } else {
-                    warning = "Event not confirmed. Check the calendar and task after sync. Don’t repeat this placement."
+                    warning = uncertain
                 }
             }
         }
