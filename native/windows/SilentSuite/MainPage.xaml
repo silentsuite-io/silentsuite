@@ -10,6 +10,7 @@
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="Auto" />
           <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto" />
@@ -107,6 +108,7 @@
           </Grid>
 
         </Grid>
+        <local:PlanningPanel x:Name="Planner" Grid.Column="2" Grid.RowSpan="2" Visibility="Collapsed" />
       </Grid>
     </ContentControl>
     <Grid x:Name="EditorLayer" Visibility="Collapsed">

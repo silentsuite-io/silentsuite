@@ -214,6 +214,8 @@
               <TextBlock Text="Task list" FontWeight="Medium" />
               <CheckBox x:Name="ShowCompleted" Content="Expand completed tasks" Click="OnTaskPreference" />
               <CheckBox x:Name="ShowCancelled" Content="Expand cancelled tasks" Click="OnTaskPreference" />
+              <Button x:Name="PlanningExtras" Content="Planning view in Experimental" Click="OnPlanningExtras"
+                  Style="{StaticResource QuietButton}" Foreground="{ThemeResource primary-text}" />
             </StackPanel>
             <StackPanel x:Name="PreferenceSync" Spacing="8">
               <TextBlock x:Name="Notice" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
@@ -293,6 +295,33 @@
               <TextBlock x:Name="CopyGuidance" Foreground="{ThemeResource muted}" TextWrapping="Wrap"
                   Text="Save an encrypted copy on this device. Anyone who can open the app can read it. Offline data may be out of date. Signing out removes the copy. With this off, you need a connection to load your data when you reopen the app. Queued changes stay on this device until they sync." />
               <TextBlock x:Name="CopyMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+            </StackPanel>
+            <StackPanel x:Name="PlanningCard" Style="{StaticResource Card}" Background="{ThemeResource surface}" Spacing="8">
+              <CheckBox x:Name="PlanningEnabled" Content="Planning view" FontSize="16" FontWeight="SemiBold"
+                  IsEnabled="False" Checked="OnPlanningChoice" Unchecked="OnPlanningChoice" />
+              <TextBlock Text="On larger screens, drag a task into the week view to create an event. These choices stay on this device for this account."
+                  Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+              <ContentControl x:Name="PlanningChoices" IsTabStop="False" HorizontalContentAlignment="Stretch" Visibility="Collapsed">
+                <StackPanel Spacing="4">
+                  <TextBlock Text="Event length" FontWeight="Medium" />
+                  <RadioButton x:Name="PlanTen" GroupName="PlanLength" Content="10 minutes" Tag="10" Checked="OnPlanningChoice" />
+                  <RadioButton x:Name="PlanThirty" GroupName="PlanLength" Content="30 minutes" Tag="30" Checked="OnPlanningChoice" />
+                  <RadioButton x:Name="PlanHour" GroupName="PlanLength" Content="60 minutes" Tag="60" Checked="OnPlanningChoice" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <RadioButton x:Name="PlanCustom" GroupName="PlanLength" Content="Custom" MinWidth="0" Click="OnCustomLength" />
+                    <TextBox x:Name="CustomMinutes" AutomationProperties.Name="Custom minutes" Width="80" InputScope="Number" />
+                    <Button x:Name="SetMinutes" Content="Set minutes" Click="OnPlanningChoice" />
+                  </StackPanel>
+                  <TextBlock Text="When a task is added to the calendar" Margin="0,8,0,0" FontWeight="Medium" TextWrapping="Wrap" />
+                  <RadioButton x:Name="PlanLabel" GroupName="PlanAction" Content="Keep it open and add the label “Scheduled”"
+                      Tag="label" Checked="OnPlanningChoice" />
+                  <RadioButton x:Name="PlanComplete" GroupName="PlanAction" Content="Mark it completed" Tag="complete" Checked="OnPlanningChoice" />
+                  <RadioButton x:Name="PlanDelete" GroupName="PlanAction" Content="Delete the task" Tag="delete" Checked="OnPlanningChoice" />
+                  <TextBlock Text="The task only changes after the event is saved to the server. Deleting the task loses details the event doesn’t keep, including its due date and priority."
+                      Foreground="{ThemeResource muted}" TextWrapping="Wrap" />
+                </StackPanel>
+              </ContentControl>
+              <TextBlock x:Name="PlanningStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
             <StackPanel x:Name="MarkdownCard" Style="{StaticResource Card}" Background="{ThemeResource surface}" Visibility="Collapsed">
               <ToggleSwitch x:Name="MarkdownImport" Header="Import Markdown notes" Toggled="OnMarkdownImport" IsEnabled="False"

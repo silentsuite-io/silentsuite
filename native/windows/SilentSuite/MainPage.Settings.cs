@@ -92,7 +92,7 @@ public sealed partial class MainPage
 
     internal bool Importing { get; private set; }
     internal bool ChoosingFree { get; private set; }
-    internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree;
+    internal bool HoldingSettings => ChangingOfflineCopy || Importing || ChoosingFree || PlanningBusy;
 
     internal string? ImportRestriction(bool approved = false, bool welcome = false) => session switch
     {

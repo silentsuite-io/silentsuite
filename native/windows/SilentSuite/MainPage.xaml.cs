@@ -57,6 +57,13 @@ public sealed partial class MainPage : UserControl
             [Place.Notes] = new NoteSection(core, this),
             [Place.Contacts] = new ContactSection(core, this),
         };
+        Planner.Connect(this, core, calendar);
+        SizeChanged += (_, _) => ShowPlanning();
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Escape && !IsEditing && !PlanningBusy)
+                e.Handled = Planner.Cancel();
+        };
         Side.Translate(choices.Translate);
         Skip.Content = choices.Translate("Skip to content");
         ShowSidebar(calendar);
@@ -64,6 +71,7 @@ public sealed partial class MainPage : UserControl
         Loaded += (_, _) =>
         {
             ReadSettings();
+            ReadPlanning();
             RefreshAccountNotice();
             CheckWelcome();
         };
@@ -220,6 +228,7 @@ public sealed partial class MainPage : UserControl
         (session, isStored) = (newSession, isNowStored);
         LoadLabelColors();
         CopyStatus = null;
+        ReadPlanning();
         LoadSync();
         if (place == Place.Admin && wasSignedIn != (session is SessionState.SignedIn)) Show(place);
         ((NoteSection)sections[Place.Notes]).ShowAccess();
@@ -307,6 +316,7 @@ public sealed partial class MainPage : UserControl
     internal void OnCoreChanged(CoreChange change)
     {
         foreach (var section in sections.Values) section.OnCoreChanged(change);
+        if (change == CoreChange.Tasks) ShowPlanning(reload: true);
         // After signing in again, what was open is only there again once it was read.
         if (change is not (CoreChange.Session or CoreChange.Sync)) Editor?.OnAccessChanged();
         if (change == CoreChange.Sync) LoadSync();
@@ -336,6 +346,7 @@ public sealed partial class MainPage : UserControl
         if (status.CopyState != copyState)
         {
             copyState = status.CopyState;
+            ReadPlanning();
             LoadLabelColors();
             if (SectionArea.Content is SettingsPage settings) settings.ShowDetails();
             ShowAccount();
@@ -358,6 +369,7 @@ public sealed partial class MainPage : UserControl
                 current.RefreshSubscription(previous, status);
             }
         }
+        ShowPlanning();
         // A notice-only change may arrive as Sync with unchanged counters.
         RefreshAccountNotice();
         if (IsLocked || copyState == OfflineCopy.Failed) CloseWelcome();
@@ -380,6 +392,7 @@ public sealed partial class MainPage : UserControl
             : [.. waiting.Where(change => !isOffline || change.State is not WaitingState.Waiting ||
                 (session is SessionState.SignedIn && WaitingNotes.IsPlanWait(change)))]);
         Editor?.OnWaiting(waiting);
+        ShowPlanning();
         CheckFirstNotebook();
         CheckWelcome();
     }
@@ -422,7 +435,8 @@ public sealed partial class MainPage : UserControl
     internal void Edit(EditorForm form, string? replaces = null)
     {
         HideWelcomeEntry();
-        if (WelcomePage is not null) return;
+        if (WelcomePage is not null || PlanningBusy) return;
+        Planner.Cancel();
         Problem.IsOpen = false;
         form.LabelInput?.Connect(this);
         if (form is NoteForm note) note.PreviewPage = this;
@@ -496,6 +510,7 @@ public sealed partial class MainPage : UserControl
 
     private void SignOut() => Try(async () =>
     {
+        if (PlanningBusy) return;
         if (settingUpNotebook) { Tell(Translate("Wait for notebook setup to finish before logging out.")); return; }
         if (Importing) { Tell("Finish or cancel the import before logging out."); return; }
         if (WritingExport) { Tell("Wait for the export to finish before logging out."); return; }
@@ -507,7 +522,7 @@ public sealed partial class MainPage : UserControl
             null => "Settings could not be verified. Logging out discards any unsent settings and removes your data from this device.",
             _ => "Your data is removed from this device.",
         };
-        if (!await Messages.Confirm(XamlRoot, "Log out?", warning, "Log out")) return;
+        if (!await Messages.Confirm(XamlRoot, "Log out?", warning, "Log out") || PlanningBusy) return;
         try
         {
             await core.SignOut(discardWaitingChanges: false);
@@ -728,6 +743,7 @@ public sealed partial class MainPage : UserControl
         ShowLists();
         ShowAccount();
         Current?.Start();
+        ShowPlanning(reload: true);
         CheckFirstNotebook();
         Renamed?.Invoke();
     }
@@ -741,6 +757,7 @@ public sealed partial class MainPage : UserControl
             Notes.ShowBooks();
         }
         if (section != Current) return;
+        if (section is CalendarSection) ShowPlanning();
         ShowSectionAvailability();
         ShowLists();
         CheckFirstNotebook();

@@ -25,6 +25,7 @@ public sealed partial class Sidebar : UserControl
     }
     private Grid? nameEditor;
     private Place? editingPlace;
+    internal bool EditingList => nameEditor is not null;
     internal bool EditingNotebook => nameEditor is not null && editingPlace == Place.Notes;
     internal event Action? NotebookNameCancelled;
     private Action? deferredLists;

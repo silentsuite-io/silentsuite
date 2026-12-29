@@ -634,6 +634,45 @@ function Take-Trial {
     if ($width -eq 768) { Click-On 'Expand sidebar' }
 }
 
+function Take-Planning {
+    Open-Preferences 'Experimental'
+    Wait-For 'planning is available' { (Find-Id 'PlanningEnabled').Current.IsEnabled } | Out-Null
+    (Wait-Id 'PlanningEnabled').SetFocus()
+    Send ' '
+    Wait-For 'planning defaults confirmed' { (Find-Id 'PlanLabel').Current.IsEnabled } | Out-Null
+    (Wait-Id 'PlanLabel').SetFocus()
+    Take 'experimental-planning-settings'
+    Choose-Page 'Calendar'
+    Wait-Id 'ShowPlanner' | Out-Null
+    Take 'experimental-planning-closed'
+    Invoke-Element (Wait-Id 'ShowPlanner')
+    Wait-For 'tasks ready in the planning panel' { (Find-Name 'Place Send the offer' $types::Button).Current.IsEnabled } | Out-Null
+    $panel = (Wait-Id 'PanelScroll').Current.BoundingRectangle
+    Assert ([Math]::Abs($panel.Width / $scale - 287) -le 2 -and
+        [Math]::Abs($panel.Right - $corner.Left - $width * $scale) -le 2) 'planning fits against the right edge'
+    Take 'experimental-planning'
+    Invoke-Element (Wait-Name 'Place Send the offer' $types::Button)
+    Wait-Id 'PlanDate' | Out-Null
+    Wait-For 'placement controls are inside the panel' {
+        $add = (Find-Id 'PlanAdd').Current.BoundingRectangle
+        $picker = (Find-Id 'PlaceCalendar').Current.BoundingRectangle
+        $add.Width -gt 0 -and $add.Left -ge $panel.Left -and $add.Bottom -le $panel.Bottom -and $picker.Right -lt $panel.Right
+    } | Out-Null
+    Take 'experimental-planning-place'
+    (Wait-Id 'PlanAdd').SetFocus()
+    Send '{ESC}'
+    Wait-For 'placement cancelled' { -not (Find-Id 'PlanAdd') } | Out-Null
+    Invoke-Element (Wait-Name 'Place Send the offer' $types::Button)
+    Wait-Id 'PlanAdd' | Out-Null
+    $meeting = (Wait-Event 'Stand-up').Current.BoundingRectangle
+    [Native]::Click($meeting.X + $meeting.Width / 2, $meeting.Y + 96)
+    Wait-Event 'Send the offer' | Out-Null
+    Wait-For 'slot placement finished' {
+        (Find-Id 'ShowScheduled').Current.IsEnabled -and -not (Find-Name 'Place Send the offer')
+    } | Out-Null
+    Assert (-not (Find-Id 'TitleBox') -and @(Get-Events 'Send the offer').Count -eq 1) 'armed click placed one event'
+}
+
 function Take-TaskMove {
     Open-Section 'Tasks'
     Open-Line 'Tax return' 'TitleBox'
@@ -925,6 +964,8 @@ foreach ($theme in 'light', 'dark') {
     Check "trial at $width, $theme" { Take-Trial }
     Check "ended trial at $width, $theme" { Take-EndedNotice 'trial-ended' 'Your free trial ended.' }
     Check "ended access at $width, $theme" { Take-EndedNotice 'access-ended' 'Your access ended.' }
+
+    Check "experimental planning at $width, $theme" { Take-Planning }
 
     Check "calendar pointer interaction, $theme" {
         Wait-Name 'Week 52' | Out-Null

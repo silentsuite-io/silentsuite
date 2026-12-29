@@ -18,6 +18,7 @@ public sealed partial class WeekView : UserControl
     private DayEvents[] week = [];
     private EventButtons? buttons;
 
+    internal Func<bool>? HasArmedTask { get; set; }
     internal event Action<DateTime, DateTime>? NewRequested;
     internal event Action<Occurrence, DateTime, DateTime>? MoveRequested;
 
@@ -201,7 +202,7 @@ public sealed partial class WeekView : UserControl
         var area = new Grid { Style = StyleFor("Day") };
         Grid.SetRowSpan(area, lastHour - firstHour);
         Place(Hours, area, 0, column);
-        if (buttons.CanCreate) ConnectSelection(area, column);
+        ConnectSelection(area, column);
 
         var timed = buttons.On(events).Where(o => o.Span is EventSpan.Timed)
             .Select(o => (Item: o, Minutes: DayLayout.MinutesOn((EventSpan.Timed)o.Span, events.Date)))
@@ -336,7 +337,8 @@ public sealed partial class WeekView : UserControl
         source.AddHandler(PointerPressedEvent, new PointerEventHandler((_, e) =>
         {
             if (pointer is not null || !e.GetCurrentPoint(source).Properties.IsLeftButtonPressed) return;
-            if (item is null && !ReferenceEquals(e.OriginalSource, source)) return;
+            if (item is null && (!ReferenceEquals(e.OriginalSource, source) ||
+                (buttons?.CanCreate != true && HasArmedTask?.Invoke() != true))) return;
             if (item is not null)
             {
                 // The button normally captures the press. Take over the gesture,
@@ -355,6 +357,30 @@ public sealed partial class WeekView : UserControl
     }
 
     private int Minute(double y) => DayLayout.Snap(firstHour * 60 + y * 60 / hourHeight);
+
+    internal void EndTaskPreview()
+    {
+        if (pointer is null) Selection.Visibility = Visibility.Collapsed;
+    }
+
+    internal DateTime? PreviewTask(PointerRoutedEventArgs e, int minutes)
+    {
+        EndTaskPreview();
+        if (pointer is not null || !IsLoaded || Visibility != Visibility.Visible || week.Length != 7) return null;
+        var viewport = e.GetCurrentPoint(Scroller).Position;
+        var point = e.GetCurrentPoint(Hours).Position;
+        if (viewport.Y < 0 || viewport.Y >= Scroller.ActualHeight || point.X < 75 || point.X >= Hours.ActualWidth
+            || point.Y < 0 || point.Y >= Hours.ActualHeight) return null;
+        var column = (int)((point.X - 75) * 7 / (Hours.ActualWidth - 75));
+        var minute = Math.Clamp(Minute(point.Y), firstHour * 60, lastHour * 60 - 30);
+        var at = week[column].Date.ToDate().ToDateTime(TimeOnly.MinValue).AddMinutes(minute);
+        Grid.SetColumn(Selection, column + 1);
+        Selection.Margin = new Thickness(0, (minute / 60d - firstHour) * hourHeight, 0, 0);
+        Selection.Height = Math.Max(12, Math.Min(minutes * hourHeight / 60, Hours.ActualHeight - Selection.Margin.Top));
+        SelectionTime.Text = Dates.Time(at);
+        Selection.Visibility = Visibility.Visible;
+        return at;
+    }
 
     private void OnMove(object sender, PointerRoutedEventArgs e)
     {

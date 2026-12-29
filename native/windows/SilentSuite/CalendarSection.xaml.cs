@@ -43,7 +43,11 @@ public sealed partial class CalendarSection : Section
             WeekItem.IsChecked = true;
             WeekItem.Focus(FocusState.Programmatic);
         };
-        Week.NewRequested += NewEvent;
+        Week.HasArmedTask = () => Page.HasArmedTask;
+        Week.NewRequested += (start, end) =>
+        {
+            if (!Page.PlaceArmedTask(start)) NewEvent(start, end);
+        };
         Week.MoveRequested += OnMove;
         view = shownView = WeekItem;
         WeekItem.IsChecked = true;
@@ -66,6 +70,8 @@ public sealed partial class CalendarSection : Section
     internal event Action? Shown;
 
     internal DateOnly Day => day;
+    internal bool CanPlace => view == WeekItem && shownView == WeekItem && day == shownDay && days.Length > 0;
+    internal WeekView GridWeek => Week;
 
     internal DateOnly FirstDay => Dates.StartOfWeek(FirstOfMonth(day));
 
@@ -191,6 +197,7 @@ public sealed partial class CalendarSection : Section
         day = newDay;
         ShowTitle();
         Shown?.Invoke();
+        Page.WeekChanged();
         Page.Try(LoadItems);
     }
 
@@ -361,6 +368,7 @@ public sealed partial class CalendarSection : Section
             Agenda.Show(shownDay, days[start..(start + DateTime.DaysInMonth(first.Year, first.Month))], buttons, Page);
         }
         Shown?.Invoke();
+        Page.WeekChanged();
     }
 
     internal override void OnEditorClosed()

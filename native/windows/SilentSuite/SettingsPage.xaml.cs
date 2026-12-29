@@ -356,6 +356,7 @@ public sealed partial class SettingsPage : UserControl
     internal void ShowValues()
     {
         ShowOfflineCopy();
+        ShowPlanning();
         var settings = Dates.Settings;
         var enabled = !busy && signedIn && !page.IsLocked && settings is not null;
         var showSync = !page.IsLocked && page.CanManageLists && (selected != "Calendar" || settings?.Unsent == true);

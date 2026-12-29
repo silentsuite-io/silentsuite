@@ -1309,6 +1309,106 @@ function Select-DueDay([int] $After) {
     Wait-For 'the calendar to close' { -not (Get-Days) } | Out-Null
 }
 
+Check 'plan an open task with the keyboard and show scheduled tasks' {
+    Assert (-not (Find-Id 'ShowPlanner')) 'planning starts off'
+    Open-Preferences 'Extras'
+    Invoke-Element (Wait-Id 'PlanningExtras')
+    Wait-For 'planning available' { (Find-Id 'PlanningEnabled').Current.IsEnabled } | Out-Null
+    Assert (-not (Test-On 'PlanningEnabled')) 'Experimental requires opting in'
+    (Wait-Id 'PlanningEnabled').SetFocus()
+    Send ' '
+    Wait-For 'planning defaults saved' { (Find-Id 'PlanLabel').Current.IsEnabled } | Out-Null
+    Choose-Page 'Calendar'
+    (Wait-Id 'ShowPlanner').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'the open task can be scheduled' { (Find-Name 'Place Tax return' $types::Button).Current.IsEnabled } | Out-Null
+    Assert ((Get-Choice 'Add events to') -eq 'Personal') 'the preferred calendar'
+    Assert (-not (Wait-Name 'Place Order coffee' $types::Button).Current.IsEnabled) 'read-only task'
+    Assert (-not (Wait-Name 'Place Water the plants' $types::Button).Current.IsEnabled) 'repeating task'
+    Assert (-not (Find-Name 'Place Bake bread') -and -not (Find-Name 'Place Sell the old bike')) 'only open tasks'
+    (Wait-Name 'Place Tax return' $types::Button).SetFocus()
+    Send '{ENTER}'
+    Assert ((Get-Text 'PlanMinutes') -eq '30') 'default event length'
+    (Wait-Id 'PlanAdd').SetFocus()
+    Send '{ESC}'
+    Wait-For 'Escape restores Place' { $auto::FocusedElement.Current.Name -eq 'Place Tax return' } | Out-Null
+    Assert (-not (Get-Events 'Tax return')) 'no event on cancel'
+    Send '{ENTER}'
+    Set-Text 'PlanMinutes' '4'
+    Invoke-Element (Wait-Id 'PlanAdd')
+    Wait-Name 'Enter a whole number of minutes from 5 to 1440.' | Out-Null
+    Assert (-not (Get-Events 'Tax return')) 'invalid duration cannot submit'
+    Set-Text 'PlanMinutes' '45'
+    Select-Item 'PlaceCalendar' 'Work'
+    (Wait-Id 'PlanAdd').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Event added. Task still open with the label “Scheduled”.' | Out-Null
+    # Late on the last day of the week, the next whole hour belongs to the next grid.
+    if ([DateTime]::Now.Hour -eq 23 -and [DateTime]::Today.DayOfWeek -eq 'Sunday') {
+        Invoke-Element (Wait-Id 'NextButton')
+    }
+    Assert ((Wait-Event 'Tax return').Current.Name.EndsWith(', Work')) 'the form chose Work for this event'
+    Wait-For 'scheduled task hidden' {
+        (Find-Id 'ShowScheduled').Current.IsEnabled -and -not (Find-Name 'Place Tax return')
+    } | Out-Null
+    (Wait-Id 'ShowScheduled').SetFocus()
+    Send ' '
+    Wait-Name 'Place Tax return' $types::Button | Out-Null
+    Assert (@(Get-Events 'Tax return').Count -eq 1) 'exactly one event'
+    Invoke-Element (Wait-Id 'HidePlanner')
+    Wait-Id 'ShowPlanner' | Out-Null
+    Switch-Account 'another'
+    Wait-Event 'Stand-up' | Out-Null
+    Open-Preferences 'Experimental'
+    Assert (-not (Wait-Id 'PlanningEnabled').Current.IsEnabled) 'hosted account cannot enable planning'
+    Choose-Page 'Calendar'
+    Wait-Event 'Stand-up' | Out-Null
+    Assert (-not (Find-Id 'ShowPlanner')) 'no panel carried to the next account'
+}
+
+Check 'planning rechecks the week and pending changes before placing' {
+    Open-Preferences 'Experimental'
+    Switch-To 'PlanningEnabled' $true
+    Wait-For 'planning defaults saved' { (Find-Id 'PlanLabel').Current.IsEnabled } | Out-Null
+    Set-Text 'CustomMinutes' '1441'
+    Invoke-Element (Wait-Id 'SetMinutes')
+    Wait-Name 'Enter a whole number of minutes from 5 to 1440.' | Out-Null
+    Set-Text 'CustomMinutes' '25'
+    Invoke-Element (Wait-Id 'SetMinutes')
+    Wait-For 'duration confirmed' { (Find-Id 'SetMinutes').Current.IsEnabled -and (Get-Text 'CustomMinutes') -eq '25' } | Out-Null
+    (Wait-Id 'PlanDelete').SetFocus()
+    Send ' '
+    Wait-For 'deletion choice saved' {
+        $choice = Find-Id 'PlanDelete'
+        $choice.Current.IsEnabled -and (Get-Pattern $choice ([Windows.Automation.SelectionItemPattern]::Pattern)).Current.IsSelected
+    } | Out-Null
+    Choose-Page 'Calendar'
+    Invoke-Element (Wait-Id 'ShowPlanner')
+    Wait-For 'place ready' { (Find-Name 'Place Tax return' $types::Button).Current.IsEnabled } | Out-Null
+    Invoke-Element (Wait-Name 'Place Tax return' $types::Button)
+    Assert ((Get-Text 'PlanMinutes') -eq '25') 'per-account duration'
+    Invoke-Element (Wait-Id 'PlanAdd')
+    Wait-Name 'Delete the task after scheduling?' | Out-Null
+    Send '{ESC}'
+    Wait-For 'cancel keeps the task' { (Find-Name 'Place Tax return' $types::Button).Current.IsEnabled } | Out-Null
+    Assert (-not (Get-Events 'Tax return')) 'no event after declining deletion'
+    Invoke-Element (Wait-Name 'Place Tax return' $types::Button)
+    Wait-Id 'PlanAdd' | Out-Null
+    Open-Month
+    Wait-For 'only place in Week' {
+        -not (Find-Id 'PlanAdd') -and -not (Wait-Name 'Place Tax return' $types::Button).Current.IsEnabled
+    } | Out-Null
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^2'
+    Wait-For 'Week is writable' { (Find-Name 'Place Tax return' $types::Button).Current.IsEnabled } | Out-Null
+    Open-Agenda
+    New-Event 'unconfirmed'
+    Wait-Closed
+    Wait-Marked 'unconfirmed'
+    Wait-Name 'Connect and finish syncing pending changes to plan tasks.' | Out-Null
+    Assert (-not (Find-Name 'Place Tax return')) 'queued changes block placement'
+}
+
 Check 'a new task with the keyboard only' {
     Open-Section 'Tasks'
     (Wait-Id 'NewButton').SetFocus()
