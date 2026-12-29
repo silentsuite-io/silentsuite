@@ -303,7 +303,9 @@ pub(super) fn one_series(text: &str) -> bool {
     let item = CalendarItem::read_with_siblings(text, "VEVENT", |others| {
         siblings = Some(others.len());
     });
-    let Some(item) = item else { return false };
+    let Some(item) = item else {
+        return false;
+    };
     if siblings != Some(item.overrides.len())
         || item.main.property("RECURRENCE-ID").is_some()
         || item.main.property("UID").is_none_or(|p| p.value.is_empty())
@@ -314,9 +316,10 @@ pub(super) fn one_series(text: &str) -> bool {
     item.overrides.iter().all(|part| {
         part.property("RECURRENCE-ID").is_some_and(|p| {
             let at = When::read(p.value, &p);
-            at.civil().is_some_and(|time| {
-                seen.insert((time, at.is_date(), at.is_utc(), at.zone))
-            })
+            let Some(time) = at.civil() else {
+                return false;
+            };
+            seen.insert((time, at.is_date(), at.is_utc(), at.zone))
         })
     })
 }

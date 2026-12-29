@@ -582,7 +582,8 @@ impl FakeAccount {
                 });
             }
         }
-        if matches!(&self.session, SessionState::SignedIn { hosted: false, username, .. } if username == "replica") {
+        if matches!(&self.session, SessionState::SignedIn { hosted: false, username, .. } if username == "replica")
+        {
             for (name, state, exchange) in [
                 ("Workshop", "active", Some("2026-03-24T15:00:00Z")),
                 ("Archive", "paused", None),

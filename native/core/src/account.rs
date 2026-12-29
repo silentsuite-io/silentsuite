@@ -753,7 +753,9 @@ impl RealAccount {
     /// When [`Self::step`] is to be called next.
     pub(crate) fn due(&self) -> Option<Instant> {
         let open = self.open.as_ref()?;
-        if open.due.is_some() && (!open.downloads.is_empty() || !open.label_uses.is_empty() || open.replicas.ready()) {
+        if open.due.is_some()
+            && (!open.downloads.is_empty() || !open.label_uses.is_empty() || open.replicas.ready())
+        {
             return Some(Instant::now());
         }
         let check = open.next_check.as_ref().map(NextCheck::left);

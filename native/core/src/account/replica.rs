@@ -88,7 +88,11 @@ impl RealAccount {
         if result.is_err() {
             read.ready.clear();
         }
-        let delay = if result.is_ok() && read.ready.is_empty() { 900 } else { 60 };
+        let delay = if result.is_ok() && read.ready.is_empty() {
+            900
+        } else {
+            60
+        };
         open.replicas.next = Some(Instant::now() + Duration::from_secs(delay));
         let mut view = lock(&self.view);
         if !view.replicas.is_empty() || !read.ready.is_empty() {
@@ -109,13 +113,22 @@ impl Read {
     }
 
     fn page(&mut self, open: &Open, me: &str) -> Attempt<bool> {
-        let manager = open.account.collection_manager().map_err(|e| open.failure(&e))?;
-        let options = FetchOptions::new().stoken(self.token.as_deref()).limit(ITEMS_IN_A_PAGE);
+        let manager = open
+            .account
+            .collection_manager()
+            .map_err(|e| open.failure(&e))?;
+        let options = FetchOptions::new()
+            .stoken(self.token.as_deref())
+            .limit(ITEMS_IN_A_PAGE);
         if !self.listed {
-            let page = manager.list(TYPE, Some(&options)).map_err(|e| open.failure(&e))?;
+            let page = manager
+                .list(TYPE, Some(&options))
+                .map_err(|e| open.failure(&e))?;
             for root in page.data() {
                 // Older servers also return memberships without a type here.
-                if !root.has_explicit_type() || root.is_deleted() || root.access_level() != CollectionAccessLevel::Admin
+                if !root.has_explicit_type()
+                    || root.is_deleted()
+                    || root.access_level() != CollectionAccessLevel::Admin
                     || root.collection_type().ok().as_deref() != Some(TYPE)
                 {
                     self.roots.remove(root.uid());
@@ -164,7 +177,8 @@ impl Read {
             if self.bytes > 32 * 1024 * 1024 || self.items.len() >= 5000 {
                 return Err(Failure::Other);
             }
-            self.items.insert(item.uid().to_owned(), (item.etag().to_owned(), bytes));
+            self.items
+                .insert(item.uid().to_owned(), (item.etag().to_owned(), bytes));
         }
         if !page.done() {
             return self.advance(page.stoken());
@@ -175,10 +189,14 @@ impl Read {
         // A change during pagination invalidates the entire generation, including
         // access checks and the control record from which the epoch was read.
         let fresh = manager.fetch(id, None).map_err(|e| open.failure(&e))?;
-        if !fresh.has_explicit_type() || fresh.uid() != id || !matches!(fresh.verify(), Ok(true)) || fresh.is_deleted()
+        if !fresh.has_explicit_type()
+            || fresh.uid() != id
+            || !matches!(fresh.verify(), Ok(true))
+            || fresh.is_deleted()
             || fresh.collection_type().ok().as_deref() != Some(TYPE)
             || fresh.access_level() != CollectionAccessLevel::Admin
-            || fresh.etag() != root.etag() || fresh.stoken() != root.stoken()
+            || fresh.etag() != root.etag()
+            || fresh.stoken() != root.stoken()
             || fresh.stoken().is_none_or(str::is_empty)
         {
             return Err(Failure::Other);
@@ -199,10 +217,20 @@ impl Read {
     fn project(&self, root: &Collection) -> Option<(String, Connected)> {
         let header = wire::Header::read(&root.content().ok()?)?;
         let control = header.control(&self.items.get(&header.control_uid)?.1)?;
-        let mut list = CollectionView { kind: Kind::Event, ..CollectionView::default() };
+        let mut list = CollectionView {
+            kind: Kind::Event,
+            ..CollectionView::default()
+        };
         let meta = root.meta().ok()?;
-        list.name = meta.name().filter(|s| !s.trim().is_empty()).unwrap_or("Connected calendar").to_owned();
-        list.color = meta.color().and_then(crate::view::read_color).unwrap_or_else(|| "#10B981".to_owned());
+        list.name = meta
+            .name()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("Connected calendar")
+            .to_owned();
+        list.color = meta
+            .color()
+            .and_then(crate::view::read_color)
+            .unwrap_or_else(|| "#10B981".to_owned());
         for (uid, (revision, bytes)) in &self.items {
             let Some(text) = header.event(uid, bytes, control.epoch) else {
                 continue;
@@ -214,7 +242,12 @@ impl Read {
                 list.items.insert(uid.clone(), event);
             }
         }
-        let id = format!("caldav:replica:{}:{}:{}", root.uid(), header.connection_id, control.epoch);
+        let id = format!(
+            "caldav:replica:{}:{}:{}",
+            root.uid(),
+            header.connection_id,
+            control.epoch
+        );
         let status = ReplicaStatus {
             state: control.state,
             last_confirmed_exchange: control.last_confirmed_exchange,
@@ -228,11 +261,17 @@ impl Open {
         if !self.other_members(root, me)?.is_empty() {
             return Ok(false);
         }
-        let manager = self.account.invitation_manager().map_err(|e| self.failure(&e))?;
+        let manager = self
+            .account
+            .invitation_manager()
+            .map_err(|e| self.failure(&e))?;
         let mut shared = false;
         self.sharing_pages(|options| {
             let page = manager.list_outgoing(Some(options))?;
-            shared |= page.data().iter().any(|invite| invite.collection() == root.uid());
+            shared |= page
+                .data()
+                .iter()
+                .any(|invite| invite.collection() == root.uid());
             Ok((page.done(), page.iterator().map(str::to_owned)))
         })?;
         Ok(!shared)

@@ -244,7 +244,9 @@ fn encrypted_calendar_follows_its_control_and_private_audience() {
     wait_until("ordinary calendar sync", || week(&client) == ordinary);
 
     let refresh = || {
-        wait_until("idle before discovery", || phase(&client) == SyncPhase::Idle);
+        wait_until("idle before discovery", || {
+            phase(&client) == SyncPhase::Idle
+        });
         // An own server need not offer the hosted calendar endpoint.
         let _ = block_on(client.calendar_connections()).unwrap();
     };
