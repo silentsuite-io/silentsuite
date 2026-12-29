@@ -590,6 +590,7 @@ public sealed partial class SettingsPage : UserControl
 
     private void Show()
     {
+        if (selected != "Experimental") PlanningStatus.Text = "";
         NavWidth.Width = narrow ? overview ? new GridLength(1, GridUnitType.Star) : new GridLength(0) : new GridLength(232);
         SettingsContent.Margin = narrow ? new Thickness(0, 4, 0, 24) : new Thickness(0, 28, 10, 24);
         Heading.Visibility = narrow && !overview ? Visibility.Collapsed : Visibility.Visible;

@@ -234,7 +234,7 @@ public sealed partial class MainWindow : Window
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
         if (mayClose) return;
-        if (main?.PlanningBusy == true) { e.Cancel = true; return; }
+        main?.CancelPlanningQuestion();
         if (reminders.IsOn)
         {
             e.Cancel = true;
@@ -280,7 +280,8 @@ public sealed partial class MainWindow : Window
     // What the core could not store is gone when it ends, and so is what was typed in an editor.
     private async void Quit()
     {
-        if (isClosed || main?.PlanningBusy == true) return;
+        if (isClosed) return;
+        main?.CancelPlanningQuestion();
         // Let the writer finish or remove its temporary file before disposing the core.
         main?.StopImport();
         main?.NotifyCopyClosing();

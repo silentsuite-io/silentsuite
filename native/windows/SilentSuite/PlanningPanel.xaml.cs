@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -229,7 +228,7 @@ public sealed partial class PlanningPanel : UserControl
             {
                 var date = new TextBlock { Style = (Style)Resources["Hint"], Text = "· Due " + due,
                     MaxWidth = 94, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-                if (task.Group == TaskGroup.Overdue) date.Foreground = (Brush)Application.Current.Resources["red-600"];
+                if (task.Group == TaskGroup.Overdue) date.Style = (Style)Resources["OverdueHint"];
                 ToolTipService.SetToolTip(date, due);
                 Grid.SetColumn(date, 1);
                 header.Children.Add(date);

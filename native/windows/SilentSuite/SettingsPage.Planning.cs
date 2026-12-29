@@ -10,6 +10,7 @@ public sealed partial class SettingsPage
 {
     private PlanningOptions? shownPlanning;
     private bool fillingPlanning;
+    private const string UnconfirmedPlanning = "Could not confirm the change. Reopen Experimental to check.";
 
     private void OnPlanningExtras(object sender, RoutedEventArgs e)
     {
@@ -27,10 +28,14 @@ public sealed partial class SettingsPage
         if (Welcome || selected != "Experimental") return;
         var options = page.Planning;
         var wasReady = PlanningEnabled.IsEnabled;
-        var ready = options is not null && page.PlanningReady && !page.IsSaving;
+        var ready = options is not null && page.PlanningControlsReady && !page.IsSaving;
         PlanningEnabled.IsEnabled = PlanningChoices.IsEnabled = ready;
-        if (!ready) PlanningStatus.Text = "Use a remembered, writable self-hosted account and finish syncing to change planning.";
-        else if (!wasReady || !ReferenceEquals(options, shownPlanning)) PlanningStatus.Text = "";
+        // Reading back the stored choice must not erase a failed save notice.
+        if (PlanningStatus.Text != UnconfirmedPlanning)
+        {
+            if (!ready) PlanningStatus.Text = "Use a remembered, writable self-hosted account and finish syncing to change planning.";
+            else if (!wasReady || !ReferenceEquals(options, shownPlanning)) PlanningStatus.Text = "";
+        }
         if (options is not null && ReferenceEquals(options, shownPlanning)) return;
         fillingPlanning = true;
         try { FillPlanning(options); }
@@ -63,7 +68,7 @@ public sealed partial class SettingsPage
     {
         if (fillingPlanning || !IsLoaded || page.PlanningBusy || selected != "Experimental") return;
         string key, value;
-        if (sender == PlanningEnabled)
+        if (ReferenceEquals(sender, PlanningEnabled))
             (key, value) = ("", PlanningEnabled.IsChecked == true ? "true" : "false");
         else if (sender is RadioButton radio)
             (key, value) = (radio.GroupName == "PlanLength" ? ".minutes" : ".action", (string)radio.Tag);
@@ -78,12 +83,13 @@ public sealed partial class SettingsPage
             (key, value) = (".minutes", minutes.ToString(CultureInfo.InvariantCulture));
         }
 
+        PlanningStatus.Text = "";
         var saved = await page.SavePlanning(this, key, value);
         if (!IsLoaded || selected != "Experimental") return;
         shownPlanning = null;
         ShowPlanning();
-        if (!saved) PlanningStatus.Text = "Could not confirm the change. Reopen Experimental to check.";
+        if (!saved) PlanningStatus.Text = UnconfirmedPlanning;
         if (sender is Control { IsEnabled: true } choice) choice.Focus(FocusState.Keyboard);
-        if (sender == PlanningEnabled && saved) PlanningCard.StartBringIntoView();
+        if (ReferenceEquals(sender, PlanningEnabled) && saved) PlanningCard.StartBringIntoView();
     }
 }

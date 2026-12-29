@@ -35,8 +35,12 @@ public sealed partial class MainPage
     private bool PlanningAccount => IsLoaded && isStored && !IsLocked && copyState != OfflineCopy.Failed
         && session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite, Remembered: true };
 
-    internal bool PlanningReady => PlanningSynced && !IsEditing && !SavingLabel && !writingList
-        && !Side.EditingList && !savingSettings && !Messages.IsAsking;
+    internal void CancelPlanningQuestion() => planQuestion?.Cancel();
+
+    internal bool PlanningReady => PlanningControlsReady && !Messages.IsAsking;
+
+    internal bool PlanningControlsReady => PlanningSynced && !IsEditing && !SavingLabel && !writingList
+        && !Side.EditingList && !savingSettings;
 
     internal bool PlanningSynced => PlanningAccount && waiting.Length == 0
         && CopyStatus is { Phase: SyncPhase.Idle, LastSynced: not null, WaitingChanges: 0,

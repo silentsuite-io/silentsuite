@@ -9,6 +9,9 @@
       <Setter Property="Foreground" Value="{ThemeResource muted}" />
       <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
+    <Style x:Key="OverdueHint" TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+      <Setter Property="Foreground" Value="{ThemeResource danger-text}" />
+    </Style>
     <Style x:Key="TaskCard" TargetType="StackPanel">
       <Setter Property="Background" Value="{ThemeResource background}" />
       <Setter Property="BorderBrush" Value="{ThemeResource border}" />
