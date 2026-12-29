@@ -683,9 +683,10 @@
   border-radius: 6px !important;
   border: none !important;
   border-inline-start: none !important;
-  min-height: 22px;
+  min-height: max(22px, calc(0.73rem * 1.3 + 4px));
   max-width: 100%;
-  padding: 2px 8px 2px 9px !important;
+  padding-block: 2px !important;
+  padding-inline: 9px 8px !important;
   font-size: 0.73rem;
   font-weight: 500;
   line-height: 1.3;
@@ -707,14 +708,16 @@
 .sx-silentsuite-calendar .sx__month-grid-day:has(.sx__month-grid-day__events-more) .sx__month-grid-day__header {
   align-items: flex-start;
   justify-content: flex-start;
-  padding-left: 2px;
+  padding-inline-start: 2px;
+  /* Reserve the corner the count pill overlays, at any count width. */
+  padding-inline-end: 2.75rem;
 }
 
 .sx-silentsuite-calendar .sx__month-grid-day:has(.sx__month-grid-day__events-more).sx__is-today .sx__month-grid-day__header,
 .sx-silentsuite-calendar .sx__month-grid-day:has(.sx__month-grid-day__events-more)[data-is-today="true"] .sx__month-grid-day__header {
   align-items: center;
   justify-content: center;
-  padding-left: 0;
+  padding-inline-start: 0;
   margin-inline: 0 auto;
 }
 
@@ -723,9 +726,13 @@
    six-week month shrank to fit its pane, at every pane height. */
 .sx-silentsuite-calendar .sx__month-grid-day__events-more {
   position: absolute;
-  right: 4px;
+  inset-inline-end: 4px;
   top: 3px;
   width: auto;
+  max-width: calc(100% - 2.75rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin: 0;
   border: none;
   border-radius: 999px;
@@ -759,7 +766,7 @@
 }
 
 .sx-silentsuite-calendar .sx__month-grid-event.ss-month-multiday {
-  min-height: 22px;
+  min-height: max(22px, calc(0.73rem * 1.3 + 4px));
   max-width: none;
   border-radius: 6px !important;
   margin-block: 2px !important;
@@ -825,8 +832,8 @@
   }
 
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day__header-date {
-    height: 16px;
-    width: 16px;
+    height: max(16px, 1.45em);
+    width: max(16px, 1.45em);
     font-size: 0.7rem;
     line-height: 16px;
     margin-bottom: 0;
@@ -844,13 +851,14 @@
   }
 
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-cell {
-    height: 18px;
+    height: max(18px, calc(0.68rem * 1.2 + 4px));
   }
 
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-event,
   .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-event.ss-month-multiday {
-    min-height: 17px;
-    padding: 1px 6px 1px 7px !important;
+    min-height: max(17px, calc(0.68rem * 1.2 + 2px));
+    padding-block: 1px !important;
+    padding-inline: 7px 6px !important;
     font-size: 0.68rem;
     line-height: 1.2;
     margin: 0 !important;
@@ -1046,7 +1054,8 @@
     min-height: 20px;
     border-radius: 5px !important;
     border-inline-start: none !important;
-    padding: 2px 3px 2px 7px !important;
+    padding-block: 2px !important;
+    padding-inline: 7px 3px !important;
     font-size: 0.65rem;
   }
 

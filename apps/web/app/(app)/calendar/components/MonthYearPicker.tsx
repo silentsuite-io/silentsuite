@@ -27,6 +27,9 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
     () => Array.from({ length: 12 }, (_, index) => ({
       index,
       name: new Intl.DateTimeFormat(resolvedLocale, { month: 'long' }).format(new Date(2026, index, 1)),
+      // Locale short names, not a slice of the long name: slicing breaks
+      // scripts where three code units are not a readable abbreviation.
+      shortName: new Intl.DateTimeFormat(resolvedLocale, { month: 'short' }).format(new Date(2026, index, 1)),
     })),
     [resolvedLocale],
   )
@@ -55,7 +58,7 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
       }
       interactedInsideRef.current = false
     }
-    const onPointerDown = (event: MouseEvent) => {
+    const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return
       if (containerRef.current?.contains(event.target as Node)) {
         interactedInsideRef.current = true
@@ -81,12 +84,12 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
     }
     const container = containerRef.current
     document.addEventListener('keydown', onKeyDown)
-    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('focusin', onFocusIn)
     container?.addEventListener('focusout', onFocusOut)
     return () => {
       document.removeEventListener('keydown', onKeyDown)
-      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('focusin', onFocusIn)
       container?.removeEventListener('focusout', onFocusOut)
     }
@@ -97,7 +100,7 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
   }
 
   return (
-    <div ref={containerRef} className="min-w-0 max-w-full">
+    <div ref={containerRef} className="relative min-w-0 max-w-full">
       {/* The date is the page heading and the picker trigger: screen readers
           find it by heading navigation and can still activate the button. */}
       <h2 className="min-w-0">
@@ -118,7 +121,7 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
         <div
           role="dialog"
           aria-label={label}
-          className="absolute right-0 top-full z-30 mt-2 w-64 max-w-full rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 shadow-xl"
+          className="absolute start-0 top-full z-30 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 shadow-xl"
         >
           <div className="mb-3 flex items-center justify-between gap-2">
             <select
@@ -133,7 +136,7 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
             </select>
           </div>
           <div className="grid grid-cols-3 gap-1.5">
-            {months.map(({ index, name }) => {
+            {months.map(({ index, name, shortName }) => {
               const selected = index === currentMonth
               return (
                 <button
@@ -152,7 +155,7 @@ export function MonthYearPicker({ label, currentDate, locale, disabled = false, 
                       : 'text-[rgb(var(--foreground))] hover:bg-[rgb(var(--background))]'
                   }`}
                 >
-                  {name.slice(0, 3)}
+                  <span className="block truncate">{shortName}</span>
                 </button>
               )
             })}

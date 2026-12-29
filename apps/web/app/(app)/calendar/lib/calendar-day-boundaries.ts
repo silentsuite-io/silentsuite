@@ -115,21 +115,23 @@ export const MONTH_REGULAR_CHIP_PITCH_PX = 26
 /** Margin kept below the last chip so font rendering differences cannot spill. */
 export const MONTH_ROW_SAFETY_MARGIN_PX = 8
 
-export function getMonthEventsPerDay(availableHeight = 0, weekCount = 6, maxEvents = 4): number {
+export function getMonthEventsPerDay(availableHeight = 0, weekCount = 6, maxEvents = 4, fontScale = 1): number {
   if (availableHeight <= 0 || weekCount <= 0) return maxEvents
   const rowHeight = availableHeight / weekCount
   // Compact density applies whenever rows are short, so chip count follows
-  // compact content: n chips need base + n pitches, plus the safety margin
-  // for the fourth chip where the row is closest to the regular switch.
-  const fits =
-    rowHeight >= MONTH_COMPACT_FIRST_ROW_BASE_PX + 4 * MONTH_COMPACT_CHIP_PITCH_PX + 1
-      ? 4
-      : rowHeight >= MONTH_COMPACT_FIRST_ROW_BASE_PX + 3 * MONTH_COMPACT_CHIP_PITCH_PX
-        ? 3
-        : rowHeight >= MONTH_COMPACT_FIRST_ROW_BASE_PX + 2 * MONTH_COMPACT_CHIP_PITCH_PX
-          ? 2
-          : 1
-  return Math.min(fits, maxEvents)
+  // compact content: n chips need base + n pitches + the safety margin, at
+  // every count. The margin also covers the taller today header in the
+  // first row, so no busy day can spill at a threshold height.
+  const scale = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1
+  const fits = [4, 3, 2, 1].find(
+    (n) =>
+      rowHeight >=
+      (MONTH_COMPACT_FIRST_ROW_BASE_PX + n * MONTH_COMPACT_CHIP_PITCH_PX) * scale +
+        MONTH_ROW_SAFETY_MARGIN_PX,
+  )
+  // Even one chip can spill in a very short pane at a large root font;
+  // showing none keeps the date and the count, which opens the day.
+  return Math.min(fits ?? 0, maxEvents)
 }
 
 /**
@@ -141,10 +143,12 @@ export function getMonthEventsPerDay(availableHeight = 0, weekCount = 6, maxEven
  * row (September 1, 2026 at 1280x960). Compact density keeps the smaller
  * header and chips until the row clears that content with room to spare.
  */
-export function getMonthDensity(availableHeight = 0, weekCount = 6): 'compact' | undefined {
+export function getMonthDensity(availableHeight = 0, weekCount = 6, fontScale = 1): 'compact' | undefined {
   if (availableHeight <= 0 || weekCount <= 0) return undefined
+  const scale = Number.isFinite(fontScale) && fontScale > 0 ? fontScale : 1
   const regularFourChipRow =
-    MONTH_REGULAR_FIRST_ROW_BASE_PX + 4 * MONTH_REGULAR_CHIP_PITCH_PX + MONTH_ROW_SAFETY_MARGIN_PX
+    (MONTH_REGULAR_FIRST_ROW_BASE_PX + 4 * MONTH_REGULAR_CHIP_PITCH_PX) * scale +
+    MONTH_ROW_SAFETY_MARGIN_PX
   return availableHeight / weekCount < regularFourChipRow ? 'compact' : undefined
 }
 
@@ -156,7 +160,9 @@ export function getMonthDensity(availableHeight = 0, weekCount = 6): 'compact' |
  * Returns null when there is no count to compact.
  */
 export function getCompactMoreEventsLabel(text: string): string | null {
-  const match = text.match(/\d+/)
+  // Localized counts use localized digits (Bengali, Arabic-Indic, and so
+  // on), sometimes with grouping separators. Keep the digits as rendered.
+  const match = text.match(/\p{Nd}(?:[\p{Nd},.\u00a0\u202f']*\p{Nd})?/u)
   return match ? `+${match[0]}` : null
 }
 

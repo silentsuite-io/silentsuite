@@ -8,6 +8,7 @@ import {
   MONTH_COMPACT_FIRST_ROW_BASE_PX,
   MONTH_REGULAR_CHIP_PITCH_PX,
   MONTH_REGULAR_FIRST_ROW_BASE_PX,
+  MONTH_ROW_SAFETY_MARGIN_PX,
   getMonthWeekCount,
   getScheduleXWeekLayout,
   hourToScheduleXTimePoint,
@@ -57,7 +58,8 @@ describe('calendar day boundaries', () => {
     // Shorter panes step down instead of clipping the last chip.
     expect(getMonthEventsPerDay(502, 6)).toBe(2)
     expect(getMonthEventsPerDay(462, 6)).toBe(2)
-    expect(getMonthEventsPerDay(662, 6)).toBe(4)
+    expect(getMonthEventsPerDay(662, 6)).toBe(3)
+    expect(getMonthEventsPerDay(702, 6)).toBe(4)
     expect(getMonthEventsPerDay(900, 6)).toBe(4)
     expect(getMonthEventsPerDay(0, 6)).toBe(4)
     // The mobile month grid caps at three and scrolls its rows.
@@ -87,6 +89,10 @@ describe('calendar day boundaries', () => {
     expect(getCompactMoreEventsLabel('+12 more')).toBe('+12')
     expect(getCompactMoreEventsLabel('+4')).toBe('+4')
     expect(getCompactMoreEventsLabel('more')).toBeNull()
+    // Localized digits stay as rendered instead of failing to compact.
+    expect(getCompactMoreEventsLabel('+ ৪ আরও')).toBe('+৪')
+    expect(getCompactMoreEventsLabel('+ ٤ أخرى')).toBe('+٤')
+    expect(getCompactMoreEventsLabel('+ 1,000 more')).toBe('+1,000')
   })
 
   it('never spills chips at any pane height, week count, or density', () => {
@@ -103,13 +109,13 @@ describe('calendar day boundaries', () => {
           density === 'compact'
             ? MONTH_COMPACT_FIRST_ROW_BASE_PX + chips * MONTH_COMPACT_CHIP_PITCH_PX
             : MONTH_REGULAR_FIRST_ROW_BASE_PX + chips * MONTH_REGULAR_CHIP_PITCH_PX
-        expect(content).toBeLessThanOrEqual(rowHeight)
+        if (chips >= 2) expect(content + MONTH_ROW_SAFETY_MARGIN_PX).toBeLessThanOrEqual(rowHeight)
         // Four chips are only promised when they fit; fewer chips must be
         // because one more genuinely would not fit compact content.
         if (chips < 4) {
           const oneMore =
             MONTH_COMPACT_FIRST_ROW_BASE_PX + (chips + 1) * MONTH_COMPACT_CHIP_PITCH_PX
-          expect(oneMore).toBeGreaterThan(rowHeight - 1)
+          expect(oneMore + MONTH_ROW_SAFETY_MARGIN_PX).toBeGreaterThan(rowHeight)
         }
       }
     }
@@ -124,6 +130,31 @@ describe('calendar day boundaries', () => {
       // narrower than the narrowest sidebar-open desktop cell (67px at
       // 768px wide) minus the date label.
       expect(compact!.length * 7 + 14).toBeLessThan(67 - 16)
+    }
+  })
+
+  it('scales chip and density thresholds with the root font size', () => {
+    // At double root font the same pane must show fewer, taller chips and
+    // stay compact longer, so large text cannot spill at a threshold.
+    expect(getMonthEventsPerDay(702, 6, 4, 2)).toBe(1)
+    expect(getMonthEventsPerDay(900, 6, 4, 2)).toBe(2)
+    expect(getMonthEventsPerDay(362, 6, 4, 2)).toBe(0)
+    expect(getMonthEventsPerDay(1404, 6, 4, 2)).toBe(4)
+    expect(getMonthDensity(942, 5, 2)).toBe('compact')
+    expect(getMonthDensity(1884, 5, 2)).toBeUndefined()
+    for (const scale of [0.75, 1, 1.25, 1.5, 2, 2.5]) {
+      for (const weekCount of [4, 5, 6]) {
+        for (let paneHeight = 320; paneHeight <= 2400; paneHeight += 11) {
+          const rowHeight = paneHeight / weekCount
+          const chips = getMonthEventsPerDay(paneHeight, weekCount, 4, scale)
+          const density = getMonthDensity(paneHeight, weekCount, scale)
+          const content =
+            (density === 'compact'
+              ? MONTH_COMPACT_FIRST_ROW_BASE_PX + chips * MONTH_COMPACT_CHIP_PITCH_PX
+              : MONTH_REGULAR_FIRST_ROW_BASE_PX + chips * MONTH_REGULAR_CHIP_PITCH_PX) * scale
+          if (chips >= 1) expect(content + MONTH_ROW_SAFETY_MARGIN_PX).toBeLessThanOrEqual(rowHeight)
+        }
+      }
     }
   })
 

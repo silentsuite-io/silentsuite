@@ -50,7 +50,7 @@ describe('Schedule-X month layout CSS', () => {
     // Density comes from the measured pane height, not the viewport, so
     // banners or sidebars cannot leave the grid in the wrong density.
     expect(globalsCss).toMatch(
-      /\.sx-silentsuite-calendar\[data-month-density="compact"\] \.sx__month-grid-cell\s*\{[^}]*height:\s*18px;/,
+      /\.sx-silentsuite-calendar\[data-month-density="compact"\] \.sx__month-grid-cell\s*\{[^}]*height:\s*max\(18px,/,
     )
   })
 
@@ -95,7 +95,7 @@ describe('Schedule-X month layout CSS', () => {
       /\.sx-silentsuite-calendar\[data-month-density="compact"\] \.sx__month-grid-day\s*\{[^}]*padding:\s*2px 6px;/,
     )
     expect(globalsCss).toMatch(
-      /\.sx-silentsuite-calendar\[data-month-density="compact"\] \.sx__month-grid-day__header-date\s*\{[^}]*height:\s*16px;/,
+      /\.sx-silentsuite-calendar\[data-month-density="compact"\] \.sx__month-grid-day__header-date\s*\{[^}]*height:\s*max\(16px,/,
     )
   })
 
@@ -103,6 +103,14 @@ describe('Schedule-X month layout CSS', () => {
     expect(globalsCss).toMatch(
       /\.mobile-calendar-grid-scroll \.sx__month-grid-day__events-more\s*\{[^}]*position:\s*static;/,
     )
+  })
+
+  it('positions the count pill logically so RTL cannot cover the date', () => {
+    const rule = globalsCss.match(/\.sx-silentsuite-calendar \.sx__month-grid-day__events-more\s*\{([^}]*)\}/)
+    expect(rule![1]).toMatch(/inset-inline-end:\s*4px;/)
+    expect(rule![1]).not.toMatch(/\bright:\s*4px;/)
+    expect(rule![1]).toMatch(/max-width:\s*calc\(100% - 2\.75rem\);/)
+    expect(globalsCss).toMatch(/padding-inline-end:\s*2\.75rem;/)
   })
 
   it('keeps the chip start time whole and lets only the title truncate', () => {

@@ -279,6 +279,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
   const rootRef = useRef<HTMLDivElement>(null)
   const [calendarPaneHeight, setCalendarPaneHeight] = useState(0)
+  const [rootFontScale, setRootFontScale] = useState(1)
   const lastClickPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
 
   // Ref to prevent feedback loops between store↔Schedule-X sync
@@ -550,8 +551,9 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     calendarPaneHeight,
     monthWeekCount,
     displayView === 'month' ? 3 : 4,
+    rootFontScale,
   )
-  const monthDensity = getMonthDensity(calendarPaneHeight, monthWeekCount)
+  const monthDensity = getMonthDensity(calendarPaneHeight, monthWeekCount, rootFontScale)
 
   const calendar = useNextCalendarApp({
     views,
@@ -638,7 +640,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     }
   }, [calendar, effectiveSxFirstDayOfWeek])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = rootRef.current
     if (!root) return
 
@@ -646,7 +648,15 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       const viewContainer = root.querySelector('.sx__view-container') as HTMLElement | null
       const nextHeight = Math.round((viewContainer ?? root).clientHeight)
       if (nextHeight > 0) {
-        setCalendarPaneHeight((current) => (Math.abs(current - nextHeight) > 8 ? nextHeight : current))
+        // Exact heights: an 8px dead band could leave the chip count one
+        // step too high while a sidebar animates or the pane crosses a
+        // density threshold, which is exactly where chips spill.
+        setCalendarPaneHeight((current) => (current !== nextHeight ? nextHeight : current))
+      }
+      const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+      if (rootFontSize > 0) {
+        const nextScale = rootFontSize / 16
+        setRootFontScale((current) => (Math.abs(current - nextScale) > 0.01 ? nextScale : current))
       }
     }
 
