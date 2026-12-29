@@ -881,13 +881,19 @@ function Take-SignIn {
     Log-Out
     Wait-Id 'PasswordField' | Out-Null
     Take 'signin-form'
-    if ($width -eq 1280) {
-        Click-On 'Advanced Settings'
-        Wait-For 'server address focus' { $auto::FocusedElement.Current.AutomationId -eq 'ServerField' } | Out-Null
-        Take 'signin-server'
-        Click-On 'Use SilentSuite instead'
-        Wait-For 'hosted sign-in' { -not (Find-Id 'ServerField') } | Out-Null
+    Click-On 'Advanced Settings'
+    Wait-For 'server address focus' { $auto::FocusedElement.Current.AutomationId -eq 'ServerField' } | Out-Null
+    if ($width -eq 1280) { Take 'signin-server' }
+    Invoke-Element (Wait-Id 'SignUpLink')
+    Wait-Id 'SignupServer' | Out-Null
+    foreach ($id in 'SignupServer', 'SignupEmail', 'ConfirmEmail') {
+        Assert ((Get-Text $id) -eq '') 'blank registration form'
     }
+    Assert (-not (Wait-Id 'CreateAccountButton').Current.IsEnabled) 'blank registration is disabled'
+    Take 'signup-server'
+    Invoke-Element (Wait-Id 'BackToLogin')
+    Click-On 'Use SilentSuite instead'
+    Wait-For 'hosted sign-in' { -not (Find-Id 'ServerField') } | Out-Null
     (Wait-Id 'PasswordField').SetFocus()
     Send 'Sample only'
     # Pointer activation avoids the keyboard tooltip over the recovery link.

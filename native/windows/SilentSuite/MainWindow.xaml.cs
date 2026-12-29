@@ -196,6 +196,7 @@ public sealed partial class MainWindow : Window
         if (session is SessionState.Opening) return; // The window stays empty for this moment.
         if (session is SessionState.SignedOut)
         {
+            if (Registering) return;
             main = null;
             Dates.Settings = null;
             Body.Content = new SignInView(core, choices, isUnreadable: stored?.IsUnreadable == true);
@@ -250,13 +251,14 @@ public sealed partial class MainWindow : Window
         (Body.Content as MainPage)?.Open(target); // Not while the user signs in again.
     }
 
-    private bool HoldingKept => Body.Content is SignInView { HoldingKept: true };
+    private bool Registering => Body.Content is SignInView { Registering: true };
+    private bool HoldingSignIn => Registering || Body.Content is SignInView { HoldingKept: true };
 
     private void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
     {
         if (mayClose) return;
         // Close only the modal first, so its focus returns to the sharing page.
-        if (HoldingKept || main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) { e.Cancel = true; return; }
+        if (HoldingSignIn || main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) { e.Cancel = true; return; }
         main?.CancelPlanningQuestion();
         if (reminders.IsOn)
         {
@@ -303,7 +305,7 @@ public sealed partial class MainWindow : Window
     // What the core could not store is gone when it ends, and so is what was typed in an editor.
     private async void Quit()
     {
-        if (isClosed || HoldingKept || main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) return;
+        if (isClosed || HoldingSignIn || main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) return;
         main?.CancelPlanningQuestion();
         // Let the writer finish or remove its temporary file before disposing the core.
         main?.StopImport();
@@ -320,7 +322,7 @@ public sealed partial class MainWindow : Window
             BringForward();
             if (!await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Close anyway")) return;
         }
-        if (HoldingKept || main?.ChangingTwoFactor == true) return;
+        if (HoldingSignIn || main?.ChangingTwoFactor == true) return;
         mayClose = true;
         Close();
     }
@@ -338,7 +340,8 @@ public sealed partial class MainWindow : Window
                 var width = (int)Math.Ceiling(768 * GetDpiForWindow(window) / 96.0);
                 Marshal.WriteInt32(l, minWidthOffset, Math.Max(width, Marshal.ReadInt32(l, minWidthOffset)));
                 return result;
-            case queryEnd when (main?.WhatIsLost() ?? (HoldingKept
+            case queryEnd when (main?.WhatIsLost() ?? (Registering
+                ? choices.Translate("Wait for account creation to finish before closing SilentSuite.") : HoldingSignIn
                 ? choices.Translate("Finish reviewing kept changes before closing SilentSuite.") : null)) is { } lost:
                 // Windows shows this and lets the user decide.
                 ShutdownBlockReasonCreate(handle, lost);

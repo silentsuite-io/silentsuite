@@ -74,6 +74,20 @@ public sealed partial class SignInView : UserControl
         }
         else
         {
+            var hostedSignup = SignUpLink.NavigateUri;
+            void UpdateLink(object sender, RoutedEventArgs args)
+            {
+                var own = OwnServer.IsChecked == true;
+                SignUpLink.NavigateUri = own ? null : hostedSignup;
+                SignUpLink.Content = own ? choices.Translate("Sign up on your server") : "Sign up";
+            }
+            OwnServer.Checked += UpdateLink;
+            OwnServer.Unchecked += UpdateLink;
+            SignUpLink.Click += (_, _) =>
+            {
+                if (OwnServer.IsChecked == true && SignUpLink.NavigateUri is null && SignInButton.IsEnabled &&
+                    PasswordStep.Visibility == Visibility.Visible && Card.Child is not SignupForm) OpenSignup(choices);
+            };
             AutomationProperties.SetName(ServerField, "Own server URL");
             NameField.Header = "Email address";
             PageWarning.Visibility = Visibility.Visible;
@@ -95,6 +109,35 @@ public sealed partial class SignInView : UserControl
         }
         Control first = ended is null ? NameField : PasswordField;
         first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
+    }
+
+    internal bool Registering => Card.Child is SignupForm { Registering: true };
+
+    private void OpenSignup(WindowChoices choices)
+    {
+        RevealPassword.IsChecked = false;
+        PasswordField.Password = CodeField.Text = "";
+        Problem.IsOpen = false;
+        var login = Card.Child;
+        TrustRow.Visibility = Tagline.Visibility = Visibility.Collapsed;
+        Card.Margin = new Thickness(0, 16, 0, 0);
+        Card.Child = new SignupForm(core, choices, ServerField.Text, RememberBox.IsChecked == true, message =>
+        {
+            if (!IsLoaded || Card.Child is not SignupForm form || form.Registering) return;
+            if (message is not null)
+            {
+                ServerField.Text = form.Server;
+                NameField.Text = form.Email;
+                RememberBox.IsChecked = form.Remember;
+                Tell(message);
+            }
+            TrustRow.Visibility = Tagline.Visibility = Visibility.Visible;
+            Card.Margin = new Thickness(0);
+            Card.Child = login;
+            UpdateLayout();
+            if (message is null) SignUpLink.Focus(FocusState.Programmatic);
+            else PasswordField.Focus(FocusState.Programmatic);
+        });
     }
 
     // The auth layout anchors each mark to the nearest edge. Negative fractions measure from the right or bottom.
@@ -195,7 +238,7 @@ public sealed partial class SignInView : UserControl
 
     private async void Run(Func<Task> work)
     {
-        if (HoldingKept || !SignInButton.IsEnabled) return;
+        if (Card.Child is SignupForm || HoldingKept || !SignInButton.IsEnabled) return;
         SetBusy(true);
         Problem.IsOpen = false;
         try
@@ -217,6 +260,7 @@ public sealed partial class SignInView : UserControl
 
     private void SetBusy(bool busy)
     {
+        SignUpLink.IsEnabled = !busy;
         DeleteKept.IsEnabled = !busy;
         RevealPassword.IsEnabled = !busy;
         AdvancedSettings.IsEnabled = !busy;
@@ -229,6 +273,7 @@ public sealed partial class SignInView : UserControl
 
     private void ShowCodeStep(bool show)
     {
+        if (AdvancedSettings.Visibility == Visibility.Visible) SignUpRow.Visibility = VisibleIf(!show);
         PasswordStep.Visibility = VisibleIf(!show);
         CodeStep.Visibility = VisibleIf(show);
         CodeField.Text = "";

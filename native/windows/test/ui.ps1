@@ -1015,6 +1015,43 @@ Check 'a locked ended account reveals no queue and can still sign in' {
     Assert ((Wait-Id 'SignInButton').Current.IsEnabled) 'login is available without a summary'
 }
 
+Check 'own-server registration is explicit and can be cancelled by keyboard' {
+    Log-Out
+    Assert ((Wait-Id 'SignUpLink').Current.Name -eq 'Sign up' -and -not (Find-Id 'SignupServer')) 'hosted login keeps the web link'
+    (Wait-Id 'AdvancedSettings').SetFocus()
+    Send ' '
+    Wait-Name 'Sign up on your server' | Out-Null
+    Set-Text 'ServerField' 'https://sync.example.org/Team'
+    Switch-To 'RememberBox' $false
+    (Wait-Id 'SignUpLink').SetFocus()
+    Send '{ENTER}'
+    Wait-Id 'SignupEmail' | Out-Null
+    Assert ((Get-Text 'SignupServer') -eq 'https://sync.example.org/Team' -and -not (Test-On 'SignupRemember')) 'keep destination and remember choice'
+    Assert (-not (Find-Id 'PasswordField') -and (Wait-Id 'SignupPassword').Current.IsPassword -and
+        (Wait-Id 'ConfirmPassword').Current.IsPassword) 'separate protected password inputs'
+    foreach ($rule in 'At least 8 characters', 'Uppercase letter', 'Lowercase letter', 'Number') { Wait-Name "• $rule" | Out-Null }
+    Assert (-not (Wait-Id 'CreateAccountButton').Current.IsEnabled) 'no blank submission'
+    Set-Text 'SignupServer' 'https://app.silentsuite.io'
+    Wait-Name "Enter your own server’s HTTPS address." | Out-Null
+    Set-Text 'SignupServer' 'https://sync.example.org'
+    Set-Text 'SignupEmail' 'first@example.org'
+    Set-Text 'ConfirmEmail' 'second@example.org'
+    Wait-Name 'Email addresses do not match.' | Out-Null
+    Set-Text 'ConfirmEmail' 'FIRST@example.org'
+    Wait-For 'normalized comparison' { -not (Find-Name 'Email addresses do not match.') } | Out-Null
+    Assert (-not (Wait-Id 'CreateAccountButton').Current.IsEnabled) 'email alone cannot register'
+    (Wait-Id 'BackToLogin').SetFocus()
+    Send '{ESC}'
+    Wait-Id 'PasswordField' | Out-Null
+    Assert ((Get-Text 'NameField') -eq '' -and (Get-Text 'ServerField') -eq 'https://sync.example.org/Team') 'cancel preserves login'
+    Invoke-Element (Wait-Id 'SignUpLink')
+    Wait-Id 'SignupEmail' | Out-Null
+    Assert ((Get-Text 'SignupEmail') -eq '' -and (Get-Text 'ConfirmEmail') -eq '') 'reopening starts fresh'
+    Invoke-Element (Wait-Id 'BackToLogin')
+    Invoke-Element (Wait-Id 'AdvancedSettings')
+    Wait-Name 'Sign up' | Out-Null
+}
+
 Check 'the task list' {
     Open-Section 'Tasks'
     foreach ($heading in 'Overdue', 'Today', 'Next 7 days', 'Later') { Wait-Name $heading | Out-Null }
@@ -2749,6 +2786,7 @@ Check 'signing in to an own server and recovering the same task' {
     Invoke-Element (Wait-Name 'Sign in' $types::Button)
     Wait-Id 'OwnServer' | Out-Null
     Assert (-not (Find-Id 'AdvancedSettings')) 'keep the existing server selector for reauthentication'
+    Assert (-not (Find-Name 'Sign up on your server')) 'no local registration during reauthentication'
     Set-Text 'ServerField' 'https://sync.example.org/team'
     Invoke-Element (Wait-Id 'SignInButton')
     Wait-Name $guard | Out-Null

@@ -98,7 +98,7 @@
           <local:Icon Symbol="shield-check" FontSize="16" Foreground="{ThemeResource primary-text}" />
           <TextBlock Text="End-to-End Encrypted Productivity" FontWeight="Medium" Foreground="{ThemeResource primary-text}" />
         </StackPanel>
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,0,0,24">
+        <StackPanel x:Name="TrustRow" Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,0,0,24">
           <local:Icon Symbol="lock" FontSize="14" Foreground="{ThemeResource primary-text}" />
           <TextBlock Text="End-to-end encrypted" FontSize="12" Foreground="{ThemeResource muted}" />
           <local:Icon Symbol="eye-off" FontSize="14" Margin="16,0,0,0" Foreground="{ThemeResource primary-text}" />
