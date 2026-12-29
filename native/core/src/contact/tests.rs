@@ -846,17 +846,23 @@ fn older_kept_edits_still_point_to_the_right_address() {
         "ADR;TYPE=work:;;Studio;;;;",
         "URL:https://example.org",
     ]);
-    let changed = base.replace("ADR;TYPE=work:;;Office;;;;\r\n", "").replace("Studio", "Shop");
-    let mut origins: rows::Origins = serde_json::from_str(
-        r#"{"phones":[],"emails":[],"addresses":[1]}"#
-    ).unwrap();
+    let changed = base
+        .replace("ADR;TYPE=work:;;Office;;;;\r\n", "")
+        .replace("Studio", "Shop");
+    let mut origins: rows::Origins =
+        serde_json::from_str(r#"{"phones":[],"emails":[],"addresses":[1]}"#).unwrap();
     origins.upgrade(&base, &changed);
     let mut typed = draft(&changed);
     origins.apply(&mut typed);
     assert_eq!(typed.addresses[0].stored_row, Some(0));
     assert_eq!(typed.addresses[1].stored_row, Some(2));
     assert_eq!(typed.more[0].stored_row, Some(0));
-    assert_eq!(saved(&base, typed, &PhotoEdit::Keep).matches("ADR;").count(), 2);
+    assert_eq!(
+        saved(&base, typed, &PhotoEdit::Keep)
+            .matches("ADR;")
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -907,7 +913,9 @@ fn a_group_can_edit_members_without_replacing_unknown_properties() {
     assert!(changed.contains("MEMBER:urn:uuid:2"));
     assert!(changed.contains("MEMBER:urn:uuid:3"));
     assert!(changed.contains("X-EXTRA:kept"));
-    let removed = edit(&changed, |d| { d.more.remove(1); });
+    let removed = edit(&changed, |d| {
+        d.more.remove(1);
+    });
     assert!(!removed.contains("MEMBER:urn:uuid:2"));
     assert!(removed.contains("MEMBER:urn:uuid:3"));
 }

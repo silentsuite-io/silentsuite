@@ -60,7 +60,9 @@ pub(crate) struct Contact {
 
 impl ContactDraft {
     pub(crate) fn is_group(&self) -> bool {
-        self.more.iter().any(|row| row.field == "kind" && row.value.trim().eq_ignore_ascii_case("group"))
+        self.more
+            .iter()
+            .any(|row| row.field == "kind" && row.value.trim().eq_ignore_ascii_case("group"))
     }
 }
 
