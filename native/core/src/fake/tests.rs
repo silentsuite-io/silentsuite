@@ -1170,9 +1170,8 @@ fn free_list_sample_changes_only_the_chosen_calendar() {
     let before = block_on(client.free_lists(owner.clone())).unwrap();
     let work = before.lists.iter().find(|row| row.name == "Work").unwrap();
     assert!(!work.selected);
-    let select = |name: &str| {
-        block_on(client.choose_free_list(owner.clone(), before.revision, name.into()))
-    };
+    let select =
+        |name: &str| block_on(client.choose_free_list(owner.clone(), before.revision, name.into()));
     assert_eq!(select(&work.id), Ok(ListStatus::Done));
     assert_eq!(select("personal"), Ok(ListStatus::Conflict));
     let after = block_on(client.free_lists(owner.clone())).unwrap();
