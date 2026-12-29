@@ -402,6 +402,19 @@ impl Card {
         self.replace(at, format!("{header}:{}", escape(text)));
     }
 
+    /// Replace the variable-length department list while keeping the group and language.
+    pub(crate) fn set_organization(&mut self, company: &str, departments: &[String]) {
+        let mut parts = vec![escape(company)];
+        parts.extend(departments.iter().map(|name| escape(name)));
+        let value = parts.join(";");
+        if let Some(at) = self.last("ORG").map(|(at, _)| at) {
+            let header = header(&self.lines[at].text, &["ENCODING", "CHARSET"]);
+            self.replace(at, format!("{header}:{value}"));
+        } else {
+            self.add("ORG", &value);
+        }
+    }
+
     /// Changes some parts of a name or an address. The others stay as they are written.
     pub(crate) fn set_components(&mut self, at: usize, changed: &[(usize, &str)]) {
         let line = &self.lines[at].text;

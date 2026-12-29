@@ -186,8 +186,10 @@ impl Row for ContactRow {
 }
 
 impl AddressRow {
-    fn parts(&self) -> [&String; 5] {
+    fn parts(&self) -> [&String; 7] {
         [
+            &self.po_box,
+            &self.second_line,
             &self.street,
             &self.city,
             &self.region,
@@ -216,14 +218,14 @@ impl Row for AddressRow {
 
     fn new_value(&self) -> String {
         let parts = self.parts().map(|part| escape(part));
-        format!(";;{}", parts.join(";"))
+        parts.join(";")
     }
 
     fn write_value(&self, old: &Self, card: &mut Card, at: usize) {
         let parts = self.parts().into_iter().zip(old.parts()).enumerate();
         let changed = parts.filter(|(_, (new, old))| new != old);
         let changed: Vec<(usize, &str)> = changed
-            .map(|(place, (new, _))| (place + 2, new.as_str()))
+            .map(|(place, (new, _))| (place, new.as_str()))
             .collect();
         if !changed.is_empty() {
             card.set_components(at, &changed);

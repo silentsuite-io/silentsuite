@@ -454,9 +454,11 @@ fn tasks_and_contacts_go_both_ways() {
         shown_name: String::new(),
         prefix: String::new(),
         given: "Zoë".to_owned(),
+        middle: String::new(),
         family: "Müller; 日本".to_owned(),
         suffix: String::new(),
         company: String::new(),
+        departments: Vec::new(),
         job_title: String::new(),
         notes: String::new(),
         phones: vec![ContactRow {

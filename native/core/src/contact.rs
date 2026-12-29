@@ -70,9 +70,11 @@ impl Contact {
             shown_name: String::new(),
             prefix: String::new(),
             given: String::new(),
+            middle: String::new(),
             family: String::new(),
             suffix: String::new(),
             company: String::new(),
+            departments: Vec::new(),
             job_title: String::new(),
             notes: String::new(),
             phones: stored_phones(card)
@@ -100,11 +102,14 @@ impl Contact {
                     let mut parts = property.components().into_iter();
                     let mut next = || parts.next().unwrap_or_default();
                     (draft.family, draft.given) = (next(), next());
-                    // The names between are not shown.
-                    next();
+                    draft.middle = next();
                     (draft.prefix, draft.suffix) = (next(), next());
                 }
-                "ORG" => draft.company = property.components().remove(0),
+                "ORG" => {
+                    let mut parts = property.components().into_iter();
+                    draft.company = parts.next().unwrap_or_default();
+                    draft.departments = parts.collect();
+                }
                 "TITLE" => draft.job_title = property.text(),
                 "NOTE" => draft.notes = property.text(),
                 "BDAY" => draft.born = birthday(&property),
@@ -243,12 +248,13 @@ fn stored_emails(card: &Card) -> Stored<ContactRow> {
 
 fn stored_addresses(card: &Card) -> Stored<AddressRow> {
     stored_rows(card, "ADR", |kind, address| {
-        // The post office box and the addition are not shown.
-        let mut parts = address.components().into_iter().skip(2);
+        let mut parts = address.components().into_iter();
         let mut next = || parts.next().unwrap_or_default();
         AddressRow {
             stored_row: None,
             kind,
+            po_box: next(),
+            second_line: next(),
             street: next(),
             city: next(),
             region: next(),
@@ -463,12 +469,19 @@ fn write(mut card: Card, typed: &ContactDraft, photo: &PhotoEdit, stamp: &Stamp)
         &[
             (0, &old.family, &typed.family),
             (1, &old.given, &typed.given),
+            (2, &old.middle, &typed.middle),
             (3, &old.prefix, &typed.prefix),
             (4, &old.suffix, &typed.suffix),
         ],
         5,
     );
-    set_parts(&mut card, "ORG", &[(0, &old.company, &typed.company)], 1);
+    if old.departments == typed.departments {
+        set_parts(&mut card, "ORG", &[(0, &old.company, &typed.company)], 1);
+    } else if typed.company.is_empty() && typed.departments.is_empty() {
+        card.remove("ORG");
+    } else {
+        card.set_organization(&typed.company, &typed.departments);
+    }
     if old.born != typed.born {
         match &typed.born {
             Some(born) => {
@@ -572,6 +585,8 @@ pub(crate) fn fit(typed: &mut ContactDraft, base: &ContactDraft, now: &ContactDr
     keep_change(&mut typed.given, &base.given, &now.given);
     keep_change(&mut typed.family, &base.family, &now.family);
     keep_change(&mut typed.suffix, &base.suffix, &now.suffix);
+    keep_change(&mut typed.middle, &base.middle, &now.middle);
+    keep_change(&mut typed.departments, &base.departments, &now.departments);
     keep_change(&mut typed.company, &base.company, &now.company);
     keep_change(&mut typed.job_title, &base.job_title, &now.job_title);
     keep_change(&mut typed.notes, &base.notes, &now.notes);

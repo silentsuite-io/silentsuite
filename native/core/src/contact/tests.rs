@@ -88,9 +88,11 @@ fn full() -> ContactDraft {
         shown_name: "O'Connor, Mary; Jr.".to_owned(),
         prefix: "Dr.".to_owned(),
         given: "Mary".to_owned(),
+        middle: String::new(),
         family: "O'Connor".to_owned(),
         suffix: "PhD".to_owned(),
         company: "Acme; Corp".to_owned(),
+        departments: Vec::new(),
         job_title: "Senior Engineer".to_owned(),
         notes: "Multi\nline, with\\n".to_owned(),
         phones: vec![new_row("cell", "+111"), new_row("callback", "+222")],
@@ -98,6 +100,8 @@ fn full() -> ContactDraft {
         addresses: vec![AddressRow {
             stored_row: None,
             kind: "work".to_owned(),
+            po_box: String::new(),
+            second_line: String::new(),
             street: "Main Street 1, back".to_owned(),
             city: "Town".to_owned(),
             region: String::new(),
@@ -310,7 +314,7 @@ fn with_parts(name: &str, address: &str) -> String {
 }
 
 #[test]
-fn parts_that_are_not_shown_stay() {
+fn unchanged_components_keep_their_original_spelling() {
     for (name, address, new_name, new_address) in [
         (
             r"Public;John;Quinlan,James\, Jr.;;",
@@ -351,11 +355,10 @@ fn parts_that_are_not_shown_stay() {
     assert!(longer.contains("N:Public;John;Q\\\\;;Esq.\r\n"));
 }
 
-/// The apps cannot show it, so nobody can have wanted to delete it.
 #[test]
 fn an_address_with_only_a_box_stays() {
     let content = with_parts("Public;John;;;", "PO Box 123;;;;;;");
-    assert!(draft(&content).addresses.is_empty());
+    assert_eq!(draft(&content).addresses[0].po_box, "PO Box 123");
     assert!(rename(&content).contains("ADR;TYPE=home:PO Box 123;;;;;;\r\n"));
 }
 
@@ -374,6 +377,31 @@ fn an_encoded_line_becomes_plain_when_it_changes() {
     });
     assert!(saved.contains("N:Private;John;Quinlan\\, Jr.,James;;\r\n"));
     assert!(saved.contains("ADR;TYPE=home:Box\\;12;;Rue\\; é;Town;;;\r\n"));
+}
+
+#[test]
+fn edit_structured_contact_fields_without_losing_parameters() {
+    let source = card(&[
+        "N:Lee;Ada;Lou;Dr.;Jr.",
+        "ADR;TYPE=home:Box 2;Apartment 3;Street;City;;;",
+        r"item1.ORG;LANGUAGE=it:Acme\; Ltd;Engineering;Maps",
+    ]);
+    let original = draft(&source);
+    assert_eq!(original.middle, "Lou");
+    assert_eq!(original.departments, ["Engineering", "Maps"]);
+    assert_eq!(original.addresses[0].second_line, "Apartment 3");
+    let changed = edit(&source, |draft| {
+        draft.middle = "Marie".into();
+        draft.departments = vec!["Sales; Places".into()];
+        draft.addresses[0].po_box = "Box 4".into();
+        draft.addresses[0].second_line.clear();
+    });
+    assert!(changed.contains("N:Lee;Ada;Marie;Dr.;Jr.\r\n"));
+    assert!(changed.contains("ADR;TYPE=home:Box 4;;Street;City;;;\r\n"));
+    assert!(changed.contains(r"item1.ORG;LANGUAGE=it:Acme\; Ltd;Sales\; Places"));
+    assert_eq!(draft(&changed).departments, ["Sales; Places"]);
+    let cleared = edit(&changed, |draft| draft.departments.clear());
+    assert!(cleared.contains("item1.ORG;LANGUAGE=it:Acme\\; Ltd\r\n"));
 }
 
 #[test]
