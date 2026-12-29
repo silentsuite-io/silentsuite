@@ -322,7 +322,13 @@ function Open-Event([string] $Title) {
 function New-Event([string] $Title) {
     Invoke-Element (Wait-Id 'NewButton')
     Set-Text 'TitleBox' $Title
-    Invoke-Element (Wait-Id 'SaveButton')
+    # WinUI processes TextChanged after SetValue returns. Wait for the title
+    # to enable Done, and invoke it only once even if the response is delayed.
+    $done = Wait-For 'Done enabled with the new event title' {
+        $button = Find-Id 'SaveButton'
+        if ($button.Current.IsEnabled -and $button.Current.Name -eq 'Done') { $button }
+    }
+    Invoke-Element $done
 }
 
 function Wait-Closed { Wait-For 'the editor to close' { -not (Find-Id 'TitleBox') } | Out-Null }

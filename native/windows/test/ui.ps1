@@ -1463,7 +1463,14 @@ Check 'notebook selection is independent of visibility, search and the current v
     Wait-Line 'Lisbon in December' | Out-Null
     Assert ((Wait-Id 'FilterLabel').Current.Name -eq 'Personal Notes, Work') 'all chosen explicitly'
     $row = (Wait-Name 'Show notes from: Personal Notes' $types::Button).Current.BoundingRectangle
-    [Native]::ControlClick($row.Left + $row.Width / 2, $row.Top + $row.Height / 2)
+    # Keep Control down until WinUI has dispatched the button click.
+    [Native]::HoldControl($true)
+    try {
+        [Native]::Click($row.Left + $row.Width / 2, $row.Top + $row.Height / 2)
+        Wait-For 'Control-click removes only Personal Notes' {
+            (Find-Id 'FilterLabel').Current.Name -eq 'Work'
+        } | Out-Null
+    } finally { [Native]::HoldControl($false) }
     Wait-NoLine 'Lisbon in December'
     Wait-Line 'Planning' | Out-Null
     Invoke-Element (Wait-Name 'Open Personal Notes actions' $types::Button)

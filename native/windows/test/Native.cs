@@ -207,11 +207,9 @@ public static class Native
 
     [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
 
-    public static void ControlClick(int x, int y)
+    public static void HoldControl(bool down)
     {
-        keybd_event(0x11, 0, 0, IntPtr.Zero);
-        try { Click(x, y); }
-        finally { keybd_event(0x11, 0, 2, IntPtr.Zero); }
+        keybd_event(0x11, 0, down ? 0u : 2u, IntPtr.Zero);
     }
 
     public static void Click(int x, int y)
