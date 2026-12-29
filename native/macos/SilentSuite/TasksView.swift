@@ -186,6 +186,7 @@ struct TasksView: View {
         .scrollContentBackground(.hidden)
         // The outline reserves space for the Completed and Cancelled disclosure triangles.
         .padding(.leading, -10)
+        .clipped() // Keep wide row backgrounds inside the page beside the sidebar.
         .padding(.bottom, Look.Layout.contentPadding)
         .accessibilityLabel("Tasks")
         .contextMenu(forSelectionType: String.self) { ids in
