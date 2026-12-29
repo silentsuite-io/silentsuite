@@ -50,4 +50,11 @@ tr -d '\r' < "$repo/native/core/scripts/etebase-rs-sharing.patch" > "$file"
 expected="34b57892fdf1e0e04e27d3874ec96798a05ffe4e84f218842b51e455c6090a1a"
 [[ "$(sha256 "$file")" == "$expected" ]] || { echo "error: unexpected desktop sharing patch" >&2; exit 1; }
 git -C "$target" apply "$file"
-echo "etebase-rs $revision with three patches is in $target"
+
+# Sign two-factor settings requests without copying login keys into application code.
+file="$patches/security.patch"
+tr -d '\r' < "$repo/native/core/scripts/etebase-rs-security.patch" > "$file"
+expected="39a0ed98e072e876839934082e8a4ea8892395d4e4ca885dbd5e538bc8005838"
+[[ "$(sha256 "$file")" == "$expected" ]] || { echo "error: unexpected desktop security patch" >&2; exit 1; }
+git -C "$target" apply "$file"
+echo "etebase-rs $revision with four patches is in $target"

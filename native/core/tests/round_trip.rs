@@ -682,7 +682,9 @@ fn check_received(client: &CoreClient, recipient: &str, ids: &[String]) {
     fs::write(&mixed, []).unwrap();
     let rows = inbox();
     assert_eq!(rows.len(), 6);
-    assert!(rows[..2].iter().all(|row| row.kind.is_some() && row.problem.is_none()));
+    assert!(rows[..2]
+        .iter()
+        .all(|row| row.kind.is_some() && row.problem.is_none()));
     assert_eq!(rows[2].problem, Some(InvitationProblem::Unreadable));
     assert_eq!(rows[3].problem, Some(InvitationProblem::MissingIdentity));
     for row in &rows[4..] {
@@ -756,7 +758,44 @@ fn check_received(client: &CoreClient, recipient: &str, ids: &[String]) {
     wait_until("removed member", || phase(&peer) == SyncPhase::Idle);
     let remaining = block_on(peer.sharing_lists(owner.clone())).unwrap();
     assert!(remaining.iter().all(|list| list.list_id != id));
+    check_two_factor_settings(&peer, recipient);
     block_on(peer.sign_out(false)).unwrap();
+}
+
+fn check_two_factor_settings(peer: &CoreClient, recipient: &str) {
+    let owner = block_on(peer.session_state()).unwrap();
+    let read = || {
+        block_on(peer.two_factor_status(owner.clone()))
+            .unwrap()
+            .unwrap()
+    };
+    assert!(read().enrollment_available);
+    let start = || block_on(peer.start_two_factor(owner.clone())).unwrap();
+    let cancelled = start();
+    let id = cancelled.setup_id;
+    block_on(peer.cancel_two_factor_setup(id.clone())).unwrap();
+    assert!(block_on(peer.confirm_two_factor_setup(owner.clone(), id, "123456".into())).is_err());
+    let setup = start();
+    let code = other_client(recipient, &["fixture-code"], &setup.secret);
+    let confirm = peer.confirm_two_factor_setup(owner.clone(), setup.setup_id, code);
+    let TwoFactorChange::Enabled { recovery_codes } = block_on(confirm).unwrap() else {
+        panic!("setup was not confirmed");
+    };
+    assert_eq!(recovery_codes.len(), 10);
+    assert!(read().enabled);
+    let method = TwoFactorMethod::RecoveryCode;
+    let renew = peer.renew_recovery_codes(owner.clone(), method, recovery_codes[0].clone());
+    let TwoFactorChange::Enabled {
+        recovery_codes: fresh,
+    } = block_on(renew).unwrap()
+    else {
+        panic!("replacement was not confirmed");
+    };
+    assert_eq!(fresh.len(), 10);
+    assert!(fresh != recovery_codes);
+    let turn_off = peer.turn_off_two_factor(owner.clone(), method, fresh[0].clone());
+    assert!(matches!(block_on(turn_off), Ok(TwoFactorChange::Disabled)));
+    assert!(!read().enabled);
 }
 
 fn change_id(result: SaveResult) -> String {

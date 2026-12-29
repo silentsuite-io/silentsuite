@@ -293,11 +293,16 @@ impl Session {
     /// Ends the session on the server as well. False if the server did not say that it is over.
     pub(crate) fn log_out(&self) -> bool {
         let tokens = self.tokens.borrow().clone();
-        let authorization = match tokens.grant {
-            Some(grant) => format!("Refresh {grant}"),
-            None => format!("Token {}", tokens.access),
-        };
-        let answer = self.post("authentication/logout/", authorization);
+        if let Some(grant) = tokens.grant {
+            // A two-factor change can revoke just the grant, including when
+            // the app missed the reply. A refusal does not prove logout.
+            match self.post("authentication/logout/", format!("Refresh {grant}")) {
+                Ok(answer) if answer.status == 401 => {}
+                Ok(answer) => return (200..=299).contains(&answer.status),
+                Err(_) => return false,
+            }
+        }
+        let answer = self.post("authentication/logout/", format!("Token {}", tokens.access));
         // With 401 it was over before.
         matches!(
             answer,
@@ -403,6 +408,24 @@ impl Session {
         body: &[u8],
     ) -> Result<Answer, NoAnswer> {
         self.ask_with_format(method, path, body, true)
+    }
+
+    pub(crate) fn forget_revoked_grant(&self) {
+        let mut tokens = self.tokens.borrow_mut();
+        if tokens.grant.take().is_some() {
+            (self.store)(&tokens);
+        }
+    }
+
+    // A settings 401 can mean a wrong code. Renewal would repeat the action.
+    pub(crate) fn security_post(&self, path: &str, body: &[u8]) -> Result<Answer, NoAnswer> {
+        let authorized = path != "authentication/login_challenge/";
+        self.send(
+            Method::Post,
+            &self.api.join(path).expect("a relative path"),
+            authorized,
+            body,
+        )
     }
 
     pub(crate) fn two_factor_status(&self) -> Result<Answer, NoAnswer> {
@@ -796,9 +819,33 @@ mod tests {
     }
 
     #[test]
+    fn logout_confirms_the_session_when_only_the_grant_was_revoked() {
+        let http = Script::new([refused(), answer(204, &[])]);
+        let (current, _) = session(&http, Some(GRANT));
+        assert!(current.log_out());
+        assert_eq!(
+            authorizations(&http),
+            [format!("Refresh {GRANT}"), "Token first".to_owned()]
+        );
+        let http = Script::new([refused(), refused()]);
+        let (current, _) = session(&http, Some(GRANT));
+        assert!(current.log_out());
+        let http = Script::new([refused(), answer(503, &[])]);
+        let (current, _) = session(&http, Some(GRANT));
+        assert!(!current.log_out());
+
+        let http = Script::new([answer(204, &[])]);
+        let (current, stored) = session(&http, Some(GRANT));
+        current.forget_revoked_grant();
+        assert_eq!(*stored.borrow(), [("first".to_owned(), None)]);
+        assert!(current.log_out());
+        assert_eq!(authorizations(&http), ["Token first"]);
+    }
+
+    #[test]
     fn only_the_server_says_that_a_session_was_over() {
         for (answer, is_over) in [(refused(), true), (answer(401, &[]), false)] {
-            let (session, _) = session(&Script::new([answer]), Some(GRANT));
+            let (session, _) = session(&Script::new([answer]), None);
             assert_eq!(session.log_out(), is_over);
         }
     }

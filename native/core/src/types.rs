@@ -1147,3 +1147,18 @@ pub struct TwoFactorStatus {
     pub recovery_codes_remaining: u32,
     pub enrollment_available: bool,
 }
+
+/// Only for the setup screen. Do not log, persist or include in screenshots.
+#[derive(Clone, uniffi::Record)]
+pub struct TwoFactorSetup {
+    pub setup_id: String,
+    pub secret: String,
+}
+
+/// A lost reply can mean the server changed the codes. Never repeat the write.
+#[derive(Clone, uniffi::Enum)]
+pub enum TwoFactorChange {
+    Enabled { recovery_codes: Vec<String> },
+    Disabled,
+    Unconfirmed,
+}
