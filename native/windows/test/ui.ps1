@@ -850,7 +850,7 @@ Check 'data that is locked until there is a connection' {
     Show-SettingsSection 'Sharing'
     Wait-Name 'Connect and sync to see sharing details.' | Out-Null
     Assert (-not (Find-Id 'RefreshSharing') -and -not (Find-Id 'ShowUnshared')) 'no sharing reads while locked'
-    Assert (-not (Find-Id 'InboxArea')) 'locked accounts have no incoming controls'
+    Assert (-not (Find-Id 'InboxStatus')) 'locked accounts have no incoming controls'
     Show-SettingsSection 'Security'
     Wait-Name 'To manage two-factor authentication or change your password, open Settings → Security in the web app.' | Out-Null
     Assert (-not (Find-Id 'RefreshTwoFactor') -and -not (Find-Id 'TwoFactorMessage')) 'no two-factor status while locked'
@@ -2611,7 +2611,7 @@ Check 'an ended trial opens Subscription and Export by keyboard without duplicat
     Show-SettingsSection 'Sharing'
     Wait-Id 'ShowUnshared' | Out-Null
     Assert (-not (Find-Id 'ShareButton')) 'read-only accounts cannot invite'
-    Assert (-not (Find-Id 'InboxArea')) 'read-only accounts cannot answer invitations'
+    Assert (-not (Find-Id 'InboxStatus')) 'read-only accounts cannot answer invitations'
     Assert (-not (Find-Name 'People with access · Team holidays · Calendar')) 'read-only accounts cannot leave'
 }
 
@@ -3194,7 +3194,7 @@ Check 'connected calendars use the current account and support keyboard refresh'
     Show-SettingsSection 'Sharing'
     Wait-Id 'ShowUnshared' | Out-Null
     Assert (-not (Find-Id 'ShareButton')) 'hosted writable accounts stay view only'
-    Assert (-not (Find-Id 'InboxArea')) 'hosted accounts have no incoming controls'
+    Assert (-not (Find-Id 'InboxStatus')) 'hosted accounts have no incoming controls'
     Assert (-not (Find-Name 'People with access · Team holidays · Calendar')) 'hosted accounts cannot leave'
     Switch-Account 'offline'
     Wait-Event 'Stand-up' | Out-Null

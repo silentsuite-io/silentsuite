@@ -28,9 +28,13 @@ public sealed partial class SettingsPage
         InviteReport.Visibility = Visibility.Visible;
     }
 
-    private void InboxHint(string message)
+    private void InboxHint(string message) => InboxStatus(page.Translate(message), "Label");
+
+    private void InboxStatus(string text, string style)
     {
-        InboxRows.Children.Add(new TextBlock { Text = page.Translate(message), Style = (Style)Resources["Label"] });
+        var status = new TextBlock { Text = text, Style = (Style)Resources[style] };
+        AutomationProperties.SetAutomationId(status, "InboxStatus");
+        InboxRows.Children.Add(status);
         InboxArea.Visibility = Visibility.Visible;
     }
 
@@ -44,7 +48,7 @@ public sealed partial class SettingsPage
         if (inbox.Length == 0) return;
         var title = inbox.Length == 1 ? page.Translate("Invitation for you")
             : string.Format(page.Translate("Invitations for you ({0})"), inbox.Length);
-        InboxRows.Children.Add(new TextBlock { Text = title, Style = (Style)Resources["ConnectionName"] });
+        InboxStatus(title, "ConnectionName");
         var card = new StackPanel { Style = (Style)Resources["Card"], Padding = new Thickness(0), Spacing = 0 };
         var labels = ChoiceNames(inbox.Select(InvitationLabel), page.Translate("Shared collection"));
         foreach (var (invitation, label) in inbox.Zip(labels))
@@ -74,22 +78,32 @@ public sealed partial class SettingsPage
                 button.Click += (_, _) => page.Try(() => Answer(request, owner, invitation, label, review));
                 actions.Children.Add(button);
             }
-            ActionButton(false);
+            if (CanDecline(invitation)) ActionButton(false);
             if (CanReview(invitation)) ActionButton(true);
             else text.Children.Add(new TextBlock
             {
                 Style = (Style)Resources["Label"],
-                Text = page.Translate(invitation.Kind is null
-                    ? "This invitation is for a kind of collection the app does not use." : "Sender key unavailable"),
+                Text = InvitationWarning(invitation),
             });
             card.Children.Add(row);
         }
         InboxRows.Children.Add(card);
-        InboxArea.Visibility = Visibility.Visible;
     }
 
-    private string InvitationLabel(ReceivedInvitation invitation) =>
-        $"{invitation.Sender} · {SharingKind(invitation.Kind)} · {RoleName(invitation.Role)}";
+    private string InvitationLabel(ReceivedInvitation invitation)
+    {
+        var sender = string.IsNullOrWhiteSpace(invitation.Sender) ? page.Translate("Unknown sender") : invitation.Sender;
+        return $"{sender} · {SharingKind(invitation.Kind)} · {RoleName(invitation.Role)}";
+    }
+
+    private string InvitationWarning(ReceivedInvitation invitation) => page.Translate(invitation.Problem switch
+    {
+        InvitationProblem.MissingIdentity => "The sender’s identity could not be verified.",
+        InvitationProblem.Unreadable => "This invitation cannot be opened.",
+        null when invitation.Kind is null => "This invitation is for a kind of collection the app does not use.",
+        null => "Sender key unavailable",
+        _ => "This invitation cannot be uniquely identified. No action is available.",
+    });
 
     private string SharingKind(ListKind? kind) => page.Translate(kind switch
     {
@@ -100,8 +114,12 @@ public sealed partial class SettingsPage
         _ => "Shared collection",
     });
 
+    private static bool CanDecline(ReceivedInvitation invitation) =>
+        invitation.Problem is null or InvitationProblem.MissingIdentity or InvitationProblem.Unreadable;
+
     private static bool CanReview(ReceivedInvitation invitation) =>
-        invitation.Kind is not null && !string.IsNullOrWhiteSpace(invitation.Fingerprint);
+        invitation.Problem is null && invitation.Kind is not null &&
+        !string.IsNullOrWhiteSpace(invitation.Sender) && !string.IsNullOrWhiteSpace(invitation.Fingerprint);
 
     private async Task<bool> CompareSender(ReceivedInvitation invitation, string label, CancellationToken stop)
     {
@@ -139,13 +157,20 @@ public sealed partial class SettingsPage
     private async Task Answer(int request, SessionState.SignedIn owner, ReceivedInvitation invitation, string label, bool accept)
     {
         if (inviteStop is not null || Messages.IsAsking || !CurrentInvite(request, owner) || !InboxArea.IsEnabled ||
-            !page.CanInvite || (accept && !CanReview(invitation))) return;
+            !page.CanInvite || !CanDecline(invitation) || (accept && !CanReview(invitation))) return;
         using var stop = new CancellationTokenSource();
         inviteStop = stop;
         bool Current() => !stop.IsCancellationRequested && CurrentInvite(request, owner);
         try
         {
-            if (accept && !await CompareSender(invitation, label, stop.Token)) return;
+            if (accept)
+            {
+                if (!await CompareSender(invitation, label, stop.Token)) return;
+            }
+            else if (invitation.Problem is not null &&
+                !await Messages.Confirm(XamlRoot, page.Translate("Decline invitation?"),
+                    label + "\n" + InvitationWarning(invitation), page.Translate("Decline"), page.Translate("Cancel"), stop.Token))
+                return;
             if (!Current()) return;
             if (!page.BeginInvite(this))
             {
@@ -155,15 +180,16 @@ public sealed partial class SettingsPage
             InboxArea.IsEnabled = false;
             UpdateAccessButtons();
             ShowInviteAccess();
-            var declined = false;
-            var message = page.Translate("Couldn’t confirm your response. Refresh and check before trying again.");
+            var showDeclinedSender = false;
+            var message = page.Translate("Couldn’t verify access. No change was sent.");
             try
             {
                 // A second inbox read replaces every check. The core compares the
                 // original invitation with the server and consumes this check once.
                 if (!await SharingWriteReady(owner, Current) || !Current()) return;
+                message = page.Translate("Couldn’t confirm your response. Refresh and check before trying again.");
                 var result = await core.AnswerInvitation(owner, invitation.CheckId, accept);
-                declined = !accept && result == ListStatus.Done;
+                showDeclinedSender = !accept && result == ListStatus.Done && invitation.Problem is null;
                 message = page.Translate(result switch
                 {
                     ListStatus.Done when accept => "Invitation accepted. Shared collections are refreshing now.",
@@ -179,7 +205,7 @@ public sealed partial class SettingsPage
             catch (CoreException) { /* An error is not proof that the server saw no answer. */ }
             finally
             {
-                FinishSharing(owner, Current, message, declined
+                FinishSharing(owner, Current, message, showDeclinedSender
                     ? string.Format(page.Translate("Declined the invitation from {0}."), invitation.Sender)
                     : null);
             }

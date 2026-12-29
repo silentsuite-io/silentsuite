@@ -1944,6 +1944,7 @@ Check 'review incoming invitations with a separate loopback sender' {
     $peer = "$PSScriptRoot/incoming.mjs"
     $lost = "$env:SS_FIXTURE_WORK/lose-acceptance"
     $blockInbox = "$env:SS_FIXTURE_WORK/block-inbox"
+    $mixedInbox = "$env:SS_FIXTURE_WORK/mixed-inbox"
     $answers = "$env:SS_FIXTURE_WORK/invitation-answers"
     $sender = 'windows-inviter@example.test'
     function Open-Review([string] $Label) {
@@ -1975,6 +1976,7 @@ Check 'review incoming invitations with a separate loopback sender' {
         Wait-Synced
         Open-Preferences 'Sharing'
         Wait-Name 'Invitations for you (4)' | Out-Null
+        Assert ((Wait-Id 'InboxStatus').Current.Name -eq 'Invitations for you (4)') 'the inbox heading is exposed'
         Wait-Name 'This invitation is for a kind of collection the app does not use.' | Out-Null
         Assert (-not (Find-Name "Review · $sender · Shared collection · Read-only")) 'unsupported kind cannot be accepted'
         Open-Review 'Calendar · Read-only'
@@ -1984,6 +1986,7 @@ Check 'review incoming invitations with a separate loopback sender' {
         Set-Content $blockInbox 'block'
         Invoke-Element (Wait-Id 'RefreshSharing')
         Wait-Name "Couldn’t load invitations. Refresh to try again." | Out-Null
+        Assert ((Wait-Id 'InboxStatus').Current.Name -eq "Couldn’t load invitations. Refresh to try again.") 'the inbox error is exposed'
         Assert (-not (Find-Name 'Invitations for you (4)')) 'failed read drops the previous snapshot'
         Remove-Item $blockInbox
         Wait-For 'sharing inventory still readable' { (Find-Id 'RefreshSharing').Current.IsEnabled } | Out-Null
@@ -2009,13 +2012,44 @@ Check 'review incoming invitations with a separate loopback sender' {
         Remove-Item $lost
         Wait-Name 'Invitation for you' | Out-Null
 
+        # Mix four damaged rows with the last real invitation.
+        Wait-For 'ready to refresh the inbox' { (Find-Id 'RefreshSharing').Current.IsEnabled } | Out-Null
+        Set-Content $mixedInbox 'mix'
+        Invoke-Element (Wait-Id 'RefreshSharing')
+        Wait-Name 'Invitations for you (5)' | Out-Null
+        Wait-Name 'This invitation cannot be uniquely identified. No action is available.' | Out-Null
+        Wait-Name "The sender’s identity could not be verified." | Out-Null
+        Wait-Name 'This invitation cannot be opened.' | Out-Null
+        Wait-For 'mixed inbox ready' { (Find-Id 'RefreshSharing').Current.IsEnabled } | Out-Null
+        $duplicate = 'duplicate@example.test · Shared collection · Read-only'
+        foreach ($label in $duplicate, "$duplicate (2)") {
+            Wait-Name $label | Out-Null
+            Assert (-not (Find-Name "Review · $label") -and -not (Find-Name "Decline · $label")) 'ambiguous invitations have no actions'
+        }
+        Open-Review 'Address book · Read-only'
+        Send '{ESC}'
+        Wait-For 'valid invitation still reviewable' { -not (Find-Id 'SenderFingerprint') } | Out-Null
+        foreach ($name in 'Unknown sender', $sender) {
+            $label = "$name · Shared collection · Read-only"
+            Assert (-not (Find-Name "Review · $label")) 'damaged invitations cannot be accepted'
+            (Wait-Name "Decline · $label" $types::Button).SetFocus()
+            Send '{ENTER}'
+            Wait-Name 'Decline invitation?' | Out-Null
+            Send '{ESC}'
+            Wait-For 'decline cancelled' { -not (Find-Name 'Decline invitation?') } | Out-Null
+        }
+        Assert (((Get-Content $answers) -join ',') -eq 'decline,accept,accept') 'cancelling never answered a damaged invitation'
+        Invoke-Element (Wait-Name "Decline · $sender · Shared collection · Read-only" $types::Button)
+        Invoke-Element (Wait-Name 'Decline' $types::Button)
+        Wait-Name 'Invitation declined.' | Out-Null
+        Wait-Name 'Invitation for you' | Out-Null
         Open-Review 'Address book · Read-only'
         node $peer withdraw
         Confirm-Review
         Wait-Name 'The invitation changed or is no longer available.' | Out-Null
         Wait-For 'inbox read completed' { (Find-Id 'RefreshSharing').Current.IsEnabled } | Out-Null
-        Assert (-not (Find-Id 'InboxArea')) 'all invitations resolved'
-        Assert (((Get-Content $answers) -join ',') -eq 'decline,accept,accept') 'one response each, no retry after a lost answer or withdrawal'
+        Assert (-not (Find-Id 'InboxStatus')) 'all invitations resolved'
+        Assert (((Get-Content $answers) -join ',') -eq 'decline,accept,accept,decline-unreadable') 'one response each, no retry after a lost answer or withdrawal'
         Invoke-Element (Wait-Name 'People with access · Peer calendar · Calendar' $types::Button)
         Wait-Name 'Shared with you · Read-only. Only its admins can change who has access.' | Out-Null
         Invoke-Element (Wait-Name 'Leave' $types::Button)
@@ -2030,7 +2064,7 @@ Check 'review incoming invitations with a separate loopback sender' {
         Assert (@(Get-Content "$env:SS_FIXTURE_WORK/access-writes" | Where-Object { $_ -eq 'POST' }).Count -eq 1) 'one leave request'
         Exit-Account
     } finally {
-        Remove-Item $lost, $blockInbox -ErrorAction Ignore
+        Remove-Item $lost, $blockInbox, $mixedInbox -ErrorAction Ignore
         $env:SS_FIXTURE_USER = $originalUser
     }
 }

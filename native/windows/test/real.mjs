@@ -5,8 +5,9 @@
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:https'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout } from 'node:timers/promises'
@@ -15,6 +16,8 @@ import { fileURLToPath } from 'node:url'
 import { SYNC_A } from '../../../desktop/test/fixtures/origins.mjs'
 import { startFixtures } from '../../../desktop/test/fixtures/start.mjs'
 
+const require = createRequire(new URL('../../../packages/core/package.json', import.meta.url))
+const { decode, encode } = require('@msgpack/msgpack')
 const [ca, python, ...rest] = process.argv.slice(2)
 const authority = path.join(ca, 'ca.pem')
 const work = mkdtempSync(path.join(process.env.RUNNER_TEMP || tmpdir(), 'real-'))
@@ -22,6 +25,7 @@ const direct = new URL(SYNC_A)
 const proxied = new URL(SYNC_A)
 proxied.port = '8448'
 const lose = path.join(work, 'lose')
+const mixedInbox = path.join(work, 'mixed-inbox')
 const lostAcceptance = path.join(work, 'lose-acceptance')
 
 // Stands between the app and the server, as in native/core/tests/round-trip.mjs. While the file
@@ -48,6 +52,13 @@ const proxy = createServer({
     }
     const accepting = incoming.method === 'POST' && /^\/api\/v1\/invitation\/incoming\/[^/]+\/accept\/$/.test(pathname)
     const declining = incoming.method === 'DELETE' && /^\/api\/v1\/invitation\/incoming\/[^/]+\/$/.test(pathname)
+    // Only the synthetic invitation is removed here. The real one must still
+    // be available for the independent sender to withdraw.
+    if (declining && pathname.endsWith('/incoming/unreadable/') && existsSync(mixedInbox)) {
+      appendFileSync(path.join(work, 'invitation-answers'), 'decline-unreadable\n')
+      unlinkSync(mixedInbox)
+      return answer.writeHead(204).end()
+    }
     if (accepting || declining) appendFileSync(path.join(work, 'invitation-answers'), accepting ? 'accept\n' : 'decline\n')
     const member = /^\/api\/v1\/collection\/[^/]+\/member\//.test(pathname)
     if (member && incoming.method === 'GET' && existsSync(path.join(work, 'block-members'))) {
@@ -74,7 +85,20 @@ const proxy = createServer({
     })
     passed.end(body)
     const [result] = await once(passed, 'response')
-    const content = Buffer.concat(await Array.fromAsync(result))
+    let content = Buffer.concat(await Array.fromAsync(result))
+    if (pathname === '/api/v1/invitation/incoming/' && result.statusCode === 200 && existsSync(mixedInbox)) {
+      const page = decode(content)
+      const row = page.data[0]
+      if (row) {
+        const duplicate = { ...row, uid: 'duplicate', fromUsername: 'duplicate@example.test' }
+        page.data.push(
+          { ...row, uid: 'unreadable', signedEncryptionKey: new Uint8Array() },
+          { ...row, uid: 'no-key', fromUsername: '', fromPubkey: new Uint8Array() },
+          duplicate, duplicate,
+        )
+      }
+      content = encode(page)
+    }
     if (accepting && result.statusCode === 201 && existsSync(lostAcceptance)) return drop()
     if (member && incoming.method === 'PATCH' && result.statusCode === 204 &&
         existsSync(path.join(work, 'lose-role'))) return drop()
