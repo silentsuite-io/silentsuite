@@ -482,20 +482,16 @@
 /* ---------------------------------------------------------------------------
    6. TIME GUTTER / AXIS
    --------------------------------------------------------------------------- */
-.sx-silentsuite-calendar .sx__time-axis {
-  width: 52px;
-  min-width: 52px;
-  border-right: 1px solid rgb(var(--border) / max(0.15, var(--line-alpha-floor)));
-  background: rgb(var(--background));
-}
-
-.sx-silentsuite-calendar .sx__time-axis-hour {
-  font-size: 0.68rem;
+/* Schedule-X 4.3 renders the hour labels as .sx__week-grid__hour-text and
+   colours them with --sx-color-neutral, which our theme maps to the border
+   token. That left them at about 1.5:1 contrast in both modes. Target the
+   real class and use the muted text token instead (7.5:1 light, 9:1 dark). */
+.sx-silentsuite-calendar .sx__week-grid__hour-text {
+  font-size: 0.72rem;
   font-weight: 500;
   color: rgb(var(--muted));
   letter-spacing: 0.02em;
-  text-align: right;
-  padding-right: 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------------------------------------------------------------------------
@@ -639,10 +635,21 @@
   background: rgb(var(--background));
 }
 
+/* Six-week months must fit the pane instead of forcing it to scroll: the
+   wrapper is already height:100% with flex weeks, so the rows only need
+   permission to shrink below their content. A fixed 104px day minimum made
+   six rows taller than a 1280x720 laptop pane. */
+.sx-silentsuite-calendar .sx__month-grid-week {
+  min-height: 0;
+}
+
 .sx-silentsuite-calendar .sx__month-grid-day {
   border: 1px solid rgb(var(--border) / max(0.32, var(--line-alpha-floor)));
   padding: 6px;
-  min-height: 104px;
+  /* Equal columns at any content width, so a busy day can never widen and
+     push its date under the wrong weekday. */
+  min-width: 0;
+  min-height: 0;
   background: rgb(var(--background));
   transition: background 0.12s ease;
 }
@@ -679,9 +686,10 @@
   border-radius: 6px !important;
   border: none !important;
   border-inline-start: none !important;
-  min-height: 22px;
+  min-height: max(22px, calc(0.73rem * 1.3 + 4px));
   max-width: 100%;
-  padding: 2px 8px 2px 9px !important;
+  padding-block: 2px !important;
+  padding-inline: 9px 8px !important;
   font-size: 0.73rem;
   font-weight: 500;
   line-height: 1.3;
@@ -698,17 +706,52 @@
   outline-offset: 1px;
 }
 
+/* When "+n more" overlays the top-right corner, move the date label to the
+   left so the count never covers the day number on busy cells. */
+.sx-silentsuite-calendar .sx__month-grid-day:has(.sx__month-grid-day__events-more) .sx__month-grid-day__header {
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding-inline-start: 2px;
+  /* Reserve the corner the count pill overlays, at any count width. */
+  padding-inline-end: 2.75rem;
+}
+
+.sx-silentsuite-calendar .sx__month-grid-day:has(.sx__month-grid-day__events-more).sx__is-today .sx__month-grid-day__header,
+.sx-silentsuite-calendar .sx__month-grid-day:has(.sx__month-grid-day__events-more)[data-is-today="true"] .sx__month-grid-day__header {
+  align-items: center;
+  justify-content: center;
+  padding-inline-start: 0;
+  margin-inline: 0 auto;
+}
+
+/* The "+n more" affordance overlays the cell corner instead of taking a
+   row under the chips: in flow it was the first thing clipped when a
+   six-week month shrank to fit its pane, at every pane height. */
 .sx-silentsuite-calendar .sx__month-grid-day__events-more {
-  border-radius: 6px;
-  padding: 2px 6px;
-  font-size: 0.7rem;
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 3px;
+  width: auto;
+  max-width: calc(100% - 2.75rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+  border: none;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 0.68rem;
   font-weight: 600;
+  line-height: 1.35;
   color: rgb(var(--primary-text));
+  background: rgb(var(--surface) / 0.94);
+  box-shadow: 0 0 0 1px rgb(var(--border) / max(0.35, var(--line-alpha-floor)));
   transition: background 0.12s ease;
+  z-index: 2;
 }
 
 .sx-silentsuite-calendar .sx__month-grid-day__events-more:hover {
-  background: rgb(var(--surface));
+  background: rgb(var(--background));
 }
 
 .sx-silentsuite-calendar .sx__month-grid-day__events-more:focus-visible {
@@ -726,7 +769,7 @@
 }
 
 .sx-silentsuite-calendar .sx__month-grid-event.ss-month-multiday {
-  min-height: 22px;
+  min-height: max(22px, calc(0.73rem * 1.3 + 4px));
   max-width: none;
   border-radius: 6px !important;
   margin-block: 2px !important;
@@ -768,6 +811,79 @@
   color: rgb(var(--muted));
   padding: 8px 0;
   border: none;
+}
+
+/* Short desktop panes (for example 1280x720): tighten the month cell so a
+   six-week month fits without scrolling while chips stay readable.
+   CalendarGrid marks the pane compact from its measured height, so banners
+   or a planning sidebar cannot leave the grid in the wrong density, and
+   the chips-per-day count follows the week-row height there. */
+@media (min-width: 768px) {
+  /* One compact chip always stays visible: the row minimum is the compact
+     first-row base plus one chip pitch plus the safety margin, expressed
+     in rem so it grows with the root font. At 150% text in a short pane
+     the month scrolls a little instead of showing counts with no events. */
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-week {
+    min-height: calc(3.125rem + 8px);
+  }
+
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day {
+    padding: 2px 6px;
+  }
+
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day__header-day-name {
+    font-size: 0.6rem;
+    line-height: 1.05;
+    padding: 0;
+  }
+
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day__header {
+    font-size: 0.72rem;
+    padding: 0 4px 1px;
+  }
+
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day__header-date {
+    height: max(16px, 1.45em);
+    width: max(16px, 1.45em);
+    font-size: 0.7rem;
+    line-height: 16px;
+    margin-bottom: 0;
+  }
+
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day.sx__is-today .sx__month-grid-day__header,
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day[data-is-today="true"] .sx__month-grid-day__header {
+    width: 22px;
+    height: 22px;
+    margin-bottom: 0;
+  }
+
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-day__events {
+    grid-gap: 2px;
+  }
+
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-cell {
+    height: max(18px, calc(0.68rem * 1.2 + 4px));
+  }
+
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-event,
+  .sx-silentsuite-calendar[data-month-density="compact"] .sx__month-grid-event.ss-month-multiday {
+    min-height: max(17px, calc(0.68rem * 1.2 + 2px));
+    padding-block: 1px !important;
+    padding-inline: 7px 6px !important;
+    font-size: 0.68rem;
+    line-height: 1.2;
+    margin: 0 !important;
+  }
+
+}
+
+/* Very short panes (landscape phones, split screens) cannot fit six
+   readable rows at any density: keep the rows readable and let the view
+   container scroll instead of clipping chips. */
+@media (max-height: 480px) {
+  .sx-silentsuite-calendar .sx__month-grid-week {
+    min-height: 88px;
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -909,6 +1025,41 @@
 }
 
 @media (max-width: 767px) {
+  /* Phone month rows keep a readable height and scroll vertically inside
+     the view container instead of shrinking until chips or "+n events" clip. */
+  .mobile-calendar-grid-scroll .sx__month-grid-week {
+    /* Rows grow to their content (up to four events plus the count) and
+       the month scrolls, instead of shrinking busy days to fewer events. */
+    flex: 1 0 auto;
+    min-height: 148px;
+  }
+
+  /* On phones the count sits below the chips, not beside the date, so the
+     header needs no corner reserve. Keeping it widened busy days and
+     shifted their dates under the wrong weekday. */
+  .mobile-calendar-grid-scroll .sx__month-grid-day:has(.sx__month-grid-day__events-more) .sx__month-grid-day__header {
+    align-items: center;
+    justify-content: center;
+    padding-inline: 2px;
+  }
+
+  /* Phone month rows scroll vertically, so "+n events" stays in flow below
+     the chips instead of overlaying a narrow 52px date header. */
+  .mobile-calendar-grid-scroll .sx__month-grid-day__events-more {
+    position: static;
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    margin-top: 2px;
+    padding: 1px 2px;
+    font-size: 0.58rem;
+    line-height: 1.25;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   /* A phone month cell has room for a title or a time. Tapping the event shows both. */
   .mobile-calendar-grid-scroll .sx__month-grid-event-time {
     display: none;
@@ -927,7 +1078,8 @@
     min-height: 20px;
     border-radius: 5px !important;
     border-inline-start: none !important;
-    padding: 2px 3px 2px 7px !important;
+    padding-block: 2px !important;
+    padding-inline: 7px 3px !important;
     font-size: 0.65rem;
   }
 
@@ -947,14 +1099,8 @@
     min-width: 0;
   }
 
-  .sx-silentsuite-calendar[data-mobile-days] .sx__time-axis {
-    width: 38px;
-    min-width: 38px;
-  }
-
-  .sx-silentsuite-calendar[data-mobile-days] .sx__time-axis-hour {
-    font-size: 0.58rem;
-    padding-right: 6px;
+  .sx-silentsuite-calendar[data-mobile-days] .sx__week-grid__hour-text {
+    font-size: 0.66rem;
   }
 
   .sx-silentsuite-calendar[data-mobile-days] .sx__week-header {

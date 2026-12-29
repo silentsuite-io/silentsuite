@@ -37,6 +37,10 @@ import {
   type VisibleDateRange,
 } from '../lib/calendar-grid-events'
 import {
+  syncCompactMoreEventsLabel,
+  getMonthDensity,
+  getMonthEventsPerDay,
+  getMonthWeekCount,
   getScheduleXWeekLayout,
   toScheduleXDayBoundariesExternal,
   toScheduleXDayBoundariesInternal,
@@ -275,6 +279,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
   const rootRef = useRef<HTMLDivElement>(null)
   const [calendarPaneHeight, setCalendarPaneHeight] = useState(0)
+  const [rootFontScale, setRootFontScale] = useState(1)
   const lastClickPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 })
 
   // Ref to prevent feedback loops between store↔Schedule-X sync
@@ -538,6 +543,16 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     [displayEvents, setSelectedEvent, onEventClick],
   )
 
+  // Month density follows the height each week row gets: six-week months
+  // in a short pane show fewer chips instead of clipping. The phone month
+  // grid keeps up to four like the current app; its rows grow and scroll.
+  const monthWeekCount = getMonthWeekCount(currentDateForSx, sxFirstDayOfWeek)
+  const monthEventsPerDay =
+    displayView === 'month'
+      ? 4
+      : getMonthEventsPerDay(calendarPaneHeight, monthWeekCount, 4, rootFontScale)
+  const monthDensity = getMonthDensity(calendarPaneHeight, monthWeekCount, rootFontScale)
+
   const calendar = useNextCalendarApp({
     views,
     events: [],
@@ -563,6 +578,9 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       // Schedule-X's default axis format plus the 12/24-hour preference (changes pushed below).
       timeAxisFormatOptions: { hour: 'numeric', hour12: initialUse12hRef.current },
     },
+    // Chips per day follow the week-row height; live changes are pushed
+    // via signal below.
+    monthGridOptions: { nEventsPerDay: monthEventsPerDay },
     plugins: [eventsPlugin, currentTimePlugin],
     callbacks: {
       onEventClick: handleEventClick,
@@ -620,7 +638,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     }
   }, [calendar, effectiveSxFirstDayOfWeek])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = rootRef.current
     if (!root) return
 
@@ -628,7 +646,15 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       const viewContainer = root.querySelector('.sx__view-container') as HTMLElement | null
       const nextHeight = Math.round((viewContainer ?? root).clientHeight)
       if (nextHeight > 0) {
-        setCalendarPaneHeight((current) => (Math.abs(current - nextHeight) > 8 ? nextHeight : current))
+        // Exact heights: an 8px dead band could leave the chip count one
+        // step too high while a sidebar animates or the pane crosses a
+        // density threshold, which is exactly where chips spill.
+        setCalendarPaneHeight((current) => (current !== nextHeight ? nextHeight : current))
+      }
+      const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+      if (rootFontSize > 0) {
+        const nextScale = rootFontSize / 16
+        setRootFontScale((current) => (Math.abs(current - nextScale) > 0.01 ? nextScale : current))
       }
     }
 
@@ -670,6 +696,22 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       // Schedule-X internals may not be ready
     }
   }, [calendar, effectiveWeekDays, weekLayout.gridHeight, use12h])
+
+  // Push the month chips-per-day count through Schedule-X as the pane height
+  // or the month's week count changes, so six-week months fit short panes
+  // without scrolling and taller rows keep four chips.
+  useEffect(() => {
+    if (!calendar) return
+    try {
+      const monthGridOptionsSignal = (calendar as any).$app?.config?.monthGridOptions
+      const nEventsPerDay = monthEventsPerDay
+      if (monthGridOptionsSignal?.value && monthGridOptionsSignal.value.nEventsPerDay !== nEventsPerDay) {
+        monthGridOptionsSignal.value = { ...monthGridOptionsSignal.value, nEventsPerDay }
+      }
+    } catch {
+      // Schedule-X internals may not be ready
+    }
+  }, [calendar, monthEventsPerDay])
 
   // Push adaptive day boundaries into Schedule-X and our drag/select math.
   useEffect(() => {
@@ -824,6 +866,11 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     let resizeObserver: ResizeObserver | null = null
 
     const applyAll = () => {
+      // Keep the month count short enough to fit beside the date.
+      root.querySelectorAll('.sx__month-grid-day__events-more').forEach((el) => {
+        syncCompactMoreEventsLabel(el)
+      })
+
       root.querySelectorAll(selector).forEach((el) => {
         const text = (el.textContent || '').replace(/\s+/g, ' ').trim()
         if (text && el.getAttribute('title') !== text) {
@@ -853,7 +900,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     resizeObserver = new ResizeObserver(schedule)
     applyAll()
     const observer = new MutationObserver(schedule)
-    observer.observe(root, { childList: true, subtree: true })
+    observer.observe(root, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['aria-label'] })
     return () => {
       if (raf) cancelAnimationFrame(raf)
       resizeObserver.disconnect()
@@ -1748,6 +1795,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
           '--sx-week-grid-hour-height': `${weekLayout.gridHeight / (displayDayEndHour - displayDayStartHour)}px`,
         } as React.CSSProperties}
         data-mobile-days={displayView && displayView !== 'month' ? effectiveWeekDays : undefined}
+        data-month-density={monthDensity}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
