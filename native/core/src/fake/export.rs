@@ -65,7 +65,13 @@ impl FakeAccount {
             };
             let text = match &item.content {
                 Content::Note(note, time) => {
-                    export.note(&note.notebook_id, &uid, Some(&note.title), Some(*time), note.text.as_bytes());
+                    export.note(
+                        &note.notebook_id,
+                        &uid,
+                        Some(&note.title),
+                        Some(*time),
+                        note.text.as_bytes(),
+                    );
                     continue;
                 }
                 Content::Event(event) if event.changed.is_empty() => {

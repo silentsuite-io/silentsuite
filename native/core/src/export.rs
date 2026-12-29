@@ -88,10 +88,13 @@ impl Export {
     }
 
     pub(crate) fn notebook(&mut self, id: &str, name: &str) {
-        self.books.insert(id.to_owned(), Notebook {
-            name: safe_name(name, "Notebook"),
-            files: BTreeMap::new(),
-        });
+        self.books.insert(
+            id.to_owned(),
+            Notebook {
+                name: safe_name(name, "Notebook"),
+                files: BTreeMap::new(),
+            },
+        );
     }
 
     pub(crate) fn note(
@@ -106,11 +109,14 @@ impl Export {
         let base = safe_name(title.unwrap_or_default(), "Untitled");
         let mut bytes = note_header(title, modified);
         bytes.extend_from_slice(body);
-        notebook.files.insert(uid.to_owned(), ExportFile {
-            name: base,
-            folder: None,
-            bytes,
-        });
+        notebook.files.insert(
+            uid.to_owned(),
+            ExportFile {
+                name: base,
+                folder: None,
+                bytes,
+            },
+        );
         self.count += 1;
     }
 
@@ -201,13 +207,27 @@ fn safe_name(raw: &str, fallback: &str) -> String {
         let c = match c {
             '\t'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}' => ' ',
             c if c.is_control() || r#"<>:"/\|?*"#.contains(c) => '_',
-            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}'
-            | '\u{2066}'..='\u{2069}' | '¥' | '₩' | '⁄' | '∕' | '∖' | '⧵' | '⧸' | '⧹' => '_',
+            '\u{61c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '¥'
+            | '₩'
+            | '⁄'
+            | '∕'
+            | '∖'
+            | '⧵'
+            | '⧸'
+            | '⧹' => '_',
             // Remaining Default_Ignorable_Code_Point ranges from notes-export.ts.
             c if matches!(c as u32, 0xad | 0x34f | 0x115f..=0x1160 | 0x17b4..=0x17b5
                 | 0x180b..=0x180f | 0x200b..=0x200d | 0x2060..=0x206f | 0x3164
                 | 0xfe00..=0xfe0f | 0xfeff | 0xffa0 | 0xfff0..=0xfff8 | 0x1bca0..=0x1bca3
-                | 0x1d173..=0x1d17a | 0xe0000..=0xe0fff) => continue,
+                | 0x1d173..=0x1d17a | 0xe0000..=0xe0fff) =>
+            {
+                continue
+            }
             c => c,
         };
         let leading = name.is_empty() && matches!(c, '.' | ' ');
@@ -219,13 +239,18 @@ fn safe_name(raw: &str, fallback: &str) -> String {
         }
         name.push(c);
     }
-    let name = name.trim_end_matches([' ', '.']);
+    // Removing invisible marks can bring a combining mark next to its base.
+    // Normalize before allocating distinct filenames on macOS and Windows.
+    let normalized = ComposingNormalizerBorrowed::new_nfkc().normalize(&name);
+    let name = normalized.trim_matches(|c: char| c == '.' || c.is_whitespace());
     let first = name.split('.').next().unwrap_or_default();
     let stem = first.trim_end().to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit();
+    let device = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || (stem.starts_with("COM") || stem.starts_with("LPT"))
+        && stem.len() == 4
+        && stem.as_bytes()[3].is_ascii_digit();
     if name.is_empty() {
         fallback.to_owned()
     } else if device {
@@ -322,6 +347,9 @@ mod tests {
             assert_eq!(file.folder.as_deref(), Some(folder));
             assert_eq!(file.name, "Draft.md");
         }
+        assert_eq!(safe_name("e\u{200d}\u{301}", "x"), "é");
+        assert_eq!(safe_name("\u{1680}", "x"), "x");
+        assert_eq!(safe_name("آية \u{06dd} ١", "x"), "آية \u{06dd} ١");
         assert_eq!(safe_name("CONOUT$.txt", "x"), "_CONOUT$.txt");
         assert_eq!(safe_name("a\u{200b}\u{202e}b🚀", "x"), "a_b🚀");
         assert_eq!(safe_name(".. /a\\b ", "x"), "_a_b");
