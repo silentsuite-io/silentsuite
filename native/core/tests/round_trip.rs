@@ -358,6 +358,22 @@ fn has_line(stored: &Value, line: &str) -> bool {
     lines.any(|stored| stored == line)
 }
 
+fn check_private_links(client: &CoreClient, link: NoteContactLink) {
+    let owner = block_on(client.session_state()).unwrap();
+    let read = || block_on(client.note_links(owner.clone())).unwrap();
+    let set = |active| block_on(client.set_note_link(owner.clone(), link.clone(), active));
+    let peer = || other_client(LISTER, &["links"], "");
+    assert!(read().is_empty());
+    assert_eq!(set(true), Ok(ListStatus::Done));
+    assert_eq!(read(), vec![link.clone()]);
+    assert_eq!(peer(), "1 true");
+    assert_eq!(set(true), Ok(ListStatus::Done));
+    assert_eq!(peer(), "1 true");
+    assert_eq!(set(false), Ok(ListStatus::Done));
+    assert!(read().is_empty());
+    assert_eq!(peer(), "2 false");
+}
+
 #[test]
 #[ignore = "needs the server that round-trip.mjs starts"]
 fn tasks_and_contacts_go_both_ways() {
@@ -491,6 +507,12 @@ fn tasks_and_contacts_go_both_ways() {
     let shown = details();
     let photo = block_on(client.contact_photo(shown.contact_id.clone()));
     assert_eq!(photo, Ok(Some(jpeg)));
+    wait_until("idle before linking", || phase(&client) == SyncPhase::Idle);
+    let link = NoteContactLink {
+        note_id: visible[0].id.clone(),
+        contact_id: shown.contact_id.clone(),
+    };
+    check_private_links(&client, link);
     let deleted = client.delete_contact(shown.contact_id, shown.revision, None);
     assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
     assert_eq!(other_client(LISTER, &["contacts", "show"], ""), "[]");

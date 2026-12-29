@@ -987,6 +987,27 @@ impl CoreClient {
         .await
     }
 
+    pub async fn note_links(&self, session: SessionState) -> Result<Vec<NoteContactLink>> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.note_links(&session),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
+        .await
+    }
+
+    pub async fn set_note_link(
+        &self,
+        session: SessionState,
+        link: NoteContactLink,
+        active: bool,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.set_note_link(&session, link, active),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
+        .await
+    }
+
     pub async fn note_details(&self, note_id: String) -> Result<NoteDetails> {
         let id = note_id.clone();
         self.read(

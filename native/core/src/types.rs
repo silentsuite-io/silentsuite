@@ -1180,3 +1180,10 @@ pub enum BirthdayProgress {
     Refused,
     Unconfirmed,
 }
+
+/// Only visible, saved endpoints in the current account are returned.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct NoteContactLink {
+    pub note_id: String,
+    pub contact_id: String,
+}

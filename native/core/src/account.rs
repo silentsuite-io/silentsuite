@@ -47,6 +47,7 @@ mod device;
 mod export;
 mod importing;
 mod list_edit;
+mod note_links;
 mod plan;
 mod planning;
 mod reminders;
