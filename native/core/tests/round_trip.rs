@@ -704,9 +704,8 @@ fn check_received(client: &CoreClient, recipient: &str, ids: &[String]) {
     let admin = block_on(client.session_state()).unwrap();
     let id = accepted.list_id.clone();
     let members = || block_on(client.sharing_members(admin.clone(), id.clone())).unwrap();
-    let change = |member, role| {
-        block_on(client.change_member(admin.clone(), id.clone(), member, role))
-    };
+    let change =
+        |member, role| block_on(client.change_member(admin.clone(), id.clone(), member, role));
     let reader = members().pop().unwrap();
     assert_eq!(reader.username, recipient);
     assert_eq!(reader.role, SharingRole::Reader);

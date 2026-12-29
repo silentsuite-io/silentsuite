@@ -771,11 +771,7 @@ impl CoreClient {
         .await
     }
 
-    pub async fn leave_list(
-        &self,
-        session: SessionState,
-        list: SharingList,
-    ) -> Result<ListStatus> {
+    pub async fn leave_list(&self, session: SessionState, list: SharingList) -> Result<ListStatus> {
         self.save(move |account| match account {
             Account::Real(a) => a.leave_list(session, list),
             Account::Fake(_) => Err(event::edit::unsupported("sharing requires a server")),
