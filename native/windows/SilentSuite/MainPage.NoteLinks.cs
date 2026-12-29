@@ -90,6 +90,9 @@ public sealed partial class MainPage
                 linkOpenRequest++;
                 linkPrompt?.Cancel();
                 linkSource = next;
+                // A refreshed preview can supersede an in-flight inventory. An
+                // editor revision instead comes from the user's own autosave.
+                if (Notes.InlineEditor is null && previous.Revision != next.Revision) force = true;
             }
             else if (next is { IsNote: true, Paused: false } && Notes.InlineEditor is not null &&
                 previous == (next with { Host = previous.Host }) && renderedLinks is { } preview &&
@@ -107,7 +110,21 @@ public sealed partial class MainPage
         if (next == linkSource)
         {
             next.Host.IsEnabled = !next.Paused && LinkConnected;
-            foreach (var button in linkActions) button.IsEnabled = !next.Paused && LinkAccess;
+            foreach (var button in linkActions)
+            {
+                // Keep keyboard focus through a background sync without permitting writes.
+                if (!next.Paused && LinkAccess)
+                {
+                    button.IsEnabled = true;
+                    button.AllowFocusWhenDisabled = false;
+                }
+                else
+                {
+                    button.AllowFocusWhenDisabled = !next.Paused && CopyStatus?.Phase == SyncPhase.Syncing &&
+                        button.FocusState != FocusState.Unfocused;
+                    button.IsEnabled = false;
+                }
+            }
             if (!LinkConnected && renderedLinks is null) ClearNoteLinks();
             if (!force) return;
         }
@@ -223,7 +240,7 @@ public sealed partial class MainPage
                 AutomationProperties.SetHelpText(open, target.Detail);
                 open.Click += (_, _) =>
                 {
-                    if (source.Host.Content == panel && linkSource is { } current) OpenLinkedItem(current, owner, target);
+                    if (ReferenceEquals(source.Host.Content, panel) && linkSource is { } current) OpenLinkedItem(current, owner, target);
                 };
                 row.Children.Add(open);
                 if (owner.Access == AccountAccess.ReadWrite)
@@ -234,7 +251,7 @@ public sealed partial class MainPage
                     linkActions.Add(remove);
                     remove.Click += (_, _) =>
                     {
-                        if (source.Host.Content == panel && linkSource is { } current) ChangeLinks(current, owner, [target], false);
+                        if (ReferenceEquals(source.Host.Content, panel) && linkSource is { } current) ChangeLinks(current, owner, [target], false);
                     };
                     Grid.SetColumn(remove, 1);
                     row.Children.Add(remove);
