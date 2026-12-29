@@ -2882,8 +2882,16 @@ async function taskEditContent(entry: QueueEntry, guard: OfflineQueueAccountGuar
 // Cached access never grants edits, sharing or administration on a cold start.
 const draftTargets = new WeakSet<object>()
 
+// A lost reply leaves two possible server revisions: the last attempted
+// upload or its conditional base. Local edits must not move either marker.
+type DraftUpload = { attempted: string; base?: string }
+
+function sealDraft(item: Uint8Array, upload: DraftUpload, binding: string, epoch: number) {
+  return cacheSealQueuePayload(JSON.stringify({ item: bytesToBase64(item), upload }), binding, epoch)
+}
+
 async function openDraft(entry: QueueEntry, guard: OfflineQueueAccountGuard): Promise<{
-  manager: Parameters<EtebaseCore['prepareItem']>[0]; item: PreparedItem; binding: string; content: string; meta: ItemMeta
+  manager: Parameters<EtebaseCore['prepareItem']>[0]; item: PreparedItem; upload: DraftUpload; binding: string; content: string; meta: ItemMeta
 } | null> {
   const { account, collections } = useEtebaseStore.getState()
   const { tempId, collectionUid, collectionType } = entry
@@ -2895,11 +2903,13 @@ async function openDraft(entry: QueueEntry, guard: OfflineQueueAccountGuard): Pr
   assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
   if (opened.kind !== 'opened') return null
   const manager = account.getCollectionManager().getItemManager(target)
-  const item = manager.cacheLoad(base64ToBytes(opened.plaintext))
+  // An unamended draft stores just the original SDK cache bytes.
+  const saved: { item: string; upload: DraftUpload } | null = opened.plaintext.startsWith('{') ? JSON.parse(opened.plaintext) : null
+  const item = manager.cacheLoad(base64ToBytes(saved?.item ?? opened.plaintext))
   if (item.uid !== tempId || item.isDeleted) return null
   const content = new TextDecoder().decode(await item.getContent())
   assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-  return { manager, item, binding, content, meta: item.getMeta() }
+  return { manager, item, upload: saved?.upload ?? { attempted: item.etag }, binding, content, meta: item.getMeta() }
 }
 
 async function calendarCreateContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
@@ -6255,16 +6265,45 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             if (!sdkErrorNamed(error, 'NotFoundError')) throw error
           }
           check()
-          if (remote) {
-            if (remote.isDeleted || remote.etag !== draft.item.etag) throw new ReplayNotConfirmedError('Draft changed elsewhere')
-          } else if (entry.collectionType === 'notes') {
-            await commitNewNotes(core, draft.manager, parent, [draft.item], check)
+          const { attempted, base } = draft.upload
+          let rev = entry.rev
+          if (remote?.isDeleted || (!remote && base) ||
+              (remote && remote.etag !== attempted && remote.etag !== base)) {
+            await casStub(entry.id, rev, { status: 'failed', retryCount: entry.retryCount }, guard)
+            throw new ReplayNotConfirmedError('Draft changed elsewhere')
+          }
+          let item = draft.item
+          if (remote && remote.etag === item.etag) {
+            item = remote
           } else {
-            await draft.manager.transaction([draft.item], [parent.item])
+            // Use the fetched SDK item so the transaction checks its exact
+            // revision. Persist the new revision before sending, even on retry.
+            const prior = remote?.etag
+            // cacheSave retains the conditional base. Reuse an unchanged
+            // attempt so a retry does not replace the queue record again.
+            if (remote && prior !== base) {
+              item = remote
+              item.setMeta(draft.meta)
+              await item.setContent(draft.content)
+              check()
+            }
+            if (prior !== base || attempted !== item.etag) {
+              const sealed = await sealDraft(draft.manager.cacheSave(item), { attempted: item.etag, base: prior }, draft.binding, guard.accountEpoch)
+              if (!sealed || rev === undefined || !await casStub(entry.id, rev, { sealed }, guard)) {
+                throw new ReplayNotConfirmedError('Draft replaced before upload')
+              }
+              rev++
+              check()
+            }
+            if (!remote && entry.collectionType === 'notes') {
+              await commitNewNotes(core, draft.manager, parent, [item], check)
+            } else {
+              await draft.manager.transaction([item], [parent.item])
+            }
           }
           check()
-          publishConfirmedReplayItem(remote ?? draft.item, draft.item.uid, parent.uid)
-          return { remoteMutationConfirmed: true, itemUid: draft.item.uid }
+          publishConfirmedReplayItem(item, item.uid, parent.uid)
+          return { remoteMutationConfirmed: true, itemUid: draft.item.uid, acknowledgeRev: rev }
         }
         const content = entry.collectionType === 'calendar' ? await calendarCreateContent(entry, guard) : entry.content
         assertOfflineQueueAccountGuard(guard, get())
@@ -7118,7 +7157,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         if (options?.meta) draft.item.setMeta({ ...draft.meta, ...options.meta })
         await draft.item.setContent(content)
         check()
-        const sealed = await cacheSealQueuePayload(bytesToBase64(draft.manager.cacheSave(draft.item)), draft.binding, guard.accountEpoch)
+        const sealed = await sealDraft(draft.manager.cacheSave(draft.item), draft.upload, draft.binding, guard.accountEpoch)
         check()
         return sealed && await replaceStub(key, { id: entry.id, rev: entry.rev }, sealed, guard) ? 'queued' : false
       }

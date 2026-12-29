@@ -134,7 +134,7 @@ After an update from 0.6.1 or earlier you see **SilentSuite has a new home**. Ta
 
 ### Offline copy
 
-The app keeps an encrypted offline copy, so it also opens without a connection. Offline you can read everything and change events and existing tasks and notes; the app sends those changes when the connection returns. New tasks, new notes and changes to contacts need a connection.
+The app keeps an encrypted offline copy, so it also opens without a connection. Once the copy is ready, you can create and edit events, tasks and notes offline. Choose an existing task list or notebook you can edit. The app syncs your changes when the connection returns. Changes to contacts need a connection.
 
 To turn the copy off, open **Settings → Sync** and turn off **Keep an offline copy on this device**. It then stays off for this account.
 

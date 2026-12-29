@@ -1514,7 +1514,58 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       return { tasksCollection, serverTexts }
     }
 
-    it.each(['notes', 'tasks'] as const)('keeps a prepared draft for %s through edits, reload and a lost upload reply', async type => {
+    it.each(['notes', 'tasks'] as const)('recovers %s edits after a lost create reply', async type => {
+      await checkAmendedDraft(type, false)
+    })
+
+    it.each(['notes', 'tasks'] as const)('recovers %s edits after a lost direct reply', async type => {
+      await checkAmendedDraft(type, true)
+    })
+
+    it.each(['notes', 'tasks'] as const)('does not overwrite a peer edit to a %s draft', async type => {
+      await checkAmendedDraft(type, false, true)
+    })
+
+    async function checkAmendedDraft(type: 'notes' | 'tasks', direct: boolean, peer = false) {
+      const { id, notes, target } = await createDraft(type, direct)
+      fault = 'response-lost'
+      const replay = () => useSyncStore.getState().replayOfflineQueue()
+      server.offline = false
+      useEtebaseStore.setState({ offlineReplayBlocked: false })
+      if (!direct) expect(await replay()).toBe(0)
+      expect(batches).toEqual(['applied-response-lost'])
+      fault = 'none'
+      const manager = useEtebaseStore.getState().account!.getCollectionManager().getItemManager(target)
+      if (peer) {
+        const other = await manager.fetch(id)
+        await other.setContent('Peer edit')
+        await manager.transaction([other])
+      }
+      if (notes) {
+        expect(await useNoteStore.getState().updateNote(id, { title: 'Revised', content: 'New text' }, {
+          base: { title: 'Untitled', content: '', revision: null },
+        })).toBe(true)
+      } else expect(await useTaskStore.getState().updateTask(id, { title: 'Revised' })).toBeTruthy()
+      _setEnvelopeKeyForTests(null)
+      if (peer) {
+        expect(await replay()).toBe(0)
+        expect(await getAll(queueGuard())).toMatchObject([{ status: 'failed', sealed: expect.anything() }])
+      } else {
+        fault = 'offline-before-apply'
+        expect(await replay()).toBe(0)
+        fault = 'response-lost'
+        expect(await replay()).toBe(0)
+        fault = 'none'
+        expect(await replay()).toBe(1)
+        expect(await getAll(queueGuard())).toEqual([])
+      }
+      const saved = (await manager.list()).data
+      expect(saved.map((item: any) => item.uid)).toEqual([id])
+      expect(new TextDecoder().decode(await saved[0].getContent())).toContain(peer ? 'Peer edit' : notes ? 'New text' : 'SUMMARY:Revised')
+      if (notes && !peer) expect(saved[0].getMeta().name).toBe('Revised')
+    }
+
+    async function createDraft(type: 'notes' | 'tasks', direct = false) {
       await resetDataCache()
       const core = await vi.importActual<typeof import('@silentsuite/core')>('@silentsuite/core')
       coreMock.listItems.mockImplementation(core.listItems)
@@ -1529,11 +1580,17 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
         useNoteStore.setState({ notes: [] })
       }
       useAuthStore.setState({ hostedPlan: null })
-      useEtebaseStore.setState({ offlineCopy: { generation: 'test', saved: {} }, offlineReplayBlocked: true, retireOfflineBase: vi.fn() })
-      server.offline = true
+      useEtebaseStore.setState({ offlineCopy: { generation: 'test', saved: {} }, offlineReplayBlocked: !direct, retireOfflineBase: vi.fn() })
+      server.offline = !direct
+      if (direct) fault = 'response-lost'
       const { id } = notes
         ? await useNoteStore.getState().createNote({ notebookId: target.uid })
         : await useTaskStore.getState().createTask({ title: 'Private draft', listId: target.uid })
+      return { id, notes, target }
+    }
+
+    it.each(['notes', 'tasks'] as const)('keeps a prepared draft for %s through edits, reload and a lost upload reply', async type => {
+      const { id, notes, target } = await createDraft(type)
       if (notes) {
         const onQueued = vi.fn()
         expect(await useNoteStore.getState().updateNote(id, { title: 'Revised draft', content: 'Private text' }, {

@@ -379,7 +379,7 @@ The **Saved offline, will sync when connected** message at the bottom of the pag
 
 In Safari and other WebKit-based browsers, such as Chrome and Firefox on iPhone, the offline banner adds that the browser can delete edits kept on this device after seven days of browsing without using SilentSuite. See [Text That Was Not Saved](#text-that-was-not-saved).
 
-In the web app, creating a note, moving one to another notebook, saving one as a copy, and deleting a notebook need a connection. While you are offline, **New note**, the **+** on each notebook row and the notebook menu in the editor are turned off, and the page says why. They turn on again when the connection returns. In the Android app, a move works offline and is sent at the next sync.
+With an offline copy ready, you can create a note in an existing notebook you can edit. The note syncs when you reconnect. In the web and Android apps, moving a note, saving it as a copy and deleting a notebook need a connection.
 
 Reloading the web app while offline opens the app ([Offline](./apps/web.md#offline) in the web app guide). It shows your note list only if [the offline copy](./apps/web.md#keep-an-offline-copy-experimental) (Experimental) is on and still within its [time limit](./encryption-explained.md#the-offline-copy-experimental).
 
