@@ -73,6 +73,8 @@ pub struct Occurrence {
     pub labels: Vec<String>,
     /// Only an explicitly chosen zone. A plain UTC instant has none.
     pub own_zone: Option<String>,
+    /// Local contact ID for a matching event in a generated Birthdays calendar.
+    pub birthday_of: Option<String>,
     /// Only positive-length blocks within one day, with no pending edit or guests.
     pub can_move: bool,
     /// Timed spans are in the zone the caller asked for.

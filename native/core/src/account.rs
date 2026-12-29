@@ -1020,6 +1020,7 @@ impl Open {
         } else {
             None
         };
+        view.premium = summary.is_some_and(|a| matches!(a.plan, admission::Plan::Premium | admission::Plan::Legacy));
         view.trial = summary.and_then(|a| a.trial);
         view.ended = summary.and_then(|a| a.ended);
         view.sync.copy_state = if view.is_locked {
@@ -1420,9 +1421,11 @@ fn describe(collection: &Collection, shown: &mut CollectionView) -> bool {
     let name = text(meta.as_ref().and_then(|meta| meta.name()));
     let color = text(meta.as_ref().and_then(|meta| meta.color()));
     // The web app writes the birthdays anew and would overwrite a change.
-    let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly
-        && (shown.kind != Kind::Event || birthdays(collection).is_none());
-    let same = shown.name == name && shown.color == color && shown.can_write == can_write;
+    let marker = (shown.kind == Kind::Event).then(|| birthdays(collection)).flatten();
+    let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly && marker.is_none();
+    let generated = marker == Some(Birthdays::Active);
+    let same = shown.name == name && shown.color == color && shown.can_write == can_write && shown.birthdays == generated;
+    shown.birthdays = generated;
     shown.name = name;
     shown.color = color;
     shown.can_write = can_write;
@@ -1432,6 +1435,8 @@ fn describe(collection: &Collection, shown: &mut CollectionView) -> bool {
 #[derive(Debug, PartialEq, Eq)]
 enum Birthdays {
     Active,
+    /// Protect future formats against edits without inferring contact links.
+    Unknown,
     /// Turned off. Its events stay on the server, and the web app hides it.
     Retired,
 }
@@ -1447,8 +1452,10 @@ fn read_marker(content: &[u8]) -> Option<Birthdays> {
     let is_retired = marker["v"] == 1 && marker["state"] == "retired";
     (marker["type"] == BIRTHDAYS).then_some(if is_retired {
         Birthdays::Retired
-    } else {
+    } else if marker["v"] == 1 && marker["state"] == "active" {
         Birthdays::Active
+    } else {
+        Birthdays::Unknown
     })
 }
 
@@ -1856,7 +1863,7 @@ mod tests {
         assert_eq!(marker("1", "active"), Some(Birthdays::Active));
         assert_eq!(marker("1", "retired"), Some(Birthdays::Retired));
         // What this app does not know is shown, but not changed.
-        assert_eq!(marker("2", "retired"), Some(Birthdays::Active));
+        assert_eq!(marker("2", "retired"), Some(Birthdays::Unknown));
         for other in [
             "",
             "text",

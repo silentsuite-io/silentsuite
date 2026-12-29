@@ -5,6 +5,7 @@
 
 mod account;
 mod admission;
+mod birthdays;
 mod contact;
 mod copy;
 mod days;
