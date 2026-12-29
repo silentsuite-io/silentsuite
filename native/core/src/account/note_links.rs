@@ -206,7 +206,10 @@ impl Open {
                 return Err(Failure::Other);
             }
             let content = contained(|| {
-                if !root.verify().ok()? || root.is_deleted() || root.collection_type().ok()? != COLLECTION {
+                if !root.verify().ok()?
+                    || root.is_deleted()
+                    || root.collection_type().ok()? != COLLECTION
+                {
                     return None;
                 }
                 root.content().ok()
@@ -444,7 +447,9 @@ impl Open {
                 return Ok(true);
             }
             // Continue only after a confirmed batch and visible forward progress.
-            if count >= previous || !self.link_endpoint_current(&destination, Kind::Note, revision)? {
+            if count >= previous
+                || !self.link_endpoint_current(&destination, Kind::Note, revision)?
+            {
                 return Ok(false);
             }
             previous = count;
@@ -610,7 +615,8 @@ mod tests {
         let (_, encoded): (u8, Vec<u8>) = rmp_serde::from_slice(&converted).unwrap();
         use serde::de::IgnoredAny as Skip;
         type ItemHeader = (String, Skip, Skip, Skip, Skip);
-        let (item, ..): (ItemHeader, Skip, Skip, Skip, Skip) = rmp_serde::from_slice(&encoded).unwrap();
+        let (item, ..): (ItemHeader, Skip, Skip, Skip, Skip) =
+            rmp_serde::from_slice(&encoded).unwrap();
         assert_eq!(item.0, fixture["rootUid"].as_str().unwrap());
         assert!(web_cache(&data[..data.len() / 2]).is_none());
     }
