@@ -151,7 +151,7 @@ struct BirthdaySettings: View {
                 Text(language.text("birthdays.premium")).paragraph(.sm)
                     .accessibilityIdentifier("birthdays-premium")
             } else {
-                Toggle(isOn: Binding(get: { owner.lastBirthdays == true }, set: change)) {
+                Toggle(isOn: Binding(get: { owner.lastBirthdays == true }, set: { change($0) })) {
                     Text(language.text("birthdays.title")).line(.sm, .medium)
                 }
                 .toggleStyle(WebCheckbox(box: 20, trailing: true))
