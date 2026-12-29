@@ -1017,7 +1017,7 @@ fn check_birthday_writes(app: &Writer, owner: &SessionState) {
     // Clear the timer from the preceding marker change before seeding the book.
     assert_eq!(step(Refresh), Done);
     other_client(WRITER, &["contacts", "make"], "");
-    let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Robin\r\nBDAY:1980-02-29\r\nEND:VCARD\r\n";
+    let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Robin\r\nPHOTO;ENCODING=b;TYPE=JPEG:/9j/2Q==\r\nBDAY:1980-02-29\r\nEND:VCARD\r\n";
     let person = other_client(WRITER, &["contacts", "add"], card);
     let own = other_client(WRITER, &["generated", "add"], &event("Keep", ""));
     assert_eq!(step(Refresh), More);
