@@ -942,7 +942,7 @@ Check 'the task list' {
     Wait-Line 'Sell the old bike' | Out-Null
 }
 
-function Start-DelayedChange([string] $Trigger) {
+function Start-TaskDraft([string] $Trigger) {
     Open-Section 'Tasks'
     Wait-Line 'Tax return' | Out-Null
     # The demo core delivers the account change three seconds after creating this task.
@@ -950,10 +950,6 @@ function Start-DelayedChange([string] $Trigger) {
     Wait-For 'quick add ready' { (Find-Id 'AddButton').Current.IsEnabled } | Out-Null
     Invoke-Element (Wait-Id 'AddButton')
     Wait-For 'trigger saved' { (Get-Text 'QuickTitle') -eq '' } | Out-Null
-}
-
-function Start-TaskDraft([string] $Trigger) {
-    Start-DelayedChange $Trigger
     Expand-TaskRow 'Tax return'
     Set-Text 'RowDescription' 'Draft in progress'
 }
@@ -996,10 +992,23 @@ Check 'unlocking returns the same draft to the list' {
 function Start-ContactLock([string] $Field) {
     Open-Section 'Contacts'
     Wait-Line 'Ada Lovelace' | Out-Null
-    Start-DelayedChange 'locked later'
-    Open-Section 'Contacts'
-    Open-Line 'Ada Lovelace' $Field
-    if ($Field -eq 'GivenBox') { Set-Text 'MiddleBox' 'Draft in progress' }
+    if ($Field -eq 'GivenBox') {
+        # The demo rejects a save named "locked" and locks immediately. Type the
+        # whole draft before triggering it, independent of UI automation speed.
+        Open-Line 'Ada Lovelace' 'GivenBox'
+        Set-Text 'MiddleBox' 'Draft in progress'
+        Set-Text 'GivenBox' 'locked'
+        Set-Text 'FamilyBox' ''
+        Invoke-Element (Wait-Id 'SaveButton')
+        Wait-Name 'Access is not confirmed yet. Try again later.' | Out-Null
+    } else {
+        # Only the clean preview needs the delayed lock. Stay in Contacts so
+        # the only action after the trigger is opening an already loaded row.
+        Invoke-Element (Wait-Id 'NewButton')
+        Set-Text 'GivenBox' 'locked later'
+        Save-Editor
+        Open-Line 'Ada Lovelace' 'DetailsButton'
+    }
     Wait-Name 'Connect to the internet to see your data.' | Out-Null
     Assert (-not (Find-Name 'Contacts' $types::List) -and -not (Get-Lines 'Choir') -and
         -not (Find-Id 'SearchBox') -and -not (Find-Id 'NewButton') -and -not (Find-Id 'FavoriteContacts')) 'no list or header while locked'
@@ -1037,6 +1046,9 @@ Check 'unlock keeps the contact draft and enables explicit save' {
     Wait-For 'contact actions available again' { (Find-Id 'SaveButton').Current.IsEnabled -and
         (Find-Id 'DeleteButton').Current.IsEnabled } | Out-Null
     Assert ((Get-Text 'MiddleBox') -eq 'Draft in progress') 'the draft survived unlock'
+    Assert ((Get-Text 'GivenBox') -eq 'locked' -and (Get-Text 'FamilyBox') -eq '') 'rejected name stays in the draft'
+    Set-Text 'GivenBox' 'Ada'
+    Set-Text 'FamilyBox' 'Lovelace'
     Save-Editor
     Open-Line 'Ada Lovelace' 'GivenBox'
     Assert ((Get-Text 'MiddleBox') -eq 'Draft in progress') 'saved after unlock'
@@ -2149,6 +2161,37 @@ Check 'contact selection and navigation protect the open draft' {
     Choose-Page 'Calendar'
     Wait-Event 'Stand-up' | Out-Null
     Assert (-not (Find-Id 'DetailsButton')) 'clean preview released on navigation'
+}
+
+Check 'a favorite change refreshes open fields before saving a contact' {
+    Open-Section 'Contacts'
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Assert (Test-On 'FavoriteBox') 'Ada starts as a favorite'
+    Invoke-Element (Wait-Name 'Remove Ada Lovelace from favorites' $types::Button)
+    Wait-For 'open fields show the saved star' {
+        (Find-Id 'MiddleBox').Current.IsEnabled -and -not (Test-On 'FavoriteBox')
+    } | Out-Null
+    Set-Text 'MiddleBox' 'First edit'
+    Invoke-Element (Wait-Name 'Add Ada Lovelace to favorites' $types::Button)
+    Wait-Name 'Save or close this contact before leaving it.' | Out-Null
+    Assert ((Get-Text 'MiddleBox') -eq 'First edit' -and -not (Test-On 'FavoriteBox')) 'dirty fields resist a second star'
+    Save-Editor
+    Open-Line 'Ada Lovelace' 'DetailsButton'
+    Wait-Name 'Middle name: First edit' | Out-Null
+    Assert (-not (Find-Name 'Favorite: Yes')) 'unstar and first edit saved together'
+
+    # Take the first available Edit action without waiting for the preview or list to update.
+    Invoke-Element (Wait-Name 'Add Ada Lovelace to favorites' $types::Button)
+    Invoke-Element (Wait-For 'Edit available after the star' {
+        $edit = Find-Id 'DetailsButton'
+        if ($edit.Current.IsEnabled) { $edit }
+    })
+    Wait-Id 'MiddleBox' | Out-Null
+    Assert (Test-On 'FavoriteBox') 'immediate Edit uses the new favorite state'
+    Set-Text 'MiddleBox' 'Second edit'
+    Save-Editor
+    Open-Line 'Ada Lovelace' 'GivenBox'
+    Assert ((Get-Text 'MiddleBox') -eq 'Second edit' -and (Test-On 'FavoriteBox')) 'immediate Edit saved against the new revision'
 }
 
 Check 'the contact list' {

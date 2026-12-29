@@ -324,7 +324,9 @@ public sealed partial class MainPage : UserControl
         if (change == CoreChange.Contacts) Contacts.RefreshPreview();
         if (change == CoreChange.Tasks) ShowPlanning(reload: true);
         // After signing in again, what was open is only there again once it was read.
-        if (change is not (CoreChange.Session or CoreChange.Sync)) Editor?.OnAccessChanged();
+        // Inline contacts also need revision and photo refreshes, handled above.
+        if (change is not (CoreChange.Session or CoreChange.Sync) && Editor != Contacts.InlineEditor)
+            Editor?.OnAccessChanged();
         if (change == CoreChange.Sync) LoadSync();
     }
 
@@ -441,16 +443,19 @@ public sealed partial class MainPage : UserControl
         MoveWarning.IsOpen = true;
     }
 
-    internal void Edit(EditorForm form, string? replaces = null, bool focusFirst = true)
+    internal void Edit(EditorForm form, string? replaces = null, bool refreshingContact = false)
     {
-        HideWelcomeEntry();
+        if (!refreshingContact) HideWelcomeEntry();
         if (WelcomePage is not null || PlanningBusy) return;
-        Planner.Cancel();
-        Problem.IsOpen = false;
+        if (!refreshingContact)
+        {
+            Planner.Cancel();
+            Problem.IsOpen = false;
+        }
         form.LabelInput?.Connect(this);
         if (form is NoteForm note) note.PreviewPage = this;
         if (form is EventForm events && replaces is null) events.Connect(this);
-        var editor = new ItemEditor(core, form, replaces, focusFirst);
+        var editor = new ItemEditor(core, form, replaces, focusFirst: !refreshingContact);
         if (IsLocked) editor.SetContactLocked(true);
         // An answer may come after the user has left this editor and opened another one.
         editor.Closed += () => Unless(Editor != editor, CloseEditor);
@@ -467,6 +472,7 @@ public sealed partial class MainPage : UserControl
             {
                 if (IsLocked && Contacts.InlineEditor == editor) ShowAccount();
             };
+            if (refreshingContact && Contacts.InlineEditor is { } previous) editor.KeepContactPosition(previous);
             Contacts.Host(editor);
             if (IsLocked) ShowAccount();
             return;

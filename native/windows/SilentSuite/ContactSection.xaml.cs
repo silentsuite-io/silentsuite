@@ -18,6 +18,7 @@ public sealed partial class ContactSection : Section
     private Dictionary<string, int>? counts; // Of all contacts, by address book.
     private int latestRequest;
     private int openRequest;
+    private readonly Dictionary<string, Task> favoritesInFlight = [];
 
     internal const string DraftWarning = "Save or close this contact before leaving it.";
     internal bool HasLockedDraft => Page.IsLocked && InlineEditor?.HasUnsavedText == true;
@@ -64,14 +65,13 @@ public sealed partial class ContactSection : Section
 
     internal bool Leave()
     {
-        openRequest++;
-        if (InlineEditor is not { } editor) return true;
-        if (!editor.CanLeaveContact)
+        if (InlineEditor is { CanLeaveContact: false } editor)
         {
-            Page.Tell(DraftWarning);
+            if (!editor.IsSaving) Page.Tell(DraftWarning);
             return false;
         }
-        Page.CloseEditor();
+        openRequest++;
+        if (InlineEditor is not null) Page.CloseEditor();
         return true;
     }
 
@@ -124,7 +124,8 @@ public sealed partial class ContactSection : Section
 
     internal override void OnEditorClosed()
     {
-        if (!Page.IsLocked && !Lines.Focus(List, lastOpened)) base.OnEditorClosed();
+        if (!Page.IsLocked && SearchBox.FocusState == FocusState.Unfocused && !Lines.Focus(List, lastOpened))
+            base.OnEditorClosed();
         lastOpened = null;
     }
 
@@ -185,14 +186,19 @@ public sealed partial class ContactSection : Section
             Page.Try(() => ReadContact(id, current));
     }
 
-    private async Task ReadContact(string id, ItemEditor? previous)
+    private async Task ReadContact(string id, ItemEditor? previous, bool afterFavorite = false)
     {
         var request = ++openRequest;
         var owner = Page.TaskSession;
         bool CanOpen() => request == openRequest && IsLoaded && !Page.IsLocked &&
             ReferenceEquals(owner, Page.TaskSession) && (previous is null
                 ? !Page.IsEditing && lines.Any(line => line.Id == id)
-                : InlineEditor == previous && previous.CanRefreshContact);
+                : InlineEditor == previous && (afterFavorite ? !previous.HasUnsavedText : previous.CanRefreshContact));
+        if (!afterFavorite && favoritesInFlight.TryGetValue(id, out var pending))
+        {
+            await pending;
+            if (!CanOpen()) return;
+        }
         ContactDetails details;
         try { details = await Core.ContactDetails(id); }
         catch (CoreException.NotFound) when (previous is not null)
@@ -200,13 +206,13 @@ public sealed partial class ContactSection : Section
             if (CanOpen()) Page.CloseEditor();
             return;
         }
-        if (!CanOpen() || previous?.MatchesContact(details) == true) return;
+        if (!CanOpen() || (!afterFavorite && previous?.MatchesContact(details) == true)) return;
         var photo = await Core.ContactPhoto(id);
         if (!CanOpen()) return;
         lastOpened = id;
         var form = new ContactForm(Core, Collections, details, details.Draft, new PhotoEdit.Keep(), photo);
         if (previous is null || previous.ContactPreview) form.ShowPreview();
-        Page.Edit(form, focusFirst: previous is null);
+        Page.Edit(form, refreshingContact: previous is not null);
     }
 
     private void OnNew(object sender, RoutedEventArgs e)
@@ -227,17 +233,47 @@ public sealed partial class ContactSection : Section
         if (ContactHeader.Visibility == Visibility.Visible && (!Page.IsEditing || InlineEditor is not null)) SearchBox.Focus(FocusState.Keyboard);
     }
 
-    private async void OnFavorite(object sender, RoutedEventArgs e)
+    private void OnFavorite(object sender, RoutedEventArgs e)
     {
         var button = (Button)sender;
         if (button.Tag is not ContactLine line || Page.IsLocked || (Page.IsEditing && InlineEditor is null)) return;
-        if (InlineEditor is { CanLeaveContact: false })
+        if (favoritesInFlight.ContainsKey(line.Id) || IsChanging(line.Id, line.Revision)) return;
+        if (InlineEditor is { CanLeaveContact: false } editor)
         {
-            Page.Tell(DraftWarning);
+            if (!editor.IsSaving) Page.Tell(DraftWarning);
             return;
         }
-        await SaveOnce(line.Id, line.Revision, line.Name,
-            () => Core.SetContactFavorite(line.Id, line.Revision, !line.IsFavorite));
+        Page.Try(() => ChangeFavorite(line));
+    }
+
+    private async Task ChangeFavorite(ContactLine line)
+    {
+        // The star writes a new revision. Never let Edit, Save or Delete use the
+        // old one, even if the notification arrives before the write returns.
+        var owner = Page.TaskSession;
+        var current = lastOpened == line.Id ? InlineEditor : null;
+        if (InlineEditor is null || current is not null) openRequest++;
+        current?.SetContactFavoriteBusy(true);
+        try
+        {
+            var pending = SaveOnce(line.Id, line.Revision, line.Name,
+                () => Core.SetContactFavorite(line.Id, line.Revision, !line.IsFavorite));
+            favoritesInFlight.Add(line.Id, pending);
+            await pending;
+            if (current is not null && InlineEditor == current && IsLoaded && !Page.IsLocked &&
+                ReferenceEquals(owner, Page.TaskSession))
+                await ReadContact(line.Id, current, afterFavorite: true);
+        }
+        finally
+        {
+            favoritesInFlight.Remove(line.Id);
+            // A failed or superseded read must not leave the stale editor enabled.
+            if (current is not null && InlineEditor == current)
+            {
+                if (current.HasUnsavedText) current.SetContactFavoriteBusy(false);
+                else Page.CloseEditor();
+            }
+        }
     }
 
     // Photos are read only for the lines on screen.

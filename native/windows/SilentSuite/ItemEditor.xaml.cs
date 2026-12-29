@@ -2,6 +2,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -131,8 +132,38 @@ public sealed partial class ItemEditor : UserControl
 
     internal LabelEditor? Labels => form.LabelInput;
 
-    internal bool CanLeaveContact => form is ContactForm { PickingPhoto: false } && !isBusy &&
+    internal bool CanLeaveContact => form is ContactForm { PickingPhoto: false, FieldMenu: null } && !isBusy &&
         !Messages.IsAsking && !HasUnsavedText;
+
+    internal void SetContactFavoriteBusy(bool busy) => SetBusy(busy);
+
+    internal void KeepContactPosition(ItemEditor previous)
+    {
+        var offset = previous.EditorScroll.VerticalOffset;
+        var focused = previous.XamlRoot is null ? null : FocusManager.GetFocusedElement(previous.XamlRoot);
+        Control? target = focused == previous.CloseButton ? CloseButton :
+            focused == previous.SaveButton ? SaveButton :
+            focused == previous.DeleteButton ? DeleteButton :
+            focused == previous.form.FirstField ? form.FirstField : null;
+        if (target is null && focused is UIElement child)
+        {
+            // Selectable detail text may have focus but no corresponding row
+            // after a refresh. Keep keyboard navigation inside the same card.
+            for (DependencyObject? element = child; element is not null; element = VisualTreeHelper.GetParent(element))
+            {
+                if (element != previous) continue;
+                target = form.FirstField;
+                break;
+            }
+        }
+        Loaded += Restore;
+        void Restore(object sender, RoutedEventArgs args)
+        {
+            Loaded -= Restore;
+            if (target is not null && !target.Focus(FocusState.Programmatic)) CloseButton.Focus(FocusState.Programmatic);
+            EditorScroll.ChangeView(null, offset, null, true);
+        }
+    }
 
     internal bool ContactPreview => form is ContactForm { Previewing: true };
     internal bool CanRefreshContact => CanLeaveContact && (ContactPreview || !form.CanWrite);
@@ -380,13 +411,12 @@ public sealed partial class ItemEditor : UserControl
     // read-only, so nothing was typed yet.
     internal async void OnAccessChanged()
     {
-        // ContactSection refreshes both the revision and access without moving focus.
-        if (form is ContactForm || form.CanWrite || replaces is not null || isLookingAgain) return;
+        if (contactLocked || form.CanWrite || replaces is not null || isLookingAgain) return;
         isLookingAgain = true;
         try
         {
             var stored = await form.ReadStored();
-            if (stored.CanWrite) Reopened?.Invoke(stored.Open());
+            if (!contactLocked && stored.CanWrite) Reopened?.Invoke(stored.Open());
         }
         catch (CoreException)
         {
