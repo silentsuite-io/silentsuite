@@ -1856,6 +1856,16 @@ mod tests {
 
     #[test]
     fn a_birthdays_calendar_is_known_by_its_marker() {
+        let data = include_str!("../../../contracts/birthday-calendar/v1-vectors.json");
+        let vectors: serde_json::Value = serde_json::from_str(data).unwrap();
+        for row in vectors["marker"].as_array().unwrap() {
+            let state = match read_marker(row["content"].as_str().unwrap().as_bytes()) {
+                Some(Birthdays::Active) => Some("active"),
+                Some(Birthdays::Retired) => Some("retired"),
+                Some(Birthdays::Unknown) | None => None,
+            };
+            assert_eq!(state, row["state"].as_str());
+        }
         let marker = |v: &str, state: &str| {
             let text = format!(r#"{{"type":"silentsuite.birthdays","v":{v},"state":"{state}"}}"#);
             read_marker(text.as_bytes())

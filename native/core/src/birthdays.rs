@@ -113,6 +113,9 @@ mod tests {
                     let output = entry.content(id);
                     assert!(output.lines().all(|l| l.len() <= 75));
                     assert!(matches(&output));
+                    // Compare the writer with the shared canonical example independently of matches().
+                    let unfold = |s: &str| s.replace("\r\n ", "");
+                    assert_eq!(unfold(&output), unfold(row["ics"][0].as_str().unwrap()));
                     for stored in row["ics"].as_array().unwrap() {
                         assert!(matches(stored.as_str().unwrap()), "{}", row["case"]);
                     }
