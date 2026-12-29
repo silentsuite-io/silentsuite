@@ -400,6 +400,27 @@ final class NoteTests: AppTestCase {
         XCTAssertTrue(all.isSelected)
     }
 
+    func testSearchKeepsKeyboardThroughTheEditorsOwnSave() {
+        let app = launchDemo()
+        app.buttons["Notes"].click()
+        let plan = noteRow("Planning", in: app)
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        plan.click()
+        let edit = app.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        replaceTitle("Saved during search", in: app)
+        let search = app.textFields["search"]
+        search.click()
+        app.typeText("sa")
+        XCTAssertTrue(noteRow("Saved during search", in: app).waitForExistence(timeout: 8))
+        // No second click. Typing must still reach the same field.
+        app.typeText("ved")
+        XCTAssertEqual(search.value as? String, "saved")
+        XCTAssertEqual(titleField(app).value as? String, "Saved during search")
+    }
+
     func testSwitchingRowsSavesTheEditorAndKeepsRefusedText() {
         let app = launchDemo()
         app.buttons["Notes"].click()

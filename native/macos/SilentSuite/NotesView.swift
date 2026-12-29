@@ -57,13 +57,18 @@ struct NotesView: View {
                 HStack(spacing: 16) {
                     // On resize, remove only the list. The editor keeps its draft and pending save.
                     if !model.isLocked && (!editing || proxy.size.width >= notesSplitWidth) {
-                        // Only the list and preview are rebuilt by sync, including our own saves.
+                        // A save refreshes results without replacing the focused search field.
                         NotesContent(model: model, state: state, sawNotebook: $sawNotebook, opened: opened)
-                            .id(model.notesGeneration)
+                            .id(ObjectIdentifier(model.preferences))
                             .frame(width: editing ? 320 : nil)
                     }
                     if let target = state.noteInPane {
                         NoteEditor(model: model, state: state, target: target, inline: true)
+                    }
+                }
+                .onChange(of: editing) { wasEditing, isEditing in
+                    if wasEditing && !isEditing && proxy.size.width < notesSplitWidth {
+                        reading = nil
                     }
                 }
             }
@@ -121,7 +126,7 @@ private struct NotesContent: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: retry) {
+        .task(id: [retry, model.notesGeneration]) {
             failed = false
             do {
                 let generation = model.notesGeneration
@@ -154,6 +159,11 @@ private struct NoteBrowser: View {
     @FocusState private var listFocused: Bool
     @AccessibilityFocusState private var spokenRow: String?
 
+    private struct Refresh: Equatable {
+        let query: Query
+        let generation: Int
+    }
+
     private struct Query: Equatable {
         let search: String
         let ids: [String]
@@ -166,6 +176,7 @@ private struct NoteBrowser: View {
 
     var body: some View {
         let request = query
+        let refresh = Refresh(query: request, generation: model.notesGeneration)
         GeometryReader { proxy in
             let editing = state.noteInPane != nil
             let wide = editing || proxy.size.width >= notesSplitWidth
@@ -212,18 +223,18 @@ private struct NoteBrowser: View {
                 if !wide { opened = nil }
             }
         }
-        .task(id: request) {
+        .task(id: refresh) {
             guard !Task.isCancelled else { return }
             // A save rebuilds the list. Keep the requested row through that
             // reload, then verify it is still in the refreshed search below.
-            if loaded != nil { opened = nil }
+            if let loaded, loaded != request { opened = nil }
             selection = nil
             loaded = nil
             shown = []
             failed = false
             do {
                 let entries = try await model.client.notes(search: request.search, notebookIds: request.ids)
-                guard !Task.isCancelled, request == query else { return }
+                guard !Task.isCancelled, request == query, refresh.generation == model.notesGeneration else { return }
                 if let id = opened, !entries.contains(where: { $0.id == id }) { opened = nil }
                 shown = entries
                 loaded = request

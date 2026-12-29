@@ -224,6 +224,11 @@ struct EditorFrame<Fields: View>: View {
         isSigningIn || editor.choosingLabelColor || editor.choosingEventZone || editor.window.isAskingToQuit
     }
 
+    private var editingStoredTask: Bool {
+        if case .some(.task) = editor.window.editor { return true }
+        return isStored
+    }
+
     private var taskHeader: some View {
         HStack(spacing: 8) {
             if editor.canWrite {
@@ -255,7 +260,7 @@ struct EditorFrame<Fields: View>: View {
         .padding(.horizontal, 16)
         .frame(height: 52)
         .overlay {
-            Text(isStored ? "Edit Task" : "New Task")
+            Text(editingStoredTask ? "Edit Task" : "New Task")
                 .line(.sm, .semibold)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("task-heading")
@@ -313,7 +318,7 @@ struct EditorFrame<Fields: View>: View {
             if isStored && editor.canWrite {
                 Button("Delete", role: .destructive, action: delete)
                     .buttonStyle(WebButton(kind: .danger))
-                    .disabled(!canSend || movingTask)
+                    .disabled(!canSend)
             }
             Spacer()
             if editor.isBusy { ProgressView().controlSize(.small) }
