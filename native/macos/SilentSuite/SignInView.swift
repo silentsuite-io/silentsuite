@@ -2,7 +2,13 @@
 import SwiftUI
 
 struct SignInView: View {
-    let client: CoreClient
+    let model: AppModel
+    let state: WindowState
+    private var client: CoreClient { model.client }
+    @State private var owner: AccountPreferences
+    @State private var initialSession: SessionState?
+    @State private var confirmingDelete = false
+    private var reviewing: Bool { confirmingDelete || state.deletingKeptChanges }
     private let editorSession: SessionState?
     private let selectTheme: ((Theme) -> Void)?
     @Environment(\.colorScheme) private var scheme
@@ -27,9 +33,13 @@ struct SignInView: View {
 
     private enum Field { case server, username, password, code }
 
-    init(client: CoreClient, selectTheme: ((Theme) -> Void)? = nil, session: SessionState? = nil, editing: Bool = false,
+    init(model: AppModel, state: WindowState, selectTheme: ((Theme) -> Void)? = nil, editing: Bool = false,
          isCovered: Bool = false, close: (() -> Void)? = nil) {
-        self.client = client
+        self.model = model
+        self.state = state
+        let session = model.session
+        _owner = State(initialValue: model.preferences)
+        _initialSession = State(initialValue: session)
         self.selectTheme = selectTheme
         editorSession = editing ? session : nil
         self.isCovered = isCovered
@@ -41,23 +51,38 @@ struct SignInView: View {
         }
     }
 
+    private var reviewSession: SessionState? {
+        guard case .ended(let name, let address, let hosted) = initialSession,
+              initialSession == model.session, owner === model.preferences, !owner.signingOut,
+              !model.isLocked, model.sync != nil, !isBusy, !needsCode,
+              username == name, isOwnServer != hosted, hosted || server == address else { return nil }
+        return initialSession
+    }
+
     var body: some View {
         Group {
             if let selectTheme {
                 page(selectTheme)
             } else {
                 // A session that ended can also be reopened in a small sheet above an editor.
-                VStack(spacing: 16) {
-                    Logo(size: 72)
+                VStack(spacing: 12) {
+                    Logo(size: 40)
                     if !AppInfo.hint.isEmpty { Text(AppInfo.hint) }
+                    if let session = reviewSession {
+                        KeptChangesNotice(model: model, state: state, session: session,
+                                          editing: editorSession != nil, confirming: $confirmingDelete) {
+                            reviewSession == session
+                        }
+                    }
                     Form {
                         if needsCode { codeFields } else { accountFields }
                     }
-                    .disabled(isBusy)
+                    .disabled(isBusy || reviewing)
                     errorMessage
                     actions
                 }
-                .frame(width: 340)
+                .interactiveDismissDisabled(isBusy || reviewing)
+                .frame(width: 400)
                 .padding(24)
                 .background(Look.background)
             }
@@ -280,21 +305,25 @@ struct SignInView: View {
                     .keyboardShortcut(.cancelAction)
             } else if let close {
                 Button("Cancel", action: close)
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(reviewing ? nil : .cancelAction)
                     .accessibilityIdentifier("cancel-sign-in")
             }
-            Button { Task { await submit() } } label: {
+            Button {
+                guard !isBusy, !reviewing, !state.isAskingToQuit else { return }
+                isBusy = true
+                Task { await submit() }
+            } label: {
                 Text(close != nil ? "Sign In" : isOwnServer ? "Log in to own server" : "Log in")
                     .frame(maxWidth: close == nil ? .infinity : nil)
             }
             .buttonStyle(WebButton(kind: .main))
-            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(reviewing ? nil : .defaultAction)
             .disabled(!isComplete)
             .accessibilityLabel("Sign In")
             .accessibilityInputLabels([Text(isOwnServer ? "Log in to own server" : "Log in"), Text("Sign In")])
             .accessibilityIdentifier("submit")
         }
-        .disabled(isBusy || isCovered)
+        .disabled(isBusy || isCovered || reviewing)
     }
 
     @ViewBuilder private var accountFields: some View {
@@ -377,6 +406,8 @@ struct SignInView: View {
     }
 
     private func submit() async {
+        defer { isBusy = false }
+        guard !reviewing else { return }
         showsPassword = false
         // The open editor keeps its draft and destination from the previous session.
         if case .ended(let owner, let address, let hosted) = editorSession,
@@ -384,9 +415,7 @@ struct SignInView: View {
             problem = String(localized: "Use the same account and server to continue editing. Sign out first to switch accounts.")
             return
         }
-        isBusy = true
         problem = nil
-        defer { isBusy = false }
         do {
             if needsCode {
                 focus = nil

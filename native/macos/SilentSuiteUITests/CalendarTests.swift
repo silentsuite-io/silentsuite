@@ -993,6 +993,95 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
     }
 
+    func testEndedSessionReviewsOnlyThisAccountAndDefaultsToCancel() {
+        let app = launchDemo()
+        create("waiting for plan", in: app)
+        saveWithoutAnswer(in: app)
+        endSession(whileEditing: "Zahnarzt Müller", in: app)
+        app.sheets.buttons["Sign In"].firstMatch.click()
+        let count = text("Sign in to the same account to send 1 pending change.", in: app)
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        let review = app.buttons["kept-delete-now"]
+        XCTAssertFalse(review.exists)
+        XCTAssertFalse(app.staticTexts["kept-temporary"].exists)
+        app.buttons["cancel-sign-in"].click()
+        XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(titleField(app).value as? String, "ended")
+        app.sheets.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+
+        let signIn = app.buttons["Sign In"].firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 5))
+        signIn.click()
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        XCTAssertTrue(count.exists)
+        XCTAssertTrue(app.staticTexts["kept-date"].exists)
+        // Only the demo account is shown. No credentials have been entered.
+        screenshot(app, "ended-kept-changes")
+        let name = app.textFields["username"]
+        type("another", into: name)
+        XCTAssertTrue(count.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(review.exists)
+        type("demo@example.com", into: name)
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+
+        let delete = app.buttons["kept-delete"]
+        for key in [XCUIKeyboardKey.return, .escape] {
+            review.click()
+            XCTAssertTrue(delete.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["kept-cancel"].isEnabled)
+            XCTAssertFalse(name.isEnabled)
+            XCTAssertFalse(app.buttons["cancel-sign-in"].isEnabled)
+            app.typeKey(key, modifierFlags: [])
+            XCTAssertTrue(review.waitForExistence(timeout: 5))
+            XCTAssertTrue(count.exists)
+        }
+        review.click()
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.click()
+        XCTAssertTrue(text("The kept changes were deleted from this device.", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(count.exists)
+        XCTAssertFalse(review.exists)
+        XCTAssertTrue(app.secureTextFields["password"].isEnabled)
+        app.buttons["cancel-sign-in"].click()
+        XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5))
+        signIn.click()
+        XCTAssertTrue(app.buttons["submit"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["kept-title"].exists)
+        XCTAssertFalse(app.staticTexts["kept-result"].exists)
+    }
+
+    func testEndedSessionWarnsAboutTemporaryChanges() {
+        let app = launchDemo()
+        changeAccount(to: "temporary", server: "https://sync.example.com", remember: false, in: app)
+        create("waiting for plan", in: app)
+        saveWithoutAnswer(in: app)
+        endSession(whileEditing: "Zahnarzt Müller", in: app)
+        app.sheets.buttons["Sign In"].firstMatch.click()
+        XCTAssertTrue(text("1 change is temporary and will be lost if you quit now.", in: app)
+            .waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["kept-delete-now"].exists)
+        XCTAssertTrue(app.secureTextFields["password"].isEnabled)
+    }
+
+    func testLockedEndedSessionStillOffersSignInWithoutKeptChanges() {
+        let app = launchDemo()
+        create("waiting for plan", in: app)
+        saveWithoutAnswer(in: app)
+        create("locked and ended later", in: app)
+        save(in: app)
+        let signIn = app.buttons["Sign In"].firstMatch
+        XCTAssertTrue(signIn.waitForExistence(timeout: 20))
+        XCTAssertTrue(app.buttons["Try Again"].exists)
+        signIn.click()
+        let password = app.secureTextFields["password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 5))
+        XCTAssertTrue(password.isEnabled)
+        XCTAssertFalse(app.staticTexts["kept-title"].exists)
+        XCTAssertFalse(app.buttons["kept-delete-now"].exists)
+    }
+
     func testOtherAccountWhileChangesWait() {
         let app = launchDemo()
         create("unconfirmed", in: app)

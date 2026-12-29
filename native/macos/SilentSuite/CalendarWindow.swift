@@ -167,7 +167,7 @@ struct CalendarWindow: View {
                 .interactiveDismissDisabled()
         }
         .sheet(isPresented: $state.isSigningInAgain) {
-            SignInView(client: model.client, session: model.session, editing: state.editingTaskRow || model.preferences.value?.unsent == true,
+            SignInView(model: model, state: state, editing: state.editingTaskRow || model.preferences.value?.unsent == true,
                        isCovered: state.isAskingToQuit) {
                 state.isSigningInAgain = false
             }

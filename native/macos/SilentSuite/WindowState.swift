@@ -88,11 +88,11 @@ final class WindowState {
         canLeavePage(model, closing: nil)
     }
 
-    func canLeavePage(_ model: AppModel, closing target: EditorTarget?) -> Bool {
+    func canLeavePage(_ model: AppModel, closing target: EditorTarget?, reauthenticating: Bool = false) -> Bool {
         editor == target && !editorHasChanges && !hasQuickTaskDraft &&
             listEditing.field == nil && !listEditing.busy && listConfirmation == nil &&
             firstImport == nil && importSelection == nil && model.importID == nil &&
-            !choosingFreePlan && model.offlineCopyTarget == nil && !isSigningInAgain &&
+            !choosingFreePlan && model.offlineCopyTarget == nil && isSigningInAgain == reauthenticating &&
             !isAskingToQuit && !isChecking && changing.isEmpty
     }
 
@@ -102,6 +102,7 @@ final class WindowState {
     var sendingInvitation = false
     var changingBirthdays = false
     var changingNoteLinks = false
+    var deletingKeptChanges = false
     var linkedNote: (owner: ObjectIdentifier, id: String)?
     var linkedContact: (owner: ObjectIdentifier, id: String)?
     // The modal sheet must stay interactive until recovery codes have been acknowledged.
@@ -118,7 +119,7 @@ final class WindowState {
     }
 
     var contentBlocked: Bool { choosingFreePlan || planningBusy || sendingInvitation || changingBirthdays || changingNoteLinks }
-    var navigationBlocked: Bool { contentBlocked || securitySheet != nil }
+    var navigationBlocked: Bool { contentBlocked || securitySheet != nil || deletingKeptChanges }
     var hasQuickTaskDraft = false
     var area = WindowArea.calendar {
         didSet {

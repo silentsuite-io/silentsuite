@@ -62,7 +62,7 @@ private struct RootView: View {
             case .opening:
                 StartView()
             case .signedOut:
-                SignInView(client: model.client, selectTheme: { state.choose($0, model.settings) })
+                SignInView(model: model, state: state, selectTheme: { state.choose($0, model.settings) })
             case .signedIn, .ended:
                 // A list-preference retry must not unmount an editor or an unacknowledged receipt.
                 if model.listChoices.ready || model.listChoices.failed || model.hasEnded || model.isLocked ||
@@ -175,7 +175,7 @@ private struct MenuCommands: Commands {
             SettingsLink { Text(state.language.string("Reminders") + "…") }
                 .keyboardShortcut(",", modifiers: [.command, .option])
                 .disabled(state.planningBusy || state.sendingInvitation || state.changingBirthdays ||
-                          state.changingNoteLinks || state.securitySheet != nil ||
+                          state.changingNoteLinks || state.securitySheet != nil || state.deletingKeptChanges ||
                           model.importID != nil || state.firstImport != nil)
         }
         CommandGroup(replacing: .appTermination) {

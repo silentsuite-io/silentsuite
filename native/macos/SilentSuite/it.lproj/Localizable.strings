@@ -463,3 +463,15 @@
 "Hide sync details" = "Nascondi dettagli sincronizzazione";
 "Sync details are unavailable." = "Dettagli della sincronizzazione non disponibili.";
 "You can copy these details into a report. Nothing is sent automatically." = "Puoi copiare questi dettagli in una segnalazione. Non viene inviato nulla in automatico.";
+
+"kept.title" = "Modifiche conservate su questo dispositivo";
+"kept.observed %@" = "Il %@ questo Mac ha rilevato che la sessione era terminata.";
+"kept.single" = "Accedi allo stesso account per inviare 1 modifica in sospeso.";
+"kept.multiple %lld" = "Accedi allo stesso account per inviare %lld modifiche in sospeso.";
+"kept.loss" = "1 modifica è temporanea e andrà persa se esci ora dall’app.";
+"kept.losses %lld" = "%lld modifiche sono temporanee e andranno perse se esci ora dall’app.";
+"kept.deleteNow" = "Elimina ora";
+"kept.confirm" = "Eliminare tutte le modifiche in sospeso da questo Mac? L’operazione è irreversibile.";
+"kept.delete" = "Elimina";
+"kept.deleted" = "Le modifiche conservate sono state eliminate da questo dispositivo.";
+"kept.failed" = "Non è stato possibile eliminare le modifiche conservate. Controllale prima di riprovare.";

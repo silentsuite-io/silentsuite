@@ -463,3 +463,15 @@
 "Hide sync details" = "Sync-Details ausblenden";
 "Sync details are unavailable." = "Sync-Details sind nicht verfügbar.";
 "You can copy these details into a report. Nothing is sent automatically." = "Du kannst diese Angaben in eine Meldung kopieren. Es wird nichts automatisch gesendet.";
+
+"kept.title" = "Änderungen auf diesem Gerät aufbewahrt";
+"kept.observed %@" = "Dieser Mac hat am %@ festgestellt, dass deine Sitzung beendet war.";
+"kept.single" = "Melde dich mit demselben Konto an, um 1 ausstehende Änderung zu senden.";
+"kept.multiple %lld" = "Melde dich mit demselben Konto an, um %lld ausstehende Änderungen zu senden.";
+"kept.loss" = "1 Änderung ist nur vorübergehend gespeichert und geht beim Beenden der App verloren.";
+"kept.losses %lld" = "%lld Änderungen sind nur vorübergehend gespeichert und gehen beim Beenden der App verloren.";
+"kept.deleteNow" = "Jetzt löschen";
+"kept.confirm" = "Alle ausstehenden Änderungen von diesem Mac löschen? Das lässt sich nicht rückgängig machen.";
+"kept.delete" = "Löschen";
+"kept.deleted" = "Die aufbewahrten Änderungen wurden von diesem Gerät gelöscht.";
+"kept.failed" = "Die aufbewahrten Änderungen konnten nicht gelöscht werden. Prüfe sie vor einem weiteren Versuch.";

@@ -99,7 +99,7 @@ struct NoteEditor: View {
             if !covered && note.problem == nil { Task { await note.flush() } }
         }
         .sheet(isPresented: $signingIn) {
-            SignInView(client: note.model.client, session: note.model.session, editing: true,
+            SignInView(model: note.model, state: state, editing: true,
                        isCovered: state.isAskingToQuit) { signingIn = false }
         }
         .confirmationDialog("Discard unsaved edits?", isPresented: $discard) {

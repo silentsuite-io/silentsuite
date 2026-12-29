@@ -463,3 +463,15 @@
 "Hide sync details" = "Hide sync details";
 "Sync details are unavailable." = "Sync details are unavailable.";
 "You can copy these details into a report. Nothing is sent automatically." = "You can copy these details into a report. Nothing is sent automatically.";
+
+"kept.title" = "Changes kept on this device";
+"kept.observed %@" = "This Mac detected the end of your session on %@.";
+"kept.single" = "Sign in to the same account to send 1 pending change.";
+"kept.multiple %lld" = "Sign in to the same account to send %lld pending changes.";
+"kept.loss" = "1 change is temporary and will be lost if you quit now.";
+"kept.losses %lld" = "%lld changes are temporary and will be lost if you quit now.";
+"kept.deleteNow" = "Delete now";
+"kept.confirm" = "Delete all pending changes from this Mac? This can’t be undone.";
+"kept.delete" = "Delete";
+"kept.deleted" = "The kept changes were deleted from this device.";
+"kept.failed" = "The kept changes couldn’t be deleted. Check the changes before trying again.";
