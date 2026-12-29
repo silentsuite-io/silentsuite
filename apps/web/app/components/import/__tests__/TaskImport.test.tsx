@@ -432,6 +432,39 @@ describe('TaskImport Todoist due time of day', () => {
   })
 })
 
+describe('TaskImport Todoist rows that are not tasks', () => {
+  const HEADER = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT'
+
+  beforeEach(() => {
+    mocks.importTasks.mockReset().mockResolvedValue(2)
+    mocks.onImportComplete.mockReset()
+  })
+
+  it('adds comments to the task above them and leaves out layout rows', async () => {
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const csv = [
+      HEADER,
+      'meta,view_style=board,,,,,,,,,,',
+      'note,Comment without a task,,,,me,,,,,,',
+      'task,Order valves,Two of them,4,1,me,,,,,,',
+      'note,"Call the vendor, then order",,,,me,,,,,,',
+      'note,Vendor is closed on Monday,,,,me,,,,,,',
+      'task,Check the flange,,4,1,me,,,,,,',
+      'note,Use the new gauge,,,,me,,,,,,',
+      'section,Later,,,,,,,,,,',
+      'note,Comment on a section,,,,me,,,,,,',
+    ].join('\n')
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File([csv], 'todoist.csv', { type: 'text/csv' })] } })
+    fireEvent.click(await screen.findByRole('button', { name: /^Import \d+ tasks$/ }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+
+    expect((mocks.importTasks.mock.calls[0]![0] as NewTask[]).map(({ title, description }) => ({ title, description }))).toEqual([
+      { title: 'Order valves', description: 'Two of them\n\nCall the vendor, then order\n\nVendor is closed on Monday' },
+      { title: 'Check the flange', description: 'Use the new gauge' },
+    ])
+  })
+})
+
 describe('TaskImport importing the same file again', () => {
   beforeEach(() => {
     mocks.importTasks.mockReset().mockResolvedValue(1)

@@ -90,6 +90,7 @@ function parseTodoistCsv(csv: string): VTodo[] {
   if (contentIdx === -1) return []
 
   const todos: VTodo[] = []
+  let commented: VTodo | undefined
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!.trim()
     if (!line) continue
@@ -98,9 +99,17 @@ function parseTodoistCsv(csv: string): VTodo[] {
     const content = cols[contentIdx] ?? ''
     if (!content) continue
 
-    // Skip section headers
+    // Skip section headers and layout settings
     const type = typeIdx !== -1 ? cols[typeIdx]?.toLowerCase() : ''
-    if (type === 'section') continue
+    if (type === 'section' || type === 'meta') {
+      commented = undefined
+      continue
+    }
+    // A note row is a comment on the task above it, so it goes into that task's description.
+    if (type === 'note') {
+      if (commented) commented.description = [commented.description, content].filter(Boolean).join('\n\n')
+      continue
+    }
 
     const todo: VTodo = {
       uid: '',
@@ -139,6 +148,7 @@ function parseTodoistCsv(csv: string): VTodo[] {
     }
 
     todos.push(todo)
+    commented = todo
   }
 
   return todos
