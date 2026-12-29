@@ -320,7 +320,14 @@ impl Queue {
                 ..change
             });
             queue.last = queue.last.max(id);
-            let change = change.unwrap_or_else(|| Change::unreadable(id));
+            let mut change = change.unwrap_or_else(|| Change::unreadable(id));
+            if change.kind == Kind::Contact {
+                let mut origins = std::mem::take(&mut change.origins);
+                if let (Some(before), Some(after)) = (change.base(), change.left()) {
+                    origins.upgrade(before, after);
+                }
+                change.origins = origins;
+            }
             queue.changes.insert(id, change);
         }
         let ids: Vec<u32> = queue.changes.keys().copied().collect();

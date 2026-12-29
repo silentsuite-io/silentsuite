@@ -48,6 +48,7 @@ pub(crate) fn numbered(draft: &ContactDraft) -> ContactDraft {
     number(&mut draft.phones);
     number(&mut draft.emails);
     number(&mut draft.addresses);
+    number(&mut draft.more);
     draft
 }
 
@@ -57,6 +58,8 @@ pub(crate) struct Origins {
     phones: Vec<Option<usize>>,
     emails: Vec<Option<usize>>,
     addresses: Vec<Option<usize>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    more: Option<Vec<Option<usize>>>,
 }
 
 impl Origins {
@@ -68,7 +71,47 @@ impl Origins {
             phones: places(&typed.phones),
             emails: places(&typed.emails),
             addresses: places(&typed.addresses),
+            more: Some(places(&typed.more)),
         }
+    }
+
+    /// Older queues counted neither box-only addresses nor extended fields.
+    /// Translate the original positions before composing any pending edits.
+    pub(crate) fn upgrade(&mut self, before: &str, after: &str) {
+        if self.more.is_some() {
+            return;
+        }
+        let Some(old) = super::Contact::read(before) else {
+            return;
+        };
+        let Some(new) = super::Contact::read(after) else {
+            return;
+        };
+        let mut visible = Vec::new();
+        let mut hidden = Vec::new();
+        for (index, row) in old.draft.addresses.iter().enumerate() {
+            if row.was_hidden() {
+                hidden.push(index);
+            } else {
+                visible.push(index);
+            }
+        }
+        let mut hidden = hidden.into_iter();
+        let mut places = self.addresses.iter();
+        self.addresses = new
+            .draft
+            .addresses
+            .iter()
+            .map(|row| {
+                if row.was_hidden() {
+                    hidden.next()
+                } else {
+                    visible.get((*places.next()?)?).copied()
+                }
+            })
+            .collect();
+        // These properties could not be edited in the older app.
+        self.more = Some((0..old.draft.more.len()).map(Some).collect());
     }
 
     /// The version these are places in was made by a change with `older`. Afterwards they are places in
@@ -82,6 +125,9 @@ impl Origins {
         trace(&mut self.phones, &older.phones);
         trace(&mut self.emails, &older.emails);
         trace(&mut self.addresses, &older.addresses);
+        if let Some(more) = &mut self.more {
+            trace(more, older.more.as_deref().unwrap_or_default());
+        }
     }
 
     pub(crate) fn apply(&self, draft: &mut ContactDraft) {
@@ -93,6 +139,7 @@ impl Origins {
         set(&mut draft.phones, &self.phones);
         set(&mut draft.emails, &self.emails);
         set(&mut draft.addresses, &self.addresses);
+        set(&mut draft.more, self.more.as_deref().unwrap_or_default());
     }
 }
 
@@ -104,6 +151,7 @@ pub(crate) fn forget(draft: &mut ContactDraft) {
     rows(&mut draft.phones);
     rows(&mut draft.emails);
     rows(&mut draft.addresses);
+    rows(&mut draft.more);
 }
 
 /// The rows of `draft` name places in `base`. Afterwards they name the places of the same rows in
@@ -186,8 +234,14 @@ impl Row for ContactRow {
 }
 
 impl AddressRow {
-    fn parts(&self) -> [&String; 5] {
+    fn was_hidden(&self) -> bool {
+        self.parts()[2..].iter().all(|part| part.trim().is_empty())
+    }
+
+    fn parts(&self) -> [&String; 7] {
         [
+            &self.po_box,
+            &self.second_line,
             &self.street,
             &self.city,
             &self.region,
@@ -216,14 +270,14 @@ impl Row for AddressRow {
 
     fn new_value(&self) -> String {
         let parts = self.parts().map(|part| escape(part));
-        format!(";;{}", parts.join(";"))
+        parts.join(";")
     }
 
     fn write_value(&self, old: &Self, card: &mut Card, at: usize) {
         let parts = self.parts().into_iter().zip(old.parts()).enumerate();
         let changed = parts.filter(|(_, (new, old))| new != old);
         let changed: Vec<(usize, &str)> = changed
-            .map(|(place, (new, _))| (place + 2, new.as_str()))
+            .map(|(place, (new, _))| (place, new.as_str()))
             .collect();
         if !changed.is_empty() {
             card.set_components(at, &changed);

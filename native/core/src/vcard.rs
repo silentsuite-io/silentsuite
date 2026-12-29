@@ -2,13 +2,14 @@
 //! that a card another client wrote is read the same way here as in the web app. Unlike there, a card
 //! keeps its version, and each line that is not changed keeps every byte.
 
-use std::collections::{BTreeMap, BTreeSet};
+pub(crate) mod fields;
+
+use std::collections::BTreeMap;
 
 use crate::ical::{escape, fold, outside_quotes, split_unescaped, unescape};
 
 /// The name Apple's label for a phone number, an email or a postal address has.
 const LABEL: &str = "X-ABLABEL";
-const LABELED: [&str; 3] = ["TEL", "EMAIL", "ADR"];
 /// A property name with its parameters that is longer does not say how its value is encoded. This
 /// limits the work for a damaged card.
 const LONGEST_HEADER: usize = 4096;
@@ -289,11 +290,8 @@ impl Card {
 
     /// The labels of phone numbers and addresses, by their groups.
     pub(crate) fn labels(&self) -> BTreeMap<String, String> {
-        let properties = || self.properties().map(|(_, property)| property);
-        let labeled = properties().filter(|one| LABELED.contains(&one.name.as_str()));
-        let labeled: BTreeSet<String> = labeled.map(|one| one.group).collect();
-        let labels = properties().filter(|one| one.name == LABEL && !one.group.is_empty());
-        let labels = labels.filter(|one| labeled.contains(&one.group));
+        let labels = self.properties().map(|(_, property)| property);
+        let labels = labels.filter(|one| one.name == LABEL && !one.group.is_empty());
         let labels = labels.map(|one| (plain(&one.text()), one.group));
         labels.map(|(label, group)| (group, label)).collect()
     }
@@ -402,6 +400,19 @@ impl Card {
         self.replace(at, format!("{header}:{}", escape(text)));
     }
 
+    /// Replace the variable-length department list while keeping the group and language.
+    pub(crate) fn set_organization(&mut self, company: &str, departments: &[String]) {
+        let mut parts = vec![escape(company)];
+        parts.extend(departments.iter().map(|name| escape(name)));
+        let value = parts.join(";");
+        if let Some(at) = self.last("ORG").map(|(at, _)| at) {
+            let header = header(&self.lines[at].text, &["ENCODING", "CHARSET"]);
+            self.replace(at, format!("{header}:{value}"));
+        } else {
+            self.add("ORG", &value);
+        }
+    }
+
     /// Changes some parts of a name or an address. The others stay as they are written.
     pub(crate) fn set_components(&mut self, at: usize, changed: &[(usize, &str)]) {
         let line = &self.lines[at].text;
@@ -491,12 +502,12 @@ impl Card {
         }
     }
 
-    /// Removes the label of a group unless another number or address is in it. Whether one is.
+    /// Removes the label of a group unless another property still uses it.
     fn drop_label(&mut self, group: &str) -> bool {
         let is_needed = !group.is_empty()
             && self
                 .properties()
-                .any(|(_, one)| one.group == group && LABELED.contains(&one.name.as_str()));
+                .any(|(_, one)| one.group == group && one.name != LABEL);
         if !is_needed && !group.is_empty() {
             let labels = self.properties();
             let labels = labels.filter(|(_, one)| one.name == LABEL && one.group == group);

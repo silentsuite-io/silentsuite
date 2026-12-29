@@ -482,6 +482,8 @@ fn contacts() -> Vec<FakeContact> {
     ada.addresses = vec![AddressRow {
         stored_row: None,
         kind: "home".to_owned(),
+        po_box: String::new(),
+        second_line: String::new(),
         street: "Beispielweg 1".to_owned(),
         city: "Berlin".to_owned(),
         region: String::new(),
@@ -519,6 +521,12 @@ fn contacts() -> Vec<FakeContact> {
     plumber.phones = vec![row("work", "+49 30 23125 104")];
     let mut choir = person("contacts", "", "");
     choir.shown_name = "Choir".to_owned();
+    choir.more.push(ContactField {
+        stored_row: Some(0),
+        field: "kind".into(),
+        value: "group".into(),
+        kind: String::new(),
+    });
     let mut desk = person("team", "Front", "Desk");
     desk.phones = vec![row("main", "+49 30 23125 105")];
 
@@ -550,14 +558,17 @@ fn person(book_id: &str, given: &str, family: &str) -> ContactDraft {
         shown_name: format!("{given} {family}").trim().to_owned(),
         prefix: String::new(),
         given: given.to_owned(),
+        middle: String::new(),
         family: family.to_owned(),
         suffix: String::new(),
         company: String::new(),
+        departments: Vec::new(),
         job_title: String::new(),
         notes: String::new(),
         phones: Vec::new(),
         emails: Vec::new(),
         addresses: Vec::new(),
+        more: Vec::new(),
         born: None,
         labels: Vec::new(),
         favorite: false,
