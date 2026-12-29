@@ -904,6 +904,24 @@ pub struct DesktopSettings {
     pub loaded: bool,
 }
 
+/// The client knows the list names and types. Only the server knows which
+/// lists share an allowance. All incoming lists share a single allowance.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PlanList {
+    pub id: String,
+    pub name: String,
+    pub kind: ListKind,
+    pub incoming: bool,
+    /// Selection never gives extra permissions to a read-only member.
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FreeLists {
+    pub revision: u64,
+    pub lists: Vec<PlanList>,
+}
+
 /// Informational only. The session remains authoritative for access.
 #[derive(Clone, uniffi::Record)]
 pub struct DesktopAccount {

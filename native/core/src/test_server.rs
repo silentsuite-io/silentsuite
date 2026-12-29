@@ -76,6 +76,8 @@ pub(crate) struct TestServer {
     pub(crate) billing: RefCell<Reply>,
     pub(crate) premium: Cell<bool>,
     pub(crate) selection: RefCell<Reply>,
+    pub(crate) choice_reply: RefCell<Reply>,
+    pub(crate) choices: RefCell<Vec<serde_json::Value>>,
     /// The session does not work any more.
     pub(crate) has_ended: Cell<bool>,
     /// The most items or revisions in one answer.
@@ -104,6 +106,8 @@ impl TestServer {
             billing: RefCell::new(summary(false)),
             premium: Cell::new(false),
             selection: RefCell::new(missing()),
+            choice_reply: RefCell::new(missing()),
+            choices: RefCell::default(),
             has_ended: Cell::new(false),
             page: Cell::new(usize::MAX),
             forgotten: Cell::new(0),
@@ -371,6 +375,10 @@ impl Http for TestServer {
             ["authentication", "logout"] => answer(200, &[]),
             ["authentication", "whoami"] => whoami(),
             ["billing", "status-proof"] => proof(),
+            ["hosted-plan"] if request.method == crate::transport::Method::Post => {
+                self.choices.borrow_mut().push(serde_json::from_slice(request.body).unwrap());
+                self.choice_reply.borrow().clone()
+            }
             ["hosted-plan"] => Ok(crate::transport::Answer {
                 status: 200,
                 body: if self.premium.get() {

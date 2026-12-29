@@ -138,6 +138,7 @@ impl CoreClient {
     /// name `two-factor` needs the code `123456`. These names are such accounts on the hosted service:
     /// - `no-access`, `read-only`, `unconfirmed`
     /// - `offline`: every change waits.
+    /// - `free`: local sample plan choices.
     /// - `connected`: a connected calendar with two pending updates.
     /// - `kept`: there is an entry of each kind in `waiting_changes`.
     /// - `locked`: `OfflineCopy::Locked` until `sync_now`.
@@ -426,11 +427,34 @@ impl CoreClient {
                 account.device()?;
                 Ok(DesktopAccount {
                     fingerprint: None,
-                    plan: None,
-                    storage_percent: None,
+                    plan: account.free_sample().then(|| "free".to_owned()),
+                    storage_percent: account.free_sample().then_some(82),
                     trial_days_left: None,
                 })
             }
+        })
+        .await
+    }
+
+    /// Confirmed list choices for Settings, scoped to the displayed login.
+    pub async fn free_lists(&self, session: SessionState) -> Result<FreeLists> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.free_lists(&session),
+            Account::Fake(account) => account.free_lists(&session),
+        })
+        .await
+    }
+
+    /// Refresh the choices after this call. Never repeat an unconfirmed change.
+    pub async fn choose_free_list(
+        &self,
+        session: SessionState,
+        revision: u64,
+        id: String,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.choose_free_list(&session, revision, &id),
+            Account::Fake(account) => account.choose_free_list(&session, revision, &id),
         })
         .await
     }

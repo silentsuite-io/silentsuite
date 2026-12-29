@@ -1,0 +1,274 @@
+//! The server sees opaque IDs and the client knows the collection names.
+//! A new choice pauses the previous one, so send only a reviewed revision.
+use super::*;
+use crate::admission::Plan;
+use crate::transport::Method;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Selection {
+    revision: u64,
+    owned_collections: Vec<String>,
+    incoming_collections: Vec<String>,
+    editable_collections: Vec<String>,
+}
+
+impl Selection {
+    fn owned_destinations(&self, free: bool) -> Result<BTreeSet<String>> {
+        let owned: BTreeSet<_> = self.owned_collections.iter().cloned().collect();
+        let incoming: BTreeSet<_> = self.incoming_collections.iter().cloned().collect();
+        let mut editable = BTreeSet::new();
+        if self.revision > (1 << 53) - 1
+            || owned.len() != self.owned_collections.len()
+            || incoming.len() != self.incoming_collections.len()
+            || owned.contains("")
+            || incoming.contains("")
+            || !owned.is_disjoint(&incoming)
+            || self.editable_collections.iter().any(|id| {
+                (!owned.contains(id) && !incoming.contains(id)) || !editable.insert(id.clone())
+            })
+        {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        // Hosted file imports only target personal lists. The server returns
+        // Free slot choices even on Premium, where they do not restrict writes.
+        if !free {
+            return Ok(owned);
+        }
+        editable.retain(|id| owned.contains(id));
+        Ok(editable)
+    }
+}
+
+impl RealAccount {
+    pub(super) fn plan_destinations(&mut self, plan: &str) -> Result<BTreeSet<String>> {
+        self.selection(plan)?.owned_destinations(plan == "free")
+    }
+
+    fn selection(&mut self, plan: &str) -> Result<Selection> {
+        let open = self.opened()?;
+        let usage = open.session.ask(Method::Get, "hosted-plan/");
+        if open.session.has_ended() {
+            return Err(self.report(&Failure::SessionEnded));
+        }
+        let confirmed = usage
+            .ok()
+            .filter(|reply| reply.status == 200)
+            .and_then(|reply| serde_json::from_slice::<serde_json::Value>(&reply.body).ok())
+            .is_some_and(|body| {
+                body["plan"] == plan
+                    && (plan != "free" || body["storagePercent"].as_u64().is_some_and(|n| n <= 100))
+            });
+        if !confirmed {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let choices = open.session.ask(Method::Get, "hosted-plan/selection/");
+        if open.session.has_ended() {
+            return Err(self.report(&Failure::SessionEnded));
+        }
+        choices
+            .ok()
+            .filter(|reply| reply.status == 200)
+            .and_then(|reply| serde_json::from_slice::<Selection>(&reply.body).ok())
+            .ok_or(CoreError::AccessUnconfirmed)
+    }
+
+    pub(crate) fn free_lists(&mut self, session: &SessionState) -> Result<FreeLists> {
+        let open = self.opened()?;
+        {
+            let view = lock(&self.view);
+            view.require_access()?;
+            if &view.session != session || open.due.is_none() {
+                return Err(CoreError::SessionEnded);
+            }
+            let login = open.kept.signed_in.borrow();
+            if !login.server.hosted || login.admission.map(|a| a.plan) != Some(Plan::Free) {
+                return Err(CoreError::AccessUnconfirmed);
+            }
+            if !open.is_connected || !open.is_read || !open.is_listed
+                || view.sync.phase != SyncPhase::Idle || view.sync.last_synced.is_none()
+                || view.behind.as_ref().is_none_or(|left| !left.is_empty())
+            {
+                return Err(CoreError::AccessUnconfirmed);
+            }
+        }
+        let selection = self.selection("free")?;
+        let owned = selection.owned_destinations(false)?;
+        let open = self.opened()?;
+        let view = lock(&self.view);
+        let incoming_ids: BTreeSet<_> = selection.incoming_collections.iter().collect();
+        let editable: BTreeSet<_> = selection.editable_collections.iter().collect();
+        // One choice pauses all other incoming lists, regardless of type.
+        // Never offer that switch with an incomplete picture of the group.
+        if incoming_ids.iter().any(|id| !view.collections.contains_key(*id)) {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let mut lists = Vec::new();
+        for (id, row) in &view.collections {
+            let list = open.collections.get(id).ok_or(CoreError::AccessUnconfirmed)?;
+            if row.kind == Kind::Event && birthdays(&list.collection).is_some() {
+                continue;
+            }
+            let incoming = !owned.contains(id);
+            if incoming && !incoming_ids.contains(id) {
+                return Err(CoreError::AccessUnconfirmed);
+            }
+            let kind = match row.kind {
+                Kind::Event => ListKind::Event,
+                Kind::Task => ListKind::Task,
+                Kind::Contact => ListKind::Contact,
+                Kind::Note => ListKind::Note,
+            };
+            lists.push(PlanList {
+                id: id.clone(),
+                name: row.name.clone(),
+                kind,
+                incoming,
+                selected: editable.contains(id),
+            });
+        }
+        Ok(FreeLists { revision: selection.revision, lists })
+    }
+
+    pub(crate) fn choose_free_list(
+        &mut self,
+        session: &SessionState,
+        revision: u64,
+        id: &str,
+    ) -> Result<ListStatus> {
+        let choices = self.free_lists(session)?;
+        if choices.revision != revision {
+            return Ok(ListStatus::Conflict);
+        }
+        let target = choices.lists.iter().find(|list| list.id == id).ok_or(CoreError::NotFound)?;
+        if target.selected {
+            return Ok(ListStatus::Done);
+        }
+        let open = self.opened()?;
+        // Switching pauses the old list immediately. Do not strand unsent work.
+        if !open.queue.is_empty() || open.copy.is_unread() || open.import.is_some() {
+            return Err(CoreError::WaitingChanges { count: open.queue.count().max(1) as i32 });
+        }
+        let body = serde_json::to_vec(&serde_json::json!({
+            "editableCollection": id,
+            "revision": revision,
+        })).map_err(|_| internal("cannot encode list choice"))?;
+        let result = open.session.ask_json(Method::Post, "hosted-plan/", &body);
+        if open.session.has_ended() {
+            return Err(self.report(&Failure::SessionEnded));
+        }
+        let status = match result {
+            Ok(reply) if reply.status == 204 => ListStatus::Done,
+            Ok(reply) if reply.status == 409 => ListStatus::Conflict,
+            Ok(reply) if matches!(reply.status, 400 | 403 | 404 | 422) => ListStatus::Refused,
+            Err(crate::transport::NoAnswer::NotSent) => return Err(self.report(&Failure::Offline)),
+            _ => ListStatus::Unconfirmed,
+        };
+        if matches!(status, ListStatus::Done | ListStatus::Unconfirmed) {
+            self.sync_now()?;
+        }
+        Ok(status)
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::account::offline_tests::Device;
+    use crate::account::queue_tests::started;
+
+    fn free_pair() -> (Device, RealAccount, SessionState, String) {
+        let device = Device::new(true);
+        let work = device.other.add_calendar("Work");
+        let mut account = started(&device);
+        let mut admission = crate::admission::tests::admission(false);
+        admission.plan = Plan::Free;
+        account
+            .opened()
+            .unwrap()
+            .kept
+            .set_admission(Some(admission));
+        *device.server.selection.borrow_mut() = Ok(crate::transport::Answer {
+            status: 200,
+            body: serde_json::to_vec(&serde_json::json!({
+                "revision": 8, "ownedCollections": [device.calendar, work],
+                "incomingCollections": [], "editableCollections": [device.calendar],
+            }))
+            .unwrap(),
+            retry_after: None,
+        });
+        let owner = lock(&account.view).session.clone();
+        let choices = account.free_lists(&owner).unwrap();
+        assert_eq!(choices.revision, 8);
+        assert_eq!(choices.lists.len(), 2);
+        let target = choices.lists.iter().find(|row| row.id == work).unwrap();
+        assert_eq!(target.name, "Work");
+        assert!(!target.incoming && !target.selected);
+        assert_eq!(target.kind, ListKind::Event);
+        (device, account, owner, work)
+    }
+
+    #[test]
+    fn only_a_current_free_choice_can_switch_lists() {
+        let (device, mut account, owner, work) = free_pair();
+        assert!(account.choose_free_list(&SessionState::SignedOut, 8, &work).is_err());
+        assert_eq!(account.choose_free_list(&owner, 7, &work).unwrap(), ListStatus::Conflict);
+        assert!(account.choose_free_list(&owner, 8, "missing").is_err());
+        assert_eq!(
+            account.choose_free_list(&owner, 8, &device.calendar).unwrap(),
+            ListStatus::Done
+        );
+        device.server.premium.set(true);
+        assert!(account.choose_free_list(&owner, 8, &work).is_err());
+        assert!(device.server.choices.borrow().is_empty());
+        device.server.premium.set(false);
+        *device.server.choice_reply.borrow_mut() = Ok(crate::transport::Answer {
+            status: 204,
+            body: Vec::new(),
+            retry_after: None,
+        });
+        assert_eq!(account.choose_free_list(&owner, 8, &work).unwrap(), ListStatus::Done);
+        assert_eq!(
+            device.server.choices.borrow().as_slice(),
+            [serde_json::json!({"revision": 8, "editableCollection": work})]
+        );
+    }
+
+    #[test]
+    fn an_unanswered_choice_is_not_replayed_by_sync() {
+        let (device, mut account, owner, work) = free_pair();
+        *device.server.choice_reply.borrow_mut() = Err(crate::transport::NoAnswer::Unanswered);
+        assert_eq!(
+            account.choose_free_list(&owner, 8, &work).unwrap(),
+            ListStatus::Unconfirmed
+        );
+        crate::account::offline_tests::sync(&mut account);
+        assert_eq!(device.server.choices.borrow().len(), 1);
+    }
+
+    #[test]
+    fn conflicts_and_refusals_do_not_replace_the_server_choice() {
+        let (device, mut account, owner, work) = free_pair();
+        for (code, expected) in [(409, ListStatus::Conflict), (403, ListStatus::Refused)] {
+            *device.server.choice_reply.borrow_mut() = Ok(crate::transport::Answer {
+                status: code,
+                body: Vec::new(),
+                retry_after: None,
+            });
+            assert_eq!(account.choose_free_list(&owner, 8, &work).unwrap(), expected);
+            let fresh = account.free_lists(&owner).unwrap();
+            assert!(fresh.lists.iter().any(|row| row.id == device.calendar && row.selected));
+        }
+    }
+
+    #[test]
+    fn an_own_server_never_receives_plan_requests() {
+        let device = Device::new(false);
+        let mut account = started(&device);
+        let owner = lock(&account.view).session.clone();
+        assert!(account.free_lists(&owner).is_err());
+        assert!(account.choose_free_list(&owner, 8, &device.calendar).is_err());
+        assert!(!device.server.asked.borrow().iter().any(|path| path.contains("hosted-plan")));
+    }
+}
