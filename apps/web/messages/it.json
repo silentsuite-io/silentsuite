@@ -437,7 +437,14 @@
     "skipToContent": "Passa al contenuto",
     "collapse": "Riduci",
     "collapseSidebar": "Riduci la barra laterale",
-    "expandSidebar": "Espandi la barra laterale"
+    "expandSidebar": "Espandi la barra laterale",
+    "publicHolidays": "Giorni festivi",
+    "publicHolidaysDescription": "Mostra le principali festività nazionali di un paese. Le festività regionali non sono incluse e alcune date variano a seconda della regione. I nomi delle festività sono mostrati in inglese. Quando una festività cade nel fine settimana, alcuni paesi mostrano anche il giorno feriale sostitutivo. Le date sono calcolate su questo dispositivo e non lo lasciano mai. Alcune festività non sono ancora incluse.",
+    "publicHolidaysNone": "Nessuno",
+    "publicHolidaysNext": "Prossima: {name}, {date}",
+    "publicHolidaysScopeEnglandWales": "Inghilterra e Galles",
+    "publicHolidaysScopeFederal": "festività federali",
+    "publicHolidaysScopeVaries": "varia a seconda della regione"
   },
   "Notifications": {
     "snooze10Minutes": "Rimanda di 10 min",

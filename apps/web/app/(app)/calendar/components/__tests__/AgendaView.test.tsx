@@ -6,14 +6,15 @@ import { parseICalDateValue, type CalendarEvent } from '@silentsuite/core'
 import type { CalendarList } from '@/app/stores/use-calendar-list-store'
 
 const auth = vi.hoisted(() => ({ canWrite: true }))
-const prefs = vi.hoisted(() => ({ defaultTimezone: 'UTC' }))
+const prefs = vi.hoisted(() => ({ defaultTimezone: 'UTC', holidayCountry: null as string | null }))
 
 vi.mock('@/app/stores/use-auth-store', () => ({
   useAuthStore: (selector: (state: { canWrite: () => boolean }) => unknown) => selector({ canWrite: () => auth.canWrite }),
 }))
 
 vi.mock('@/app/stores/use-preferences-store', () => ({
-  usePreferencesStore: (selector: (state: { defaultTimezone: string }) => unknown) => selector({ defaultTimezone: prefs.defaultTimezone }),
+  usePreferencesStore: (selector: (state: { defaultTimezone: string; holidayCountry: string | null }) => unknown) =>
+    selector({ defaultTimezone: prefs.defaultTimezone, holidayCountry: prefs.holidayCountry }),
 }))
 
 function makeEvent(
@@ -295,4 +296,40 @@ it('orders a named agenda by displayed date, then puts all-day events first with
   expect(rows[0]).toHaveTextContent('Sun, Jun 14')
   expect(rows[1]).toHaveTextContent('All day')
   expect(rows[2]).toHaveTextContent('Midnight')
+})
+
+
+describe('AgendaView public holidays', () => {
+  it('shows a holiday as read-only content beside user events, never instead of them', () => {
+    prefs.holidayCountry = 'BD'
+    try {
+      const events = Array.from({ length: 8 }, (_, index) => makeEvent(
+        `event-${index}`,
+        `Event ${index}`,
+        new Date(Date.UTC(2026, 11, 14 + index, 9)),
+        new Date(Date.UTC(2026, 11, 14 + index, 10)),
+      ))
+      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-12-14T12:00:00Z')} events={events} />)
+      // Victory Day 16 December joins the list, all six user events stay,
+      // and the holiday is not a button that would open an editor.
+      expect(screen.getByText('Victory Day')).toBeInTheDocument()
+      expect(screen.getByText('Public holidays')).toBeInTheDocument()
+      expect(screen.getByText('Event 5')).toBeInTheDocument()
+      expect(screen.queryByText('Event 6')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Victory Day/ })).not.toBeInTheDocument()
+    } finally {
+      prefs.holidayCountry = null
+    }
+  })
+
+  it('shows the next holidays alone when there are no user events', () => {
+    prefs.holidayCountry = 'BD'
+    try {
+      renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-12-14T12:00:00Z')} events={[]} />)
+      expect(screen.getByText('Victory Day')).toBeInTheDocument()
+      expect(screen.getByText('Christmas Day')).toBeInTheDocument()
+    } finally {
+      prefs.holidayCountry = null
+    }
+  })
 })

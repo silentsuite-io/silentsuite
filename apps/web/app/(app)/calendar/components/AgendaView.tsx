@@ -14,6 +14,7 @@ import { shortTimezoneLabel } from '@/app/lib/tz'
 import { formatLocale } from '@/app/lib/date'
 import { dateToPlainDate } from '../lib/all-day'
 import { expandEventsForRange, expandGridEventsForRange, floatingFromDisplay, floatingToDisplay, visibleDateRangeToInstantRange, type DisplayEvent } from '../lib/calendar-grid-events'
+import { holidayGridEvents, isHolidayCountry, isPublicHolidayCalendar, PUBLIC_HOLIDAY_CALENDAR_ID } from '@/app/lib/public-holidays'
 
 interface AgendaViewProps {
   events: CalendarEvent[]
@@ -21,6 +22,8 @@ interface AgendaViewProps {
   calendars?: CalendarList[]
   /** A number gives the length of a named agenda in calendar days. */
   mode?: 'day' | 'upcoming' | number
+  /** Named agendas list chosen calendars only, so the holiday layer stays out of them. */
+  showHolidays?: boolean
   onEventClick?: (eventId: string, instanceDate?: Date) => void
 }
 
@@ -88,11 +91,13 @@ function collectionFallback(calendarId: string, personal: string): string {
   return calendarId === 'default' ? personal : calendarId
 }
 
-export function AgendaView({ events, currentDate, calendars = [], mode = 'day', onEventClick }: AgendaViewProps) {
+export function AgendaView({ events, currentDate, calendars = [], mode = 'day', showHolidays = true, onEventClick }: AgendaViewProps) {
   const t = useTranslations('CalendarViewsAgenda')
+  const navigation = useTranslations('Navigation')
   const customText = useTranslations('CustomCalendarViews')
   const locale = useLocale()
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const holidayCountry = usePreferencesStore((s) => s.holidayCountry)
   const canWrite = useAuthStore((s) => s.canWrite())
   const userTz = useUserTimezone()
   const use12h = timeFormat !== '24h'
@@ -102,8 +107,9 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
       map.set(calendar.id, { name: calendar.name, color: calendar.color })
     }
     if (!map.has('default')) map.set('default', { name: t('personal'), color: '#10b981' })
+    map.set(PUBLIC_HOLIDAY_CALENDAR_ID, { name: navigation('publicHolidays'), color: '#64748b' })
     return map
-  }, [calendars, t])
+  }, [calendars, t, navigation])
 
   const agendaEvents = useMemo(() => {
     if (typeof mode === 'number') {
@@ -114,7 +120,10 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
         visibleDateRangeToInstantRange(dates, userTz), userTz).events
       const localStart = new Date(start.year, start.month - 1, start.day)
       const localEnd = new Date(start.year, start.month - 1, start.day + mode)
-      const allDay = expandGridEventsForRange(events.filter(event => event.allDay),
+      const holidays = showHolidays && isHolidayCountry(holidayCountry)
+        ? holidayGridEvents(holidayCountry, start.year, dates.end.year)
+        : []
+      const allDay = expandGridEventsForRange([...events.filter(event => event.allDay), ...holidays],
         { start: localStart, end: localEnd }).events
       // Sort all-day dates at midnight in the same zone as the timed rows' labels.
       const sortTime = (event: DisplayEvent) => event.allDay
@@ -129,7 +138,10 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
     // day is the display-zone day it names, so it is expanded and compared before the projection
     // (as the grid converts its range for floating events). Projecting first would move a 00:15
     // event out of its own day when the display and browser zones differ.
-    return expandEventsForRange(events, range)
+    const holidays = showHolidays && isHolidayCountry(holidayCountry)
+      ? holidayGridEvents(holidayCountry, range.start.getFullYear(), range.end.getFullYear())
+      : []
+    const expanded = expandEventsForRange([...events, ...holidays], range)
       .filter((event) => {
         const endComparison = event.allDay ? event.endDate > range.start : event.endDate >= range.start
         return endComparison && event.startDate <= range.end
@@ -139,8 +151,17 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
         ? { ...event, startDate: floatingToDisplay(event.startDate, userTz), endDate: floatingToDisplay(event.endDate, userTz) }
         : event)
       .sort(compareEvents)
-      .slice(0, mode === 'upcoming' ? 6 : undefined)
-  }, [events, currentDate, mode, userTz])
+    if (mode !== 'upcoming') return expanded
+    // Holidays sit beside the next events, never instead of them: the six
+    // shown user events stay six, and holidays up to the last one's day
+    // join the list. With no user events, the next holidays show alone.
+    const userEvents = expanded.filter((event) => !isPublicHolidayCalendar(event.calendarId)).slice(0, 6)
+    const horizon = userEvents.length ? userEvents[userEvents.length - 1].startDate : range.end
+    const shownHolidays = expanded
+      .filter((event) => isPublicHolidayCalendar(event.calendarId) && event.startDate <= horizon)
+      .slice(0, userEvents.length ? undefined : 6)
+    return [...userEvents, ...shownHolidays].sort(compareEvents)
+  }, [events, currentDate, mode, userTz, holidayCountry, showHolidays])
 
   if (agendaEvents.length === 0) {
     if (typeof mode === 'number') return <p className="p-4 text-center text-sm text-[rgb(var(--muted))]">{customText('empty')}</p>
@@ -158,15 +179,15 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
         const calendarId = event.calendarId ?? 'default'
         const collection = calendarMeta.get(calendarId) ?? { name: collectionFallback(calendarId, t('personal')), color: '#10b981' }
         const eventTz = event.timezone ? resolveTimeZone(event.timezone) : undefined
-        return (
-          <button
-            key={event.id}
-            type="button"
-            onClick={() => onEventClick?.(event.masterId, event.instanceDate)}
-            className={`w-full min-h-[48px] text-left rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3.5 transition-colors motion-reduce:transition-none hover:border-[rgb(var(--primary))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
-              mode === 'upcoming' && index === 5 ? 'max-[389px]:hidden' : ''
-            }`}
-          >
+        // A public holiday is read-only information, not an action: it
+        // renders as plain content so keyboard and screen reader users are
+        // not offered a button that does nothing.
+        const isHoliday = isPublicHolidayCalendar(calendarId)
+        const rowClassName = `w-full min-h-[48px] text-left rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3.5 ${
+          mode === 'upcoming' && index === 5 ? 'max-[389px]:hidden' : ''
+        }`
+        const rowContent = (
+          <>
             <div className="flex items-start gap-3">
               <div
                 className="mt-0.5 h-2.5 w-2.5 shrink-0 rounded-full"
@@ -245,6 +266,20 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
                 <LabelChips labels={event.categories} className="mt-1.5" />
               </div>
             </div>
+          </>
+        )
+        return isHoliday ? (
+          <div key={event.id} className={rowClassName}>
+            {rowContent}
+          </div>
+        ) : (
+          <button
+            key={event.id}
+            type="button"
+            onClick={() => onEventClick?.(event.masterId, event.instanceDate)}
+            className={`${rowClassName} transition-colors motion-reduce:transition-none hover:border-[rgb(var(--primary))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]`}
+          >
+            {rowContent}
           </button>
         )
       })}
