@@ -342,6 +342,16 @@ final class KeyboardTests: AppTestCase {
     func testConnectedCalendarsKeyboardNavigation() {
         let app = launchDemo(arguments: ["--narrow-window"])
         changeAccount(to: "connected", in: app)
+        let status = app.checkBoxes["provider-visibility"]
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        app.typeKey("f", modifierFlags: .command)
+        waitForFocus("search")
+        app.typeKey(.tab, modifierFlags: .shift)
+        waitForFocus("provider-visibility")
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertEqual(status.value as? Int, 0)
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertEqual(status.value as? Int, 1)
         openImport(app)
         XCTAssertTrue(text("Studio", in: app).waitForExistence(timeout: 5))
         var reachedManage = false

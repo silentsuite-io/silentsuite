@@ -513,3 +513,8 @@
 "signup.created" = "Your account was created on your own server. Self-hosting is completely free.";
 "signup.notStored" = "Your session could not be stored. Sign in again the next time you open the app.";
 "signup.continue" = "Continue for free";
+
+"provider.stale" = "Out of date · View only";
+"provider.readOnly" = "View only";
+"provider.pending %lld" = "Pending changes (%lld)";
+"provider.event" = "Connected event · View only";

@@ -1160,6 +1160,37 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
     }
 
+    func testConnectedCalendarVisibilityAndLock() {
+        let app = launchDemo()
+        let status = app.checkBoxes["provider-visibility"]
+        XCTAssertFalse(status.exists)
+        changeAccount(to: "connected", in: app)
+        XCTAssertTrue(status.waitForExistence(timeout: 5))
+        XCTAssertEqual(status.label, "Studio · Out of date · View only · Pending changes (2)")
+        XCTAssertLessThan(status.frame.maxY, app.textFields["search"].frame.minY)
+        let sidebar = app.checkBoxes["Studio"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Open Studio actions"].exists)
+        XCTAssertEqual(status.value as? Int, 1)
+        status.click()
+        XCTAssertEqual(sidebar.value as? Int, 0)
+        sidebar.click()
+        XCTAssertEqual(status.value as? Int, 1)
+
+        create("locked later", in: app)
+        save(in: app)
+        let retry = app.buttons["Try Again"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 20))
+        XCTAssertFalse(status.exists)
+        XCTAssertFalse(sidebar.exists)
+        XCTAssertFalse(text("Studio", in: app).exists)
+        retry.click()
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        changeAccount(to: "somebody", in: app)
+        XCTAssertFalse(status.exists)
+        XCTAssertFalse(sidebar.exists)
+    }
+
     func testReadOnlyCalendar() {
         let app = launchDemo()
         event("Office closed", in: app).click()
@@ -1168,6 +1199,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertFalse(titleField(app).isEnabled)
         XCTAssertFalse(app.buttons["Save"].exists)
         XCTAssertFalse(app.buttons["Delete"].exists)
+        XCTAssertFalse(text("Connected event · View only", in: app).exists)
         screenshot(app, "editor-read-only")
     }
 

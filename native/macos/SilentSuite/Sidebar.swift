@@ -318,6 +318,7 @@ private struct ListRow: View {
     @State private var customColor = ""
     @State private var colorRevision: String?
 
+    private var provider: Bool { state.area == .calendar && model.isProvider(list.id) }
     private var editing: ListEditing { state.listEditing }
     private var canEdit: Bool {
         editing.allowed(model) && editing.field == nil && controls?.canEdit == true && controls?.deleteBlock != .generated
@@ -429,13 +430,15 @@ private struct ListRow: View {
                         .accessibilityIdentifier("sidebar-new-note-\(list.id)")
                         .disabled(editing.field != nil || !model.listChoices.ready || state.editor != nil)
                 }
-                MenuButton(name: "Open \(list.name) actions", width: state.area == .notes ? 212 : 176, isSmall: true,
-                           hint: hint,
-                           around: (frame, id)) { items } label: {
-                    Icon(.ellipsis, 14, label: "Open \(list.name) actions").frame(width: 24, height: 24)
-                }
+                if !provider {
+                    MenuButton(name: "Open \(list.name) actions", width: state.area == .notes ? 212 : 176, isSmall: true,
+                               hint: hint,
+                               around: (frame, id)) { items } label: {
+                        Icon(.ellipsis, 14, label: "Open \(list.name) actions").frame(width: 24, height: 24)
+                    }
                     .buttonStyle(IconFace(kind: .tiny))
                     .accessibilityLabel("Open \(list.name) actions")
+                }
             }
             .frame(width: canCreateNote ? (isDefault ? 64 : 48) : 40, height: 20)
         }
@@ -447,6 +450,7 @@ private struct ListRow: View {
         .notebookSelection(selected)
         .place($frame)
         .task(id: ControlRequest(list: list, generation: model.listGeneration, waiting: model.waiting.map(\.changeId))) {
+            guard !provider else { return }
             let current = try? await model.client.listControls(id: list.id)
             if !Task.isCancelled { controls = current }
         }

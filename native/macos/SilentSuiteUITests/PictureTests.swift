@@ -727,6 +727,13 @@ final class PictureTests: AppTestCase {
             app.typeKey("1", modifierFlags: [.command, .option])
             changeAccount(to: "connected", shows: nil, in: app)
             XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+            let status = app.checkBoxes["provider-visibility"]
+            XCTAssertTrue(status.waitForExistence(timeout: 5))
+            let toggle = app.buttons[width == 768 ? "Collapse sidebar" : "Expand sidebar"]
+            if toggle.exists { toggle.click() }
+            XCTAssertTrue(window.frame.contains(status.frame))
+            XCTAssertLessThan(status.frame.maxY, app.textFields["search"].frame.minY)
+            take("calendar-connected", width: width)
             openImport(app)
             XCTAssertTrue(text("Studio", in: app).waitForExistence(timeout: 5))
             XCTAssertTrue(window.frame.contains(app.buttons["connections-manage"].frame))

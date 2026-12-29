@@ -325,6 +325,12 @@ private struct PageTools: View {
                 } else if state.area != .calendar {
                     SearchField(text: $state.search, requests: state.searchRequests)
                 } else {
+                    if case .signedIn = model.session, !model.isLocked, !model.failed {
+                        let connected = model.calendars.filter { $0.provider != nil }
+                        if !connected.isEmpty {
+                            ProviderCalendars(model: model, state: state, calendars: connected, choices: model.listChoices)
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         SearchField(text: $state.search, requests: state.searchRequests, prompt: "Search events...")
                             .disabled(model.isLocked)

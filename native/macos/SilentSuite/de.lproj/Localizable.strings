@@ -513,3 +513,8 @@
 "signup.created" = "Dein Konto wurde auf deinem Server erstellt. Der Betrieb auf deinem eigenen Server ist kostenlos.";
 "signup.notStored" = "Deine Sitzung konnte nicht gespeichert werden. Melde dich beim nächsten Start der App wieder an.";
 "signup.continue" = "Kostenlos fortfahren";
+
+"provider.stale" = "Veraltet · Nur ansehen";
+"provider.readOnly" = "Nur ansehen";
+"provider.pending %lld" = "Ausstehende Änderungen (%lld)";
+"provider.event" = "Verbundener Termin · Nur ansehen";

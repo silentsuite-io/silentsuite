@@ -147,6 +147,7 @@ struct EditorFrame<Fields: View>: View {
     let adopt: () async -> Void
     var eventSummary: String? = nil
     var movingEvent = false
+    var connectedEvent = false
     var birthdayEvent: EventDetails? = nil
     var taskEditor = false
     var movingTask = false
@@ -284,10 +285,16 @@ struct EditorFrame<Fields: View>: View {
             }
             .frame(width: isStored ? 162 : 104, alignment: .leading)
             VStack(spacing: 2) {
-                Text(isStored ? "Edit event" : "New event")
-                    .line(.base, .semibold)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("event-heading")
+                Group {
+                    if connectedEvent {
+                        Text(editor.window.language.text("provider.event")).paragraph(.sm, .semibold)
+                            .multilineTextAlignment(.center)
+                    } else {
+                        Text(isStored ? "Edit event" : "New event").line(.base, .semibold)
+                    }
+                }
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("event-heading")
                 Text(verbatim: summary).line(.sm).foregroundStyle(Look.muted).help(summary)
             }
             .frame(maxWidth: .infinity)

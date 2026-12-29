@@ -217,6 +217,10 @@ final class AppModel {
 
     var canCreate: Bool { calendars.contains(where: \.canWrite) }
 
+    func isProvider(_ id: String) -> Bool {
+        calendars.contains { $0.id == id && $0.provider != nil }
+    }
+
     /// The window calls it when it appears. It goes on while the window is hidden.
     func start() {
         guard !isListening else { return }
@@ -281,6 +285,7 @@ final class AppModel {
                 pendingFirstImport = false
             }
             if account != previous {
+                clearCalendar()
                 offlineCopyProblem = nil
                 listChoices = ListChoices()
                 preferences = AccountPreferences()
@@ -339,7 +344,10 @@ final class AppModel {
 
     private func readSync() async {
         sync = try? await client.syncStatus()
-        if isLocked { clearContacts() }
+        if isLocked {
+            clearCalendar()
+            clearContacts()
+        }
         waiting = (try? await client.waitingChanges()) ?? []
     }
 
@@ -469,16 +477,18 @@ final class AppModel {
         }
     }
 
+    private func clearCalendar() {
+        // Invalidate in-flight reads before another account or the lock screen can see names.
+        latestRequest += 1
+        calendars = []
+        occurrences = [:]
+        failed = false
+    }
+
     private func readCalendar() async {
+        guard username != nil, !isLocked else { return clearCalendar() }
         latestRequest += 1
         let request = latestRequest
-        guard username != nil else {
-            // Signed out: nothing of the account stays on screen.
-            calendars = []
-            occurrences = [:]
-            failed = false
-            return
-        }
         guard let shownDays else { return }
         let zone = display.zone
         if requestedZone != zone {

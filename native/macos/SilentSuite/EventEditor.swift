@@ -8,6 +8,7 @@ struct EventEditor: View {
     @State private var editor: EditorState
     /// Nothing for a new event.
     @State private var details: EventDetails?
+    @State private var connected = false
     @State private var form: EventForm?
     /// What the fields were filled with.
     @State private var filled: EventDraft?
@@ -31,8 +32,15 @@ struct EventEditor: View {
 
     private var client: CoreClient { editor.model.client }
 
+    private var lostConnection: Bool {
+        guard connected, let details else { return false }
+        let model = editor.model
+        return model.isLocked || model.hasEnded || owner !== model.preferences ||
+            !model.isProvider(details.draft.calendarId)
+    }
+
     private var summary: String {
-        guard let form else { return "" }
+        guard !lostConnection, let form else { return "" }
         let display = editor.model.display
         let format = Date.FormatStyle(locale: editor.window.language.locale, timeZone: .gmt)
             .weekday(.abbreviated).month(.abbreviated).day().year()
@@ -49,14 +57,16 @@ struct EventEditor: View {
         EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true && (!moving || moveAction != nil),
                     hasTyped: form.map { !$0.validSchedule || $0.draft != filled } ?? false,
                     isStored: details != nil, save: askOrSave, delete: askToDelete, reload: reload,
-                    adopt: findSaved, eventSummary: summary, movingEvent: moving, birthdayEvent: birthdayEvent) {
-            if let form = Binding($form) {
+                    adopt: findSaved, eventSummary: summary, movingEvent: moving, connectedEvent: connected,
+                    birthdayEvent: birthdayEvent) {
+            if !lostConnection, let form = Binding($form) {
                 EventFields(model: editor.model, form: form, original: filled?.span, calendars: shownCalendars,
-                            storedID: details?.draft.calendarId, canMove: canMove,
+                            storedID: details?.draft.calendarId, canMove: canMove, connected: connected,
                             isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
             }
         }
         .disabled(question != nil)
+        .onChange(of: lostConnection) { _, lost in if lost { editor.close() } }
         .confirmationDialog("Delete this event?", isPresented: $isAskingToDelete) {
             Button("Delete Event", role: .destructive) { delete(.allOccurrences) }
         }
@@ -115,7 +125,17 @@ struct EventEditor: View {
                                defaultReminder: editor.model.preferences.value?.defaultReminder ?? "15"))
                 isTitleFocused = true
             case .existing(let id):
-                await editor.load { await show(try await client.eventDetails(occurrenceId: id)) }
+                // A provider can disappear while its preview loads. A reminder for an
+                // ordinary calendar can also arrive before the first calendar snapshot.
+                let snapshot = editor.model.calendars
+                await editor.load {
+                    let event = try await client.eventDetails(occurrenceId: id)
+                    if snapshot.contains(where: { $0.id == event.draft.calendarId && $0.provider != nil }),
+                       !editor.model.isProvider(event.draft.calendarId) {
+                        return editor.close()
+                    }
+                    await show(event)
+                }
             case .reschedule(let id, let revision, let start, let end, let display):
                 await editor.load {
                     let current = try await client.eventDetails(occurrenceId: id)
@@ -182,7 +202,7 @@ struct EventEditor: View {
     private var moveRequest: MoveRequest? {
         let model = editor.model
         // File imports use the same remembered, unlocked, idle own-server gate.
-        guard let details, details.canWrite, editor.keptID == nil, editor.revision == details.revision,
+        guard !connected, let details, details.canWrite, editor.keptID == nil, editor.revision == details.revision,
               owner === model.preferences, session == model.session, model.canImportFiles,
               model.importID == nil, !model.failed, model.sync?.waitingChanges == 0, model.waiting.isEmpty
         else { return nil }
@@ -217,7 +237,7 @@ struct EventEditor: View {
     }
 
     private var birthdayEvent: EventDetails? {
-        guard case .existing(let id) = target, let details, details.occurrenceId == id,
+        guard !connected, case .existing(let id) = target, let details, details.occurrenceId == id,
               !details.canWrite, case .allDay = details.draft.span, owner === editor.model.preferences,
               editor.model.session == session, !editor.model.isLocked, !editor.model.hasEnded else { return nil }
         return details
@@ -267,7 +287,8 @@ struct EventEditor: View {
 
     private func use(_ details: EventDetails) {
         self.details = details
-        editor.canWrite = details.canWrite
+        connected = editor.model.isProvider(details.draft.calendarId)
+        editor.canWrite = details.canWrite && !connected
         editor.revision = details.revision
     }
 
@@ -455,6 +476,7 @@ private struct EventFields: View {
     let calendars: [Calendar]
     let storedID: String?
     let canMove: Bool
+    let connected: Bool
     let isScheduleReset: Bool
     @FocusState.Binding var isTitleFocused: Bool
     @State private var conversionFailed = false
@@ -481,7 +503,9 @@ private struct EventFields: View {
             VStack(alignment: .leading, spacing: 16) {
                 details
                 schedule
-                EventReminders(rows: $form.reminders, allDay: form.isAllDay, display: model.display)
+                if !connected {
+                    EventReminders(rows: $form.reminders, allDay: form.isAllDay, display: model.display)
+                }
                 VStack(alignment: .leading, spacing: 12) {
                     heading(.alignLeft, "Notes")
                     TextField("Notes", text: $form.notes, axis: .vertical)
@@ -538,13 +562,15 @@ private struct EventFields: View {
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, minHeight: 42)
                 .panel(Look.background, radius: 12)
-                HStack(alignment: .top) {
-                    Icon(.tag, 16).foregroundStyle(Look.primaryText).padding(.top, 4)
-                    VStack(alignment: .leading) { LabelsFields(model: model, form: $form.labels) }
+                if !connected {
+                    HStack(alignment: .top) {
+                        Icon(.tag, 16).foregroundStyle(Look.primaryText).padding(.top, 4)
+                        VStack(alignment: .leading) { LabelsFields(model: model, form: $form.labels) }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                    .panel(Look.background, radius: 12)
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .panel(Look.background, radius: 12)
             }
             EventCalendar(calendars: calendars, selected: $form.calendarID, storedID: storedID, canMove: canMove)
         }

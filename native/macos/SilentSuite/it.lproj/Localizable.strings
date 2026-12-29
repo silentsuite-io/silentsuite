@@ -513,3 +513,8 @@
 "signup.created" = "Il tuo account è stato creato sul tuo server. Il self-hosting è completamente gratuito.";
 "signup.notStored" = "Non è stato possibile salvare la sessione. Accedi di nuovo alla prossima apertura dell’app.";
 "signup.continue" = "Continua gratis";
+
+"provider.stale" = "Non aggiornato · Solo visualizzazione";
+"provider.readOnly" = "Solo visualizzazione";
+"provider.pending %lld" = "Modifiche in sospeso (%lld)";
+"provider.event" = "Evento collegato · Solo visualizzazione";
