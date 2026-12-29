@@ -1931,6 +1931,26 @@ mod tests {
     }
 
     #[test]
+    fn hosted_discovery_observes_backoff_and_stops_on_denial() {
+        let answers = [
+            whoami(),
+            proof(),
+            summary(false),
+            json(429, r#"{"retryAfter":120}"#),
+            json(403, "{}"),
+        ];
+        let store = Arc::default();
+        let (mut account, step, _) = hosted(answers, &store);
+        assert_eq!(step, Ok(SignInStep::Done));
+        let before = Instant::now();
+        assert!(account.calendar_connections().is_err());
+        let next = account.open.as_ref().unwrap().next_connections.unwrap();
+        assert!(next >= before + Duration::from_secs(120));
+        assert!(account.calendar_connections().is_err());
+        assert!(account.open.as_ref().unwrap().next_connections.is_none());
+    }
+
+    #[test]
     fn only_a_confirmed_connection_service_is_shown_on_an_own_server() {
         let response = json(200, r#"{"enabled":true,"sources":[]}"#);
         let missing = json(404, r#"{"code":"not_found"}"#);
