@@ -181,6 +181,14 @@ On a server in hosted mode, this setting makes the whole feature unavailable.
 
 A backup with missing stored files is reported as "Parts of some items could not be backed up". Complete copies are then kept. If several accounts show this message, check the worker's media directory first.
 
+### Failure emails on the hosted service
+
+This hook is off by default. To enable it, set `BACKUP_FAILURE_EMAIL_ENABLED=true` and give the worker and the receiving service the same `BACKUP_FAILURE_TOKEN` (64 lowercase hexadecimal characters). Use a separate token from the plan and calendar access tokens. The worker uses the host, port and scheme from `ETEBASE_HOSTED_PLAN_URL`, with a five-second socket timeout and no proxies or redirects.
+
+After the third consecutive backup failure commits, the worker sends a POST to `/internal/backup-failure` with bearer authentication. The body contains only the account ID, for example `{"principal":"123"}`. Connection checks and plan checks don't trigger email. Each later failed backup repeats the same 64-character hexadecimal `X-Backup-Incident` so the receiver can suppress duplicates. A complete backup or a new connection starts a fresh incident.
+
+The receiver returns 204 for accepted, duplicate or ineligible requests, 400 for malformed requests, 429 for rate limits and 503 when disabled, unauthorized or temporarily unavailable. The worker logs `cloud_backup=notification_failed` on delivery errors and never retries independently of a backup.
+
 ## Change the key
 
 1. Run `python manage.py hosted_caldav_keygen READERS_FILE --extend CURRENT_FILE`. This adds a new key version, which is not in use yet.
