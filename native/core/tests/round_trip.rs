@@ -358,6 +358,67 @@ fn has_line(stored: &Value, line: &str) -> bool {
     lines.any(|stored| stored == line)
 }
 
+fn check_private_links(client: &CoreClient, link: NoteContactLink) {
+    let owner = block_on(client.session_state()).unwrap();
+    let read = || block_on(client.note_links(owner.clone())).unwrap();
+    let set = |active| block_on(client.set_note_link(owner.clone(), link.clone(), active));
+    let peer = || other_client(LISTER, &["links"], "");
+    assert!(read().is_empty());
+    assert_eq!(set(true), Ok(ListStatus::Done));
+    assert_eq!(read(), vec![link.clone()]);
+    assert_eq!(peer(), "1 true");
+    assert_eq!(set(true), Ok(ListStatus::Done));
+    assert_eq!(peer(), "1 true");
+    assert_eq!(set(false), Ok(ListStatus::Done));
+    assert!(read().is_empty());
+    assert_eq!(peer(), "2 false");
+
+    // Use two ordinary notebooks. The imported one has an attachment,
+    // which correctly prevents moving a note out of that notebook.
+    let book = |name: &str| {
+        let request = client.create_list(ListKind::Note, name.into(), "#975310".into());
+        let created = block_on(request).unwrap();
+        assert_eq!(created.status, ListStatus::Done);
+        wait_until("link test notebook", || {
+            phase(client) == SyncPhase::Idle
+                && block_on(client.notebooks())
+                    .unwrap()
+                    .iter()
+                    .any(|b| b.id == created.id)
+        });
+        created.id
+    };
+    let source = book("Source");
+    let target = book("Target");
+    let draft = NoteDraft {
+        notebook_id: source,
+        title: "Linked".to_owned(),
+        text: "Body".to_owned(),
+    };
+    let saved = block_on(client.create_note(draft, None)).unwrap();
+    assert_eq!(saved.result, SaveResult::Saved);
+    let note = saved.current.unwrap();
+    let mut moving = NoteContactLink {
+        note_id: note.note_id.clone(),
+        contact_id: link.contact_id.clone(),
+    };
+    wait_until("idle before move", || phase(client) == SyncPhase::Idle);
+    let request = client.set_note_link(owner.clone(), moving.clone(), true);
+    assert_eq!(block_on(request), Ok(ListStatus::Done));
+    assert_eq!(read(), vec![moving.clone()]);
+    let result = block_on(client.move_note(note.note_id, note.revision, target)).unwrap();
+    let MoveResult::Saved { item_id } = result.outcome else {
+        panic!("linked note did not move");
+    };
+    assert!(result.links_confirmed);
+    assert_ne!(moving.note_id, item_id);
+    moving.note_id = item_id;
+    assert_eq!(read(), vec![moving.clone()]);
+    let request = client.set_note_link(owner.clone(), moving, false);
+    assert_eq!(block_on(request), Ok(ListStatus::Done));
+    assert!(read().is_empty());
+}
+
 #[test]
 #[ignore = "needs the server that round-trip.mjs starts"]
 fn tasks_and_contacts_go_both_ways() {
@@ -491,6 +552,12 @@ fn tasks_and_contacts_go_both_ways() {
     let shown = details();
     let photo = block_on(client.contact_photo(shown.contact_id.clone()));
     assert_eq!(photo, Ok(Some(jpeg)));
+    wait_until("idle before linking", || phase(&client) == SyncPhase::Idle);
+    let link = NoteContactLink {
+        note_id: visible[0].id.clone(),
+        contact_id: shown.contact_id.clone(),
+    };
+    check_private_links(&client, link);
     let deleted = client.delete_contact(shown.contact_id, shown.revision, None);
     assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
     assert_eq!(other_client(LISTER, &["contacts", "show"], ""), "[]");

@@ -26,6 +26,7 @@ mod queue;
 #[allow(dead_code)] // A part is for ending a series, which the interface cannot ask for yet.
 mod recurrence;
 mod reminders;
+mod report;
 mod server;
 mod sign_in;
 mod store;
@@ -987,6 +988,27 @@ impl CoreClient {
         .await
     }
 
+    pub async fn note_links(&self, session: SessionState) -> Result<Vec<NoteContactLink>> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.note_links(&session),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
+        .await
+    }
+
+    pub async fn set_note_link(
+        &self,
+        session: SessionState,
+        link: NoteContactLink,
+        active: bool,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.set_note_link(&session, link, active),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
+        .await
+    }
+
     pub async fn note_details(&self, note_id: String) -> Result<NoteDetails> {
         let id = note_id.clone();
         self.read(
@@ -1002,10 +1024,23 @@ impl CoreClient {
         note_id: String,
         revision: String,
         notebook_id: String,
-    ) -> Result<MoveResult> {
-        self.save(move |account| match account {
-            Account::Fake(account) => account.move_note(&note_id, &revision, &notebook_id),
-            Account::Real(account) => account.move_note(&note_id, &revision, &notebook_id),
+    ) -> Result<NoteMoveResult> {
+        self.save(move |account| {
+            let outcome = match account {
+                Account::Fake(a) => a.move_note(&note_id, &revision, &notebook_id),
+                Account::Real(a) => a.move_note(&note_id, &revision, &notebook_id),
+            }?;
+            let links_confirmed = match (account, &outcome) {
+                (Account::Real(a), MoveResult::Saved { item_id }) => {
+                    a.remap_note_links(&note_id, item_id).unwrap_or(false)
+                }
+                (_, MoveResult::RemovalPending { .. } | MoveResult::CheckBoth { .. }) => false,
+                _ => true,
+            };
+            Ok(NoteMoveResult {
+                outcome,
+                links_confirmed,
+            })
         })
         .await
     }
@@ -1358,6 +1393,27 @@ impl CoreClient {
     pub async fn sync_status(&self) -> Result<SyncStatus> {
         self.read(|fake| Ok(fake.sync_status()), |view| Ok(view.sync.clone()))
             .await
+    }
+
+    /// Local, opt-in report preview. No request is sent or recorded.
+    pub async fn report_details(&self, session: SessionState) -> Result<String> {
+        if !matches!(session, SessionState::SignedIn { .. }) {
+            return Err(CoreError::NotSignedIn);
+        }
+        let owner = session.clone();
+        self.read(
+            move |fake| {
+                let sync = fake.sync_status();
+                if fake.session != owner || sync.copy_state == OfflineCopy::Locked {
+                    return Err(CoreError::AccessUnconfirmed);
+                }
+                let changes = fake.waiting_changes()?;
+                let queue = changes.iter().map(|c| (c.state, c.waiting_reason));
+                Ok(report::details(&sync, queue))
+            },
+            move |view| view.report_details(&session),
+        )
+        .await
     }
 
     /// Starts a sync and returns before it is done. The listener hears how it goes. A hosted account
