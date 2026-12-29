@@ -187,3 +187,40 @@ impl FakeAccount {
         self.write(edit, replaces)
     }
 }
+
+impl FakeAccount {
+    pub(crate) fn free_notes(&self, session: &SessionState) -> Result<FreeNotes> {
+        let revision = self.free_lists(session)?.revision;
+        let choice = self.note_choice.as_ref();
+        let notes = self
+            .notes("", &["personal-notes".to_owned()])?
+            .into_iter()
+            .map(|note| PlanNote {
+                selected: choice.is_some_and(|(_, ids)| ids.contains(&note.id)),
+                id: note.id,
+                title: note.title,
+            })
+            .collect();
+        Ok(FreeNotes {
+            revision,
+            note_revision: choice.map(|(revision, _)| revision.clone()),
+            notes,
+        })
+    }
+
+    pub(crate) fn choose_free_notes(
+        &mut self,
+        session: &SessionState,
+        revision: u64,
+        previous: Option<String>,
+        ids: Vec<String>,
+    ) -> Result<ListStatus> {
+        let current = self.free_notes(session)?;
+        if !current.accepts(revision, previous.as_deref(), &ids) {
+            return Ok(ListStatus::Conflict);
+        }
+        let number = previous.and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        self.note_choice = Some(((number + 1).to_string(), ids));
+        Ok(ListStatus::Done)
+    }
+}

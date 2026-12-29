@@ -1182,3 +1182,26 @@ fn free_list_sample_changes_only_the_chosen_calendar() {
     block_on(client.sign_out(false)).unwrap();
     assert!(select("personal").is_err());
 }
+
+#[test]
+fn free_note_choices_are_scoped_and_revision_checked() {
+    let client = App::new("free", true).0;
+    let owner = block_on(client.session_state()).unwrap();
+    let get = || block_on(client.free_notes(owner.clone())).unwrap();
+    let before = get();
+    assert_eq!(before.notes.len(), 12);
+    assert!(!before.notes.iter().any(|n| n.selected || n.title == "Planning"));
+    let select = |previous, ids| {
+        block_on(client.choose_free_notes(owner.clone(), before.revision, previous, ids))
+    };
+    let mut ids: Vec<_> = before.notes.iter().map(|n| n.id.clone()).collect();
+    assert_eq!(select(None, ids.clone()), Ok(ListStatus::Conflict));
+    ids.truncate(10);
+    assert_eq!(select(None, vec!["other".into()]), Ok(ListStatus::Conflict));
+    assert_eq!(select(None, ids), Ok(ListStatus::Done));
+    assert_eq!(select(None, vec![]), Ok(ListStatus::Conflict));
+    let after = get();
+    assert_eq!(after.notes.iter().filter(|n| n.selected).count(), 10);
+    assert_eq!(select(after.note_revision, vec![]), Ok(ListStatus::Done));
+    assert!(!get().notes.iter().any(|n| n.selected));
+}

@@ -922,6 +922,21 @@ pub struct FreeLists {
     pub lists: Vec<PlanList>,
 }
 
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct PlanNote {
+    pub id: String,
+    pub title: String,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FreeNotes {
+    pub revision: u64,
+    pub note_revision: Option<String>,
+    /// Empty when no choice is needed.
+    pub notes: Vec<PlanNote>,
+}
+
 /// Informational only. The session remains authoritative for access.
 #[derive(Clone, uniffi::Record)]
 pub struct DesktopAccount {
