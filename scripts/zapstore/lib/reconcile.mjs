@@ -11,7 +11,7 @@
 //                     a `-beta` version may carry `beta` where the lane writes
 //                     `main` (legacyChannelAccepted). Lane-owned sets and a
 //                     release without its APK still compare `c` exactly.
-//   absent            nothing for this version; app metadata absent or equal
+//   absent            nothing for this version; app metadata absent, equal or pinned below
 //   app-drift         app metadata on the relay differs from the template
 //   partial           some of the set exists. `recoverable` is true only when
 //                     no accepted APK event exists for this version: the
@@ -31,7 +31,7 @@
 // two runs over the same APK; which `f` tuples exist, how many, and the
 // positions they occupy still compare exactly.
 
-import { KINDS, tagValue, tagValues, verifyEvent } from './nostr.mjs'
+import { eventId, KINDS, tagValue, tagValues, verifyEvent } from './nostr.mjs'
 
 export const LEGACY_APK_IDENTITY = ['i', 'x', 'version', 'version_code', 'size', 'm', 'url', 'apk_certificate_hash']
 export const LEGACY_RELEASE_IDENTITY = ['i', 'version', 'd', 'c']
@@ -110,6 +110,34 @@ function newestVersionCode(apks) {
   return Math.max(0, ...apks.map((event) => Number(tagValue(event, 'version_code')) || 0))
 }
 
+// New screenshots are served only after release promotion. Permit the
+// normal publisher to carry this one reviewed listing with its new APK.
+// The signed 0.6.1 events and the complete replacement metadata are pinned.
+// As for compareApp, only platform order and event time are variable.
+function approvedListingTransition(expected, apps, releases, apks) {
+  const { app, release, apk } = expected
+  const exact = (event, key, value) => {
+    const values = tagValues(event, key)
+    return values.length === 1 && values[0] === value
+  }
+  const version = '0.6.2-beta'
+  const pkg = 'io.silentsuite.android'
+  const digest = '62f35da8cc41fa62bf77f1c872100536ace957c8e3f813811dab2ccae1b6b34a'
+  return apps.length === 1 &&
+    apps[0].id === 'bf2865480509593aab23fc20ed636ac5b025c4e0f08bc9f6f87d37566797b0bc' &&
+    releases.some(e => e.id === '829d79eaec6409cb0b543db54be98236e757d9728d516a97bfc5390e4a8f3613') &&
+    apks.some(e => e.id === '2a617559f89d9b14e3cb84741e7938484404d27132f1932de9aa1a69a68a56f0') &&
+    !apks.some(e => tagValues(e, 'x').includes(digest) || tagValues(e, 'version_code').some(n => Number(n) >= 48) || tagValues(e, 'version').includes(version)) &&
+    !releases.some(e => tagValues(e, 'version').includes(version) || tagValues(e, 'd').includes(pkg + '@' + version)) &&
+    eventId({ ...app, tags: canonicalTags(app.tags), created_at: 0 }) === '195ec4e72bc7a1b72db58f697f79a261b1b5f259fc4d4f4308f6288565815e04' &&
+    app.pubkey === apk.pubkey && app.pubkey === release.pubkey &&
+    exact(apk, 'i', pkg) && exact(apk, 'version', version) && exact(apk, 'version_code', '48') &&
+    exact(apk, 'apk_certificate_hash', '8035a4ff1511e2045c579c905d26e93af6009b239e741ef78542ae04e7a7ca79') &&
+    exact(apk, 'x', digest) && exact(apk, 'commit', '73724899c9dac858fdd926edb23b1ffe607d3b0c') &&
+    exact(release, 'i', pkg) && exact(release, 'version', version) &&
+    exact(release, 'd', pkg + '@' + version) && exact(release, 'c', 'main')
+}
+
 export function assessRelayState({ expected, observed, schnorr }) {
   const { app: expApp, release: expRelease, apk: expApk } = expected
   const pubkey = expApk.pubkey
@@ -141,6 +169,12 @@ export function assessRelayState({ expected, observed, schnorr }) {
 
   if (sameVersionApks.length === 0 && !release) {
     if (newest > versionCode) return verdict('superseded', `no events for ${version} (code ${versionCode}); relay already carries version_code ${newest}`)
+    if (version === '0.6.2-beta') {
+      if (!approvedListingTransition(expected, apps, releases, apks)) {
+        return verdict('app-drift', '0.6.2 listing transition does not match the approved predecessor or candidate', { present: { app: app?.id }, appDiffs })
+      }
+      return verdict('absent', 'verified 0.6.1 listing replacement with the first 0.6.2 publication', { present: { app: app.id } })
+    }
     if (app && appDiffs.length) return verdict('app-drift', `app metadata on the relay differs from the trusted template: ${appDiffs.join('; ')}`, { present: { app: app.id }, appDiffs })
     return verdict('absent', app ? 'no release or APK for this version; app metadata equals the trusted template' : 'no events for this package', { present: { app: app?.id } })
   }
@@ -185,6 +219,12 @@ export function assessRelayState({ expected, observed, schnorr }) {
     if (!app) return verdict('partial', `present: pre-lane apk ${apk.id}, release ${release.id}; missing: app; the accepted APK event cannot be reused by the official publisher`, { present, missing: ['app'], recoverable: false })
     if (appDiffs.length) return verdict('app-drift', `pre-lane release and APK verified; app metadata on the relay differs from the trusted template: ${appDiffs.join('; ')}`, { present, appDiffs })
     return verdict('legacy-complete', `pre-lane publication verified: ${matching.length} APK event(s) with the expected hash, release links ${apk.id} on channel ${tagValue(release, 'c')}; never rewritten`, { present, duplicateApks: matching.length - 1, channel: tagValue(release, 'c') })
+  }
+
+  if (version === '0.6.2-beta') {
+    return verdict('partial', 'release already present during listing transition; inspect before recovery', {
+      present: { release: release.id, app: app?.id }, missing: app ? ['apk'] : ['apk', 'app'], recoverable: false,
+    })
   }
 
   // Release present, no APK event for this version. Nothing immutable exists

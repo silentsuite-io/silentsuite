@@ -19,7 +19,17 @@ template directly.
 
 Coordinate any listing change with an approved replacement of the app
 event on the relay. Verify the text and every image before publication.
-A difference triggers `app-drift`. Stop and reconcile it under section 5.3.
+A difference normally triggers `app-drift`. Stop and reconcile it under section 5.3.
+
+For the first 0.6.2-beta publication, the normal publisher carries the new
+listing with the release. New uploads can remain unavailable until release
+promotion. Do not send a standalone listing. Reconciliation checks the three
+signed 0.6.1 event IDs, the new APK hash, version, certificate and commit,
+and a digest of the complete replacement app event with timestamp zero
+and platform tags in canonical order. Neither a release nor an APK event
+for the new version may already exist. A partial set requires inspection.
+The newest-release gate, fresh second check, normal signing and post-promotion
+read-back of all events and CDN bytes still apply. A complete match skips.
 
 ## 1. Architecture
 
@@ -161,7 +171,7 @@ Sibling paths:
 | Release published before assets exist | Binding fails; the next schedule retries. |
 | Tag moved / asset replaced / ruleset drift | Fails closed at binding, at `publish` drift check, and at revalidation before signing. |
 | Relay: nothing for this version, app metadata absent or exactly equal to the template | `absent` → publish (newest only). |
-| Relay: nothing for this version, app metadata differs from the template | `app-drift` → fail closed; the template must be updated by a reviewed change, or the listing reviewed by hand. |
+| Relay: nothing for this version, unapproved app metadata difference | `app-drift` → fail closed; the template must be updated by a reviewed change, or the listing reviewed by hand. |
 | Relay: exact lane set present | `complete-match` → skip, CDN verified. |
 | Relay: pre-lane set (APK without `commit` tag) whose identity tuple matches and whose release e-links it | `legacy-complete` → skip (newest or not), CDN verified, never rewritten; same-hash duplicate APK events from earlier manual publications are tolerated. The identity tuple is exact (one value each) except the release `c` tag, which is the zsp release channel, not a commit: a `vX.Y.Z-beta` release published by hand on channel `beta` (0.5.0-beta, 0.5.3-beta) matches the lane's `main`. No other channel, version shape, or cardinality is accepted, and lane-owned sets or a release without its APK still compare `c` exactly. |
 | Relay: release (and app) present and equal to the expected tuples, **no APK event** for this version, no newer `version_code` | `partial`, recoverable → one publisher run completes the set (newest candidate only); read-back must be `complete-match`. This is the state a failed asset publish leaves, because upstream publishes app, release, then asset. |

@@ -1237,3 +1237,70 @@ test('nsec preflight: derives the account locally, binds only the approved publi
   assert.throws(() => decodeNsec('npub1' + vector.slice(5)), /well-formed nsec1/)
   assert.throws(() => decodeNsec('nsec1' + 'q'.repeat(10)), /well-formed nsec1/)
 })
+
+test('0.6.2 carries the reviewed listing only with its first release over the signed 0.6.1 set', () => {
+  const prior = JSON.parse(fixture('predecessor-061.json'))
+  const template = loadTemplate(join(here, '..', 'release-template.json'))
+  const { app, release, apk } = expectedSet(structuredClone(prior))
+  const version = '0.6.2-beta'
+  const digest = '62f35da8cc41fa62bf77f1c872100536ace957c8e3f813811dab2ccae1b6b34a'
+  const replace = (e, k, v) => { e.tags.find(t => t[0] === k)[1] = v }
+  const image = p => 'https://cdn.zapstore.dev/' + createHash('sha256').update(readFileSync(join(root, p))).digest('hex')
+  app.content = template.description
+  replace(app, 'summary', template.summary)
+  app.tags.splice(4, 6, ...template.images.map(p => ['image', image(p)]))
+  replace(apk, 'version', version)
+  replace(apk, 'version_code', '48')
+  replace(apk, 'commit', '73724899c9dac858fdd926edb23b1ffe607d3b0c')
+  replace(apk, 'x', digest)
+  replace(apk, 'url', 'https://cdn.zapstore.dev/' + digest)
+  replace(apk, 'size', '38920662')
+  replace(apk, 'filename', 'silentsuite-android-v0.6.2-beta.apk')
+  replace(release, 'version', version)
+  replace(release, 'd', template.package + '@' + version)
+  release.content = readFileSync(join(root, template.changelogDirectory, '48.txt'), 'utf8')
+  for (const event of [app, apk, release]) {
+    delete event.sig
+    if (event === release) replace(event, 'e', apk.id)
+    event.id = eventId(event)
+  }
+  const expected = { app, release, apk }
+  const assess = (candidate = expected, events = prior) => assessRelayState({ expected: candidate, observed: events, schnorr })
+  const action = (assessment, publishable = true) => publicationAction({ assessment, publishable }).action
+  assert.equal(action(assess()), 'publish')
+  assert.equal(action(assess(), false), 'skip')
+  assert.throws(() => requireReadbackComplete(assess()), 'old metadata is never successful readback')
+  assert.equal(action(assess(expected, [...prior, prior[0]])), 'fail')
+  for (const event of prior) assert.equal(action(assess(expected, prior.filter(e => e !== event))), 'fail')
+  assert.throws(() => assess(expected, [...prior, apk]), InvalidRelayEvent)
+  for (const mutate of [
+    c => { c.app.content += ' changed' },
+    c => { c.app.tags.splice(4, 2, c.app.tags[5], c.app.tags[4]) },
+    c => replace(c.apk, 'x', '0'.repeat(64)),
+    c => replace(c.apk, 'commit', '0'.repeat(40)),
+    c => replace(c.apk, 'version_code', '49'),
+    c => replace(c.release, 'c', 'beta'),
+    c => replace(c.release, 'd', 'other'),
+  ]) {
+    const changed = structuredClone(expected)
+    mutate(changed)
+    assert.equal(action(assess(changed)), 'fail')
+  }
+})
+
+test('0.6.2 never repairs partial events or signs twice after promotion', async () => {
+  const { app, release, apk } = await signedCopies(event => {
+    for (const tag of event.tags) {
+      if (tag[0] === 'version') tag[1] = '0.6.2-beta'
+      if (tag[0] === 'version_code') tag[1] = '48'
+      if (event.kind === 30063 && tag[0] === 'd') tag[1] = 'io.silentsuite.android@0.6.2-beta'
+    }
+    return event
+  })
+  const expected = { app, release, apk }
+  const action = observed => publicationAction({ assessment: assessRelayState({ expected, observed, schnorr }), publishable: true })
+  for (const events of [[app], [release], [apk], [app, release], [app, apk], [release, apk]]) {
+    assert.equal(action(events).action, 'fail')
+  }
+  assert.deepEqual(action([app, release, apk]), { action: 'skip', reason: 'complete-match', verifyCdn: true })
+})
