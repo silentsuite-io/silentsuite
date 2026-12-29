@@ -332,6 +332,19 @@ export const signedIn = [
     open: page => main(page).getByRole('button', { name: /^Choose the notebook for a new note/ }).locator('visible=true').click() },
   { name: 'notes-notebook', path: '/notes', what: 'Only the notes of one notebook',
     open: page => sidebar(page).getByRole('button', { name: /^Work/ }).click() },
+  { name: 'notes-filter', path: '/notes', what: 'Work and Personal Notes selected together',
+    open: async page => {
+      const expand = button(page, 'Expand sidebar')
+      const collapsed = await expand.isVisible()
+      if (collapsed) await expand.click()
+      const books = sidebar(page)
+      await books.getByRole('button', { name: /^Work/ }).click()
+      await books.getByRole('button', { name: /^Personal Notes/ }).click({ modifiers: ['Control'] })
+      for (const name of [/^Work/, /^Personal Notes/]) await books.getByRole('button', { name, pressed: true }).waitFor()
+      if (collapsed) await button(page, 'Collapse sidebar').click()
+      await button(main(page), 'Show all notebooks').waitFor()
+    },
+    after: page => button(main(page), 'Show all notebooks').click() },
   { name: 'notes-actions', path: '/notes', what: 'Menu of a note',
     open: async page => { await openNote(page, 'Planning'); await button(main(page), 'Note actions').click() } },
   { name: 'notes-link', path: '/notes', what: 'Link contacts to a note',
