@@ -504,6 +504,13 @@ fn tasks_and_contacts_go_both_ways() {
     assert_eq!(remembered(&client), Some(true));
     block_on(client.sync_now()).unwrap();
     wait_until("the restored account", || phase(&client) == SyncPhase::Idle);
+    let owner = block_on(client.session_state()).unwrap();
+    let sharing = block_on(client.sharing_lists(owner.clone())).unwrap();
+    let book = sharing.iter().find(|row| row.list_id == lists[0].id).unwrap();
+    assert_eq!(book.role, SharingRole::Admin);
+    let members = client.sharing_members(owner.clone(), book.list_id.clone());
+    assert!(block_on(members).unwrap().is_empty());
+    assert!(block_on(client.sent_invitations(owner)).unwrap().is_empty());
     let last = block_on(client.list_controls(lists[0].id.clone())).unwrap();
     assert_eq!(last.delete_block, Some(ListBlock::LastOne));
     let create = client.create_list(ListKind::Note, "Ideas".into(), "#975310".into());

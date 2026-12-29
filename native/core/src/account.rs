@@ -50,6 +50,7 @@ mod plan;
 mod planning;
 mod reminders;
 mod settings;
+mod sharing;
 mod welcome;
 
 use changes::unseal;

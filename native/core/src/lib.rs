@@ -680,6 +680,36 @@ impl CoreClient {
         .await
     }
 
+    /// The local inventory. Read sent invitations once, then members for each
+    /// administered list separately so individual failures remain visible.
+    pub async fn sharing_lists(&self, session: SessionState) -> Result<Vec<SharingList>> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.sharing_lists(&session),
+            Account::Fake(account) => account.sharing_lists(&session),
+        })
+        .await
+    }
+
+    pub async fn sharing_members(
+        &self,
+        session: SessionState,
+        list_id: String,
+    ) -> Result<Vec<SharingMember>> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.sharing_members(&session, &list_id),
+            Account::Fake(account) => account.sharing_members(&session, &list_id),
+        })
+        .await
+    }
+
+    pub async fn sent_invitations(&self, session: SessionState) -> Result<Vec<SentInvitation>> {
+        self.save(move |account| match account {
+            Account::Real(account) => account.sent_invitations(&session),
+            Account::Fake(account) => account.sent_invitations(&session),
+        })
+        .await
+    }
+
     pub async fn list_controls(&self, id: String) -> Result<ListControls> {
         self.save(move |account| match account {
             Account::Fake(account) => account.list_controls(&id),

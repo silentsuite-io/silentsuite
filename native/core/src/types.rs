@@ -1081,3 +1081,34 @@ pub struct TaskPlacementResult {
     /// None when the task was not attempted or its result could not be confirmed.
     pub task: Option<SaveResult>,
 }
+
+/// Access to one collection, independent of the account's current plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum SharingRole {
+    Admin,
+    Editor,
+    Reader,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SharingList {
+    pub list_id: String,
+    pub name: String,
+    pub kind: ListKind,
+    pub role: SharingRole,
+    pub managed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SharingMember {
+    pub username: String,
+    pub role: SharingRole,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SentInvitation {
+    pub invitation_id: String,
+    pub list_id: String,
+    pub username: String,
+    pub role: SharingRole,
+}
