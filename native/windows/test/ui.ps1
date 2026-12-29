@@ -179,6 +179,7 @@ Check 'calendar choices stay with the signed-in account' {
     Assert (-not (Wait-Name 'Add calendar' $types::Button).Current.IsEnabled) 'no hosted list writes'
     Open-Section 'Tasks'
     Open-Line 'Tax return' 'TitleBox'
+    Wait-Name 'Moving tasks is unavailable for this account.' | Out-Null
     Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'no hosted task moves'
 }
 
@@ -1401,6 +1402,22 @@ Check 'move a task with the keyboard and preserve edits across cancellation' {
     Assert ((Get-Choice 'List') -eq 'Work') 'reopens in Work'
 }
 
+Check 'discarding a task move conflict reloads both fields and lists' {
+    Open-Section 'Tasks'
+    Open-Line 'Tax return' 'TitleBox'
+    Set-Text 'TitleBox' 'conflict'
+    Select-TaskDestination 'Work'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Move task' $types::Button)
+    $reload = Wait-Name 'Discard and reload' $types::Button
+    Assert ((Get-Text 'TitleBox') -eq 'conflict') 'the draft stays until discarded'
+    Invoke-Element $reload
+    Wait-For 'reloaded original task list' {
+        (Get-Text 'TitleBox') -ne 'conflict' -and (Get-Choice 'List') -eq 'Personal' -and
+            (Find-Id 'SaveButton').Current.Name -eq 'Save'
+    } | Out-Null
+}
+
 Check 'a refused task move retains edits and an uncertain move closes without replay' {
     Open-Section 'Tasks'
     Open-Line 'Tax return' 'TitleBox'
@@ -1417,6 +1434,7 @@ Check 'a refused task move retains edits and an uncertain move closes without re
     Wait-Closed
     Wait-Name 'The original stays. The copy may still arrive. Check both task lists after sync. Do not repeat the move.' | Out-Null
     Open-Line 'Send the offer' 'TitleBox'
+    Wait-Name 'Connect and finish syncing to move this task.' | Out-Null
     Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'pending changes block other task moves'
 }
 
@@ -2063,6 +2081,7 @@ Check 'every kind of change that was kept' {
     Open-Kept "$(Quoted 'Tax return') was not saved."
     Wait-Id 'PercentBox' | Out-Null
     Assert ((Get-Number 'PercentBox') -eq 80) 'the percentage that was typed'
+    Wait-Name 'Resolve your pending changes before moving this task.' | Out-Null
     Assert (-not (Wait-Id 'CollectionBox').Current.IsEnabled) 'a kept task cannot move'
     Save-Editor
     Wait-Line 'Tax return' | Out-Null

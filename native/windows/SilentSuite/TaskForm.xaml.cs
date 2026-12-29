@@ -105,6 +105,15 @@ public sealed partial class TaskForm : EditorForm
     internal override async Task<StoredItem> ReadStored()
     {
         var stored = await core.TaskDetails(opened!.TaskId);
-        return new StoredItem(stored.Revision, stored.CanWrite, () => new TaskForm(core, lists, stored, stored.Draft));
+        var choices = lists;
+        if (Moving)
+        {
+            var live = await core.TaskLists();
+            if (page is null || page.IsLocked || !ReferenceEquals(page.TaskSession, owner)
+                || await core.SessionState() != owner || !ReferenceEquals(page.TaskSession, owner) || page.IsLocked)
+                throw new CoreException.SessionEnded();
+            choices = [.. live.Select(c => new Collection(c, true, !c.CanWrite))];
+        }
+        return new StoredItem(stored.Revision, stored.CanWrite, () => new TaskForm(core, choices, stored, stored.Draft));
     }
 }

@@ -9,6 +9,7 @@ public sealed partial class TaskForm
     private ItemEditor? editor;
     private SessionState? owner;
     private bool? ready;
+    private bool linked;
     private int request;
     private HashSet<string> allowed = [];
     private Dictionary<string, string> names = [];
@@ -17,12 +18,20 @@ public sealed partial class TaskForm
     internal bool Moving => owner is not null && CollectionField.Id is { } id && id != original.ListId;
     private bool Ready => IsLoaded && opened is not null && owner is not null && editor is not null
         && page?.CanMoveTask(owner, opened, editor) == true;
-    internal bool CanSubmitMove => Ready && Moving && allowed.Contains(CollectionField.Id!);
+    internal bool CanSubmitMove => Ready && !linked && Moving && allowed.Contains(CollectionField.Id!);
+
+    internal void ExplainKeptTask()
+    {
+        if (IsNew || !CanWrite) return;
+        TaskMoveHint.Text = "Resolve your pending changes before moving this task.";
+        TaskMoveHint.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+    }
 
     internal void Connect(MainPage host, ItemEditor container)
     {
         if (IsNew || !CanWrite) return;
         (page, editor, owner) = (host, container, host.TaskSession);
+        linked = opened!.HasRelations;
         names = ImportReader.DestinationNames([.. lists.Select(c => new ItemList(c.Id, c.Name, c.Hex, c.CanWrite))]);
         CollectionField.OnChoice(ShowMove);
         Loaded += (_, _) => RefreshMoves(force: true);
@@ -35,10 +44,12 @@ public sealed partial class TaskForm
         return controls.CanEdit && controls.DeleteBlock is null;
     }
 
-    private async Task<bool> CurrentTask()
+    private async Task<bool> CurrentTask(int check)
     {
         if (opened is null) return false;
         var current = await core.TaskDetails(opened.TaskId);
+        if (request != check || !Ready) return false;
+        linked = current.HasRelations;
         return current.TaskId == opened.TaskId && current.Revision == opened.Revision
             && current.Draft.ListId == original.ListId && current.CanWrite && !current.HasRelations;
     }
@@ -47,14 +58,16 @@ public sealed partial class TaskForm
     {
         if (owner is null || !IsLoaded || (!force && ready == Ready)) return;
         var check = ++request;
-        ready = Ready;
+        // Cache only a completed check. Sync can interrupt a read and finish before OnWaiting.
+        var eligible = Ready;
+        ready = null;
         var targets = new HashSet<string>();
         var source = original.ListId;
-        if (ready == true && lists.Any(c => c.Id == source && c.CanWrite))
+        if (eligible && lists.Any(c => c.Id == source && c.CanWrite))
         {
             try
             {
-                if (await CurrentTask() && check == request && Ready && await Owned(source))
+                if (await CurrentTask(check) && await Owned(source))
                 {
                     foreach (var list in lists)
                     {
@@ -68,7 +81,8 @@ public sealed partial class TaskForm
                 targets.Clear();
             }
         }
-        if (!IsLoaded || check != request || ready != Ready) return;
+        if (!IsLoaded || check != request || eligible != Ready) return;
+        ready = eligible;
         allowed = targets;
         // Never silently turn a proposed move into an edit of the original during sync.
         var selected = CollectionField.Id ?? source;
@@ -80,11 +94,13 @@ public sealed partial class TaskForm
 
     private void ShowMove()
     {
-        TaskMoveHint.Text = Moving
+        TaskMoveHint.Text = linked
+            ? "Subtasks and tasks with subtasks can't be moved." + (Moving ? " Select the original list to keep editing." : "")
+            : Moving
             ? $"From {Messages.Quoted(names[original.ListId])}. " + (CanSubmitMove
                 ? "Review the move before saving."
                 : "Sync and review both lists, or select the original to keep editing.")
-            : opened!.HasRelations ? "Subtasks and tasks with subtasks can't be moved."
+            : owner is SessionState.SignedIn { Hosted: true } ? "Moving tasks is unavailable for this account."
             : owner is SessionState.SignedIn { Remembered: false } ? "Keep this account signed in to move tasks."
             : owner is SessionState.SignedIn { Hosted: false } && !Ready ? "Connect and finish syncing to move this task."
             : "";
@@ -111,7 +127,7 @@ public sealed partial class TaskForm
                 || !await Owned(id)) return new MoveResult.Conflict();
         }
         // A child can be attached without changing the parent's revision.
-        if (!Ready || !await CurrentTask() || (await core.WaitingChanges()).Length != 0
+        if (!Ready || !await CurrentTask(request) || (await core.WaitingChanges()).Length != 0
             || await core.SyncStatus() is not { Phase: SyncPhase.Idle, LastSynced: not null, WaitingChanges: 0,
                 CopyState: not (OfflineCopy.Locked or OfflineCopy.Failed) }
             || await core.SessionState() != owner || !Unchanged()) return new MoveResult.Conflict();

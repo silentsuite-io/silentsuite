@@ -149,7 +149,9 @@ public sealed partial class ItemEditor : UserControl
                     Closed?.Invoke();
                     return;
                 case MoveResult.Conflict:
-                    TellConflict("The task or destination changed. " + review);
+                    // A list rename or a new child does not change this task's revision.
+                    Tell(InfoBarSeverity.Warning, "The task or destination changed. " + review,
+                        "Discard and reload", () => Reload(afterConflict: false));
                     break;
                 case MoveResult.Refused:
                     Tell(InfoBarSeverity.Error, "Task not moved. " + review);
@@ -282,6 +284,11 @@ public sealed partial class ItemEditor : UserControl
         if (waiting is not null) OnWaiting(waiting);
     }
 
+    internal void OnTasksLoaded()
+    {
+        if (!isBusy && form is TaskForm task) task.RefreshMoves(force: true);
+    }
+
     // Nothing is left to do for an entry that is gone. Text typed since then stays.
     internal void OnWaiting(IEnumerable<WaitingChange> waiting)
     {
@@ -320,7 +327,6 @@ public sealed partial class ItemEditor : UserControl
     // read-only, so nothing was typed yet.
     internal async void OnAccessChanged()
     {
-        if (!isBusy && form is TaskForm task) task.RefreshMoves(force: true);
         if (form.CanWrite || replaces is not null || isLookingAgain) return;
         isLookingAgain = true;
         try
@@ -371,7 +377,8 @@ public sealed partial class ItemEditor : UserControl
         }
         catch (CoreException error)
         {
-            TellConflict(Messages.For(error));
+            if (afterConflict || form is not TaskForm) TellConflict(Messages.For(error));
+            else Tell(InfoBarSeverity.Error, Messages.For(error), "Discard and reload", () => Reload(afterConflict: false));
         }
         SetBusy(isReloading = false);
     }

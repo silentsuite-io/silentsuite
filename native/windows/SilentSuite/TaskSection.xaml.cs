@@ -47,6 +47,7 @@ public sealed partial class TaskSection : Section
         if (request != latestRequest) return;
         (tasks, search) = (answer, typed);
         OnRead(saved);
+        Page.OnTasksLoaded();
         ShowItems();
         if (InlineEditor is not null) return;
         var takenBack = answer.Select(task => (task.Id, task.Revision)).Intersect(saved).ToHashSet();
