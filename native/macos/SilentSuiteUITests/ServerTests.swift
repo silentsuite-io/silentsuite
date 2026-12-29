@@ -1420,6 +1420,7 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(text("Saved on this Mac", in: app).waitForExistence(timeout: 10))
         app.buttons["send-settings"].click()
         XCTAssertTrue(text("Preferences sent", in: app).waitForExistence(timeout: 30))
+        try signal("security-start")
         app.buttons["Security"].click()
         let reveal = app.buttons["Reveal fingerprint"]
         let copy = app.buttons["Copy fingerprint"]
@@ -1433,6 +1434,18 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(copied)
         XCTAssertFalse(copy.isEnabled)
         XCTAssertFalse(app.staticTexts["account-fingerprint"].exists)
+        let off = app.staticTexts["two-factor-off"]
+        XCTAssertTrue(off.waitForExistence(timeout: 30))
+        XCTAssertTrue(text("An authenticator code protects sign-in, and your password still unlocks your encrypted data.",
+                           in: app).exists)
+        XCTAssertFalse(app.staticTexts["two-factor-count"].exists)
+        XCTAssertFalse(app.buttons["Turn on"].exists)
+        try signal("security-loaded", expecting: "1,0")
+        let refreshStatus = app.buttons["two-factor-refresh"]
+        refreshStatus.click()
+        XCTAssertTrue(refreshStatus.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        XCTAssertTrue(off.waitForExistence(timeout: 30))
+        try signal("security-refreshed", expecting: "2,0")
         app.typeKey("1", modifierFlags: [.command, .option])
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 10))
 

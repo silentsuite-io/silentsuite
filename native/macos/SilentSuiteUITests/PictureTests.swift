@@ -158,6 +158,25 @@ final class PictureTests: AppTestCase {
             checkLabelColor("#10b981", text: "#ffffff", for: "Money", in: app)
             XCTAssertFalse(app.buttons["save-task-changes"].exists)
         }
+        func checkSecurity() {
+            let off = app.staticTexts["two-factor-off"]
+            XCTAssertTrue(off.waitForExistence(timeout: 5))
+            XCTAssertTrue(window.frame.contains(off.frame))
+            XCTAssertTrue(window.frame.contains(app.buttons["two-factor-refresh"].frame))
+            XCTAssertFalse(app.staticTexts["two-factor-count"].exists)
+        }
+        func takeTwoFactor(width: Int) {
+            signInToTwoFactorDemo(app)
+            app.typeKey(",", modifierFlags: .command)
+            app.buttons["settings-security"].click()
+            let count = app.staticTexts["two-factor-count"]
+            XCTAssertTrue(count.waitForExistence(timeout: 5))
+            XCTAssertTrue(text("Recovery codes left: 10", in: app).exists)
+            XCTAssertTrue(window.frame.contains(count.frame))
+            XCTAssertTrue(window.frame.contains(app.buttons["two-factor-refresh"].frame))
+            XCTAssertEqual(window.frame.width, CGFloat(width), accuracy: 1)
+            take("settings-security-two-factor", width: width)
+        }
         func takeSharing(width: Int) {
             let all = app.buttons["sharing-all"]
             XCTAssertTrue(all.waitForExistence(timeout: 5))
@@ -590,6 +609,7 @@ final class PictureTests: AppTestCase {
         for name in ["security", "region", "calendar", "appearance", "extras", "sharing", "import",
                      "export", "mobile", "desktop", "experimental", "report"] {
             app.buttons["settings-" + name].click()
+            if name == "security" { checkSecurity() }
             if name == "import" {
                 assertImportHeading(app)
                 XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
@@ -746,6 +766,7 @@ final class PictureTests: AppTestCase {
             take("signin-reveal", width: width)
             app.buttons["Hide password"].click()
         }
+        takeTwoFactor(width: 1280)
         takeConnections(width: 1280)
         takeFreePlan(width: 1280)
         takeTrial(width: 1280)
@@ -795,13 +816,14 @@ final class PictureTests: AppTestCase {
         takeContact(width: 768)
         app.buttons["Settings"].firstMatch.click()
         let back = app.buttons["settings-back"]
-        for name in ["account", "calendar", "region", "appearance", "sharing", "import", "experimental"] {
+        for name in ["account", "security", "calendar", "region", "appearance", "sharing", "import", "experimental"] {
             let topic = app.buttons["settings-" + name]
             XCTAssertTrue(topic.waitForExistence(timeout: 5))
             topic.click()
             XCTAssertTrue(back.waitForExistence(timeout: 5))
             switch name {
             case "account": XCTAssertTrue(app.staticTexts["Profile"].waitForExistence(timeout: 5))
+            case "security": checkSecurity()
             case "calendar": XCTAssertTrue(app.popUpButtons["default-reminder"].waitForExistence(timeout: 5))
             case "region": XCTAssertTrue(app.buttons["default-zone"].waitForExistence(timeout: 5))
             case "import":
@@ -817,6 +839,7 @@ final class PictureTests: AppTestCase {
             XCTAssertEqual(back.frame.midY - (window.frame.maxY - 800), 86, accuracy: 3)
             back.click()
         }
+        takeTwoFactor(width: 768)
         takeConnections(width: 768)
         takeFreePlan(width: 768)
         takeTrial(width: 768)

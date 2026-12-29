@@ -192,6 +192,16 @@ try {
   for (const step of ['cancelled', 'verified', 'sent', 'multiple', 'refreshed']) {
     actions.set(prefix + 'sharing-' + step, invites)
   }
+  let securityStart
+  actions.set(prefix + 'security-start', () => { securityStart = requests().length })
+  for (const step of ['loaded', 'refreshed']) {
+    actions.set(prefix + 'security-' + step, () => {
+      const mfa = requests().slice(securityStart).filter(request => request.path.includes('/authentication/mfa/'))
+      const reads = mfa.filter(request => request.authenticated && request.method === 'GET' &&
+        request.path.endsWith('/authentication/mfa/status/'))
+      return [reads.length, mfa.length - reads.length].join(',')
+    })
+  }
   const membership = () => {
     const changes = requests().slice(before).filter(request => request.path.includes('/member/'))
     return ['PATCH', 'DELETE'].map(method => changes.filter(request => request.method === method).length).join(',')

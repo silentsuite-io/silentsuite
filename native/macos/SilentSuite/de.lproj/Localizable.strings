@@ -334,3 +334,14 @@
 "Sharing changed for %@. Review the refreshed list." = "Die Freigabe für %@ hat sich geändert. Prüfe die aktualisierte Liste.";
 "Couldn’t change sharing for %@. Check your access and connection." = "Die Freigabe für %@ konnte nicht geändert werden. Prüfe deine Berechtigungen und die Verbindung.";
 "Sharing change for %@ unconfirmed. Check who has access before trying again." = "Änderung der Freigabe für %@ nicht bestätigt. Prüfe vor einem erneuten Versuch, wer Zugriff hat.";
+"twoFactor.checking" = "2FA-Status wird geprüft …";
+"twoFactor.failed" = "Der 2FA-Status konnte nicht geprüft werden.";
+"twoFactor.unsupported" = "Dieser Server unterstützt die Abfrage des 2FA-Status nicht.";
+"twoFactor.refresh" = "Aktualisieren";
+"twoFactor.on" = "Aktiv";
+"twoFactor.off" = "Inaktiv";
+"twoFactor.hint" = "Ein Code aus deiner Authenticator-App schützt die Anmeldung. Dein Passwort entschlüsselt weiterhin deine Daten.";
+"twoFactor.noEnrollment" = "Auf diesem Server lässt sich 2FA derzeit nicht einrichten.";
+"Recovery codes left: %@" = "Verbleibende Wiederherstellungscodes: %@";
+"twoFactor.low" = "Erstelle in der Web-App neue Wiederherstellungscodes.";
+"Manage authenticator codes and recovery codes in the web app." = "Verwalte Authenticator-Codes und Wiederherstellungscodes in der Web-App.";

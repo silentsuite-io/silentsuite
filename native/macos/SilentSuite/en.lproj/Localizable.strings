@@ -334,3 +334,14 @@
 "Sharing changed for %@. Review the refreshed list." = "Sharing changed for %@. Review the refreshed list.";
 "Couldn’t change sharing for %@. Check your access and connection." = "Couldn’t change sharing for %@. Check your access and connection.";
 "Sharing change for %@ unconfirmed. Check who has access before trying again." = "Sharing change for %@ unconfirmed. Check who has access before trying again.";
+"twoFactor.checking" = "Checking two-factor status…";
+"twoFactor.failed" = "Couldn't check two-factor status.";
+"twoFactor.unsupported" = "This server doesn’t support two-factor status checks.";
+"twoFactor.refresh" = "Refresh";
+"twoFactor.on" = "On";
+"twoFactor.off" = "Off";
+"twoFactor.hint" = "An authenticator code protects sign-in, and your password still unlocks your encrypted data.";
+"twoFactor.noEnrollment" = "This server isn’t accepting new two-factor setups.";
+"Recovery codes left: %@" = "Recovery codes left: %@";
+"twoFactor.low" = "Create new recovery codes in the web app.";
+"Manage authenticator codes and recovery codes in the web app." = "Manage authenticator codes and recovery codes in the web app.";

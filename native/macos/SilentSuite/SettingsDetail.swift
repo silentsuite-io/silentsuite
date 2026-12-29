@@ -62,7 +62,7 @@ struct SettingsDetail: View {
                     }
                 }
                 card("Two-factor authentication") {
-                    detailText("Manage authenticator codes and recovery codes in the web app.")
+                    TwoFactorSettings(model: model, state: state)
                 }
                 card("Change Password") {
                     detailText("Use the web app to change your password.")

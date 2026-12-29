@@ -23,6 +23,77 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertFalse(app.buttons["Admin"].exists)
     }
 
+    private func activate(_ id: String, in app: XCUIApplication) {
+        for _ in 0..<45 {
+            if app.debugDescription.split(separator: "\n").contains(where: {
+                $0.contains("Keyboard Focused") && $0.contains("identifier: '\(id)'")
+            }) {
+                app.typeKey(.space, modifierFlags: [])
+                return
+            }
+            app.typeKey(.tab, modifierFlags: [])
+        }
+        XCTFail("Could not reach \(id) with Tab")
+    }
+
+    func testTwoFactorStatusFollowsTheLoginAndRefreshesByKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        let count = app.staticTexts["two-factor-count"]
+        let on = app.staticTexts["two-factor-on"]
+        let off = app.staticTexts["two-factor-off"]
+        let unavailable = app.staticTexts["two-factor-unavailable"]
+        let refresh = app.buttons["two-factor-refresh"]
+
+        signInToTwoFactorDemo(app)
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["settings-security"].waitForExistence(timeout: 5))
+        activate("settings-security", in: app)
+        XCTAssertTrue(on.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Recovery codes left: 10", in: app).exists)
+        XCTAssertTrue(count.exists)
+        XCTAssertFalse(off.exists)
+        XCTAssertFalse(app.buttons["Turn off"].exists)
+        XCTAssertFalse(app.buttons["New recovery codes"].exists)
+        activate("two-factor-refresh", in: app)
+        XCTAssertTrue(count.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Recovery codes left: 10", in: app).exists)
+        app.buttons["settings-back"].click()
+        XCTAssertTrue(count.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(refresh.exists)
+
+        func open(_ name: String) {
+            app.typeKey("1", modifierFlags: [.command, .option])
+            changeAccount(to: name, in: app)
+            app.typeKey(",", modifierFlags: .command)
+            app.buttons["settings-security"].click()
+        }
+        open("offline")
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["two-factor-unsupported"].exists)
+        XCTAssertFalse(count.exists)
+        XCTAssertFalse(on.exists)
+        XCTAssertFalse(off.exists)
+        refresh.click()
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
+        XCTAssertFalse(off.exists)
+        open("read-only")
+        XCTAssertTrue(off.waitForExistence(timeout: 5))
+        XCTAssertFalse(unavailable.exists)
+        XCTAssertFalse(count.exists)
+        XCTAssertFalse(app.buttons["Turn on"].exists)
+        open("unconfirmed")
+        XCTAssertTrue(unavailable.waitForExistence(timeout: 5))
+        XCTAssertFalse(refresh.exists)
+        XCTAssertFalse(off.exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "locked", shows: nil, in: app)
+        XCTAssertTrue(app.buttons["Try Again"].waitForExistence(timeout: 5))
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertFalse(app.buttons["settings-security"].exists)
+        XCTAssertFalse(refresh.exists)
+        XCTAssertFalse(count.exists)
+    }
+
     func testAccountNavigationAndShortcuts() {
         let app = launchDemo()
         app.typeKey(",", modifierFlags: .command)
@@ -757,18 +828,7 @@ final class SettingsPageTests: AppTestCase {
         let all = app.buttons["sharing-all"]
         XCTAssertTrue(all.waitForExistence(timeout: 5))
         XCTAssertTrue(all.wait(for: \.label, toEqual: "Not shared (8)", timeout: 10))
-        func activate(_ id: String) {
-            for _ in 0..<45 {
-                if app.debugDescription.split(separator: "\n").contains(where: {
-                    $0.contains("Keyboard Focused") && $0.contains("identifier: '\(id)'")
-                }) {
-                    app.typeKey(.space, modifierFlags: [])
-                    return
-                }
-                app.typeKey(.tab, modifierFlags: [])
-            }
-            XCTFail("Could not reach \(id) with Tab")
-        }
+        func activate(_ id: String) { self.activate(id, in: app) }
         let personal = app.buttons["sharing-row-personal"]
         XCTAssertFalse(personal.exists)
         activate("sharing-new")

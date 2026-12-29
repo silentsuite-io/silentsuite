@@ -237,6 +237,17 @@ class AppTestCase: XCTestCase {
         XCTAssertEqual(field.value as? String, address)
     }
 
+    func signInToTwoFactorDemo(_ app: XCUIApplication) {
+        guard app.launchArguments.contains("--demo") else { return XCTFail("Requires the demo") }
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "two-factor", server: "https://sync.example.com", shows: nil, in: app)
+        let challenge = app.textFields["code"]
+        XCTAssertTrue(challenge.waitForExistence(timeout: 5))
+        type("123456", into: challenge)
+        app.buttons["Sign In"].click()
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func openEmptyCalendar(_ app: XCUIApplication) {
         app.typeKey("1", modifierFlags: [.command, .option])
         changeAccount(to: "welcome", server: "https://sync.example.com", shows: nil, in: app)
