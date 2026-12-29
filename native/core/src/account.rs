@@ -1342,7 +1342,15 @@ fn access_of(admission: Admission) -> AccountAccess {
 
 fn show(queue: &Queue, view: &mut View) {
     view.sync.waiting_changes = i32::try_from(queue.count()).unwrap_or(i32::MAX);
-    view.set_waiting(queue.shown().cloned().collect());
+    let mut pending: Vec<_> = queue.shown().cloned().collect();
+    if queue.plan_destination().is_some() {
+        // Followers share the block only until their parent is delivered.
+        // Show that reason to the apps without storing it on unsent edits.
+        for change in &mut pending {
+            change.waiting_reason = Some(RefusalReason::PlanLimit);
+        }
+    }
+    view.set_waiting(pending);
 }
 
 /// Runs an edit with the time, this device's zone and an ID for a new event.
