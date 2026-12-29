@@ -85,6 +85,7 @@ final class WindowState {
     }
     var settingsTopic: SettingsTopic?
     var choosingFreePlan = false
+    var hasQuickTaskDraft = false
     var area = WindowArea.calendar {
         didSet {
             if area != oldValue {

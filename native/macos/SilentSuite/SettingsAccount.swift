@@ -59,7 +59,7 @@ final class SettingsAccount {
     func showsFreePlan(_ model: AppModel, _ state: WindowState) -> Bool {
         guard case .signedIn(_, _, true, .readWrite, _) = model.session else { return false }
         return !model.isLocked && state.area == .settings && state.settingsTopic == .subscription &&
-            details?.plan == "free" && details?.trialDaysLeft == nil
+            details?.plan == "free" && details?.trialDaysLeft == nil && model.activeTrial == nil
     }
 
     private func readyForLists(_ sync: SyncStatus?) -> Bool {

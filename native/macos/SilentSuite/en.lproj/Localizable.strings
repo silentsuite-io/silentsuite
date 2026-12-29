@@ -142,3 +142,11 @@
 "Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again." = "Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again.";
 "Only the collection with pending changes can be selected until they sync." = "Only the collection with pending changes can be selected until they sync.";
 "Sync pending changes before changing your Free choices." = "Sync pending changes before changing your Free choices.";
+
+"Subscription" = "Subscription";
+"Free trial · 1 day left" = "Free trial · 1 day left";
+"Free trial · %lld days left" = "Free trial · %lld days left";
+"Free trial, 1 day left. Subscription details" = "Free trial, 1 day left. Subscription details";
+"Free trial, %lld days left. Subscription details" = "Free trial, %lld days left. Subscription details";
+"· 1 day left" = "· 1 day left";
+"· %lld days left" = "· %lld days left";

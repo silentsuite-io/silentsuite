@@ -242,7 +242,8 @@ struct SettingsDetail: View {
 
     private var status: String? {
         if !model.isHosted { return String(localized: "Self-Hosted") }
-        if details?.trialDaysLeft != nil { return String(localized: "Free trial") }
+        if let trial = model.activeTrial { return state.language.string(trial.label) }
+        if details?.trialDaysLeft != nil { return nil }
         switch details?.plan {
         case "free": return String(localized: "Free")
         case "premium": return String(localized: "Premium")

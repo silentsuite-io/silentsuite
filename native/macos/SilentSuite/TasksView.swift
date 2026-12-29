@@ -42,6 +42,10 @@ struct TaskTools: View {
                 .disabled(trimmed.isEmpty)
         }
         .disabled(destination == nil || pending)
+        .onChange(of: !title.isEmpty || due.isSet, initial: true) { _, hasDraft in
+            state.hasQuickTaskDraft = hasDraft
+        }
+        .onDisappear { state.hasQuickTaskDraft = false }
         .onChange(of: model.account) {
             title = ""
             due.isSet = false

@@ -2,6 +2,24 @@
 import Foundation
 import Observation
 
+struct TrialStatus: Equatable {
+    let session: SessionState
+    let days: Int
+    let deadline: ContinuousClock.Instant
+
+    var label: LocalizedStringResource {
+        days == 1 ? "Free trial · 1 day left" : "Free trial · \(days) days left"
+    }
+
+    var spoken: LocalizedStringResource {
+        days == 1 ? "Free trial, 1 day left. Subscription details" : "Free trial, \(days) days left. Subscription details"
+    }
+
+    var short: LocalizedStringResource {
+        days == 1 ? "· 1 day left" : "· \(days) days left"
+    }
+}
+
 /// What the core says about the account and the days on screen.
 ///
 /// The core's `ChangeListener` brings changes from this app and from sync. A storage switch
@@ -55,6 +73,54 @@ final class AppModel {
     private var requestedZone: String?
     @ObservationIgnored private var taskSearch = ""
     @ObservationIgnored private var contactSearch = ""
+
+    private var trial: TrialStatus?
+    @ObservationIgnored private var trialDeadline: Task<Void, Never>?
+    @ObservationIgnored private var trialTask: Task<Void, Never>?
+
+    var activeTrial: TrialStatus? {
+        guard let trial, session == trial.session, !isLocked, !preferences.signingOut,
+              trial.deadline > ContinuousClock().now else { return nil }
+        return trial
+    }
+
+    private func clearTrial() {
+        trialDeadline?.cancel()
+        trialDeadline = nil
+        trial = nil
+    }
+
+    /// The local notice may change without a new lastSynced value. Only core decides eligibility.
+    func refreshTrial() {
+        trialTask?.cancel()
+        trialTask = nil
+        // Keep the current deadline armed even if the next read takes us past it.
+        if activeTrial == nil { clearTrial() }
+        guard let session, case .signedIn(_, _, true, .readWrite, _) = session, !isLocked else { return }
+        let owner = preferences
+        trialTask = Task { [weak self, client] in
+            let start = ContinuousClock().now
+            let result = try? await client.trialCountdown(session: session)
+            guard !Task.isCancelled, let self, self.session == session, self.preferences === owner,
+                  !self.isLocked else { return }
+            guard let result, result.daysLeft > 0, result.refreshAfterMs > 0 else {
+                clearTrial()
+                return
+            }
+            // Count the read itself against the deadline, including time asleep.
+            let deadline = start.advanced(by: .milliseconds(Int64(result.refreshAfterMs)))
+            trialDeadline?.cancel()
+            trial = deadline > ContinuousClock().now
+                ? TrialStatus(session: session, days: Int(result.daysLeft), deadline: deadline) : nil
+            trialDeadline = Task { [weak self] in
+                do { try await Task.sleep(until: deadline, clock: .continuous) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                self?.trial = nil
+                self?.refreshTrial()
+            }
+        }
+    }
 
     init() throws {
         // A made-up account in memory, for the UI tests.
@@ -155,6 +221,7 @@ final class AppModel {
             case .sync:
                 let last = sync?.lastSynced
                 await readSync()
+                refreshTrial()
                 if sync?.lastSynced != last { preferences.read(self) }
                 if !listChoices.failed { await listChoices.load(self) }
                 comeUp()
@@ -199,11 +266,14 @@ final class AppModel {
                 listChoices = ListChoices()
                 preferences = AccountPreferences()
             }
+            refreshTrial()
             await listChoices.load(self)
             if account != nil { preferences.read(self) }
             reminders.follow(session)
             comeUp()
         } catch {
+            trialTask?.cancel()
+            clearTrial()
             failed = true
         }
         await readCalendar()

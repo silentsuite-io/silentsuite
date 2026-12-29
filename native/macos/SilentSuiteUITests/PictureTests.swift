@@ -550,6 +550,25 @@ final class PictureTests: AppTestCase {
             XCTAssertLessThan(picker.frame.maxY, first.frame.minY)
             take("settings-free", width: width)
         }
+        func takeTrial(width: Int) {
+            app.typeKey("1", modifierFlags: [.command, .option])
+            changeAccount(to: "trial", shows: nil, in: app)
+            let trial = app.buttons["trial-status"]
+            XCTAssertTrue(trial.waitForExistence(timeout: 5))
+            let compact = width == 768
+            let toggle = app.buttons[compact ? "Collapse sidebar" : "Expand sidebar"]
+            if toggle.exists { toggle.click() }
+            XCTAssertTrue(app.buttons[compact ? "Expand sidebar" : "Collapse sidebar"].waitForExistence(timeout: 5))
+            XCTAssertEqual(window.frame.width, CGFloat(width), accuracy: 1)
+            XCTAssertTrue(window.frame.contains(trial.frame))
+            XCTAssertGreaterThanOrEqual(trial.frame.height, 44)
+            XCTAssertLessThanOrEqual(trial.frame.maxY, app.buttons["Settings"].firstMatch.frame.minY)
+            if compact { trial.hover() }
+            take("trial-status", width: width, keepsPointer: compact)
+            trial.click()
+            XCTAssertTrue(text("Account access", in: app).waitForExistence(timeout: 5))
+            take("settings-trial", width: width)
+        }
         func takeSignIn(width: Int) {
             signOut(app)
             let username = app.textFields["username"]
@@ -574,6 +593,7 @@ final class PictureTests: AppTestCase {
         }
         takeConnections(width: 1280)
         takeFreePlan(width: 1280)
+        takeTrial(width: 1280)
         takeSignIn(width: 1280)
 
         app.launchArguments = ["--demo", "--narrow-window"]
@@ -635,6 +655,7 @@ final class PictureTests: AppTestCase {
         }
         takeConnections(width: 768)
         takeFreePlan(width: 768)
+        takeTrial(width: 768)
         takeSignIn(width: 768)
     }
 }

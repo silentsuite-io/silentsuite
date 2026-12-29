@@ -38,6 +38,7 @@ struct Sidebar: View {
             Look.border.frame(height: 1)
             VStack(spacing: 4) {
                 if !model.isHosted { link(.admin) }
+                if let trial = model.activeTrial { trialLink(trial) }
                 link(.settings)
                 SidebarRow(icon: state.isCollapsed ? .chevronRight : .chevronLeft, title: "Collapse",
                            isCollapsed: state.isCollapsed, hasHint: false) { state.toggleSidebar(model.settings) }
@@ -52,6 +53,28 @@ struct Sidebar: View {
         .clipped()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Main navigation")
+    }
+
+    private var canOpenTrial: Bool {
+        state.editor == nil && !state.editorHasChanges && !state.hasQuickTaskDraft &&
+            state.listEditing.field == nil && !state.listEditing.busy && state.listConfirmation == nil &&
+            state.firstImport == nil && state.importSelection == nil && model.importID == nil &&
+            !state.choosingFreePlan && model.offlineCopyTarget == nil && !state.isSigningInAgain &&
+            !state.isAskingToQuit && !state.isChecking && state.changing.isEmpty
+    }
+
+    private func trialLink(_ trial: TrialStatus) -> some View {
+        let owner = model.preferences
+        let title = state.language.text(trial.label)
+        return SidebarRow(icon: .info, title: title, isCollapsed: state.isCollapsed,
+                          trialLabel: state.language.text(trial.spoken)) {
+            guard canOpenTrial, model.preferences === owner, model.activeTrial == trial else { return }
+            state.area = .settings
+            state.settingsTopic = .subscription
+        }
+        .disabled(!canOpenTrial)
+        .help(Text(title))
+        .accessibilityIdentifier("trial-status")
     }
 
     private func link(_ area: WindowArea) -> some View {
@@ -88,6 +111,7 @@ private struct SidebarRow: View {
     var isActive = false
     let isCollapsed: Bool
     var hasHint = true
+    var trialLabel: LocalizedStringResource?
     let action: () -> Void
     @Environment(Layers.self) private var layers
     @State private var frame = CGRect.zero
@@ -101,10 +125,11 @@ private struct SidebarRow: View {
                 Spacer(minLength: 0)
             }
             .padding(8)
+            .frame(minHeight: trialLabel == nil ? nil : 44)
         }
-        .buttonStyle(RowFace(isActive: isActive))
+        .buttonStyle(RowFace(isActive: isActive, isTrial: trialLabel != nil))
         .focusMark(focused: isFocused, gap: 2)
-        .accessibilityLabel(Text(title))
+        .accessibilityLabel(Text(trialLabel ?? title))
         .place($frame)
         .focused($isFocused)
         .onKeyPress(.return) {
@@ -112,6 +137,12 @@ private struct SidebarRow: View {
             return .handled
         }
         .onHover(perform: showHint)
+        .onChange(of: title) {
+            if trialLabel != nil && layers.hint?.frame == frame { showHint(true) }
+        }
+        .onDisappear {
+            if trialLabel != nil && layers.hint?.frame == frame { layers.hint = nil }
+        }
         .onChange(of: isFocused) { showHint(isFocused && KeyUse.shared.isOn) }
     }
 
@@ -125,11 +156,13 @@ private struct SidebarRow: View {
 
 private struct RowFace: ButtonStyle {
     let isActive: Bool
+    let isTrial: Bool
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(isActive ? Look.primaryText : isHovered ? Look.foreground : Look.muted)
+            .foregroundStyle(isTrial ? Color(light: 0xb45309, dark: 0xfbbf24) :
+                                isActive ? Look.primaryText : isHovered ? Look.foreground : Look.muted)
             .background(isActive ? Look.primary.opacity(0.1) : isHovered ? Look.background : .clear,
                         in: .rect(cornerRadius: Look.Radius.md, style: .circular))
             .contentShape(.rect)

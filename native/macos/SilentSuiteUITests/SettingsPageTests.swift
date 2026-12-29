@@ -659,6 +659,38 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertTrue(app.buttons["settings-security"].isEnabled)
     }
 
+    func testTrialFollowsHostedLoginAndProtectsDraft() {
+        let app = launchDemo()
+        let trial = app.buttons["trial-status"]
+        XCTAssertFalse(trial.exists)
+        changeAccount(to: "trial", in: app)
+        XCTAssertTrue(trial.waitForExistence(timeout: 5))
+        app.typeKey("2", modifierFlags: [.command, .option])
+        let field = app.textFields["quick-task"]
+        XCTAssertTrue(field.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        type("Draft", into: field)
+        XCTAssertTrue(trial.wait(for: \.isEnabled, toEqual: false, timeout: 5))
+        XCTAssertEqual(field.value as? String, "Draft")
+        app.typeKey("a", modifierFlags: .command)
+        app.typeKey(.delete, modifierFlags: [])
+        XCTAssertTrue(trial.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        trial.click()
+        XCTAssertTrue(text("Account access", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Free trial · 3 days left", in: app).waitForExistence(timeout: 5))
+        app.buttons["settings-region"].click()
+        app.buttons["Deutsch"].click()
+        XCTAssertTrue(trial.wait(for: \.label, toEqual: "Testphase, noch 3 Tage. Abonnementdetails", timeout: 5))
+        app.buttons["Italiano"].click()
+        XCTAssertTrue(trial.wait(for: \.label, toEqual: "Prova gratuita, restano 3 giorni. Dettagli abbonamento", timeout: 5))
+        app.buttons["English"].click()
+        XCTAssertTrue(trial.wait(for: \.label, toEqual: "Free trial, 3 days left. Subscription details", timeout: 5))
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "trial", server: "https://sync.example.com", in: app)
+        XCTAssertFalse(trial.exists)
+        changeAccount(to: "hosted", in: app)
+        XCTAssertFalse(trial.exists)
+    }
+
     func testSubscriptionOnlyForHostedAccount() {
         let app = launchDemo()
         changeAccount(to: "hosted", in: app)

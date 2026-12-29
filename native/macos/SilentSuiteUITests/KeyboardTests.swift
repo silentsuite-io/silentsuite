@@ -13,6 +13,25 @@ final class KeyboardTests: AppTestCase {
         XCTFail("Expected keyboard focus on \(id)")
     }
 
+    func testCompactTrialByKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        changeAccount(to: "trial", in: app)
+        if app.buttons["Collapse sidebar"].exists { app.buttons["Collapse sidebar"].click() }
+        XCTAssertTrue(app.buttons["Expand sidebar"].waitForExistence(timeout: 5))
+        let trial = app.buttons["trial-status"]
+        XCTAssertTrue(trial.waitForExistence(timeout: 5))
+        XCTAssertEqual(trial.label, "Free trial, 3 days left. Subscription details")
+        for _ in 0..<45 {
+            if controls().contains(where: { $0.hasFocus && $0.text.contains("trial-status") }) { break }
+            app.typeKey(.tab, modifierFlags: [])
+        }
+        waitForFocus("trial-status")
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.buttons["settings-back"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Account access", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(text("Free trial · 3 days left", in: app).waitForExistence(timeout: 5))
+    }
+
     func testFreeChoicesByKeyboard() {
         // Keep the disabled interval visible before each focus restoration.
         let app = launchDemo(arguments: ["--narrow-window", "--slow-free-choice"])

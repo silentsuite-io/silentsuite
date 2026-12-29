@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        model?.refreshTrial()
         // The user may come back from System Settings.
         guard let reminders = model?.reminders else { return }
         reminders.readLoginItem()

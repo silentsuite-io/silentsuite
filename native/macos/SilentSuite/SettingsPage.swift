@@ -164,14 +164,14 @@ struct SettingsPage: View {
                                 HStack(spacing: 4) {
                                     Text(state.language.text(topic.title)).line(.sm, selected || !wide ? .medium : .normal)
                                         .foregroundStyle(selected || over || !wide ? Look.foreground : Look.muted)
-                                    if wide, topic == .subscription, let days = account.details?.trialDaysLeft {
-                                        Text(days == 1 ? "· 1 day left" : "· \(days) days left")
+                                    if wide, topic == .subscription, let trial = model.activeTrial {
+                                        Text(state.language.text(trial.short))
                                             .line(.xs).foregroundStyle(Look.Shade.amber500)
                                     }
                                 }
                                 if !wide {
-                                    if topic == .subscription, let days = account.details?.trialDaysLeft {
-                                        Text(days == 1 ? "Free trial · 1 day left" : "Free trial · \(days) days left")
+                                    if topic == .subscription, let trial = model.activeTrial {
+                                        Text(state.language.text(trial.label))
                                             .line(.xs).foregroundStyle(Look.muted)
                                     } else {
                                         Text(state.language.text(topic.hint)).paragraph(.xs).foregroundStyle(Look.muted)

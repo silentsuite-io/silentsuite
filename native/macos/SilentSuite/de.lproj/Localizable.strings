@@ -142,3 +142,11 @@
 "Free choices are paused until pending changes sync. Manage your plan or make space in the web app, then sync again." = "Du kannst deine Free-Auswahl erst ändern, wenn ausstehende Änderungen synchronisiert sind. Verwalte deinen Tarif oder schaffe Platz in der Web-App und synchronisiere dann erneut.";
 "Only the collection with pending changes can be selected until they sync." = "Bis zur Synchronisierung kannst du nur die Sammlung mit ausstehenden Änderungen auswählen.";
 "Sync pending changes before changing your Free choices." = "Synchronisiere ausstehende Änderungen, bevor du deine Free-Auswahl änderst.";
+
+"Subscription" = "Abonnement";
+"Free trial · 1 day left" = "Testphase · Noch 1 Tag";
+"Free trial · %lld days left" = "Testphase · Noch %lld Tage";
+"Free trial, 1 day left. Subscription details" = "Testphase, noch 1 Tag. Abonnementdetails";
+"Free trial, %lld days left. Subscription details" = "Testphase, noch %lld Tage. Abonnementdetails";
+"· 1 day left" = "· Noch 1 Tag";
+"· %lld days left" = "· Noch %lld Tage";
