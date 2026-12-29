@@ -33,6 +33,7 @@ public sealed partial class TaskForm : EditorForm
         notes = new TextField(NotesBox, draft.Notes);
         LabelChips.Fill(draft.Labels, CanWrite);
         CollectionField.Fill("List", lists, draft.ListId, isNew: opened is null);
+        CollectionField.Compact();
         StatusBox.ItemsSource = new[] { "Needs action", "In progress", "Completed", "Cancelled" };
         StatusBox.SelectedIndex = (int)draft.Progress;
         PriorityBox.ItemsSource = new[] { "None", "Low", "Medium", "High", "Urgent" };

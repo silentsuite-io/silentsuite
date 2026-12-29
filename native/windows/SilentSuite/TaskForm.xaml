@@ -3,8 +3,15 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
-  <StackPanel MaxWidth="560" Margin="0,0,12,12" HorizontalAlignment="Left" Spacing="12">
-    <TextBox x:Name="TitleBox" Width="560" AutomationProperties.Name="Title" PlaceholderText="Title" FontSize="16" />
+  <StackPanel Margin="16" Spacing="12">
+    <Grid ColumnSpacing="8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" MinWidth="48" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Text="Title" VerticalAlignment="Center" Foreground="{ThemeResource muted}" />
+      <TextBox Grid.Column="1" x:Name="TitleBox" AutomationProperties.Name="Title" FontSize="16" />
+    </Grid>
     <local:DayField x:Name="StartField" />
     <local:DayField x:Name="DueField" />
     <TextBlock
@@ -12,28 +19,62 @@
         Style="{ThemeResource CaptionTextBlockStyle}"
         Text="This task repeats. Completing it ends all repeats."
         Visibility="Collapsed" />
-    <StackPanel Orientation="Horizontal" Spacing="24">
-      <ComboBox x:Name="StatusBox" Width="280" Header="Status" />
+    <Grid ColumnSpacing="12" RowSpacing="12">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <ComboBox x:Name="StatusBox" HorizontalAlignment="Stretch" Header="Status" />
       <NumberBox
+          Grid.Column="1"
           x:Name="PercentBox"
-          Width="160"
           Header="Progress (%)"
           Maximum="100"
           Minimum="0"
           SpinButtonPlacementMode="Inline" />
-    </StackPanel>
-    <StackPanel Orientation="Horizontal" Spacing="12">
-      <TextBox x:Name="PlaceBox" Width="274" AutomationProperties.Name="Location" PlaceholderText="Location" />
-      <TextBox x:Name="LinkBox" Width="274" AutomationProperties.Name="URL" PlaceholderText="URL" InputScope="Url" />
-    </StackPanel>
-    <ComboBox x:Name="PriorityBox" Width="280" Header="Priority" />
-    <local:CollectionField x:Name="CollectionField" />
+      <TextBox Grid.Row="1" x:Name="PlaceBox" AutomationProperties.Name="Location">
+        <TextBox.Header>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <local:Icon Symbol="map-pin" FontSize="14" Foreground="{ThemeResource muted}" />
+            <TextBlock Text="Location" />
+          </StackPanel>
+        </TextBox.Header>
+      </TextBox>
+      <TextBox Grid.Row="1" Grid.Column="1" x:Name="LinkBox" AutomationProperties.Name="URL" InputScope="Url">
+        <TextBox.Header>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <local:Icon Symbol="link" FontSize="14" Foreground="{ThemeResource muted}" />
+            <TextBlock Text="URL" />
+          </StackPanel>
+        </TextBox.Header>
+      </TextBox>
+    </Grid>
+    <Grid ColumnSpacing="8" RowSpacing="12">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <local:Icon Symbol="flag" FontSize="14" Foreground="{ThemeResource muted}" />
+      <TextBlock Grid.Column="1" Text="Priority" VerticalAlignment="Center" Foreground="{ThemeResource muted}" />
+      <ComboBox Grid.Column="2" x:Name="PriorityBox" HorizontalAlignment="Stretch" AutomationProperties.Name="Priority" />
+      <local:Icon Grid.Row="1" Symbol="list" FontSize="14" Foreground="{ThemeResource muted}" />
+      <TextBlock Grid.Row="1" Grid.Column="1" Text="List" VerticalAlignment="Center" Foreground="{ThemeResource muted}" />
+      <local:CollectionField Grid.Row="1" Grid.Column="2" x:Name="CollectionField" />
+    </Grid>
     <TextBlock x:Name="TaskMoveHint" Style="{ThemeResource CaptionTextBlockStyle}"
         TextWrapping="Wrap" Visibility="Collapsed" />
-    <local:LabelEditor x:Name="LabelChips" Width="560" />
+    <local:LabelEditor x:Name="LabelChips" />
     <TextBox
         x:Name="NotesBox"
-        Width="560"
         MinHeight="96"
         AcceptsReturn="True"
         Header="Notes"

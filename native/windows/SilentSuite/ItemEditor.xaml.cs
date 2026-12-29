@@ -59,6 +59,23 @@ public sealed partial class ItemEditor : UserControl
         }
         SaveButton.Visibility = VisibleIf(form.CanWrite);
         DeleteButton.Visibility = VisibleIf(form.CanWrite && !form.IsNew);
+        if (form is TaskForm)
+        {
+            // Keep the commands in view even when enlarged text makes the fields scroll.
+            EditorFrame.Style = (Style)Resources["CalendarDialog"];
+            EditorFrame.CornerRadius = new CornerRadius(12);
+            EditorFrame.Width = 512;
+            EditorFrame.HorizontalAlignment = HorizontalAlignment.Center;
+            EditorFrame.VerticalAlignment = VerticalAlignment.Center;
+            EditorFrame.RowSpacing = 0;
+            Actions.Padding = new Thickness(16, 8, 16, 8);
+            Actions.MinHeight = 53;
+            Actions.BorderThickness = new Thickness(0, 0, 0, 1);
+            CloseButton.Content = "Close";
+            if (!form.IsNew && form.CanWrite) Heading.Text = "Edit task";
+            Heading.HorizontalAlignment = HorizontalAlignment.Center;
+            Heading.FontSize = 14;
+        }
         if (form is TaskExpansion row)
         {
             EditorFrame.RowSpacing = 0;
