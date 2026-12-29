@@ -27,6 +27,29 @@ final class PictureTests: AppTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             screenshot(app, "\(name)-\(theme)-\(width)")
         }
+        func takePlanning() {
+            enablePlanning(app)
+            app.buttons["settings-extras"].click()
+            XCTAssertTrue(app.radioButtons["Mark it completed"].waitForExistence(timeout: 5))
+            take("experimental-planning-settings")
+            app.typeKey("1", modifierFlags: [.command, .option])
+            let open = app.buttons["planning-open"]
+            XCTAssertTrue(open.waitForExistence(timeout: 5))
+            XCTAssertEqual(window.frame.maxX - open.frame.midX, 28, accuracy: 3)
+            take("experimental-planning-closed")
+            open.click()
+            let place = placeButton("Send the offer", app)
+            XCTAssertTrue(place.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+            let calendar = app.popUpButtons["planning-calendar"]
+            XCTAssertEqual(window.frame.maxX - calendar.frame.minX, 276, accuracy: 8)
+            take("experimental-planning")
+            place.click()
+            XCTAssertTrue(app.buttons["planning-add"].waitForExistence(timeout: 5))
+            XCTAssertTrue(window.frame.contains(app.buttons["planning-add"].frame))
+            take("experimental-planning-place")
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(app.buttons["planning-add"].waitForNonExistence(timeout: 5))
+        }
         func takeFirstImport(width: Int) {
             openEmptyCalendar(app)
             let entry = app.buttons["first-import-entry"]
@@ -48,6 +71,9 @@ final class PictureTests: AppTestCase {
         // Capture the empty account separately so failures in a populated
         // editor cannot prevent us from checking both window sizes.
         XCTAssertEqual(window.frame.width, 1280, accuracy: 1)
+        takePlanning()
+        app.launch()
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30))
         takeFirstImport(width: 1280)
         app.launchArguments = ["--demo", "--narrow-window"]
         app.launch()

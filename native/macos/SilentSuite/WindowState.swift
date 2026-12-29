@@ -94,6 +94,8 @@ final class WindowState {
 
     var settingsTopic: SettingsTopic?
     var choosingFreePlan = false
+    var planningBusy = false
+    var navigationBlocked: Bool { choosingFreePlan || planningBusy }
     var hasQuickTaskDraft = false
     var area = WindowArea.calendar {
         didSet {
@@ -359,7 +361,7 @@ final class WindowState {
     }
 
     func checkAgain(_ model: AppModel) async {
-        guard !isChecking, !choosingFreePlan, !model.isLocked else { return }
+        guard !isChecking, !navigationBlocked, !model.isLocked else { return }
         let owner = model.preferences
         let session = model.session
         isChecking = true
@@ -486,7 +488,7 @@ final class WindowState {
 
     func signOut(_ model: AppModel) async {
         let preferences = model.preferences
-        guard !preferences.signingOut, !choosingFreePlan, !editingInPlace, model.offlineCopyTarget == nil, model.importID == nil else { return }
+        guard !preferences.signingOut, !navigationBlocked, !editingInPlace, model.offlineCopyTarget == nil, model.importID == nil else { return }
         preferences.signingOut = true
         defer { preferences.signingOut = false }
         await preferences.pending?.value

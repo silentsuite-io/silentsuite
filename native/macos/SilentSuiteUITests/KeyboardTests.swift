@@ -13,6 +13,35 @@ final class KeyboardTests: AppTestCase {
         XCTFail("Expected keyboard focus on \(id)")
     }
 
+    func testPlaceOnWeekByKeyboard() {
+        let app = planningDemo()
+        enablePlanning(app)
+        showPlanning(app)
+        func tabTo(_ id: String) {
+            for _ in 0..<45 {
+                if controls().contains(where: { $0.hasFocus && $0.text.contains(id) }) { return }
+                app.typeKey(.tab, modifierFlags: [])
+            }
+            waitForFocus(id)
+        }
+        let place = placeButton("Tax return", app).identifier
+        XCTAssertTrue(place.hasPrefix("planning-place-"))
+        tabTo(place)
+        app.typeKey(.space, modifierFlags: [])
+        let add = app.buttons["planning-add"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(add.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(event("Tax return", in: app).exists)
+        waitForFocus(place)
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        tabTo("planning-add")
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(event("Tax return", in: app).waitForExistence(timeout: 5))
+        waitForFocus("planning-scheduled")
+    }
+
     func testEndedAccountLinksByKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         changeAccount(to: "access-ended", in: app)

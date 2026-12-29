@@ -66,8 +66,8 @@ private struct RootView: View {
             case .signedIn, .ended:
                 if model.listChoices.ready || model.listChoices.failed || model.hasEnded || model.isLocked || state.editor != nil {
                     CalendarWindow(model: model, state: state)
-                        .disabled(model.offlineCopyTarget != nil || state.choosingFreePlan)
-                        .allowsHitTesting(model.offlineCopyTarget == nil && !state.choosingFreePlan)
+                        .disabled(model.offlineCopyTarget != nil || state.navigationBlocked)
+                        .allowsHitTesting(model.offlineCopyTarget == nil && !state.navigationBlocked)
                 } else {
                     StartView()
                 }
@@ -148,7 +148,7 @@ private struct MenuCommands: Commands {
     var body: some Commands {
         let _ = delegate.openWindow = { openWindow(id: "main") }
         // While the editor is open these stay off: Command-Left moves the cursor in its fields.
-        let isOff = state.choosingFreePlan || model.username == nil || state.firstImport != nil || state.editor != nil || state.isSigningInAgain ||
+        let isOff = state.navigationBlocked || model.username == nil || state.firstImport != nil || state.editor != nil || state.isSigningInAgain ||
             model.offlineCopyTarget != nil || model.importID != nil
 
         CommandGroup(replacing: .appInfo) {
@@ -164,12 +164,12 @@ private struct MenuCommands: Commands {
             .disabled(isOff)
             SettingsLink { Text(state.language.string("Reminders") + "…") }
                 .keyboardShortcut(",", modifiers: [.command, .option])
-                .disabled(model.importID != nil || state.firstImport != nil)
+                .disabled(state.planningBusy || model.importID != nil || state.firstImport != nil)
         }
         CommandGroup(replacing: .appTermination) {
             Button("Quit \(AppInfo.name)") { delegate.quit() }
                 .keyboardShortcut("q")
-                .disabled(state.choosingFreePlan || model.importID != nil || model.offlineCopyTarget != nil)
+                .disabled(state.navigationBlocked || model.importID != nil || model.offlineCopyTarget != nil)
         }
         CommandGroup(replacing: .newItem) {
             Button { state.createNew(model) } label: { Text(state.area.newTitle ?? (state.area == .notes ? "New Note" : "New Event")) }

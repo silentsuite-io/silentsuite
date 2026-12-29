@@ -10,6 +10,7 @@ struct CalendarWindow: View {
     @State private var layers = Layers()
     @State private var navigationFrame = CGRect.zero
     @State private var pickingDate = false
+    @State private var roomForPlanning = false
     @FocusState private var titleFocused: Bool
     @FocusState private var skipFocused: Bool
     @FocusState private var retryFocused: Bool
@@ -96,7 +97,15 @@ struct CalendarWindow: View {
                     }
                 }
             }
+            let plan = model.listChoices.planning
+            if roomForPlanning, state.area == .calendar, plan.visible(model) {
+                PlanningPanel(model: model, state: state, plan: plan)
+                    .id(ObjectIdentifier(plan))
+                    .focusSection()
+            }
         }
+        .onGeometryChange(for: Bool.self, of: { $0.size.width >= 1024 }) { roomForPlanning = $0 }
+        .task(id: model.planningSession) { await model.listChoices.planning.load(model) }
         .background(ScrollBars(page: state.area))
         .simultaneousGesture(TapGesture().onEnded { pickingDate = false },
                              including: pickingDate ? .all : .subviews)
@@ -463,6 +472,14 @@ private struct AccessBar: View {
     var body: some View {
         VStack(spacing: 0) {
             access
+            let plan = model.listChoices.planning
+            if case .signedIn = model.session, !model.isLocked, let warning = plan.warning {
+                Banner(icon: .triangleAlert, multiline: true) {
+                    Text(verbatim: warning).accessibilityIdentifier("planning-warning")
+                    Spacer()
+                    Button("Dismiss") { plan.warning = nil }
+                }
+            }
             if case .signedIn = model.session, !model.isLocked, let notice = model.preferences.moveNotice {
                 Banner(icon: .triangleAlert, multiline: true) {
                     Text(verbatim: notice)

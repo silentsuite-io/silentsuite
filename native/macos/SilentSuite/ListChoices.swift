@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor @Observable
 final class ListChoices {
     let firstNotebook = FirstNotebook()
+    let planning = TaskPlanning()
     private static let keys: [WindowArea: String] = [
         .calendar: "event", .tasks: "task", .contacts: "contact", .notes: "note"
     ]

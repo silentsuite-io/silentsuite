@@ -8,6 +8,8 @@ struct WeekView: View {
 
     var body: some View {
         let days = state.days(for: .week)
+        let zone = state.display.zone
+        let plan = model.listChoices.planning
         let events = days.map { model.events(on: $0, hiding: model.listChoices.hidden[.calendar] ?? []) }
         let bars = EventBar.arrange(events.map { $0.filter(\.isAllDay) })
         let columns = events.map(WeekBlock.arrange)
@@ -27,9 +29,13 @@ struct WeekView: View {
                         HStack(spacing: 0) {
                             ForEach(days.indices, id: \.self) { index in
                                 WeekColumn(day: days[index], index: index, blocks: columns[index], hours: hours,
-                                           state: state, canCreate: model.canCreate)
+                                           model: model, state: state, canCreate: model.canCreate)
                             }
                         }
+                        .onGeometryChange(for: TaskPlanning.Grid.self, of: {
+                            TaskPlanning.Grid(frame: $0.frame(in: .global), days: days, first: hours.first,
+                                              count: hours.count, zone: zone)
+                        }) { plan.grid = $0 }
                         .padding(.leading, gutter)
                     }
                     .frame(height: hours.height * CGFloat(hours.count))
@@ -37,6 +43,10 @@ struct WeekView: View {
                 }
                 .padding(.horizontal, 1)
             }
+            .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+                plan.viewport = $0
+            }
+            .id(ObjectIdentifier(model.listChoices))
             .id(days.first)
             .id(state.display.zone)
         }
@@ -130,6 +140,7 @@ private struct WeekColumn: View {
     let index: Int
     let blocks: [WeekBlock]
     let hours: Hours
+    let model: AppModel
     let state: WindowState
     let canCreate: Bool
     @GestureState private var dragging = false
@@ -144,10 +155,21 @@ private struct WeekColumn: View {
             ZStack(alignment: .topLeading) {
                 Color.clear
                     .contentShape(.rect)
-                    .onTapGesture { point in create(hours.slot(from: point.y)) }
+                    .onTapGesture { point in
+                        let slot = hours.slot(from: point.y)
+                        let plan = model.listChoices.planning
+                        if var armed = plan.armed {
+                            armed.start = CivilDate(day).gmtDate().addingTimeInterval(Double(slot.lowerBound * 60))
+                            plan.place(armed, model, state)
+                        } else {
+                            create(slot)
+                        }
+                    }
                     .gesture(DragGesture(minimumDistance: 10)
                         .updating($selection) { drag, value, _ in
-                            if canCreate { value = hours.slot(from: drag.startLocation.y, to: drag.location.y) }
+                            if canCreate && model.listChoices.planning.armed == nil {
+                                value = hours.slot(from: drag.startLocation.y, to: drag.location.y)
+                            }
                         }
                         .onEnded { drag in create(hours.slot(from: drag.startLocation.y, to: drag.location.y)) })
                 ForEach(blocks) { block in
@@ -268,7 +290,7 @@ private struct WeekColumn: View {
     }
 
     private func create(_ slot: Range<Int>) {
-        guard canCreate, state.editor == nil else { return }
+        guard canCreate, state.editor == nil, model.listChoices.planning.armed == nil else { return }
         state.editor = .new(day, minutes: slot)
     }
 

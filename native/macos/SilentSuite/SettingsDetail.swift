@@ -46,6 +46,9 @@ struct SettingsDetail: View {
                         }
                     }
                 }
+                if model.planningSession != nil {
+                    PlanningSettings(model: model, state: state, plan: model.listChoices.planning, experimental: false)
+                }
                 webLink()
             case .security:
                 card("Account fingerprint") {
@@ -144,6 +147,9 @@ struct SettingsDetail: View {
                         .padding(17)
                         .panel(Look.surface, radius: 8)
                     }
+                }
+                if model.planningSession != nil {
+                    PlanningSettings(model: model, state: state, plan: model.listChoices.planning, experimental: true)
                 }
                 Button { state.settingsTopic = .extras } label: {
                     Text(state.language.text("Calendar views"))
