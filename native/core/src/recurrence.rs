@@ -499,6 +499,13 @@ fn expand_with_civil(series: &Series, from: i64, to: i64, excluded: &[i64]) -> V
     let mut previous = None;
     // Frequencies this engine does not expand, such as HOURLY, keep only the start.
     let periods = if rule.is_supported() { MAX_PERIODS } else { 1 };
+    // An unbounded weekly series needs no running count. Skip whole old weeks
+    // without changing the period index or cap. Host dates can roll into another
+    // week when a date is skipped, so leave their duplicate checks intact.
+    let skip_old_weeks = rule.frequency == "WEEKLY"
+        && rule.count.is_none()
+        && until.is_none()
+        && !matches!(zone, Zone::Host(_));
     for index in 0..periods {
         let Some(first) = period_start(&rule, first_civil, index) else {
             break;
@@ -507,6 +514,9 @@ fn expand_with_civil(series: &Series, from: i64, to: i64, excluded: &[i64]) -> V
             || until.is_some_and(|(_, civil)| first > civil + CIVIL_MARGIN_MS)
         {
             break;
+        }
+        if skip_old_weeks && index > 0 && first + 7 * DAY_MS + CIVIL_MARGIN_MS <= from_civil {
+            continue;
         }
         let mut candidates = if rule.is_supported() {
             period_candidates(&rule, first_civil, first, &zone)
@@ -687,6 +697,25 @@ mod tests {
             zone: case["zone"].as_str(),
             start_wall_clock: case["startWallClock"].as_str(),
         })
+    }
+
+    #[test]
+    fn old_weekly_rules_keep_dst_exclusions_and_the_original_period_cap() {
+        let case = serde_json::json!({
+            "rule": "FREQ=WEEKLY;BYDAY=MO,WE",
+            "host": "UTC", "zone": "Europe/Berlin",
+            "start": "2020-01-06T09:00:00Z"
+        });
+        with_series(&case, |series| {
+            let at = |s: &str| instant(&Value::from(s));
+            let from = at("2026-03-25T09:00:00Z");
+            let to = at("2026-04-01T08:00:00Z");
+            let skip = at("2026-03-30T08:00:00Z");
+            assert_eq!(expand(series, from, to, &[skip]), vec![from, to]);
+            assert_eq!(expand(series, skip, skip, &[]), vec![skip]);
+            let later = series.start + MAX_PERIODS * 7 * DAY_MS;
+            assert!(expand(series, later, later + 7 * DAY_MS, &[]).is_empty());
+        });
     }
 
     #[test]
