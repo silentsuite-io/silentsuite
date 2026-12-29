@@ -63,6 +63,28 @@ public sealed partial class TaskExpansion : EditorForm
         }
     }
 
+    // Keep the existing editor commands and their keyboard shortcuts in the
+    // date row. Only a narrow task card needs another line.
+    internal void AddCommands(Grid actions, params Button[] buttons)
+    {
+        foreach (var button in buttons)
+        {
+            actions.Children.Remove(button);
+            RowCommands.Children.Add(button);
+        }
+    }
+
+    private void OnToolbarSizeChanged(object sender, SizeChangedEventArgs args)
+    {
+        bool wrap = args.NewSize.Width < 560;
+        int row = wrap ? 1 : 0;
+        if (Grid.GetRow(RowCommands) == row) return;
+        Grid.SetRow(RowCommands, row);
+        Grid.SetColumn(RowCommands, wrap ? 0 : 1);
+        Grid.SetColumnSpan(RowCommands, wrap ? 2 : 1);
+        RowCommands.Margin = new Thickness(0, wrap ? 8 : 0, 0, 0);
+    }
+
     internal TaskLine Line { get; }
     internal override string Kind => "task";
     internal override bool IsNew => false;

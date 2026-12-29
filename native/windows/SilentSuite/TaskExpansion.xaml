@@ -4,28 +4,40 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
   <StackPanel Spacing="12">
-    <StackPanel Orientation="Horizontal" Spacing="8">
-      <CalendarDatePicker x:Name="RowDue" AutomationProperties.Name="Due date" Width="154"
-          PlaceholderText="Choose date" DateChanged="OnDateChanged" />
-      <Button x:Name="ClearDue" AutomationProperties.Name="Remove due date" ToolTipService.ToolTip="Remove due date"
-          Style="{StaticResource TinyButton}" Tag="x" Click="OnClear" Visibility="Collapsed" />
-      <Button x:Name="RowPriority" MinHeight="24" Padding="8,2" BorderThickness="0" CornerRadius="6">
-        <StackPanel Orientation="Horizontal" Spacing="4">
-          <local:Icon Symbol="flag" FontSize="12" />
-          <TextBlock x:Name="PriorityName" FontSize="12" FontWeight="Medium" />
-          <local:Icon Symbol="chevron-down" FontSize="12" />
-        </StackPanel>
-        <Button.Flyout>
-          <MenuFlyout x:Name="Priorities" Placement="Bottom">
-            <local:MenuItem Text="Urgent" Symbol="flag" IconForeground="#EF4444" Click="OnPriority" />
-            <local:MenuItem Text="High" Symbol="flag" IconForeground="#F97316" Click="OnPriority" />
-            <local:MenuItem Text="Medium" Symbol="flag" IconForeground="#F59E0B" Click="OnPriority" />
-            <local:MenuItem Text="Low" Symbol="flag" IconForeground="#10B981" Click="OnPriority" />
-            <local:MenuItem Text="No priority" Click="OnPriority" />
-          </MenuFlyout>
-        </Button.Flyout>
-      </Button>
-    </StackPanel>
+    <Grid SizeChanged="OnToolbarSizeChanged">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <CalendarDatePicker x:Name="RowDue" AutomationProperties.Name="Due date" Width="154"
+            PlaceholderText="Choose date" DateChanged="OnDateChanged" />
+        <Button x:Name="ClearDue" AutomationProperties.Name="Remove due date" ToolTipService.ToolTip="Remove due date"
+            Style="{StaticResource TinyButton}" Tag="x" Click="OnClear" Visibility="Collapsed" />
+        <Button x:Name="RowPriority" MinHeight="24" Padding="8,2" BorderThickness="0" CornerRadius="6">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <local:Icon Symbol="flag" FontSize="12" />
+            <TextBlock x:Name="PriorityName" FontSize="12" FontWeight="Medium" />
+            <local:Icon Symbol="chevron-down" FontSize="12" />
+          </StackPanel>
+          <Button.Flyout>
+            <MenuFlyout x:Name="Priorities" Placement="Bottom">
+              <local:MenuItem Text="Urgent" Symbol="flag" IconForeground="#EF4444" Click="OnPriority" />
+              <local:MenuItem Text="High" Symbol="flag" IconForeground="#F97316" Click="OnPriority" />
+              <local:MenuItem Text="Medium" Symbol="flag" IconForeground="#F59E0B" Click="OnPriority" />
+              <local:MenuItem Text="Low" Symbol="flag" IconForeground="#10B981" Click="OnPriority" />
+              <local:MenuItem Text="No priority" Click="OnPriority" />
+            </MenuFlyout>
+          </Button.Flyout>
+        </Button>
+      </StackPanel>
+      <StackPanel x:Name="RowCommands" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0"
+          HorizontalAlignment="Right" Orientation="Horizontal" Spacing="8" />
+    </Grid>
     <TextBlock x:Name="DateNote" FontSize="12" Foreground="{ThemeResource muted}" TextWrapping="Wrap" Visibility="Collapsed" />
     <TextBox x:Name="RowDescription" AutomationProperties.Name="Description" PlaceholderText="Add description"
         Background="{ThemeResource background}" BorderBrush="{ThemeResource border}" CornerRadius="6"

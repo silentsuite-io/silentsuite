@@ -231,6 +231,16 @@ function Take-Notes {
 }
 
 function Take-LabelColor {
+    Wait-For 'task actions beside the due date' {
+        $due = (Find-Id 'RowDue').Current.BoundingRectangle
+        $priority = (Find-Id 'RowPriority').Current.BoundingRectangle
+        $close = (Find-Id 'CloseButton').Current.BoundingRectangle
+        $save = (Find-Id 'SaveButton').Current.BoundingRectangle
+        $body = (Find-Id 'RowDescription').Current.BoundingRectangle
+        $due.Width -gt 0 -and $save.Width -gt 0 -and $priority.Right -le $close.Left -and
+            $save.Top -lt $due.Bottom -and $save.Bottom -gt $due.Top -and
+            $save.Right -le $body.Right + 1 -and $body.Top -gt $save.Bottom
+    } | Out-Null
     Take 'tasks-open'
     $old = Set-LabelColor 'Money' '#fef08a'
     try {

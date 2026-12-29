@@ -59,6 +59,12 @@ public sealed partial class ItemEditor : UserControl
         }
         SaveButton.Visibility = VisibleIf(form.CanWrite);
         DeleteButton.Visibility = VisibleIf(form.CanWrite && !form.IsNew);
+        if (form is TaskExpansion row)
+        {
+            EditorFrame.RowSpacing = 0;
+            Actions.Visibility = Visibility.Collapsed;
+            row.AddCommands(Actions, CloseButton, DeleteButton, SaveButton);
+        }
         // Nothing to say about a deletion: its editor shows what is stored.
         if (form is NoteForm note)
         {
