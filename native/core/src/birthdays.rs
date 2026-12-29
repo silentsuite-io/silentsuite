@@ -1,9 +1,10 @@
 //! Shared birthday-calendar v1 format. Neither a birth year nor a vCard UID
 //! belongs in the generated calendar.
+pub(crate) mod plan;
+
 use aws_lc_rs::digest::{digest, SHA256};
 use jiff::civil::Date;
 
-#[cfg(test)]
 use crate::ical;
 use crate::ical::CalendarItem;
 use crate::types::Birthday;
@@ -78,7 +79,6 @@ impl Entry {
         (compact(self.date), compact(end))
     }
 
-    #[cfg(test)]
     pub(crate) fn content(&self, id: &str) -> String {
         let (start, end) = self.dates();
         let mut text = String::new();

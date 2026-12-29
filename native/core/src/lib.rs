@@ -467,6 +467,20 @@ impl CoreClient {
         .await
     }
 
+    /// One confirmed batch at a time. After Enable returns More, continue with
+    /// Refresh, which never creates a calendar. Never repeat an uncertain write.
+    pub async fn set_birthdays(
+        &self,
+        session: SessionState,
+        action: BirthdayAction,
+    ) -> Result<BirthdayProgress> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.set_birthdays(&session, action),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
+        .await
+    }
+
     /// None means this server did not confirm support for two-factor settings.
     pub async fn two_factor_status(
         &self,

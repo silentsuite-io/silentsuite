@@ -1164,3 +1164,19 @@ pub enum TwoFactorChange {
     Disabled,
     Unconfirmed,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BirthdayAction {
+    Enable,
+    Refresh,
+    Disable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BirthdayProgress {
+    Done,
+    More,
+    Changed,
+    Refused,
+    Unconfirmed,
+}

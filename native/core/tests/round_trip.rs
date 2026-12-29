@@ -995,7 +995,48 @@ fn changes_reach_the_other_client() {
     other_client(WRITER, &["birthdays", "active"], "");
     app.sync_until("the birthdays again", has_birthdays);
     assert!(enabled());
+    check_birthday_writes(&app, &owner);
     block_on(app.client.sign_out(false)).unwrap();
+}
+
+fn check_birthday_writes(app: &Writer, owner: &SessionState) {
+    use BirthdayAction::*;
+    use BirthdayProgress::*;
+    let step = |action| {
+        wait_until("idle before the birthday step", || phase(&app.client) == SyncPhase::Idle);
+        block_on(app.client.set_birthdays(owner.clone(), action)).unwrap()
+    };
+    let generated = || -> Vec<Value> {
+        serde_json::from_str(&other_client(WRITER, &["generated", "show"], "")).unwrap()
+    };
+    other_client(WRITER, &["contacts", "make"], "");
+    let card = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Robin\r\nBDAY:1980-02-29\r\nEND:VCARD\r\n";
+    let person = other_client(WRITER, &["contacts", "add"], card);
+    let own = other_client(WRITER, &["generated", "add"], &event("Keep", ""));
+    assert_eq!(step(Refresh), More);
+    assert_eq!(step(Refresh), Done);
+    let rows = generated();
+    assert_eq!(rows.len(), 2);
+    let birthday = rows.iter().find(|r| r["uid"] != own).unwrap();
+    let text = birthday["content"].as_str().unwrap();
+    assert!(text.contains("SUMMARY:🎂 Robin"));
+    assert!(text.contains("BYMONTHDAY=-1"));
+    assert!(!text.contains("1980"));
+    other_client(WRITER, &["contacts", "edit", &person], &card.replace("Robin", "Sam"));
+    assert_eq!(step(Refresh), More);
+    assert!(generated().iter().any(|r| r["uid"] == birthday["uid"]
+        && r["content"].as_str().unwrap().contains("SUMMARY:🎂 Sam")));
+    assert_eq!(step(Disable), More);
+    assert_eq!(step(Disable), More);
+    assert_eq!(step(Disable), Done);
+    assert_eq!(step(Refresh), Done);
+    assert!(!block_on(app.client.birthdays(owner.clone())).unwrap());
+    assert_eq!(generated().len(), 1);
+    assert_eq!(generated()[0]["uid"], own);
+    assert_eq!(step(Enable), More);
+    assert_eq!(step(Refresh), More);
+    assert_eq!(step(Refresh), Done);
+    assert!(block_on(app.client.birthdays(owner.clone())).unwrap());
 }
 
 fn dates_without_a_rule_are_read_only(app: &Writer) {
@@ -1196,7 +1237,7 @@ fn two_factor_ends_the_session(app: &Writer, password: String) {
     assert_eq!(block_on(refused), Err(CoreError::SessionEnded));
 
     assert_eq!(
-        sign_in(&app.client, WRITER, password),
+        sign_in_with(&app.client, WRITER, password, true),
         Ok(SignInStep::TwoFactorNeeded)
     );
     let confirm =
