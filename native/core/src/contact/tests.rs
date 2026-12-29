@@ -924,3 +924,22 @@ fn property_changes_cannot_add_lines_or_change_a_stored_field_key() {
         assert!(checked(typed, Some(&old), None).is_err());
     }
 }
+
+#[test]
+fn web_field_names_and_aliases_survive_edits() {
+    let json = include_str!("../../../../packages/core/fixtures/contact-fields.json");
+    let cases: Vec<Vec<&str>> = serde_json::from_str(json).unwrap();
+    assert_eq!(cases.len(), 32);
+    for case in cases {
+        let field = case[0];
+        for name in &case[1..] {
+            let line = format!("{name};X-ID=1:M");
+            let changed = edit(&card(&[&line]), |typed| {
+                assert_eq!(typed.more[0].field, field);
+                typed.more[0].value = "F".into();
+            });
+            assert!(changed.contains(&format!("{name};X-ID=1")), "{name}");
+            assert_eq!(draft(&changed).more[0].value, "F");
+        }
+    }
+}

@@ -16,6 +16,9 @@ on:
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
       - packages/core/fixtures/desktop-import-*.json
+      - packages/core/fixtures/contact-fields.json
+      - apps/web/app/(app)/contacts/contact-fields.ts
+      - apps/web/app/(app)/contacts/__tests__/desktop-fields.test.ts
       - packages/core/fixtures/desktop-labels.json
       - apps/web/app/stores/__tests__/desktop-labels.test.ts
       - apps/web/app/stores/use-label-color-store.ts
@@ -49,6 +52,9 @@ on:
       - packages/core/fixtures/reminders.json
       - packages/core/fixtures/connected-calendar-pages.json
       - packages/core/fixtures/desktop-import-*.json
+      - packages/core/fixtures/contact-fields.json
+      - apps/web/app/(app)/contacts/contact-fields.ts
+      - apps/web/app/(app)/contacts/__tests__/desktop-fields.test.ts
       - packages/core/fixtures/desktop-labels.json
       - apps/web/app/stores/__tests__/desktop-labels.test.ts
       - apps/web/app/stores/use-label-color-store.ts
@@ -191,7 +197,7 @@ jobs:
         run: |
           pnpm --filter @silentsuite/web... install --frozen-lockfile
           pnpm --filter @silentsuite/web exec vitest run app/stores/__tests__/hosted-events.test.tsx app/stores/__tests__/desktop-labels.test.ts
-          pnpm --filter @silentsuite/web exec vitest run app/components/import/__tests__/desktop-import-calendar.test.ts app/components/import/__tests__/desktop-import-text.test.ts
+          pnpm --filter @silentsuite/web exec vitest run app/components/import/__tests__/desktop-import-calendar.test.ts app/components/import/__tests__/desktop-import-text.test.ts 'app/(app)/contacts/__tests__/desktop-fields.test.ts'
       # The same local server and certificates as in desktop.yml.
       - name: Prepare the server
         run: |
