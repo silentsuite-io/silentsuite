@@ -877,6 +877,21 @@ function Take-FirstImport {
     if ($width -eq 768 -and (Find-Name 'Expand sidebar')) { Click-On 'Expand sidebar' }
 }
 
+function Take-Replica {
+    Log-Out
+    Invoke-Element (Wait-Id 'AdvancedSettings')
+    Set-Text 'ServerField' 'https://sync.example.org'
+    Send-Name 'replica'
+    Wait-Event 'Stand-up' | Out-Null
+    if ($width -eq 768 -and (Find-Name 'Collapse sidebar')) { Click-On 'Collapse sidebar' }
+    $workshop = Wait-Name 'Workshop' $types::CheckBox
+    $archive = Wait-Name 'Archive' $types::CheckBox
+    Wait-Id "$($workshop.Current.AutomationId)Proposal1" | Out-Null
+    Wait-Id "$($archive.Current.AutomationId)Proposal1" | Out-Null
+    Take 'calendar-replica'
+    if ($width -eq 768 -and (Find-Name 'Expand sidebar')) { Click-On 'Expand sidebar' }
+}
+
 function Take-SignIn {
     Log-Out
     Wait-Id 'PasswordField' | Out-Null
@@ -1121,6 +1136,7 @@ foreach ($theme in 'light', 'dark') {
     }
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
+    Check "calendar replica at $width, $theme" { Take-Replica }
     Check "contact fields at $width, $theme" { Take-ContactFields }
     Check "task move at $width, $theme" { Take-TaskMove }
     Check "free plan at $width, $theme" { Take-FreePlan }
@@ -1260,6 +1276,7 @@ foreach ($theme in 'light', 'dark') {
     }
     # Keep the new account independent of saved navigation and open editors.
     Check "first import at $width, $theme" { Take-FirstImport }
+    Check "calendar replica at $width, $theme" { Take-Replica }
     Check "contact fields at $width, $theme" { Take-ContactFields }
     Check "task move at $width, $theme" { Take-TaskMove }
     Check "free plan at $width, $theme" { Take-FreePlan }

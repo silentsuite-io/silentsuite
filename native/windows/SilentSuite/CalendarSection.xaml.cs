@@ -96,6 +96,7 @@ public sealed partial class CalendarSection : Section
     internal void ShowProviders()
     {
         var rows = ProviderRows.Children;
+        var hasProposals = false;
         var index = 0;
         if (CanShowProviders)
         {
@@ -113,15 +114,17 @@ public sealed partial class CalendarSection : Section
                 if (status.Pending > 0) hint += $" · {Page.Translate("Pending changes")} ({status.Pending})";
 
                 // Preserve keyboard focus on a count-only refresh or a toggle from either location.
-                var box = index < rows.Count ? (CheckBox)rows[index] : null;
-                if (box is null || (string)box.Tag != list.Id)
+                var row = index < rows.Count ? (StackPanel)rows[index] : null;
+                if (row is null || row.Children[0] is not CheckBox box || (string)box.Tag != list.Id)
                 {
-                    if (box is not null) rows.RemoveAt(index);
+                    if (row is not null) rows.RemoveAt(index);
+                    row = new StackPanel { Spacing = 4 };
                     box = new CheckBox { Tag = list.Id, HorizontalAlignment = HorizontalAlignment.Stretch };
                     AutomationProperties.SetAutomationId(box, $"ProviderCalendar{index}");
                     box.Checked += OnProviderChanged;
                     box.Unchecked += OnProviderChanged;
-                    rows.Insert(index, box);
+                    row.Children.Add(box);
+                    rows.Insert(index, row);
                 }
                 var text = new TextBlock { TextWrapping = TextWrapping.Wrap };
                 text.Inlines.Add(new Run { Text = label });
@@ -130,11 +133,71 @@ public sealed partial class CalendarSection : Section
                 box.IsChecked = list.IsShown;
                 AutomationProperties.SetName(box, label);
                 AutomationProperties.SetHelpText(box, hint);
+
+                // Keep proposal text outside the visibility toggle, including for screen readers.
+                var child = 1;
+                if (status.Replica is { } source)
+                {
+                    foreach (var proposal in source.Proposals)
+                    {
+                        if (child == row.Children.Count)
+                        {
+                            var block = new TextBlock
+                            {
+                                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(32, 0, 8, 0)
+                            };
+                            AutomationProperties.SetAutomationId(block, $"ProviderCalendar{index}Proposal{child}");
+                            row.Children.Add(block);
+                        }
+                        ((TextBlock)row.Children[child++]).Text = ProposalText(proposal);
+                    }
+                }
+                while (row.Children.Count > child) row.Children.RemoveAt(row.Children.Count - 1);
+                hasProposals |= child > 1;
                 index++;
             }
         }
         while (rows.Count > index) rows.RemoveAt(rows.Count - 1);
+        ProviderArea.MaxHeight = hasProposals ? 208 : 112;
         ProviderArea.Visibility = VisibleIf(index > 0);
+    }
+
+    private string ProposalText(ReplicaProposal proposal)
+    {
+        var state = proposal.Paused ? "Paused" : proposal.State switch
+        {
+            "queued" => "Waiting for provider",
+            "conflict" => "Conflict",
+            "denied" => "Permission denied",
+            "unsupported" => "Unsupported change",
+            "needs-confirmation" => "Needs confirmation",
+            _ => proposal.State
+        };
+        var lines = new List<string>
+        {
+            $"{proposal.Title} · {Page.Translate(proposal.Action)} · {Page.Translate(state)}"
+        };
+        if (proposal.State != "queued")
+        {
+            foreach (var change in proposal.Changes)
+            {
+                var field = change.Field switch
+                {
+                    "SUMMARY" => "Title",
+                    "LOCATION" => "Location",
+                    "DESCRIPTION" => "Notes",
+                    "DTSTART" => "Start",
+                    "DTEND" => "End",
+                    _ => change.Field
+                };
+                var value = change.Proposed ?? Page.Translate("(empty)");
+                var proposed = string.Format(Page.Translate("Proposed {0}"), value);
+                lines.Add($"{Page.Translate(field)} · {proposed}");
+            }
+        }
+        if (proposal.Occurrence is { } occurrence)
+            lines.Add(string.Format(Page.Translate("Occurrence {0}"), occurrence));
+        return string.Join(Environment.NewLine, lines);
     }
 
     private string? ReplicaFreshness(ReplicaStatus replica)

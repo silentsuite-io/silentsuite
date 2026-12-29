@@ -3519,12 +3519,20 @@ Check 'encrypted calendar freshness and visibility on an own server' {
     Assert ($archive.Current.HelpText -eq 'paused · View only') 'paused replica shows its state'
     $workshopId = $workshop.Current.AutomationId
     $archiveId = $archive.Current.AutomationId
+    $conflict = Wait-Id "$($workshopId)Proposal1"
+    $paused = Wait-Id "$($archiveId)Proposal1"
+    Assert ($conflict.Current.Name -like 'Design review · update · Conflict*Location · Proposed Room 2') 'proposal under Workshop shows the conflict and proposed value'
+    Assert ($paused.Current.Name -like 'Design review · update · Paused*Location · Proposed Room 2') 'Archive pause overrides conflict without hiding the proposal'
     $workshop.SetFocus()
     Send ' '
     Wait-Name 'Show Workshop' $types::Button | Out-Null
     Assert (-not (Test-On $workshopId) -and (Test-On $archiveId)) 'keyboard hides only Workshop'
     Invoke-Element (Wait-Name 'Show Workshop' $types::Button)
     Wait-For 'sidebar restores Workshop above search' { Test-On $workshopId } | Out-Null
+    Switch-Account 'connected'
+    Wait-Event 'Stand-up' | Out-Null
+    Wait-Name 'Studio' $types::CheckBox | Out-Null
+    Assert (-not (Find-Id "$($workshopId)Proposal1") -and -not (Find-Id "$($archiveId)Proposal1")) 'account change removes both proposals'
 }
 
 Check 'connected calendars use the current account and support keyboard refresh' {
