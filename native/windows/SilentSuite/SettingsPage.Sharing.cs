@@ -22,14 +22,37 @@ public sealed partial class SettingsPage
         public string Title { get; set; } = "";
         public Button? AddButton { get; set; }
         public HashSet<string>? Recipients { get; set; }
+        public SharingMember[]? Members { get; set; }
+        public SentInvitation[]? Sent { get; set; }
     }
 
     private bool SharingActive => IsLoaded && !overview && selected == "Sharing";
+
+    private async Task<bool> SharingWriteReady(SessionState.SignedIn owner, Func<bool> current, SharingList? reviewed = null)
+    {
+        if (await core.SessionState() != owner || !current()) return false;
+        if (reviewed is not null && (!(await core.SharingLists(owner)).Contains(reviewed) || !current())) return false;
+        return await core.SyncStatus() is { Phase: SyncPhase.Idle, WaitingChanges: 0, CopyState: not OfflineCopy.Locked }
+            && current();
+    }
+
+    private void FinishSharing(SessionState.SignedIn owner, Func<bool> current, string fallback, string? detail = null)
+    {
+        var here = page.EndInvite(this, owner) && SharingActive;
+        if (here && current()) ReloadSharing(detail ?? fallback);
+        else
+        {
+            // A reminder, lock or session replacement must not expose names on a different screen.
+            if (here) ShowDetails();
+            page.ShowImportSummary(fallback);
+        }
+    }
 
     private void ClearSharing()
     {
         inviteStop?.Cancel();
         inviteRows = [];
+        accessButtons.Clear();
         inboxAfterSync = false;
         InboxArea.Visibility = Visibility.Collapsed;
         InboxArea.IsEnabled = false;
@@ -129,7 +152,7 @@ public sealed partial class SettingsPage
             if (inboxAfterSync && idle)
             {
                 // Sync may have finished between the status read and the UI notification.
-                ReloadAfterAnswer(InviteReport.Text);
+                ReloadSharing(InviteReport.Text);
                 return false;
             }
             return Current();
@@ -189,7 +212,7 @@ public sealed partial class SettingsPage
             }
 
             var admins = rows.Where(r => r.State == SharingState.Checking).ToArray();
-            if (admins.Length == 0) return;
+            if (admins.Length == 0 && (!writable || rows.All(row => row.List.Managed))) return;
             ILookup<string, SentInvitation>? sent = null;
             try { sent = (await core.SentInvitations(owner)).ToLookup(i => i.ListId); }
             catch (CoreException error) when (Partial(error)) { }
@@ -209,8 +232,12 @@ public sealed partial class SettingsPage
                         details.Add(invite.Username + " · " + string.Format(page.Translate("Invited · {0}"), RoleName(invite.Role)));
 
                 if (members is not null && sent is not null)
-                    row.Recipients = members.Select(m => m.Username).Concat(sent[row.List.ListId].Select(i => i.Username))
+                {
+                    row.Members = members;
+                    row.Sent = sent[row.List.ListId].ToArray();
+                    row.Recipients = members.Select(m => m.Username).Concat(row.Sent.Select(i => i.Username))
                         .Select(name => name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                }
 
                 // Partial reads can prove sharing, but never privacy.
                 var shared = details.Count > 0;
@@ -221,8 +248,12 @@ public sealed partial class SettingsPage
                 else
                     SetSharing(row, shared ? SharingState.Shared : SharingState.Unknown, string.Join("\n", details));
             }
-            if (writable)
+            if (writable && sent is not null)
+            {
                 inviteRows = admins.Where(row => row.Recipients is not null).ToArray();
+                foreach (var row in rows.Where(row => row.List.Role != SharingRole.Admin && !row.List.Managed))
+                    row.Sent = sent[row.List.ListId].ToArray();
+            }
             RenderSharing(rows);
             ShowInviteAccess();
         }
@@ -241,6 +272,7 @@ public sealed partial class SettingsPage
             {
                 RefreshSharing.IsEnabled = true;
                 InboxArea.IsEnabled = page.CanInvite;
+                UpdateAccessButtons();
             }
         }
     }
@@ -304,18 +336,27 @@ public sealed partial class SettingsPage
                     row.Label = label;
                     SetSharing(row, row.State, row.Summary);
                     line.Children.Add(label);
+                    void AddAction(Button action)
+                    {
+                        if (line.ColumnDefinitions.Count == 0)
+                        {
+                            line.ColumnSpacing = 8;
+                            line.ColumnDefinitions.Add(new ColumnDefinition());
+                        }
+                        Grid.SetColumn(action, line.ColumnDefinitions.Count);
+                        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        line.Children.Add(action);
+                    }
                     if (row.Recipients is not null && !hostedSession && page.CanManageLists)
                     {
                         var add = new Button { Style = (Style)Resources["ManageButton"], Content = page.Translate("Add someone") };
                         AutomationProperties.SetName(add, page.Translate("Add someone") + " · " + row.Title);
                         add.Click += (_, _) => StartInvite(row);
-                        line.ColumnSpacing = 8;
-                        line.ColumnDefinitions.Add(new ColumnDefinition());
-                        line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                        Grid.SetColumn(add, 1);
-                        line.Children.Add(add);
+                        AddAction(add);
                         row.AddButton = add;
                     }
+                    if (CanManageAccess(row) && page.TaskSession is SessionState.SignedIn owner && CurrentInvite(detailRequest, owner))
+                        AddAction(AccessButton(row, detailRequest, owner));
                     card.Children.Add(line);
                 }
                 section.Children.Add(card);

@@ -546,6 +546,12 @@ function Take-Sharing {
     Wait-Name 'Team holidays, Shared with you · Read-only' | Out-Null
     Wait-Name 'Not shared (8)' $types::Button | Out-Null
     Take 'settings-sharing'
+    Invoke-Element (Wait-Name 'People with access · Team holidays · Calendar' $types::Button)
+    Wait-Name 'Shared with you · Read-only. Only its admins can change who has access.' | Out-Null
+    Wait-Name 'Leave' $types::Button | Out-Null
+    Take 'settings-sharing-one'
+    Send '{ESC}'
+    Wait-For 'collection closed' { -not (Find-Name 'Leave' $types::Button) } | Out-Null
     Invoke-Element (Wait-For 'Share ready' { $button = Find-Id 'ShareButton'; if ($button.Current.IsEnabled) { $button } })
     Wait-Id 'ShareRecipient' | Out-Null
     Wait-Name 'Notebooks · Personal Notes' $types::CheckBox | Out-Null

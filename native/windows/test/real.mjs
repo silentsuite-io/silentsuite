@@ -45,6 +45,14 @@ const proxy = createServer({
     const accepting = incoming.method === 'POST' && /^\/api\/v1\/invitation\/incoming\/[^/]+\/accept\/$/.test(pathname)
     const declining = incoming.method === 'DELETE' && /^\/api\/v1\/invitation\/incoming\/[^/]+\/$/.test(pathname)
     if (accepting || declining) appendFileSync(path.join(work, 'invitation-answers'), accepting ? 'accept\n' : 'decline\n')
+    const member = /^\/api\/v1\/collection\/[^/]+\/member\//.test(pathname)
+    if (member && incoming.method === 'GET' && existsSync(path.join(work, 'block-members'))) {
+      return answer.writeHead(503).end()
+    }
+    const cancelling = incoming.method === 'DELETE' && pathname.startsWith('/api/v1/invitation/outgoing/')
+    if (cancelling || (member && incoming.method !== 'GET')) {
+      appendFileSync(path.join(work, 'access-writes'), (cancelling ? 'cancel' : incoming.method) + '\n')
+    }
     const isChange = pathname.endsWith('/item/transaction/')
     const isSingle = !isChange && /\/item\/[^/]+\/$/.test(pathname)
     // Keep the worker busy while the editor applies a color and closes.
@@ -64,6 +72,8 @@ const proxy = createServer({
     const [result] = await once(passed, 'response')
     const content = Buffer.concat(await Array.fromAsync(result))
     if (accepting && result.statusCode === 201 && existsSync(lostAcceptance)) return drop()
+    if (member && incoming.method === 'PATCH' && result.statusCode === 204 &&
+        existsSync(path.join(work, 'lose-role'))) return drop()
     if (isChange && what === 'answers') return drop()
     while (isChange && what === 'hold' && existsSync(lose)) await setTimeout(100)
     const { 'transfer-encoding': _, ...headers } = result.headers

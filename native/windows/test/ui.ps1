@@ -2597,6 +2597,7 @@ Check 'an ended trial opens Subscription and Export by keyboard without duplicat
     Wait-Id 'ShowUnshared' | Out-Null
     Assert (-not (Find-Id 'ShareButton')) 'read-only accounts cannot invite'
     Assert (-not (Find-Id 'InboxArea')) 'read-only accounts cannot answer invitations'
+    Assert (-not (Find-Name 'People with access · Team holidays · Calendar')) 'read-only accounts cannot leave'
 }
 
 Check 'ended access protects the open editor and links to Export without guessing payment history' {
@@ -3176,6 +3177,7 @@ Check 'connected calendars use the current account and support keyboard refresh'
     Wait-Id 'ShowUnshared' | Out-Null
     Assert (-not (Find-Id 'ShareButton')) 'hosted writable accounts stay view only'
     Assert (-not (Find-Id 'InboxArea')) 'hosted accounts have no incoming controls'
+    Assert (-not (Find-Name 'People with access · Team holidays · Calendar')) 'hosted accounts cannot leave'
     Switch-Account 'offline'
     Wait-Event 'Stand-up' | Out-Null
     Open-Preferences 'Import'
@@ -3194,6 +3196,15 @@ Check 'Sharing distinguishes incoming access from confirmed and unknown lists' {
         Wait-Name "$list, Shared with you · Read-only" | Out-Null
     }
     Wait-For 'Share enabled' { (Find-Id 'ShareButton').Current.IsEnabled } | Out-Null
+    (Wait-Name 'People with access · Team holidays · Calendar' $types::Button).SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Shared with you · Read-only. Only its admins can change who has access.' | Out-Null
+    (Wait-Name 'Leave' $types::Button).SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Leave shared Team holidays · Calendar? This removes it from this account.' | Out-Null
+    Send '{ESC}'
+    Wait-For 'leaving cancelled' { -not (Find-Name 'Leave' $types::Button) } | Out-Null
+    Wait-Name 'Team holidays, Shared with you · Read-only' | Out-Null
     (Wait-Id 'ShareButton').SetFocus()
     Send '{ENTER}'
     Wait-For 'Share starts in recipient' { $auto::FocusedElement.Current.AutomationId -eq 'ShareRecipient' } | Out-Null
@@ -3245,6 +3256,7 @@ Check 'Sharing distinguishes incoming access from confirmed and unknown lists' {
     Wait-Name 'Team holidays, Shared with you · Read-only' | Out-Null
     Wait-Name "Personal Notes, Couldn’t check who else has access.`nCouldn’t load sent invitations." | Out-Null
     Assert (-not (Find-Id 'ShareButton')) 'offline checks cannot enable Share'
+    Assert (-not (Find-Name 'People with access · Team holidays · Calendar')) 'incomplete sharing reads cannot enable Leave'
     Assert (-not (Find-Id 'ShowUnshared') -and -not (Find-Name 'Personal Notes, Only you')) 'failed reads never imply private access'
     Invoke-Element (Wait-Id 'RefreshSharing')
     Show-SettingsSection 'Appearance'

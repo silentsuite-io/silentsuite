@@ -1609,6 +1609,80 @@ Check 'an invitation requires a fresh fingerprint match for the selected collect
     Wait-For 'share closed' { -not (Find-Id 'ShareRecipient') } | Out-Null
 }
 
+Check 'cancel a pending invitation and manage the confirmed member on the isolated server' {
+    $recipient = 'windows-invited@example.test'
+    $blockMembers = "$env:SS_FIXTURE_WORK/block-members"
+    $lost = "$env:SS_FIXTURE_WORK/lose-role"
+    $writes = "$env:SS_FIXTURE_WORK/access-writes"
+    function Open-Access([string] $Label) {
+        $button = Wait-For 'enabled collection access button' {
+            $entry = Find-Name "People with access · $Label" $types::Button
+            if ($entry -and $entry.Current.IsEnabled) { $entry }
+        }
+        $button.SetFocus()
+        Send '{ENTER}'
+        Wait-Name 'People with access' | Out-Null
+        Assert (-not (Find-Name 'Leave' $types::Button)) 'administrators cannot leave'
+    }
+    function Open-Role([string] $Before, [string] $After) {
+        Open-Access 'Fixture calendar · Calendar'
+        (Wait-Name "Access for $recipient · $Before").SetFocus()
+        Send '{ENTER}'
+        Invoke-Element (Wait-Name $After $types::MenuItem)
+    }
+    try {
+        Set-Content $blockMembers 'block'
+        Open-Preferences 'Sharing'
+        Wait-For 'incomplete membership' { (Find-Id 'RefreshSharing').Current.IsEnabled } | Out-Null
+        Wait-Name "Fixture tasks, $recipient · Invited · Read/write`nCouldn’t check who else has access." | Out-Null
+        Assert (-not (Find-Name 'People with access · Fixture tasks · Task list')) 'no access changes on partial reads'
+        Remove-Item $blockMembers
+        Invoke-Element (Wait-Id 'RefreshSharing')
+        Open-Access 'Fixture tasks · Task list'
+        Save-Screenshot 'real-sharing-pending'
+        Invoke-Element (Wait-Name "Cancel invite for $recipient" $types::Button)
+        Wait-Name "Cancelled the invite for $recipient to Fixture tasks · Task list." | Out-Null
+        Wait-For 'cancelled invitation gone' {
+            (Find-Id 'RefreshSharing').Current.IsEnabled -and -not (Find-Name 'People with access · Fixture tasks · Task list')
+        } | Out-Null
+
+        node $otherClient fingerprint | node "$PSScriptRoot/incoming.mjs" accept
+        Invoke-Element (Wait-Id 'RefreshSharing')
+        Wait-Name "Fixture calendar, $recipient · Read/write" | Out-Null
+        Open-Role 'Read/write' 'Admin'
+        Wait-Name "Make $recipient an admin of Fixture calendar · Calendar? Admins can invite and remove people, including you." | Out-Null
+        Save-Screenshot 'real-sharing-admin-warning'
+        Send '{ESC}'
+        Wait-For 'admin promotion cancelled' { -not (Find-Name 'Make admin' $types::Button) } | Out-Null
+        Assert (((Get-Content $writes) -join ',') -eq 'cancel') 'no writes from cancelled promotion'
+        Open-Role 'Read/write' 'Admin'
+        Invoke-Element (Wait-Name 'Make admin' $types::Button)
+        Wait-Name "$recipient is now an admin of Fixture calendar · Calendar." | Out-Null
+        Wait-Name "Fixture calendar, $recipient · Admin" | Out-Null
+
+        Set-Content $lost 'drop'
+        Open-Role 'Admin' 'Read-only'
+        Wait-Name 'Change unconfirmed. Sync and check access before trying again.' | Out-Null
+        Wait-Name "Fixture calendar, $recipient · Read-only" | Out-Null
+        Remove-Item $lost
+        Open-Role 'Read-only' 'Read/write'
+        Wait-Name "Fixture calendar, $recipient · Read/write" | Out-Null
+        Open-Access 'Fixture calendar · Calendar'
+        Save-Screenshot 'real-sharing-members'
+        Invoke-Element (Wait-Name "Remove $recipient" $types::Button)
+        Wait-Name "Remove $recipient from Fixture calendar · Calendar? Removing someone does not revoke a key they already received." | Out-Null
+        Send '{ESC}'
+        Wait-For 'removal cancelled' { -not (Find-Name 'Remove' $types::Button) } | Out-Null
+        Open-Access 'Fixture calendar · Calendar'
+        Invoke-Element (Wait-Name "Remove $recipient" $types::Button)
+        Invoke-Element (Wait-Name 'Remove' $types::Button)
+        Wait-Name "Removed $recipient from Fixture calendar · Calendar." | Out-Null
+        Invoke-Element (Wait-Id 'ShowUnshared')
+        Wait-Name 'Fixture calendar, Only you' | Out-Null
+        Assert (((Get-Content $writes) -join ',') -eq 'cancel,PATCH,PATCH,PATCH,DELETE') 'one write per confirmed change, no retry after a lost response'
+    } finally { Remove-Item $blockMembers, $lost -ErrorAction Ignore }
+}
+
 Check 'the calendar stores the label name and keeps its color on this device' {
     Open-Event 'Kept'
     Add-EventLabel 'Money'
@@ -1924,6 +1998,18 @@ Check 'review incoming invitations with a separate loopback sender' {
         Wait-For 'inbox read completed' { (Find-Id 'RefreshSharing').Current.IsEnabled } | Out-Null
         Assert (-not (Find-Id 'InboxArea')) 'all invitations resolved'
         Assert (((Get-Content $answers) -join ',') -eq 'decline,accept,accept') 'one response each, no retry after a lost answer or withdrawal'
+        Invoke-Element (Wait-Name 'People with access · Peer calendar · Calendar' $types::Button)
+        Wait-Name 'Shared with you · Read-only. Only its admins can change who has access.' | Out-Null
+        Invoke-Element (Wait-Name 'Leave' $types::Button)
+        Wait-Name 'Leave shared Peer calendar · Calendar? This removes it from this account.' | Out-Null
+        Invoke-Element (Wait-Name 'Leave' $types::Button)
+        Wait-Name 'Left Peer calendar · Calendar.' | Out-Null
+        Wait-Synced
+        Wait-For 'membership refreshed after leaving' {
+            (Find-Id 'RefreshSharing').Current.IsEnabled -and (Find-Name 'Peer tasks, Shared with you · Read/write') -and
+                -not (Find-Name 'Peer calendar, Shared with you · Read-only')
+        } | Out-Null
+        Assert (@(Get-Content "$env:SS_FIXTURE_WORK/access-writes" | Where-Object { $_ -eq 'POST' }).Count -eq 1) 'one leave request'
         Exit-Account
     } finally {
         Remove-Item $lost, $blockInbox -ErrorAction Ignore

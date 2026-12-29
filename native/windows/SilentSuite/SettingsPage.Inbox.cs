@@ -15,11 +15,12 @@ public sealed partial class SettingsPage
     {
         if (!SharingActive) return;
         InboxArea.IsEnabled = page.CanInvite && RefreshSharing.IsEnabled;
+        UpdateAccessButtons();
         if (inboxAfterSync && page.CanInvite && inviteStop is null)
-            ReloadAfterAnswer(InviteReport.Text);
+            ReloadSharing(InviteReport.Text);
     }
 
-    private void ReloadAfterAnswer(string message)
+    private void ReloadSharing(string message)
     {
         ShowDetails();
         if (message.Length == 0) return;
@@ -87,18 +88,17 @@ public sealed partial class SettingsPage
         InboxArea.Visibility = Visibility.Visible;
     }
 
-    private string InvitationLabel(ReceivedInvitation invitation)
+    private string InvitationLabel(ReceivedInvitation invitation) =>
+        $"{invitation.Sender} · {SharingKind(invitation.Kind)} · {RoleName(invitation.Role)}";
+
+    private string SharingKind(ListKind? kind) => page.Translate(kind switch
     {
-        var kind = invitation.Kind switch
-        {
-            ListKind.Event => "Calendar",
-            ListKind.Task => "Task list",
-            ListKind.Contact => "Address book",
-            ListKind.Note => "Notebook",
-            _ => "Shared collection",
-        };
-        return $"{invitation.Sender} · {page.Translate(kind)} · {RoleName(invitation.Role)}";
-    }
+        ListKind.Event => "Calendar",
+        ListKind.Task => "Task list",
+        ListKind.Contact => "Address book",
+        ListKind.Note => "Notebook",
+        _ => "Shared collection",
+    });
 
     private static bool CanReview(ReceivedInvitation invitation) =>
         invitation.Kind is not null && !string.IsNullOrWhiteSpace(invitation.Fingerprint);
@@ -149,10 +149,11 @@ public sealed partial class SettingsPage
             if (!Current()) return;
             if (!page.BeginInvite(this))
             {
-                ReloadAfterAnswer(page.Translate("Sync to check for invitations."));
+                ReloadSharing(page.Translate("Sync to check for invitations."));
                 return;
             }
             InboxArea.IsEnabled = false;
+            UpdateAccessButtons();
             ShowInviteAccess();
             var declined = false;
             var message = page.Translate("Couldn’t confirm your response. Refresh and check before trying again.");
@@ -160,9 +161,7 @@ public sealed partial class SettingsPage
             {
                 // A second inbox read replaces every check. The core compares the
                 // original invitation with the server and consumes this check once.
-                if (await core.SessionState() != owner || !Current() ||
-                    await core.SyncStatus() is not { Phase: SyncPhase.Idle, WaitingChanges: 0, CopyState: not OfflineCopy.Locked } ||
-                    !Current()) return;
+                if (!await SharingWriteReady(owner, Current) || !Current()) return;
                 var result = await core.AnswerInvitation(owner, invitation.CheckId, accept);
                 declined = !accept && result == ListStatus.Done;
                 message = page.Translate(result switch
@@ -180,18 +179,9 @@ public sealed partial class SettingsPage
             catch (CoreException) { /* An error is not proof that the server saw no answer. */ }
             finally
             {
-                var here = page.EndInvite(this, owner) && SharingActive;
-                if (here && Current())
-                {
-                    ReloadAfterAnswer(declined
-                        ? string.Format(page.Translate("Declined the invitation from {0}."), invitation.Sender)
-                        : message);
-                }
-                else
-                {
-                    if (here) ShowDetails();
-                    page.ShowImportSummary(message);
-                }
+                FinishSharing(owner, Current, message, declined
+                    ? string.Format(page.Translate("Declined the invitation from {0}."), invitation.Sender)
+                    : null);
             }
         }
         finally
