@@ -116,6 +116,13 @@ public sealed partial class MainPage
         return ReleaseSettings(source, owner);
     }
 
+    internal bool InterceptSecurityClose()
+    {
+        if (!ChangingTwoFactor) return false;
+        (SectionArea.Content as SettingsPage)?.DismissSecurityPrompt();
+        return true;
+    }
+
     internal bool DismissInvite() => (SectionArea.Content as SettingsPage)?.DismissInvite() == true;
 
     internal bool BeginInvite(SettingsPage source)

@@ -163,6 +163,12 @@ Check 'a real account from sign-in to sign-out' {
     Wait-Name 'Turn on two-factor authentication?' | Out-Null
     Assert (-not (Find-Id 'SecurityFactor')) 'setup asks before requesting a key'
     Send '{ESC}'
+    Wait-For 'setup dismissed with Escape' {
+        -not (Find-Name 'Turn on two-factor authentication?') -and (Find-Id 'EnableTwoFactor').Current.IsEnabled
+    } | Out-Null
+    Invoke-Element (Wait-Id 'EnableTwoFactor')
+    Wait-Name 'Turn on two-factor authentication?' | Out-Null
+    (Get-Frame).Close()
     Wait-For 'setup cancelled before requesting a key' {
         -not (Find-Name 'Turn on two-factor authentication?') -and (Find-Id 'EnableTwoFactor').Current.IsEnabled
     } | Out-Null

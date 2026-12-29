@@ -238,7 +238,7 @@ public sealed partial class MainWindow : Window
     {
         if (mayClose) return;
         // Close only the modal first, so its focus returns to the sharing page.
-        if (main?.ChangingTwoFactor == true || main?.DismissInvite() == true) { e.Cancel = true; return; }
+        if (main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) { e.Cancel = true; return; }
         main?.CancelPlanningQuestion();
         if (reminders.IsOn)
         {
@@ -285,7 +285,7 @@ public sealed partial class MainWindow : Window
     // What the core could not store is gone when it ends, and so is what was typed in an editor.
     private async void Quit()
     {
-        if (isClosed || main?.ChangingTwoFactor == true || main?.DismissInvite() == true) return;
+        if (isClosed || main?.InterceptSecurityClose() == true || main?.DismissInvite() == true) return;
         main?.CancelPlanningQuestion();
         // Let the writer finish or remove its temporary file before disposing the core.
         main?.StopImport();

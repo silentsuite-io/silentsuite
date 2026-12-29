@@ -95,6 +95,14 @@ public sealed partial class SettingsPage
     private SessionState.SignedIn? securityOwner;
     private TwoFactorStatus? securityStatus;
     private CancellationTokenSource? securityStop;
+    private bool securityPrompt;
+
+    internal void DismissSecurityPrompt()
+    {
+        // Close only a cancellable prompt. A pending write or the one-time
+        // recovery screen must finish before the window can close.
+        if (securityPrompt) securityStop?.Cancel();
+    }
 
     private void ResetTwoFactorActions()
     {
@@ -161,6 +169,15 @@ public sealed partial class SettingsPage
         string? setupId = null;
         string? report = null;
         var awaitingReply = false;
+        var expired = false;
+        var expiredMessage = page.Translate("This setup took too long. Start again.");
+        var expiry = new DispatcherTimer { Interval = TimeSpan.FromMinutes(15) };
+        expiry.Tick += (_, _) =>
+        {
+            expiry.Stop();
+            expired = true;
+            if (!awaitingReply) stop.Cancel();
+        };
         var later = page.Translate("You will need to sign in again when this session expires.");
         var unconfirmed = page.Translate(action switch
         {
@@ -180,32 +197,56 @@ public sealed partial class SettingsPage
             {
                 var warning = page.Translate("Turning on 2FA signs you out on all your other devices.") + " " + later +
                     "\n\n" + page.Translate("Older versions of the Android app and Bridge can't sign in with 2FA. Update them first.");
-                if (!await Messages.Confirm(XamlRoot, page.Translate("Turn on two-factor authentication?"), warning,
-                    page.Translate("Continue"), page.Translate("Cancel"), stop.Token)) return;
+                securityPrompt = true;
+                var start = await Messages.Confirm(XamlRoot, page.Translate("Turn on two-factor authentication?"), warning,
+                    page.Translate("Continue"), page.Translate("Cancel"), stop.Token);
+                securityPrompt = false;
+                if (!start || !Current()) return;
                 report = unavailable;
                 if (!await Ready()) return;
                 report = page.Translate("Couldn’t start setup. Check your connection and try again.");
                 var setup = await core.StartTwoFactor(owner);
                 setupId = setup.SetupId;
+                expiry.Start();
                 if (!await SameOwner()) return;
                 key = setup.Secret;
             }
-            report = null;
-            var input = await ConfirmFactor(action, key, status.RecoveryCodesRemaining > 0, later, stop.Token);
-            key = null;
-            if (input is not { } factor) return;
-            report = unavailable;
-            if (!await Ready()) return;
-
-            // Never queue or repeat a submission, even when the reply is lost.
-            report = unconfirmed;
-            awaitingReply = true;
-            var result = action switch
+            TwoFactorChange result;
+            var wrongCode = false;
+            while (true)
             {
-                SecurityAction.Enable => await core.ConfirmTwoFactorSetup(owner, setupId!, factor.Code),
-                SecurityAction.Replace => await core.RenewRecoveryCodes(owner, factor.Method, factor.Code),
-                _ => await core.TurnOffTwoFactor(owner, factor.Method, factor.Code),
-            };
+                if (expired) { report = expiredMessage; return; }
+                report = null;
+                securityPrompt = true;
+                var input = await ConfirmFactor(action, key, status.RecoveryCodesRemaining > 0, later, wrongCode, stop.Token);
+                securityPrompt = false;
+                if (input is not { } factor) return;
+                report = unavailable;
+                if (!await Ready()) return;
+
+                report = unconfirmed;
+                awaitingReply = true;
+                try
+                {
+                    result = action switch
+                    {
+                        SecurityAction.Enable => await core.ConfirmTwoFactorSetup(owner, setupId!, factor.Code),
+                        SecurityAction.Replace => await core.RenewRecoveryCodes(owner, factor.Method, factor.Code),
+                        _ => await core.TurnOffTwoFactor(owner, factor.Method, factor.Code),
+                    };
+                    break;
+                }
+                catch (CoreException.WrongTwoFactorCode) when (setupId is not null && Current())
+                {
+                    // Only an explicit rejection keeps this enrollment. Reopen
+                    // with an empty field and require a new confirmation.
+                    awaitingReply = false;
+                    wrongCode = true;
+                }
+            }
+            expiry.Stop();
+            expired = false;
+            key = null;
             awaitingReply = false;
             if (result is TwoFactorChange.Unconfirmed) return;
             if (result is TwoFactorChange.Disabled)
@@ -225,7 +266,11 @@ public sealed partial class SettingsPage
             {
                 CoreException.WrongTwoFactorCode => page.Translate("That code didn't work. Try again."),
                 CoreException.TooManyAttempts => page.Translate("Too many attempts. Wait a moment and try again."),
-                CoreException.InvalidInput => page.Translate("This setup took too long. Start again."),
+                CoreException.InvalidInput { detail: "two-factor setup expired" } => expiredMessage,
+                CoreException.InvalidInput { detail: "two-factor status changed" } =>
+                    page.Translate("Two-factor settings changed. Check the current status before trying again."),
+                CoreException.Unsupported => page.Translate("Two-factor setup is unavailable on this server."),
+                CoreException.ServerUnreachable when awaitingReply => unavailable,
                 CoreException.AccessUnconfirmed or CoreException.WaitingChanges or CoreException.ReadOnly when awaitingReply => unavailable,
                 _ => report ?? unavailable,
             };
@@ -237,6 +282,9 @@ public sealed partial class SettingsPage
         }
         finally
         {
+            expiry.Stop();
+            securityPrompt = false;
+            if (expired && stop.IsCancellationRequested && !awaitingReply) report = expiredMessage;
             if (setupId is not null)
             {
                 try { await core.CancelTwoFactorSetup(setupId); }
@@ -264,10 +312,14 @@ public sealed partial class SettingsPage
         };
     }
 
-    private static TextBlock SecurityText(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+    // Keys and recovery codes are transcribed by hand to keep them out of clipboard history.
+    private static TextBlock SecurityText(string text) => new()
+    {
+        Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = false,
+    };
 
     private async Task<(TwoFactorMethod Method, string Code)?> ConfirmFactor(SecurityAction action, string? key,
-        bool recoveryAvailable, string later, CancellationToken stop)
+        bool recoveryAvailable, string later, bool wrongCode, CancellationToken stop)
     {
         var body = new StackPanel { Spacing = 12 };
         var dialog = SecurityDialog(action switch
@@ -292,6 +344,7 @@ public sealed partial class SettingsPage
             manualKey.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas");
             body.Children.Add(manualKey);
         }
+        if (wrongCode) body.Children.Add(SecurityText(page.Translate("That code didn't work. Try again.")));
         var method = TwoFactorMethod.AuthenticatorCode;
         var prompt = SecurityText("");
         var field = new PasswordBox { PasswordRevealMode = PasswordRevealMode.Hidden };

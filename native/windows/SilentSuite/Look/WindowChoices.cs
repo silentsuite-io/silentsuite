@@ -215,6 +215,7 @@ internal sealed class WindowChoices
             "Enter one of your recovery codes." => german ? "Gib einen deiner Wiederherstellungscodes ein." : "Inserisci uno dei tuoi codici di recupero.",
             "That code didn't work. Try again." => german ? "Dieser Code hat nicht funktioniert. Versuch es noch einmal." : "Il codice non è valido. Riprova.",
             "Too many attempts. Wait a moment and try again." => german ? "Zu viele Versuche. Warte kurz und versuch es erneut." : "Troppi tentativi. Attendi un momento e riprova.",
+            "Two-factor settings changed. Check the current status before trying again." => german ? "Die Zwei-Faktor-Einstellungen haben sich geändert. Prüfe den aktuellen Status, bevor du es erneut versuchst." : "Le impostazioni a due fattori sono cambiate. Verifica lo stato attuale prima di riprovare.",
             "This setup took too long. Start again." => german ? "Die Einrichtung hat zu lange gedauert. Starte sie neu." : "La configurazione ha richiesto troppo tempo. Ricomincia.",
             "Recovery codes left: {n}. Create new ones." => german ? "Verbleibende Wiederherstellungscodes: {n}. Erstelle neue." : "Codici di recupero rimasti: {n}. Creane di nuovi.",
             "To change your password, open Settings → Security in the web app." => german ? "Öffne in der Web-App Einstellungen → Sicherheit, um dein Passwort zu ändern." : "Per cambiare la password, apri Impostazioni → Sicurezza nell’app web.",
