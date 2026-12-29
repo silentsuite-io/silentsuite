@@ -11,6 +11,8 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore, type ContactsMapMode } from '@/app/stores/use-experimental-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
+import { isHolidayCountry } from '@/app/lib/public-holidays'
+import { usePublicHolidaysSetting } from '@/app/lib/use-public-holidays-setting'
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow } from './rows'
 
 const hours = Array.from({ length: 25 }, (_, hour) => hour as DayBoundaryHour)
@@ -24,7 +26,14 @@ const dateFormats: readonly DateFormat[] = ['system', 'DD/MM/YYYY', 'MM/DD/YYYY'
 
 export function CalendarSettings() {
   const t = useTranslations('AndroidSettings')
+  const navigation = useTranslations('Navigation')
   const reminder = useTranslations('CalendarEditorReminders')
+  const holidays = usePublicHolidaysSetting()
+  const holidayOptions = ['', ...holidays.options.map(option => option.code)]
+  const holidayLabels = Object.fromEntries([
+    ['', navigation('publicHolidaysNone')],
+    ...holidays.options.map(option => [option.code, option.name]),
+  ]) as Record<string, string>
   const locale = useLocale()
   const preferences = usePreferencesStore()
   const { dayStartHour, dayEndHour } = preferences
@@ -40,6 +49,12 @@ export function CalendarSettings() {
       <ChoiceRow label={t('dayStart')} value={dayStartHour} options={hours.filter(hour => hour < dayEndHour)} labels={hourLabels(preferences.timeFormat)} onChange={hour => preferences.setDayBounds(hour, dayEndHour)} />
       <ChoiceRow label={t('dayEnd')} value={dayEndHour} options={hours.filter(hour => hour > dayStartHour)} labels={hourLabels(preferences.timeFormat)} onChange={hour => preferences.setDayBounds(dayStartHour, hour)} />
       <ChoiceRow label={t('defaultReminder')} value={preferences.defaultReminder} options={reminders} labels={reminderLabels} onChange={preferences.setDefaultReminder} />
+      <ChoiceRow label={navigation('publicHolidays')} value={holidays.holidayCountry ?? ''} options={holidayOptions} labels={holidayLabels}
+        onChange={code => holidays.setHolidayCountry(isHolidayCountry(code) ? code : null)} />
+      <div className="space-y-2 px-4 py-3">
+        <p className="max-w-prose text-sm leading-6 text-[rgb(var(--foreground)/0.86)]">{navigation('publicHolidaysDescription')}</p>
+        {holidays.nextHoliday && <p className="text-sm font-semibold leading-6 text-[rgb(var(--foreground))]">{holidays.nextHoliday}</p>}
+      </div>
     </Group>
   )
 }

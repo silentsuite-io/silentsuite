@@ -4,6 +4,8 @@ import { useMemo } from 'react'
 import { useTranslations } from 'next-intl'
 import type { DayBoundaryHour, DefaultReminder } from '@silentsuite/core'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { isHolidayCountry } from '@/app/lib/public-holidays'
+import { usePublicHolidaysSetting } from '@/app/lib/use-public-holidays-setting'
 
 export default function CalendarPage() {
   const t = useTranslations('Navigation')
@@ -14,8 +16,10 @@ export default function CalendarPage() {
   const setFirstDayOfWeek = usePreferencesStore((s) => s.setFirstDayOfWeek)
   const setDefaultReminder = usePreferencesStore((s) => s.setDefaultReminder)
   const setDayBounds = usePreferencesStore((s) => s.setDayBounds)
+  const { holidayCountry, setHolidayCountry, options: holidayCountryOptions, nextHoliday } = usePublicHolidaysSetting()
 
   const hourOptions = useMemo(() => Array.from({ length: 25 }, (_, hour) => hour as DayBoundaryHour), [])
+
 
   return (
     <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4">
@@ -83,6 +87,25 @@ export default function CalendarPage() {
           </label>
         </div>
         <p className="text-xs text-[rgb(var(--muted))]">Choose 00:00–24:00 to show the full day.</p>
+      </div>
+
+      {/* Public Holidays */}
+      <div className="space-y-3">
+        <label htmlFor="public-holidays-country" className="block text-sm font-semibold text-[rgb(var(--foreground))]">{t('publicHolidays')}</label>
+        <select
+          id="public-holidays-country"
+          aria-describedby="public-holidays-description"
+          value={holidayCountry ?? ''}
+          onChange={(e) => setHolidayCountry(isHolidayCountry(e.target.value) ? e.target.value : null)}
+          className="min-h-12 w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
+        >
+          <option value="">{t('publicHolidaysNone')}</option>
+          {holidayCountryOptions.map((country) => (
+            <option key={country.code} value={country.code}>{country.name}</option>
+          ))}
+        </select>
+        <p id="public-holidays-description" className="max-w-prose text-sm leading-6 text-[rgb(var(--foreground)/0.86)]">{t('publicHolidaysDescription')}</p>
+        {nextHoliday && <p className="text-sm font-semibold leading-6 text-[rgb(var(--foreground))]">{nextHoliday}</p>}
       </div>
 
       {/* Default Reminder */}
