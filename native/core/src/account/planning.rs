@@ -138,7 +138,11 @@ impl Account {
                 Self::Real(a) => a.set_task_done(id, revision, true),
             },
             PlannedTaskAction::Label => {
-                if task.labels.iter().any(|s| s.eq_ignore_ascii_case(SCHEDULED)) {
+                if task
+                    .labels
+                    .iter()
+                    .any(|s| s.eq_ignore_ascii_case(SCHEDULED))
+                {
                     Ok(SaveResult::Saved)
                 } else {
                     task.labels.push(SCHEDULED.to_owned());
