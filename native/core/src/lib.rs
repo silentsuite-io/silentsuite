@@ -447,7 +447,11 @@ impl CoreClient {
         let owner = session.clone();
         self.read(
             move |fake| Ok(fake.ended_notice().filter(|_| fake.session == owner)),
-            move |view| Ok(view.ended.filter(|_| !view.is_locked && view.session == session)),
+            move |view| {
+                Ok(view
+                    .ended
+                    .filter(|_| !view.is_locked && view.session == session))
+            },
         )
         .await
     }

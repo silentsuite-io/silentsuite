@@ -35,7 +35,7 @@ impl Task {
     /// `None` for content that is not a task.
     pub(crate) fn read(content: &str) -> Option<Self> {
         // A read-only child can still name a parent in a changed occurrence.
-        // Inspect every complete VTODO even if the wrapper cannot be edited.
+        // Inspect parsed sibling VTODOs even if the wrapper cannot be edited.
         let mut links = Vec::new();
         let item = CalendarItem::read_with_siblings(content, TODO, |others| {
             for other in others {
