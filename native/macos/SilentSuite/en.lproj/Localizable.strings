@@ -513,6 +513,11 @@
 "signup.notStored" = "Your session could not be stored. Sign in again the next time you open the app.";
 "signup.continue" = "Continue for free";
 
+"provider.confirmed %@" = "Last confirmed exchange %@";
+"provider.awaiting" = "Awaiting first exchange";
+"provider.initializing" = "initializing";
+"provider.paused" = "paused";
+"provider.disconnected" = "disconnected";
 "provider.stale" = "Out of date · View only";
 "provider.readOnly" = "View only";
 "provider.pending %lld" = "Pending changes (%lld)";

@@ -513,6 +513,11 @@
 "signup.notStored" = "Deine Sitzung konnte nicht gespeichert werden. Melde dich beim nächsten Start der App wieder an.";
 "signup.continue" = "Kostenlos fortfahren";
 
+"provider.confirmed %@" = "Letzter bestätigter Austausch %@";
+"provider.awaiting" = "Warte auf ersten Austausch";
+"provider.initializing" = "wird eingerichtet";
+"provider.paused" = "pausiert";
+"provider.disconnected" = "getrennt";
 "provider.stale" = "Veraltet · Nur ansehen";
 "provider.readOnly" = "Nur ansehen";
 "provider.pending %lld" = "Ausstehende Änderungen (%lld)";

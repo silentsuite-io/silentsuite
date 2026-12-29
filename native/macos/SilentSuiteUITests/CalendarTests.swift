@@ -1160,6 +1160,29 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
     }
 
+    func testReplicaFreshnessAndVisibility() {
+        let app = launchDemo()
+        changeAccount(to: "replica", server: "https://sync.example.com", in: app)
+        let rows = app.checkBoxes.matching(identifier: "provider-visibility")
+        let workshop = rows.matching(NSPredicate(
+            format: "label BEGINSWITH 'Workshop · Last confirmed exchange '")).firstMatch
+        let archive = rows.matching(NSPredicate(format: "label == 'Archive · paused'")).firstMatch
+        XCTAssertTrue(workshop.waitForExistence(timeout: 5))
+        XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(workshop.label.contains("2026"))
+        XCTAssertTrue(workshop.label.contains("3:00:00"))
+        XCTAssertLessThan(archive.frame.maxY, app.textFields["search"].frame.minY)
+        let sidebar = app.checkBoxes["Workshop"]
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Open Workshop actions"].exists)
+        XCTAssertEqual(workshop.value as? Int, 1)
+        workshop.click()
+        XCTAssertEqual(sidebar.value as? Int, 0)
+        sidebar.click()
+        XCTAssertEqual(workshop.value as? Int, 1)
+    }
+
     func testConnectedCalendarVisibilityAndLock() {
         let app = launchDemo()
         let status = app.checkBoxes["provider-visibility"]

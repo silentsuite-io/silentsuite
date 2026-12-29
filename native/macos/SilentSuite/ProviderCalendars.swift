@@ -62,9 +62,39 @@ struct ProviderCalendars: View {
 
     private func status(_ provider: ProviderStatus) -> String {
         let language = state.language
+        if let replica = provider.replica {
+            switch replica.state {
+            case "active":
+                guard let raw = replica.lastConfirmedExchange else {
+                    return language.string("provider.awaiting")
+                }
+                if let date = exchangeDate(raw) {
+                    return language.string("provider.confirmed \(date)")
+                }
+            case "initializing": return language.string("provider.initializing")
+            case "paused": return language.string("provider.paused")
+            case "disconnected": return language.string("provider.disconnected")
+            default: break
+            }
+        }
         let view = language.string(provider.stale ? "provider.stale" : "provider.readOnly")
         let pending = Int(provider.pending)
         guard pending > 0 else { return view }
         return view + " · " + language.string("provider.pending \(pending)")
+    }
+
+    private func exchangeDate(_ raw: String) -> String? {
+        let instant = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(raw))
+            ?? (try? Date.ISO8601FormatStyle().parse(raw))
+        guard let instant else { return nil }
+        let display = state.display
+        let zone = display.clock.timeZone
+        let wall = instant.addingTimeInterval(Double(zone.secondsFromGMT(for: instant)))
+        let style = Date.FormatStyle(timeZone: .gmt).locale(state.language.locale).year().month().day()
+        let date = display.date(CivilDate(gmt: wall), fallback: wall.formatted(style))
+        var locale = Locale.Components(locale: state.language.locale)
+        locale.hourCycle = display.uses24Hours ? .zeroToTwentyThree : .oneToTwelve
+        let time = Date.FormatStyle(timeZone: zone).locale(Locale(components: locale)).hour().minute().second()
+        return date + ", " + instant.formatted(time)
     }
 }

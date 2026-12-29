@@ -513,6 +513,11 @@
 "signup.notStored" = "Non è stato possibile salvare la sessione. Accedi di nuovo alla prossima apertura dell’app.";
 "signup.continue" = "Continua gratis";
 
+"provider.confirmed %@" = "Ultimo scambio confermato %@";
+"provider.awaiting" = "In attesa del primo scambio";
+"provider.initializing" = "inizializzazione";
+"provider.paused" = "in pausa";
+"provider.disconnected" = "disconnesso";
 "provider.stale" = "Non aggiornato · Solo visualizzazione";
 "provider.readOnly" = "Solo visualizzazione";
 "provider.pending %lld" = "Modifiche in sospeso (%lld)";
