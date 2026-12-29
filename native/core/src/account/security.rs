@@ -210,7 +210,11 @@ impl RealAccount {
         body: &[u8],
         disabling: bool,
     ) -> Result<TwoFactorChange> {
-        let answer = self.security_owner(owner)?.session.security_post(path, body);
+        let session = &self.security_owner(owner)?.session;
+        let answer = session.security_post(path, body);
+        if matches!(&answer, Ok(reply) if matches!(reply.status, 200 | 204)) {
+            session.forget_revoked_grant();
+        }
         match answer {
             Ok(answer) if self.security_owner(owner).is_ok() => result(answer, disabling),
             _ => Ok(TwoFactorChange::Unconfirmed),
