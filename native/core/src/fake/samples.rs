@@ -49,7 +49,17 @@ impl FakeAccount {
         ];
         self.last_synced = Some(SystemTime::now());
 
-        for draft in events(self.monday()?)? {
+        let mut appointments = events(self.monday()?)?;
+        for calendar in self.calendars()?.iter().filter(|c| c.provider.is_some()) {
+            appointments.push(sample(
+                &calendar.id,
+                "Studio visit",
+                "",
+                timed(self.today, (10, 30), (11, 0)),
+                RepeatRule::Never,
+            ));
+        }
+        for draft in appointments {
             self.add(Content::Event(FakeEvent {
                 draft,
                 changed: BTreeMap::new(),
