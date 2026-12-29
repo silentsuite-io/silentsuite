@@ -61,18 +61,66 @@ impl RealAccount {
         } else {
             None
         };
-        let trial_days_left = admission
-            .and_then(|access| access.trial)
-            .and_then(|(end, days)| {
-                let remaining = end.saturating_sub(now());
-                let left = remaining.saturating_add(86_399_999) / 86_400_000;
-                (remaining > 0).then_some(days.min(left.clamp(1, i64::from(u32::MAX)) as u32))
-            });
+        let trial_days_left = lock(&self.view).trial_countdown().map(|t| t.days_left);
         Ok(DesktopAccount {
             fingerprint,
             plan,
             storage_percent,
             trial_days_left,
         })
+    }
+}
+
+impl View {
+    pub(crate) fn trial_countdown(&self) -> Option<TrialCountdown> {
+        let hosted = matches!(
+            self.session,
+            SessionState::SignedIn {
+                hosted: true,
+                access: AccountAccess::ReadWrite,
+                ..
+            }
+        );
+        if self.is_locked || !hosted {
+            return None;
+        }
+        let (end, days) = self.trial?;
+        countdown(end, days, now())
+    }
+}
+
+fn countdown(end: i64, days: u32, at: i64) -> Option<TrialCountdown> {
+    use crate::zones::DAY_MS;
+
+    let remaining = end.saturating_sub(at);
+    if remaining <= 0 || days == 0 {
+        return None;
+    }
+    // Never increase the advertised trial if the device clock moves back.
+    let whole = (remaining - 1) / DAY_MS;
+    Some(TrialCountdown {
+        days_left: i64::from(days).min(whole + 1) as u32,
+        refresh_after_ms: (remaining - whole * DAY_MS) as u32,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::zones::DAY_MS;
+
+    #[test]
+    fn countdown_hides_at_expiry_without_deciding_access() {
+        let end = 3 * DAY_MS;
+        let first = countdown(end, 3, DAY_MS - 1).unwrap();
+        assert_eq!(first.days_left, 3);
+        assert_eq!(first.refresh_after_ms, 1);
+        let next = countdown(end, 3, DAY_MS).unwrap();
+        assert_eq!(next.days_left, 2);
+        assert_eq!(i64::from(next.refresh_after_ms), DAY_MS);
+        assert_eq!(countdown(end, 3, -DAY_MS).unwrap().days_left, 3);
+        assert_eq!(countdown(end, 3, end - 1).unwrap().days_left, 1);
+        assert!(countdown(end, 3, end).is_none());
+        assert!(countdown(end, 3, end + 1).is_none());
     }
 }

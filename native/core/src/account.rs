@@ -521,6 +521,7 @@ impl RealAccount {
             return;
         };
         let mut view = lock(&self.view);
+        let trial = view.trial;
         let before = (view.session.clone(), view.sync.copy_state, view.is_locked);
         open.show_state(&mut view);
         let (session, copy_state, is_locked) = &before;
@@ -528,7 +529,7 @@ impl RealAccount {
             // What can be changed is shown with each task and contact.
             self.tell(ACCOUNT_CHANGES);
         }
-        if *copy_state != view.sync.copy_state {
+        if *copy_state != view.sync.copy_state || trial != view.trial {
             self.tell(&[CoreChange::Sync]);
         }
     }
@@ -1004,6 +1005,11 @@ impl Open {
                 self.access
             };
         }
+        view.trial = if self.is_proven && !view.is_locked && self.due.is_some() {
+            self.kept.signed_in.borrow().admission.and_then(|a| a.trial)
+        } else {
+            None
+        };
         view.sync.copy_state = if view.is_locked {
             OfflineCopy::Locked
         } else {
