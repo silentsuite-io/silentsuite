@@ -22,7 +22,9 @@ public sealed partial class SettingsPage
     private bool CanGuide => selected == "Import" && !overview && page.CanManageLists && !page.IsLocked;
     private bool CanChangeStep => IsLoaded && CanGuide && !page.Importing && importStop is null;
 
-    private void OnImportActionsSizeChanged(object sender, SizeChangedEventArgs e)
+    private void OnImportActionsSizeChanged(object sender, SizeChangedEventArgs e) => FitImportActions();
+
+    private void FitImportActions()
     {
         // Measure the translated labels at the user's text scale before laying them side by side.
         var unlimited = new Windows.Foundation.Size(float.PositiveInfinity, float.PositiveInfinity);
@@ -33,9 +35,13 @@ public sealed partial class SettingsPage
         ImportActions.Orientation = needed <= StandardImport.ActualWidth ? Orientation.Horizontal : Orientation.Vertical;
     }
 
-    private void ShowImportActions() => ImportActions.Visibility =
-        ImportGuide.Visibility == Visibility.Visible || ResumeWelcome.Visibility == Visibility.Visible
-            ? Visibility.Visible : Visibility.Collapsed;
+    private void ShowImportActions()
+    {
+        var visible = ImportGuide.Visibility == Visibility.Visible || ResumeWelcome.Visibility == Visibility.Visible;
+        ImportActions.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        // A newly visible action can keep its old size after an account refresh.
+        if (visible) FitImportActions();
+    }
 
     private void GuideAccess(string? restriction)
     {
