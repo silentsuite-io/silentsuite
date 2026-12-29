@@ -391,7 +391,8 @@ impl Writer<'_> {
     }
 
     pub(crate) fn require_empty_queue(&self) -> rusqlite::Result<()> {
-        if self.0.prepare("SELECT 1 FROM changes LIMIT 1")?.exists([])? {
+        let mut query = self.0.prepare("SELECT 1 FROM changes LIMIT 1")?;
+        if query.exists([])? {
             return Err(rusqlite::Error::InvalidQuery);
         }
         Ok(())
