@@ -393,8 +393,9 @@ impl View {
     }
 
     fn show_item(&self, list: &CollectionView, item: &StoredItem) -> bool {
-        !list.birthdays || (self.show_birthdays()
-            && matches!(&item.parsed, Parsed::Event(event) if event.generated_uid))
+        !list.birthdays
+            || (self.show_birthdays()
+                && matches!(&item.parsed, Parsed::Event(event) if event.generated_uid))
     }
 
     fn link_birthdays(&self, shown: &mut [Occurrence]) {
@@ -409,7 +410,10 @@ impl View {
                 .collect::<BTreeMap<_, _>>()
         });
         let link = |row: &Occurrence| {
-            let calendar = self.collections.get(&row.calendar_id).filter(|c| c.birthdays)?;
+            let calendar = self
+                .collections
+                .get(&row.calendar_id)
+                .filter(|c| c.birthdays)?;
             let (_, id, _) = read_id(&row.id)?;
             let item = calendar.items.get(id).filter(|item| !item.is_damaged)?;
             let event = crate::ical::CalendarItem::read(&item.content, "VEVENT")?;
@@ -420,7 +424,9 @@ impl View {
             let contact = contacts.get(uid)?;
             let card = crate::vcard::Card::read(&contact.item.content)?;
             let entry = crate::birthdays::Entry::from_card(&card)?;
-            entry.matches(uid, &event).then(|| items::item_id(contact.collection_id, contact.uid))
+            entry
+                .matches(uid, &event)
+                .then(|| items::item_id(contact.collection_id, contact.uid))
         };
         for row in shown {
             row.birthday_of = link(row);
@@ -985,32 +991,58 @@ mod tests {
 
     #[test]
     fn only_a_matching_generated_birthday_links_to_a_contact() {
-        let mut book = CollectionView { kind: Kind::Contact, ..Default::default() };
+        let mut book = CollectionView {
+            kind: Kind::Contact,
+            ..Default::default()
+        };
         let text = "BEGIN:VCARD\nVERSION:3.0\nUID:other\nFN:Alex\nBDAY:19990607\nEND:VCARD";
         let contact = StoredItem::read(Kind::Contact, "r1".to_owned(), text.to_owned()).unwrap();
         book.items.insert("person".to_owned(), contact);
         let id = crate::birthdays::uid("calendar1", "person");
-        let entry = crate::birthdays::Entry::from_card(&crate::vcard::Card::read(text).unwrap()).unwrap();
+        let entry =
+            crate::birthdays::Entry::from_card(&crate::vcard::Card::read(text).unwrap()).unwrap();
         let event = StoredItem::read(Kind::Event, "r2".to_owned(), entry.content(&id)).unwrap();
-        let mut dates = calendar("Birthdays", "", &["SUMMARY:Unrelated\nDTSTART:20260607T100000Z"]);
+        let mut dates = calendar(
+            "Birthdays",
+            "",
+            &["SUMMARY:Unrelated\nDTSTART:20260607T100000Z"],
+        );
         dates.items.insert("event".to_owned(), event);
         let mut view = view(AccountAccess::ReadWrite, vec![dates, book]);
-        let find = |view: &View| view.search_events("Alex", june(7), BERLIN).unwrap()[0].birthday_of.clone();
+        let find = |view: &View| {
+            view.search_events("Alex", june(7), BERLIN).unwrap()[0]
+                .birthday_of
+                .clone()
+        };
         assert_eq!(find(&view), None);
         view.collections.get_mut("calendar0").unwrap().birthdays = true;
         assert_eq!(find(&view).as_deref(), Some("calendar1/person"));
         let days = view.days(june(7), 1, BERLIN).unwrap();
-        assert_eq!(days[0].occurrences[0].birthday_of.as_deref(), Some("calendar1/person"));
+        assert_eq!(
+            days[0].occurrences[0].birthday_of.as_deref(),
+            Some("calendar1/person")
+        );
         if let SessionState::SignedIn { hosted, .. } = &mut view.session {
             *hosted = true;
         }
         assert!(view.calendars().unwrap().is_empty());
-        assert!(view.search_events("Alex", june(7), BERLIN).unwrap().is_empty());
-        assert!(view.days(june(7), 1, BERLIN).unwrap()[0].occurrences.is_empty());
-        assert!(matches!(view.event_details(&days[0].occurrences[0].id, &TimeZone::UTC), Err(CoreError::NotFound)));
+        assert!(view
+            .search_events("Alex", june(7), BERLIN)
+            .unwrap()
+            .is_empty());
+        assert!(view.days(june(7), 1, BERLIN).unwrap()[0]
+            .occurrences
+            .is_empty());
+        assert!(matches!(
+            view.event_details(&days[0].occurrences[0].id, &TimeZone::UTC),
+            Err(CoreError::NotFound)
+        ));
         view.premium = true;
         assert_eq!(view.calendars().unwrap().len(), 1);
-        assert!(view.search_events("Unrelated", june(7), BERLIN).unwrap().is_empty());
+        assert!(view
+            .search_events("Unrelated", june(7), BERLIN)
+            .unwrap()
+            .is_empty());
         assert!(find(&view).is_some());
         view.collections.get_mut("calendar1").unwrap().items.clear();
         assert_eq!(find(&view), None);

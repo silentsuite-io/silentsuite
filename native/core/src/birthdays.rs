@@ -21,7 +21,10 @@ pub(crate) fn uid(book: &str, item: &str) -> String {
 
 pub(crate) fn generated(value: &str) -> bool {
     value.strip_prefix("ss-bday1-").is_some_and(|suffix| {
-        suffix.len() == 32 && suffix.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        suffix.len() == 32
+            && suffix
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     })
 }
 
@@ -136,9 +139,8 @@ mod tests {
         }
         for row in cases["birthdays"].as_array().unwrap() {
             let card = Card::read(row["vcard"].as_str().unwrap()).unwrap();
-            let found = Entry::from_card(&card).map(|e| {
-                json!({"name": e.name, "month": e.date.month(), "day": e.date.day()})
-            });
+            let found = Entry::from_card(&card)
+                .map(|e| json!({"name": e.name, "month": e.date.month(), "day": e.date.day()}));
             assert_eq!(row["expected"], json!(found), "{}", row["case"]);
         }
         for key in ["events", "eventMismatches"] {

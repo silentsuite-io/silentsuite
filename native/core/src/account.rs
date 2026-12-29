@@ -1021,8 +1021,8 @@ impl Open {
         } else {
             None
         };
-        view.premium =
-            summary.is_some_and(|a| matches!(a.plan, admission::Plan::Premium | admission::Plan::Legacy));
+        view.premium = summary
+            .is_some_and(|a| matches!(a.plan, admission::Plan::Premium | admission::Plan::Legacy));
         view.trial = summary.and_then(|a| a.trial);
         view.ended = summary.and_then(|a| a.ended);
         view.sync.copy_state = if view.is_locked {
@@ -1428,7 +1428,8 @@ fn describe(collection: &Collection, shown: &mut CollectionView) -> bool {
     } else {
         None
     };
-    let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly && marker.is_none();
+    let can_write =
+        collection.access_level() != CollectionAccessLevel::ReadOnly && marker.is_none();
     let generated = marker == Some(Birthdays::Active);
     let same = shown.name == name
         && shown.color == color

@@ -8,7 +8,10 @@ const RETIRED: &[u8] = br#"{"type":"silentsuite.birthdays","v":1,"state":"retire
 
 impl RealAccount {
     pub(crate) fn birthday_status(&mut self, session: &SessionState) -> Result<bool> {
-        let SessionState::SignedIn { username, hosted, .. } = session else {
+        let SessionState::SignedIn {
+            username, hosted, ..
+        } = session
+        else {
             return Err(CoreError::NotSignedIn);
         };
         if *hosted && !lock(&self.view).premium {
@@ -35,7 +38,10 @@ impl RealAccount {
 
 impl Open {
     fn birthday_inventory(&self, kind: Kind) -> Attempt<BTreeMap<String, Collection>> {
-        let manager = self.account.collection_manager().map_err(|e| self.failure(&e))?;
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
         let mut token: Option<String> = None;
         let mut seen = HashSet::new();
         let mut current = BTreeMap::new();
@@ -129,7 +135,10 @@ impl Open {
         if action == BirthdayAction::Refresh && active.is_empty() {
             return Ok(BirthdayProgress::Done);
         }
-        let manager = self.account.collection_manager().map_err(|e| self.failure(&e))?;
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
         let disabling = action == BirthdayAction::Disable;
         let mut wanted = BTreeMap::new();
         let mut sources = BTreeMap::new();
@@ -268,7 +277,10 @@ impl Open {
     }
 
     fn birthday_sources_current(&self, sources: &BTreeMap<String, Option<String>>) -> Attempt<bool> {
-        let manager = self.account.collection_manager().map_err(|e| self.failure(&e))?;
+        let manager = self
+            .account
+            .collection_manager()
+            .map_err(|e| self.failure(&e))?;
         let books = self.birthday_inventory(Kind::Contact)?;
         if books.keys().ne(sources.keys()) {
             return Ok(false);
