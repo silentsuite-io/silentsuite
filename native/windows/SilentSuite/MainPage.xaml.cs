@@ -619,7 +619,13 @@ public sealed partial class MainPage : UserControl
         Problem.IsOpen = false;
         try
         {
-            if (IsLocked || session is not SessionState.SignedIn owner) return;
+            if (IsLocked) return;
+            if (session is SessionState.Ended)
+            {
+                Tell("Your session ended. Sign in again.");
+                return;
+            }
+            if (session is not SessionState.SignedIn owner) return;
             if (await core.RetryChange(change.ChangeId) is not SaveResult.Waiting pending) return;
             // A manual check can reveal a plan limit for a previously unanswered change.
             // Use the current queue entry, not the banner that initiated the check.

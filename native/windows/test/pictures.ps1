@@ -423,6 +423,13 @@ function Take-EventReminders {
         [Math]::Abs($view.Left + $view.Width / 2 - $middle) -le 2) 'event panel matches the centered 672 px web dialog'
     Assert ([Math]::Abs(($title.Left - $view.Left) / $scale - 41) -le 2 -and
         $title.Right -le $view.Right) 'title fits inside the details card'
+    $location = (Wait-Id 'LocationBox').Current.BoundingRectangle
+    $allDay = (Wait-Id 'AllDayBox').Current.BoundingRectangle
+    $startDate = (Wait-Id 'StartDate').Current.BoundingRectangle
+    Assert ([Math]::Abs(($location.Width * 2 - $title.Width) / $scale + 12) -le 3 -and
+        $location.Top -ge $title.Bottom) 'location and labels share a row below the title'
+    Assert ($allDay.Top -ge $location.Bottom -and $allDay.Bottom -le $startDate.Top -and
+        $startDate.Left -ge $view.Left -and $startDate.Right -le $view.Right) 'schedule controls fit below details'
     Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'calendar is inactive behind the event'
     Assert ((Wait-Id 'SaveButton').Current.Name -eq 'Done') 'event action is Done'
     $lastCalendar = (Wait-Id 'CalendarOption3').Current.BoundingRectangle

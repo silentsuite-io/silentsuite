@@ -54,11 +54,12 @@ public sealed partial class TaskExpansion : EditorForm
         };
         initialDate = RowDue.Date;
         ShowClear();
-        if (fixedDate)
+        if (fixedDate || !CanWrite)
         {
+            var guidance = CanWrite ? "Use the full editor for dates on this task." : "Task (read-only)";
             DateNote.Text = draft.Due is TaskDate.Timed time
-                ? $"{Dates.Time(time.At)} {time.Zone} · Use the full editor for dates."
-                : "Use the full editor for dates on this task.";
+                ? $"{Dates.Time(time.At)} {time.Zone} · {guidance}"
+                : guidance;
             DateNote.Visibility = Visibility.Visible;
         }
     }

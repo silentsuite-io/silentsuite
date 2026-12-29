@@ -1161,6 +1161,7 @@ Check 'expanded tasks preserve times, recurrence and read-only access' {
     Open-Section 'Tasks'
     Expand-TaskRow 'Order coffee'
     Assert (-not (Find-Id 'SaveButton') -and -not (Find-Id 'DeleteButton')) 'no read-only writes'
+    Wait-Name 'Task (read-only)' | Out-Null
     Assert ((Get-Pattern (Wait-Id 'RowDescription') ([Windows.Automation.ValuePattern]::Pattern)).Current.IsReadOnly) 'read-only description'
     Assert (-not (Wait-Id 'RowPriority').Current.IsEnabled) 'read-only priority'
     Assert (-not (Find-Id 'NewLabel') -and -not (Find-Id 'LabelSuggestions')) 'no read-only label input'
