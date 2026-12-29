@@ -192,7 +192,7 @@ impl FakeAccount {
     pub(crate) fn free_notes(&self, session: &SessionState) -> Result<FreeNotes> {
         let revision = self.free_lists(session)?.revision;
         let choice = self.note_choice.as_ref();
-        let notes = self
+        let mut notes: Vec<_> = self
             .notes("", &["personal-notes".to_owned()])?
             .into_iter()
             .map(|note| PlanNote {
@@ -201,6 +201,9 @@ impl FakeAccount {
                 title: note.title,
             })
             .collect();
+        if notes.len() <= 10 {
+            notes.clear();
+        }
         Ok(FreeNotes {
             revision,
             note_revision: choice.map(|(revision, _)| revision.clone()),
