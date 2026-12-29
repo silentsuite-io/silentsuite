@@ -332,7 +332,8 @@ private struct BlockLabel: View {
             } else {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(event.gridTitle).font(Inter.font(11.68, .semibold))
-                    detail(.clock, width < 100 ? start : start + " – " + end)
+                        .minimumScaleFactor(0.9)
+                    time(start, end)
                     if height >= 92 && !event.occurrence.location.isEmpty {
                         detail(.mapPin, event.occurrence.location)
                     }
@@ -343,6 +344,21 @@ private struct BlockLabel: View {
         .padding(.trailing, min(8, width / 8))
         .padding(.vertical, height >= 58 ? 4 : 0)
         .frame(width: width, height: height, alignment: height >= 58 ? .topLeading : .leading)
+    }
+
+    private func time(_ start: String, _ end: String) -> some View {
+        HStack(spacing: 4) {
+            Icon(.clock, 15).foregroundStyle(Look.primaryText)
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: start + " – " + end).fixedSize()
+                // In a normal week column the repeated AM or PM may be all that overflows.
+                if !block.event.display.uses24Hours && start.suffix(3) == end.suffix(3) {
+                    Text(verbatim: start + " – " + String(end.dropLast(3))).fixedSize()
+                }
+                Text(verbatim: start).minimumScaleFactor(0.85)
+            }
+            .font(Inter.font(11.68, .medium))
+        }
     }
 
     private func detail(_ icon: Lucide, _ text: String) -> some View {

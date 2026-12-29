@@ -36,7 +36,9 @@ final class ListTests: AppTestCase {
         app.buttons["Open Travel actions"].click()
         app.buttons["Rename"].click()
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        type("Holidays", into: field)
+        // Rename gives the field keyboard focus and selects the whole previous name.
+        app.typeText("Holidays")
+        XCTAssertEqual(field.value as? String, "Holidays")
         app.typeKey(.return, modifierFlags: [])
         let row = app.checkBoxes["Holidays"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))

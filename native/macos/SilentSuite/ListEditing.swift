@@ -146,29 +146,36 @@ struct ListNameField: View {
                 get: { editing.field?.id == field.id ? (editing.field?.name ?? field.name) : field.name },
                 set: { if editing.field?.id == field.id { editing.field?.name = $0 } }
             )
+            let calendar = field.area == .calendar
+            let adding = field.list == nil
             TextField(String(localized: field.area.listPlaceholder), text: name)
                 .textFieldStyle(.plain)
                 .inter(.xs)
-                .padding(.horizontal, field.list == nil ? 8 : 4)
-                .padding(.vertical, field.list == nil ? 6 : 4)
+                .padding(.horizontal, adding ? 8 : 4)
+                .padding(.vertical, calendar ? 0 : (adding ? 6 : 4))
+                .frame(height: calendar ? (adding ? 30 : 20) : nil)
                 .background {
-                    if field.list == nil {
+                    if adding {
                         RoundedRectangle(cornerRadius: 6).fill(Look.background)
                             .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(focused ? Look.focusRing : Look.border) }
                     }
                 }
-                .focusMark(focused: focused)
-                .accessibilityIdentifier("list-name")
-                .focused($focused)
-                .onAppear {
-                    focused = true
-                    if field.list != nil {
-                        DispatchQueue.main.async {
-                            guard focused, editing.field?.id == field.id else { return }
-                            NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
-                        }
+                .overlay {
+                    // Show the active input for pointer users as well as keyboard users.
+                    if calendar && focused {
+                        RoundedRectangle(cornerRadius: adding ? 8 : 6, style: .circular)
+                            .strokeBorder(Look.focusRing, lineWidth: adding ? 4 : 2)
+                            .padding(adding ? -4 : -2)
+                            .allowsHitTesting(false)
                     }
                 }
+                .focusMark(focused: !calendar && focused)
+                // Let the rename ring extend into the gaps without shifting the name.
+                .padding(.horizontal, calendar && !adding ? -4 : 0)
+                .padding(.top, calendar && !adding ? 4 : 0)
+                .accessibilityIdentifier("list-name")
+                .focused($focused)
+                .onAppear { focused = true }
                 .onSubmit {
                     guard editing.field?.id == field.id else { return }
                     if field.list != nil || !field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -178,7 +185,13 @@ struct ListNameField: View {
                 .onExitCommand { if editing.field?.id == field.id { editing.field = nil } }
                 .onChange(of: focused) { _, value in
                     // Only a rename saves on blur. Moving to a color must leave a new list unsaved.
-                    if !value && field.list != nil && editing.field?.id == field.id {
+                    guard !adding, editing.field?.id == field.id else { return }
+                    if value {
+                        DispatchQueue.main.async {
+                            guard focused, editing.field?.id == field.id else { return }
+                            NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                        }
+                    } else {
                         editing.finish(model)
                     }
                 }

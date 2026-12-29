@@ -23,7 +23,13 @@ struct Sidebar: View {
                             .padding(.top, 1)
                             .overlay(alignment: .top) { Look.border.frame(height: 1) }
                         if let words = state.area.words, !model.isLocked {
+                            // The web scrollbar takes 10 points. A Mac scroller can take 15,
+                            // so borrow the difference from the panel’s trailing padding.
+                            let addingCalendar = state.area == .calendar && state.listEditing.field?.area == .calendar &&
+                                state.listEditing.field?.list == nil
                             ListPanel(model: model, state: state, words: words)
+                                .frame(width: addingCalendar ? Look.Layout.sidebarExpanded - 1 - 10 : nil)
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         }
                         Look.border.frame(height: 1)
                     }

@@ -251,6 +251,10 @@ final class PictureTests: AppTestCase {
                 }
                 XCTAssertEqual(first.frame.minX - window.frame.minX, window.frame.width < 900 ? 151 : 335, accuracy: 3)
                 XCTAssertTrue(first.label.contains("9:30"), first.label)
+                let planning = event("Planning", in: app)
+                XCTAssertTrue(planning.label.contains("2:00 PM"), planning.label)
+                XCTAssertEqual(planning.frame.height, 72, accuracy: 2)
+                XCTAssertEqual(planning.frame.width, window.frame.width < 900 ? 80 : 124, accuracy: 2)
                 let holiday = event("Office closed", in: app).frame
                 XCTAssertEqual(holiday.height, 20, accuracy: 1)
                 XCTAssertEqual(holiday.minY - (window.frame.maxY - 800), gridTop + 95, accuracy: 2)
@@ -509,21 +513,40 @@ final class PictureTests: AppTestCase {
             take("settings-" + name)
         }
         app.typeKey("1", modifierFlags: [.command, .option])
-        app.buttons["Add calendar"].click()
-        let listName = app.textFields["list-name"]
-        XCTAssertTrue(listName.waitForExistence(timeout: 5), app.debugDescription)
-        type("Sport", into: listName)
-        app.buttons["Emerald"].click()
-        XCTAssertTrue(app.buttons["create-list"].isHittable)
-        XCTAssertTrue(app.buttons["cancel-list"].isHittable)
-        listName.click()
-        take("calendar-add")
-        app.typeKey(.escape, modifierFlags: [])
-        app.buttons["Open Work actions"].click()
-        app.buttons["Rename"].click()
-        XCTAssertTrue(listName.waitForExistence(timeout: 5), app.debugDescription)
-        take("calendar-rename")
-        app.typeKey(.escape, modifierFlags: [])
+        func takeCalendarNames(width: Int) {
+            let add = app.buttons["Add calendar"]
+            let actions = app.buttons["Open Work actions"]
+            let listName = app.textFields["list-name"]
+            let left = window.frame.minX
+            XCTAssertTrue(add.waitForExistence(timeout: 5))
+            add.click()
+            XCTAssertTrue(listName.waitForExistence(timeout: 5), app.debugDescription)
+            type("Sport", into: listName)
+            app.buttons["Emerald"].click()
+            XCTAssertTrue(app.buttons["create-list"].isHittable)
+            XCTAssertTrue(app.buttons["cancel-list"].isHittable)
+            listName.click()
+            take("calendar-add", width: width)
+            XCTAssertEqual(add.frame.midX - left, 208, accuracy: 1)
+            XCTAssertEqual(actions.frame.midX - left, 201, accuracy: 1)
+            // AppKit reports the editable area inside the horizontal padding.
+            XCTAssertEqual(listName.frame.midX - left, 114.5, accuracy: 2)
+            XCTAssertGreaterThanOrEqual(listName.frame.width, 180)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(listName.waitForNonExistence(timeout: 5))
+            actions.click()
+            app.buttons["Rename"].click()
+            XCTAssertTrue(listName.waitForExistence(timeout: 5), app.debugDescription)
+            take("calendar-rename", width: width)
+            XCTAssertEqual(add.frame.midX - left, 218, accuracy: 1)
+            XCTAssertEqual(actions.frame.midX - left, 211, accuracy: 1)
+            XCTAssertEqual(listName.frame.midX - left, 109.5, accuracy: 2)
+            XCTAssertGreaterThanOrEqual(listName.frame.width, 130)
+            XCTAssertEqual(listName.value as? String, "Work")
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(listName.waitForNonExistence(timeout: 5))
+        }
+        takeCalendarNames(width: 1280)
 
         app.buttons["Collapse sidebar"].click()
         app.buttons["Contacts"].hover()
@@ -621,6 +644,10 @@ final class PictureTests: AppTestCase {
         screenshot(app, "calendar-week-\(theme)-768")
         checkCalendar(week: true)
         takePicker(width: 768)
+        app.buttons["Expand sidebar"].click()
+        takeCalendarNames(width: 768)
+        app.buttons["Collapse sidebar"].click()
+        XCTAssertTrue(app.buttons["Expand sidebar"].waitForExistence(timeout: 5))
         app.buttons["Month"].click()
         XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
         assertFullMonthRow(app)
