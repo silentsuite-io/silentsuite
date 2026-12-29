@@ -1964,9 +1964,15 @@ mod tests {
     #[test]
     fn a_hosted_account_is_checked_every_six_hours() {
         let store = Arc::default();
+        let ended = json(
+            200,
+            r#"{"contractVersion":2,"signup":"complete","status":"trialing",
+                "hostedAccess":"trial_ended","readOnly":true,
+                "notice":{"kind":"trial_ended","endedAt":"2026-12-29T04:00:00Z"}}"#,
+        );
         let answers = [
             [whoami(), proof(), summary(false)],
-            [whoami(), proof(), summary(true)],
+            [whoami(), proof(), ended],
             [whoami(), proof(), json(503, "")],
             [whoami(), proof(), problem(404)],
             [challenge(&SALT), login(), whoami()],
@@ -1974,10 +1980,18 @@ mod tests {
         ];
         let (mut account, _, http) = hosted(answers.into_iter().flatten(), &store);
         assert_eq!(access(&account), Some(AccountAccess::ReadWrite));
+        assert_eq!(lock(&account.view).ended, None);
         six_hours_later(&mut account);
         assert_eq!(access(&account), Some(AccountAccess::ReadOnly));
+        assert_eq!(lock(&account.view).ended, Some(EndedNotice::Trial));
         six_hours_later(&mut account);
         assert_eq!(access(&account), Some(AccountAccess::ReadOnly));
+        assert_eq!(lock(&account.view).ended, Some(EndedNotice::Trial));
+
+        // A stored answer alone cannot identify the account on the next start.
+        account.open.as_mut().unwrap().is_proven = false;
+        account.show_state();
+        assert_eq!(lock(&account.view).ended, None);
 
         add_waiting(&mut account);
         six_hours_later(&mut account);
@@ -1992,6 +2006,7 @@ mod tests {
         let step = account.sign_in(&ServerChoice::Hosted, "ada", PASSWORD.clone(), true);
         assert_eq!(step, Ok(SignInStep::Done));
         assert_eq!(access(&account), Some(AccountAccess::ReadWrite));
+        assert_eq!(lock(&account.view).ended, None);
         assert_eq!(account.open.as_ref().unwrap().queue.count(), 1);
         let last = http.paths().pop();
         assert_eq!(last.unwrap(), "/api/v1/authentication/logout/");
