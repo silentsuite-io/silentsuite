@@ -575,8 +575,15 @@ impl Open {
                 self.wait_for_plan(id, was_sent);
                 self.store_queue("", &[]);
             }
-            Sent::Unanswered if self.is_connected => {}
-            Sent::Unanswered => return Err(Failure::Offline),
+            Sent::Unanswered => {
+                let change = self.queue.edit(id);
+                if change.and_then(|c| c.waiting_reason.take()).is_some() {
+                    self.store_queue("", &[]);
+                }
+                if !self.is_connected {
+                    return Err(Failure::Offline);
+                }
+            }
             Sent::Unsent => {
                 if !was_sent {
                     self.queue.unsend(id);

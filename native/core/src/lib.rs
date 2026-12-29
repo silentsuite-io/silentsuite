@@ -151,6 +151,7 @@ impl CoreClient {
     ///
     /// Saving an event, a task or a contact with one of these titles gives that result. Deleting
     /// always works.
+    /// - `waiting for plan`: the edit stays pending because of a plan limit.
     /// - `refused`, `read only`, `plan limit`, `not stored`: refused for that reason.
     /// - `conflict`: if it is not new, the other version is there two seconds later.
     /// - `unconfirmed`: `retry_change` saves it.
@@ -997,7 +998,8 @@ impl CoreClient {
     ///
     /// Each sync sends those that wait. They are stored, see `WaitingChange::stored`, so closing the app
     /// or signing in again loses none of them. A kept draft fits the event, task or contact as it
-    /// is shown now; read them again after every `CoreChange::Events`, `Tasks` and `Contacts`.
+    /// is shown now. Read again after `CoreChange::Events`, `Tasks`, `Contacts` and `Sync`
+    /// because a sync may change just the reason an edit is waiting.
     pub async fn waiting_changes(&self) -> Result<Vec<WaitingChange>> {
         self.read(
             |fake| fake.waiting_changes(),
