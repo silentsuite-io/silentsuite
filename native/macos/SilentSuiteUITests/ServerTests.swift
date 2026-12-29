@@ -82,6 +82,86 @@ final class ServerTests: AppTestCase {
         open.click()
     }
 
+    func testVerifyBirthdaysCalendar() throws {
+        let owner = try setting("BIRTHDAY_USER")
+        guard owner == "macos-birthdays@example.test",
+              try setting("SERVER") == "https://server.ss-fixture.test:8445" else {
+            return XCTFail("Birthdays requires the disposable sync fixture")
+        }
+        let app = launch()
+        try signIn(app, user: "BIRTHDAY_USER")
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 60))
+        isolatedOwner = owner
+
+        func calendar() {
+            app.typeKey("1", modifierFlags: [.command, .option])
+            app.typeKey("2", modifierFlags: .command)
+            XCTAssertTrue(event("Birthday setup", in: app).waitForExistence(timeout: 60))
+        }
+        func extras() {
+            app.typeKey(",", modifierFlags: .command)
+            XCTAssertTrue(app.buttons["settings-extras"].waitForExistence(timeout: 10))
+            app.buttons["settings-extras"].click()
+        }
+        let toggle = app.checkBoxes["birthdays-calendar"]
+        func confirmed(_ value: Int) {
+            let ready = NSPredicate(format: "value == %d AND enabled == true", value)
+            wait(for: [expectation(for: ready, evaluatedWith: toggle)], timeout: 60)
+            XCTAssertFalse(app.staticTexts["birthdays-outcome"].exists)
+        }
+
+        calendar()
+        let birthday = event("🎂 Iris Stone", in: app)
+        XCTAssertFalse(birthday.exists)
+        event("Birthday setup", in: app).click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["birthday-contact"].exists)
+        app.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        extras()
+        confirmed(0)
+        toggle.click()
+        confirmed(1)
+        screenshot(app, "server-birthdays-on")
+        calendar()
+        XCTAssertTrue(birthday.waitForExistence(timeout: 60))
+        birthday.click()
+        let link = app.buttons["birthday-contact"]
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        XCTAssertEqual(link.label, "Open contact")
+        XCTAssertFalse(app.buttons["Save"].exists)
+        screenshot(app, "server-birthday-event")
+        link.click()
+        let card = app.staticTexts["card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10))
+        XCTAssertTrue(card.label == "Iris Stone" || (card.value as? String) == "Iris Stone")
+        XCTAssertTrue(app.links["+49 30 23125 102"].waitForExistence(timeout: 5))
+
+        // Hidden books must not be made visible to follow a link.
+        let book = app.checkBoxes["Fixture contacts"]
+        book.click()
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+        calendar()
+        XCTAssertTrue(birthday.waitForExistence(timeout: 10))
+        birthday.click()
+        XCTAssertTrue(link.waitForExistence(timeout: 10))
+        XCTAssertEqual(link.label, "Open Contacts")
+        link.click()
+        XCTAssertTrue(book.waitForExistence(timeout: 10))
+        XCTAssertEqual(book.value as? Int, 0)
+        XCTAssertFalse(card.exists)
+        XCTAssertFalse(text("Iris Stone", in: app).exists)
+
+        extras()
+        confirmed(1)
+        toggle.click()
+        confirmed(0)
+        calendar()
+        XCTAssertTrue(birthday.waitForNonExistence(timeout: 60))
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10))
+    }
+
     // The fixture client checks the original calendar independently after sign-out.
     func testVerifyCalendarMove() throws {
         _ = try setting("MOVE_USER")

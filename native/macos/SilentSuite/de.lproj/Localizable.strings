@@ -419,3 +419,20 @@
 "Personal" = "Persönliches";
 "Birthday" = "Geburtstag";
 "Labels" = "Labels";
+
+/* Birthdays calendar */
+"birthdays.title" = "Geburtstagskalender";
+"birthdays.premium" = "Der Geburtstagskalender ist mit Premium verfügbar.";
+"birthdays.changing" = "Geburtstagskalender wird aktualisiert …";
+"birthdays.checking" = "Geburtstagskalender wird geprüft …";
+"birthdays.unknown" = "Die aktuelle Einstellung ist unbekannt. Prüfe sie erneut, wenn du online bist.";
+"birthdays.web" = "Ändere diese Einstellung in der Web-App.";
+"birthdays.readOnly" = "Um diese Einstellung zu ändern, bleib auf deinem eigenen Server mit Schreibzugriff angemeldet und synchronisiere alle ausstehenden Änderungen.";
+"birthdays.check" = "Erneut prüfen";
+"birthdays.stopped" = "Die Aktualisierung wurde angehalten. Einige Geburtstage wurden möglicherweise bereits geändert. Prüfe den Kalender vor weiteren Änderungen.";
+"birthdays.changed" = "Der Kalender wurde anderswo geändert. Prüfe ihn vor weiteren Änderungen.";
+"birthdays.refused" = "Der Server hat die Aktualisierung abgelehnt. Prüfe, welche Änderungen im Kalender bereits übernommen wurden.";
+"birthdays.uncertain" = "Die Aktualisierung konnte nicht bestätigt werden. Prüfe den Kalender vor einem erneuten Versuch.";
+"birthdays.source" = "Dieser Geburtstag stammt aus deinen Kontakten. Bearbeite den Kontakt, um ihn zu ändern.";
+"birthdays.openContact" = "Kontakt öffnen";
+"birthdays.openContacts" = "Kontakte öffnen";

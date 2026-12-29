@@ -27,6 +27,13 @@ final class PictureTests: AppTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             screenshot(app, "\(name)-\(theme)-\(width)")
         }
+        func takeBirthdays(width: Int) {
+            let toggle = app.checkBoxes["birthdays-calendar"]
+            XCTAssertTrue(app.staticTexts["birthdays-unknown"].waitForExistence(timeout: 5))
+            XCTAssertTrue(window.frame.contains(toggle.frame))
+            XCTAssertFalse(toggle.isEnabled)
+            take("settings-birthdays", width: width)
+        }
         func takePlanning() {
             enablePlanning(app)
             app.buttons["settings-extras"].click()
@@ -629,6 +636,7 @@ final class PictureTests: AppTestCase {
                      "export", "mobile", "desktop", "experimental", "report"] {
             app.buttons["settings-" + name].click()
             if name == "security" { checkSecurity() }
+            if name == "extras" { takeBirthdays(width: 1280) }
             if name == "import" {
                 assertImportHeading(app)
                 XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
@@ -718,6 +726,11 @@ final class PictureTests: AppTestCase {
             XCTAssertTrue(window.frame.contains(first.frame))
             XCTAssertLessThan(picker.frame.maxY, first.frame.minY)
             take("settings-free", width: width)
+            if width == 768 { app.buttons["settings-back"].click() }
+            app.buttons["settings-extras"].click()
+            XCTAssertTrue(app.staticTexts["birthdays-premium"].waitForExistence(timeout: 5))
+            XCTAssertFalse(app.checkBoxes["birthdays-calendar"].exists)
+            take("settings-birthdays-free", width: width)
         }
         func takeTrial(width: Int) {
             app.typeKey("1", modifierFlags: [.command, .option])
@@ -835,7 +848,7 @@ final class PictureTests: AppTestCase {
         takeContact(width: 768)
         app.buttons["Settings"].firstMatch.click()
         let back = app.buttons["settings-back"]
-        for name in ["account", "security", "calendar", "region", "appearance", "sharing", "import", "experimental"] {
+        for name in ["account", "security", "calendar", "region", "appearance", "extras", "sharing", "import", "experimental"] {
             let topic = app.buttons["settings-" + name]
             XCTAssertTrue(topic.waitForExistence(timeout: 5))
             topic.click()
@@ -850,6 +863,7 @@ final class PictureTests: AppTestCase {
                 XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
                 XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
                 takeManagement(width: 768)
+            case "extras": takeBirthdays(width: 768)
             case "sharing": takeSharing(width: 768)
             case "experimental": XCTAssertTrue(app.checkBoxes["offline-copy"].waitForExistence(timeout: 5))
             default: XCTAssertTrue(app.buttons["accent-emerald"].waitForExistence(timeout: 5))

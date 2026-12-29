@@ -419,3 +419,20 @@
 "Personal" = "Personal";
 "Birthday" = "Birthday";
 "Labels" = "Labels";
+
+/* Birthdays calendar */
+"birthdays.title" = "Birthdays calendar";
+"birthdays.premium" = "The birthday calendar is available on Premium.";
+"birthdays.changing" = "Updating the Birthdays calendar…";
+"birthdays.checking" = "Checking the Birthdays calendar…";
+"birthdays.unknown" = "The current setting is unknown. Check again when you’re online.";
+"birthdays.web" = "Use the web app to change this setting.";
+"birthdays.readOnly" = "To change this setting, stay signed in to your own server with write access and sync all pending changes.";
+"birthdays.check" = "Check again";
+"birthdays.stopped" = "The update stopped. Some birthdays may already have changed. Check the calendar before making another change.";
+"birthdays.changed" = "The calendar changed elsewhere. Check it before making another change.";
+"birthdays.refused" = "The server refused the update. Check the calendar for any changes already made.";
+"birthdays.uncertain" = "The update couldn’t be confirmed. Check the calendar before trying again.";
+"birthdays.source" = "This birthday comes from your contacts. Edit the contact to change it.";
+"birthdays.openContact" = "Open contact";
+"birthdays.openContacts" = "Open Contacts";

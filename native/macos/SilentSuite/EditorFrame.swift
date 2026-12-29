@@ -147,6 +147,7 @@ struct EditorFrame<Fields: View>: View {
     let adopt: () async -> Void
     var eventSummary: String? = nil
     var movingEvent = false
+    var birthdayEvent: EventDetails? = nil
     var taskEditor = false
     var movingTask = false
     @ViewBuilder let fields: Fields
@@ -159,6 +160,10 @@ struct EditorFrame<Fields: View>: View {
             if let eventSummary {
                 eventHeader(eventSummary).focusSection()
                 Look.border.frame(height: 1)
+                if let birthdayEvent {
+                    BirthdayContactLink(editor: editor, event: birthdayEvent)
+                        .disabled(isCovered || editor.isBusy || hasTyped)
+                }
             } else if taskEditor {
                 taskHeader
                 Look.border.frame(height: 1)

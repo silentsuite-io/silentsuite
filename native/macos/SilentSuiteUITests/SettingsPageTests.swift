@@ -110,6 +110,33 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertFalse(count.exists)
     }
 
+    func testBirthdaysNeedsConfirmationAndFollowsTheLogin() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["settings-extras"].waitForExistence(timeout: 5))
+        activate("settings-extras", in: app)
+        let toggle = app.checkBoxes["birthdays-calendar"]
+        let unknown = app.staticTexts["birthdays-unknown"]
+        let refresh = app.buttons["birthdays-refresh"]
+        XCTAssertTrue(unknown.waitForExistence(timeout: 5))
+        XCTAssertTrue(toggle.exists)
+        XCTAssertFalse(toggle.isEnabled)
+        XCTAssertTrue(refresh.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+        activate("birthdays-refresh", in: app)
+        XCTAssertTrue(unknown.waitForExistence(timeout: 5))
+        XCTAssertFalse(toggle.isEnabled)
+        app.buttons["settings-back"].click()
+        XCTAssertTrue(refresh.waitForNonExistence(timeout: 5))
+
+        openDemoFreePlan(app)
+        app.buttons["settings-back"].click()
+        app.buttons["settings-extras"].click()
+        XCTAssertTrue(app.staticTexts["birthdays-premium"].waitForExistence(timeout: 5))
+        XCTAssertFalse(toggle.exists)
+        XCTAssertFalse(refresh.exists)
+        XCTAssertFalse(unknown.exists)
+    }
+
     func testAccountNavigationAndShortcuts() {
         let app = launchDemo()
         app.typeKey(",", modifierFlags: .command)

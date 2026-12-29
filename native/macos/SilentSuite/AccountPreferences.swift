@@ -16,6 +16,8 @@ final class AccountPreferences {
     // A reply may arrive as a session ends. Retain the outcome only for this account.
     var invitationResults: [LocalizedStringResource] = []
     var twoFactorNotice: LocalizedStringResource?
+    var lastBirthdays: Bool?
+    var birthdayNotice: LocalizedStringResource?
     private(set) var problem: String?
     private(set) var status: LocalizedStringResource?
     private(set) var reachedServer = false

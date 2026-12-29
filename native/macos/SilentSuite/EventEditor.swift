@@ -49,7 +49,7 @@ struct EventEditor: View {
         EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true && (!moving || moveAction != nil),
                     hasTyped: form.map { !$0.validSchedule || $0.draft != filled } ?? false,
                     isStored: details != nil, save: askOrSave, delete: askToDelete, reload: reload,
-                    adopt: findSaved, eventSummary: summary, movingEvent: moving) {
+                    adopt: findSaved, eventSummary: summary, movingEvent: moving, birthdayEvent: birthdayEvent) {
             if let form = Binding($form) {
                 EventFields(model: editor.model, form: form, original: filled?.span, calendars: shownCalendars,
                             storedID: details?.draft.calendarId, canMove: canMove,
@@ -214,6 +214,13 @@ struct EventEditor: View {
               let source = destinations.first(where: { $0.id == details.draft.calendarId }),
               let destination = destinations.first(where: { $0.id == form?.calendarID }) else { return nil }
         return .move(from: source.name, to: destination.name, series: details.repeats)
+    }
+
+    private var birthdayEvent: EventDetails? {
+        guard case .existing(let id) = target, let details, details.occurrenceId == id,
+              !details.canWrite, case .allDay = details.draft.span, owner === editor.model.preferences,
+              editor.model.session == session, !editor.model.isLocked, !editor.model.hasEnded else { return nil }
+        return details
     }
 
     private func visibleOccurrence(_ details: EventDetails) -> Occurrence? {

@@ -49,6 +49,8 @@ struct SettingsDetail: View {
                 if model.planningSession != nil {
                     PlanningSettings(model: model, state: state, plan: model.listChoices.planning, experimental: false)
                 }
+                BirthdaySettings(model: model, state: state, account: account, owner: model.preferences)
+                    .id(ObjectIdentifier(model.preferences))
                 webLink()
             case .security:
                 card("Account fingerprint") {

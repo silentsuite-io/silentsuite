@@ -86,6 +86,14 @@ struct ContactsView: View {
         .padding([.horizontal, .bottom], Look.Layout.contentPadding)
         .disabled(model.contactsFailed)
         .accessibilityHidden(true, isEnabled: model.contactsFailed)
+        .onAppear {
+            guard let link = state.birthdayContact else { return }
+            state.birthdayContact = nil
+            guard link.owner == ObjectIdentifier(owner), owner === model.preferences, !model.isLocked,
+                  !model.contactsFailed, model.listChoices.ready, visible.contains(where: { $0.id == link.id })
+            else { return }
+            selection = link.id
+        }
         .task {
             guard !Task.isCancelled, owner === model.preferences, !model.isLocked else { return }
             if model.addressBooks.isEmpty || model.contactsFailed { await model.readContacts() }

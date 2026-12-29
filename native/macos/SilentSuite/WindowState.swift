@@ -85,7 +85,11 @@ final class WindowState {
     }
 
     func canOpenAccountSettings(_ model: AppModel) -> Bool {
-        editor == nil && !editorHasChanges && !hasQuickTaskDraft &&
+        canLeavePage(model, closing: nil)
+    }
+
+    func canLeavePage(_ model: AppModel, closing target: EditorTarget?) -> Bool {
+        editor == target && !editorHasChanges && !hasQuickTaskDraft &&
             listEditing.field == nil && !listEditing.busy && listConfirmation == nil &&
             firstImport == nil && importSelection == nil && model.importID == nil &&
             !choosingFreePlan && model.offlineCopyTarget == nil && !isSigningInAgain &&
@@ -96,6 +100,8 @@ final class WindowState {
     var choosingFreePlan = false
     var planningBusy = false
     var sendingInvitation = false
+    var changingBirthdays = false
+    var birthdayContact: (owner: ObjectIdentifier, id: String)?
     // The modal sheet must stay interactive until recovery codes have been acknowledged.
     var securitySheet: (id: UUID, session: SessionState)?
 
@@ -109,12 +115,13 @@ final class WindowState {
         return original
     }
 
-    var contentBlocked: Bool { choosingFreePlan || planningBusy || sendingInvitation }
+    var contentBlocked: Bool { choosingFreePlan || planningBusy || sendingInvitation || changingBirthdays }
     var navigationBlocked: Bool { contentBlocked || securitySheet != nil }
     var hasQuickTaskDraft = false
     var area = WindowArea.calendar {
         didSet {
             if area != oldValue {
+                if area != .contacts { birthdayContact = nil }
                 if listEditing.field?.list == nil { listEditing.field = nil }
                 settingsTopic = nil
                 search = ""

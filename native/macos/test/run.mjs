@@ -33,6 +33,7 @@ const settings = {
   SS_FIXTURE_INBOX_SENDER: 'macos-inbox-sender@example.test',
   SS_FIXTURE_MEMBER_OWNER: 'macos-member-owner@example.test',
   SS_FIXTURE_MEMBER: 'macos-member@example.test',
+  SS_FIXTURE_BIRTHDAY_USER: 'macos-birthdays@example.test',
   SS_FIXTURE_MOVE_USER: 'macos-move@example.test',
   SS_FIXTURE_ZONE_USER: 'macos-zone@example.test',
   SS_FIXTURE_SPLIT_USER: 'macos-split@example.test',
@@ -107,6 +108,12 @@ try {
   const patterns = (command, input) => otherClient(command, input, settings.SS_FIXTURE_PATTERN_USER)
   patterns('signup')
   const today = new Date()
+  const birthdays = (command, input) => otherClient(command, input, settings.SS_FIXTURE_BIRTHDAY_USER)
+  birthdays('signup')
+  birthdays('add', event('Birthday setup', 10, today))
+  birthdays('contacts make')
+  const birthday = 'BDAY:2000-' + today.toISOString().slice(5, 10)
+  birthdays('contacts add', contact('Iris', 'Stone').replace('END:VCARD', birthday + '\r\nEND:VCARD'))
   otherClient('signup', '', settings.SS_FIXTURE_FIRST_NOTE_USER)
   const taskClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_TASK_MOVE_USER)
   taskClient('signup')
