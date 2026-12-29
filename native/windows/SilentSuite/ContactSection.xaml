@@ -4,107 +4,128 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite"
     KeyboardAcceleratorPlacementMode="Hidden">
-  <Grid RowSpacing="12">
+  <Grid x:Name="ContactLayout" RowSpacing="12" Margin="0,4,0,0" SizeChanged="OnLayoutChanged">
     <Grid.RowDefinitions>
       <RowDefinition Height="Auto" />
       <RowDefinition Height="*" />
     </Grid.RowDefinitions>
-    <Grid ColumnSpacing="16">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto" />
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
-      </Grid.ColumnDefinitions>
-      <TextBlock
-          VerticalAlignment="Center"
-          AutomationProperties.HeadingLevel="Level1"
-          Style="{ThemeResource SubtitleTextBlockStyle}"
-          Text="Contacts" />
-      <TextBox
-          x:Name="SearchBox"
-          Grid.Column="1"
-          MaxWidth="360"
-          AutomationProperties.Name="Search contacts"
-          PlaceholderText="Search contacts"
-          Style="{StaticResource SearchField}"
-          TextChanged="OnSearch">
+    <StackPanel x:Name="ContactHeader" Spacing="12">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBlock VerticalAlignment="Center" AutomationProperties.HeadingLevel="Level1"
+            Style="{ThemeResource SubtitleTextBlockStyle}" Text="Contacts" />
+        <TextBlock x:Name="ContactCount" Grid.Column="1" Margin="12,0" VerticalAlignment="Center"
+            TextTrimming="CharacterEllipsis" Foreground="{ThemeResource muted}" />
+        <Button x:Name="NewButton" Grid.Column="2" Click="OnNew" Style="{StaticResource MainButton}"
+            AutomationProperties.Name="New contact" MinHeight="32" Padding="12,4">
+          <Button.KeyboardAccelerators>
+            <KeyboardAccelerator Key="N" Modifiers="Control" />
+          </Button.KeyboardAccelerators>
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <local:Icon Symbol="plus" FontSize="14" VerticalAlignment="Center" Foreground="White" />
+            <TextBlock Text="New Contact" FontWeight="SemiBold" />
+          </StackPanel>
+        </Button>
+      </Grid>
+      <TextBox x:Name="SearchBox" AutomationProperties.Name="Search contacts" PlaceholderText="Search contacts..."
+          Style="{StaticResource SearchField}" TextChanged="OnSearch" HorizontalAlignment="Stretch">
         <TextBox.KeyboardAccelerators>
           <KeyboardAccelerator Key="F" Invoked="OnSearchKey" Modifiers="Control" />
         </TextBox.KeyboardAccelerators>
       </TextBox>
-      <Button
-          x:Name="NewButton"
-          Grid.Column="2"
-          Click="OnNew"
-          Content="New contact"
-          Style="{StaticResource MainButton}">
-        <Button.KeyboardAccelerators>
-          <KeyboardAccelerator Key="N" Modifiers="Control" />
-        </Button.KeyboardAccelerators>
-      </Button>
-    </Grid>
-
-    <ListView
-        x:Name="List"
-        Grid.Row="1"
-        AutomationProperties.Name="Contacts"
-        ContainerContentChanging="OnContainerChanging"
-        IsItemClickEnabled="True"
-        ItemClick="OnOpen"
-        SelectionMode="None">
-      <ListView.ItemContainerStyle>
-        <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
-          <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        </Style>
-      </ListView.ItemContainerStyle>
-      <ListView.ItemTemplate>
-        <DataTemplate x:DataType="local:ContactLine">
-          <Grid MinHeight="56" ColumnSpacing="12">
-            <Grid.ColumnDefinitions>
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="*" />
-              <ColumnDefinition Width="Auto" />
-              <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <PersonPicture
-                x:Name="Picture"
-                Width="36"
-                Height="36"
-                AutomationProperties.AccessibilityView="Raw"
-                DisplayName="{x:Bind Name}"
-                IsGroup="{x:Bind IsGroup}"
-                Tag="{x:Bind}" />
-            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-              <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
-              <TextBlock
-                  Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                  Style="{ThemeResource CaptionTextBlockStyle}"
-                  Text="{x:Bind Detail}"
-                  TextTrimming="CharacterEllipsis"
-                  TextWrapping="NoWrap"
-                  Visibility="{x:Bind HasDetail}" />
-            </StackPanel>
-            <FontIcon Grid.Column="2" FontSize="12" Glyph="&#xE823;" Visibility="{x:Bind Waiting}" />
-            <Button
-                Grid.Column="3"
-                AutomationProperties.Name="{x:Bind FavoriteName}"
-                Click="OnFavorite"
-                IsEnabled="{x:Bind CanWrite}"
-                Style="{StaticResource QuietButton}"
-                Tag="{x:Bind}"
-                ToolTipService.ToolTip="{x:Bind FavoriteName}">
-              <FontIcon FontSize="16" Glyph="{x:Bind Star}" />
-            </Button>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Background="{ThemeResource surface}"
+          CornerRadius="8" Padding="4">
+        <RadioButton x:Name="AllContacts" Content="All" Style="{StaticResource Segment}" Height="44"
+            IsChecked="True" GroupName="ContactFilter" />
+        <RadioButton x:Name="FavoriteContacts" Content="Favorites" Style="{StaticResource Segment}"
+            Height="44" GroupName="ContactFilter" />
+      </StackPanel>
+    </StackPanel>
+    <Grid Grid.Row="1">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition x:Name="ListWidth" Width="296" />
+        <ColumnDefinition x:Name="DetailWidth" Width="*" />
+      </Grid.ColumnDefinitions>
+      <Grid x:Name="ContactListPane" BorderBrush="{ThemeResource border}">
+        <ListView
+            x:Name="List"
+            AutomationProperties.Name="Contacts"
+            ContainerContentChanging="OnContainerChanging"
+            IsItemClickEnabled="True"
+            ItemClick="OnOpen"
+            SelectionMode="None">
+          <ListView.ItemContainerStyle>
+            <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+              <Setter Property="Padding" Value="0" />
+              <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+          </ListView.ItemContainerStyle>
+          <ListView.ItemTemplate>
+            <DataTemplate x:DataType="local:ContactLine">
+              <Grid MinHeight="66" Margin="0,0,0,2">
+                <Border Visibility="{x:Bind Selected}" Background="{ThemeResource primary}" Opacity="0.14" CornerRadius="8" />
+                <Border Visibility="{x:Bind Selected}" BorderBrush="{ThemeResource primary}" Opacity="0.5"
+                    BorderThickness="1" CornerRadius="8" />
+                <Grid Padding="13,8" ColumnSpacing="12">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <PersonPicture
+                      x:Name="Picture"
+                      Width="36"
+                      Height="36"
+                      AutomationProperties.AccessibilityView="Raw"
+                      Background="{x:Bind Avatar}" Foreground="White" DisplayName="{x:Bind Name}"
+                      IsGroup="{x:Bind IsGroup}"
+                      Tag="{x:Bind}" />
+                  <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />
+                    <TextBlock
+                        Foreground="{ThemeResource muted}"
+                        Style="{ThemeResource CaptionTextBlockStyle}"
+                        Text="{x:Bind Detail}"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="NoWrap"
+                        Visibility="{x:Bind HasDetail}" />
+                  </StackPanel>
+                  <FontIcon Grid.Column="2" FontSize="12" Glyph="&#xE823;" Visibility="{x:Bind Waiting}" />
+                  <Button
+                      Grid.Column="3"
+                      AutomationProperties.Name="{x:Bind FavoriteName}"
+                      Click="OnFavorite"
+                      IsEnabled="{x:Bind CanWrite}"
+                      Style="{StaticResource QuietButton}"
+                      Tag="{x:Bind}"
+                      ToolTipService.ToolTip="{x:Bind FavoriteName}">
+                    <FontIcon FontSize="17" Foreground="{ThemeResource banner-warning-text}" Glyph="{x:Bind Star}" />
+                  </Button>
+                </Grid>
+              </Grid>
+            </DataTemplate>
+          </ListView.ItemTemplate>
+        </ListView>
+        <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" VerticalAlignment="Center"
+            TextWrapping="Wrap" Visibility="Collapsed" />
+      </Grid>
+      <Grid x:Name="ContactDetailPane" Grid.Column="1" Margin="24,0,0,0">
+        <StackPanel x:Name="SelectContact" MaxWidth="256" VerticalAlignment="Center" HorizontalAlignment="Center">
+          <Grid Width="64" Height="64" HorizontalAlignment="Center" Margin="0,0,0,16">
+            <Border CornerRadius="16" Background="{ThemeResource primary}" Opacity="0.1" />
+            <FontIcon Glyph="&#xE716;" FontSize="28" Foreground="{ThemeResource primary-text}" />
           </Grid>
-        </DataTemplate>
-      </ListView.ItemTemplate>
-    </ListView>
-    <TextBlock
-        x:Name="EmptyText"
-        Grid.Row="1"
-        HorizontalAlignment="Center"
-        VerticalAlignment="Center"
-        Text="No contacts"
-        Visibility="Collapsed" />
+          <TextBlock Text="Select a contact" FontWeight="SemiBold" FontSize="16" TextAlignment="Center" />
+          <TextBlock Text="Choose a contact from the list to view their details." Margin="0,6,0,0"
+              Foreground="{ThemeResource muted}" TextAlignment="Center" TextWrapping="Wrap" />
+        </StackPanel>
+        <ContentControl x:Name="ContactEditor" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False" />
+      </Grid>
+    </Grid>
   </Grid>
 </local:Section>

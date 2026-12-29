@@ -14,7 +14,7 @@ public sealed partial class MainPage
 
     private void AddList()
     {
-        if (!CanManageLists || writingList || Current is not { } section) return;
+        if (!CanManageLists || writingList || Current is not { } section || !Contacts.Leave()) return;
         if (SetupPending) return;
         if (unconfirmedLists.TryGetValue(section, out var pending) && pending.Creation)
         {
@@ -47,7 +47,7 @@ public sealed partial class MainPage
         if (Current is not { } section || writingList) return;
         var list = row.List;
         var controls = await core.ListControls(list.Id);
-        if (!row.IsLoaded || section != Current || IsEditing) return;
+        if (!row.IsLoaded || section != Current || !Contacts.Leave() || IsEditing) return;
         row.ShowMenu(controls, CanManageLists,
             () => Side.EditName(place, row, list.Hex, list.Name, (name, _) => Try(() =>
                 Change(section, () => core.ChangeList(list.Id, controls.Revision, name, null)))),

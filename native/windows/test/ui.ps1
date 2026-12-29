@@ -2062,6 +2062,32 @@ Check 'recover a queued note and protect newer typing' {
     Assert ((Wait-Line 'Recovered (conflicted copy)').Current.Name.Contains('Later draft')) 'the replacement saves the latest text'
 }
 
+Check 'contact selection and navigation protect the open draft' {
+    Open-Section 'Contacts'
+    Wait-Name 'Select a contact' | Out-Null
+    Open-Line 'Ada Lovelace' 'DetailsButton'
+    Wait-Name 'Edit' $types::Button | Out-Null
+    Assert (-not (Find-Id 'GivenBox')) 'details before editing'
+    (Wait-Line 'Choir').SetFocus()
+    Send '{ENTER}'
+    Wait-For 'another contact selected' { (Find-Id 'NameText').Current.Name -eq 'Choir' } | Out-Null
+    (Wait-Id 'DetailsButton').SetFocus()
+    Send '{ENTER}'
+    Set-Text 'MiddleBox' 'Draft'
+    (Wait-Line 'Ada Lovelace').SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Save or close this contact before leaving it.' | Out-Null
+    Choose-Page 'Calendar'
+    Assert ((Get-Text 'MiddleBox') -eq 'Draft') 'switching row or section cannot replace unsaved changes'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Name 'Select a contact' | Out-Null
+    Open-Line 'Ada Lovelace' 'DetailsButton'
+    Choose-Page 'Calendar'
+    Wait-Event 'Stand-up' | Out-Null
+    Assert (-not (Find-Id 'DetailsButton')) 'clean preview released on navigation'
+}
+
 Check 'the contact list' {
     Open-Section 'Contacts'
     foreach ($name in 'Ada Lovelace', 'Zoë Müller', 'Beispiel Sanitär GmbH', 'Choir', 'Front Desk') { Wait-Line $name | Out-Null }

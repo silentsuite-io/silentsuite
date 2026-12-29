@@ -59,6 +59,17 @@ public sealed partial class ItemEditor : UserControl
         }
         SaveButton.Visibility = VisibleIf(form.CanWrite);
         DeleteButton.Visibility = VisibleIf(form.CanWrite && !form.IsNew);
+        if (form is ContactForm)
+        {
+            EditorFrame.RowSpacing = 6;
+            Actions.ColumnSpacing = 6;
+            if (form.IsNew)
+            {
+                EditorFrame.Style = (Style)Resources["CalendarDialog"];
+                EditorFrame.MaxWidth = 512;
+                EditorFrame.Padding = new Thickness(16);
+            }
+        }
         if (form is TaskForm)
         {
             // Keep the commands in view even when enlarged text makes the fields scroll.
@@ -118,6 +129,9 @@ public sealed partial class ItemEditor : UserControl
     }
 
     internal LabelEditor? Labels => form.LabelInput;
+
+    internal bool CanLeaveContact => form is ContactForm { PickingPhoto: false } && !isBusy &&
+        !Messages.IsAsking && !HasUnsavedText;
 
     // Fetching another version loses nothing that the user has not given up.
     internal bool IsSaving => isBusy && !isReloading;

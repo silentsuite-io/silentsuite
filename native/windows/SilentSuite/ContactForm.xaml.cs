@@ -99,14 +99,15 @@ public sealed partial class ContactForm : EditorForm
     internal override bool IsNew => opened is null;
     internal override bool CanWrite => opened?.CanWrite ?? true;
     internal override string? Revision => opened?.Revision;
-    internal override Control FirstField => GivenBox;
+    internal bool PickingPhoto => !PhotoButton.IsEnabled;
+    internal override Control FirstField => DetailsPanel.Visibility == Visibility.Visible ? DetailsButton : GivenBox;
 
     private TextBox AddDepartment(string? stored)
     {
-        var box = Box("Department", 492, out var field, stored ?? "");
+        var box = Box("Department", out var field, stored ?? "");
         box.Header = "Department";
         box.PlaceholderText = "";
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var line = new Grid { ColumnSpacing = 8 };
         line.Children.Add(box);
         // Keep even empty components of an existing ORG. Ignore an unused new row.
         Add<string?>(DepartmentRows, departments, line, line,
@@ -121,8 +122,8 @@ public sealed partial class ContactForm : EditorForm
         StackPanel panel, List<(UIElement, Func<ContactRow>)> rows, ContactRow row, string what, (string, string)[] kinds)
     {
         var (kind, readKind) = KindBox(row.Kind, row.StoredRow is not null, what, kinds);
-        var box = Box(what == "phone" ? "Phone number" : "Email address", 344, out var value, row.Value);
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var box = Box(what == "phone" ? "Phone number" : "Email address", out var value, row.Value);
+        var line = new Grid { ColumnSpacing = 8 };
         line.Children.Add(kind);
         line.Children.Add(box);
         Add(panel, rows, line, line, () => row with { Kind = readKind(), Value = value.Value }, what);
@@ -132,17 +133,17 @@ public sealed partial class ContactForm : EditorForm
     private TextBox AddAddress(AddressRow row)
     {
         var (kind, readKind) = KindBox(row.Kind, row.StoredRow is not null, "address", places);
-        var street = Box("Street", 560, out var streetValue, row.Street);
-        var poBox = Box("PO box", 276, out var poValue, row.PoBox);
+        var street = Box("Street", out var streetValue, row.Street);
+        var poBox = Box("PO box", out var poValue, row.PoBox);
         poBox.Header = "PO box";
         poBox.PlaceholderText = "";
-        var second = Box("Address line 2", 276, out var secondValue, row.SecondLine);
+        var second = Box("Address line 2", out var secondValue, row.SecondLine);
         second.Header = "Address line 2";
         second.PlaceholderText = "";
-        var city = Box("City", 276, out var cityValue, row.City);
-        var region = Box("State", 276, out var regionValue, row.Region);
-        var code = Box("Postal code", 276, out var codeValue, row.PostalCode);
-        var country = Box("Country", 276, out var countryValue, row.Country);
+        var city = Box("City", out var cityValue, row.City);
+        var region = Box("State", out var regionValue, row.Region);
+        var code = Box("Postal code", out var codeValue, row.PostalCode);
+        var country = Box("Country", out var countryValue, row.Country);
         var top = Line(kind);
         var line = new StackPanel { Spacing = 8 };
         foreach (var part in new UIElement[] { top, street, Line(poBox, second), Line(city, region), Line(code, country) })
@@ -160,21 +161,34 @@ public sealed partial class ContactForm : EditorForm
         }, "address");
         return street;
 
-        static StackPanel Line(params UIElement[] parts)
+        static Grid Line(params UIElement[] parts)
         {
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var line = new Grid { ColumnSpacing = 8 };
             foreach (var part in parts) line.Children.Add(part);
+            if (parts.Length > 1) FitInputs(line);
             return line;
         }
     }
 
-    // `end` gets the button that removes `line`.
+    private static void FitInputs(Grid line)
+    {
+        for (var i = 0; i < line.Children.Count; i++)
+        {
+            Grid.SetColumn((FrameworkElement)line.Children[i], i);
+            line.ColumnDefinitions.Add(new ColumnDefinition
+            {
+                Width = line.Children[i] is Button ? GridLength.Auto : new GridLength(1, GridUnitType.Star),
+            });
+        }
+    }
+
+    // The final grid also holds the button that removes this row.
     private void Add<T>(
-        StackPanel panel, List<(UIElement Line, Func<T> Read)> rows, UIElement line, StackPanel end, Func<T> read, string what)
+        StackPanel panel, List<(UIElement Line, Func<T> Read)> rows, UIElement line, Grid end, Func<T> read, string what)
     {
         rows.Add((line, read));
         panel.Children.Add(line);
-        if (!CanWrite) return;
+        if (!CanWrite) { FitInputs(end); return; }
         var remove = new Button
         {
             Content = new FontIcon { FontSize = 12, Glyph = "" },
@@ -197,11 +211,12 @@ public sealed partial class ContactForm : EditorForm
             add.Focus(FocusState.Programmatic);
         };
         end.Children.Add(remove);
+        FitInputs(end);
     }
 
-    private TextBox Box(string name, double width, out TextField field, string text)
+    private TextBox Box(string name, out TextField field, string text)
     {
-        var box = new TextBox { Width = width, PlaceholderText = name, IsReadOnly = !CanWrite };
+        var box = new TextBox { MinWidth = 0, PlaceholderText = name, IsReadOnly = !CanWrite };
         AutomationProperties.SetName(box, name);
         field = new TextField(box, text);
         return box;
@@ -213,7 +228,7 @@ public sealed partial class ContactForm : EditorForm
         var isKnown = known.Any(k => k.Id == kind);
         var choices = isKnown || !isStored ? known : [.. known, (kind, kind)];
         var selected = isKnown || isStored ? kind : OtherKind;
-        var box = new ComboBox { Width = 144, IsEnabled = CanWrite, ItemsSource = choices.Select(k => k.Name).ToArray() };
+        var box = new ComboBox { MinWidth = 0, HorizontalAlignment = HorizontalAlignment.Stretch, IsEnabled = CanWrite, ItemsSource = choices.Select(k => k.Name).ToArray() };
         box.SelectedIndex = Array.FindIndex(choices, k => k.Id == selected);
         AutomationProperties.SetName(box, $"Kind of {what}");
         return (box, () => choices[box.SelectedIndex].Id);
@@ -326,15 +341,20 @@ public sealed partial class ContactForm : EditorForm
     }
 
     // Preview the current draft. Keep the controls alive for unsaved text, row identities and the photo.
+    internal void ShowPreview() => SetPreview(true);
+
     private void OnDetails(object sender, RoutedEventArgs e)
-        => DisplayDetails(EditPanel.Visibility == Visibility.Visible);
+    {
+        SetPreview(EditPanel.Visibility == Visibility.Visible);
+        if (EditPanel.Visibility == Visibility.Visible) GivenBox.Focus(FocusState.Programmatic);
+    }
 
     internal void RevealFields()
     {
-        if (EditPanel.Visibility != Visibility.Visible) DisplayDetails(false);
+        if (EditPanel.Visibility != Visibility.Visible) SetPreview(false);
     }
 
-    private void DisplayDetails(bool preview)
+    private void SetPreview(bool preview)
     {
         DetailsPanel.Children.Clear();
         var draft = Read();
@@ -343,6 +363,8 @@ public sealed partial class ContactForm : EditorForm
         if (IsBlank(name)) name = draft.Company.Trim();
         NameText.Text = Picture.DisplayName = name;
         NameText.Visibility = VisibleIf(!IsBlank(name));
+        JobText.Text = string.Join(" at ", new[] { draft.JobTitle, draft.Company }.Where(value => !IsBlank(value)));
+        JobText.Visibility = VisibleIf(preview && JobText.Text.Length > 0);
         if (preview) ShowDetails(draft);
         EditPanel.Visibility = VisibleIf(!preview);
         DetailsPanel.Visibility = VisibleIf(preview);
@@ -370,8 +392,6 @@ public sealed partial class ContactForm : EditorForm
         static string KindName(string kind, (string Id, string Name)[] kinds) =>
             kinds.FirstOrDefault(k => k.Id == kind).Name ?? kind;
 
-        Card("NAME", ("Prefix", draft.Prefix), ("Given name", draft.Given), ("Middle name", draft.Middle),
-            ("Family name", draft.Family), ("Suffix", draft.Suffix));
         Card("PHONE", [.. draft.Phones.Select(r => (KindName(r.Kind, phoneKinds), r.Value))]);
         Card("EMAIL", [.. draft.Emails.Select(r => (KindName(r.Kind, places), r.Value))]);
         foreach (var row in draft.Addresses)
@@ -380,6 +400,8 @@ public sealed partial class ContactForm : EditorForm
                 ("Address line 2", row.SecondLine), ("City", row.City), ("State", row.Region),
                 ("Postal code", row.PostalCode), ("Country", row.Country));
         }
+        Card("NAME", ("Prefix", draft.Prefix), ("Given name", draft.Given), ("Middle name", draft.Middle),
+            ("Family name", draft.Family), ("Suffix", draft.Suffix));
         Card("WORK", [("Organization", draft.Company), ("Job title", draft.JobTitle),
             .. draft.Departments.Select(value => ("Department", value))]);
         var birthday = draft.Born switch

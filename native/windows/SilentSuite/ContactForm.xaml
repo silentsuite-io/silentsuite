@@ -13,7 +13,7 @@
       <Setter Property="BorderBrush" Value="{ThemeResource border}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="10" />
-      <Setter Property="Padding" Value="16" />
+      <Setter Property="Padding" Value="16,12" />
       <Setter Property="Spacing" Value="8" />
     </Style>
     <Style x:Key="CardTitle" TargetType="TextBlock" BasedOn="{StaticResource CaptionTextBlockStyle}">
@@ -22,32 +22,35 @@
       <Setter Property="AutomationProperties.HeadingLevel" Value="Level2" />
     </Style>
   </local:EditorForm.Resources>
-  <StackPanel Width="594" Margin="0,0,12,12" HorizontalAlignment="Center" Spacing="12">
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="16">
-      <PersonPicture x:Name="Picture" Width="80" Height="80" AutomationProperties.Name="Photo" />
+  <StackPanel Margin="0,0,10,12" Spacing="20">
+    <StackPanel Spacing="8">
+      <PersonPicture x:Name="Picture" Width="64" Height="64" HorizontalAlignment="Center" AutomationProperties.Name="Photo" />
       <StackPanel VerticalAlignment="Center" Spacing="8">
-        <TextBlock x:Name="NameText" MaxWidth="320" TextWrapping="Wrap" Style="{ThemeResource BodyStrongTextBlockStyle}" />
-        <StackPanel x:Name="PhotoButtons" Orientation="Horizontal" Spacing="8">
+        <TextBlock x:Name="NameText" TextAlignment="Center" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold" />
+        <TextBlock x:Name="JobText" TextAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource muted}" Visibility="Collapsed" />
+        <StackPanel x:Name="PhotoButtons" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="8">
           <Button x:Name="PhotoButton" Click="OnPhoto" />
           <Button x:Name="RemovePhotoButton" Click="OnRemovePhoto" Content="Remove photo" />
         </StackPanel>
         <TextBlock x:Name="PhotoProblem" Text="This picture cannot be read." Visibility="Collapsed" />
       </StackPanel>
-      <Button x:Name="DetailsButton" Content="View details" Click="OnDetails" VerticalAlignment="Center" />
+      <Button x:Name="DetailsButton" HorizontalAlignment="Center" Content="View details" Click="OnDetails" VerticalAlignment="Center" />
     </StackPanel>
-    <StackPanel x:Name="DetailsPanel" Spacing="12" Visibility="Collapsed" />
-    <StackPanel x:Name="EditPanel" Spacing="12">
+    <StackPanel x:Name="DetailsPanel" Spacing="20" Visibility="Collapsed" />
+    <StackPanel x:Name="EditPanel" Spacing="20">
       <StackPanel Style="{StaticResource ContactCard}">
         <TextBlock Text="NAME" Style="{StaticResource CardTitle}" />
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <TextBox x:Name="GivenBox" Width="276" Header="Given name" />
-          <TextBox x:Name="FamilyBox" Width="276" Header="Family name" />
-        </StackPanel>
+        <TextBox x:Name="GivenBox" Header="Given name" />
+        <TextBox x:Name="FamilyBox" Header="Family name" />
         <TextBox x:Name="MiddleBox" Header="Middle name" />
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <TextBox x:Name="PrefixBox" Width="276" Header="Prefix" />
-          <TextBox x:Name="SuffixBox" Width="276" Header="Suffix" />
-        </StackPanel>
+        <Grid ColumnSpacing="8">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <TextBox x:Name="PrefixBox" Header="Prefix" />
+          <TextBox x:Name="SuffixBox" Grid.Column="1" Header="Suffix" />
+        </Grid>
       </StackPanel>
       <StackPanel Style="{StaticResource ContactCard}">
         <TextBlock Text="PHONE" Style="{StaticResource CardTitle}" />
@@ -66,19 +69,17 @@
       </StackPanel>
       <StackPanel Style="{StaticResource ContactCard}">
         <TextBlock Text="WORK" Style="{StaticResource CardTitle}" />
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <TextBox x:Name="CompanyBox" Width="276" Header="Organization" />
-          <TextBox x:Name="JobBox" Width="276" Header="Job title" />
-        </StackPanel>
+        <TextBox x:Name="CompanyBox" Header="Organization" />
+        <TextBox x:Name="JobBox" Header="Job title" />
         <StackPanel x:Name="DepartmentRows" Spacing="8" />
         <Button x:Name="AddDepartmentButton" Content="Add department" />
       </StackPanel>
       <StackPanel Style="{StaticResource ContactCard}">
         <TextBlock Text="PERSONAL" Style="{StaticResource CardTitle}" />
         <local:CollectionField x:Name="CollectionField" />
+        <DatePicker x:Name="BornPicker" Header="Birthday" HorizontalAlignment="Stretch" MinWidth="0" />
+        <TextBox x:Name="BornBox" Header="Birthday" IsReadOnly="True" Visibility="Collapsed" />
         <StackPanel Orientation="Horizontal" Spacing="8">
-          <DatePicker x:Name="BornPicker" Header="Birthday" />
-          <TextBox x:Name="BornBox" Width="276" Header="Birthday" IsReadOnly="True" Visibility="Collapsed" />
           <CheckBox x:Name="NoYearBox" MinWidth="0" VerticalAlignment="Bottom" Content="No year" />
           <Button
               x:Name="ClearBornButton"
@@ -91,12 +92,11 @@
         </StackPanel>
         <TextBox
             x:Name="NotesBox"
-            Width="560"
             MinHeight="96"
             AcceptsReturn="True"
             Header="Notes"
             TextWrapping="Wrap" />
-        <local:LabelEditor x:Name="LabelChips" Width="560" />
+        <local:LabelEditor x:Name="LabelChips" />
         <CheckBox x:Name="FavoriteBox" Content="Favorite" />
       </StackPanel>
       <StackPanel x:Name="MoreCard" Style="{StaticResource ContactCard}">

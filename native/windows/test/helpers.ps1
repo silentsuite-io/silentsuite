@@ -410,6 +410,11 @@ function Wait-NoLine([string] $Name) { Wait-For "'$Name' to go" { -not (Get-Line
 function Open-Line([string] $Name, [string] $Field) {
     (Wait-Line $Name).SetFocus()
     Send '{ENTER}'
+    if ($Field -eq 'GivenBox') {
+        # Contacts open in the detail view. Enter the editable or read-only fields.
+        (Wait-Id 'DetailsButton').SetFocus()
+        Send '{ENTER}'
+    }
     Wait-Id $Field | Out-Null
 }
 

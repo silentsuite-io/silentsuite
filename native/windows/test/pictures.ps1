@@ -712,14 +712,45 @@ function Take-Planning {
 }
 
 function Take-ContactFields {
+    if ($width -eq 768 -and (Wait-Id 'CollapseButton').Current.Name -eq 'Collapse sidebar') {
+        Click-On 'Collapse sidebar' $types::Button
+    }
     Open-Section 'Contacts'
-    Open-Line 'Ada Lovelace' 'GivenBox'
-    Take 'contacts-edit'
-    Invoke-Element (Wait-Id 'DetailsButton')
-    Wait-Name 'Edit' $types::Button | Out-Null
+    Wait-Name 'Select a contact' | Out-Null
+    Wait-Line 'Ada Lovelace' | Out-Null
+    if ($width -eq 768) { Take 'contacts-list' }
+    (Wait-Id 'FavoriteContacts').SetFocus()
+    Send ' '
+    Wait-NoLine 'Choir'
+    Wait-Line 'Ada Lovelace' | Out-Null
+    Take 'contacts-favorites'
+    (Wait-Id 'AllContacts').SetFocus()
+    Send ' '
+    Wait-Line 'Choir' | Out-Null
+    Open-Line 'Ada Lovelace' 'DetailsButton'
+    Wait-Name 'Cell: +49 30 23125 101' | Out-Null
+    Wait-For 'split contacts list and detail' {
+        $list = (Find-Name 'Contacts' $types::List).Current.BoundingRectangle
+        $pane = (Find-Id 'EditorScroll').Current.BoundingRectangle
+        $search = (Find-Id 'SearchBox').Current.BoundingRectangle
+        [Math]::Abs($pane.Left - $search.Left - 320 * $scale) -le 3 -and
+            $list.Right -lt $pane.Left -and $pane.Width -ge 340 * $scale -and $pane.Right -le $search.Right + 3
+    } | Out-Null
     Take 'contacts-detail'
-    Invoke-Element (Wait-Id 'DetailsButton')
+    (Wait-Id 'DetailsButton').SetFocus()
+    Send '{ENTER}'
+    Wait-Id 'GivenBox' | Out-Null
+    Take 'contacts-edit'
     Set-Text 'MiddleBox' 'Augusta'
+    if ($width -eq 768) {
+        Click-On 'Expand sidebar' $types::Button
+        Wait-For 'single pane keeps the active draft' {
+            -not (Find-Name 'Contacts' $types::List) -and (Get-Text 'MiddleBox') -eq 'Augusta'
+        } | Out-Null
+        Click-On 'Collapse sidebar' $types::Button
+        Wait-Line 'Ada Lovelace' | Out-Null
+        Assert ((Get-Text 'MiddleBox') -eq 'Augusta') 'restoring the split keeps the draft'
+    }
     (Get-Pattern (Wait-Name 'PO box' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('412')
     (Get-Pattern (Wait-Name 'Address line 2' $types::Edit) ([Windows.Automation.ValuePattern]::Pattern)).SetValue('Building B')
     foreach ($value in 'Design; Research', 'Engines, East') {
@@ -936,6 +967,7 @@ foreach ($theme in 'light', 'dark') {
             Click-On $page $types::RadioButton
             if ($page -eq 'Notes') { Wait-Line 'Lisbon in December' | Out-Null }
             if ($page -eq 'Tasks') { Wait-Line 'Tax return' | Out-Null }
+            if ($page -eq 'Contacts') { Wait-Name 'Select a contact' | Out-Null }
             Take "$($page.ToLower())-list"
             if ($page -eq 'Tasks') {
                 $task = (Wait-Line 'Tax return').Current.BoundingRectangle

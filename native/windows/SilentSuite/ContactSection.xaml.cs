@@ -17,11 +17,56 @@ public sealed partial class ContactSection : Section
     private string? lastOpened;
     private Dictionary<string, int>? counts; // Of all contacts, by address book.
     private int latestRequest;
+    private int openRequest;
+
+    internal ItemEditor? InlineEditor => ContactEditor.Content as ItemEditor;
+
+    internal void Host(ItemEditor? editor)
+    {
+        ContactEditor.Content = editor;
+        LayoutContact();
+        ShowItems();
+    }
+
+    // Resizing changes only the columns. Keep one editor, including unsaved
+    // text, the original revision, the photo and each stored row identity.
+    private void OnLayoutChanged(object sender, SizeChangedEventArgs e) => LayoutContact();
+
+    private void LayoutContact()
+    {
+        var split = ContactLayout.ActualWidth >= 664;
+        var detailOnly = !split && InlineEditor is not null;
+        ListWidth.Width = split ? new GridLength(296) :
+            detailOnly ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        DetailWidth.Width = split || detailOnly ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        ContactListPane.Visibility = ContactHeader.Visibility = VisibleIf(!detailOnly);
+        ContactListPane.BorderThickness = new Thickness(0, 0, split ? 1 : 0, 0);
+        ContactListPane.Padding = new Thickness(0, 0, split ? 16 : 0, 0);
+        ContactDetailPane.Visibility = VisibleIf(split || detailOnly);
+        ContactDetailPane.Margin = new Thickness(split ? 24 : 0, 0, 0, 0);
+        SelectContact.Visibility = VisibleIf(split && InlineEditor is null && lines.Count > 0);
+    }
+
+    internal bool Leave()
+    {
+        openRequest++;
+        if (InlineEditor is not { } editor) return true;
+        if (!editor.CanLeaveContact)
+        {
+            Page.Tell("Save or close this contact before leaving it.");
+            return false;
+        }
+        Page.CloseEditor();
+        return true;
+    }
 
     internal ContactSection(CoreClient core, MainPage page) : base(core, page)
     {
         InitializeComponent();
         List.ItemsSource = lines;
+        FavoriteContacts.Checked += (_, _) => ShowItems();
+        AllContacts.Checked += (_, _) => ShowItems();
+        Unloaded += (_, _) => openRequest++;
     }
 
     private protected override Button New => NewButton;
@@ -52,7 +97,12 @@ public sealed partial class ContactSection : Section
     {
         if (contacts is null) return;
         var shown = Collections.Where(c => c.IsShown).Select(c => c.Id).ToHashSet();
-        ContactLine[] now = [.. contacts.Where(c => shown.Contains(c.BookId)).Select(ContactLine.For)];
+        var favorites = FavoriteContacts.IsChecked == true;
+        ContactLine[] now = [.. contacts.Where(c => shown.Contains(c.BookId) && (!favorites || c.Favorite))
+            .Select(c => ContactLine.For(c) with { Selected = InlineEditor is not null && c.Id == lastOpened })];
+        ContactCount.Text = now.Length == 1 ? "1 contact" : $"{now.Length} contacts";
+        EmptyText.Text = search.Trim().Length > 0 ? "No contacts found" : favorites ? "No favorites yet" : "No contacts";
+        SelectContact.Visibility = VisibleIf(InlineEditor is null && now.Length > 0);
         Lines.KeepFocus(List, () => Lines.Update(lines, now));
         EmptyText.Visibility = VisibleIf(now.Length == 0);
     }
@@ -105,19 +155,25 @@ public sealed partial class ContactSection : Section
 
     internal override async Task Open(string id)
     {
+        if (InlineEditor is not null && id == lastOpened) return;
+        if (!Leave() || Page.IsEditing || Page.IsLocked) return;
+        var request = ++openRequest;
         var owner = Page.TaskSession;
-        bool CanOpen() => IsLoaded && !Page.IsLocked && !Page.IsEditing && owner == Page.TaskSession;
+        bool CanOpen() => request == openRequest && IsLoaded && !Page.IsLocked && !Page.IsEditing &&
+            ReferenceEquals(owner, Page.TaskSession) && lines.Any(line => line.Id == id);
         var details = await Core.ContactDetails(id);
         if (!CanOpen()) return;
         var photo = await Core.ContactPhoto(id);
         if (!CanOpen()) return;
         lastOpened = id;
-        Page.Edit(new ContactForm(Core, Collections, details, details.Draft, new PhotoEdit.Keep(), photo));
+        var form = new ContactForm(Core, Collections, details, details.Draft, new PhotoEdit.Keep(), photo);
+        form.ShowPreview();
+        Page.Edit(form);
     }
 
     private void OnNew(object sender, RoutedEventArgs e)
     {
-        if (DefaultCollection is not { } book || Page.IsEditing) return;
+        if (DefaultCollection is not { } book || !Leave() || Page.IsEditing) return;
         Page.Edit(new ContactForm(Core, Collections, null, new ContactDraft(
             BookId: book, ShownName: "", Prefix: "", Given: "", Middle: "", Family: "", Suffix: "",
             Company: "", Departments: [], JobTitle: "",
@@ -130,13 +186,13 @@ public sealed partial class ContactSection : Section
     private void OnSearchKey(KeyboardAccelerator sender, KeyboardAcceleratorInvokedEventArgs e)
     {
         e.Handled = true;
-        if (!Page.IsEditing) SearchBox.Focus(FocusState.Keyboard);
+        if (ContactHeader.Visibility == Visibility.Visible && (!Page.IsEditing || InlineEditor is not null)) SearchBox.Focus(FocusState.Keyboard);
     }
 
     private async void OnFavorite(object sender, RoutedEventArgs e)
     {
         var button = (Button)sender;
-        if (button.Tag is not ContactLine line) return;
+        if (button.Tag is not ContactLine line || !Leave() || Page.IsEditing || Page.IsLocked) return;
         await SaveOnce(line.Id, line.Revision, line.Name,
             () => Core.SetContactFavorite(line.Id, line.Revision, !line.IsFavorite));
     }
@@ -168,6 +224,10 @@ internal sealed partial record ContactLine(
     string Id, string Revision, string Name, string Detail, bool IsFavorite, bool HasPhoto, bool IsGroup, bool CanWrite,
     bool Waiting) : ILine
 {
+    public bool Selected { get; init; }
+    private static readonly string[] avatarColors = ["#0F766E", "#1D4ED8", "#7E22CE", "#BE185D", "#B45309", "#0E7490"];
+    public Microsoft.UI.Xaml.Media.SolidColorBrush Avatar =>
+        Collection.BrushFor(avatarColors[Name.Aggregate(0, (index, c) => (index * 31 + c) % avatarColors.Length)]);
     public bool HasDetail => Detail.Length > 0;
     public string Star => IsFavorite ? "" : "";
     public string FavoriteName => IsFavorite ? $"Remove {Name} from favorites" : $"Add {Name} to favorites";

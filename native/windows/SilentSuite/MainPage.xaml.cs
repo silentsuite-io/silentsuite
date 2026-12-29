@@ -93,7 +93,7 @@ public sealed partial class MainPage : UserControl
         Side.ListToggled += list =>
         {
             if (Current == Notes) Try(() => Notes.ChangeFilter(list, visibility: true));
-            else if (Tasks.LeaveRow()) Current?.Toggle(list);
+            else if (Tasks.LeaveRow() && Contacts.Leave()) Current?.Toggle(list);
             else ShowLists();
         };
         Side.ActionsRequested += row => Try(() => ListMenu(row));
@@ -169,6 +169,7 @@ public sealed partial class MainPage : UserControl
     internal bool IsLocked => copyState == OfflineCopy.Locked;
 
     internal NoteSection Notes => (NoteSection)sections[Place.Notes];
+    private ContactSection Contacts => (ContactSection)sections[Place.Contacts];
     private TaskSection Tasks => (TaskSection)sections[Place.Tasks];
     internal SessionState TaskSession => session;
 
@@ -185,7 +186,7 @@ public sealed partial class MainPage : UserControl
         return !IsLocked && Account(session) is { } account && Account(owner) is { } source && account == source;
     }
 
-    private ItemEditor? Editor => EditorArea.Content as ItemEditor ?? Notes.InlineEditor ?? Tasks.InlineEditor;
+    private ItemEditor? Editor => EditorArea.Content as ItemEditor ?? Notes.InlineEditor ?? Tasks.InlineEditor ?? Contacts.InlineEditor;
     internal bool IsEditing => Editor is not null || WelcomePage is not null;
     internal bool CanManageLists => session is SessionState.SignedIn { Hosted: false, Access: AccountAccess.ReadWrite };
 
@@ -454,6 +455,11 @@ public sealed partial class MainPage : UserControl
             Edit(stored);
         };
         editor.SignInRequested += signInAgain;
+        if (form is ContactForm && !form.IsNew && replaces is null && Current == Contacts && EditorArea.Content is null)
+        {
+            Contacts.Host(editor);
+            return;
+        }
         if (form is TaskExpansion row)
         {
             Tasks.Host(row.Line, editor);
@@ -471,13 +477,14 @@ public sealed partial class MainPage : UserControl
             else task.ExplainKeptTask();
         }
         EditorArea.Content = editor;
-        ShowPane(false, form is EventForm or TaskForm);
+        ShowPane(false, form is EventForm or TaskForm or ContactForm { IsNew: true });
     }
 
     internal void CloseEditor()
     {
         if (!IsEditing) return;
         EditorArea.Content = null;
+        if (Contacts.InlineEditor is not null) Contacts.Host(null);
         if (Tasks.InlineEditor is not null)
         {
             Tasks.CloseRow();
@@ -518,7 +525,7 @@ public sealed partial class MainPage : UserControl
         if (Importing) { Tell("Finish or cancel the import before logging out."); return; }
         if (WritingExport) { Tell("Wait for the export to finish before logging out."); return; }
         if (savingSettings || SavingLabel || ChangingOfflineCopy || ChoosingFree || SendingInvite || ChangingTwoFactor) { Tell("Wait for settings to finish saving before logging out."); return; }
-        if (!Tasks.LeaveRow() || !await LeaveNote()) return;
+        if (!Contacts.Leave() || !Tasks.LeaveRow() || !await LeaveNote()) return;
         var warning = Dates.Settings switch
         {
             { Unsent: true } => "Logging out discards unsent settings and removes your data from this device.",
@@ -695,6 +702,7 @@ public sealed partial class MainPage : UserControl
 
     internal async Task<bool> LeaveNote()
     {
+        if (Contacts.InlineEditor is not null) return Contacts.Leave();
         if (Notes.InlineEditor is not { } editor) return !IsEditing;
         if (!await editor.FlushNote() || Editor != editor || editor.HasUnsavedText) return false;
         CloseEditor();
@@ -708,6 +716,15 @@ public sealed partial class MainPage : UserControl
         {
             if (chosen != place) Side.Choose(place);
             return;
+        }
+        if (Contacts.InlineEditor is not null)
+        {
+            if (chosen == place) return;
+            if (!Contacts.Leave())
+            {
+                Side.Choose(place);
+                return;
+            }
         }
         if (Tasks.InlineEditor is not null)
         {

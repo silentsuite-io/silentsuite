@@ -92,7 +92,7 @@ public sealed partial class ContactForm
     {
         var title = fieldNames.GetValueOrDefault(row.Field, row.Field);
         var line = new StackPanel { Spacing = 4 };
-        var inputs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var inputs = new Grid { ColumnSpacing = 8 };
         var label = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap };
         line.Children.Add(label);
         line.Children.Add(inputs);
@@ -110,7 +110,7 @@ public sealed partial class ContactForm
         else if (row.Field is "date" or "social")
         {
             var caption = row.Field == "date" ? "Label" : "Social network";
-            first = Box(caption, 144, out var kind, row.Kind);
+            first = Box(caption, out var kind, row.Kind);
             inputs.Children.Add(first);
             readKind = () => kind.Value;
         }
@@ -119,7 +119,7 @@ public sealed partial class ContactForm
             label.Text = $"{title} ({row.Kind})";
         }
 
-        var box = Box(title, inputs.Children.Count == 0 ? 496 : 344, out var value, row.Value);
+        var box = Box(title, out var value, row.Value);
         if (row.Field == "kind")
         {
             box.PlaceholderText = "individual, group, org";
