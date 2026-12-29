@@ -827,6 +827,9 @@ mod tests {
             authorizations(&http),
             [format!("Refresh {GRANT}"), "Token first".to_owned()]
         );
+        let http = Script::new([refused(), refused()]);
+        let (current, _) = session(&http, Some(GRANT));
+        assert!(current.log_out());
         let http = Script::new([refused(), answer(503, &[])]);
         let (current, _) = session(&http, Some(GRANT));
         assert!(!current.log_out());

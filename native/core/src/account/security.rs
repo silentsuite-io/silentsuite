@@ -32,11 +32,17 @@ fn unavailable() -> CoreError {
 fn rejected(answer: &Answer) -> Option<CoreError> {
     match (answer.status, code_of(answer).as_deref()) {
         (401, Some("mfa_invalid_code")) => Some(CoreError::WrongTwoFactorCode),
-        (429, Some("mfa_too_many_attempts")) => Some(CoreError::TooManyAttempts {
+        (429, Some("mfa_too_many_attempts" | "rate_limited")) => Some(CoreError::TooManyAttempts {
             retry_after_seconds: answer.retry_after,
         }),
         (400, Some("mfa_enrollment_expired")) => Some(invalid("two-factor setup expired")),
-        (401, Some("unauthorized")) => Some(CoreError::AccessUnconfirmed),
+        (400, Some("mfa_not_enabled")) | (409, Some("mfa_already_enabled")) => {
+            Some(invalid("two-factor status changed"))
+        }
+        (403, Some("mfa_enrollment_disabled")) => {
+            Some(edit::unsupported("two-factor setup is unavailable"))
+        }
+        (401, Some("unauthorized" | "authentication_failed")) => Some(CoreError::AccessUnconfirmed),
         _ => None,
     }
 }
@@ -220,4 +226,32 @@ impl RealAccount {
             _ => Ok(TwoFactorChange::Unconfirmed),
         }
     }
+}
+
+#[test]
+fn settings_refusals_do_not_look_like_lost_replies() {
+    use crate::transport::script::answer;
+
+    let reason = |status, code| rejected(&answer(status, &[("code", code)]).unwrap());
+    assert_eq!(
+        reason(401, "authentication_failed"),
+        Some(CoreError::AccessUnconfirmed)
+    );
+    assert!(matches!(
+        reason(429, "rate_limited"),
+        Some(CoreError::TooManyAttempts { .. })
+    ));
+    assert!(matches!(
+        reason(403, "mfa_enrollment_disabled"),
+        Some(CoreError::Unsupported { .. })
+    ));
+    assert!(matches!(
+        reason(409, "mfa_already_enabled"),
+        Some(CoreError::InvalidInput { .. })
+    ));
+    assert!(matches!(
+        reason(400, "mfa_not_enabled"),
+        Some(CoreError::InvalidInput { .. })
+    ));
+    assert!(reason(503, "unexpected").is_none());
 }
