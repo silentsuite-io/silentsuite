@@ -840,7 +840,7 @@ function CalendarPageBody() {
                 )}
               </PullToRefresh>
             ) : (
-              <div className={`mobile-calendar-grid-scroll flex flex-1 ${isAndroidBundle ? '-mx-2 min-h-0' : '-mx-3 min-h-[520px]'} overflow-x-auto overflow-y-hidden ${!canWrite && !isAndroidBundle ? 'pb-1' : ''}`}>
+              <div className={`mobile-calendar-grid-scroll flex flex-1 ${isAndroidBundle ? '-mx-2 min-h-0' : '-mx-3 min-h-[240px]'} overflow-x-auto overflow-y-hidden ${!canWrite && !isAndroidBundle ? 'pb-1' : ''}`}>
                 <CalendarGrid
                   key={mobileCalendarMode}
                   displayView={mobileCalendarMode}

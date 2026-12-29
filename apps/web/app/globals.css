@@ -1260,6 +1260,12 @@ html[data-android-insets] {
 /* Let rows scroll under the system controls, with space after the last row.
    Detail panes and editors still use the shell's own bottom padding. */
 @media (max-width: 767px) {
+  /* A fixed-height month lets busy weeks overflow into the space after the grid. */
+  main:has([data-floating-add]) .mobile-calendar-grid-scroll .sx__month-grid-wrapper {
+    height: auto;
+    min-height: 100%;
+  }
+
   /* Reserve space after the last row. Padding the outer grid hides events behind a fixed strip. */
   main:has([data-floating-add]) .mobile-calendar-grid-scroll .sx__view-container::after {
     content: "";
