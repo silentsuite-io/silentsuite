@@ -1120,8 +1120,17 @@ pub struct InviteCheck {
     pub fingerprint: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum InvitationProblem {
+    /// There is no unique, addressable invitation. No action is available.
+    Ambiguous,
+    MissingIdentity,
+    Unreadable,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ReceivedInvitation {
+    pub problem: Option<InvitationProblem>,
     pub check_id: String,
     pub sender: String,
     pub fingerprint: String,

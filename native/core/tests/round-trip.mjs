@@ -6,6 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { createServer, request } from 'node:https'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +14,8 @@ import { fileURLToPath } from 'node:url'
 import { BILLING, HOSTED_SYNC, SYNC_A } from '../../../desktop/test/fixtures/origins.mjs'
 import { startFixtures } from '../../../desktop/test/fixtures/start.mjs'
 
+const require = createRequire(new URL('../../../packages/core/package.json', import.meta.url))
+const { decode, encode } = require('@msgpack/msgpack')
 const [ca, python] = process.argv.slice(2)
 const authority = path.join(ca, 'ca.pem')
 const work = mkdtempSync(path.join(tmpdir(), 'round-trip-'))
@@ -35,6 +38,12 @@ const proxy = createServer({
     const isChange = pathname.endsWith('/item/transaction/')
     if (what === 'everything') return drop()
     if (what && (pathname.endsWith('/item/') || (isChange && what === 'request'))) return drop()
+    // Mix unreadable rows into the recipient fixture without changing the server's data.
+    const mixed = existsSync(path.join(work, 'mixed-inbox'))
+    if (mixed && incoming.method === 'DELETE' && pathname.endsWith('/incoming/unreadable/')) {
+      answer.writeHead(204).end()
+      return
+    }
     const passed = request({
       // The server closes a connection that waits, which can cross with the next request.
       agent: false, host: '127.0.0.1', port: direct.port, servername: direct.hostname, ca: readFileSync(authority),
@@ -42,7 +51,19 @@ const proxy = createServer({
     })
     passed.end(body)
     const [result] = await once(passed, 'response')
-    const content = Buffer.concat(await Array.fromAsync(result))
+    let content = Buffer.concat(await Array.fromAsync(result))
+    if (mixed && pathname.endsWith('/invitation/incoming/') && result.statusCode === 200) {
+      const page = decode(content)
+      const row = page.data[0]
+      if (row) {
+        page.data.push(
+          { ...row, uid: 'unreadable', signedEncryptionKey: new Uint8Array() },
+          { ...row, uid: 'no-key', fromPubkey: new Uint8Array() },
+          { ...row, uid: 'duplicate' }, { ...row, uid: 'duplicate' },
+        )
+      }
+      content = encode(page)
+    }
     if (what && isChange) return drop()
     const { 'transfer-encoding': _, ...headers } = result.headers
     answer.writeHead(result.statusCode, { ...headers, 'content-length': content.length }).end(content)

@@ -1542,6 +1542,8 @@ fn a_free_or_unconfirmed_hosted_plan_cannot_prepare_an_invitation() {
         admission.plan = plan;
         open.kept.set_admission(Some(admission));
         open.is_proven = proven;
+        assert_eq!(account.sharing_write(&owner, false).is_ok(), proven);
+        assert!(account.sharing_write(&owner, true).is_err());
         let result = account.prepare_invite(
             owner.clone(),
             vec![device.calendar.clone()],

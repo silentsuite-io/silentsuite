@@ -678,12 +678,25 @@ fn check_received(client: &CoreClient, recipient: &str, ids: &[String]) {
     let answer = |row: &ReceivedInvitation, accept| {
         block_on(peer.answer_invitation(owner.clone(), row.check_id.clone(), accept))
     };
+    let mixed = Path::new(&setting("SS_FIXTURE_WORK")).join("mixed-inbox");
+    fs::write(&mixed, []).unwrap();
+    let rows = inbox();
+    assert_eq!(rows.len(), 6);
+    assert!(rows[..2].iter().all(|row| row.kind.is_some() && row.problem.is_none()));
+    assert_eq!(rows[2].problem, Some(InvitationProblem::Unreadable));
+    assert_eq!(rows[3].problem, Some(InvitationProblem::MissingIdentity));
+    for row in &rows[4..] {
+        assert_eq!(row.problem, Some(InvitationProblem::Ambiguous));
+        assert!(answer(row, false).is_err());
+    }
+    assert!(answer(&rows[3], true).is_err());
+    assert_eq!(answer(&rows[2], false), Ok(ListStatus::Done));
     let stale = inbox();
     let current = inbox();
-    assert_eq!(current.len(), 2);
+    assert_eq!(current.len(), 6);
     assert!(answer(&stale[0], true).is_err());
     let sender = other_client(LISTER, &["fingerprint"], "");
-    for row in &current {
+    for row in &current[..2] {
         assert_eq!(row.sender, LISTER);
         assert_eq!(row.fingerprint, sender);
         assert_eq!(row.role, SharingRole::Reader);
@@ -693,6 +706,7 @@ fn check_received(client: &CoreClient, recipient: &str, ids: &[String]) {
     assert!(answer(&current[0], true).is_err());
     assert_eq!(answer(&current[1], true), Ok(ListStatus::Done));
     assert!(answer(&current[1], true).is_err());
+    fs::remove_file(mixed).unwrap();
     wait_until("accepted list", || phase(&peer) == SyncPhase::Idle);
     assert!(inbox().is_empty());
     let lists = block_on(peer.sharing_lists(owner.clone())).unwrap();
