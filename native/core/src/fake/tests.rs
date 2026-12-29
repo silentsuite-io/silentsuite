@@ -1160,3 +1160,26 @@ fn notebook_setup_requires_the_current_self_hosted_session() {
     assert_eq!(setup(session).unwrap().id, id);
     assert_eq!(block_on(client.notebooks()).unwrap().len(), 1);
 }
+
+#[test]
+fn free_list_sample_changes_only_the_chosen_calendar() {
+    let client = App::new("free", true).0;
+    let owner = block_on(client.session_state()).unwrap();
+    let account = block_on(client.account_details()).unwrap();
+    assert_eq!(account.plan.as_deref(), Some("free"));
+    let before = block_on(client.free_lists(owner.clone())).unwrap();
+    let work = before.lists.iter().find(|row| row.name == "Work").unwrap();
+    assert!(!work.selected);
+    let select = |name: &str| {
+        block_on(client.choose_free_list(owner.clone(), before.revision, name.into()))
+    };
+    assert_eq!(select(&work.id), Ok(ListStatus::Done));
+    assert_eq!(select("personal"), Ok(ListStatus::Conflict));
+    let after = block_on(client.free_lists(owner.clone())).unwrap();
+    assert!(after.revision > before.revision);
+    for calendar in block_on(client.calendars()).unwrap() {
+        assert_eq!(calendar.can_write, calendar.id == work.id);
+    }
+    block_on(client.sign_out(false)).unwrap();
+    assert!(select("personal").is_err());
+}
