@@ -178,6 +178,10 @@ pub(super) struct PendingInvite {
 
 impl RealAccount {
     fn invite_owner(&self, owner: &SessionState) -> Result<&Open> {
+        self.sharing_write(owner, true)
+    }
+
+    pub(super) fn sharing_write(&self, owner: &SessionState, premium: bool) -> Result<&Open> {
         let open = self.sharing_owner(owner)?;
         let view = lock(&self.view);
         view.require_access()?;
@@ -189,14 +193,16 @@ impl RealAccount {
             return Err(CoreError::AccessUnconfirmed);
         }
         let signed_in = open.kept.signed_in.borrow();
-        if signed_in.server.hosted
-            && (!open.is_proven
-                || !matches!(
-                    signed_in.admission.map(|a| a.plan),
-                    Some(admission::Plan::Premium | admission::Plan::Legacy)
-                ))
-        {
-            return Err(CoreError::ReadOnly);
+        // The server checks the incoming share allowance. Sending and changing
+        // roles require Premium, declining or withdrawing access does not.
+        if signed_in.server.hosted {
+            use admission::Plan;
+            match signed_in.admission.map(|a| a.plan) {
+                _ if !open.is_proven => return Err(CoreError::AccessUnconfirmed),
+                Some(Plan::Premium | Plan::Legacy) => {}
+                Some(Plan::Free) if !premium => {}
+                _ => return Err(CoreError::ReadOnly),
+            }
         }
         Ok(open)
     }
@@ -387,12 +393,6 @@ impl RealAccount {
                 rows.extend_from_slice(page.data());
                 Ok((page.done(), page.iterator().map(str::to_owned)))
             })?;
-            let mut seen = HashSet::new();
-            for row in &rows {
-                if !seen.insert(row.uid()) || !invitation_id(row.uid()) {
-                    return Err(Failure::Other);
-                }
-            }
             Ok(rows)
         })
     }
@@ -414,32 +414,41 @@ impl RealAccount {
             .map_err(|_| CoreError::AccessUnconfirmed)?;
         let mut reviewed = BTreeMap::new();
         let mut result = Vec::new();
+        let mut counts = BTreeMap::new();
+        for row in &rows {
+            *counts.entry(row.uid().to_owned()).or_insert(0usize) += 1;
+        }
         for row in rows {
-            let key = row
-                .sender_key()
-                .filter(|key| key.len() == 32)
-                .ok_or(CoreError::AccessUnconfirmed)?;
-            let sender = row
-                .from_username()
-                .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control))
-                .ok_or(CoreError::AccessUnconfirmed)?;
-            let name = manager
-                .invitation_collection_type(&row)
-                .map_err(|_| CoreError::AccessUnconfirmed)?;
-            let kind = Kind::of_type(&name).map(|k| match k {
-                Kind::Event => ListKind::Event,
-                Kind::Contact => ListKind::Contact,
-                Kind::Task => ListKind::Task,
-                Kind::Note => ListKind::Note,
-            });
+            let key = row.sender_key().filter(|key| key.len() == 32);
+            let sender = row.from_username()
+                .filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control));
+            let (kind, problem) = if !invitation_id(row.uid()) || counts[row.uid()] != 1 {
+                (None, Some(InvitationProblem::Ambiguous))
+            } else if key.is_none() || sender.is_none() {
+                (None, Some(InvitationProblem::MissingIdentity))
+            } else {
+                match manager.invitation_collection_type(&row) {
+                    Err(_) => (None, Some(InvitationProblem::Unreadable)),
+                    Ok(name) => (Kind::of_type(&name).map(|k| match k {
+                        Kind::Event => ListKind::Event,
+                        Kind::Contact => ListKind::Contact,
+                        Kind::Task => ListKind::Task,
+                        Kind::Note => ListKind::Note,
+                    }), None),
+                }
+            };
             let check_id = with_stamp(|stamp| stamp.uid.to_owned());
             result.push(ReceivedInvitation {
                 check_id: check_id.clone(),
-                sender: sender.to_owned(),
-                fingerprint: etebase::pretty_fingerprint(key),
+                sender: sender.unwrap_or_default().to_owned(),
+                fingerprint: key.map(etebase::pretty_fingerprint).unwrap_or_default(),
+                problem,
                 role: role(row.access_level()),
                 kind,
             });
+            if problem == Some(InvitationProblem::Ambiguous) {
+                continue;
+            }
             reviewed.insert(
                 check_id,
                 ReviewedInvitation {
@@ -465,12 +474,14 @@ impl RealAccount {
             .and_then(|open| open.inbox.remove(&check_id))
             .filter(|item| item.owner == owner && (!accept || item.supported))
             .ok_or(CoreError::AccessUnconfirmed)?;
-        self.invite_owner(&owner)?;
+        self.sharing_write(&owner, false)?;
         // Compare the entire SDK object, including the sender key, role and sealed contents.
-        if !self.inbox_rows(&owner)?.contains(&reviewed.original) {
+        let fresh = self.inbox_rows(&owner)?;
+        let mut matching = fresh.iter().filter(|row| row.uid() == reviewed.original.uid());
+        if matching.next() != Some(&reviewed.original) || matching.next().is_some() {
             return Ok(ListStatus::Conflict);
         }
-        let open = self.invite_owner(&owner)?;
+        let open = self.sharing_write(&owner, false)?;
         let manager = open
             .account
             .invitation_manager()
@@ -504,11 +515,8 @@ fn invitation_id(id: &str) -> bool {
 
 impl RealAccount {
     // Membership changes are direct server operations. Never replay a missing response.
-    fn manage_share(&self, owner: &SessionState) -> Result<&Open> {
-        let open = self.invite_owner(owner)?;
-        if open.next_check.is_some() {
-            return Err(CoreError::ReadOnly);
-        }
+    fn leave_owner(&self, owner: &SessionState) -> Result<&Open> {
+        let open = self.sharing_write(owner, false)?;
         if !open.queue.is_empty() || open.copy.is_unread() {
             return Err(CoreError::WaitingChanges {
                 count: open.queue.count().max(1) as i32,
@@ -522,7 +530,7 @@ impl RealAccount {
         owner: SessionState,
         sent: SentInvitation,
     ) -> Result<ListStatus> {
-        self.manage_share(&owner)?.admin_root(&sent.list_id)?;
+        self.sharing_write(&owner, false)?.admin_root(&sent.list_id)?;
         if !invitation_id(&sent.invitation_id) {
             return Err(invalid("invalid invitation"));
         }
@@ -552,7 +560,7 @@ impl RealAccount {
         {
             return Ok(ListStatus::Conflict);
         }
-        let open = self.manage_share(&owner)?;
+        let open = self.sharing_write(&owner, false)?;
         let manager = open
             .account
             .invitation_manager()
@@ -568,13 +576,13 @@ impl RealAccount {
         member: SharingMember,
         new_role: Option<SharingRole>,
     ) -> Result<ListStatus> {
-        self.manage_share(&owner)?.admin_root(&id)?;
+        self.sharing_write(&owner, new_role.is_some())?.admin_root(&id)?;
         let members = self.sharing_members(&owner, &id)?;
         let mut rows = members.iter().filter(|row| row.username == member.username);
         if rows.next() != Some(&member) || rows.next().is_some() {
             return Ok(ListStatus::Conflict);
         }
-        let open = self.manage_share(&owner)?;
+        let open = self.sharing_write(&owner, new_role.is_some())?;
         let root = open.admin_root(&id)?;
         let manager = open
             .account
@@ -596,7 +604,7 @@ impl RealAccount {
         if list.role == SharingRole::Admin || list.managed {
             return Err(CoreError::ReadOnly);
         }
-        self.manage_share(&owner)?;
+        self.leave_owner(&owner)?;
         if !self.sharing_lists(&owner)?.contains(&list) {
             return Ok(ListStatus::Conflict);
         }
@@ -608,7 +616,7 @@ impl RealAccount {
                 .map_err(|e| open.failure(&e))?;
             manager.fetch(&id, None).map_err(|e| open.failure(&e))
         })?;
-        let open = self.manage_share(&owner)?;
+        let open = self.leave_owner(&owner)?;
         let root = &open
             .collections
             .get(&id)
