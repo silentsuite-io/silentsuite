@@ -365,7 +365,17 @@ impl RealAccount {
         else {
             return Err(CoreError::AccessUnconfirmed);
         };
-        let inventory = self.sharing_read(session, |open| open.link_inventory(username))?;
+        // Navigating saved items while offline must not occupy the account
+        // worker with a server request ahead of a local edit.
+        let view = self.view.clone();
+        let inventory = self.sharing_read(session, |open| {
+            if !open.is_connected
+                || matches!(lock(&view).sync.phase, SyncPhase::Offline | SyncPhase::Failed)
+            {
+                return Err(Failure::Offline);
+            }
+            open.link_inventory(username)
+        })?;
         let view = lock(&self.view);
         let mut visible = Vec::new();
         for row in inventory.records.into_values().filter(|r| r.active) {
@@ -422,30 +432,39 @@ impl Open {
         destination: Endpoint,
         revision: &str,
     ) -> Attempt<bool> {
-        let inventory = self.link_inventory(me)?;
-        let mut changes = Vec::new();
-        for row in inventory
-            .records
-            .values()
-            .filter(|row| row.active && row.note == source)
-        {
-            changes.push((row.key(), false));
-            let pair = (destination.clone(), row.contact.clone());
-            if !inventory.records.get(&pair).is_some_and(|r| r.active) {
-                changes.push((pair, true));
+        let mut inventory = self.link_inventory(me)?;
+        let mut previous = usize::MAX;
+        loop {
+            let pending = inventory
+                .records
+                .values()
+                .filter(|row| row.active && row.note == source);
+            let count = pending.clone().count();
+            if count == 0 {
+                return Ok(true);
             }
-            // Never separate the old tombstone from its replacement.
-            if changes.len() > 200 {
+            // Continue only after a confirmed batch and visible forward progress.
+            if count >= previous || !self.link_endpoint_current(&destination, Kind::Note, revision)? {
                 return Ok(false);
             }
+            previous = count;
+            let mut changes = Vec::new();
+            for row in pending.take(100) {
+                // Both records fit in one transaction, even for 100 new pairs.
+                changes.push((row.key(), false));
+                let pair = (destination.clone(), row.contact.clone());
+                if !inventory.records.get(&pair).is_some_and(|r| r.active) {
+                    changes.push((pair, true));
+                }
+            }
+            if self.write_links(me, inventory, &changes)? != ListStatus::Done {
+                return Ok(false);
+            }
+            if count <= 100 {
+                return Ok(true);
+            }
+            inventory = self.link_inventory(me)?;
         }
-        if changes.is_empty() {
-            return Ok(true);
-        }
-        if !self.link_endpoint_current(&destination, Kind::Note, revision)? {
-            return Ok(false);
-        }
-        Ok(self.write_links(me, inventory, &changes)? == ListStatus::Done)
     }
 
     fn link_endpoint_current(&self, end: &Endpoint, kind: Kind, revision: &str) -> Attempt<bool> {
