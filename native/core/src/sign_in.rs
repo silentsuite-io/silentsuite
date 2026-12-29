@@ -4,6 +4,8 @@
 //! there, and [`SignIn::confirm`] exchanges the code itself and then lets the SDK sign in again
 //! with the server's answers from both steps. No request is sent for that.
 
+mod signup;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};

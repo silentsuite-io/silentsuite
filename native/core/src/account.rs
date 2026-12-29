@@ -324,6 +324,55 @@ impl RealAccount {
         self.tell(ACCOUNT_CHANGES);
     }
 
+    pub(crate) fn create_account(
+        &mut self,
+        url: String,
+        email: &str,
+        password: &str,
+        remember: bool,
+    ) -> Result<Registration> {
+        if lock(&self.view).session != SessionState::SignedOut || self.stored {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let server = Server::choose(&ServerChoice::SelfHosted { url }, &self.hosted)?;
+        let host = server.url.host_str().unwrap_or_default().trim_end_matches('.');
+        if server.hosted || host == "silentsuite.io" || host.ends_with(".silentsuite.io") {
+            return Err(invalid("use the web app for hosted registration"));
+        }
+        let email = email.trim();
+        let valid = email.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty()
+                && !domain.contains('@')
+                && domain.contains('.')
+                && !domain.split('.').any(str::is_empty)
+        });
+        if !valid || email.contains(char::is_whitespace) || email.chars().any(char::is_control) {
+            return Err(invalid("check the email address"));
+        }
+        if password.encode_utf16().count() < 8
+            || !password.bytes().any(|b| b.is_ascii_uppercase())
+            || !password.bytes().any(|b| b.is_ascii_lowercase())
+            || !password.bytes().any(|b| b.is_ascii_digit())
+        {
+            return Err(invalid("check the password requirements"));
+        }
+        // Creating another account must not strand an older account's drafts.
+        for file in self.wipes.store_files() {
+            let count = store::count_changes(&file).unwrap_or(1);
+            if count > 0 {
+                return Err(CoreError::WaitingChanges {
+                    count: i32::try_from(count).unwrap_or(i32::MAX),
+                });
+            }
+        }
+        self.remember = remember;
+        let result = self.signing_in.register(server, email, password);
+        if result == Registration::SignedIn && self.open().is_err() {
+            return Ok(Registration::SignInRequired);
+        }
+        Ok(result)
+    }
+
     pub(crate) fn sign_in(
         &mut self,
         server: &ServerChoice,
@@ -1712,6 +1761,26 @@ mod tests {
         };
         let step = account.sign_in(&server, "ada", PASSWORD.clone(), remember);
         assert_eq!(step, Ok(SignInStep::Done));
+    }
+
+    #[test]
+    fn registration_checks_the_server_and_form_before_contacting_anyone() {
+        let http = Script::new([]);
+        let mut account = account(&http, &Arc::default());
+        account.load();
+        let own = "https://sync.example.com/";
+        let email = "ada@example.test";
+        let password = format!("Aa1{}", *PASSWORD);
+        for (url, name, pass) in [
+            ("https://server.silentsuite.io./", email, password.as_str()),
+            ("https://app.silentsuite.io/", email, &password),
+            ("http://sync.example.com/", email, &password),
+            (own, "not an address", &password),
+            (own, email, "short"),
+        ] {
+            assert!(account.create_account(url.into(), name, pass, false).is_err());
+        }
+        assert!(http.asked.borrow().is_empty());
     }
 
     #[test]
