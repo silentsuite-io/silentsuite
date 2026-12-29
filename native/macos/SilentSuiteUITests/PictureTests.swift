@@ -158,6 +158,25 @@ final class PictureTests: AppTestCase {
             checkLabelColor("#10b981", text: "#ffffff", for: "Money", in: app)
             XCTAssertFalse(app.buttons["save-task-changes"].exists)
         }
+        func takeSharing(width: Int) {
+            let all = app.buttons["sharing-all"]
+            XCTAssertTrue(all.waitForExistence(timeout: 5))
+            XCTAssertTrue(all.wait(for: \.label, toEqual: "Not shared (8)", timeout: 10))
+            XCTAssertTrue(window.frame.contains(all.frame))
+            let personal = app.buttons["sharing-row-personal"]
+            XCTAssertFalse(personal.exists)
+            for id in ["holidays", "team", "shared-tasks"] {
+                let row = app.buttons["sharing-row-" + id]
+                XCTAssertTrue(row.label.hasSuffix("Shared with you · Read-only"))
+                XCTAssertTrue(window.frame.contains(row.frame))
+            }
+            take("settings-sharing", width: width)
+            all.click()
+            XCTAssertTrue(personal.waitForExistence(timeout: 5))
+            XCTAssertTrue(personal.wait(for: \.label, toEqual: "Personal · Only you", timeout: 5))
+            XCTAssertTrue(window.frame.contains(personal.frame))
+            take("settings-sharing-all", width: width)
+        }
         func takeManagement(width: Int) {
             let guide = app.buttons["import-guide"]
             let manual = app.buttons["import-manual"]
@@ -564,7 +583,7 @@ final class PictureTests: AppTestCase {
                 let second = app.buttons["export-tasks"].frame
                 XCTAssertEqual(second.minY - first.minY, 125, accuracy: 2)
             }
-            take("settings-" + name)
+            if name == "sharing" { takeSharing(width: 1280) } else { take("settings-" + name) }
         }
         app.typeKey("1", modifierFlags: [.command, .option])
         func takeCalendarNames(width: Int) {
@@ -757,7 +776,7 @@ final class PictureTests: AppTestCase {
         takeContact(width: 768)
         app.buttons["Settings"].firstMatch.click()
         let back = app.buttons["settings-back"]
-        for name in ["account", "calendar", "region", "appearance", "import", "experimental"] {
+        for name in ["account", "calendar", "region", "appearance", "sharing", "import", "experimental"] {
             let topic = app.buttons["settings-" + name]
             XCTAssertTrue(topic.waitForExistence(timeout: 5))
             topic.click()
@@ -771,10 +790,11 @@ final class PictureTests: AppTestCase {
                 XCTAssertTrue(text("No connected calendars.", in: app).waitForExistence(timeout: 5))
                 XCTAssertTrue(app.buttons["import-files-tasks"].waitForExistence(timeout: 10))
                 takeManagement(width: 768)
+            case "sharing": takeSharing(width: 768)
             case "experimental": XCTAssertTrue(app.checkBoxes["offline-copy"].waitForExistence(timeout: 5))
             default: XCTAssertTrue(app.buttons["accent-emerald"].waitForExistence(timeout: 5))
             }
-            take("settings-" + name, width: 768)
+            if name != "sharing" { take("settings-" + name, width: 768) }
             XCTAssertEqual(back.frame.midY - (window.frame.maxY - 800), 86, accuracy: 3)
             back.click()
         }

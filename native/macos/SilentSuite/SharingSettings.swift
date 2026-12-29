@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+private enum SharingRead<Item> {
+    case loading, failed, ready([Item])
+
+    var items: [Item] {
+        if case .ready(let rows) = self { return rows }
+        return []
+    }
+
+    var didFail: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+
+    var isLoading: Bool {
+        if case .loading = self { return true }
+        return false
+    }
+}
+
+private struct SharingRow: Identifiable {
+    let list: SharingList
+    let number: Int
+    var people: SharingRead<SharingMember> = .loading
+    var invites: SharingRead<SentInvitation> = .loading
+    var id: String { list.listId }
+    var administered: Bool { list.role == .admin && !list.managed }
+
+    enum Group { case shared, checking, unknown, unshared }
+
+    var group: Group {
+        if list.managed { return .unshared }
+        if !administered || !people.items.isEmpty || !invites.items.isEmpty { return .shared }
+        // An empty result only establishes privacy if both reads succeeded.
+        if people.didFail || invites.didFail { return .unknown }
+        if people.isLoading || invites.isLoading { return .checking }
+        return .unshared
+    }
+}
+
+struct SharingSettings: View {
+    let model: AppModel
+    let state: WindowState
+
+    private struct Request: Equatable {
+        let session: SessionState
+        let owner: ObjectIdentifier
+        let generation: Int
+        let refresh: Int
+    }
+
+    @State private var refresh = 0
+    @State private var displayed: Request?
+    @State private var rows: [SharingRow] = []
+    @State private var failed = false
+    @State private var loading = true
+    @State private var showAll = false
+    @State private var expanded: String?
+
+    private var language: AppLanguage { state.language }
+    private var request: Request? {
+        guard state.area == .settings, state.settingsTopic == .sharing, !state.isSigningInAgain,
+              !model.isLocked, !model.preferences.signingOut, let session = model.session,
+              case .signedIn(_, _, _, let access, _) = session, access != .unconfirmed else { return nil }
+        return Request(session: session, owner: ObjectIdentifier(model.preferences),
+                       generation: model.listGeneration, refresh: refresh)
+    }
+
+    private func load(_ key: Request?) async {
+        @MainActor func current() -> Bool { !Task.isCancelled && key == request }
+        guard current() else { return }
+        displayed = nil
+        expanded = nil
+        showAll = false
+        rows = []
+        loading = true
+        failed = false
+        guard let key else { return }
+        let inventory = try? await model.client.sharingLists(session: key.session)
+        guard current() else { return }
+        displayed = key
+        guard let inventory else {
+            failed = true
+            loading = false
+            return
+        }
+        var counts: [ListKind: Int] = [:]
+        rows = inventory.map { list in
+            counts[list.kind, default: 0] += 1
+            return SharingRow(list: list, number: counts[list.kind, default: 1])
+        }
+        let sent = try? await model.client.sentInvitations(session: key.session)
+        guard current() else { return }
+        let grouped = sent.map { Dictionary(grouping: $0, by: \.listId) }
+        for index in rows.indices where rows[index].administered {
+            let id = rows[index].id
+            rows[index].invites = grouped.map { SharingRead.ready($0[id] ?? []) } ?? .failed
+        }
+        for index in rows.indices where rows[index].administered {
+            guard current() else { return }
+            let members = try? await model.client.sharingMembers(session: key.session, listId: rows[index].id)
+            guard current() else { return }
+            rows[index].people = members.map { SharingRead.ready($0) } ?? .failed
+        }
+        loading = false
+    }
+
+    var body: some View {
+        let key = request
+        VStack(alignment: .leading, spacing: 24) {
+            HStack(spacing: 8) {
+                Icon(.lock, 16)
+                Text(language.text("sharing.encrypted")).line(.sm, .medium)
+            }
+            .padding(.horizontal, 12).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .panel(Look.primary.opacity(0.08), line: Look.primary.opacity(0.45), radius: 8)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(language.text("Sharing")).line(.base, .semibold).accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("settings-heading-sharing")
+                Button { state.settingsTopic = .security } label: {
+                    Text(language.text("sharing.ownFingerprint")).paragraph(.xs)
+                        .foregroundStyle(Look.primaryText).underline().focusMark()
+                }
+                .buttonStyle(Bare())
+                .accessibilityIdentifier("sharing-security")
+            }
+            if let key {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        heading("sharing.shared")
+                        Spacer()
+                        Button { refresh += 1 } label: {
+                            HStack(spacing: 6) {
+                                Icon(.refreshCw, 14)
+                                Text(language.text("sharing.refresh"))
+                            }
+                        }
+                        .buttonStyle(WebButton(isSmall: true))
+                        .disabled(loading || displayed != key)
+                        .accessibilityIdentifier("sharing-refresh")
+                    }
+                    if displayed != key || (loading && rows.isEmpty) {
+                        heading("sharing.checking")
+                    } else if failed {
+                        heading("sharing.unknownMembers").accessibilityIdentifier("sharing-error")
+                    } else {
+                        groups(.shared)
+                        if !loading && rows.allSatisfy({ $0.group == .unshared }) {
+                            Text(language.text("sharing.nothingShared")).paragraph(.sm).foregroundStyle(Look.muted)
+                        }
+                    }
+                }
+                if displayed == key && !failed {
+                    if rows.contains(where: { $0.group == .checking }) {
+                        section("sharing.checking", .checking)
+                    }
+                    if rows.contains(where: { $0.group == .unknown }) {
+                        section("sharing.unknownMembers", .unknown)
+                    }
+                    let count = rows.filter { $0.group == .unshared }.count
+                    if count > 0 {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Button { showAll.toggle() } label: {
+                                HStack(spacing: 6) {
+                                    Icon(showAll ? .chevronDown : .chevronRight, 16)
+                                    Text(language.text("Not shared (\(count))")).line(.sm, .semibold)
+                                }.focusMark()
+                            }
+                            .buttonStyle(Bare())
+                            .accessibilityLabel(Text(language.text("Not shared (\(count))")))
+                            .accessibilityIdentifier("sharing-all")
+                            .accessibilityValue(Text(language.text(showAll ? "Expanded" : "Collapsed")))
+                            if showAll { groups(.unshared) }
+                        }
+                    }
+                }
+            } else {
+                heading("sharing.unknownMembers").accessibilityIdentifier("sharing-unavailable")
+            }
+        }
+        .task(id: key) { await load(key) }
+    }
+
+    private func heading(_ title: LocalizedStringResource) -> some View {
+        Text(language.text(title)).line(.sm, .semibold).accessibilityAddTraits(.isHeader)
+    }
+
+    private func section(_ title: LocalizedStringResource, _ group: SharingRow.Group) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            heading(title)
+            groups(group)
+        }
+    }
+
+    private func groups(_ group: SharingRow.Group) -> some View {
+        let kinds: [ListKind] = [.event, .contact, .task, .note]
+        let matches = rows.filter { $0.group == group }
+        return ForEach(kinds, id: \.self) { kind in
+            let items = matches.filter { $0.list.kind == kind }
+            if !items.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(language.text(label(kind, plural: true))).textCase(.uppercase)
+                        .tracking(0.5).line(.px11, .semibold).foregroundStyle(Look.muted)
+                        .padding(.leading, 4).accessibilityAddTraits(.isHeader)
+                    VStack(spacing: 0) {
+                        ForEach(items) { row in
+                            if row.id != items.first?.id { Look.border.frame(height: 1) }
+                            collection(row)
+                        }
+                    }
+                    .panel(Look.background, radius: 8)
+                }
+            }
+        }
+    }
+
+    private func label(_ kind: ListKind, plural: Bool) -> LocalizedStringResource {
+        switch kind {
+        case .event: plural ? "sharing.calendars" : "sharing.calendar"
+        case .contact: plural ? "sharing.books" : "sharing.book"
+        case .task: plural ? "sharing.tasks" : "sharing.task"
+        case .note: plural ? "sharing.notes" : "sharing.note"
+        }
+    }
+
+    private func role(_ role: SharingRole) -> String {
+        switch role {
+        case .admin: language.string("sharing.admin")
+        case .reader: language.string("sharing.readOnly")
+        case .editor: language.string("sharing.readWrite")
+        }
+    }
+
+    private func recipient(_ invite: SentInvitation) -> String {
+        invite.username.isEmpty ? language.string("sharing.unknownRecipient") : invite.username
+    }
+
+    private func summary(_ row: SharingRow) -> String {
+        if row.list.managed { return language.string("sharing.birthdaysSummary") }
+        if !row.administered { return language.string("Shared with you · \(role(row.list.role))") }
+        switch row.group {
+        case .checking: return language.string("sharing.loading")
+        case .unknown: return language.string("sharing.unknownMembers")
+        case .unshared: return language.string("sharing.onlyYou")
+        case .shared:
+            let members = row.people.items
+            let invites = row.invites.items
+            let names = members.isEmpty ? invites.map { recipient($0) } : members.map(\.username)
+            let first = names.prefix(2).joined(separator: ", ")
+            let short = names.count > 2 ? language.string("\(first) +\(names.count - 2) more") : first
+            if members.isEmpty {
+                return language.string(invites.count == 1 ? "\(short) (invite pending)" : "\(short) (invites pending)")
+            }
+            guard !invites.isEmpty else { return short }
+            let pending = invites.count == 1 ? language.string("sharing.onePending")
+                : language.string("\(invites.count) invites pending")
+            return short + " · " + pending
+        }
+    }
+
+    // A positive result in one list can establish sharing even if the other read failed.
+    private func incompleteRead(_ row: SharingRow) -> String {
+        guard row.administered, row.group == .shared else { return "" }
+        if row.people.didFail { return " · " + language.string("sharing.unknownOthers") }
+        if row.invites.didFail { return " · " + language.string("sharing.unknownInvites") }
+        if row.people.isLoading { return " · " + language.string("sharing.loading") }
+        return ""
+    }
+
+    @ViewBuilder private func collection(_ row: SharingRow) -> some View {
+        let fallback = language.string(label(row.list.kind, plural: false)) + (row.number > 1 ? " \(row.number)" : "")
+        let name = row.list.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? fallback : row.list.name
+        let open = expanded == row.id
+        let description = summary(row) + incompleteRead(row)
+        Button { expanded = open ? nil : row.id } label: {
+            HStack(spacing: 8) {
+                Text(verbatim: name).line(.sm, .medium).lineLimit(1)
+                Text(verbatim: description).line(.xs).foregroundStyle(Look.muted).lineLimit(1)
+                Spacer(minLength: 0)
+                Icon(open ? .chevronDown : .chevronRight, 16).foregroundStyle(Look.muted)
+            }
+            .padding(.horizontal, 12).frame(minHeight: 40)
+            .contentShape(.rect).focusMark()
+        }
+        .buttonStyle(Bare())
+        .accessibilityLabel(Text(verbatim: name + " · " + description))
+        .accessibilityValue(Text(language.text(open ? "Expanded" : "Collapsed")))
+        .accessibilityIdentifier("sharing-row-" + row.id)
+        if open {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: name).paragraph(.sm, .medium)
+                if row.list.managed {
+                    Text(language.text("sharing.birthdays")).paragraph(.sm)
+                } else if !row.administered {
+                    Text(language.text("Shared with you · \(role(row.list.role)). Only its admins can change who has access."))
+                        .paragraph(.sm).accessibilityIdentifier("sharing-incoming")
+                } else {
+                    heading("sharing.people")
+                    Text(verbatim: language.string("sharing.you") + " · " + role(.admin)).paragraph(.sm)
+                    ForEach(Array(row.people.items.enumerated()), id: \.offset) { _, member in
+                        Text(verbatim: member.username + " · " + role(member.role)).paragraph(.sm)
+                    }
+                    if row.people.didFail {
+                        Text(language.text("sharing.unknownOthers")).paragraph(.sm).foregroundStyle(Look.dangerText)
+                            .accessibilityIdentifier("sharing-members-error")
+                    } else if row.people.isLoading {
+                        Text(language.text("sharing.loading")).paragraph(.sm)
+                    }
+                    if !row.invites.items.isEmpty || row.invites.didFail || row.invites.isLoading {
+                        heading("sharing.invitesYouSent")
+                        ForEach(row.invites.items, id: \.invitationId) { invite in
+                            Text(verbatim: recipient(invite) + " · " + role(invite.role)).paragraph(.sm)
+                        }
+                        if row.invites.didFail {
+                            Text(language.text("sharing.unknownInvites")).paragraph(.sm).foregroundStyle(Look.dangerText)
+                                .accessibilityIdentifier("sharing-invites-error")
+                        } else if row.invites.isLoading {
+                            Text(language.text("sharing.loading")).paragraph(.sm)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.bottom, 12)
+        }
+    }
+}

@@ -750,6 +750,94 @@ final class SettingsPageTests: AppTestCase {
         XCTAssertFalse(trial.exists)
     }
 
+    func testSharingByKeyboard() {
+        let app = launchDemo(arguments: ["--narrow-window"])
+        app.buttons["Settings"].firstMatch.click()
+        app.buttons["settings-sharing"].click()
+        let all = app.buttons["sharing-all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(all.wait(for: \.label, toEqual: "Not shared (8)", timeout: 10))
+        func activate(_ id: String) {
+            for _ in 0..<45 {
+                if app.debugDescription.split(separator: "\n").contains(where: {
+                    $0.contains("Keyboard Focused") && $0.contains("identifier: '\(id)'")
+                }) {
+                    app.typeKey(.space, modifierFlags: [])
+                    return
+                }
+                app.typeKey(.tab, modifierFlags: [])
+            }
+            XCTFail("Could not reach \(id) with Tab")
+        }
+        let personal = app.buttons["sharing-row-personal"]
+        XCTAssertFalse(personal.exists)
+        activate("sharing-row-holidays")
+        let detail = app.staticTexts["sharing-incoming"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Leave"].exists)
+        activate("sharing-row-holidays")
+        XCTAssertTrue(detail.waitForNonExistence(timeout: 5))
+        activate("sharing-all")
+        XCTAssertTrue(personal.waitForExistence(timeout: 5))
+        XCTAssertEqual(personal.label, "Personal · Only you")
+        activate("sharing-row-personal")
+        XCTAssertTrue(text("You · Admin", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Invite"].exists)
+        app.buttons["sharing-refresh"].click()
+        XCTAssertTrue(personal.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(all.wait(for: \.label, toEqual: "Not shared (8)", timeout: 10))
+        app.buttons["sharing-security"].click()
+        XCTAssertTrue(app.staticTexts["Account fingerprint"].waitForExistence(timeout: 5))
+        XCTAssertFalse(all.exists)
+    }
+
+    func testSharingReadsStayWithTheConfirmedLogin() {
+        let app = launchDemo()
+        let all = app.buttons["sharing-all"]
+        let incoming = app.buttons["sharing-row-holidays"]
+        let refresh = app.buttons["sharing-refresh"]
+        func open(_ username: String) {
+            app.typeKey("1", modifierFlags: [.command, .option])
+            changeAccount(to: username, in: app)
+            app.typeKey(",", modifierFlags: .command)
+            app.buttons["settings-sharing"].click()
+        }
+        open("read-only")
+        XCTAssertTrue(all.waitForExistence(timeout: 5))
+        XCTAssertTrue(all.wait(for: \.label, toEqual: "Not shared (8)", timeout: 10))
+        all.click()
+        let personal = app.buttons["sharing-row-personal"]
+        XCTAssertTrue(personal.waitForExistence(timeout: 5))
+        XCTAssertTrue(personal.wait(for: \.label, toEqual: "Personal · Only you", timeout: 5))
+        refresh.click()
+        open("offline")
+        XCTAssertTrue(refresh.waitForExistence(timeout: 5))
+        XCTAssertTrue(refresh.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertEqual(incoming.label, "Team holidays · Shared with you · Read-only")
+        XCTAssertFalse(all.exists)
+        XCTAssertEqual(personal.label, "Personal · Couldn’t check who has access")
+        personal.click()
+        XCTAssertTrue(app.staticTexts["sharing-members-error"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["sharing-invites-error"].exists)
+        refresh.click()
+        XCTAssertTrue(app.staticTexts["sharing-members-error"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(refresh.waitForExistence(timeout: 5))
+        XCTAssertTrue(refresh.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        XCTAssertFalse(all.exists)
+        open("unconfirmed")
+        XCTAssertTrue(app.descendants(matching: .any)["sharing-unavailable"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(refresh.exists)
+        XCTAssertFalse(incoming.exists)
+        XCTAssertFalse(personal.exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        changeAccount(to: "locked", shows: nil, in: app)
+        XCTAssertTrue(app.buttons["Try Again"].waitForExistence(timeout: 5))
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertFalse(app.buttons["settings-sharing"].exists)
+        XCTAssertFalse(incoming.exists)
+    }
+
     func testSubscriptionOnlyForHostedAccount() {
         let app = launchDemo()
         changeAccount(to: "hosted", in: app)

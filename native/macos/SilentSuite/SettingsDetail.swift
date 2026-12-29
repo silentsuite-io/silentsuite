@@ -93,7 +93,7 @@ struct SettingsDetail: View {
                     webLink()
                 }
             case .sharing:
-                heading("Sharing", "Manage invitations and members in the web app.")
+                SharingSettings(model: model, state: state)
                 webLink()
             case .import:
                 if guiding, let account = model.account, canGuide {
