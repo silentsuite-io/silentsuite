@@ -487,8 +487,7 @@ release_has_self_host_assets() {
 candidate_tags() {
   # Newest-first umbrella tags. Component releases (bridge-vX, vX-android, ...)
   # are filtered out; the same convention the other installers use.
-  curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=20" 2>/dev/null \
-    | grep -E '"tag_name":' \
+  grep -E '"tag_name":' <<< "$1" \
     | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/' \
     | grep -vE '^(bridge|android|server|web)-|-(bridge|android|server|web)$' || true
 }
@@ -524,6 +523,12 @@ if [ -n "$REQUESTED_VERSION" ] || [ -n "${SILENTSUITE_VERSION:-}" ]; then
   fi
 else
   echo "Looking for the newest published release with self-host assets..."
+  # A failed lookup must not read as an empty list of releases.
+  if ! RELEASES="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=20" 2>/dev/null)"; then
+    echo "ERROR: could not look up SilentSuite releases on GitHub." >&2
+    echo "       Check your connection, or try again in an hour if GitHub limits your address." >&2
+    exit 1
+  fi
   while read -r candidate; do
     [ -n "$candidate" ] || continue
     is_release_tag "$candidate" || continue
@@ -537,7 +542,7 @@ else
       break
     fi
   done <<EOF
-$(candidate_tags)
+$(candidate_tags "$RELEASES")
 EOF
 fi
 

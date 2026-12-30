@@ -551,7 +551,17 @@ def test_a_release_without_self_host_assets_is_not_installable(workspace):
     assert "no published SilentSuite release with self-host assets" in result.stderr
 
 
+def test_an_unreachable_release_list_is_not_reported_as_empty(workspace):
+    result = run_installer(workspace, "--stage-only", str(workspace["root"] / "staged"))
+
+    assert result.returncode != 0
+    assert "could not look up SilentSuite releases on GitHub" in result.stderr
+    assert "no published SilentSuite release" not in result.stderr
+
+
 def test_there_is_no_branch_fallback(workspace):
+    workspace["release"].put(f"{API}/releases?per_page=20", "[]\n")
+
     result = run_installer(workspace, "--stage-only", str(workspace["root"] / "staged"))
 
     assert result.returncode != 0
