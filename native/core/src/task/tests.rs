@@ -16,6 +16,48 @@ fn draft(content: &str) -> TaskDraft {
     Task::read(content).unwrap().draft("list")
 }
 
+#[test]
+fn due_clock_converts_only_a_plain_start_or_midnight() {
+    let zone = Some("Europe/Berlin");
+    let mut typed = full();
+    editor_dates(&mut typed, None, false).unwrap();
+    assert_eq!(typed.start, Some(at(2026, 3, 18, 0, zone)));
+    assert_eq!(draft(&created(&typed)), typed);
+    let before = typed.clone();
+    typed.due = Some(on(2026, 3, 20));
+    editor_dates(&mut typed, Some(&before), false).unwrap();
+    assert_eq!(typed.start, Some(on(2026, 3, 18)));
+    let mut imported = before.clone();
+    imported.start = Some(at(2026, 3, 18, 12, zone));
+    let mut edit = imported.clone();
+    edit.due = typed.due;
+    assert!(editor_dates(&mut edit, Some(&imported), false).is_err());
+    edit.due = None;
+    editor_dates(&mut edit, Some(&imported), false).unwrap();
+    assert_eq!(edit.start, imported.start);
+}
+
+#[test]
+fn due_clock_preserves_repeating_anchors_and_untouched_mixed_dates() {
+    let mut old = full();
+    let mut edit = old.clone();
+    edit.title = "Renamed".to_owned();
+    editor_dates(&mut edit, Some(&old), false).unwrap();
+    assert_eq!(edit.start, old.start);
+    old.start = None;
+    assert!(editor_dates(&mut edit, Some(&old), true).is_err());
+    old.due = Some(on(2026, 3, 20));
+    edit.start = None;
+    assert!(editor_dates(&mut edit, Some(&old), true).is_err());
+    old.due = None;
+    old.start = Some(at(2026, 3, 18, 0, None));
+    edit.start.clone_from(&old.start);
+    editor_dates(&mut edit, Some(&old), true).unwrap();
+    assert_eq!(edit.start, old.start);
+    edit.due = Some(on(2026, 3, 20));
+    assert!(editor_dates(&mut edit, Some(&old), true).is_err());
+}
+
 fn on(year: i32, month: i32, day: i32) -> TaskDate {
     TaskDate::Day {
         on: CivilDate { year, month, day },

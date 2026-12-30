@@ -5,7 +5,7 @@ use super::waiting::Edit;
 use super::{Content, FakeAccount};
 use crate::days::*;
 use crate::lists::{sort_tasks, task_group, Search};
-use crate::task::checked;
+use crate::task::{checked, editor_dates};
 use crate::types::*;
 use crate::Result;
 
@@ -113,7 +113,8 @@ impl FakeAccount {
     ) -> Result<SaveResult> {
         self.require_writable(&draft.list_id)?;
         let replaces = self.replaced(replaces)?;
-        let draft = checked(draft)?;
+        let mut draft = checked(draft)?;
+        editor_dates(&mut draft, None, false)?;
         if self.is_still_there(replaces.as_deref())? {
             return Ok(SaveResult::Conflict);
         }
@@ -145,7 +146,9 @@ impl FakeAccount {
             return Err(CoreError::NotFound);
         }
         self.require_writable(&draft.list_id)?;
-        task.draft = checked(draft)?;
+        let mut draft = checked(draft)?;
+        editor_dates(&mut draft, Some(&task.draft), task.repeats)?;
+        task.draft = draft;
         let item_id = task_id.to_owned();
         Ok(match self.write(edit(id, Some(task_id), task), None)? {
             SaveResult::Saved => MoveResult::Saved { item_id },
@@ -164,7 +167,7 @@ impl FakeAccount {
     ) -> Result<SaveResult> {
         let found = self.writable_task(task_id, revision)?;
         let replaces = self.replaced(replaces)?;
-        let draft = checked(draft)?;
+        let mut draft = checked(draft)?;
         let Some((id, mut task)) = found else {
             return Ok(SaveResult::Conflict);
         };
@@ -173,6 +176,7 @@ impl FakeAccount {
                 detail: "a task cannot move to another list yet".to_owned(),
             });
         }
+        editor_dates(&mut draft, Some(&task.draft), task.repeats)?;
         task.draft = draft;
         self.write(edit(id, Some(task_id), task), replaces)
     }

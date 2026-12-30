@@ -163,7 +163,8 @@ impl RealAccount {
         let content = if before == draft {
             opened.text.clone()
         } else {
-            let typed = crate::task::checked(draft.clone())?;
+            let mut typed = crate::task::checked(draft.clone())?;
+            crate::task::editor_dates(&mut typed, Some(&before), details.repeats)?;
             with_stamp(|stamp| crate::task::update(&opened.text, &typed, stamp))?
         };
         let item = open.new_item(target, content)?;
