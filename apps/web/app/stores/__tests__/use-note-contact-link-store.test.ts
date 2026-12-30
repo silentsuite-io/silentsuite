@@ -443,6 +443,27 @@ describe('private links experiment', () => {
     expect(privateLinkTimeline(pair.note).map(row => row.ref)).toEqual([pair.contact])
   })
 
+  it('keeps a move in this session until write access returns without queuing a warning', async ({ onTestFinished }) => {
+    vi.stubGlobal('crypto', webcrypto)
+    onTestFinished(installLocks())
+    await ensureFingerprint('account-a')
+    await ensureEncryptedEnvelope(getAccountEpoch(), 'account-a')
+    useExperimentalStore.setState({ privateLinksAccounts: ['account-a'] })
+    await start()
+    useAuthStore.setState({ canWrite: () => false })
+    const destination = { collectionUid: 'moved', itemUid: 'copy' }
+    noteContactLinkMoveCommitted({ epoch: getAccountEpoch(), domain: 'calendar', source: event, destination })
+    await useNoteContactLinkStore.getState().refresh()
+    expect(await getAll()).toEqual([])
+    expect(transport.remapNote).not.toHaveBeenCalled()
+    useAuthStore.setState({ canWrite: () => true })
+    await useNoteContactLinkStore.getState().refresh()
+    expect(transport.remapNote).toHaveBeenCalledWith(event, destination)
+    await useNoteContactLinkStore.getState().refresh()
+    expect(transport.remapNote).toHaveBeenCalledTimes(1)
+    expect(await getAll()).toEqual([])
+  })
+
   it('applies a confirmed calendar move before replaying an offline link', async ({ onTestFinished }) => {
     vi.stubGlobal('crypto', webcrypto)
     onTestFinished(installLocks())
