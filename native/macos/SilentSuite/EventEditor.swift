@@ -24,6 +24,7 @@ struct EventEditor: View {
     @State private var outsideGridRevision: String?
     @State private var isAskingToDelete = false
     @FocusState private var isTitleFocused: Bool
+    @FocusState private var isCancelFocused: Bool
 
     init(model: AppModel, state: WindowState, target: EditorTarget) {
         self.target = target
@@ -57,12 +58,14 @@ struct EventEditor: View {
         EditorFrame(editor: editor, isFilled: form != nil, canSave: form?.canSave == true && (!moving || moveAction != nil),
                     hasTyped: form.map { !$0.validSchedule || $0.draft != filled } ?? false,
                     isStored: details != nil, save: askOrSave, delete: askToDelete, reload: reload,
-                    adopt: findSaved, eventSummary: summary, movingEvent: moving, connectedEvent: connected,
+                    adopt: findSaved, eventHeader: (summary, $isCancelFocused),
+                    movingEvent: moving, connectedEvent: connected,
                     birthdayEvent: birthdayEvent) {
             if !lostConnection, let form = Binding($form) {
                 EventFields(model: editor.model, form: form, original: filled?.span, calendars: shownCalendars,
                             storedID: details?.draft.calendarId, canMove: canMove, connected: connected,
-                            isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused)
+                            isScheduleReset: isScheduleReset, isTitleFocused: $isTitleFocused,
+                            isCancelFocused: $isCancelFocused)
             }
         }
         .disabled(question != nil)
@@ -479,6 +482,7 @@ private struct EventFields: View {
     let connected: Bool
     let isScheduleReset: Bool
     @FocusState.Binding var isTitleFocused: Bool
+    @FocusState.Binding var isCancelFocused: Bool
     @State private var conversionFailed = false
     @FocusState private var zoneFocused: Bool
 
@@ -509,6 +513,13 @@ private struct EventFields: View {
                 VStack(alignment: .leading, spacing: 12) {
                     heading(.alignLeft, "Notes")
                     TextField("Notes", text: $form.notes, axis: .vertical)
+                        // With Done disabled on a new event, Tab otherwise wraps
+                        // inside the scroll view and skips the only header action.
+                        .onKeyPress(keys: [.tab], phases: .down) { key in
+                            guard key.modifiers.isEmpty, storedID == nil, !form.canSave else { return .ignored }
+                            isCancelFocused = true
+                            return .handled
+                        }
                         .lineLimit(3...8)
                         .textFieldStyle(.plain)
                         .padding(12)

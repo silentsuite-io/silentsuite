@@ -80,7 +80,7 @@ struct FreePlanChoices: View {
             // The window is disabled during a write. Wait for the refreshed controls
             // and follow the same note even if sync has reordered the list.
             guard let target = restoreFocus, let snapshot = account.choices, snapshot.id == readyID else { return }
-            await Task.yield()
+            await KeyUse.afterViewUpdate()
             guard !Task.isCancelled, restoreFocus == target else { return }
             guard snapshot.id == readyID else { return }
             restoreFocus = nil

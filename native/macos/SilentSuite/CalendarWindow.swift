@@ -462,12 +462,13 @@ struct EndedMessage: View {
     private func link(_ topic: SettingsTopic, _ label: LocalizedStringResource) -> some View {
         let owner = model.preferences
         let session = model.session
-        return Button {
+        func open() {
             guard state.canOpenAccountSettings(model), model.preferences === owner,
                   model.session == session, model.endedNotice == notice else { return }
             state.area = .settings
             state.settingsTopic = topic
-        } label: {
+        }
+        return Button(action: open) {
             if topic == .subscription {
                 Text(state.language.text(label)).line(.sm, .semibold)
                     .foregroundStyle(Color(light: 0xffffff, dark: 0x451a03))
@@ -481,6 +482,10 @@ struct EndedMessage: View {
             } else {
                 Text(state.language.text(label))
             }
+        }
+        .onKeyPress(.return) {
+            open()
+            return .handled
         }
         .disabled(!state.canOpenAccountSettings(model) ||
                   (state.area == .settings && state.settingsTopic == topic))

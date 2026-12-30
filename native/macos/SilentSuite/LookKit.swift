@@ -201,6 +201,14 @@ final class KeyUse {
     static let shared = KeyUse()
     private(set) var isOn = false
 
+    // A task yield can resume inside the update that removes the old responder.
+    // Queue the focus request behind that update so AppKit sees the new controls.
+    static func afterViewUpdate() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
     private init() {
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown]) { event in
             let isKey = event.type == .keyDown

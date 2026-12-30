@@ -65,7 +65,9 @@ struct PlanningPanel: View {
             if editing { cancel() }
         }
         .onChange(of: plan.refresh) {
-            if plan.open && KeyUse.shared.isOn { focus = .filter }
+            DispatchQueue.main.async {
+                if plan.open && !state.planningBusy && plan.armed == nil && KeyUse.shared.isOn { focus = .filter }
+            }
         }
         .onChange(of: dragging) {
             if dragging {
@@ -137,7 +139,12 @@ struct PlanningPanel: View {
                         reader.scrollTo(id)
                         focus = .date
                     } else if let previous, !state.planningBusy, state.editor == nil, state.listEditing.field == nil {
-                        focus = .place(previous)
+                        // The Place button replaces Cancel as the date field disappears.
+                        DispatchQueue.main.async {
+                            guard plan.armed == nil, !state.planningBusy, plan.canPlace(model, state),
+                                  state.editor == nil, state.listEditing.field == nil else { return }
+                            focus = .place(previous)
+                        }
                     }
                 }
             }

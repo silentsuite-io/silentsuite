@@ -5,13 +5,13 @@ import XCTest
 /// walk needs "Keyboard navigation" of System Settings, which native-macos.yml turns on: without it
 /// the Tab key only goes to text fields and lists.
 final class KeyboardTests: AppTestCase {
-    private func waitForFocus(_ id: String) {
+    private func waitForFocus(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(5)
         repeat {
             if controls().contains(where: { $0.hasFocus && $0.text.contains(id) }) { return }
         } while Date() < deadline
         let actual = controls().filter(\.hasFocus).map(\.text)
-        XCTFail("Expected keyboard focus on \(id), found \(actual)")
+        XCTFail("Expected keyboard focus on \(id), found \(actual)", file: file, line: line)
     }
 
     func testPlaceOnWeekByKeyboard() {
@@ -70,8 +70,11 @@ final class KeyboardTests: AppTestCase {
         XCTAssertTrue(app.buttons["Expand sidebar"].waitForExistence(timeout: 5))
         let trial = app.buttons["trial-status"]
         XCTAssertTrue(trial.waitForExistence(timeout: 5))
+        XCTAssertTrue(trial.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         XCTAssertEqual(trial.label, "Free trial, 3 days left. Subscription details")
-        // A month of events can add more than 45 stops. Walk back toward the sidebar.
+        // Start on the tools side of the month grid, independent of the last click.
+        app.typeKey("f", modifierFlags: .command)
+        waitForFocus("search")
         for _ in 0..<(controls().count + 10) {
             if controls().contains(where: { $0.hasFocus && $0.text.contains("trial-status") }) { break }
             app.typeKey(.tab, modifierFlags: .shift)

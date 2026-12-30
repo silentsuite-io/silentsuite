@@ -145,7 +145,7 @@ struct EditorFrame<Fields: View>: View {
     /// item, so that the next save changes it, and then takes `keptID` away. Until then a save goes on
     /// naming the kept change, which the core refuses: one that names none would make a second item.
     let adopt: () async -> Void
-    var eventSummary: String? = nil
+    var eventHeader: (summary: String, cancel: FocusState<Bool>.Binding)? = nil
     var movingEvent = false
     var connectedEvent = false
     var birthdayEvent: EventDetails? = nil
@@ -158,8 +158,8 @@ struct EditorFrame<Fields: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let eventSummary {
-                eventHeader(eventSummary).focusSection()
+            if let eventHeader {
+                eventActions(eventHeader.summary, cancel: eventHeader.cancel).focusSection()
                 Look.border.frame(height: 1)
                 if let birthdayEvent {
                     BirthdayContactLink(editor: editor, event: birthdayEvent)
@@ -187,12 +187,12 @@ struct EditorFrame<Fields: View>: View {
             if let problem = editor.problem {
                 problemBar(problem)
             }
-            if eventSummary == nil && !taskEditor {
+            if eventHeader == nil && !taskEditor {
                 Look.border.frame(height: 1)
                 buttons
             }
         }
-        .frame(width: taskEditor ? 512 : eventSummary == nil ? 460 : 672, height: sheetHeight)
+        .frame(width: taskEditor ? 512 : eventHeader == nil ? 460 : 672, height: sheetHeight)
         .background(Look.background)
         .sheet(isPresented: $isSigningIn) {
             SignInView(model: editor.model, state: editor.window, editing: true,
@@ -220,7 +220,7 @@ struct EditorFrame<Fields: View>: View {
     private var sheetHeight: CGFloat {
         let available = max(440, (NSScreen.main?.visibleFrame.height ?? 800) - 88)
         if taskEditor { return min(584, available) }
-        return eventSummary == nil ? 540 : min(704, available)
+        return eventHeader == nil ? 540 : min(704, available)
     }
 
     private var canSend: Bool { editor.canEdit && !editor.model.hasEnded && !isCovered }
@@ -273,13 +273,14 @@ struct EditorFrame<Fields: View>: View {
         }
     }
 
-    private func eventHeader(_ summary: String) -> some View {
+    private func eventActions(_ summary: String, cancel: FocusState<Bool>.Binding) -> some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
                 if editor.canWrite {
                     Button("Cancel") { dismiss() }
                         .buttonStyle(WebButton(kind: .quiet))
                         .keyboardShortcut(.cancelAction)
+                        .focused(cancel)
                         .disabled(editor.isBusy || isCovered)
                 }
             }

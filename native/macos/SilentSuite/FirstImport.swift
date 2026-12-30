@@ -158,9 +158,9 @@ struct FirstImportView: View {
         }
         .background(Look.background)
         .disabled(model.importID != nil)
+        .defaultFocus($sourceFocused, true, priority: .userInitiated)
         .task(id: files || model.importID != nil) {
-            // Wait for the overlay to join the key loop before requesting focus.
-            await Task.yield()
+            await KeyUse.afterViewUpdate()
             guard !Task.isCancelled, !files, model.importID == nil else { return }
             sourceFocused = true
         }

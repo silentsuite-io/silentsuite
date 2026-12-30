@@ -134,7 +134,13 @@ struct ContactCard: View {
         if !draft.emails.isEmpty {
             section(.mail, "Email") {
                 ForEach(Array(draft.emails.enumerated()), id: \.offset) { _, row in
-                    field(RowKind.name(row.kind)) { link("mailto", row.value, row.value) }
+                    let kind = RowKind.name(row.kind)
+                    field(kind) {
+                        link("mailto", row.value, row.value)
+                            .accessibilityLabel(Text(verbatim: kind + ", " + language.string("Email address")))
+                            .accessibilityValue(Text(verbatim: row.value))
+                            .accessibilityIdentifier(row.value)
+                    }
                 }
             }
         }
