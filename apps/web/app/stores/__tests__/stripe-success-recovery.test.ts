@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../use-auth-store'
 import { createElement } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
+import { act, screen } from '@testing-library/react'
 
 vi.mock('@/app/lib/config', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/config')>(),
