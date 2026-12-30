@@ -31,7 +31,7 @@ internal object LogExcerpt {
     // {n}: a count, {b}: true or false, {c}: a name from code, such as an exception type. Only the code that wrote
     // the listed text can have filled them, because an entry never spans two lines.
     private val placeholders = mapOf(
-        "{n}" to "[0-9]{1,7}", "{b}" to "(?:true|false)", "{c}" to "[A-Za-z][A-Za-z0-9_.$]{0,120}",
+        "{n}" to "[0-9]{1,7}", "{b}" to "(?:true|false)", "{c}" to "[A-Za-z][A-Za-z0-9_.$-]{0,120}",
     )
     private val placeholder = Regex("\\{[nbc]\\}")
     private val listed: Pair<Set<String>, List<Regex>> by lazy {
@@ -47,7 +47,8 @@ internal object LogExcerpt {
 
     private fun message(text: String): String {
         val (fixed, patterns) = listed
-        return if (text in fixed || patterns.any { it.matches(text) }) text else PlainTextFormatter.WITHHELD
+        // The contract takes no "$" in a message, and one refused line refuses the whole log. A nested class has one in its name.
+        return if (text in fixed || patterns.any { it.matches(text) }) text.replace('$', '.') else PlainTextFormatter.WITHHELD
     }
 
     fun line(raw: String): String? {

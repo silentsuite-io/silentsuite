@@ -44,7 +44,7 @@ Diagnostic info never includes:
 
 One tap on **Send log** sends the log to SilentSuite support. You then see **Sent** and a short reference code, such as `K7Q-4MX`, that you can quote in an email. Nothing is sent without that tap.
 
-- **Android:** **Settings → Advanced → Send log**, while **Log to file** is on. The app sends the end of its log: times, the part of the app that wrote each line, messages with fixed wording and the type and place of errors. Any other text is left out, so the log holds no names, addresses, item contents, account names or server addresses.
+- **Android:** **Settings → Diagnostics → Send log**, while **Log to file** is on. The app sends the end of its log: times, the part of the app that wrote each line, messages with fixed wording and the type and place of errors. Any other text is left out, so the log holds no names, addresses, item contents, account names or server addresses.
 - **Web and desktop:** **Settings → Report a problem → Send log**. It sends the activity log and sync details described below, with the diagnostic info.
 
 If it can't be sent, try again, or use **Share log** (Android) or **Email instead** (web).
@@ -52,7 +52,6 @@ If it can't be sent, try again, or use **Share log** (Android) or **Email instea
 ## Include log
 
 On Android, a problem report has an **Include log** switch while **Log to file** is on. It adds the same text as **Send log**, and the confirmation before sending shows it in full.
-
 
 The web app keeps a short activity log in your browser. It records sync and list-loading problems, and when sync recovers. Each entry has a fixed event code such as `sync_failed` or `calendar_load_failed`, the app version, how many times the event happened, and roughly how many hours ago, rounded to the hour. The log keeps up to 128 entries from the last seven days.
 

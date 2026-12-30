@@ -1,6 +1,6 @@
 # Log texts that a sent log may contain. Everything else becomes "(text withheld)"; see LogExcerpt.
 # List a text here only when no account, server or item value can be part of it.
-# {n} is a count, {b} is true or false, {c} is a name from code. LogExcerptTest names missing fixed texts.
+# {n} is a count, {b} is true or false, {c} is a name from code or a plan status. LogExcerptTest names missing fixed texts.
 A Notes delete notice could not be saved
 A WiFi network name is saved and cannot be checked, stopping
 A cached notebook could not be read: {c}

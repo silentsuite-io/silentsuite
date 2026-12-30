@@ -61,10 +61,12 @@ class LogExcerptTest {
     @Test
     fun everyListedMessageIsSentAsWrittenAndFitsTheContract() {
         assertEquals(messages.sorted().distinct().size, messages.size)
-        for (message in messages) {
-            val written = message.replace("{n}", "12").replace("{b}", "true").replace("{c}", "java.io.IOException")
-            assertEquals(entry(written), LogExcerpt.line(entry(written)))
-            assertOnTheWire(listOf(entry(written)))
+        for (message in messages) for (name in listOf("java.io.IOException", "no-active-calendar",
+            "io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy\$ClientCertificateFailure", "a.B$".padEnd(121, 'x'))) {
+            val written = message.replace("{n}", "1234567").replace("{b}", "true").replace("{c}", name)
+            val sent = LogExcerpt.line(entry(written))
+            assertEquals(entry(written.replace('$', '.')), sent)
+            assertOnTheWire(listOf(sent!!))
         }
     }
 

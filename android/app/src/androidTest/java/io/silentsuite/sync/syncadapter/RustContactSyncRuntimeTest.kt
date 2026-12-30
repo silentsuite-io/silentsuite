@@ -495,7 +495,6 @@ class RustContactSyncRuntimeTest {
         assertTrue(sent.rows.none { it.pending })
     }
 
-    /** Times whole first downloads. `-e listingEvents 500` sets the size. See [RustSyncFixture.timedOrder]. */
     /** Some systems grant the contacts permission but show the app an empty store and refuse its writes. */
     @Test fun aStoreThatHidesItsContactsDeletesNothingOnTheServer() {
         val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), card("Grace"), group("Team", "Ada"))
@@ -516,6 +515,7 @@ class RustContactSyncRuntimeTest {
         assertEquals(filled.rows.size + 1, shown.rows.size)
     }
 
+    /** Times whole first downloads. `-e listingEvents 500` sets the size. See [RustSyncFixture.timedOrder]. */
     @Test fun aLargeAddressBookMatchesAndReportsItsTimes() {
         val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
         val remote = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
