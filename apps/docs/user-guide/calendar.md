@@ -76,8 +76,7 @@ When you edit or delete one occurrence of a recurring event, SilentSuite asks wh
 
 SilentSuite can show your contacts' birthdays in a calendar named Birthdays. On the hosted service, this feature requires Premium. It is off until you turn it on, and the choice applies to the whole account:
 
-- Web app and Android web home: **Settings → Extras → Birthdays calendar**.
-- Classic Android overview: the account's **Settings → Sync → Birthdays calendar**.
+- Web and Android apps: **Settings → Extras → Birthdays calendar**.
 - Bridge: the **Birthdays calendar** card in the dashboard, with one checkbox per account.
 
 Turn it on in one place and your other devices show it after their next sync.
