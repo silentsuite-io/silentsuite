@@ -627,6 +627,7 @@
     "mapTitle": "Contacts map",
     "showCities": "Show cities",
     "planningTitle": "Planning view",
+    "privateLinks": "Link events, tasks, notes and contacts",
     "noteImport": "Import Markdown notes",
     "googleTasks": "Import Google Tasks",
     "googleImport": "Import from Google",

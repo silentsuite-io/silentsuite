@@ -5,7 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { admitCollections, collectionKeyFingerprints, setCollectionKeyPinStore } from './collection-key-pins.js';
 import { COLLECTION_TYPE_NOTE_CONTACT_LINKS as COLLECTION_TYPE } from './constants.js';
-import { createNoteContactLinkTransport } from './note-contact-links.js';
+import { createNoteContactLinkTransport, exportPrivateLinks, importPrivateLinks } from './note-contact-links.js';
 import { inviteToCollection } from './sharing.js';
 import { noteContactPairKey, serializeNoteContactRecord } from '../models/note-contact-link.js';
 import type { NoteContactPair, NoteContactRef } from '../models/note-contact-link.js';
@@ -271,6 +271,28 @@ describe('private Notes–Contacts Etebase transport', () => {
     await expect(inviteToCollection(account, root, 'friend@example.invalid', new Uint8Array(32), 'readOnly'))
       .rejects.toThrow('Private link collections cannot be shared');
     expect(invitationManager).not.toHaveBeenCalled();
+  });
+
+  it('keeps new pairs invisible to old readers and follows moves on either end', async () => {
+    const account = fixtureAccount();
+    const server = memoryServer();
+    const old = server.connect(account).transport;
+    const graph = createNoteContactLinkTransport(account, permissiveGates, 'all');
+    await old.setLinked(pair, true);
+    expect(await graph.read()).toEqual([]);
+    const a = reference('a', 'event');
+    const b = reference('b', 'task');
+    const c = reference('c', 'event');
+    expect(await graph.setLinked({ note: b, contact: a }, true)).toEqual([{ note: a, contact: b }]);
+    expect(await old.read()).toEqual([pair]);
+    expect(await graph.remapNote(a, c)).toEqual([{ note: b, contact: c }]);
+    expect(await graph.remapNote(c, a)).toEqual([{ note: a, contact: b }]);
+    const other = await Etebase.Account.restore(await account.save());
+    server.connect(other);
+    await createNoteContactLinkTransport(other, permissiveGates, 'all').setLinked({ note: b, contact: a }, false);
+    expect(await graph.read()).toEqual([]);
+    await expect(graph.setLinked({ note: b, contact: b }, true)).rejects.toThrow();
+    expect(await old.read()).toEqual([pair]);
   });
 
   it('creates only on explicit Link, restores scoped pairs across sessions, and retains an idempotent unlink', async () => {
@@ -676,4 +698,33 @@ describe('private Notes–Contacts Etebase transport', () => {
     expect(server.rootUploads).toEqual([]);
     expect(server.transactions).toEqual([]);
   });
+});
+
+it('restores encrypted links only for the owner and only through explicit import mappings', () => {
+  const account = fixtureAccount();
+  const bytes = exportPrivateLinks(account, [pair, anotherPair]);
+  expect(new TextDecoder().decode(bytes)).not.toContain(pair.note.itemUid);
+  expect(() => importPrivateLinks(fixtureAccount(7), bytes, ref => ref)).toThrow();
+  const destination = reference('moved', 'copy');
+  const restored = importPrivateLinks(account, bytes, ref =>
+    ref.itemUid === pair.note.itemUid ? destination : ref.itemUid === pair.contact.itemUid ? ref : undefined);
+  expect(restored).toEqual([{ note: destination, contact: pair.contact }]);
+});
+
+it('converges when two devices first link the same records from opposite ends', async () => {
+  const account = fixtureAccount();
+  const other = await Etebase.Account.restore(await account.save());
+  const server = memoryServer();
+  server.connect(account);
+  server.connect(other);
+  const a = createNoteContactLinkTransport(account, permissiveGates, 'all');
+  const b = createNoteContactLinkTransport(other, permissiveGates, 'all');
+  server.hooks.beforeUpload = releaseTogether();
+  server.hooks.beforeTransaction = releaseTogether();
+  const event = reference('calendar', 'master');
+  const task = reference('tasks', 'task');
+  await Promise.all([a.setLinked({ note: event, contact: task }, true), b.setLinked({ note: task, contact: event }, true)]);
+  expect(await a.read()).toEqual([{ note: event, contact: task }]);
+  expect(await b.read()).toEqual(await a.read());
+  expect([...server.roots.values()].reduce((count, root) => count + root.items.size, 0)).toEqual(1);
 });

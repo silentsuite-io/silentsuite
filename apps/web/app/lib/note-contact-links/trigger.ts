@@ -1,10 +1,11 @@
 import type { NoteContactRef } from '@silentsuite/core'
 
-type NoteMove = { epoch: number; source: NoteContactRef; destination: NoteContactRef }
+type LinkMove = { domain?: string; epoch: number; source: NoteContactRef; destination: NoteContactRef }
 type LinkSync = {
   refresh: (epoch: number) => void
   reset: () => void
-  moved: (move: NoteMove) => void
+  allDomains?: () => boolean
+  moved: (move: LinkMove) => void
 }
 
 let current: LinkSync | undefined
@@ -24,6 +25,7 @@ export function resetNoteContactLinks(): void {
   current?.reset()
 }
 
-export function noteContactLinkMoveCommitted(move: NoteMove): void {
+export function noteContactLinkMoveCommitted(move: LinkMove): void {
+  if (move.domain && move.domain !== 'notes' && !current?.allDomains?.()) return
   current?.moved(move)
 }

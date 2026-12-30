@@ -17,6 +17,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { AppearanceSetting } from './appearance-setting'
 import { PublicHolidaysSetting } from './public-holidays-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
+import { PrivateLinksSetting } from './private-links-setting'
 import { NoteImportSetting } from '@/app/components/import/NoteImportSetting'
 import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
@@ -70,6 +71,7 @@ function ExperimentalSettings() {
         <>
           {isIOSStore && <AppearanceSetting />}
           <NoteImportSetting />
+          <PrivateLinksSetting />
           {!isIOSStore && <GoogleImportSetting />}
           {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
           {!isIOSStore && <ReferralSetting />}

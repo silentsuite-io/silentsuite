@@ -190,7 +190,7 @@ export type { Note } from './models/note.js';
 
 export { noteContactPairKey } from './models/note-contact-link.js';
 export type { NoteContactPair, NoteContactRef } from './models/note-contact-link.js';
-export { createNoteContactLinkTransport } from './etebase/note-contact-links.js';
+export { createNoteContactLinkTransport, exportPrivateLinks, importPrivateLinks } from './etebase/note-contact-links.js';
 
 // Model types
 export type { DateRange, Priority, SortOrder } from './models/types.js';

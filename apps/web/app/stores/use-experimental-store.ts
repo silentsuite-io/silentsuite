@@ -4,6 +4,7 @@ import { create } from 'zustand'
 // Experimental. It is no longer read, written or removed, so a revert brings each account's earlier choice back.
 const LIVE_CALENDAR_KEY = 'silentsuite-experimental-live-calendar-v1'
 const NOTE_IMPORT_KEY = 'silentsuite-experimental-note-import-v1'
+const PRIVATE_LINKS_KEY = 'silentsuite-experimental-private-links-v1'
 const PLANNING_STORAGE_KEY = 'silentsuite-experimental-planning-v1'
 const PLANNING_DISPOSITION_STORAGE_KEY = 'silentsuite-experimental-planning-disposition-v1'
 
@@ -38,6 +39,7 @@ interface ExperimentalState {
   setLiveCalendarEnabled: (accountFingerprint: string, enabled: boolean) => void
   /** Public-key fingerprints only. */
   noteImportAccounts: string[]
+  privateLinksAccounts: string[]
   planningAccounts: string[]
   /** Per account fingerprint; a missing entry means 'label'. */
   planningDispositions: Record<string, PlanningDisposition>
@@ -47,6 +49,7 @@ interface ExperimentalState {
   contactsMapModes: Record<string, StoredContactsMapMode>
   hydrate: () => void
   setNoteImportEnabled: (accountFingerprint: string, enabled: boolean) => void
+  setPrivateLinksEnabled: (accountFingerprint: string, enabled: boolean) => void
   setPlanningEnabled: (accountFingerprint: string, enabled: boolean) => void
   setPlanningDisposition: (accountFingerprint: string, disposition: PlanningDisposition) => void
   setPlanningDuration: (accountFingerprint: string, minutes: number) => void
@@ -151,6 +154,7 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
   liveCalendarConnected: null,
   liveCalendarUnsupported: null,
   noteImportAccounts: [],
+  privateLinksAccounts: [],
   planningAccounts: [],
   planningDispositions: {},
   planningDurations: {},
@@ -161,6 +165,7 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
       hydrated: true,
       liveCalendarAccounts: readAccounts(LIVE_CALENDAR_KEY),
       noteImportAccounts: readAccounts(NOTE_IMPORT_KEY),
+      privateLinksAccounts: readAccounts(PRIVATE_LINKS_KEY),
       planningAccounts: readAccounts(PLANNING_STORAGE_KEY),
       planningDispositions: readDispositions(),
       planningDurations: readDurations(),
@@ -171,6 +176,7 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
     window.addEventListener('storage', (event) => {
       if (event.key === null || event.key === LIVE_CALENDAR_KEY) set({ liveCalendarAccounts: readAccounts(LIVE_CALENDAR_KEY) })
       if (event.key === null || event.key === NOTE_IMPORT_KEY) set({ noteImportAccounts: readAccounts(NOTE_IMPORT_KEY) })
+      if (event.key === null || event.key === PRIVATE_LINKS_KEY) set({ privateLinksAccounts: readAccounts(PRIVATE_LINKS_KEY) })
       if (event.key === null || event.key === PLANNING_STORAGE_KEY) set({ planningAccounts: readAccounts(PLANNING_STORAGE_KEY) })
       if (event.key === null || event.key === PLANNING_DISPOSITION_STORAGE_KEY) set({ planningDispositions: readDispositions() })
       if (event.key === null || event.key === PLANNING_DURATION_STORAGE_KEY) set({ planningDurations: readDurations() })
@@ -199,6 +205,12 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
     const noteImportAccounts = updateAccounts(readAccounts(NOTE_IMPORT_KEY, true), accountFingerprint, enabled)
     localStorage.setItem(NOTE_IMPORT_KEY, JSON.stringify(noteImportAccounts))
     set({ noteImportAccounts })
+  },
+  setPrivateLinksEnabled: (accountFingerprint, enabled) => {
+    if (!accountFingerprint || !get().hydrated) return
+    const privateLinksAccounts = updateAccounts(readAccounts(PRIVATE_LINKS_KEY, true), accountFingerprint, enabled)
+    localStorage.setItem(PRIVATE_LINKS_KEY, JSON.stringify(privateLinksAccounts))
+    set({ privateLinksAccounts })
   },
   setPlanningEnabled: (accountFingerprint, enabled) => {
     if (!accountFingerprint || !get().hydrated) return

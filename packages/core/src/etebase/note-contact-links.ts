@@ -12,10 +12,11 @@ import {
 } from '../models/note-contact-link.js';
 import type { NoteContactPair, NoteContactRecord, NoteContactRef } from '../models/note-contact-link.js';
 
-// Roots are written only with the stamp (version 2). Version 1 roots are read and never written.
+// Old readers skip version 3 roots. They must never treat an event or task as a missing note.
+type Stamp = 2 | 3;
 const ROOT_STAMP_VERSION = 2;
 const LEGACY_ROOT_MARKER_VERSION = 1;
-const ROOT_STAMP_LABEL = 'silentsuite.note-contact-links.v2';
+const ALL_LINKS_STAMP = 3;
 // The SDK crypto manager's key derivation ignores its version today; re-check on an Etebase upgrade.
 const ROOT_STAMP_CRYPTO_VERSION = 1;
 const MAX_ROOT_MARKER_BYTES = 4096;
@@ -106,13 +107,13 @@ function keyFingerprint(account: Etebase.Account, collection: Etebase.Collection
  * The content of a root this account writes: a MAC under a key derived from the account key, over the
  * root's UID and the fingerprint of its collection key. It verifies only on the collection it was made for.
  */
-function rootStamp(account: Etebase.Account, rootUid: string, fingerprint: string): Uint8Array {
-  const stampKey = account._getCryptoManager().deriveSubkey(utf8(ROOT_STAMP_LABEL));
+function rootStamp(account: Etebase.Account, rootUid: string, fingerprint: string, version: Stamp): Uint8Array {
+  const stampKey = account._getCryptoManager().deriveSubkey(utf8(`silentsuite.note-contact-links.v${version}`));
   const mac = new Etebase.MinimalCollectionCryptoManager(stampKey, ROOT_STAMP_CRYPTO_VERSION)
-    .calculateMac(utf8(JSON.stringify([ROOT_STAMP_VERSION, rootUid, fingerprint])));
-  const body = utf8(JSON.stringify({ v: ROOT_STAMP_VERSION, mac: Etebase.toBase64(mac) }));
+    .calculateMac(utf8(JSON.stringify([version, rootUid, fingerprint])));
+  const body = utf8(JSON.stringify({ v: version, mac: Etebase.toBase64(mac) }));
   const content = new Uint8Array(1 + body.length);
-  content[0] = ROOT_STAMP_VERSION;
+  content[0] = version;
   content.set(body, 1);
   return content;
 }
@@ -124,12 +125,12 @@ function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   return difference === 0;
 }
 
-async function prepareRoot(account: Etebase.Account, manager: Etebase.CollectionManager): Promise<Etebase.Collection> {
+async function prepareRoot(account: Etebase.Account, manager: Etebase.CollectionManager, version: Stamp): Promise<Etebase.Collection> {
   const root = await manager.create(COLLECTION_TYPE, {}, '');
   await admitCollections(account, [root]);
   const fingerprint = keyFingerprint(account, root);
   if (fingerprint === undefined) throw new Error('Private link collection could not be prepared');
-  await root.setContent(rootStamp(account, root.uid, fingerprint));
+  await root.setContent(rootStamp(account, root.uid, fingerprint, version));
   return root;
 }
 
@@ -150,7 +151,7 @@ async function hasLegacyMarker(manager: Etebase.CollectionManager, root: Etebase
  * A root whose own content cannot be decrypted fails the read if this account is its admin, since it can then
  * be this account's own: a creator starts as admin. Any other unrecognized root is skipped.
  */
-async function rootKind(account: Etebase.Account, manager: Etebase.CollectionManager, root: Etebase.Collection): Promise<RootKind> {
+async function rootKind(account: Etebase.Account, manager: Etebase.CollectionManager, root: Etebase.Collection, version: Stamp): Promise<RootKind> {
   if (root.isDeleted || root.getCollectionType() !== COLLECTION_TYPE) return 'other';
   let content: Uint8Array;
   try {
@@ -160,11 +161,11 @@ async function rootKind(account: Etebase.Account, manager: Etebase.CollectionMan
     throw error;
   }
   if (content.length > MAX_ROOT_MARKER_BYTES) return 'other';
-  if (content[0] === ROOT_STAMP_VERSION) {
+  if (content[0] === version) {
     const fingerprint = keyFingerprint(account, root);
-    return fingerprint !== undefined && sameBytes(content, rootStamp(account, root.uid, fingerprint)) ? 'stamped' : 'other';
+    return fingerprint !== undefined && sameBytes(content, rootStamp(account, root.uid, fingerprint, version)) ? 'stamped' : 'other';
   }
-  if (content[0] === LEGACY_ROOT_MARKER_VERSION && await hasLegacyMarker(manager, root, content)) return 'legacy';
+  if (version === ROOT_STAMP_VERSION && content[0] === LEGACY_ROOT_MARKER_VERSION && await hasLegacyMarker(manager, root, content)) return 'legacy';
   return 'other';
 }
 
@@ -196,7 +197,17 @@ function retryableWrite(error: unknown): boolean {
     || error instanceof Etebase.TemporaryServerError || error instanceof Etebase.ServerError;
 }
 
-export function createNoteContactLinkTransport(account: Etebase.Account, gates: Gates) {
+export function createNoteContactLinkTransport(account: Etebase.Account, gates: Gates, scope: 'notes' | 'all' = 'notes') {
+  const version = scope === 'all' ? ALL_LINKS_STAMP : ROOT_STAMP_VERSION;
+  // Version 3 reuses the two wire slots as ordered references. The collection supplies the domain.
+  function ordered(note: NoteContactRef, contact: NoteContactRef): NoteContactPair {
+    if (scope === 'notes') return { note, contact };
+    const a = noteContactRefKey(note);
+    const b = noteContactRefKey(contact);
+    if (a === b) throw new Error('Invalid private link endpoints');
+    return a < b ? { note, contact } : { note: contact, contact: note };
+  }
+
   const manager = account.getCollectionManager();
   const assertCurrent = () => gates.assertCurrent();
   let preparedRoot: Etebase.Collection | undefined;
@@ -252,7 +263,7 @@ export function createNoteContactLinkTransport(account: Etebase.Account, gates: 
       const collection = await manager.fetch(uid);
       assertCurrent();
       if (collection.uid !== uid) throw new Error('Invalid private link collection');
-      const kind = await rootKind(account, manager, collection);
+      const kind = await rootKind(account, manager, collection, version);
       assertCurrent();
       if (kind === 'other') continue;
 
@@ -352,7 +363,7 @@ export function createNoteContactLinkTransport(account: Etebase.Account, gates: 
         rootAttempts += 1;
         // With no stamped root yet, any change creates one first, including an unlink or a move of a link
         // read from a version 1 root.
-        const collection = preparedRoot ??= await prepareRoot(account, manager);
+        const collection = preparedRoot ??= await prepareRoot(account, manager, version);
         const outcome = await dispatch(() => manager.upload(collection), beforeWrite);
         if (outcome === 'refused') break;
         rootAcknowledged = outcome === 'saved';
@@ -390,6 +401,33 @@ export function createNoteContactLinkTransport(account: Etebase.Account, gates: 
     throw new Error('Private link change could not be confirmed');
   }
 
+  async function remap(contactSide: boolean, source: NoteContactRef, destination: NoteContactRef, beforeWrite?: BeforeWrite): Promise<readonly NoteContactPair[]> {
+    if (!isNoteContactRef(source) || !isNoteContactRef(destination)) throw new Error('Invalid private link endpoints');
+    const sourceKey = noteContactRefKey(source);
+    return mutate(({ records }) => {
+      if (sourceKey === noteContactRefKey(destination)) return [];
+      const changes: PairChange[] = [];
+      for (const { note, contact, active } of records.values()) {
+        if (!active) continue;
+        const other = !contactSide && noteContactRefKey(note) === sourceKey ? contact
+          : (contactSide || scope === 'all') && noteContactRefKey(contact) === sourceKey ? note : undefined;
+        if (!other) continue;
+        if (scope === 'all' && noteContactRefKey(other) === noteContactRefKey(destination)) {
+          if (changes.length === MAX_TRANSACTION_ITEMS) break;
+          changes.push({ pair: { note, contact }, active: false });
+          continue;
+        }
+        const pair = contactSide ? ordered(other, destination) : ordered(destination, other);
+        const needsDestination = !records.get(noteContactPairKey(pair))?.active;
+        if (changes.length + (needsDestination ? 2 : 1) > MAX_TRANSACTION_ITEMS) break;
+        // Keep the source tombstone and destination link together on either side of the cap.
+        changes.push({ pair: { note, contact }, active: false });
+        if (needsDestination) changes.push({ pair, active: true });
+      }
+      return changes;
+    }, beforeWrite);
+  }
+
   return {
     async read(): Promise<readonly NoteContactPair[]> {
       const inventory = await readInventory();
@@ -401,27 +439,42 @@ export function createNoteContactLinkTransport(account: Etebase.Account, gates: 
       if (!isNoteContactRef(pair.note) || !isNoteContactRef(pair.contact) || typeof active !== 'boolean') {
         throw new Error('Invalid private link endpoints');
       }
+      pair = ordered(pair.note, pair.contact);
       const key = noteContactPairKey(pair);
       return mutate(({ records }) => (records.get(key)?.active ?? false) === active ? [] : [{ pair, active }], beforeWrite);
     },
 
-    async remapNote(source: NoteContactRef, destination: NoteContactRef, beforeWrite?: BeforeWrite): Promise<readonly NoteContactPair[]> {
-      if (!isNoteContactRef(source) || !isNoteContactRef(destination)) throw new Error('Invalid private link endpoints');
-      const sourceKey = noteContactRefKey(source);
-      return mutate(({ records }) => {
-        if (sourceKey === noteContactRefKey(destination)) return [];
-        const changes: PairChange[] = [];
-        for (const { note, contact, active } of records.values()) {
-          if (!active || noteContactRefKey(note) !== sourceKey) continue;
-          const pair = { note: destination, contact };
-          const needsDestination = !records.get(noteContactPairKey(pair))?.active;
-          if (changes.length + (needsDestination ? 2 : 1) > MAX_TRANSACTION_ITEMS) break;
-          // Keep the source tombstone and destination link together on either side of the cap.
-          changes.push({ pair: { note, contact }, active: false });
-          if (needsDestination) changes.push({ pair, active: true });
-        }
-        return changes;
-      }, beforeWrite);
-    },
+    remapNote: remap.bind(null, false),
+    remapContact: remap.bind(null, true),
   };
+}
+
+// Only a private account archive carries these references. Never attach them to a portable item.
+const ARCHIVE_CONTEXT = utf8('silentsuite.private-links.archive.v1');
+
+export function exportPrivateLinks(account: Etebase.Account, pairs: readonly NoteContactPair[]): Uint8Array {
+  const rows = pairs.map(({ note, contact }) => {
+    if (!isNoteContactRef(note) || !isNoteContactRef(contact)) throw new Error('Invalid private link endpoints');
+    return [note, contact];
+  });
+  return account._getCryptoManager().encrypt(utf8(JSON.stringify(rows)), ARCHIVE_CONTEXT);
+}
+
+export function importPrivateLinks(
+  account: Etebase.Account, archive: Uint8Array, resolve: (ref: NoteContactRef) => NoteContactRef | undefined,
+): NoteContactPair[] {
+  const rows: unknown = JSON.parse(new TextDecoder().decode(account._getCryptoManager().decrypt(archive, ARCHIVE_CONTEXT)));
+  if (!Array.isArray(rows)) throw new Error('Invalid private link archive');
+  const result: NoteContactPair[] = [];
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 2 || !isNoteContactRef(row[0]) || !isNoteContactRef(row[1])) {
+      throw new Error('Invalid private link archive');
+    }
+    const note = resolve(row[0]);
+    const contact = resolve(row[1]);
+    if (isNoteContactRef(note) && isNoteContactRef(contact) && noteContactRefKey(note) !== noteContactRefKey(contact)) {
+      result.push({ note, contact });
+    }
+  }
+  return result;
 }

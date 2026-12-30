@@ -1,3 +1,10 @@
+import 'fake-indexeddb/auto'
+import { webcrypto } from 'node:crypto'
+import { ensureEncryptedEnvelope, ensureFingerprint } from '@/app/lib/data-cache'
+import { readReplicaName } from '@/app/lib/secure-storage'
+import { useCalendarStore } from '../use-calendar-store'
+import { useTaskStore } from '../use-task-store'
+import { useExperimentalStore } from '../use-experimental-store'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NoteContactPair } from '@silentsuite/core'
@@ -9,6 +16,7 @@ import { useEtebaseStore } from '../use-etebase-store'
 import { useNoteStore } from '../use-note-store'
 import { useSyncStore } from '../use-sync-store'
 import {
+  setPrivateLink, privateLinkTimeline, searchPrivateLinkTargets,
   startNoteContactLinkSession,
   useCanLinkNoteContact,
   useCanRemoveUnavailableNoteContactLink,
@@ -289,5 +297,100 @@ describe('private Notes and Contacts link session', () => {
     await useNoteContactLinkStore.getState().refresh()
     expect(transport.remapNote.mock.calls).toEqual([[pair.note, destination], [pair.note, destination]])
     expect(useNoteContactLinkStore.getState().pairs).toEqual([{ ...pair, note: destination }])
+  })
+})
+
+describe('private links experiment', () => {
+  const event = { collectionUid: 'read-only-calendar', itemUid: 'master' }
+  const task = { collectionUid: 'list', itemUid: 'task' }
+  const refs = [event, task, pair.note, pair.contact]
+
+  beforeEach(() => {
+    useExperimentalStore.setState({ hydrated: true, privateLinksAccounts: [] })
+    const state = useEtebaseStore.getState()
+    for (const [ref, domain] of [[event, 'calendar'], [task, 'tasks']] as const) {
+      state.collections[domain].push({ uid: ref.collectionUid, accessLevel: 0 })
+      state.itemCollectionMap.set(ref.itemUid, ref.collectionUid)
+      state.itemTypeMap.set(ref.itemUid, domain)
+      state.itemCache.set(ref.itemUid, { uid: ref.itemUid })
+    }
+    useCalendarStore.setState({ events: [{ id: event.itemUid, title: 'Weekly', calendarId: event.collectionUid, startDate: new Date(4), recurrenceRule: 'FREQ=WEEKLY' }] as never[] })
+    useTaskStore.setState({ tasks: [{ id: task.itemUid, title: 'Call', listId: task.collectionUid, due_date: new Date(1) }] as never[] })
+    useNoteStore.setState({ notes: [{ ...note, updated_at: new Date(2) }] as never[] })
+    useContactStore.setState({ contacts: [{ ...contact, updated_at: new Date(3) }] as never[] })
+    const records = new Map<string, NoteContactPair>()
+    transport.create.mockImplementation((_account, guards: Guards, scope?: string) => {
+      const read = async () => [...records.values()].filter(p =>
+        (p.note.collectionUid === notebook.uid && p.contact.collectionUid === book.uid) === !scope)
+      return {
+        read,
+        setLinked: async (target: NoteContactPair, linked: boolean, beforeWrite: () => void) => {
+          guards.assertWritable()
+          beforeWrite()
+          await transport.setLinked(target, linked)
+          return read()
+        },
+      }
+    })
+    transport.setLinked.mockImplementation(async (p, active) => {
+      if (active) records.set(JSON.stringify(p), p)
+      else records.delete(JSON.stringify(p))
+      return [...records.values()]
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    useExperimentalStore.setState({ privateLinksAccounts: [] })
+    useCalendarStore.setState({ events: [] })
+    useTaskStore.setState({ tasks: [] })
+  })
+
+  it('gates both directions, resolves the master once, sorts locally and drops revoked or deleted rows', async () => {
+    await start()
+    expect(await setPrivateLink(task, event, true)).toBe('unavailable')
+    useExperimentalStore.setState({ privateLinksAccounts: ['account-a'] })
+    await useNoteContactLinkStore.getState().refresh()
+    expect(searchPrivateLinkTargets(task, 'weekly').map(row => row.ref)).toEqual([event])
+    for (const [i, a] of refs.entries()) {
+      expect(await setPrivateLink(a, a, true)).toBe('unavailable')
+      for (const b of refs.slice(i + 1)) {
+        expect(await setPrivateLink(a, b, true)).toBe('saved')
+        expect(privateLinkTimeline(b).map(row => row.ref)).toContainEqual(a)
+        expect(await setPrivateLink(b, a, false)).toBe('saved')
+        expect(privateLinkTimeline(a).map(row => row.ref)).not.toContainEqual(b)
+        expect(await setPrivateLink(b, a, true)).toBe('saved')
+      }
+    }
+    expect(searchPrivateLinkTargets(task, 'weekly')).toEqual([])
+    expect(privateLinkTimeline(pair.contact).map(row => row.ref)).toEqual([event, pair.note, task])
+    expect(privateLinkTimeline(pair.contact, 'WEEK').map(row => row.ref)).toEqual([event])
+    removeNote()
+    useEtebaseStore.setState(state => ({ collections: { ...state.collections, contacts: [] } }))
+    expect(privateLinkTimeline(pair.contact)).toEqual([])
+    expect(privateLinkTimeline(event).map(row => row.ref)).toEqual([task])
+    useExperimentalStore.setState({ privateLinksAccounts: [] })
+    expect(privateLinkTimeline(event)).toEqual([])
+  })
+
+  it('seals offline edits, restores on restart and replays when online', async () => {
+    vi.stubGlobal('crypto', webcrypto)
+    vi.stubGlobal('navigator', { locks: { request: (_name: string, run: () => unknown) => run() } })
+    await ensureFingerprint('account-a')
+    expect(await ensureEncryptedEnvelope(getAccountEpoch(), 'account-a')).toBe(true)
+    useExperimentalStore.setState({ privateLinksAccounts: ['account-a'] })
+    useSyncStore.setState({ isOnline: false })
+    await start()
+    expect(await setPrivateLink(task, event, true)).toBe('queued')
+    expect(transport.setLinked).not.toHaveBeenCalled()
+    const sealed = await readReplicaName('account-a|private-links|1')
+    expect(JSON.stringify(sealed)).not.toContain(event.collectionUid)
+    stop?.()
+    await start()
+    expect(privateLinkTimeline(event).map(row => row.ref)).toEqual([task])
+    useSyncStore.setState({ isOnline: true })
+    await useNoteContactLinkStore.getState().refresh()
+    expect(transport.setLinked).toHaveBeenCalledTimes(1)
+    expect(privateLinkTimeline(event).map(row => row.ref)).toEqual([task])
   })
 })
