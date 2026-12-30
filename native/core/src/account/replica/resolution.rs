@@ -97,7 +97,9 @@ impl Review {
             }
             deps.push(event);
         }
-        operation.set_content(&updated).map_err(|_| Failure::Other)?;
+        operation
+            .set_content(&updated)
+            .map_err(|_| Failure::Other)?;
         writes.push(operation);
         if !open.private_replica(&root, me)? {
             return Ok(ListStatus::Refused);

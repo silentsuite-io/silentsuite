@@ -578,7 +578,9 @@ fn apply_mine_replaces_the_reviewed_replica_operation_once() {
             let current = proposals();
             current.len() == 4
                 && current.iter().filter(|p| p.state == "queued").count() == 2
-                && current.iter().all(|p| !p.can_apply && p.state != "conflict")
+                && current
+                    .iter()
+                    .all(|p| !p.can_apply && p.state != "conflict")
         });
         let saved = snapshot(true);
         assert_replaced(before, saved.clone());
