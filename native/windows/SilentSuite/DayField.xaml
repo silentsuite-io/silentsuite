@@ -10,7 +10,7 @@
       <ColumnDefinition Width="Auto" />
     </Grid.ColumnDefinitions>
     <TextBlock x:Name="DayLabel" Foreground="{ThemeResource muted}" VerticalAlignment="Center" />
-    <CalendarDatePicker Grid.Column="1" x:Name="Picker" HorizontalAlignment="Stretch" PlaceholderText="Choose date" />
+    <CalendarDatePicker Grid.Column="1" x:Name="Picker" MinWidth="0" HorizontalAlignment="Stretch" PlaceholderText="Choose date" />
     <TextBlock Grid.Column="2" x:Name="TimeText" MaxWidth="168" TextWrapping="Wrap" VerticalAlignment="Center" />
     <Button
         Grid.Column="3"

@@ -1658,6 +1658,51 @@ Check 'a new task with the keyboard only' {
     Wait-NoLine 'Paint the door'
 }
 
+Check 'due time and reminder follow the date in the full task editor' {
+    Open-Section 'Tasks'
+    Invoke-Element (Wait-Id 'NewButton')
+    Wait-Id 'TitleBox' | Out-Null
+    Assert (-not (Find-Id 'DueTimeBox')) 'no time without a date'
+    Send '{ESC}'
+    Wait-Closed
+    Open-Line 'Tax return' 'DueTimeBox'
+    Assert (-not (Find-Id 'TaskReminderBox')) 'no reminder for a plain date'
+    Set-Text 'DueTimeBox' '4:30'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Enter a time like 4:30 PM.' | Out-Null
+    Set-Text 'DueTimeBox' '4:30 PM'
+    Assert ((Get-Choice 'Reminder') -eq 'At due time') 'first time comes with a reminder'
+    Select-Item 'TaskReminderBox' 'No reminder'
+    Set-Text 'DueTimeBox' ''
+    Wait-For 'no reminder without a clock' { -not (Find-Id 'TaskReminderBox') } | Out-Null
+    Set-Text 'DueTimeBox' '5:30 PM'
+    Assert ((Get-Choice 'Reminder') -eq 'No reminder') 'explicit choice survives retyping'
+    Save-Editor
+    Open-Line 'Tax return' 'DueTimeBox'
+    Assert ((Get-Choice 'Reminder') -eq 'No reminder') 'explicit choice survives reopening'
+    foreach ($option in '1 hour before', '1 day before', '15 minutes before') {
+        Select-Item 'TaskReminderBox' $option
+        Assert ((Get-Choice 'Reminder') -eq $option) 'selected reminder'
+    }
+    Save-Editor
+    Expand-TaskRow 'Tax return'
+    Set-Text 'RowDescription' 'Filed'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-TaskFolded
+    Open-Line 'Tax return' 'DueTimeBox'
+    Assert ((Get-Choice 'Reminder') -eq '15 minutes before') 'inline edit keeps the reminder'
+    Set-Text 'DueTimeBox' '5:'
+    Invoke-Element (Wait-Name 'Remove due' $types::Button)
+    Wait-For 'date removed with its unfinished time' { -not (Find-Id 'DueTimeBox') } | Out-Null
+    Save-Editor
+    Open-Line 'Tax return' 'TitleBox'
+    Assert (-not (Find-Id 'DueTimeBox') -and -not (Find-Id 'TaskReminderBox')) 'no due date left'
+    Send '{ESC}'
+    Wait-Closed
+    Open-Line 'Water the plants' 'TitleBox'
+    Assert (-not (Find-Id 'DueTimeBox')) 'a date-only series stays date-only'
+}
+
 Check 'the dates and the state of a task' {
     Open-Section 'Tasks'
     $before = (Wait-Line 'Send the offer').Current.Name
@@ -1665,7 +1710,7 @@ Check 'the dates and the state of a task' {
     Save-Screenshot 'task'
     Set-Text 'TitleBox' 'Send it'
     Save-Editor
-    # The time is not one the user can enter. It stays with the day.
+    # Renaming the task keeps its time.
     Wait-Line 'Send it' | Out-Null
     Assert ((Wait-Line 'Send it').Current.Name -eq $before.Replace('Send the offer', 'Send it')) 'the same day and time'
     $before = (Wait-Line 'Send it').Current.Name
@@ -3909,7 +3954,7 @@ Check 'the keyboard reaches everything, and everything has a name' {
     Test-View 'Tasks' 'Search tasks', 'NewButton', 'QuickTitle', 'DueButton', 'CompletedButton', 'CancelledButton',
         'Tax return', 'Hide Personal', 'AccountButton'
     Open-Line 'Tax return' 'TitleBox'
-    Test-View 'Task' 'CloseButton', 'TitleBox', 'StatusBox', 'PlaceBox', 'LinkBox', 'PriorityBox', 'LabelsBox', 'NotesBox'
+    Test-View 'Task' 'CloseButton', 'TitleBox', 'DueTimeBox', 'StatusBox', 'PlaceBox', 'LinkBox', 'PriorityBox', 'LabelsBox', 'NotesBox'
     Send '{ESC}'
     Wait-Closed
     Open-Section 'Contacts'
@@ -3981,6 +4026,13 @@ Check 'weeks that start on Monday and 24-hour times' {
         Where-Object { $_.Current.Name -match '^(Mo|So)\.? \d+$' } | Sort-Object { $_.Current.BoundingRectangle.X }
     Assert ($monday[0].Current.Name.StartsWith('Mo')) 'Monday first'
     Save-Screenshot 'week-german-formats'
+    Open-Section 'Tasks'
+    Open-Line 'Tax return' 'DueTimeBox'
+    Set-Text 'DueTimeBox' '16:30'
+    Assert ((Get-Choice 'Reminder') -eq 'At due time') '24-hour due time accepted'
+    Save-Editor
+    Open-Line 'Tax return' 'DueTimeBox'
+    Assert ((Get-Text 'DueTimeBox') -eq '16:30') '24-hour due time reopens unchanged'
 }
 Set-Culture $culture
 

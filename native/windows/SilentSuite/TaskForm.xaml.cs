@@ -55,7 +55,8 @@ public sealed partial class TaskForm : EditorForm
             }
         }
         StartField.Fill("Start", draft.Start);
-        DueField.Fill("Due", draft.Due);
+        DueField.Fill("Due", draft.Due, showTime: false);
+        FillTime();
     }
 
     internal override string Kind => "task";
@@ -81,13 +82,14 @@ public sealed partial class TaskForm : EditorForm
         Place: place.Value,
         Link: link.Value,
         Start: StartField.Value,
-        Due: DueField.Value,
+        Due: Due,
         Priority: PriorityBox.SelectedIndex > 0 ? (TaskPriority)(PriorityBox.SelectedIndex - 1) : null,
         Progress: Progress,
         Percent: NumberField.Read(PercentBox),
-        Labels: LabelChips.Value);
+        Labels: LabelChips.Value,
+        Reminder: Reminder);
 
-    internal override bool HasChanges(bool isKept) => DiffersFrom(isKept ? shown : original);
+    internal override bool HasChanges(bool isKept) => Mistake is not null || DiffersFrom(isKept ? shown : original);
 
     private bool DiffersFrom(TaskDraft safe)
     {

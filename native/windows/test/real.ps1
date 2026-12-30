@@ -830,6 +830,82 @@ Check 'tasks with a real account, which the other client reads whole' {
     Assert (@(Get-Stored 'BEGIN:VTODO' 'tasks').Count -eq 2) 'the two others'
 }
 
+Check 'task clocks and reminders round trip through the other client' {
+    Open-Section 'Tasks'
+    $plain = "DTSTART;VALUE=DATE:20300601`r`nDUE;VALUE=DATE:20300602"
+    $start = 'DTSTART;TZID=Europe/Berlin:20300601T080017'
+    $due = 'DUE;TZID=Europe/Berlin:20300602T164537'
+    $custom = 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT37M', 'DESCRIPTION:Keep this', 'END:VALARM'
+    $foreign = 'BEGIN:VALARM', 'ACTION:AUDIO', 'TRIGGER;RELATED=END:-PT9M', 'X-KEEP:original', 'END:VALARM'
+    $fixtures = @{
+        'Plain dates' = $plain
+        'Custom alarm' = (@($start, $due) + $custom) -join "`r`n"
+        'Foreign alarm' = (@($due, 'RRULE:FREQ=WEEKLY;COUNT=3') + $foreign) -join "`r`n"
+    }
+    $ids = @{}
+    try {
+        foreach ($title in $fixtures.Keys) {
+            $text = (New-TaskText $title).Replace('END:VTODO', ($fixtures[$title] + "`r`nEND:VTODO"))
+            $ids[$title] = $text | node $otherClient tasks add
+        }
+        Invoke-Element (Wait-Id 'SyncButton')
+        Open-Line 'Plain dates' 'DueTimeBox'
+        Set-Text 'DueTimeBox' '4:30 PM'
+        Wait-Id 'TaskReminderBox' | Out-Null
+        Save-Editor
+        Wait-Stored 'TRIGGER;RELATED=END:PT0S' 'tasks'
+        $saved = (Get-Stored 'SUMMARY:Plain dates' 'tasks').content
+        Assert ($saved -match 'DUE(?<zone>;TZID=[^:]+)?:20300602T163000(?<utc>Z?)') 'new due time'
+        Assert ($Matches.zone -or $Matches.utc) 'new time is zoned'
+        Assert ($saved.Contains("DTSTART$($Matches.zone):20300601T000000$($Matches.utc)")) 'midnight in the same zone'
+        Open-Line 'Plain dates' 'DueTimeBox'
+        Set-Text 'DueTimeBox' ''
+        Save-Editor
+        Wait-Stored 'DUE;VALUE=DATE:20300602' 'tasks'
+        Assert-Whole 'tasks' $ids['Plain dates'] 'DTSTART;VALUE=DATE:20300601', 'DUE;VALUE=DATE:20300602'
+        Assert (-not (Get-Stored 'SUMMARY:Plain dates' 'tasks').content.Contains('BEGIN:VALARM')) 'editable alarm removed'
+
+        Open-Line 'Custom alarm' 'DueTimeBox'
+        Assert ((Get-Choice 'Reminder') -eq '37 minutes before') 'custom offset selected'
+        $clock = Get-Text 'DueTimeBox'
+        (Wait-Id 'DueTimeBox').SetFocus()
+        Set-Text 'DueTimeBox' ''
+        (Wait-Id 'TitleBox').SetFocus()
+        Wait-For 'a real start time requires a timed due' { (Get-Text 'DueTimeBox') -eq $clock } | Out-Null
+        Set-Text 'NotesBox' 'Clock retained'
+        Save-Editor
+        Wait-Stored 'DESCRIPTION:Clock retained' 'tasks'
+        Assert-Whole 'tasks' $ids['Custom alarm'] (@($start, $due) + $custom)
+        Open-Line 'Custom alarm' 'DueTimeBox'
+        Set-Text 'DueTimeBox' '6:10 PM'
+        Select-Item 'TaskReminderBox' '15 minutes before'
+        Save-Editor
+        Wait-Stored 'TRIGGER;RELATED=END:-PT15M' 'tasks'
+        Assert-Whole 'tasks' $ids['Custom alarm'] $start, 'DUE;TZID=Europe/Berlin:20300602T181000', 'TRIGGER;RELATED=END:-PT15M'
+
+        Open-Line 'Foreign alarm' 'DueTimeBox'
+        Assert (-not (Wait-Id 'TaskReminderBox').Current.IsEnabled) 'foreign alarm is read-only'
+        Invoke-Element (Wait-Id 'Picker') # Start would replace the timed due as the recurrence anchor.
+        $day = Wait-For 'a day in the start calendar' {
+            Search ([Windows.Automation.PropertyCondition]::new($auto::ClassNameProperty, 'CalendarViewDayItem')) |
+                Where-Object { -not $_.Current.IsOffscreen -and $_.Current.IsEnabled } | Select-Object -First 1
+        }
+        (Get-Pattern $day ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+        Wait-Name 'Remove start' $types::Button | Out-Null
+        Invoke-Element (Wait-Id 'SaveButton')
+        Wait-Name 'Clear the start date to keep this task repeating from its due date.' | Out-Null
+        Invoke-Element (Wait-Name 'Remove start' $types::Button)
+        Set-Text 'DueTimeBox' '5:20 PM'
+        Save-Editor
+        Wait-Stored 'DUE;TZID=Europe/Berlin:20300602T172000' 'tasks'
+        Assert-Whole 'tasks' $ids['Foreign alarm'] (@('RRULE:FREQ=WEEKLY;COUNT=3') + $foreign)
+    } finally {
+        foreach ($id in $ids.Values) { node $otherClient tasks delete $id | Out-Null }
+        Invoke-Element (Wait-Id 'SyncButton')
+        foreach ($title in $fixtures.Keys) { Wait-NoLine $title }
+    }
+}
+
 Check 'Apply survives rebuilding the chips and closing the row while a sync is waiting' {
     Open-Section 'Tasks'
     Expand-TaskRow 'Milk'

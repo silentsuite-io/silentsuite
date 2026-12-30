@@ -12,6 +12,7 @@ public sealed partial class DayField : UserControl
     private TaskDate? original;
     private DateOnly? shown;
     private bool isClearing;
+    internal event Action? Changed;
 
     public DayField() => InitializeComponent();
 
@@ -20,7 +21,7 @@ public sealed partial class DayField : UserControl
     internal TaskDate? Value => Day is not { } day ? null
         : day == shown ? original : Dates.TaskOnDay(original, day.ToCivil());
 
-    internal void Fill(string header, TaskDate? date)
+    internal void Fill(string header, TaskDate? date, bool showTime = true)
     {
         original = date;
         DayLabel.Text = header;
@@ -33,7 +34,7 @@ public sealed partial class DayField : UserControl
             _ => null,
         };
         shown = Day;
-        if (date is TaskDate.Timed at)
+        if (showTime && date is TaskDate.Timed at)
         {
             var zone = at.Zone is null || at.Zone == Dates.Zone ? "" : $" ({at.Zone})";
             TimeText.Text = Dates.Time(at.At) + zone;
@@ -43,13 +44,14 @@ public sealed partial class DayField : UserControl
             // Choosing the chosen day again clears the picker. Only the button is meant to do that.
             if (change.NewDate is null && !isClearing) Picker.Date = change.OldDate;
             Show();
+            Changed?.Invoke();
         };
         Show();
     }
 
     private void Show()
     {
-        TimeText.Visibility = original is TaskDate.Timed && Picker.Date is not null ? Visibility.Visible : Visibility.Collapsed;
+        TimeText.Visibility = !string.IsNullOrEmpty(TimeText.Text) && Picker.Date is not null ? Visibility.Visible : Visibility.Collapsed;
         ClearButton.Visibility = Picker.Date is not null && IsEnabled ? Visibility.Visible : Visibility.Collapsed;
     }
 

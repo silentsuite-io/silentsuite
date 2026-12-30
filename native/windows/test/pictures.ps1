@@ -876,7 +876,19 @@ function Take-TaskMove {
             [Math]::Abs($panel.Left + $panel.Width / 2 - $middle) -le 2 -and
             $null -ne $quick -and !$quick.Current.IsEnabled
     } | Out-Null
+    Wait-Id 'DueTimeBox' | Out-Null
     Take 'tasks-edit'
+    Set-Text 'DueTimeBox' '4:30 PM'
+    Wait-For 'the due time and reminder fit inside the task editor' {
+        $panel = (Find-Id 'EditorScroll').Current.BoundingRectangle
+        $time = (Find-Id 'DueTimeBox').Current.BoundingRectangle
+        $reminder = (Find-Id 'TaskReminderBox').Current.BoundingRectangle
+        $time.Width -gt 0 -and $time.Right -le $panel.Right -and $reminder.Top -ge $time.Bottom -and
+            $reminder.Height -gt 0 -and $reminder.Bottom -le $panel.Bottom -and $reminder.Right -le $panel.Right
+    } | Out-Null
+    Take 'tasks-edit-time'
+    Set-Text 'DueTimeBox' ''
+    Wait-For 'plain due date restored' { -not (Find-Id 'TaskReminderBox') } | Out-Null
     Select-TaskDestination 'Work'
     (Wait-Id 'CollectionBox').SetFocus()
     Wait-For 'task move hint fits in the editor' {

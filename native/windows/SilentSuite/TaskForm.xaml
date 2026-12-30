@@ -13,7 +13,26 @@
       <TextBox Grid.Column="1" x:Name="TitleBox" AutomationProperties.Name="Title" FontSize="16" />
     </Grid>
     <local:DayField x:Name="StartField" />
-    <local:DayField x:Name="DueField" />
+    <Grid ColumnSpacing="8">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <local:DayField x:Name="DueField" />
+      <TextBox Grid.Column="1" x:Name="DueTimeBox" Width="108" PlaceholderText="Time"
+          AutomationProperties.Name="Due time" Visibility="Collapsed" />
+    </Grid>
+    <Grid x:Name="ReminderRow" ColumnSpacing="8" Visibility="Collapsed">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Text="Reminder" VerticalAlignment="Center" Foreground="{ThemeResource muted}" />
+      <ComboBox Grid.Column="1" x:Name="TaskReminderBox" AutomationProperties.Name="Reminder" HorizontalAlignment="Stretch" />
+      <TextBlock Grid.Column="2" x:Name="DueZoneText" MaxWidth="140" TextWrapping="Wrap"
+          VerticalAlignment="Center" Foreground="{ThemeResource muted}" />
+    </Grid>
     <TextBlock
         x:Name="RepeatText"
         Style="{ThemeResource CaptionTextBlockStyle}"

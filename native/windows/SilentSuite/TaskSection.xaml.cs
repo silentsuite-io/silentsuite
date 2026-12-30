@@ -260,7 +260,7 @@ public sealed partial class TaskSection : Section
     private static TaskDraft NewDraft(string list, string title, DateOnly? due) => new(
         ListId: list, Title: title, Notes: "", Place: "", Link: "", Start: null,
         Due: due is { } day ? new TaskDate.Day(day.ToCivil()) : null, Priority: null,
-        Progress: TaskProgress.NeedsAction, Percent: 0, Labels: []);
+        Progress: TaskProgress.NeedsAction, Percent: 0, Labels: [], Reminder: new TaskReminder.Off());
 
     private void OnNew(object sender, RoutedEventArgs e)
     {
