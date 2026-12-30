@@ -50,7 +50,7 @@ class SavedSignInRuntimeTest {
     private val grant = "g".repeat(43)
 
     private object Broken : SignInVault {
-        override fun seal(aad: ByteArray, plain: ByteArray) = throw ProviderException("fixture")
+        override fun seal(aad: ByteArray, plain: ByteArray, avoid: (String) -> Boolean) = throw ProviderException("fixture")
         override fun open(keyId: String, aad: ByteArray, sealed: ByteArray) = throw ProviderException("fixture")
     }
 
@@ -204,6 +204,41 @@ class SavedSignInRuntimeTest {
             // Tests after this one need a device without any note store.
             PendingNotesStore.identityDir(context.noBackupFilesDir, account.type, account.name, creationId).deleteRecursively()
         }
+    }
+
+    @Test fun aKeyThatIsThereButStaysUnusableLeadsToSigningInAgainInTheSameRow() {
+        val row = ExactAccountIdentity(account.type, account.name, creationId)
+        val original = user("unusable")
+        val session = original.save(null)
+        settings().etebaseSession = session
+        val sealed = requireNotNull(raw())
+        val broken = sealed.split('.')[1]
+        // The phone's real key store, except that this one key fails.
+        val vault = object : SignInVault by KeystoreVault {
+            override fun open(keyId: String, aad: ByteArray, sealed: ByteArray) =
+                if (keyId == broken) throw ProviderException("fixture") else KeystoreVault.open(keyId, aad, sealed)
+        }
+        var time = System.currentTimeMillis()
+        SavedSignIn.restartForTesting(vault) { time }
+        repeat(2) {
+            assertTrue(runCatching { settings().etebaseSession }.exceptionOrNull() is ConnectionException)
+            assertFalse(SignInAgain.lost(context, row))
+            time += 60 * 60 * 1000L
+        }
+        assertTrue(SignInAgain.lost(context, row))
+        assertTrue(runCatching { settings().etebaseSession }.exceptionOrNull() is UnauthorizedException)
+        assertEquals("nothing is removed", sealed, raw())
+        val target = CredentialReplacement(context, account, creationId)
+        assertTrue(target.lost)
+        assertTrue(target.Verified(Configuration(URI(server), account.name, session, null)).save(active = { true }))
+        assertFalse(SignInAgain.lost(context, row))
+        assertEquals(session, settings().etebaseSession)
+        assertFalse(broken == raw()?.split('.')?.get(1))
+        assertEquals(creationId, raw(AccountSettings.KEY_CREATION_ID))
+        // The key opens again after all: later tests start without a note about it.
+        SavedSignIn.restartForTesting()
+        manager.setUserData(account, AccountSettings.KEY_ETEBASE_SESSION, sealed)
+        assertEquals(session, settings().etebaseSession)
     }
 
     @Test fun anAccountWhoseSignInIsLostCanStillBeRemoved() {

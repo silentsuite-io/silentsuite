@@ -39,7 +39,7 @@ tests = sorted(
     for class_name, methods in ledger["classes"].items()
     for method in methods
 )
-if len(set(tests)) != 442 or len(tests) != len(set(tests)):
+if len(set(tests)) != 443 or len(tests) != len(set(tests)):
     raise SystemExit(f"bad canonical runtime ledger size: {len(tests)}")
 
 def owned(key):
@@ -57,7 +57,7 @@ api29_dashboard_owners = set(ledger["shards"]["36:account-dashboard"]) | set(led
 api29_account_dashboard = [pair for pair in tests if pair[0] in api29_dashboard_owners]
 api29_partition = [api29_account_dashboard] + [owned(api29_groups[key]) for key in sorted(api29_groups)]
 api29_pairs = [pair for part in api29_partition for pair in part]
-if [len(part) for part in api29_partition] != [30, 42, 138, 232]:
+if [len(part) for part in api29_partition] != [30, 42, 138, 233]:
     raise SystemExit(f"bad API 29 partition sizes: {[len(part) for part in api29_partition]}")
 if len(api29_pairs) != len(set(api29_pairs)) or set(api29_pairs) != set(tests):
     raise SystemExit("API 29 execution shards are not a disjoint cover of the canonical runtime ledger")
@@ -74,12 +74,12 @@ else:
 
 expected = {
     "29:account-dashboard": 30,
-    "35:all": 442,
+    "35:all": 443,
     "36:account-dashboard": 22,
     "36:first-run-setup": 42,
     "36:launcher-recovery": 8,
     "36:sibling-routes": 138,
-    "36:status-routes": 232,
+    "36:status-routes": 233,
 }[mode]
 if len(selected) != expected:
     raise SystemExit(f"bad selector count for {mode}: {len(selected)}")

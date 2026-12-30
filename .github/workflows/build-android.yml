@@ -1271,10 +1271,10 @@ jobs:
             expected={pair for pair in canonical if pair[0] in owners}
           else:
             raise SystemExit(f'unsupported API/shard {key}')
-          expected_sizes={'29:account-dashboard':30,'29:first-run-setup':42,'29:status-routes':232,'29:sibling-routes':138,'35:all':442,'36:account-dashboard':22,'36:first-run-setup':42,'36:launcher-recovery':8,'36:sibling-routes':138,'36:status-routes':232}
+          expected_sizes={'29:account-dashboard':30,'29:first-run-setup':42,'29:status-routes':233,'29:sibling-routes':138,'35:all':443,'36:account-dashboard':22,'36:first-run-setup':42,'36:launcher-recovery':8,'36:sibling-routes':138,'36:status-routes':233}
           # Floors, not exact sizes: new runtime tests can land in the same PR as their ledger entries,
           # while a shrinking ledger still fails here. The runner script checks exact counts.
-          if len(canonical) < 442 or len(expected) < expected_sizes[key]:
+          if len(canonical) < 443 or len(expected) < expected_sizes[key]:
             raise SystemExit(f'bad expected ledger size for {key}: canonical={len(canonical)} expected={len(expected)}')
           seen=[]
           for path in glob.glob('app/build/outputs/androidTest-results/connected/**/*.xml', recursive=True):
