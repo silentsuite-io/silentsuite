@@ -1579,7 +1579,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
           focusRequest={bodyFocusRequest}
           className={preview
             ? 'hidden'
-            : `min-h-0 flex-1 overflow-hidden focus-within:ring-inset focus-within:ring-1 focus-within:ring-[rgb(var(--focus-ring))]/30 ${!canWrite ? 'opacity-60' : ''}`}
+            : `min-h-0 flex-1 overflow-hidden ${!canWrite ? 'opacity-60' : ''}`}
           ariaDescribedBy={editorReadOnly ? (readOnlyReasonShown ? readOnlyReasonId : undefined) : editorHintId}
         />
         {/* Always rendered, so screen readers announce the notice when it appears; empty, it takes back the gap. */}

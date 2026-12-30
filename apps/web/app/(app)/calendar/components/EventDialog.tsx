@@ -1477,7 +1477,7 @@ export function EventDialog({
 
   const canSave = title.trim().length > 0 && !startDateError && !endDateError
   const datePlaceholder = dateFormatExample(dateFormat)
-  const focusRing = 'focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]/[var(--accent-soft-alpha)] focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
+  const focusRing = 'focus:outline-none focus:ring-1 focus:ring-[rgb(var(--focus-ring))]'
   // Buttons ring for keyboard focus only; fields keep their ring on any focus.
   const buttonFocusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]/[var(--accent-soft-alpha)] focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--background))]'
   const fieldClass = `min-h-11 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3.5 py-2.5 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors placeholder:text-[rgb(var(--muted))] hover:border-[rgb(var(--primary))]/50 focus:border-[rgb(var(--primary))] ${focusRing}`

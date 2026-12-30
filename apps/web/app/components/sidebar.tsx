@@ -64,7 +64,7 @@ export function Sidebar() {
   return (
     <nav
       aria-label={t('mainNavigation')}
-      className="relative hidden shrink-0 md:flex flex-col pb-[var(--android-bottom,0px)] bg-[rgb(var(--surface))] z-40 overflow-visible"
+      className="relative hidden shrink-0 md:flex flex-col pb-[var(--android-bottom,0px)] bg-[rgb(var(--surface))] z-[41] overflow-visible"
       style={{ width: isExpanded ? width : 56 }}
     >
       {/* Logo */}

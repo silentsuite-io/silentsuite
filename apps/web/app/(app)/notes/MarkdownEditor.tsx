@@ -94,9 +94,11 @@ const editorTheme = EditorView.theme({
     overflow: 'auto',
   },
   '.cm-content': { padding: '0 0 0.75rem' },
-  '.cm-line': { padding: '0' },
+  // Leave room for both halves of the centered caret, even on an empty
+  // line or a line that fills the scroller exactly.
+  '.cm-line': { padding: '0 1px' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'rgb(var(--foreground))' },
+  '.cm-cursor, .cm-dropCursor': { marginLeft: '-1px', borderLeft: '2px solid rgb(var(--foreground))' },
   // The focused selector mirrors CodeMirror's base theme rule; anything less
   // specific loses to its pale light-mode colour, even in dark mode.
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
