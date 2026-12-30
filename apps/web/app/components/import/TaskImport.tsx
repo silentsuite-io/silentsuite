@@ -64,7 +64,7 @@ const PLATFORM_INSTRUCTIONS = [
 ]
 
 /** Simple Todoist CSV parser (fallback — the core csv-parser is being built separately) */
-function parseTodoistCsv(csv: string): VTodo[] {
+function parseTodoistCsv(csv: string): { todo: VTodo; incomplete: boolean }[] {
   const lines = splitCSVRecords(csv)
   if (lines.length < 2) return []
 
@@ -76,10 +76,12 @@ function parseTodoistCsv(csv: string): VTodo[] {
   const dateIdx = header.findIndex((h) => h.toUpperCase() === 'DATE')
   const timezoneIdx = header.findIndex((h) => h.toUpperCase() === 'TIMEZONE')
   const typeIdx = header.findIndex((h) => h.toUpperCase() === 'TYPE')
+  const durationIdx = header.findIndex((h) => h.toUpperCase() === 'DURATION')
+  const deadlineIdx = header.findIndex((h) => h.toUpperCase() === 'DEADLINE')
 
   if (contentIdx === -1) return []
 
-  const todos: VTodo[] = []
+  const todos: { todo: VTodo; incomplete: boolean }[] = []
   let commented: VTodo | undefined
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!.trim()
@@ -137,7 +139,12 @@ function parseTodoistCsv(csv: string): VTodo[] {
       }
     }
 
-    todos.push(todo)
+    // Repeats, unreadable dates, durations and deadlines are not imported. An empty duration can read "None".
+    // A plain date has at most one word, its month. More words mean a repeat, such as "daily from Jan 5 2027".
+    const date = cols[dateIdx]?.trim() ?? ''
+    const incomplete = (date !== '' && (!todo.due || /^every\b|\p{L}{2,}.*[^\p{L}]\p{L}{2,}/iu.test(date)))
+      || [durationIdx, deadlineIdx].some((idx) => /\d/.test(cols[idx] ?? ''))
+    todos.push({ todo, incomplete })
     commented = todo
   }
 
@@ -278,7 +285,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
         }
         const text = await readImportText(file)
         const entries = file.name.endsWith('.csv')
-          ? parseTodoistCsv(text).map(todo => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo), separated: false, incomplete: false }))
+          ? parseTodoistCsv(text).map(({ todo, incomplete }) => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo), separated: false, incomplete }))
           : tasksFromFile(text).map(({ task, text, separated, incomplete }) => ({ item: task, text, separated, incomplete }))
         const assigned = await assignImportUids(entries)
         if (!current()) return
@@ -500,7 +507,10 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
       {tasks.length > 0 && (
         <ImportPreview
           items={tasks.map(t => {
-            const date = t.due_ical?.value.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
+            // sv-SE writes a time of day like the plain dates: 2027-01-12 09:30.
+            const date = t.due_ical?.kind === 'date' || !t.due_date
+              ? t.due_ical?.value.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
+              : t.due_date.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })
             const due = date && (picker?.('due', { date }) ?? `Due: ${date}`)
             const done = t.completed && (picker?.('taskCompleted') ?? 'Completed')
             return {
