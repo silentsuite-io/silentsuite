@@ -533,7 +533,9 @@ pub struct TaskEntry {
 pub enum TaskReminder {
     Off,
     /// Whole minutes before the due time. Zero means at the due time.
-    Before { minutes: i32 },
+    Before {
+        minutes: i32,
+    },
     /// Keep the stored alarms unchanged.
     Imported,
 }
