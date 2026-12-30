@@ -504,8 +504,8 @@ if [ -n "$REQUESTED_VERSION" ] || [ -n "${SILENTSUITE_VERSION:-}" ]; then
   fi
   RELEASE_METADATA="$(release_metadata "$VERSION" || true)"
   if [ -z "$RELEASE_METADATA" ]; then
-    echo "ERROR: release '$VERSION' is not published." >&2
-    echo "       Check https://github.com/${REPO}/releases" >&2
+    echo "ERROR: could not look up release '$VERSION' on GitHub." >&2
+    echo "       Check your connection and the release tag at https://github.com/${REPO}/releases" >&2
     exit 1
   fi
   if ! release_is_published "$RELEASE_METADATA"; then
