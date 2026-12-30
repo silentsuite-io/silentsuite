@@ -87,6 +87,7 @@ struct ContactEditor: View {
                     section(.phone, "Phone") {
                         rows(form.phones, RowKind.phone, "removePhone") { row in
                             TextField("Phone", text: row.value, prompt: Text("Phone"))
+                                .accessibilityLabel("Phone")
                                 .accessibilityIdentifier("phone")
                                 .contactInput()
                         }
@@ -155,20 +156,25 @@ struct ContactEditor: View {
     private func nameFields(_ form: Binding<ContactForm>) -> some View {
         section(.user, "Name") {
             TextField("Given Name", text: form.given)
+                .accessibilityLabel("Given Name")
                 .focused($isNameFocused)
                 .accessibilityIdentifier("title")
                 .contactInput()
             HStack(spacing: 8) {
                 TextField("Middle name", text: form.middle)
+                    .accessibilityLabel("Middle name")
                     .accessibilityIdentifier("middleName")
                     .contactInput()
                 TextField("Family Name", text: form.family)
+                    .accessibilityLabel("Family Name")
                     .accessibilityIdentifier("familyName")
                     .contactInput()
             }
             HStack(spacing: 8) {
-                TextField("Prefix", text: form.prefix).contactInput()
-                TextField("Suffix", text: form.suffix).contactInput()
+                TextField("Prefix", text: form.prefix)
+                    .accessibilityLabel("Prefix").contactInput()
+                TextField("Suffix", text: form.suffix)
+                    .accessibilityLabel("Suffix").contactInput()
             }
         }
     }

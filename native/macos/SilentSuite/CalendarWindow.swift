@@ -13,7 +13,6 @@ struct CalendarWindow: View {
     @State private var roomForPlanning = false
     @FocusState private var titleFocused: Bool
     @FocusState private var skipFocused: Bool
-    @State private var sidebarEntry = 0
     @FocusState private var retryFocused: Bool
     @FocusState private var contentFocused: Bool
 
@@ -34,13 +33,6 @@ struct CalendarWindow: View {
             Button("Skip to content", action: skipToContent)
                 .buttonStyle(WebButton(kind: .main))
                 .focused($skipFocused)
-                .onKeyPress(keys: [.tab], phases: .down) { key in
-                    // Without the small calendar, AppKit can jump straight to the page bar.
-                    guard state.isCollapsed, key.modifiers.isEmpty, !editingInPlace,
-                          state.noteInPane == nil else { return .ignored }
-                    sidebarEntry += 1
-                    return .handled
-                }
                 .onKeyPress(.return) {
                     skipToContent()
                     return .handled
@@ -53,7 +45,7 @@ struct CalendarWindow: View {
                 .offset(x: 8, y: 8)
                 .zIndex(1)
                 .disabled(editingInPlace)
-            Sidebar(model: model, state: state, entry: sidebarEntry)
+            Sidebar(model: model, state: state)
                 .focusSection()
                 .disabled(state.editingTaskRow)
                 .allowsHitTesting(!state.editingTaskRow)

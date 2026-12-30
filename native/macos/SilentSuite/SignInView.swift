@@ -375,8 +375,12 @@ struct SignInView: View {
             }
             Button {
                 guard !isBusy, !reviewing, !showsSignup, !state.registering, !state.isAskingToQuit else { return }
-                // End field editing before a fast sign-in can replace the entire form
-                // and leave the system suggestion window over the next page.
+                // SwiftUI can remove the code field before AppKit dismisses its
+                // suggestion panel. Resign the field editor while it is still mounted.
+                if needsCode, focus == .code, let window = NSApp.keyWindow,
+                   let field = window.firstResponder as? NSTextView, field.isFieldEditor {
+                    window.makeFirstResponder(nil)
+                }
                 focus = nil
                 isBusy = true
                 Task { await submit() }

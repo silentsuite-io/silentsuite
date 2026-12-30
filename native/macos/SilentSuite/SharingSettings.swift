@@ -284,7 +284,9 @@ struct SharingSettings: View {
     var body: some View {
         @Bindable var presentation = sheets
         let key = request
-        let read = InventoryRead(request: key, generation: model.listGeneration)
+        // Leaving a collection publishes several list changes before the result.
+        // Wait for that result and its refresh key before replacing the inventory.
+        let read = state.sendingInvitation ? nil : InventoryRead(request: key, generation: model.listGeneration)
         let inboxRequest = canShare ? key : nil
         VStack(alignment: .leading, spacing: 24) {
             HStack(spacing: 8) {
@@ -414,7 +416,10 @@ struct SharingSettings: View {
                 }, canConfirm: allowed(item.change, on: item.row))
             }
         }
-        .task(id: read) { await load(read) }
+        .task(id: read) {
+            guard let read else { return }
+            await load(read)
+        }
         .task(id: inboxRequest) { await readInbox(inboxRequest) }
         .sheet(item: $presentation.invite) { item in
             InviteSheet(model: model, state: state, session: item.key.session,
