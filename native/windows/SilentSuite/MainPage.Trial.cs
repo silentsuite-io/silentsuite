@@ -55,13 +55,19 @@ public sealed partial class MainPage
         else ShowEndedBanner();
     }
 
-    internal void ClearAccountNotice()
+    // On teardown invalidate timer callbacks and reads without repainting detached XAML.
+    internal void StopAccountNotice()
     {
         noticeRequest++;
         trialTimer?.Stop();
         trialTimer = null;
         trialDays = 0;
         ended = null;
+    }
+
+    internal void ClearAccountNotice()
+    {
+        StopAccountNotice();
         ShowAccountNotice();
     }
 

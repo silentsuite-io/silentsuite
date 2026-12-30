@@ -2073,6 +2073,10 @@ Check 'only a confirmed move changes a saved note notebook' {
     Assert ((Get-Text 'BodyBox') -eq '## Last change') 'destination read before editing'
     Send '{ESC}'
     Wait-Closed
+    Wait-For 'closing the editor restores the moved note' {
+        (Find-Id 'PreviewBook').Current.Name -eq 'Personal Notes' -and
+            (Find-Id 'NoteBody').Current.Name.Contains('Last change')
+    } | Out-Null
 }
 
 Check 'an expired session keeps the reader open and other local notes readable' {

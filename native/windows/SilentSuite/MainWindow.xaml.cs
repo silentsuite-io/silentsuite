@@ -68,13 +68,13 @@ public sealed partial class MainWindow : Window
         core.SetListener(new UiListener(DispatcherQueue, OnCoreChanged));
         Activated += (_, args) =>
         {
-            if (!isClosed && args.WindowActivationState != WindowActivationState.Deactivated) main?.RefreshAccountNotice();
+            if (!isClosed && !mayClose && args.WindowActivationState != WindowActivationState.Deactivated) main?.RefreshAccountNotice();
         };
         AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
         {
             isClosed = true;
-            main?.ClearAccountNotice();
+            main?.StopAccountNotice();
             icon.Show(false);
             reminders.Stop();
             core.ClearListener();
@@ -154,7 +154,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnCoreChanged(CoreChange change)
     {
-        if (isClosed) return;
+        if (mayClose || isClosed) return;
         if (change == CoreChange.Session) ShowSession();
         else if (change == CoreChange.Reminders) await reminders.ShowDue();
         else main?.OnCoreChanged(change);

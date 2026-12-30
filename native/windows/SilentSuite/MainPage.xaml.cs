@@ -80,7 +80,7 @@ public sealed partial class MainPage : UserControl
         Unloaded += (_, _) =>
         {
             CancelPlanningQuestion();
-            ClearAccountNotice();
+            StopAccountNotice();
             ClearNoteLinks();
         };
         Top.SyncRequested += () => Try(core.SyncNow);
