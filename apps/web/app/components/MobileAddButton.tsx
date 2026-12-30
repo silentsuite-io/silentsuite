@@ -26,7 +26,7 @@ export const MobileAddButton = forwardRef<HTMLButtonElement, Props>(function Mob
 ) {
   const button = useRef<HTMLButtonElement>(null)
   useImperativeHandle(ref, () => button.current!, [])
-  useEarlyAdd(button, props.disabled)
+  const clearQueuedAdd = useEarlyAdd(button, props.disabled)
   const covered = useSyncExternalStore(watchViewport, keyboardCoversButton, () => false)
   const bottom = isAndroidBundle
     ? 'bottom-[calc(1rem+var(--android-bottom,env(safe-area-inset-bottom)))]'
@@ -39,7 +39,7 @@ export const MobileAddButton = forwardRef<HTMLButtonElement, Props>(function Mob
       data-floating-add
       style={covered ? { visibility: 'hidden' } : undefined}
       aria-label={label}
-      onClick={(e) => { haptic('tap'); onClick?.(e) }}
+      onClick={(e) => { clearQueuedAdd(); haptic('tap'); onClick?.(e) }}
       className={`fixed ${bottom} right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full bg-emerald-700 text-white shadow-lg transition-colors hover:bg-emerald-800 active:bg-emerald-900 disabled:opacity-50 md:hidden ${className}`}
     >
       <Plus aria-hidden="true" className="h-6 w-6" />

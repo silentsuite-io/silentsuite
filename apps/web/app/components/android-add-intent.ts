@@ -41,4 +41,6 @@ export function useEarlyAdd(button: RefObject<HTMLButtonElement | null>, disable
     deliver()
     return () => observer.disconnect()
   }, [intent, path, disabled, button, epoch, offline])
+  // A manual tap before the snapshot lands replaces the queued one.
+  return () => { if (intent) intent.current = null }
 }

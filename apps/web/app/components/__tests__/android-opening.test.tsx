@@ -33,7 +33,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it.each(['same', 'changed', 'logout', 'dialog'])('keeps the first add behind both checks and the loaded page (%s)', async mode => {
+it.each(['same', 'changed', 'logout', 'dialog', 'manual'])('keeps the first add behind both checks and the loaded page (%s)', async mode => {
   let restore!: () => void
   let subscribe!: () => void
   app.restore.mockReturnValue(new Promise<void>(resolve => { restore = resolve }))
@@ -60,6 +60,7 @@ it.each(['same', 'changed', 'logout', 'dialog'])('keeps the first add behind bot
   await act(async () => subscribe())
   expect(screen.queryByRole('status')).toBeNull()
   expect(app.add).not.toHaveBeenCalled()
+  if (mode === 'manual') fireEvent.click(screen.getByLabelText('Real editor'))
   if (mode === 'changed') app.account = 'other@example.invalid'
   if (mode === 'logout') act(() => useAuthStore.setState({ isAuthenticated: false, user: null }))
   if (mode === 'dialog') {
@@ -72,7 +73,7 @@ it.each(['same', 'changed', 'logout', 'dialog'])('keeps the first add behind bot
   }
   view.rerender(tree(true))
   view.rerender(tree(true))
-  expect(app.add).toHaveBeenCalledTimes(mode === 'same' || mode === 'dialog' ? 1 : 0)
+  expect(app.add).toHaveBeenCalledTimes(mode === 'same' || mode === 'dialog' || mode === 'manual' ? 1 : 0)
 })
 
 it('keeps the selected destination through native adoption after an empty restore', async () => {
