@@ -1307,6 +1307,16 @@ describe('a collection listing sent before a create and answered after it', () =
     expect(await queued()).not.toContain('delete:note-1-deleted')
   })
 
+  it('forgets a notebook that could not be opened once a notes listing no longer shows it', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared(), { ...shared(), uid: 'unshared' }] })
+    const other = { uid: 'other-type', accessLevel: 0 }
+    useEtebaseStore.setState({ unavailableCollections: [{ uid: 'unshared', accessLevel: 0 }, other] })
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(noteCollections()).toEqual([SHARED])
+    expect(useEtebaseStore.getState().unavailableCollections).toEqual([other])
+  })
+
   it('keeps the collection when a listing older than the create answers after a newer one listed it', async () => {
     const control = serverAccount({ [NOTES]: [shared()] })
     signIn(control.account, { notes: [shared()] })

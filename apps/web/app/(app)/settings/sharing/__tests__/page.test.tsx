@@ -1401,6 +1401,23 @@ describe('SharingSettingsPage collections that cannot be opened', () => {
   })
 })
 
+describe('SharingSettingsPage own collection that was open and now cannot be opened', () => {
+  it('is listed once by name, without Leave', async () => {
+    const collection = { ...adminCollection('calendar'), accessLevel: 0 }
+    setupCollections({ calendar: [collection] })
+    act(() => useEtebaseStore.setState({ unavailableCollections: [{ uid: collection.uid, accessLevel: 1 }] }))
+    try {
+      expect(await screen.findByText('This collection cannot be opened.')).toBeInTheDocument()
+      expect(screen.getAllByText('Team calendar')).toHaveLength(1)
+      expect(screen.queryByRole('button', { name: /Team calendar/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Not shared/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull()
+    } finally {
+      act(() => useEtebaseStore.setState({ unavailableCollections: [] }))
+    }
+  })
+})
+
 describe('SharingSettingsPage incoming invitation confirmation', () => {
   it('never shows the recipient username as the sender', async () => {
     setupPage('calendar', [incomingInvitation({ fromUsername: undefined })])

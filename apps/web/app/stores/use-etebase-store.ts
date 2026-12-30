@@ -5350,10 +5350,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // tracks only what the store listed then.
       const engineNow = get().syncEngine
       const wasUnavailable = new Set(get().unavailableCollections.map(({ uid }) => uid))
-      // Set before any tracking below, which reads it. A notes listing says nothing about the other types.
+      // Set before any tracking and saving below, which read it. A notes listing says nothing about
+      // the other types, but a notebook shown before that it omits is gone.
+      const notesListed = new Set([...previousCollections.notes, ...activeCollections.notes].map(({ uid }) => uid))
       set({
         unavailableCollections: scope ? [
-          ...get().unavailableCollections.filter(({ uid }) => !unavailableUids.has(uid) && !activeCollections.notes.some(c => c.uid === uid)),
+          ...get().unavailableCollections.filter(({ uid }) => !unavailableUids.has(uid) && !notesListed.has(uid)),
           ...unavailable,
         ] : unavailable,
       })

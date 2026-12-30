@@ -152,6 +152,8 @@ export default function SharingSettingsPage() {
     const cards: CollectionCard[] = []
     for (const type of COLLECTION_TYPES) {
       collections[type].forEach((collection, index) => {
+        // Listed on its own: the level kept here is not the membership's.
+        if (unavailableCollections.some(({ uid }) => uid === collection.uid)) return
         // A hidden (retired) Birthdays calendar never appears; the managed one is listed but never shareable.
         if (type === 'calendar' && hiddenCalendarIds.includes(collection.uid)) return
         cards.push({
@@ -164,7 +166,7 @@ export default function SharingSettingsPage() {
       })
     }
     return cards
-  }, [collections, hiddenCalendarIds, managedCalendarIds, t])
+  }, [collections, unavailableCollections, hiddenCalendarIds, managedCalendarIds, t])
 
   const adminCards = useMemo(() => collectionCards.filter((card) => card.accessLevel === 1 && !card.managed), [collectionCards])
   const adminCardsKey = adminCards.map((card) => `${card.type}:${card.uid}`).join('|')
@@ -567,11 +569,16 @@ export default function SharingSettingsPage() {
     }
   }
 
+  /** Known only when it was opened before. */
+  const unavailableName = (uid: string) => collectionName(
+    COLLECTION_TYPES.flatMap((type) => collections[type]).find((collection) => collection.uid === uid), t('sharedCollection'))
+
   async function handleLeaveUnavailable(uid: string) {
-    if (!window.confirm(t('leaveConfirm', { collection: t('sharedCollection') }))) return
+    const collection = unavailableName(uid)
+    if (!window.confirm(t('leaveConfirm', { collection }))) return
     const generation = requestGeneration.current
     const left = await leaveUnavailableCollection(uid)
-    if (left && generation === requestGeneration.current) setMessage(t('left', { collection: t('sharedCollection') }))
+    if (left && generation === requestGeneration.current) setMessage(t('left', { collection }))
   }
 
   // A collection's own page links to its members here. Once per address, so closing it stays closed.
@@ -737,7 +744,7 @@ export default function SharingSettingsPage() {
           {unavailableCollections.map(({ uid, accessLevel }) => (
             <li key={uid} className="flex items-center justify-between gap-2 px-3 py-2.5">
               <div className="min-w-0">
-                <p className="truncate text-sm text-[rgb(var(--foreground))]">{t('sharedCollection')}</p>
+                <p className="truncate text-sm text-[rgb(var(--foreground))]">{unavailableName(uid)}</p>
                 <p className="text-xs text-red-400">{t('collectionCannotOpen')}</p>
               </div>
               {/* An admin membership can be the owner's own, and leaving that would give up the data. */}
