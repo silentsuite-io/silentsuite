@@ -15,6 +15,56 @@ use crate::Result;
 
 const TODO: &str = "VTODO";
 
+/// The editor has one clock, on the due date. Match DTSTART to its form
+/// without erasing a real start time or changing a series' anchor.
+pub(crate) fn editor_dates(
+    draft: &mut TaskDraft,
+    previous: Option<&TaskDraft>,
+    repeats: bool,
+) -> Result<()> {
+    let start = previous.and_then(|old| old.start.as_ref());
+    let due = previous.and_then(|old| old.due.as_ref());
+    if start == draft.start.as_ref() && due == draft.due.as_ref() {
+        return Ok(());
+    }
+    let timed = |date: Option<&TaskDate>| matches!(date, Some(TaskDate::Timed { .. }));
+    if repeats {
+        if start.is_none() && draft.start.is_some() && timed(due) {
+            return Err(invalid("a start would change the repeating task's anchor"));
+        }
+        if draft.due.is_some()
+            && timed(draft.due.as_ref()) != timed(due)
+            && (due.is_some() || !timed(start))
+        {
+            return Err(invalid("keep the repeating task's due date format"));
+        }
+    }
+    match (&draft.start, &draft.due) {
+        (Some(TaskDate::Day { on }), Some(TaskDate::Timed { zone, .. })) if !repeats => {
+            draft.start = Some(TaskDate::Timed {
+                at: CivilDateTime {
+                    date: *on,
+                    hour: 0,
+                    minute: 0,
+                    second: 0,
+                },
+                zone: zone.clone(),
+            });
+        }
+        (Some(TaskDate::Timed { at, .. }), Some(TaskDate::Day { .. })) => {
+            if repeats || (at.hour, at.minute, at.second) != (0, 0, 0) {
+                if draft.due.as_ref() != due {
+                    return Err(invalid("this task needs a due time"));
+                }
+            } else {
+                draft.start = Some(TaskDate::Day { on: at.date });
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Task {
     /// With the dates as they are written, and no list.
