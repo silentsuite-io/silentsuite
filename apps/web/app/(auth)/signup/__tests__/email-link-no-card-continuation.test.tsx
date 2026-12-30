@@ -631,6 +631,14 @@ describe('email-link seven-day no-card continuation', () => {
     expect(activations()).toHaveLength(0)
   })
 
+  it('asks for a new email link when the email proof expired before Get Premium now', async () => {
+    fireEvent.click(await reachChoice(true, false, () => Response.json({
+      type: 'https://api.silentsuite.io/errors/invalid-request', detail: 'The email verification is invalid or expired.',
+    }, { status: 400 }), 'Example'))
+    expect(await screen.findByRole('heading', { name: 'Verify your email again' })).toBeVisible()
+    expect(activations()).toHaveLength(0)
+  })
+
   it('asks again when the quote Get Premium now waited for arrives expired', async () => {
     let release!: (response: Response) => void
     let count = 0
