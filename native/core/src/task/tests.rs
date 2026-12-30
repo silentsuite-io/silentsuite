@@ -127,6 +127,7 @@ fn full() -> TaskDraft {
         progress: TaskProgress::InProgress,
         percent: 45,
         labels: vec!["Side, Project".to_owned(), "Personal".to_owned()],
+        reminder: TaskReminder::Off,
     }
 }
 
@@ -649,4 +650,140 @@ fn an_uneditable_child_still_links_its_parent_in_a_changed_occurrence() {
         assert!(!stored.can_change);
         assert_eq!(stored.related, ["parent"]);
     }
+}
+
+fn save_reminder(content: &str, typed: TaskDraft) -> Result<String> {
+    let stamp = Stamp {
+        uid: "task-1",
+        now: NOW,
+        host: &TimeZone::UTC,
+    };
+    update(content, &checked(typed)?, &stamp)
+}
+
+#[test]
+fn task_reminder_follows_the_due_time_without_an_implicit_default() {
+    use TaskReminder::{Before, Off};
+
+    assert_eq!(draft(&created(&full())).reminder, Off);
+    for (minutes, trigger) in [(0, "PT0S"), (15, "-PT15M"), (120, "-PT2H"), (1440, "-P1D")] {
+        let typed = TaskDraft {
+            reminder: Before { minutes },
+            ..full()
+        };
+        let content = created(&typed);
+        assert_eq!(draft(&content), typed);
+        let expected = format!(
+            "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:{trigger}\r\n\
+             DESCRIPTION:Reminder\r\nEND:VALARM"
+        );
+        assert!(content.contains(&expected));
+        let cleared = edit(&content, |task| task.reminder = Off);
+        assert!(!has(&cleared, "BEGIN:VALARM"));
+        for due in [None, Some(on(2026, 3, 20))] {
+            let mut changed = typed.clone();
+            changed.due = due;
+            let saved = save_reminder(&content, changed).unwrap();
+            assert!(!saved.contains("VALARM"));
+            assert_eq!(draft(&saved).reminder, Off);
+        }
+    }
+    let mut invalid = full();
+    invalid.reminder = Before { minutes: -1 };
+    assert!(checked(invalid).is_err());
+}
+
+#[test]
+fn editing_only_replaces_the_trigger_value_in_place() {
+    let trigger = "trigger;RELATED=END;X-LINK=\"urn:test\";VALUE=DURATION:-PT900S";
+    let content = task(&[
+        "DUE:20260601T090000Z",
+        "BEGIN:VALARM",
+        "ACTION:DISPLAY",
+        trigger,
+        "DESCRIPTION:Call the office",
+        "X-KEEP:yes",
+        "END:VALARM",
+        "BEGIN:X-OTHER",
+        "X-DATA:value",
+        "END:X-OTHER",
+    ]);
+    assert_eq!(draft(&content).reminder, TaskReminder::Before { minutes: 15 });
+    let same = edit(&content, |task| task.title = "Renamed".into());
+    assert!(has(&same, trigger));
+    let saved = edit(&content, |task| {
+        task.reminder = TaskReminder::Before { minutes: 60 };
+    });
+    let original = lines(&content).join("\n");
+    let (_, tail) = original.split_once("BEGIN:VALARM").unwrap();
+    assert!(saved.join("\n").ends_with(&tail.replace("-PT900S", "-PT1H")));
+}
+
+#[test]
+fn imported_task_alarms_survive_due_edits_and_cannot_be_replaced() {
+    let due = "DUE:20260601T090000Z";
+    let simple = "TRIGGER;RELATED=END:-PT5M";
+    for properties in [
+        "TRIGGER:-PT15M",
+        "TRIGGER;RELATED=START:-PT15M",
+        "TRIGGER;RELATED=END:PT15M",
+        "TRIGGER;RELATED=END:-PT61S",
+        "TRIGGER;VALUE=DATE-TIME:20260601T090000Z",
+        "TRIGGER;RELATED=START;RELATED=END:-PT15M",
+        "TRIGGER;RELATED=END:-PT5M\r\nREPEAT:6\r\nDURATION:PT5M",
+        "TRIGGER;RELATED=END:-PT5M\r\nDURATION:PT5M",
+        "TRIGGER;RELATED=END:-PT5M\r\nTRIGGER;RELATED=END:-PT15M",
+        "TRIGGER;RELATED=END:-PT5M\r\nACTION:AUDIO",
+        "TRIGGER;RELATED=END:-PT5M\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT1H",
+    ] {
+        let alarm = format!("BEGIN:VALARM\r\nACTION:DISPLAY\r\n{properties}\r\nEND:VALARM");
+        let content = task(&[due, &alarm]);
+        let mut typed = draft(&content);
+        assert_eq!(typed.reminder, TaskReminder::Imported, "{properties}");
+        typed.reminder = TaskReminder::Before { minutes: 15 };
+        assert!(save_reminder(&content, typed).is_err());
+        let saved = edit(&content, |task| task.due = None);
+        assert!(saved.join("\r\n").contains(&alarm));
+    }
+    let original = task(&[
+        "DUE;VALUE=DATE:20260601",
+        "BEGIN:VALARM",
+        "ACTION:DISPLAY",
+        simple,
+        "END:VALARM",
+    ]);
+    let mut typed = draft(&original);
+    typed.due = Some(on(2026, 6, 5));
+    typed.reminder = TaskReminder::Before { minutes: 60 };
+    assert!(save_reminder(&original, typed).unwrap().contains(simple));
+}
+
+#[test]
+fn fitting_a_kept_task_compares_the_entire_alarm() {
+    let base = task(&[
+        "DUE:20260601T090000Z",
+        "BEGIN:VALARM",
+        "ACTION:DISPLAY",
+        "TRIGGER;RELATED=END:-PT15M",
+        "DESCRIPTION:Old",
+        "END:VALARM",
+    ]);
+    let original = Task::read(&base).unwrap();
+    let mut typed = original.draft("list");
+    typed.due = Some(on(2026, 6, 1));
+    typed.reminder = TaskReminder::Off;
+    let latest = base.replace("DESCRIPTION:Old", "DESCRIPTION:New");
+    let now = Task::read(&latest).unwrap();
+    fit_kept(&mut typed, Some(&original), &now);
+    let saved = save_reminder(&latest, typed).unwrap();
+    assert!(saved.contains("DESCRIPTION:New"));
+    assert!(saved.contains("TRIGGER;RELATED=END:-PT15M"));
+
+    let mut typed = original.draft("list");
+    typed.reminder = TaskReminder::Before { minutes: 60 };
+    fit_kept(&mut typed, Some(&original), &original);
+    assert_eq!(typed.reminder, TaskReminder::Before { minutes: 60 });
+    let removed = Task::read(&task(&["DUE:20260601T090000Z"])).unwrap();
+    fit_kept(&mut typed, Some(&original), &removed);
+    assert_eq!(typed.reminder, TaskReminder::Off);
 }

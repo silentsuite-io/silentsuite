@@ -346,7 +346,7 @@ pub fn switch_reminder(minutes: i32, to_all_day: bool) -> Result<i32> {
 }
 
 // As in buildAlarmTrigger in packages/core/src/models/calendar-event.ts.
-pub(super) fn trigger(minutes: i32) -> String {
+pub(crate) fn trigger(minutes: i32) -> String {
     let sign = if minutes < 0 { "" } else { "-" };
     let n = minutes.unsigned_abs();
     if n == 0 {
