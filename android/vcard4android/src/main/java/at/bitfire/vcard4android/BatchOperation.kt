@@ -14,7 +14,6 @@ import android.os.Parcel
 import android.os.RemoteException
 import android.os.TransactionTooLargeException
 import java.util.*
-import java.util.logging.Level
 
 class ProviderRowTooLargeException : ContactsStorageException("Provider row exceeds the transaction limit")
 
@@ -61,11 +60,7 @@ class BatchOperation(
         var affected = 0
         if (!queue.isEmpty())
             try {
-                if (Constants.log.isLoggable(Level.FINE)) {
-                    Constants.log.log(Level.FINE, "Committing ${queue.size} operations:")
-                    for ((idx, op) in queue.withIndex())
-                        Constants.log.log(Level.FINE, "#$idx: ${op.build()}")
-                }
+                Constants.log.fine("Committing ${queue.size} operations")
 
                 results = arrayOfNulls(queue.size)
                 runBatch(0, queue.size)

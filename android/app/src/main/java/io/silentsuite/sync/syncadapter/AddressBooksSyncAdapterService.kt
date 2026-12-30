@@ -161,7 +161,11 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                 val url = addressBook.url
                 val collection = remote[url]
                 if (collection == null) {
-                    if (addressBook.keepUnsentChanges(context)) continue
+                    if (addressBook.keepUnsentChanges(context)) {
+                        // Exclude the recovery copy from new contacts and imports until update restores access.
+                        addressBook.readOnly = true
+                        continue
+                    }
                     Logger.log.fine("Deleting obsolete local address book")
                     addressBook.delete()
                 } else {

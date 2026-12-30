@@ -25,7 +25,7 @@ internal object NewSync {
 
     private const val KEY_ENABLED = "new_sync_enabled_v1"
     /** The app version that paused it. */
-    private const val KEY_PAUSED = "new_sync_paused_v1"
+    internal const val KEY_PAUSED = "new_sync_paused_v1"
     /** Runs that never came back, by calendar. One count for all calendars would be cleared by the healthy ones. */
     internal const val KEY_UNFINISHED = "new_sync_unfinished_v1"
     private const val MAX_UNFINISHED = 3
@@ -46,8 +46,10 @@ internal object NewSync {
     }
 
     fun set(manager: AccountManager, account: Account, enabled: Boolean): Boolean =
-        writeVerified(manager, account, KEY_PAUSED, "") && writeVerified(manager, account, KEY_UNFINISHED, "") &&
-            writeVerified(manager, account, KEY_ENABLED, if (enabled) "true" else "false")
+        // Disabling must never expose an unpaused, still-enabled engine, even between writes.
+        if (!enabled) writeVerified(manager, account, KEY_ENABLED, "false")
+        else writeVerified(manager, account, KEY_PAUSED, "") && writeVerified(manager, account, KEY_UNFINISHED, "") &&
+            writeVerified(manager, account, KEY_ENABLED, "true")
 
     /** Runs [sync] in Rust and returns how many items still need a retry, or null when the app's own sync has to run. */
     fun run(context: Context, account: Account, type: CollectionInfo.Type, collection: String,

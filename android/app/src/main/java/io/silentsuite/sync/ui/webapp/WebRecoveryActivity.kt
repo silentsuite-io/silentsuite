@@ -177,8 +177,11 @@ class WebRecoveryActivity : BaseActivity() {
         findViewById<View>(R.id.web_recovery_certificate).setOnClickListener {
             if (canRetry()) startActivity(ClientCertificateActivity.newIntent(this, Account(row.name, row.type), row.creationId))
         }
-        findViewById<View>(R.id.web_recovery_password).setOnClickListener {
-            if (canRetry()) startActivity(ChangeEncryptionPasswordActivity.newIntent(this, Account(row.name, row.type), row.creationId))
+        findViewById<View>(R.id.web_recovery_password).apply {
+            if (!SignInAgain.available(this@WebRecoveryActivity, row)) visibility = View.GONE
+            setOnClickListener {
+                if (canRetry()) startActivity(ChangeEncryptionPasswordActivity.newIntent(this@WebRecoveryActivity, Account(row.name, row.type), row.creationId))
+            }
         }
         findViewById<View>(R.id.web_recovery_data).setOnClickListener {
             if (!canRetry()) return@setOnClickListener

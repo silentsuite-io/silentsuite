@@ -561,22 +561,22 @@ class DeviceImportRuntimeTest {
         val destination = LocalAddressBook(context, destinationAccount, contactsProvider)
         val source = LocalAddressBook(context, sourceAccount, contactsProvider)
 
-        val first = DeviceImporter.copyContacts(source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
+        val first = DeviceImporter.copyContacts(installation, source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
         assertEquals("only the source account's two contacts", 2L, first.total)
         assertEquals(2L, first.added)
         assertEquals(0L, first.failed)
         assertContactCopy(destination, sourceAccount, ada)
 
-        val skipped = DeviceImporter.copyContacts(source, destination, { true }, { DuplicateChoice.SKIP })
+        val skipped = DeviceImporter.copyContacts(installation, source, destination, { true }, { DuplicateChoice.SKIP })
         assertEquals(2L, skipped.skipped)
         assertContactCopy(destination, sourceAccount, ada)
 
-        val again = DeviceImporter.copyContacts(source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
+        val again = DeviceImporter.copyContacts(installation, source, destination, stillCurrent = { true }, choose = { DuplicateChoice.UPDATE })
         assertEquals(0L, again.added)
         assertEquals(2L, again.updated)
         assertContactCopy(destination, sourceAccount, ada)
 
-        val copies = DeviceImporter.copyContacts(source, destination, { true }, { DuplicateChoice.COPY })
+        val copies = DeviceImporter.copyContacts(installation, source, destination, { true }, { DuplicateChoice.COPY })
         assertEquals(2L, copies.added)
         assertEquals(4, destination.findAllContacts().map { it.uuid }.toSet().size)
     }
@@ -705,7 +705,7 @@ class DeviceImportRuntimeTest {
         assertEquals(2, copies.size)
         val names = copies.map { requireNotNull(it.contact).displayName }.toSet()
         assertEquals(setOf("Ada Lovelace", "Bob Builder"), names)
-        val adaUid = DeviceImport.contactImportUid(sourceAccount.type, sourceAccount.name, "ada-source", adaRow)
+        val adaUid = DeviceImport.contactImportUid(sourceAccount.type, sourceAccount.name, "ada-source", adaRow, installation)
         val ada = requireNotNull(destination.findContactByUID(adaUid)) { "Ada's copy has the derived UID" }
         assertEquals("a user group becomes a label, a system group does not",
             listOf("Family"), requireNotNull(ada.contact).categories.toList())

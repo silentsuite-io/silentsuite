@@ -497,6 +497,7 @@
     <string name="web_calendar_keep">Keep for now</string>
     <string name="web_calendar_delete_data">Delete web app data</string>
     <string name="web_calendar_delete_kept">Delete earlier data</string>
+    <string name="device_removal_refused">Some changes on this device may still need to sync. Tap for sign-out options.</string>
     <string name="web_calendar_removal_refused">Review the web app data before removing the account.</string>
     <string name="web_calendar_try_removal_again">You can now try removing the account again.</string>
     <string name="notes_untitled">Untitled</string>
@@ -608,7 +609,7 @@
     <string name="notes_removal_section_unchecked">SilentSuite couldn’t finish checking for unsynced Notes, so Android settings can’t remove this account now. Tap to check again.</string>
     <string name="notes_removal_section_accounts">SilentSuite can’t read the accounts on this device right now. Until it can, removing a SilentSuite account may be refused. Tap to check again.</string>
     <string name="notes_removal_gone">%1$s is no longer on this device.</string>
-    <string name="notes_removal_allowed">Android settings can remove %1$s now.</string>
+    <string name="notes_removal_allowed">Notes no longer blocks removal of %1$s.</string>
     <string name="notes_removal_still_refused">Checked again: Android settings still can’t remove %1$s.</string>
     <!-- The notebook list's network line while Notes do not sync by themselves on this network: one sentence. -->
     <string name="report_problem_title">Report a problem</string>

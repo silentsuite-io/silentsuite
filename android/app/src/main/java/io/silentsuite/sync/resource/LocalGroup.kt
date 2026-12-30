@@ -217,6 +217,36 @@ class LocalGroup : AndroidGroup, LocalAddress {
         batch.commit()
     }
 
+    /** Keep edits with their membership links. A deleted row needs no conflict copy. */
+    internal fun detachForRepair(itemUid: String): Boolean {
+        val book = addressBook as LocalAddressBook
+        val provider = book.requireProvider()
+        val uri = book.groupsSyncUri()
+        val where = "${Groups._ID}=? AND ${AndroidGroup.COLUMN_FILENAME}=?"
+        val args = arrayOf(requireNotNull(id).toString(), itemUid)
+        val changed = ContactsStorageException("The group changed during repair")
+        // A partial listing can leave memberships unresolved. Defer just this group until they settle.
+        val ready = "$where AND (${Groups.DELETED}!=0 OR (${Groups.DIRTY}!=0 AND $COLUMN_PENDING_MEMBERS IS NULL))"
+        val columns = arrayOf(Groups.TITLE, Groups.VERSION, Groups.DELETED)
+        val (title, version, deleted) = provider.query(uri, columns, ready, args, null)?.use {
+            if (!it.moveToFirst()) return false
+            if (it.isNull(1)) throw changed
+            Triple(it.getString(0).orEmpty(), it.getLong(1), it.getInt(2))
+        } ?: throw changed
+        val guard = "$ready AND ${Groups.VERSION}=? AND ${Groups.DELETED}=?"
+        val guardedArgs = args + version.toString() + deleted.toString()
+        if (deleted != 0)
+            return provider.delete(uri, guard, guardedArgs) == 1
+        val values = ContentValues().apply {
+            putNull(AndroidGroup.COLUMN_FILENAME)
+            putNull(AndroidGroup.COLUMN_ETAG)
+            put(AndroidGroup.COLUMN_UID, UUID.randomUUID().toString())
+            put(Groups.TITLE, "$title (conflict copy)".trimStart())
+            put(Groups.DIRTY, 1)
+        }
+        return provider.update(uri, values, guard, guardedArgs) == 1
+    }
+
     override fun prepareForUpload(fileName: String, uid: String) {
         val values = ContentValues(2)
         values.put(AndroidGroup.COLUMN_FILENAME, fileName)

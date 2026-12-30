@@ -38,9 +38,9 @@ describe('haptic on the website', () => {
 })
 
 describe('haptic in the Android app', () => {
-  it('follows the phone by default and sends explicit on only after the switch', async () => {
+  it.each([true, false])('uses phone and both overrides with reduced motion (phone %s)', async (phoneEnabled) => {
     vi.resetModules()
-    const request = vi.fn(async () => ({ phoneEnabled: false }))
+    const request = vi.fn(async () => ({ phoneEnabled }))
     const connect = vi.fn(() => ({ request, close: vi.fn() }))
     let epoch = 1
     vi.doMock('@/app/lib/android-bundle', () => ({ isAndroidBundle: true }))
@@ -48,8 +48,8 @@ describe('haptic in the Android app', () => {
     vi.doMock('@/app/lib/account-epoch', () => ({ getAccountEpoch: () => epoch }))
     const { haptic: androidHaptic, readPhoneHapticFeedback } = await import('../haptics')
     const { usePreferencesStore: store } = await import('@/app/stores/use-preferences-store')
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
-    await expect(readPhoneHapticFeedback()).resolves.toBe(false)
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
+    await expect(readPhoneHapticFeedback()).resolves.toBe(phoneEnabled)
     store.setState({ hapticFeedback: null }); androidHaptic('tap')
     store.setState({ hapticFeedback: true }); androidHaptic('tap')
     store.setState({ hapticFeedback: false }); androidHaptic('tap')

@@ -775,7 +775,7 @@ internal class WebSettingsActions(
                     else done(open(ClientCertificateActivity.newIntent(activity, account, row.creationId)))
                 // The page of an own-server account holds no usable session, so Android changes the password.
                 Operation.openPasswordChange ->
-                    if (!CalendarWake.selfHosted(activity, account)) unavailable()
+                    if (!CalendarWake.selfHosted(activity, account) || !SignInAgain.available(activity, row)) unavailable()
                     else done(open(ChangeEncryptionPasswordActivity.newIntent(activity, account, row.creationId)))
                 Operation.readCalendarWake -> activity.lifecycleScope.launch {
                     val state = WebCalendarWake(activity, row).snapshot()

@@ -27,6 +27,7 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
+import io.silentsuite.sync.ui.setup.SharedSessionRows
 import io.silentsuite.sync.ui.setup.MfaCodeProvider
 import io.silentsuite.sync.ui.setup.MfaFailure
 import io.silentsuite.sync.ui.setup.MfaLoginInterceptor
@@ -43,6 +44,12 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
     protected lateinit var account: Account
     private lateinit var accountCreationId: String
     lateinit var progress: Dialog
+
+    // Shared credentials must change together through the web session.
+    private fun allowsNativeChange(): Boolean = runCatching {
+        SharedSessionRows.allowsNativeCredentialChange(
+            AccountManager.get(this).getUserData(account, AccountSettings.KEY_SESSION_SHARED))
+    }.getOrDefault(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,6 +68,10 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
             return
         }
         accountCreationId = requireNotNull(creationId)
+        if (!allowsNativeChange()) {
+            finish()
+            return
+        }
 
         supportActionBar!!.setDisplayHomeAsUpEnabled(true)
 
@@ -110,7 +121,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
             try {
                 val changed = withContext(Dispatchers.IO) {
                     if (ExactAccountRouting.validate(account, accountCreationId, io.silentsuite.sync.App.accountType,
-                            AccountManager.get(applicationContext)) == null)
+                            AccountManager.get(applicationContext)) == null || !allowsNativeChange())
                         return@withContext false
                     passwordChangeOverride?.let { return@withContext it(this@ChangeEncryptionPasswordActivity, old_password, new_password) }
                     HttpClient.Builder(this@ChangeEncryptionPasswordActivity).setForeground(true).build().use { httpClient ->
@@ -130,7 +141,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         Logger.log.info("Login successful")
 
                         if (ExactAccountRouting.validate(account, accountCreationId, io.silentsuite.sync.App.accountType,
-                                AccountManager.get(applicationContext)) == null)
+                                AccountManager.get(applicationContext)) == null || !allowsNativeChange())
                             return@withContext false
                         etebase.changePassword(new_password)
 
@@ -138,7 +149,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         synchronized(io.silentsuite.sync.SessionRenewal.pairLock(account.name)) {
                             // Checked under the lock: never write to a same-name row added since.
                             if (ExactAccountRouting.validate(account, accountCreationId, io.silentsuite.sync.App.accountType,
-                                    AccountManager.get(applicationContext)) == null)
+                                    AccountManager.get(applicationContext)) == null || !allowsNativeChange())
                                 return@withContext false
                             // The password change revoked this session's renewal grant on the server.
                             // Clear it before the new session lands; the next expiry asks to sign in.

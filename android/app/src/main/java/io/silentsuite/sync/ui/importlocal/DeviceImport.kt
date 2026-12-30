@@ -81,8 +81,15 @@ object DeviceImport {
      * column. Android keeps one contact store per account, so the account is the container and
      * RawContacts.SOURCE_ID (unique within its account) or else the row ID identifies the contact.
      */
-    fun contactImportUid(accountType: String, accountName: String, sourceId: String?, rowId: Long?): String =
-        importUid(null, "contact", accountType, accountName, "contacts", sourceId, rowId)
+    fun contactImportUid(accountType: String, accountName: String, sourceId: String?, rowId: Long?,
+                         installation: Lazy<String>): String {
+        // Old row-only IDs cannot prove which phone wrote them. Leave those copies untouched.
+        val container = if (sourceId.isNullOrBlank()) {
+            requireNotNull(rowId)
+            "contacts:${installation.value}"
+        } else "contacts"
+        return importUid(null, "contact", accountType, accountName, container, sourceId, rowId)
+    }
 
     /** Exact repeats only. Do not link the same UID-less file across accounts or collections. */
     fun fileUid(creationId: String, destination: String, type: String, entry: String): String {
