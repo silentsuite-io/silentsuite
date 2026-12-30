@@ -72,12 +72,7 @@ internal class WebTransfers(private val context: Context, private val row: Exact
                         // outside the cache lock. This does not certify the destination for imports.
                         check(!forImport && current())
                         exportOnly = true
-                        val items = manager.getItemManager(item.col)
-                        val page = items.list(FetchOptions().limit(1))
-                        check(page.isDone && page.data.isEmpty() && current())
-                        synchronized(cache) {
-                            check(cache.failedItems(uid).isEmpty() && cache.itemList(items, uid).isEmpty())
-                        }
+                        verifyEmpty(uid)
                     }
                     check(WebSettingsProtocol.transferUid.matches(uid))
                     val name = item.meta.name.orEmpty().take(96).dropLastWhile { it.isHighSurrogate() }
@@ -91,6 +86,22 @@ internal class WebTransfers(private val context: Context, private val row: Exact
             choices.addAll(available.sortedBy { it.uid })
         }
         check(current())
+    }
+
+    private fun verifyEmpty(uid: String) {
+        val settings = AccountSettings(context, account)
+        HttpClient.Builder(context, settings, interactiveCertificates = false, networkLogging = false).build().use { client ->
+            val remote = EtebaseLocalCache.getEtebase(context, client.okHttpClient, settings).collectionManager
+            val items = synchronized(cache) {
+                check(current())
+                remote.getItemManager(cache.collectionGet(remote, uid).col)
+            }
+            val page = items.list(FetchOptions().limit(1))
+            check(page.isDone && page.data.isEmpty() && current())
+            synchronized(cache) {
+                check(cache.failedItems(uid).isEmpty() && cache.itemList(items, uid).isEmpty())
+            }
+        }
     }
 
     fun current() = cache.collectionWrites() == revision && profileCurrent()
