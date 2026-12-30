@@ -7,7 +7,7 @@ const auth = vi.hoisted(() => ({ canWrite: true }))
 vi.mock('@/app/stores/use-auth-store', () => ({
   useAuthStore: (selector: (state: { canWrite: () => boolean }) => unknown) => selector({ canWrite: () => auth.canWrite }),
 }))
-vi.mock('../EventDialog', () => ({ EventDialog: ({ mode }: { mode: string }) => <div role="dialog">{mode}</div> }))
+vi.mock('../EventDialog', () => ({ EventDialog: ({ mode, startDate }: { mode: string; startDate: Date }) => <div role="dialog">{mode} {startDate.toISOString()}</div> }))
 
 import { FloatingAddButton } from '../FloatingAddButton'
 
@@ -18,6 +18,13 @@ describe('FloatingAddButton', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'New event' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('create')
+  })
+
+  it('starts at the next half hour of the time it is given', () => {
+    renderWithIntl(<FloatingAddButton now={() => new Date('2026-06-09T09:10:00Z')} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'New event' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('create 2026-06-09T09:30:00.000Z')
   })
 
   it('stays clear of the keyboard and returns when it closes', () => {

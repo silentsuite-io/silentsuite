@@ -104,7 +104,7 @@ With the default settings:
 
 Repeat rules, durations and deadlines in a Todoist file are not imported. Before you import, a notice says how many tasks lose a detail.
 
-If you imported into the wrong place, use **Settings → Import → Manage imported data** to clear a task list's tasks or delete an extra task list and everything inside it.
+If you imported into the wrong place, use **Settings → Import → Clear or delete lists** to clear a task list's tasks or delete an extra task list and everything inside it.
 
 ## Export
 

@@ -6,7 +6,7 @@ import { MobileAddButton } from '@/app/components/MobileAddButton'
 import { EventDialog } from './EventDialog'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
-export function FloatingAddButton() {
+export function FloatingAddButton({ now: getNow = () => new Date() }: { now?: () => Date }) {
   const t = useTranslations('CalendarWorkspace')
   const [showDialog, setShowDialog] = useState(false)
   const canWrite = useAuthStore((s) => s.canWrite())
@@ -20,7 +20,7 @@ export function FloatingAddButton() {
   }, [])
 
   // Default to current time, rounded to next 30-min slot
-  const now = new Date()
+  const now = getNow()
   const minutes = now.getMinutes()
   const roundedMinutes = minutes < 30 ? 30 : 60
   const startDate = new Date(now)

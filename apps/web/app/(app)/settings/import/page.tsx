@@ -3,6 +3,7 @@
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { ImportGuideEntry } from '@/app/components/import-guide-entry'
 import { useState, useCallback } from 'react'
+import { useTranslations } from 'next-intl'
 import { PageToast } from '@/app/components/Toast'
 import { Calendar, CheckSquare, Trash2, Users } from 'lucide-react'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
@@ -42,6 +43,7 @@ function pluralize(count: number, singular: string, plural = `${singular}s`): st
 }
 
 function ManageImportedDataSection({ showToast }: { showToast: (message: string) => void }) {
+  const t = useTranslations('ImportGuide')
   const shownCalendars = useShownCalendars()
   const managedCalendarIds = useManagedBirthdayCalendarIds()
   const events = useCalendarStore((s) => s.events)
@@ -135,9 +137,9 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
   return (
     <section className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/40 p-4">
       <div>
-        <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Manage imported data</h3>
+        <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">{t('clearOrDelete')}</h3>
         <p className="mt-1 text-xs text-[rgb(var(--muted))]">
-          Clear the contents of a calendar/list/address book, or delete extra collections and everything inside them.
+          {t('clearOrDeleteHint')}
         </p>
       </div>
 

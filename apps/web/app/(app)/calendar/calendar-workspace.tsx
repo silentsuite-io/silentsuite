@@ -42,7 +42,7 @@ import type { ArmedPlaceOptions, PlaceOptions } from './components/PlaceTaskForm
 import { RightSidebarPortal } from '@/app/components/right-sidebar'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { planTask, planTaskMessage, plannableCalendars, resultHidesTask, TASK_DRAG_TYPE } from './lib/plan-task'
-import { floatingFromDisplay } from './lib/calendar-grid-events'
+import { floatingFromDisplay, floatingToDisplay } from './lib/calendar-grid-events'
 import { LoadedPage } from '@/app/components/android-add-intent'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useReminderTarget } from '@/app/lib/android-reminder-target'
@@ -488,6 +488,15 @@ function CalendarPageBody() {
     [selectedEventId, events, openEventDeleted],
   )
 
+  /** The time a new event starts from: now, on the shown day in a one-day view. */
+  function newEventNow(): Date {
+    const now = new Date()
+    if (custom?.days !== 1) return now
+    const wall = floatingFromDisplay(now, userTz)
+    wall.setFullYear(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate())
+    return floatingToDisplay(wall, userTz)
+  }
+
   function navigate(direction: 1 | -1, mobile = false) {
     if (custom) {
       setCurrentDate(addDays(currentDate, direction * custom.days))
@@ -657,8 +666,7 @@ function CalendarPageBody() {
             <CreateButton
               label={calendarText('newEvent')}
               onClick={() => {
-                const now = new Date()
-                const start = snapTo30Min(now)
+                const start = snapTo30Min(newEventNow())
                 const end = new Date(start)
                 end.setHours(end.getHours() + 1)
                 setCreateDialog({ startDate: start, endDate: end, allDay: false })
@@ -898,7 +906,7 @@ function CalendarPageBody() {
       <InvitationFollowUpDialog />
 
       {/* Mobile floating add button */}
-      <FloatingAddButton />
+      <FloatingAddButton now={newEventNow} />
 
       {/* Mobile collection management sheet */}
       <MobileCollectionSheet

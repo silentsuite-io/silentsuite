@@ -377,6 +377,8 @@
     "retry": "Try again"
   },
   "ImportGuide": {
+    "clearOrDelete": "Clear or delete lists",
+    "clearOrDeleteHint": "Clear the contents of a calendar/list/address book, or delete extra collections and everything inside them.",
     "title": "Get started",
     "later": "Not now",
     "close": "Close guide",
@@ -1770,6 +1772,7 @@
     "endDate": "End date",
     "endTime": "End time",
     "dateFormatHint": "Use {example} format",
+    "endBeforeStart": "The end is before the start.",
     "eventTimezone": "Event timezone",
     "timezoneUnrecognised": "Time zone not recognised. Times are shown as a UTC approximation; the original zone is kept.",
     "timezoneAnchored": "Event anchored in {eventZone}; your calendar shows {displayZone}.",

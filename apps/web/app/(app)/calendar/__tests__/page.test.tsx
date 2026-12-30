@@ -110,12 +110,13 @@ vi.mock('../components/AgendaView', () => ({
   ),
 }))
 
+const opened = vi.hoisted(() => ({ dialog: vi.fn(), addNow: undefined as (() => Date) | undefined }))
 vi.mock('../components/EventDialog', () => ({
-  EventDialog: () => null,
+  EventDialog: (props: { startDate?: Date }) => { opened.dialog(props.startDate); return null },
 }))
 
 vi.mock('../components/FloatingAddButton', () => ({
-  FloatingAddButton: () => null,
+  FloatingAddButton: ({ now }: { now?: () => Date }) => { opened.addNow = now; return null },
 }))
 
 vi.mock('@/app/components/MobileCollectionSheet', () => ({
@@ -309,6 +310,30 @@ describe('CalendarPage calendar visibility', () => {
       fireEvent.change(picker, { target: { value: 'agenda' } })
       expect(screen.getByTestId('mobile-agenda')).toHaveTextContent('Other event')
     } finally {
+      sessionStorage.removeItem('silentsuite-calendar-views')
+    }
+  })
+
+  it('starts a new event on the day a one-day view shows, and today in every other view', () => {
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    sessionStorage.setItem('silentsuite-calendar-views', JSON.stringify({
+      fingerprint: 'fp-a', enabled: true, views: [{ name: 'Day', days: 1, calendars: [] }, { name: 'Sprint', days: 14, calendars: [] }],
+    }))
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-05-20T09:10:00Z') })
+    try {
+      renderWithIntl(<CalendarPage />)
+      const picker = screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView })
+      const add = () => {
+        fireEvent.click(screen.getByRole('button', { name: 'New event' }))
+        return [opened.dialog.mock.lastCall![0], opened.addNow!()]
+      }
+      expect(add()).toEqual([new Date('2026-05-20T09:00:00Z'), new Date('2026-05-20T09:10:00Z')])
+      fireEvent.change(picker, { target: { value: 'custom:Day' } })
+      expect(add()).toEqual([new Date('2026-06-01T09:00:00Z'), new Date('2026-06-01T09:10:00Z')])
+      fireEvent.change(picker, { target: { value: 'custom:Sprint' } })
+      expect(add()).toEqual([new Date('2026-05-20T09:00:00Z'), new Date('2026-05-20T09:10:00Z')])
+    } finally {
+      vi.useRealTimers()
       sessionStorage.removeItem('silentsuite-calendar-views')
     }
   })

@@ -377,6 +377,8 @@
     "retry": "Riprova"
   },
   "ImportGuide": {
+    "clearOrDelete": "Svuota o elimina elenchi",
+    "clearOrDeleteHint": "Svuota un calendario, un elenco o una rubrica, oppure elimina le raccolte aggiuntive con tutto il loro contenuto.",
     "title": "Primi passi",
     "later": "Non ora",
     "close": "Chiudi guida",
@@ -1770,6 +1772,7 @@
     "endDate": "Data di fine",
     "endTime": "Ora di fine",
     "dateFormatHint": "Usa il formato {example}",
+    "endBeforeStart": "La fine è prima dell’inizio.",
     "eventTimezone": "Fuso orario dell'evento",
     "timezoneUnrecognised": "Fuso orario non riconosciuto. Gli orari sono mostrati come approssimazione in UTC; il fuso orario originale viene mantenuto.",
     "timezoneAnchored": "Evento ancorato a {eventZone}; il tuo calendario mostra {displayZone}.",

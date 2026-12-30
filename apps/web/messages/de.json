@@ -377,6 +377,8 @@
     "retry": "Erneut versuchen"
   },
   "ImportGuide": {
+    "clearOrDelete": "Listen leeren oder löschen",
+    "clearOrDeleteHint": "Leere einen Kalender, eine Liste oder ein Adressbuch, oder lösche zusätzliche Sammlungen mit allem, was darin ist.",
     "title": "Erste Schritte",
     "later": "Jetzt nicht",
     "close": "Anleitung schließen",
@@ -1770,6 +1772,7 @@
     "endDate": "Enddatum",
     "endTime": "Endzeit",
     "dateFormatHint": "Verwende das Format {example}",
+    "endBeforeStart": "Das Ende liegt vor dem Beginn.",
     "eventTimezone": "Zeitzone des Termins",
     "timezoneUnrecognised": "Zeitzone nicht erkannt. Die Zeiten werden näherungsweise in UTC angezeigt; die ursprüngliche Zeitzone bleibt erhalten.",
     "timezoneAnchored": "Der Termin ist an {eventZone} gebunden; dein Kalender zeigt {displayZone}.",
