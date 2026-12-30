@@ -351,6 +351,44 @@ await Check("a timed event ending at midnight stays on its last occupied day", (
     return Task.CompletedTask;
 });
 
+await Check("month density follows the pane, week count and Windows text size", () =>
+{
+    foreach (var (height, weeks, scale, limit, compact) in new[]
+    {
+        (0, 6, 1.0, 4, false),
+        (582, 4, 1.0, 4, true),
+        (582, 5, 1.0, 4, true),
+        (582, 6, 1.0, 3, true),
+        (502, 6, 1.0, 2, true),
+        (702, 6, 1.0, 4, true),
+        (864, 5, 1.0, 4, true),
+        (865, 5, 1.0, 4, false),
+        (300, 6, 1.5, 1, true),
+        (702, 6, 2.0, 1, true),
+        (900, 6, 2.0, 2, true),
+    })
+    {
+        var layout = SilentSuite.MonthLayout.Fit(height, weeks, scale);
+        Equal(limit, layout.Limit);
+        Equal(compact, layout.Compact);
+    }
+    for (var weeks = 4; weeks <= 6; weeks++)
+    {
+        foreach (var scale in new[] { 1, 1.25, 1.5, 2 })
+        {
+            for (var height = 250; height <= 1400; height++)
+            {
+                var layout = SilentSuite.MonthLayout.Fit(height, weeks, scale);
+                var row = Math.Max(layout.Minimum, (double)height / weeks);
+                var bottom = layout.Top(true) + (layout.Limit - 1) * layout.Pitch + layout.ChipHeight;
+                True(bottom + 2 <= row, "first week contains the final chip and both borders");
+                if (layout.Minimum > (double)height / weeks) Equal(1, layout.Limit);
+            }
+        }
+    }
+    return Task.CompletedTask;
+});
+
 await Check("calendar rows, midnight boundaries and half-hour selections", async () =>
 {
     using var core = CoreClient.Fake(today);

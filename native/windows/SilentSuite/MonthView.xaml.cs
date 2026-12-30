@@ -6,21 +6,34 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using SilentSuite.Core;
 using Windows.System;
+using Windows.UI.ViewManagement;
 
 namespace SilentSuite;
 
 public sealed partial class MonthView : UserControl
 {
     public const int DayCount = 42; // The sidebar always needs six weeks.
-    private const int MaxRows = 4;
-    private const int RowStep = 30;
+    private readonly UISettings settings = new();
+    private readonly List<Action<MonthLayout>> arrange = [];
+    private MonthLayout? layout;
     private DateOnly month;
     private readonly Dictionary<DateOnly, Button> cells = [];
     private Button? stop;
 
     internal event Action<DateOnly>? DayPicked;
 
-    public MonthView() => InitializeComponent();
+    public MonthView()
+    {
+        InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            settings.TextScaleFactorChanged += OnTextScaleChanged;
+            FitWeeks();
+        };
+        Unloaded += (_, _) => settings.TextScaleFactorChanged -= OnTextScaleChanged;
+    }
+
+    private void OnTextScaleChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(FitWeeks);
 
     internal void Show(DateOnly selected, DayEvents[] days, EventButtons buttons)
     {
@@ -29,10 +42,16 @@ public sealed partial class MonthView : UserControl
         cells.Clear();
         if (month != first) Scroller.ChangeView(null, 0, null, true);
         month = first;
+        layout = null;
+        arrange.Clear();
         Weeks.Children.Clear();
+        Weeks.RowDefinitions.Clear();
         for (var i = 0; i < days.Length && days[i].Date.ToDate() < first.AddMonths(1); i += 7)
         {
-            Weeks.Children.Add(Week(days[i..(i + 7)], i == 0, buttons));
+            var week = Week(days[i..(i + 7)], i == 0, buttons);
+            Weeks.RowDefinitions.Add(new RowDefinition());
+            Grid.SetRow(week, i / 7);
+            Weeks.Children.Add(week);
         }
         stop = cells.GetValueOrDefault(focused) ?? cells[selected];
         stop.IsTabStop = true;
@@ -61,6 +80,11 @@ public sealed partial class MonthView : UserControl
         if (step == 0 || sender is not Button { Tag: DateOnly date }) return;
         e.Handled = true;
         if (!cells.TryGetValue(date.AddDays(step), out var next)) return;
+        FocusDate(next);
+    }
+
+    private void FocusDate(Button next)
+    {
         next.IsTabStop = true;
         next.Focus(FocusState.Keyboard);
         if (stop is not null && stop != next) stop.IsTabStop = false;
@@ -71,22 +95,30 @@ public sealed partial class MonthView : UserControl
 
     private void FitWeeks()
     {
-        // Give dense weeks their minimum first, then split the rest equally.
-        var remaining = Scroller.ActualHeight;
         var count = Weeks.Children.Count;
-        foreach (var row in Weeks.Children.Cast<Grid>().OrderByDescending(row => row.MinHeight))
-        {
-            row.Height = Math.Max(row.MinHeight, remaining / count);
-            remaining -= row.Height;
-            count--;
-        }
+        if (count == 0) return;
+        var next = MonthLayout.Fit(Scroller.ActualHeight, count, settings.TextScaleFactor);
+        // The web's short-window rule excludes the 32-pixel Windows title strip.
+        var minimum = XamlRoot?.Size.Height <= 480 + 32 ? Math.Max(88, next.Minimum) : next.Minimum;
+        // Star rows share rounding pixels instead of adding a scrollbar at fractional DPI.
+        Weeks.Height = Math.Max(Scroller.ActualHeight, count * minimum);
+        if (layout == next) return;
+        layout = next;
+        foreach (var update in arrange) update(next);
+    }
+
+    private void ShowButton(Button button, DateOnly date, bool visible)
+    {
+        if (!visible && button.FocusState != FocusState.Unfocused) FocusDate(cells[date]);
+        button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private Grid Week(DayEvents[] days, bool first, EventButtons buttons)
     {
-        var grid = new Grid { Style = (Style)Resources["WeekLine"], MinHeight = 104 };
-        var top = first ? 60 : 43;
-        var hidden = new int[7];
+        var grid = new Grid { Style = (Style)Resources["WeekLine"] };
+        // Count actual bars below each possible cutoff. Multi-day bars can
+        // leave holes above them, so subtracting the limit from totals is wrong.
+        var hidden = new int[7, MonthLayout.MaxRows + 1];
         for (var column = 0; column < 7; column++)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition());
@@ -94,41 +126,52 @@ public sealed partial class MonthView : UserControl
         }
         foreach (var (item, column, width, row) in DayLayout.Bars(days.Select(buttons.On).ToArray()))
         {
-            if (row >= MaxRows)
+            for (var limit = 1; limit <= Math.Min(row, MonthLayout.MaxRows); limit++)
             {
-                for (var i = column; i < column + width; i++) hidden[i]++;
-                continue;
+                for (var i = column; i < column + width; i++) hidden[i, limit]++;
             }
+            if (row >= MonthLayout.MaxRows) continue;
             var date = days[column].Date;
             var caption = EventButtons.Caption(item);
             if (width == 1 && EventButtons.StartOn(item, date) is { } time) caption = $"{time} {caption}";
-            var button = buttons.Block(item, date, EventButtons.Text(caption, 11.68), 22);
-            // Schedule-X scales the bar by the inner width of each day it spans.
-            button.Margin = new Thickness(7, top + row * RowStep, 3 + width * 13, 0);
+            var label = EventButtons.Text(caption, 11.68);
+            var button = buttons.Block(item, date, label, 22);
             Grid.SetColumnSpan(button, width);
             Place(button, column);
-            grid.MinHeight = Math.Max(grid.MinHeight, top + (row + 1) * RowStep + 2);
+            arrange.Add(size =>
+            {
+                ShowButton(button, date.ToDate(), row < size.Limit);
+                label.FontSize = size.Compact ? 10.88 : 11.68;
+                button.Height = size.ChipHeight;
+                button.Padding = size.Compact ? new Thickness(7, 0, 6, 0) : new Thickness(9, 0, 8, 0);
+                // Schedule-X scales the bar by the inner width of each day it spans.
+                button.Margin = new Thickness(7, size.Top(first) + row * size.Pitch, 3 + width * 13, 0);
+            });
         }
 
-        for (var i = 0; i < hidden.Length; i++)
+        for (var i = 0; i < 7; i++)
         {
-            if (hidden[i] == 0) continue;
+            if (hidden[i, 1] == 0) continue;
+            var col = i;
             var date = days[i].Date.ToDate();
-            var text = hidden[i] == 1 ? "+ 1 event" : $"+ {hidden[i]} events";
-            var more = new Button
-            {
-                Style = (Style)Resources["More"],
-                Content = EventButtons.Text(text, 11.2, true),
-                MinHeight = 26,
-                Padding = new Thickness(6, 2, 6, 2),
-                VerticalAlignment = VerticalAlignment.Top,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                Margin = new Thickness(4, top + MaxRows * RowStep, 4, 0),
-            };
-            AutomationProperties.SetName(more, $"{text}, {date:D}");
+            var cell = cells[date];
+            var label = EventButtons.Text("", 10.88, true);
+            var more = new Button { Style = (Style)Resources["More"], Content = label };
             more.Click += (_, _) => DayPicked?.Invoke(date);
             Place(more, i);
-            grid.MinHeight = top + (MaxRows + 1) * RowStep;
+            arrange.Add(size =>
+            {
+                var count = hidden[col, size.Limit];
+                ShowButton(more, date, count > 0);
+                cell.HorizontalContentAlignment = count > 0 ? HorizontalAlignment.Left : HorizontalAlignment.Center;
+                if (count == 0) return;
+                label.Text = $"+{count}";
+                more.Height = 17 * size.Scale;
+                more.Margin = new Thickness((size.Compact ? 32 : 40) * size.Scale, 3, 4, 0);
+                var text = count == 1 ? "+ 1 event" : $"+ {count} events";
+                AutomationProperties.SetName(more, $"{text}, {date:D}");
+                ToolTipService.SetToolTip(more, $"{text}, {date:D}");
+            });
         }
         return grid;
 
@@ -146,22 +189,33 @@ public sealed partial class MonthView : UserControl
         var header = new StackPanel();
         if (first)
         {
-            header.Children.Add(new TextBlock
+            var weekday = new TextBlock
             {
                 Text = date.ToString("ddd", culture).ToUpper(culture),
                 Style = (Style)Resources["Weekday"],
+            };
+            header.Children.Add(weekday);
+            arrange.Add(size =>
+            {
+                weekday.Height = (size.Compact ? 10 : 17) * size.Scale;
+                weekday.FontSize = size.Compact ? 9.6 : 11;
             });
         }
-        header.Children.Add(new Border
+        var day = new TextBlock
         {
-            Style = (Style)Resources[today ? "Today" : "Number"],
-            Child = new TextBlock
-            {
-                Text = date.Day.ToString(culture),
-                Style = (Style)Resources[today ? "TodayDate" : "Date"],
-            },
-        });
+            Text = date.Day.ToString(culture),
+            Style = (Style)Resources[today ? "TodayDate" : "Date"],
+        };
+        var number = new Border { Style = (Style)Resources[today ? "Today" : "Number"], Child = day };
+        header.Children.Add(number);
         var cell = new Button { Style = (Style)Resources["Cell"], Content = header, Tag = date, IsTabStop = false };
+        arrange.Add(size =>
+        {
+            cell.Padding = new Thickness(6, size.Compact ? 2 : 6, 6, 0);
+            day.FontSize = size.Compact ? 11.2 : 12;
+            var diameter = size.Compact ? 16.23 : (today ? 28 : 24);
+            number.Width = number.Height = diameter * size.Scale;
+        });
         cells.Add(date, cell);
         cell.KeyDown += OnDateKey;
         AutomationProperties.SetName(cell, $"Show week of {date:D}");

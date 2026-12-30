@@ -343,7 +343,7 @@ function Take-Month {
     $trips = @(Get-Events 'Lisbon' | ForEach-Object { $_.Current.BoundingRectangle } | Sort-Object Top)
     Assert ($trips.Count -eq 2) 'one bar per week of a long event'
     $train = (Wait-Event 'Late train').Current.BoundingRectangle
-    Assert ($train.Top - $trips[0].Top -eq 30) 'stacked month bars start 30 pixels apart'
+    Assert ($train.Top - $trips[0].Top -eq 20) 'compact month bars start 20 pixels apart'
     $visit = (Wait-Event 'Zahnarzt Müller').Current.BoundingRectangle
     # Compare against the actual cells to allow for rounding in the seven columns.
     foreach ($span in @(
@@ -354,11 +354,65 @@ function Take-Month {
         $bar, $start, $end, $inset = $span
         $first = (Wait-Name "Show week of $start, 2026" $types::Button).Current.BoundingRectangle
         $last = (Wait-Name "Show week of $end, 2026" $types::Button).Current.BoundingRectangle
-        Assert ($bar.Height -eq 22) "month bar height on $start"
+        Assert ($bar.Height -eq 18) "compact month bar height on $start"
+        Assert ([Math]::Abs($bar.Top - $first.Top - 20) -le 1 -and $bar.Bottom -le $first.Bottom) "month bar fits on $start"
         Assert ([Math]::Abs($last.Right - $first.Left - $bar.Width - $inset) -le 1) "month bar width on $start"
     }
     Assert-ViewSwitcher
     Take 'calendar-month'
+}
+
+function Test-MonthResize {
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^1'
+    (Wait-Event 'Late train').SetFocus()
+    Wait-For 'the train has focus before shrinking' { $auto::FocusedElement.Current.Name -like 'Late train, *' } | Out-Null
+    $height = 510
+    $corner = [Native]::Resize($handle, $width, $height + $strip + $edge)
+    # Only Lisbon fits. Late train is hidden on both days, Stand-up only on Friday.
+    $friday = Wait-Name '+ 2 events, Friday, December 18, 2026' $types::Button
+    $saturday = Wait-Name '+ 1 event, Saturday, December 19, 2026' $types::Button
+    Assert (-not (Get-Events 'Late train')) 'no hidden event button remains in the keyboard walk'
+    Wait-For 'focus returns to the date of the hidden event' {
+        $auto::FocusedElement.Current.Name -eq 'Show week of Friday, December 18, 2026'
+    } | Out-Null
+    Send '{RIGHT}'
+    Wait-For 'date arrows still work after resize' {
+        $auto::FocusedElement.Current.Name -eq 'Show week of Saturday, December 19, 2026'
+    } | Out-Null
+    $day = (Wait-Name 'Show week of Friday, December 18, 2026' $types::Button).Current.BoundingRectangle
+    $count = $friday.Current.BoundingRectangle
+    $trip = Get-Events 'Lisbon' | ForEach-Object { $_.Current.BoundingRectangle } | Sort-Object Top | Select-Object -First 1
+    Assert ($count.Width -gt 0 -and $count.Left -ge $day.Left + 32 -and $count.Right -le $day.Right -and
+        $count.Bottom -le $trip.Top -and $trip.Bottom -le $day.Bottom) 'count beside the date and above the event'
+    Take 'calendar-month-overflow'
+    $saturday.SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'December 14–20, 2026' $types::Button | Out-Null
+    Wait-Event 'Late train' | Out-Null
+
+    $height = 720
+    $corner = [Native]::Resize($handle, $width, $height + $strip + $edge)
+    Send '^1'
+    Wait-Name 'Show week of Saturday, December 19, 2026' $types::Button | Out-Null
+    Wait-Event 'Late train' | Out-Null
+    Invoke-Element (Wait-Id 'PreviousButton')
+    $first = (Wait-Name 'Show week of Monday, October 26, 2026' $types::Button).Current.BoundingRectangle
+    $last = (Wait-Name 'Show week of Sunday, December 6, 2026' $types::Button).Current.BoundingRectangle
+    $bottom = $corner.Top + $strip + $edge + $height
+    Assert ($first.Height -gt 0 -and [Math]::Abs($last.Height - $first.Height) -le 1 -and
+        [Math]::Abs($last.Bottom - $first.Top - 6 * $first.Height) -le 6 -and
+        $last.Bottom -le $bottom -and $last.Bottom -ge $bottom - 20) 'six full equal weeks fit the laptop pane'
+    Take 'calendar-month-six-weeks'
+
+    # Four weeks in February have space for regular chips again.
+    $height = 920
+    $corner = [Native]::Resize($handle, $width, $height + $strip + $edge)
+    foreach ($date in 'Tuesday, December 15, 2026', 'Friday, January 15, 2027', 'Monday, February 15, 2027') {
+        Invoke-Element (Wait-Id 'NextButton')
+        Wait-Name "Show week of $date" $types::Button | Out-Null
+    }
+    Assert ((Wait-Event 'Stand-up').Current.BoundingRectangle.Height -eq 22) 'regular month bar height'
 }
 
 function Center-Editor([string] $Top, [string] $Bottom, [string] $CheckBottom) {
@@ -939,6 +993,7 @@ function Take-SignIn {
 ($width, $height, $scale) = (1280, 800, 1)
 foreach ($theme in 'light', 'dark') {
     Set-Theme $theme
+    if ($theme -eq 'light') { Check 'month resize and keyboard overflow' { Test-MonthResize } }
     Check "pictures, $theme" {
         Wait-Name 'Week 52' | Out-Null
         Wait-Name 'December 21–27, 2026' | Out-Null

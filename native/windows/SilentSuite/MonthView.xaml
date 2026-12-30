@@ -8,7 +8,7 @@
       <Setter Property="BorderBrush" Value="{ThemeResource border-50}" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="0" />
-      <Setter Property="Padding" Value="0,6,0,0" />
+      <Setter Property="MinWidth" Value="0" />
       <Setter Property="VerticalContentAlignment" Value="Top" />
       <Setter Property="VerticalAlignment" Value="Stretch" />
       <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -16,12 +16,18 @@
     </Style>
     <Style x:Key="More" BasedOn="{StaticResource QuietButton}" TargetType="Button">
       <Setter Property="Foreground" Value="{ThemeResource primary-text}" />
-      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="CornerRadius" Value="99" />
+      <Setter Property="Background" Value="{ThemeResource surface}" />
+      <Setter Property="BorderBrush" Value="{ThemeResource border-50}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Padding" Value="6,0" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
     </Style>
     <Style x:Key="Number" TargetType="Border">
-      <Setter Property="Width" Value="24" />
-      <Setter Property="Height" Value="24" />
-      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="CornerRadius" Value="99" />
     </Style>
     <Style x:Key="Today" BasedOn="{StaticResource Number}" TargetType="Border">
       <Setter Property="Background" Value="{ThemeResource primary-strong}" />
@@ -37,7 +43,6 @@
     </Style>
     <Style x:Key="Weekday" BasedOn="{StaticResource Date}" TargetType="TextBlock">
       <Setter Property="FontSize" Value="11" />
-      <Setter Property="Height" Value="17" />
       <Setter Property="Foreground" Value="#79747E" />
     </Style>
     <Style x:Key="WeekLine" TargetType="Grid">
@@ -46,6 +51,6 @@
     </Style>
   </UserControl.Resources>
   <ScrollViewer x:Name="Scroller" SizeChanged="OnSizeChanged">
-    <StackPanel x:Name="Weeks" />
+    <Grid x:Name="Weeks" />
   </ScrollViewer>
 </UserControl>

@@ -71,3 +71,30 @@ internal static class DayLayout
 
     internal static int Snap(double minutes) => 30 * (int)Math.Floor((minutes + 15) / 30);
 }
+
+// Match the web Month thresholds. The first row includes weekday names. Reserve
+// eight pixels below its last slot and scroll only when even one slot won't fit.
+internal readonly record struct MonthLayout(int Limit, bool Compact, double Scale)
+{
+    internal const int MaxRows = 4;
+    private const int CompactHeader = 31, RegularHeader = 61;
+    private const int CompactSlot = 19, RegularPitch = 26;
+    private const int Safety = 8;
+
+    internal double Minimum => (CompactHeader + CompactSlot) * Scale + Safety;
+    // The web estimates compact density with 19-pixel slots, but renders
+    // 18-pixel chips with a 2-pixel gap. The safety margin covers the difference.
+    internal double ChipHeight => (Compact ? 18 : 22) * Scale;
+    internal double Pitch => (Compact ? 20 : RegularPitch) * Scale;
+    // WeekLine adds the top border, giving 31 and 21 pixels from the row edge.
+    internal double Top(bool first) => (Compact ? (first ? 30 : 20) : (first ? RegularHeader : 44)) * Scale;
+
+    internal static MonthLayout Fit(double height, int weeks, double scale)
+    {
+        if (height <= 0 || weeks <= 0) return new(MaxRows, false, scale);
+        var row = height / weeks;
+        var limit = MaxRows;
+        while (limit > 1 && row < (CompactHeader + limit * CompactSlot) * scale + Safety) limit--;
+        return new(limit, row < (RegularHeader + MaxRows * RegularPitch) * scale + Safety, scale);
+    }
+}
