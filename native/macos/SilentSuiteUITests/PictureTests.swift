@@ -758,6 +758,11 @@ final class PictureTests: AppTestCase {
             XCTAssertEqual(window.frame.width, CGFloat(width), accuracy: 1)
             XCTAssertTrue(text("Location · Proposed Room 2", in: app).exists)
             XCTAssertTrue(window.frame.contains(paused.frame))
+            for id in ["replica-keep", "replica-apply"] {
+                let action = app.buttons[id]
+                XCTAssertTrue(action.waitForExistence(timeout: 5), app.debugDescription)
+                XCTAssertTrue(action.isEnabled && action.isHittable, id)
+            }
             take("calendar-replica", width: width)
             app.buttons["replica-apply"].click()
             let confirm = app.buttons["replica-confirm"]

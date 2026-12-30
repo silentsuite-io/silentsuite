@@ -84,18 +84,23 @@ struct ProviderCalendars: View {
             }
             if actions, let id = item.reviewId, !item.paused, let owner = model.planningSession {
                 HStack(spacing: 12) {
-                    Button(language.string("proposal.keep")) {
+                    Button {
                         question = Decision(id: id, owner: owner, proposal: item, apply: false)
+                    } label: {
+                        Text(language.text("proposal.keep")).underline().line(.sm, .medium).focusMark()
                     }
                     .accessibilityIdentifier("replica-keep")
                     if item.canApply {
-                        Button(language.string("proposal.apply")) {
+                        Button {
                             question = Decision(id: id, owner: owner, proposal: item, apply: true)
+                        } label: {
+                            Text(language.text("proposal.apply")).underline().line(.sm, .medium).focusMark()
                         }
                         .accessibilityIdentifier("replica-apply")
                     }
                 }
-                .buttonStyle(.link)
+                .buttonStyle(Bare())
+                .foregroundStyle(Look.primaryText)
                 .disabled(state.contentBlocked || !ready(owner, id))
             }
         }
