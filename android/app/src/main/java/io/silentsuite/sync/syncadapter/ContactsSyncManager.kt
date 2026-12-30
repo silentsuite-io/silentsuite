@@ -524,9 +524,13 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         }
 
         if (contact != null && retrying(item) && local != null && isDirty(local)) {
-            if (discardsLocalChanges() || local !is LocalContact || contact.group) throw InvalidRemoteItem()
+            if (discardsLocalChanges()) throw InvalidRemoteItem()
             if (local.eTag == item.etag) return
-            local.detachForRepair(item.uid)
+            when {
+                local is LocalContact && !contact.group -> local.detachForRepair(item.uid)
+                local is LocalGroup && contact.group -> local.detachForRepair(item.uid)
+                else -> throw InvalidRemoteItem()
+            }
             processContact(item, contact, null)
             return
         }

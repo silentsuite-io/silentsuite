@@ -217,6 +217,30 @@ class LocalGroup : AndroidGroup, LocalAddress {
         batch.commit()
     }
 
+    /** Keep the provider row and its membership links together under a new identity. */
+    internal fun detachForRepair(itemUid: String) {
+        val book = addressBook as LocalAddressBook
+        val provider = book.requireProvider()
+        val uri = book.groupsSyncUri()
+        val where = "${Groups._ID}=? AND ${AndroidGroup.COLUMN_FILENAME}=? AND ${Groups.DELETED}=0 " +
+            "AND ${Groups.DIRTY}!=0 AND $COLUMN_PENDING_MEMBERS IS NULL"
+        val args = arrayOf(requireNotNull(id).toString(), itemUid)
+        val changed = ContactsStorageException("The group changed during repair")
+        val (title, version) = provider.query(uri, arrayOf(Groups.TITLE, Groups.VERSION), where, args, null)?.use {
+            if (!it.moveToFirst() || it.isNull(0) || it.isNull(1)) throw changed
+            it.getString(0) to it.getLong(1)
+        } ?: throw changed
+        val values = ContentValues().apply {
+            putNull(AndroidGroup.COLUMN_FILENAME)
+            putNull(AndroidGroup.COLUMN_ETAG)
+            put(AndroidGroup.COLUMN_UID, UUID.randomUUID().toString())
+            put(Groups.TITLE, "$title (conflict copy)")
+            put(Groups.DIRTY, 1)
+        }
+        if (provider.update(uri, values, "$where AND ${Groups.VERSION}=?", args + version.toString()) != 1)
+            throw changed
+    }
+
     override fun prepareForUpload(fileName: String, uid: String) {
         val values = ContentValues(2)
         values.put(AndroidGroup.COLUMN_FILENAME, fileName)

@@ -26,7 +26,7 @@ internal class WebCollectionImport(
     uid: String,
     val file: Boolean,
 ) {
-    private val listing = WebTransfers(app, row, profile)
+    private val listing = WebTransfers(app, row, profile, forImport = true)
     private val identity = listing.importTarget(type, uid)
     private val account = identity.account
     private val calendar = identity.collectionType == Constants.ETEBASE_TYPE_CALENDAR

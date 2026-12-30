@@ -2144,6 +2144,10 @@ class WebAppActivityRuntimeTest {
                 assertTrue(entry("tasks.ics").contains("UID:fixture-task"))
                 assertTrue(entry("contacts.vcf").contains("FN:Fixture Contact"))
             }
+            val remote = collections.getItemManager(collections.fetch(blank))
+            remote.batch(arrayOf(remote.create(ItemMetadata().apply { mtime = 2000L }, "new task")))
+            assertTrue(runCatching { listing().exportIntent("zip", null) }.isFailure)
+            synchronized(cache) { cache.collectionSaveStoken(blank, "synced") }
             destination.writeText("before")
             untouched.writeText("before")
             launch(account).use { scenario ->
