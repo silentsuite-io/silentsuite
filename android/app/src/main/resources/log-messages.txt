@@ -142,6 +142,8 @@ Found unknown property type
 Full collection discovery is pending; running a full collection list refresh
 Group member not found
 HTTP Exception during sync
+HTTP {c} request
+HTTP {c} response {n}
 I/O exception during sync, trying again later
 Ignoring IMPP address without protocol
 Ignoring ORGANIZER without email address (not supported by Android)
