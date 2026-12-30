@@ -120,10 +120,9 @@ class RenderErrorBoundary extends Component<{ children: ReactNode }, { error: Er
   }
 }
 
-function mobileSearchRoot() {
-  const input = screen.getAllByLabelText('Search events').find((field) => field.closest('[class*="md:hidden"]'))
-  expect(input, 'mobile search field').toBeTruthy()
-  return { input: input as HTMLInputElement, root: input!.closest<HTMLElement>('[class*="md:hidden"]')! }
+function inlineSearchRoot() {
+  const input = screen.getByLabelText<HTMLInputElement>('Search events')
+  return { input, root: input.parentElement!.parentElement! }
 }
 
 // React's reports for this failure class: an unstable useSyncExternalStore snapshot and the
@@ -178,10 +177,10 @@ describe('Calendar search on the real calendar store (#295)', () => {
     vi.unstubAllGlobals()
   })
 
-  /** Types into the real mobile "Search events" field; a failure thrown out of act is recorded, then asserted. */
+  /** Types into the real inline "Search events" field; a failure thrown out of act is recorded, then asserted. */
   function typeQuery(value: string) {
     try {
-      act(() => { fireEvent.change(mobileSearchRoot().input, { target: { value } }) })
+      act(() => { fireEvent.change(inlineSearchRoot().input, { target: { value } }) })
     } catch (error) {
       uncaught.push(error instanceof Error ? error.message : String(error))
     }
@@ -198,7 +197,7 @@ describe('Calendar search on the real calendar store (#295)', () => {
 
     typeQuery('daily')
     expect(searchExpansion.inputs.length).toBeGreaterThan(0)
-    expect(within(mobileSearchRoot().root).getAllByRole('button')[0]).toHaveTextContent('Daily series')
+    expect(within(inlineSearchRoot().root).getAllByRole('button')[0]).toHaveTextContent('Daily series')
 
     searchExpansion.inputs = []
     typeQuery('  ')
@@ -217,16 +216,16 @@ describe('Calendar search on the real calendar store (#295)', () => {
     typeQuery('standup')
     expect(renderFailures(), 'typing a search query must not fail rendering').toEqual([])
     expect(useCalendarStore.getState().searchQuery).toBe('standup')
-    const { root } = mobileSearchRoot()
+    const { root } = inlineSearchRoot()
     const results = within(root).getAllByRole('button')
     expect(results.map((button) => button.textContent)).toEqual([expect.stringContaining('Team standup')])
     expect(within(root).queryByText('Design review')).not.toBeInTheDocument()
 
     // A non-matching query, then clearing it, keep rendering.
     typeQuery('zzz-no-match')
-    expect(within(mobileSearchRoot().root).getByText('No results')).toBeInTheDocument()
+    expect(within(inlineSearchRoot().root).getByText('No results')).toBeInTheDocument()
     typeQuery('')
-    expect(within(mobileSearchRoot().root).queryAllByRole('button')).toHaveLength(0)
+    expect(within(inlineSearchRoot().root).queryAllByRole('button')).toHaveLength(0)
     expect(renderFailures()).toEqual([])
   })
 })

@@ -697,31 +697,34 @@ function CalendarPageBody() {
         </div>
         <div className={useMobileMenu ? 'flex min-w-0 grow basis-32 items-center gap-1' : 'flex items-center gap-2 px-1'}>
           {useMobileMenu ? (
-            <select
-              aria-label={calendarText('mobileView')}
-              onPointerDown={event => { event.currentTarget.dataset.touch = String(event.pointerType === 'touch') }}
-              onBlur={event => { delete event.currentTarget.dataset.touch }}
-              onKeyDown={event => { delete event.currentTarget.dataset.touch }}
-              value={custom ? `custom:${custom.name}` : mobileCalendarMode}
-              onChange={event => {
-                const value = event.target.value
-                const builtIn = mobileViews.find(([view]) => view === value)
-                if (builtIn) {
-                  setSelectedView('')
-                  setMobileCalendarMode(builtIn[0])
-                } else {
-                  setSelectedView(value.slice('custom:'.length))
-                }
-              }}
-              className="min-h-11 min-w-0 flex-1 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 text-sm font-medium"
-            >
-              {mobileViews.map(([view, label]) => <option key={view} value={view}>{label}</option>)}
-              {hasCustomViews && (
-                <optgroup label={customText('title')}>
-                  {views.map(view => <option key={view.name} value={`custom:${view.name}`}>{view.name}</option>)}
-                </optgroup>
-              )}
-            </select>
+            <div className="relative min-w-0 flex-1">
+              <select
+                aria-label={calendarText('mobileView')}
+                onPointerDown={event => { event.currentTarget.dataset.touch = String(event.pointerType === 'touch') }}
+                onBlur={event => { delete event.currentTarget.dataset.touch }}
+                onKeyDown={event => { delete event.currentTarget.dataset.touch }}
+                value={custom ? `custom:${custom.name}` : mobileCalendarMode}
+                onChange={event => {
+                  const value = event.target.value
+                  const builtIn = mobileViews.find(([view]) => view === value)
+                  if (builtIn) {
+                    setSelectedView('')
+                    setMobileCalendarMode(builtIn[0])
+                  } else {
+                    setSelectedView(value.slice('custom:'.length))
+                  }
+                }}
+                className="min-h-11 w-full appearance-none rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-3 pr-8 text-sm font-medium text-[rgb(var(--foreground))]"
+              >
+                {mobileViews.map(([view, label]) => <option key={view} value={view}>{label}</option>)}
+                {hasCustomViews && (
+                  <optgroup label={customText('title')}>
+                    {views.map(view => <option key={view.name} value={`custom:${view.name}`}>{view.name}</option>)}
+                  </optgroup>
+                )}
+              </select>
+              <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
+            </div>
           ) : (
             <h2 aria-live="polite" className="text-base font-semibold text-[rgb(var(--foreground))]">{customLabel ?? mobileDateLabel}</h2>
           )}
@@ -766,22 +769,6 @@ function CalendarPageBody() {
           {!compactLayout && <div className="px-1">
             <div className="hidden md:block">
               <div className="relative max-w-md">
-                <SearchIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={calendarText('searchPlaceholder')}
-                  aria-label={calendarText('search')}
-                  className="w-full rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-9 pr-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] focus:border-transparent"
-                />
-              </div>
-              {searchResults}
-            </div>
-
-            {/* Mobile search: inline above agenda */}
-            <div className="md:hidden mb-2">
-              <div className="relative">
                 <SearchIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
                 <input
                   type="text"

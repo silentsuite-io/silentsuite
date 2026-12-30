@@ -824,7 +824,7 @@ function TaskDialog({
     <>
       <div className="fixed inset-0 z-[60] bg-black/40" aria-hidden="true" onClick={leave} />
       <div className="fixed inset-0 z-[61] flex items-end justify-center sm:items-center sm:p-4">
-        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={mode === 'create' ? tp('newTaskTitle') : tp('editTaskTitle')} tabIndex={-1} className="flex w-full max-h-[90vh] flex-col pb-[var(--android-bottom,0px)] bg-[rgb(var(--background))] sm:max-w-lg sm:rounded-xl sm:border sm:border-[rgb(var(--border))] sm:shadow-xl rounded-t-2xl focus:outline-none">
+        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={mode === 'create' ? tp('newTaskTitle') : tp('editTaskTitle')} tabIndex={-1} className="flex w-full max-h-[90vh] flex-col pb-[var(--android-bottom,env(safe-area-inset-bottom))] bg-[rgb(var(--background))] sm:max-w-lg sm:rounded-xl sm:border sm:border-[rgb(var(--border))] sm:shadow-xl rounded-t-2xl focus:outline-none">
           {/* Mobile drag handle */}
           <div className="mx-auto mt-2 mb-1 h-1 w-10 rounded-full bg-[rgb(var(--border))] sm:hidden" />
 

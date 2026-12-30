@@ -83,9 +83,10 @@ export function usePhoneOverlayBack(open: boolean, onClose: () => unknown, canCl
   const closeRef = useRef({ onClose, canClose })
   useLayoutEffect(() => { closeRef.current = { onClose, canClose } }, [onClose, canClose])
   useLayoutEffect(() => {
-    if (!open) return
+    if (!open && !isAndroidBundle) return
     // Keep listening after close so Back can skip an unmounted page's overlay entry.
     window.addEventListener('popstate', onPopState)
+    if (!open) return
     const id = crypto.randomUUID()
     openOverlays.set(id, () => {
       if (!closeRef.current.canClose) return false

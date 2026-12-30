@@ -210,7 +210,7 @@ export function SheetDialog({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={(event) => trapKeys(event, dialogRef.current, canClose, onClose)}
-        className="flex h-full w-full flex-col pb-[var(--android-bottom,0px)] outline-none bg-[rgb(var(--background))] md:h-auto md:max-h-[90vh] md:max-w-lg md:rounded-lg md:border md:border-[rgb(var(--border))] md:shadow-xl"
+        className="flex h-full w-full flex-col pb-[var(--android-bottom,env(safe-area-inset-bottom))] outline-none bg-[rgb(var(--background))] md:h-auto md:max-h-[90vh] md:max-w-lg md:rounded-lg md:border md:border-[rgb(var(--border))] md:shadow-xl"
       >
         <div className="flex items-center justify-between gap-3 border-b border-[rgb(var(--border))] px-4 py-3">
           <h3 id={titleId} className="min-w-0 truncate text-sm font-semibold text-[rgb(var(--foreground))]">{title}</h3>

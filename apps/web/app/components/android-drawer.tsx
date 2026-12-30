@@ -102,7 +102,7 @@ export function AndroidDrawer({ email, close, signOut }: {
         if (distance > 56 && distance > Math.abs(start.y - end.clientY) * 2) void dismiss()
       }} aria-label={t('mobileNavigation')}
       onClick={event => { if (event.target === event.currentTarget) void dismiss() }}
-      className="android-drawer m-0 h-full max-h-full w-[min(20rem,88vw)] max-w-none bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-[rgb(var(--background))]/80">
+      className="android-drawer overscroll-contain m-0 h-full max-h-full w-[min(20rem,88vw)] max-w-none bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-[rgb(var(--background))]/80">
       <div className="flex min-h-full flex-col px-3 pb-[calc(1rem+var(--android-bottom,env(safe-area-inset-bottom)))] pt-2">
         <div className="relative mb-3 flex items-center gap-3 pb-[13px] pl-2 pt-1">
           <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[rgb(var(--primary))]/35 bg-[rgb(var(--primary))]/15 text-base font-bold text-[rgb(var(--primary-text))]">

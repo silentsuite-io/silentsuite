@@ -1230,7 +1230,6 @@ body:has(.android-drawer[open]) #main-content {
 }
 
 .android-drawer {
-  overscroll-behavior: contain;
   padding-top: env(safe-area-inset-top);
   padding-left: env(safe-area-inset-left);
 }
@@ -1243,10 +1242,10 @@ body:has(.android-drawer[open]) #main-content {
   .app-viewport { padding-bottom: env(safe-area-inset-bottom); }
 }
 
-@media (pointer: coarse) {
+@media (max-width: 767.98px) and (pointer: coarse) {
   /* Avoid Safari zooming into small text fields. Keep pinch zoom available. */
   @supports (-webkit-touch-callout: none) {
-    body:has(.app-viewport) :is(input, textarea, select, [contenteditable="true"]) {
+    body:has(.app-viewport) :is(input, textarea:not([data-note-title]), select, [contenteditable="true"]) {
       font-size: max(16px, 1rem);
     }
   }
