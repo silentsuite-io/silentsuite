@@ -55,7 +55,7 @@ internal object WebSettingsProtocol {
         openUnsyncedNotes, readReportPreview(Shape.PREVIEW), useReport(Shape.REPORT), useDebugInfo(Shape.DEBUG), readCredits, readLicense(Shape.LICENSE),
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
-        reviewRemoveAccount, adoptSession,
+        reviewRemoveAccount, adoptSession, readSessionSecret,
         readSignOutCount(Shape.COUNT), reviewDeviceSignOut(Shape.DEVICE_REVIEW), awaitDeviceSync,
         readCalendarWake, setCalendarWake(Shape.ENABLED), openClientCertificate, openPasswordChange,
         readLinkedCalendar(Shape.LINKED_PAGE), settleLinkedCalendar(Shape.LINKED_CHOICE), readRemovedCalendars,

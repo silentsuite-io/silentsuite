@@ -16,6 +16,7 @@ import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import io.silentsuite.sync.ui.setup.SharedSessionRows
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
 import javax.crypto.AEADBadTagException
@@ -169,6 +170,9 @@ internal object SavedSignIn {
     private const val GRANT = AccountSettings.KEY_ETEBASE_REFRESH
     @VisibleForTesting internal const val KEY_OWNER = "saved_sign_in_owner_v1"
 
+    /** The web home's part of the key that wraps its own copy of the session. See [webSecret]. */
+    private const val WEB_SECRET = "saved_sign_in_web_secret_v1"
+
     private var sealer = SealedText(KeystoreVault)
 
     /** Tests replace the vault, or with null get the real one back; either way nothing stays opened. */
@@ -283,6 +287,32 @@ internal object SavedSignIn {
                 else -> false
             }
         }
+
+    /**
+     * What [web], the web home's exact profile, needs besides its own storage to open the session it saved there.
+     * Made on first use and stored sealed with the row, so it ends with the row. [SavedValue.None] when this phone
+     * can't keep one, never while an existing one just can't be opened. One that is lost, or was another
+     * profile's, is replaced: the copy it was for can't be opened again, and the page signs in anew.
+     */
+    fun webSecret(manager: AccountManager, account: Account, creationId: String, web: String): SavedValue =
+        synchronized(AccountCreationRegistry.ROW_LOCK) { synchronized(SessionRenewal.pairLock(account.name)) {
+            if (ExactAccountRouting.validate(account, creationId, App.accountType, manager) == null)
+                return SavedValue.Unavailable
+            val binding = binding(account, creationId, WEB_SECRET) + "\u0000" + web
+            val stored = manager.getUserData(account, WEB_SECRET)
+            if (stored != null) {
+                val saved = if (isSealed(stored)) sealer.open(binding, stored) else SavedValue.Lost
+                if (saved !is SavedValue.Lost) return saved
+            }
+            val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+            val sealed = sealer.seal(binding, secret) ?: return SavedValue.None
+            if (AccountSettings.writeVerified(manager, account, WEB_SECRET, sealed)) SavedValue.Value(secret)
+            else SavedValue.Unavailable
+        } }
+
+    /** Before a new sign-in replaces a lost one: a web home with the old session then takes the new one. */
+    fun forgetWebSecret(manager: AccountManager, account: Account): Boolean =
+        AccountSettings.writeVerified(manager, account, WEB_SECRET, null)
 
     /** The fields of a new row with its session and grant sealed, or null when this phone can't: then no row is added. */
     fun protect(account: Account, creationId: String, fields: List<Pair<String, String?>>): List<Pair<String, String?>>? {

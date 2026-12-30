@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { provideAndroidSessionSecret } from '@/app/lib/android-session-secret'
 
 /**
  * UI-less document of Android Background refresh. Only the app's headless host view loads it and
@@ -14,7 +15,7 @@ interface RefreshChannel {
 }
 
 type Adopted = {
-  ok: true; lease: string; session: string; offlineBinding: string; types: string[]
+  ok: true; lease: string; session: string; offlineBinding: string; sessionSecret?: string; types: string[]
   reminders: { calendar: string; tasks: string }; maxPages: number; deadlineMs: number
 }
 type Reply = { ok: boolean }
@@ -53,6 +54,7 @@ async function run(channel: RefreshChannel, raw: string, signal: AbortSignal, as
   try { reply = JSON.parse(raw) } catch { return }
   if (!reply.ok) return
   const adopted = reply
+  provideAndroidSessionSecret(adopted.sessionSecret ?? null)
   const [{ createRefreshRun, REFRESH_TYPES }, { runBackgroundRefresh }, { publishReminders }] = await Promise.all([
     import('@/app/lib/background-refresh'), import('@/app/stores/use-etebase-store'), import('@/app/lib/android-reminders'),
   ])

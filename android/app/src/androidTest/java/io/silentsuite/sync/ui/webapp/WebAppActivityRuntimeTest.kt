@@ -1321,6 +1321,36 @@ class WebAppActivityRuntimeTest {
     }
 
     @Test
+    fun theHomeGetsItsSessionSecretOnTheStartPageAndAfterARestart() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        val accounts = listOf(addHostedAccount("secret-one"), addHostedAccount("secret-two"))
+        for (account in accounts) {
+            val (key, value) = AccountSettings.webHomeChoiceField(identity(account).creationId, enabled = true)
+            check(AccountSettings.writeVerified(manager, account, key, value))
+        }
+        withHomeFixture {
+            fun secret(scenario: ActivityScenario<WebAppActivity>) = await("the session secret") {
+                settingsCommand(scenario, "readSessionSecret").optJSONObject("result")
+            }.getString("secret")
+            val secrets = accounts.map { account ->
+                launch(account).use { scenario ->
+                    awaitPage(scenario, START_TITLE)
+                    val start = secret(scenario)
+                    assertTrue(Regex("[0-9a-f]{64}").matches(start))
+                    loadSettings(scenario)
+                    assertEquals(start, secret(scenario))
+                    start
+                }
+            }
+            assertNotEquals(secrets[0], secrets[1])
+            launch(accounts[0]).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                assertEquals(secrets[0], secret(scenario))
+            }
+        }
+    }
+
+    @Test
     fun sharedRowStartPageAdoptsTheAccountSessionOnceOverTheSettingsChannel() {
         if (refusedByAWebViewWithoutSettingsChannel()) return
         val shared = addHostedAccount("adopt-shared")

@@ -17,9 +17,14 @@
  *   (an insecure http origin) or when IndexedDB fails, the session is not
  *   remembered: it works in the tab until the page reloads or the next session
  *   check resets this tab's copy.
+ * - In the Android app the wrapping key also needs a secret that Android keeps
+ *   outside this profile (android-session-secret.ts), so there a copy of the
+ *   whole profile does not open the session either. Copies saved by an earlier
+ *   version are wrapped again on their first read.
  *
  * IndexedDB and sessionStorage are both readable by any script in this origin.
  */
+import { androidSessionSecret, mayProtectSavedSession } from './android-session-secret'
 import { OFFLINE_GENERATION, invalidateOfflineGeneration, offlineGeneration, wipeOfflineGeneration } from './offline-generation'
 import { clearReminderGeneration } from '@/app/lib/notification-alarms'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
@@ -38,9 +43,12 @@ const SESSION_IDENTITY_KEY = 'etebase_session_identity'
 /** The non-extractable AES-GCM key the durable session copy is wrapped with. */
 const SESSION_WRAP_KEY = 'etebase_session_key'
 
-/** The durable session as stored: AES-GCM ciphertext of the `account.save()` string. */
+/**
+ * The durable session as stored: AES-GCM ciphertext of the `account.save()` string. v1: under the stored key.
+ * v2 (Android app only): under a key derived from the stored one and Android's secret.
+ */
 interface WrappedSession {
-  v: 1
+  v: 1 | 2
   iv: Uint8Array<ArrayBuffer>
   ct: ArrayBuffer
 }
@@ -146,7 +154,7 @@ function typeTag(value: unknown): string {
 
 function isWrappedSession(value: unknown): value is WrappedSession {
   const record = value as Partial<WrappedSession> | null
-  return typeof record === 'object' && record !== null && record.v === 1
+  return typeof record === 'object' && record !== null && (record.v === 1 || record.v === 2)
     && typeTag(record.iv) === '[object Uint8Array]' && record.iv!.byteLength === 12
     && typeTag(record.ct) === '[object ArrayBuffer]'
 }
@@ -226,17 +234,60 @@ async function readStoredSnapshotNow(includeReplica = false): Promise<StoredSess
 /**
  * The session a stored value holds: the plaintext of a wrapped record, or a
  * plain copy written by an older version. Null when it cannot be unwrapped
- * (missing or replaced key, damaged ciphertext, anything malformed).
+ * (missing or replaced key, damaged ciphertext, anything malformed). Waits while
+ * Android can't give its secret yet, at most `limit` milliseconds if given.
  */
-async function storedPlaintext(record: unknown, key: unknown): Promise<string | null> {
+async function storedPlaintext(record: unknown, key: unknown, limit?: number): Promise<string | null> {
   if (typeof record === 'string') return record
   if (!isWrappedSession(record) || typeTag(key) !== '[object CryptoKey]') return null
   try {
-    const plain = await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv: record.iv }, key as CryptoKey, record.ct)
+    let opening = key as CryptoKey
+    if (record.v === 2) {
+      const secret = await androidSessionSecret(limit)
+      if (!secret) return null
+      opening = await withAndroidSecret(opening, secret)
+    }
+    const plain = await globalThis.crypto.subtle.decrypt({ name: 'AES-GCM', iv: record.iv }, opening, record.ct)
     return new TextDecoder().decode(plain)
   } catch {
     return null
   }
+}
+
+/** The key of a v2 record. Neither the stored key nor Android's secret is enough alone. */
+function withAndroidSecret(key: CryptoKey, secret: string): Promise<CryptoKey> {
+  const encoder = new TextEncoder()
+  return globalThis.crypto.subtle.deriveKey(
+    { name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(secret), info: encoder.encode('android-session-v2') },
+    key, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+}
+
+/** Changes to the durable session wait their turn, so none may hold up a sign-out for longer than this. */
+const SECRET_WAIT_MS = 2_000
+
+/**
+ * Wrap a v1 copy again with Android's secret. It stays the same write: same IV, under another key, so
+ * whatever refers to it (a purpose key, a removal) still finds it. Failing leaves the old copy.
+ */
+async function protectStoredSession(seen: WrappedSession, value: string, current: () => boolean): Promise<void> {
+  const secret = await androidSessionSecret()
+  if (!secret || !current()) return
+  await serialized(async () => {
+    try {
+      const { record, key } = await wrapSession(value, secret, seen.iv)
+      if (await storedPlaintext(record, key) !== value) return
+      await withCommittedStore(store => {
+        const req = store.get(SESSION_KEY)
+        req.onsuccess = () => {
+          if (!current() || !isSameWrite(req.result, seen) || (req.result as WrappedSession).v !== 1) return
+          store.put(record, SESSION_KEY)
+          store.put(key, SESSION_WRAP_KEY)
+        }
+      })
+    } catch (err) {
+      console.error('[secure-storage] Failed to protect the stored session', getSafeErrorDetails(err))
+    }
+  })
 }
 
 // Consent must outlive a lost key, but never transfer to a different account.
@@ -535,14 +586,18 @@ function canWrapSessions(): boolean {
   return !!globalThis.crypto?.subtle && !!globalThis.crypto.getRandomValues
 }
 
-/** Wrap `value` under a fresh non-extractable key and IV. Throws without WebCrypto. */
-async function wrapSession(value: string): Promise<{ record: WrappedSession; key: CryptoKey }> {
+/** Wrap `value` under a fresh non-extractable key and IV, in the Android app with its secret. Throws without WebCrypto. */
+async function wrapSession(
+  value: string, secret: string | null, iv = globalThis.crypto?.getRandomValues?.(new Uint8Array(new ArrayBuffer(12))),
+): Promise<{ record: WrappedSession; key: CryptoKey }> {
   const webCrypto = globalThis.crypto
   if (!canWrapSessions()) throw new Error('WebCrypto is not available')
-  const key = await webCrypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
-  const iv = webCrypto.getRandomValues(new Uint8Array(new ArrayBuffer(12)))
-  const ct = await webCrypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(value))
-  return { record: { v: 1, iv, ct }, key }
+  const key = secret
+    ? await webCrypto.subtle.importKey('raw', webCrypto.getRandomValues(new Uint8Array(32)), 'HKDF', false, ['deriveKey'])
+    : await webCrypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  const ct = await webCrypto.subtle.encrypt({ name: 'AES-GCM', iv }, secret ? await withAndroidSecret(key, secret) : key,
+    new TextEncoder().encode(value))
+  return { record: { v: secret ? 2 : 1, iv, ct }, key }
 }
 
 /**
@@ -559,7 +614,7 @@ function rewrapLegacySession(legacy: string, current: () => boolean): Promise<bo
       return false
     }
     try {
-      const { record, key } = await wrapSession(legacy)
+      const { record, key } = await wrapSession(legacy, await androidSessionSecret(SECRET_WAIT_MS))
       await withCommittedStore((store) => {
         const req = store.get(SESSION_KEY)
         req.onsuccess = () => {
@@ -595,6 +650,8 @@ async function readOwnedStoredSession(owner: string | null, deviceRead: boolean)
     if (deviceRead && isReplacedSession(snapshot.record)) return null
     const value = await storedPlaintext(snapshot.record, snapshot.key)
     if (current() && deviceRead && typeof snapshot.record === 'string' && !await rewrapLegacySession(snapshot.record, current)) return null
+    if (value && deviceRead && mayProtectSavedSession() && isWrappedSession(snapshot.record) && snapshot.record.v === 1)
+      void protectStoredSession(snapshot.record, value, current)
     return current() ? value : null
   } catch {
     return null
@@ -695,7 +752,7 @@ function writeWrappedSession(value: string, owner: string | null, identity: Sess
       // Unreadable IndexedDB: the write below fails too, and reads return nothing.
     }
     try {
-      const { record, key } = await wrapSession(value)
+      const { record, key } = await wrapSession(value, await androidSessionSecret(SECRET_WAIT_MS))
       let written = false
       await withCommittedStore(store => withAccountStorageGuard(store, current, () => {
         revokeDeviceKeys(store, entry => samePrincipal(entry, owner, identity))
@@ -831,7 +888,7 @@ export async function secureRemoveIfEqual(key: string, expected: string, options
         const snapshot = await readStoredSnapshotNow()
         const seen = snapshot.record
         if (typeof seen !== 'string' && !isWrappedSession(seen)) return
-        if (await storedPlaintext(seen, snapshot.key) === expected) await removeStoredSessionIfSame(seen, options.current)
+        if (await storedPlaintext(seen, snapshot.key, SECRET_WAIT_MS) === expected) await removeStoredSessionIfSame(seen, options.current)
       } catch {
         // Ignore errors on removal
       }
@@ -931,8 +988,8 @@ export async function replaceSessionIfEqual(
       const seen = snapshot.record
       if (!current() || (typeof seen !== 'string' && !isWrappedSession(seen))) return false
       if (owner !== null && snapshot.owner !== owner) return false
-      if (await storedPlaintext(seen, snapshot.key) !== expected) return false
-      const { record, key } = await wrapSession(next)
+      if (await storedPlaintext(seen, snapshot.key, SECRET_WAIT_MS) !== expected) return false
+      const { record, key } = await wrapSession(next, await androidSessionSecret(SECRET_WAIT_MS))
       let written = false
       await withCommittedStore(store => withAccountStorageGuard(store, current, () => {
         const req = store.get(SESSION_KEY)
@@ -965,7 +1022,7 @@ export function readStoredSessionForSignOut(owner: string | null): Promise<strin
     try {
       const snapshot = await readStoredSnapshotNow()
       if (snapshot.record === undefined || (owner !== null && snapshot.owner !== owner)) return null
-      return await storedPlaintext(snapshot.record, snapshot.key)
+      return await storedPlaintext(snapshot.record, snapshot.key, SECRET_WAIT_MS)
     } catch {
       return null
     }

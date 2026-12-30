@@ -31,6 +31,8 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.AccountSettings.Companion.NotesEditor
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.SavedSignIn
+import io.silentsuite.sync.SavedValue
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
@@ -98,6 +100,12 @@ internal class WebSettingsActions(
     /** The account's session for its own empty web home, or null. Shared rows only. */
     /** Off the main thread, like [sharedRowSession]. */
     fun adoptSession(row: ExactAccountIdentity): String? = sharedRowSession(activity, row)
+
+    /** See [SavedSignIn.webSecret]. Off the main thread. */
+    fun sessionSecret(row: ExactAccountIdentity): SavedValue {
+        val home = WebCalendar.get().reminderProfile(row)?.takeIf { it.name == profile } ?: return SavedValue.Unavailable
+        return SavedSignIn.webSecret(manager, Account(row.name, row.type), row.creationId, home.secretBinding)
+    }
 
     /** The empty home can't get the row's session because this phone lost it: sign in again for that row. */
     fun recoverSession(row: ExactAccountIdentity) = SignInAgain.recoverShared(activity, row)
@@ -957,7 +965,7 @@ internal class WebSettingsActions(
                 // Answered by the channel before admission, on the sign-in document only.
                 // Guide operations require the fragment and lifecycle checks in WebSettingsChannel.
                 Operation.importCollection, Operation.readGuideStatus, Operation.reviewGuide, Operation.startGuide, Operation.decideGuide,
-                WebSettingsProtocol.Operation.adoptSession -> unavailable()
+                WebSettingsProtocol.Operation.adoptSession, WebSettingsProtocol.Operation.readSessionSecret -> unavailable()
             }
         } catch (_: Exception) {
             done(false)

@@ -259,7 +259,7 @@ interface AuthState {
     /** A session the Android account handed to its empty web home, instead of signing in. */
     adopted?: { savedSession: string; accountFingerprint: string },
   ) => Promise<void>
-  unlockEtebaseSession: (email: string, password: string, serverUrl?: string) => Promise<void>
+  unlockEtebaseSession: (email: string, password: string, serverUrl?: string, adopted?: { savedSession: string }) => Promise<void>
   logout: () => Promise<void>
   invalidateAndroidSession: () => Promise<void>
   refreshSession: () => Promise<boolean>
@@ -3639,7 +3639,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  unlockEtebaseSession: async (email: string, password: string, serverUrl?: string) => {
+  unlockEtebaseSession: async (email: string, password: string, serverUrl?: string, adopted?: { savedSession: string }) => {
     if (isDesktopBundle) { await desktopLogin(set, email, password, serverUrl); return }
     set({ isLoading: true, error: null, signInCancelled: false })
     const unlockingUser = get().user
@@ -3690,7 +3690,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
-      const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl, mfaAttempt)
+      const { savedSession } = adopted ?? await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl, mfaAttempt)
       let identity: import('@/app/lib/session-scope').SessionIdentity | null = null
       if (principal !== null) {
         const { verifySessionPrincipal } = await import('@/app/lib/login-email-change')

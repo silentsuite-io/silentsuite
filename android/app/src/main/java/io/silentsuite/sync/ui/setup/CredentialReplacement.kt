@@ -6,6 +6,7 @@ import android.accounts.AccountManager
 import android.content.Context
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
+import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.SavedSignIn
@@ -44,6 +45,10 @@ internal class CredentialReplacement(
 
     /** Only signing in again helps; the row, its data and its web profile stay. */
     val lost get() = session == null
+
+    /** Whether the web home uses this row's session. Older hosted rows have a web sign-in of their own. */
+    private val sharesWithWeb = SharedSessionRows.isShared(read(AccountSettings.KEY_SESSION_SHARED)) ||
+        uri.host != URI(Constants.etebaseServiceUrl).host
 
     private fun opened() = SavedSignIn.peek(manager, account, AccountSettings.KEY_ETEBASE_SESSION)
 
@@ -102,7 +107,8 @@ internal class CredentialReplacement(
             fun renewed() = opened() == token && named(name)
             var saved = false
             try {
-                saved = (name == username || write(AccountSettings.KEY_USERNAME, name)) &&
+                saved = (!lost || !sharesWithWeb || SavedSignIn.forgetWebSecret(manager, account)) &&
+                    (name == username || write(AccountSettings.KEY_USERNAME, name)) &&
                     active() && matches(name, before) && putBack(AccountSettings.KEY_ETEBASE_REFRESH, null) &&
                     write(AccountSettings.KEY_ETEBASE_SESSION, token) &&
                     (grant == null || SavedSignIn.write(manager, account, AccountSettings.KEY_ETEBASE_REFRESH, grant)) &&

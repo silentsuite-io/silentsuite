@@ -18,6 +18,7 @@ import com.etebase.client.Client
 import com.etebase.client.User
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.SavedSignIn
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.awaitSystemSync
@@ -89,8 +90,8 @@ internal class CalendarWakeFixture(private val context: Context, private val acc
         val manager = AccountManager.get(context)
         val fake = FakeEtebaseServer()
         val client = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
-        AccountSettings(context, account).etebaseSession = com.etebase.client.Account.signup(client,
-            User("wake-${System.nanoTime()}", "fixture@example.invalid"), "stand-in-server-only").save(null)
+        useSessionOfAnyAccount(context, account, com.etebase.client.Account.signup(client,
+            User("wake-${System.nanoTime()}", "fixture@example.invalid"), "stand-in-server-only").save(null))
         check(manager.getUserData(account, AccountSettings.KEY_CREATION_ID) == generation)
         HttpClient.testInterceptor = Interceptor(::serve)
         requestSyncDispatchOverride = { owner, authority, extras ->
@@ -274,6 +275,12 @@ internal fun calendarWakeConnectorEnabled(context: Context): Boolean {
     return enabled.single()
 }
 
+/** The fixture signs up a new stand-in account, which the row would refuse as another one's. */
+private fun useSessionOfAnyAccount(context: Context, account: Account, session: String?) {
+    check(AccountSettings.writeVerified(AccountManager.get(context), account, SavedSignIn.KEY_OWNER, null))
+    AccountSettings(context, account).etebaseSession = session
+}
+
 /**
  * Runs on the account created by the previous release. Called from the upgrade lane's last step, where the
  * calendar is active again and both Android switches are on.
@@ -289,7 +296,7 @@ internal fun checkCalendarWakeAfterUpgrade(context: Context, account: Account, g
         fixture.push("wake  ")
         awaitSystemSync("the upgraded account's wake to ask for a sync") { fixture.dispatched.size == 1 }
     }
-    AccountSettings(context, account).etebaseSession = session
+    useSessionOfAnyAccount(context, account, session)
     assertFalse(calendarWakeConnectorEnabled(context))
     assertEquals("the sync choices are unchanged", before, SystemSyncPolicy(context).read(account, generation))
     InstrumentationRegistry.getInstrumentation().waitForIdleSync()

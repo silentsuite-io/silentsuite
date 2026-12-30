@@ -201,6 +201,8 @@ class SavedSignInRuntimeTest {
             assertEquals("the unsent note is still there", 1, notes.unsynced().count)
         } finally {
             notes.discard("note")
+            // Tests after this one need a device without any note store.
+            PendingNotesStore.identityDir(context.noBackupFilesDir, account.type, account.name, creationId).deleteRecursively()
         }
     }
 
@@ -210,5 +212,36 @@ class SavedSignInRuntimeTest {
         assertNotNull(raw())
         assertTrue(DepartingSession.removeExplicitly(manager, account, creationId))
         assertFalse(account in manager.getAccountsByType(account.type))
+    }
+
+    @Test fun theWebHomesSecretIsSealedKeptForItsProfileAndReplacedOnlyWhenLost() {
+        val key = "saved_sign_in_web_secret_v1"
+        fun secret(web: String = "profile-one") = SavedSignIn.webSecret(manager, account, creationId, web)
+        fun value(saved: SavedValue) = (saved as SavedValue.Value).text
+        val first = value(secret())
+        assertTrue(Regex("[0-9a-f]{64}").matches(first))
+        val stored = raw(key)
+        assertTrue(SavedSignIn.isSealed(stored))
+        assertFalse(first in stored.orEmpty())
+        SavedSignIn.restartForTesting()
+        assertEquals(first, value(secret()))
+        // A key store that fails for now neither replaces it nor makes it look missing.
+        SavedSignIn.restartForTesting(Broken)
+        assertTrue(secret() === SavedValue.Unavailable)
+        assertEquals(stored, raw(key))
+        SavedSignIn.restartForTesting()
+        // Another row gets nothing, another profile and a phone that lost its keys get a new one.
+        assertTrue(SavedSignIn.webSecret(manager, account, UUID.randomUUID().toString(), "profile-one") === SavedValue.Unavailable)
+        val second = value(secret("profile-two"))
+        assertFalse(first == second)
+        loseSavedSignInKeys()
+        val third = value(secret("profile-two"))
+        assertFalse(second == third)
+        assertEquals(third, value(secret("profile-two")))
+        // Without a stored one, a phone that can't seal is told apart from one that can't answer.
+        assertTrue(SavedSignIn.forgetWebSecret(manager, account))
+        SavedSignIn.restartForTesting(Broken)
+        assertTrue(secret() === SavedValue.None)
+        assertNull(raw(key))
     }
 }
