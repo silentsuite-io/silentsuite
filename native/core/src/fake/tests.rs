@@ -80,6 +80,21 @@ fn mirrored_calendars_are_separate_from_hosted_sources() {
     };
     assert_eq!(status(0).state, "active");
     assert_eq!(status(1).state, "paused");
+    assert!(status(1).proposals[0].review_id.is_none());
+    let id = status(0).proposals[0].review_id.clone().unwrap();
+    let owner = block_on(client.session_state()).unwrap();
+    let apply = client.apply_replica(owner.clone(), id.clone());
+    assert_eq!(block_on(apply), Ok(ListStatus::Done));
+    let keep = client.keep_replica(owner, id);
+    assert_eq!(block_on(keep), Err(CoreError::AccessUnconfirmed));
+    let queued = block_on(client.calendars())
+        .unwrap()
+        .into_iter()
+        .find_map(|c| c.provider?.replica)
+        .unwrap();
+    assert_eq!(queued.proposals[0].state, "queued");
+    assert!(queued.proposals[0].review_id.is_none());
+    assert!(!queued.proposals[0].can_apply);
 }
 
 #[test]

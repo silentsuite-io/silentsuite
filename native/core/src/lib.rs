@@ -445,7 +445,7 @@ impl CoreClient {
     ) -> Result<ListStatus> {
         self.save(move |account| match account {
             Account::Real(a) => a.resolve_replica(&session, &review_id, false),
-            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+            Account::Fake(a) => a.resolve_replica(&session, &review_id, false),
         })
         .await
     }
@@ -458,7 +458,7 @@ impl CoreClient {
     ) -> Result<ListStatus> {
         self.save(move |account| match account {
             Account::Real(a) => a.resolve_replica(&session, &review_id, true),
-            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+            Account::Fake(a) => a.resolve_replica(&session, &review_id, true),
         })
         .await
     }
