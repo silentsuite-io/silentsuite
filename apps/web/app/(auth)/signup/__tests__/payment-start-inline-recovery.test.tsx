@@ -1,5 +1,6 @@
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { emailOwnershipToken, checkoutIntentToken } from '@/src/__tests__/fixtures/annual-authority'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import SignupPage from '../page'
 import { useAuthStore } from '@/app/stores/use-auth-store'

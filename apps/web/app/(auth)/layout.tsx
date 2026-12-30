@@ -143,25 +143,12 @@ export default function AuthLayout({
         {/* Terms and conditions of the hosted service */}
         {pathname === '/signup' && !isSelfHosted && (
           <p className="mt-6 text-center text-xs text-[rgb(var(--muted))] transition-colors">
-            By continuing, you agree to our{' '}
-            <a
-              href="https://silentsuite.io/terms"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`underline transition-colors ${isDark ? 'hover:text-navy-300' : 'hover:text-gray-600'}`}
-            >
-              Terms and Conditions
-            </a>{' '}
-            and{' '}
-            <a
-              href="https://silentsuite.io/privacy"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`underline transition-colors ${isDark ? 'hover:text-navy-300' : 'hover:text-gray-600'}`}
-            >
-              Privacy Policy
-            </a>
-            .
+            {t.rich('consent', {
+              terms: text => <a href="https://silentsuite.io/terms" target="_blank" rel="noopener noreferrer"
+                className={`underline transition-colors ${isDark ? 'hover:text-navy-300' : 'hover:text-gray-600'}`}>{text}</a>,
+              privacy: text => <a href="https://silentsuite.io/privacy" target="_blank" rel="noopener noreferrer"
+                className={`underline transition-colors ${isDark ? 'hover:text-navy-300' : 'hover:text-gray-600'}`}>{text}</a>,
+            })}
           </p>
         )}
       </div>

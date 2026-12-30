@@ -557,7 +557,7 @@ describe('pages of the signed-in app open offline from "app-shell"', () => {
     expect(readers.map((file) => file.split(path.sep).join('/'))).toEqual(['i18n/request.ts'])
     const request = readFileSync(path.join(__dirname, 'i18n/request.ts'), 'utf8')
     expect(request.match(/\b(?:cookies|headers|draftMode)\(\)[^\n]*/g)).toEqual(['cookies()).get(LOCALE_COOKIE)?.value)'])
-    // The middleware reads a cookie only on /admin, which this route leaves alone.
-    expect(readFileSync(path.join(__dirname, 'middleware.ts'), 'utf8')).toContain("matcher: ['/admin', '/admin/:path*']")
+    // Admin and signup sit outside the cached app pages.
+    expect(readFileSync(path.join(__dirname, 'middleware.ts'), 'utf8')).toContain("matcher: ['/admin', '/admin/:path*', '/signup']")
   })
 })

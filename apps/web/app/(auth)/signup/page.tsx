@@ -438,25 +438,26 @@ function StepConfirmLinkEmail({
   rememberDevice: boolean
   onRememberDeviceChange: (value: boolean) => void
 }) {
+  const t = useTranslations('Signup')
   const [email, setEmail] = useState('')
   const [error, setError] = useState<string | null>(null)
   return (
     <div className="space-y-4 sm:space-y-6">
       <div className="space-y-1.5 sm:space-y-2 text-center">
-        <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Confirm your email address</h2>
-        <p className="text-sm text-[rgb(var(--muted))]">Enter the address this link was sent to. You&apos;ll choose your password next.</p>
+        <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">{t('confirmTitle')}</h2>
+        <p className="text-sm text-[rgb(var(--muted))]">{t('confirmHint')}</p>
       </div>
       <form className="space-y-4" noValidate onSubmit={(event) => {
         event.preventDefault()
         const parsed = signupEmailSchema.shape.email.safeParse(email)
         if (!parsed.success) {
-          setError(parsed.error.issues[0]?.message ?? 'Enter a valid email address')
+          setError(t('invalid'))
           return
         }
         onNext(normalizeEmailForComparison(email))
       }}>
         <div className="space-y-2">
-          <label htmlFor="link-email" className="block text-sm font-medium text-[rgb(var(--foreground))]/80">Email</label>
+          <label htmlFor="link-email" className="block text-sm font-medium text-[rgb(var(--foreground))]/80">{t('email')}</label>
           <Input
             id="link-email"
             type="email"
@@ -477,11 +478,11 @@ function StepConfirmLinkEmail({
             onChange={(e) => onRememberDeviceChange(e.target.checked)}
             className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
           />
-          <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">Keep me signed in on this device</span>
+          <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">{t('remember')}</span>
         </label>
-        <Button type="submit" className="w-full">Continue</Button>
+        <Button type="submit" className="w-full">{t('continue')}</Button>
       </form>
-      <p className="text-center text-xs text-[rgb(var(--muted))]">Didn&apos;t start signing up for SilentSuite? Close this page. Nothing has been created.</p>
+      <p className="text-center text-xs text-[rgb(var(--muted))]">{t('unexpected')}</p>
     </div>
   )
 }
@@ -513,6 +514,7 @@ function StepCreateAccount({
   rememberDevice: boolean
   onRememberDeviceChange: (value: boolean) => void
 }) {
+  const t = useTranslations('Signup')
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const submittingRef = useRef(false)
@@ -559,9 +561,9 @@ function StepCreateAccount({
   return (
     <div className="space-y-4 sm:space-y-6">
       <div className="space-y-1.5 sm:space-y-2 text-center">
-        <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Create your account</h2>
+        <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
-          Start your encrypted workspace in seconds
+          {t('intro')}
         </p>
       </div>
 
@@ -588,7 +590,7 @@ function StepCreateAccount({
             htmlFor="email"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Email
+            {t('email')}
           </label>
           <Input
             id="email"
@@ -605,7 +607,7 @@ function StepCreateAccount({
           />
           <div className="min-h-4">
             {errors.email ? (
-              <p id="signup-email-error" role="alert" className="text-xs text-red-600 dark:text-red-400">{errors.email.message}</p>
+              <p id="signup-email-error" role="alert" className="text-xs text-red-600 dark:text-red-400">{t('invalid')}</p>
             ) : emailTypoWarning && (
               <EmailDomainSuggestion domain={emailTypoWarning.suggestedDomain} onApply={() => {
                 const corrected = email.slice(0, email.lastIndexOf('@') + 1) + emailTypoWarning.suggestedDomain
@@ -713,25 +715,25 @@ function StepCreateAccount({
               onChange={(e) => onRememberDeviceChange(e.target.checked)}
               className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
             />
-            <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">Keep me signed in on this device</span>
+            <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">{t('remember')}</span>
           </label>
         )}
 
         {referral.readFailed && !needsPassword && <div role="status" className="space-y-2 text-sm">
-          <p>Could not check your invitation.</p>
+          <p>{t('inviteError')}</p>
           <div className="flex flex-wrap gap-3">
-            <button type="button" className="underline" onClick={referral.retry}>Retry invitation</button>
-            <button type="button" className="underline" onClick={() => referral.setCode('')}>Continue without the invitation</button>
+            <button type="button" className="underline" onClick={referral.retry}>{t('inviteRetry')}</button>
+            <button type="button" className="underline" onClick={() => referral.setCode('')}>{t('inviteSkip')}</button>
           </div>
         </div>}
         {referral.enabled && !needsPassword && <div className="space-y-2">
-          <label htmlFor="signup-invite" className="text-sm">Invitation code (optional)</label>
+          <label htmlFor="signup-invite" className="text-sm">{t('invite')}</label>
           <Input id="signup-invite" autoComplete="off" autoCapitalize="characters" spellCheck={false}
             value={referral.code} onChange={(event) => referral.setCode(event.target.value.trim().toUpperCase())}
             aria-invalid={invalidCode} aria-describedby="signup-invite-help" />
           <p id="signup-invite-help" className="text-xs text-[rgb(var(--muted))]">
-            {invalidCode ? 'Enter all 16 characters, using letters A–Z and digits 2–7, or clear the field.'
-              : 'Enter the 16-character code from your invitation.'}
+            {invalidCode ? t('inviteInvalid')
+              : t('inviteHint')}
           </p>
         </div>}
 
@@ -739,11 +741,11 @@ function StepCreateAccount({
         <details className="group">
           <summary className="flex cursor-pointer items-center gap-2 text-xs text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors">
             <ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />
-            Advanced Settings
+            {t('advanced')}
           </summary>
           <div className="mt-3 space-y-2">
             <label className="block text-xs text-[rgb(var(--muted))]">
-              Server URL
+              {t('server')}
             </label>
             <Input
               type="url"
@@ -753,7 +755,7 @@ function StepCreateAccount({
               className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))] text-xs"
             />
             <p className="text-[10px] text-[rgb(var(--muted))]">
-              Leave empty to use the default silentsuite.io server. Self-hosters: enter your own server URL.
+              {t('serverHint')}
             </p>
           </div>
         </details>
@@ -768,23 +770,23 @@ function StepCreateAccount({
           {isSubmitting ? (
             <span className="flex items-center justify-center gap-2">
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-              Continuing...
+              {t('continuing')}
             </span>
           ) : (
-            'Continue'
+            t('continue')
           )}
         </Button>
 
         <p className="flex items-center justify-center gap-1.5 text-xs text-[rgb(var(--muted))]">
           <KeyRound className="h-3 w-3 text-emerald-500" />
-          {needsPassword ? 'No phone number required. Just email and password.' : 'First verify your email. You will choose a password next.'}
+          {needsPassword ? 'No phone number required. Just email and password.' : t('first')}
         </p>
       </form>
 
       <p className="text-center text-sm text-[rgb(var(--muted))]">
-        Already have an account?{' '}
+        {t('existing')}{' '}
         <Link href="/login" className="text-emerald-500 hover:underline">
-          Log in
+          {t('login')}
         </Link>
       </p>
     </div>
@@ -1544,10 +1546,10 @@ type Step = 'account' | 'verifiedAccount' | 'plan' | 'selfhost' | 'paidAccount' 
 
 // Shown from the first screen on, so the number of steps never grows midway through signup.
 const STEPS_HOSTED = [
-  { key: 'account', label: 'Email', number: 1 },
-  { key: 'verify', label: 'Confirm email', number: 2 },
-  { key: 'verifiedAccount', label: 'Password', number: 3 },
-  { key: 'plan', label: 'Plan', number: 4 },
+  { key: 'account', label: 'email', number: 1 },
+  { key: 'verify', label: 'confirm', number: 2 },
+  { key: 'verifiedAccount', label: 'password', number: 3 },
+  { key: 'plan', label: 'plan', number: 4 },
 ]
 
 // Only when the server confirms that Free is the sole option: there is no plan to choose.
@@ -1560,6 +1562,8 @@ const STEPS_SELFHOST = [
 ]
 
 function ProgressStepper({ currentStep, steps }: { currentStep: Step | 'verify'; steps: readonly { key: string; label: string; number: number }[] }) {
+  const t = useTranslations('Signup')
+  const label = (step: typeof steps[number]) => steps === STEPS_SELFHOST ? step.label : t(step.label)
   const currentIndex = steps.findIndex((s) => s.key === currentStep)
 
   return (
@@ -1599,7 +1603,7 @@ function ProgressStepper({ currentStep, steps }: { currentStep: Step | 'verify';
                   : 'text-[rgb(var(--muted))]'
               }`}
             >
-              {step.label}
+              {label(step)}
             </span>
           </div>
         ))}
@@ -1633,7 +1637,7 @@ function ProgressStepper({ currentStep, steps }: { currentStep: Step | 'verify';
                     : 'text-[rgb(var(--muted))]'
                 }`}
               >
-                {step.label}
+                {label(step)}
               </span>
             </div>
             {i < steps.length - 1 && (
@@ -1649,7 +1653,7 @@ function ProgressStepper({ currentStep, steps }: { currentStep: Step | 'verify';
       {/* Phones hide the per-step labels above, so name the current step here. */}
       {currentIndex >= 0 && (
         <p data-testid="signup-mobile-step-label" className="sm:hidden mt-2 text-xs text-[rgb(var(--muted))]">
-          Step {steps[currentIndex].number} of {steps.length}: {steps[currentIndex].label}
+          {t('step', { number: steps[currentIndex].number, total: steps.length, label: label(steps[currentIndex]) })}
         </p>
       )}
       </div>
@@ -1662,12 +1666,13 @@ function ProgressStepper({ currentStep, steps }: { currentStep: Step | 'verify';
 // ---------------------------------------------------------------------------
 
 export default function SignupPage() {
+  const t = useTranslations('Signup')
   const [paymentRecovery, setPaymentRecovery] = useState<boolean | null>(null)
   useEffect(() => {
     // This nonsecret route hint selects a recovery screen, never payment authority.
     setPaymentRecovery(new URLSearchParams(window.location.search).get('recovery') === 'payment')
   }, [])
-  if (paymentRecovery === null) return <p role="status" className="py-12 text-center text-sm text-[rgb(var(--muted))]">Loading signup…</p>
+  if (paymentRecovery === null) return <p role="status" className="py-12 text-center text-sm text-[rgb(var(--muted))]">{t('loading')}</p>
   return <SignupJourney initialPaymentRecovery={paymentRecovery} />
 }
 
@@ -1682,6 +1687,7 @@ function FreeSignupProgress({ activatingFree }: { activatingFree: boolean }) {
 }
 
 function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecovery?: boolean }) {
+  const t = useTranslations('Signup')
   const router = useRouter()
   const prepareSignupDraft = useAuthStore((s) => s.prepareSignupDraft)
   const createEtebaseAccount = useAuthStore((s) => s.createEtebaseAccount)
@@ -3126,7 +3132,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         {step === 'plan' && !selectionCancellation && !unfinishedCheckout && planView !== 'confirm' && pendingAnnualClaim && <Button variant="outline" disabled={provisioning} className="mb-4 w-full" onClick={() => { setProvisionError(null); setPlanView('confirm') }}>Return to current selection</Button>}
         {step === 'account' && (
           <>
-            {emailProofBusy && <p role="status" className="mb-4 text-sm text-[rgb(var(--muted))]">{requestingEmailProof ? 'Requesting a new verification email...' : 'Verifying your email...'}</p>}
+            {emailProofBusy && <p role="status" className="mb-4 text-sm text-[rgb(var(--muted))]">{requestingEmailProof ? t('requesting') : t('verifying')}</p>}
             {emailProofError && (
               <div role="alert" className="mb-4 rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-400">
                 <p>{emailProofError}</p>
@@ -3187,21 +3193,23 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
               rememberDevice={rememberDevice}
               onRememberDeviceChange={setRememberDevice}
             />}
-            {(sendingEmail || awaitingEmailProof) && <section aria-label="Email verification" className="flex flex-col items-center justify-center gap-5 py-8 text-center">
-              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <p className="text-sm">We sent a link to <strong className="[overflow-wrap:anywhere]">{sentEmailContext.email}</strong>.</p>}
+            {(sendingEmail || awaitingEmailProof) && <section aria-label={t('verification')} className="flex flex-col items-center justify-center gap-5 py-8 text-center">
+              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <p className="text-sm">{t.rich('sent', {
+                email: sentEmailContext.email, address: text => <strong className="[overflow-wrap:anywhere]">{text}</strong>,
+              })}</p>}
               <p role="status" className="text-sm text-[rgb(var(--muted))]">{sendingEmail
-                ? 'Sending verification email...'
+                ? t('sending')
                 : emailConfirmedElsewhere
-                  ? 'Email confirmed. Continue in the other tab. This tab is safe to close.'
-                  : `Check your email and open the link within ${EMAIL_LINK_LIFETIME_MINUTES} minutes. Then choose your password.`}</p>
+                  ? t('confirmed')
+                  : t('check', { minutes: EMAIL_LINK_LIFETIME_MINUTES })}</p>
               {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <>
-                <p className="text-sm text-[rgb(var(--muted))]">If you open it on another device, you&apos;ll finish signing up there and can log in here afterwards.</p>
-                <p className="text-sm text-[rgb(var(--muted))]">Not there? Check your spam folder.</p>
+                <p className="text-sm text-[rgb(var(--muted))]">{t('otherDevice')}</p>
+                <p className="text-sm text-[rgb(var(--muted))]">{t('spam')}</p>
                 <Button variant="outline" disabled={emailProofBusy || resendWaitSeconds > 0} onClick={requestNewVerificationEmail}>
-                  {resendWaitSeconds > 0 ? `Resend email in ${Math.floor(resendWaitSeconds / 60)}:${String(resendWaitSeconds % 60).padStart(2, '0')}` : 'Resend email'}
+                  {resendWaitSeconds > 0 ? t('resendWait', { time: `${Math.floor(resendWaitSeconds / 60)}:${String(resendWaitSeconds % 60).padStart(2, '0')}` }) : t('resend')}
                 </Button>
               </>}
-              <Button variant="outline" onClick={handleEmailBack}>Back</Button>
+              <Button variant="outline" onClick={handleEmailBack}>{t('back')}</Button>
             </section>}
           </>
         )}

@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
+import { screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { StepCreatePaidAccount } from '../components/step-create-paid-account'
 

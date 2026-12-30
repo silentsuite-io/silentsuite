@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
 import { Shield, AlertTriangle, Lock } from 'lucide-react'
 
@@ -122,6 +123,7 @@ export function StepCreateVault({
   onComplete: () => void
   acknowledged?: boolean
 }) {
+  const t = useTranslations('Signup')
   const [phase, setPhase] = useState<'creating' | 'acknowledge'>('creating')
   // Callers may pass a fresh callback each render; the settle timer must not restart.
   const completeRef = useRef(onComplete)
@@ -145,7 +147,7 @@ export function StepCreateVault({
           <div className="vault-ring absolute inset-0 rounded-2xl border-2 border-emerald-500/40" />
         </div>
         <p className="text-sm text-[rgb(var(--muted))] text-center">
-          Generating your encryption keys...
+          {t('keys')}
         </p>
 
         <style jsx>{`
