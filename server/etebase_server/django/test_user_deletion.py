@@ -6,8 +6,12 @@ membership's foreign key must not block the cascade from the user.
 """
 
 import itertools
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from django.contrib import admin as django_admin
+from django.core.files.base import ContentFile
+from django.db import OperationalError, connection, transaction
 from django.db.models import RestrictedError
 from django.test import Client
 
@@ -120,13 +124,21 @@ def test_deletion_stays_blocked_while_another_users_membership_uses_the_type():
     assert models.CollectionMember.objects.filter(collection=surviving, user=member).exists()
 
 
-@pytest.mark.django_db
-def test_admin_delete_view_removes_user_with_collections(settings):
+def _stored_chunk(collection):
+    return models.CollectionItemChunk.objects.create(
+        collection=collection, uid=_uid("chunk"), chunkFile=ContentFile(b"encrypted", name="chunk")
+    ).chunkFile
+
+
+@pytest.mark.django_db(transaction=True)
+def test_admin_delete_view_removes_user_with_collections(settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
     settings.ALLOWED_HOSTS = ["testserver"]
     settings.SECURE_SSL_REDIRECT = False
     admin = User.objects.create_superuser(username="test_user_delete_admin", email="", password=None)
     user = User.objects.create_user(username="test_user_delete_via_admin", password=None)
-    _collection_with_member(user)
+    removed = _stored_chunk(_collection_with_member(user))
+    kept = _stored_chunk(_collection_with_member(admin, user))
     client = Client()
     client.force_login(admin)
 
@@ -134,3 +146,49 @@ def test_admin_delete_view_removes_user_with_collections(settings):
 
     assert response.status_code == 302, response.content[:2000]
     _assert_user_data_gone(user.pk)
+    assert not removed.storage.exists(removed.name)
+    assert kept.storage.exists(kept.name)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_admin_bulk_cleanup_waits_for_commit(settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+    user = User.objects.create_user(username="test_bulk_delete", password=None)
+    chunk = _stored_chunk(_collection_with_member(user))
+    model_admin = django_admin.site.get_model_admin(User)
+    with transaction.atomic():
+        model_admin.delete_queryset(None, User.objects.filter(pk=user.pk))
+        assert chunk.storage.exists(chunk.name)
+        transaction.set_rollback(True)
+    assert chunk.storage.exists(chunk.name)
+    model_admin.delete_queryset(None, User.objects.filter(pk=user.pk))
+    assert not chunk.storage.exists(chunk.name)
+
+
+@pytest.mark.postgres_only
+@pytest.mark.django_db(transaction=True)
+def test_admin_locks_owned_collections_before_cascade(monkeypatch):
+    owner = User.objects.create_user(username="delete_during_upload", password=None)
+    collection = _collection_with_member(owner)
+    model_admin = django_admin.site.get_model_admin(User)
+    schedule = model_admin._schedule_cleanup
+
+    def try_upload():
+        try:
+            with transaction.atomic():
+                models.Collection.objects.select_for_update(nowait=True).get(pk=collection.pk)
+        finally:
+            connection.close()
+
+    def before_cascade(owners):
+        selected = schedule(owners)
+        # Another connection cannot commit a chunk between enumeration and deletion.
+        with ThreadPoolExecutor(max_workers=1) as pool, pytest.raises(OperationalError) as error:
+            pool.submit(try_upload).result(timeout=10)
+        cause = error.value.__cause__
+        assert getattr(cause, "sqlstate", None) == "55P03" or getattr(cause, "pgcode", None) == "55P03"
+        return selected
+
+    monkeypatch.setattr(model_admin, "_schedule_cleanup", before_cascade)
+    model_admin.delete_queryset(None, User.objects.filter(pk=owner.pk))
+    assert not models.Collection.objects.filter(pk=collection.pk).exists()
