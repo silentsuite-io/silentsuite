@@ -368,6 +368,8 @@ internal class WebSettingsActions(
                 WebSettingsProtocol.Operation.readPresentation -> {
                     fun respond(binding: String?, unsyncedNotes: Boolean = false) {
                         if (!allowed()) return
+                        // Only the active web home can preview its bound offline copy at launch.
+                        if (opening && binding == null) return unavailable()
                         // Read the current modes after any disk work, never before it.
                         val result = runCatching {
                             val state = sync()
