@@ -1,9 +1,10 @@
-//! Read-only v1 collection, control, live event and pending proposal decoder.
+//! Decode v1 replica records and prepare reviewed operation frames.
 //! The caller checks the SDK collection type and selects the control by exact UID.
 
 use crate::account::connections::identifier;
 use rmp::decode;
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::HashSet;
 
 mod operation;
@@ -11,6 +12,30 @@ mod review;
 
 const MAX_HEADER: usize = 2048;
 const MAX_EVENT: usize = 1024 * 1024;
+const MAX_OPERATION: usize = 96 * 1024;
+
+struct Frame<'a> {
+    epoch: i32,
+    prefix: &'a [u8],
+    body: &'a [u8],
+    provider_version: Option<&'a str>,
+}
+
+struct Reviewed<'a> {
+    prefix: &'a [u8],
+    version: &'a str,
+    operation: Value,
+}
+
+fn operation_frame(prefix: &[u8], data: &Value) -> Option<Vec<u8>> {
+    let json = serde_json::to_vec(data).ok()?;
+    if json.len() > MAX_OPERATION {
+        return None;
+    }
+    let mut updated = prefix.to_vec();
+    updated.extend_from_slice(&json);
+    Some(updated)
+}
 
 pub(super) struct Header {
     pub(super) connection_id: String,
@@ -143,7 +168,7 @@ impl Header {
     }
 
     fn control_body(&self, frame: &[u8]) -> Option<ControlBody> {
-        let (epoch, body) = self.decode(frame, Kind::Control)?;
+        let Frame { epoch, body, .. } = self.decode(frame, Kind::Control)?;
         let data: ControlBody = json(body)?;
         if data.v != 1
             || data.connection_id != self.connection_id
@@ -173,19 +198,20 @@ impl Header {
         if !sdk_uid(uid) || uid == self.control_uid {
             return None;
         }
-        let (generation, body) = self.decode(frame, Kind::Event(None))?;
-        if generation != epoch {
+        let event = self.decode(frame, Kind::Event(None))?;
+        if event.epoch != epoch {
             return None;
         }
-        calendar(body, None)
+        calendar(event.body, None)
     }
 
     pub(super) fn proposal(&self, uid: &str, frame: &[u8]) -> Option<Proposal> {
         if !sdk_uid(uid) || uid == self.control_uid {
             return None;
         }
-        let (epoch, body) = self.decode(frame, Kind::Operation)?;
-        operation::read(self, Some(uid), epoch, body)
+        let op = self.decode(frame, Kind::Operation)?;
+        let (proposal, _) = operation::read(self, Some(uid), op.epoch, op.body)?;
+        Some(proposal)
     }
 
     pub(super) fn discard(&self, marker: &[u8], uid: &str, frame: &[u8]) -> Option<Vec<u8>> {
@@ -196,16 +222,10 @@ impl Header {
         }
         // The strict decoder above has checked the entire JSON object, including
         // duplicate keys. Preserve the exact frame header and all other fields.
-        let (_, body) = self.decode(frame, Kind::Operation)?;
-        let mut data: serde_json::Value = serde_json::from_slice(body).ok()?;
+        let original = self.decode(frame, Kind::Operation)?;
+        let mut data: Value = serde_json::from_slice(original.body).ok()?;
         data["state"] = "discarded".into();
-        let json = serde_json::to_vec(&data).ok()?;
-        if json.len() > 96 * 1024 {
-            return None;
-        }
-        let mut updated = frame[..frame.len() - body.len()].to_vec();
-        updated.extend_from_slice(&json);
-        Some(updated)
+        operation_frame(original.prefix, &data)
     }
 
     /// The caller pins the records and validates their SDK IDs with proposal/event.
@@ -216,12 +236,50 @@ impl Header {
         event_frame: &[u8],
         operation_frame: &[u8],
     ) -> Option<Vec<Option<String>>> {
-        let control = self.control_body(control_frame)?;
-        let (epoch, body) = self.decode(operation_frame, Kind::Operation)?;
-        if control.state != "active" || control.epoch != epoch {
+        let reviewed = self.reviewed(control_frame, event_frame, operation_frame)?;
+        reviewed.operation["changes"]
+            .as_array()?
+            .iter()
+            .map(|change| operation::display(change["field"].as_str()?, &change["before"]))
+            .collect()
+    }
+
+    /// The caller discards the original in the same transaction. An update that
+    /// already matches the provider needs only that discard, never an empty edit.
+    pub(super) fn replacement(
+        &self,
+        marker: &[u8],
+        event: &[u8],
+        frame: &[u8],
+    ) -> Option<Option<Vec<u8>>> {
+        let reviewed = self.reviewed(marker, event, frame)?;
+        let mut data = reviewed.operation;
+        let changes = data["changes"].as_array_mut()?;
+        changes.retain(|change| change["before"] != change["after"]);
+        if changes.is_empty() && data["action"] == "update" {
+            return Some(None);
+        }
+        data["state"] = "queued".into();
+        data["baseProviderVersion"] = reviewed.version.into();
+        data["predecessorOpUid"] = Value::Null;
+        let bytes = operation_frame(reviewed.prefix, &data)?;
+        let next = self.decode(&bytes, Kind::Operation)?;
+        operation::read(self, None, next.epoch, next.body)?;
+        Some(Some(bytes))
+    }
+
+    fn reviewed<'a>(
+        &self,
+        marker: &[u8],
+        event: &'a [u8],
+        frame: &'a [u8],
+    ) -> Option<Reviewed<'a>> {
+        let control = self.control_body(marker)?;
+        let original = self.decode(frame, Kind::Operation)?;
+        if control.state != "active" || control.epoch != original.epoch {
             return None;
         }
-        let op = operation::read(self, None, epoch, body)?;
+        let (op, mut operation) = operation::read(self, None, original.epoch, original.body)?;
         let allowed = match op.action.as_str() {
             "update" => control.capabilities.update,
             "delete" if op.occurrence.is_none() => control.capabilities.delete,
@@ -230,14 +288,27 @@ impl Header {
         if !allowed || op.state != "conflict" {
             return None;
         }
-        let (generation, event) = self.decode(event_frame, Kind::Event(Some(&op.action)))?;
-        if generation != epoch {
+        let live = self.decode(event, Kind::Event(Some(&op.action)))?;
+        if live.epoch != original.epoch {
             return None;
         }
-        review::compare(&calendar(event, None)?, &op)
+        let current = review::compare(&calendar(live.body, None)?, &operation)?;
+        let changes = operation["changes"].as_array_mut()?;
+        if current.len() != changes.len() {
+            return None;
+        }
+        // Both display and replacement use the same typed provider values.
+        for (change, value) in changes.iter_mut().zip(current) {
+            change["before"] = value;
+        }
+        Some(Reviewed {
+            prefix: original.prefix,
+            version: live.provider_version?,
+            operation,
+        })
     }
 
-    fn decode<'a>(&self, frame: &'a [u8], kind: Kind<'_>) -> Option<(i32, &'a [u8])> {
+    fn decode<'a>(&self, frame: &'a [u8], kind: Kind<'_>) -> Option<Frame<'a>> {
         let (prefix, rest) = frame.split_at_checked(4)?;
         let size = u32::from_be_bytes(prefix.try_into().ok()?) as usize;
         if !(1..=MAX_HEADER).contains(&size) {
@@ -247,7 +318,7 @@ impl Header {
         let (name, count, limit) = match kind {
             Kind::Control => ("control", 4, MAX_HEADER),
             Kind::Event(_) => ("event", 7, MAX_EVENT),
-            Kind::Operation => ("operation", 4, 96 * 1024),
+            Kind::Operation => ("operation", 4, MAX_OPERATION),
         };
         if body.len() > limit || decode::read_map_len(&mut meta).ok()? != count {
             return None;
@@ -256,6 +327,7 @@ impl Header {
         let event = matches!(kind, Kind::Event(_));
         let mut keys = HashSet::new();
         let mut epoch = 0;
+        let mut provider_version = None;
         for _ in 0..count {
             let key = string(&mut meta)?;
             if !keys.insert(key) {
@@ -267,7 +339,13 @@ impl Header {
                 "connectionId" if string(&mut meta)? == self.connection_id => {}
                 "epoch" => epoch = integer(&mut meta)?,
                 "visibility" if event && string(&mut meta)? == "live" => {}
-                "providerVersion" if event && uuid(string(&mut meta)?) => {}
+                "providerVersion" if event => {
+                    let version = string(&mut meta)?;
+                    if !uuid(version) {
+                        return None;
+                    }
+                    provider_version = Some(version);
+                }
                 "capabilities" => {
                     let Kind::Event(action) = kind else {
                         return None;
@@ -277,7 +355,12 @@ impl Header {
                 _ => return None,
             }
         }
-        (meta.is_empty() && epoch > 0).then_some((epoch, body))
+        (meta.is_empty() && epoch > 0).then_some(Frame {
+            epoch,
+            prefix: &frame[..4 + size],
+            body,
+            provider_version,
+        })
     }
 }
 

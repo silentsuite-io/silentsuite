@@ -1,4 +1,4 @@
-//! Keep the provider version by retiring one proposal in the private mirror.
+//! Resolve a proposal in the private mirror, optionally queueing the reviewed changes.
 //! A confirmation belongs to one published snapshot and is never replayed.
 
 use super::*;
@@ -10,6 +10,7 @@ pub(super) struct Review {
     control_revision: String,
     operation: String,
     operation_revision: String,
+    pub(super) event: Option<(String, String)>,
 }
 
 impl Review {
@@ -26,10 +27,11 @@ impl Review {
             control_revision: control_revision.to_owned(),
             operation: uid.to_owned(),
             operation_revision: revision.to_owned(),
+            event: None,
         })
     }
 
-    fn keep(&self, open: &Open, me: &str) -> Attempt<ListStatus> {
+    fn resolve(&self, open: &Open, me: &str, apply: bool) -> Attempt<ListStatus> {
         let manager = open
             .account
             .collection_manager()
@@ -68,17 +70,40 @@ impl Review {
         let Some(updated) = header.discard(&marker, operation.uid(), &original) else {
             return Ok(ListStatus::Conflict);
         };
+        let mut deps = vec![root.item().map_err(|_| Failure::Other)?, control];
+        let mut writes = Vec::new();
+        if apply {
+            let Some((uid, revision)) = &self.event else {
+                return Ok(ListStatus::Refused);
+            };
+            let event = items.fetch(uid, None).map_err(|e| open.failure(&e))?;
+            if !matches_revision(&event, uid, revision) {
+                return Ok(ListStatus::Conflict);
+            }
+            // All three authenticated revisions match the displayed comparison.
+            // Recompute from these bytes instead of accepting any UI-supplied values.
+            let bytes = event.content().map_err(|_| Failure::Other)?;
+            let Some(replacement) = header.replacement(&marker, &bytes, &original) else {
+                return Ok(ListStatus::Conflict);
+            };
+            if let Some(frame) = replacement {
+                let next = items
+                    .create(&ItemMetadata::new(), &frame)
+                    .map_err(|_| Failure::Other)?;
+                if header.proposal(next.uid(), &frame).is_none() {
+                    return Ok(ListStatus::Refused);
+                }
+                writes.push(next);
+            }
+            deps.push(event);
+        }
         operation.set_content(&updated).map_err(|_| Failure::Other)?;
+        writes.push(operation);
         if !open.private_replica(&root, me)? {
             return Ok(ListStatus::Refused);
         }
-        let collection = root.item().map_err(|_| Failure::Other)?;
         let options = FetchOptions::new().stoken(root.stoken());
-        let reply = items.transaction_deps(
-            std::iter::once(&operation),
-            [&collection, &control].into_iter(),
-            Some(&options),
-        );
+        let reply = items.transaction_deps(writes.iter(), deps.iter(), Some(&options));
         Ok(open.outcome(&root, reply)?.status)
     }
 }
@@ -91,10 +116,11 @@ fn matches_revision(item: &Item, uid: &str, revision: &str) -> bool {
 }
 
 impl RealAccount {
-    pub(crate) fn keep_replica(
+    pub(crate) fn resolve_replica(
         &mut self,
         owner: &SessionState,
         review_id: &str,
+        apply: bool,
     ) -> Result<ListStatus> {
         let SessionState::SignedIn {
             username,
@@ -118,7 +144,7 @@ impl RealAccount {
         if let Some(open) = &mut self.open {
             open.replicas.stop();
         }
-        let result = self.sharing_read(owner, |open| review.keep(open, username));
+        let result = self.sharing_read(owner, |open| review.resolve(open, username, apply));
         lock(&self.view).replicas.clear();
         self.tell(CHANGES);
         self.discover_replicas();

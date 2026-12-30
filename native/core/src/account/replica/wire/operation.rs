@@ -1,5 +1,5 @@
-//! Only the pending display values leave the decoder. A valid proposal does
-//! not establish write access or say whether the provider still has its base.
+//! Keep the validated operation alongside its display values for conflict review.
+//! This does not establish write access or confirm the provider version.
 
 use super::{calendar, sdk_uid, uuid, Header, Proposal};
 use base64::engine::general_purpose::STANDARD;
@@ -74,7 +74,7 @@ pub(super) fn read(
     uid: Option<&str>,
     epoch: i32,
     body: &[u8],
-) -> Option<Proposal> {
+) -> Option<(Proposal, Value)> {
     let mut json = serde_json::Deserializer::from_slice(body);
     let data = Level(0).deserialize(&mut json).ok()?;
     json.end().ok()?;
@@ -148,7 +148,7 @@ pub(super) fn read(
         let _ = display(field, before)?;
         proposed.push((field.to_owned(), display(field, after)?));
     }
-    Some(Proposal {
+    let proposal = Proposal {
         epoch,
         event_uid: event.to_owned(),
         title: title.to_owned(),
@@ -156,14 +156,15 @@ pub(super) fn read(
         state: state.to_owned(),
         occurrence,
         changes: proposed,
-    })
+    };
+    Some((proposal, data))
 }
 
 fn identifier_text(value: &str, limit: usize) -> bool {
     !value.is_empty() && value.len() <= limit && !value.bytes().any(|b| b.is_ascii_control())
 }
 
-fn display(field: &str, value: &Value) -> Option<Option<String>> {
+pub(super) fn display(field: &str, value: &Value) -> Option<Option<String>> {
     match field {
         "DTEND" if value.is_null() => Some(None),
         "DTSTART" | "DTEND" => Some(Some(temporal(value)?)),
@@ -179,7 +180,7 @@ fn display(field: &str, value: &Value) -> Option<Option<String>> {
     }
 }
 
-fn temporal(value: &Value) -> Option<String> {
+pub(super) fn temporal(value: &Value) -> Option<String> {
     let form = value.get("form")?.as_str()?;
     let stamp = value.get("value")?.as_str()?;
     if value.as_object()?.len() != 2 + usize::from(form == "tzid") {
@@ -193,7 +194,7 @@ fn temporal(value: &Value) -> Option<String> {
     stamp_display(form, stamp, zone)
 }
 
-pub(super) fn stamp_display(form: &str, stamp: &str, zone: Option<&str>) -> Option<String> {
+fn stamp_display(form: &str, stamp: &str, zone: Option<&str>) -> Option<String> {
     let pattern = match form {
         "date" => "00000000",
         "utc" => "00000000T000000Z",
