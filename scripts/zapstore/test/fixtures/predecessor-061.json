@@ -1,0 +1,229 @@
+[
+  {
+    "kind": 32267,
+    "id": "bf2865480509593aab23fc20ed636ac5b025c4e0f08bc9f6f87d37566797b0bc",
+    "pubkey": "17390eb7e206999bdfa0b803c0bf7799bcf01713496f0a9d7e2a3409d5c142b2",
+    "created_at": 1798360286,
+    "tags": [
+      [
+        "d",
+        "io.silentsuite.android"
+      ],
+      [
+        "name",
+        "SilentSuite"
+      ],
+      [
+        "summary",
+        "End-to-end encrypted sync for calendar, contacts, and tasks"
+      ],
+      [
+        "icon",
+        "https://cdn.zapstore.dev/8789159e7de6210211641d0c42da09af44d60aeb6717c027b7010ee194b68290"
+      ],
+      [
+        "image",
+        "https://cdn.zapstore.dev/20ac235aff8d46ea6a7b041b22c2451940767bf01110fe842c7fe9be3ae85008"
+      ],
+      [
+        "image",
+        "https://cdn.zapstore.dev/d173b54204f6d0bbb104fec2bee92d954194653c53369d8d8eb99a302c7029a9"
+      ],
+      [
+        "image",
+        "https://cdn.zapstore.dev/915d7e2658d12c98f9357357946ff195cc4bf51e44a06f967249dba9bcecd338"
+      ],
+      [
+        "image",
+        "https://cdn.zapstore.dev/3679bd24cad93c5a28012086f09f93a7e98044f58fd14a4a17e22b938527acad"
+      ],
+      [
+        "image",
+        "https://cdn.zapstore.dev/9ca9c441e499ec6b785b691c30fa47e2d07514231da6620ba487b6d62bebb946"
+      ],
+      [
+        "image",
+        "https://cdn.zapstore.dev/ef60926ac68296a985849c52b599e84c921a69d9c0348123dd44657132f475d9"
+      ],
+      [
+        "t",
+        "productivity"
+      ],
+      [
+        "t",
+        "privacy"
+      ],
+      [
+        "t",
+        "calendar"
+      ],
+      [
+        "t",
+        "contacts"
+      ],
+      [
+        "t",
+        "tasks"
+      ],
+      [
+        "t",
+        "sync"
+      ],
+      [
+        "url",
+        "https://silentsuite.io"
+      ],
+      [
+        "repository",
+        "https://github.com/silentsuite-io/silentsuite"
+      ],
+      [
+        "f",
+        "android-arm64-v8a"
+      ],
+      [
+        "f",
+        "android-armeabi-v7a"
+      ],
+      [
+        "f",
+        "android-x86"
+      ],
+      [
+        "f",
+        "android-x86_64"
+      ],
+      [
+        "license",
+        "GPL-3.0-only"
+      ],
+      [
+        "h",
+        "acfeaea6e51420e8068fac446ca9d17d7a9ef6a5d20d93894e50fee3d4902a84"
+      ]
+    ],
+    "content": "Your calendar, contacts, and tasks should stay in sync wherever you work: Android, macOS, Windows, Linux, and the web. SilentSuite keeps that data available across your devices while applying end-to-end encryption before anything leaves your device.\n\nEncryption and decryption happen on your device, and your keys stay there. The server stores only ciphertext, so it cannot read what you keep on it. This is what zero-knowledge means in practice: the privacy guarantee is a technical constraint, not a policy statement.\n\nSilentSuite is built to fit into each system you use. On Android it works as a native sync adapter for compatible calendar, contacts, and task apps. On macOS, Windows, and Linux it integrates through a lightweight desktop bridge, so your encrypted data can appear in the tools already built into your workflow. The web app gives you browser access when you are away from your own devices. iPhone support is coming soon.\n\nThe app is fully open source. Anyone can read the code, review the encryption, and confirm the privacy claims for themselves. There are no proprietary components to take on trust.\n\nYou choose where your data lives. Use the hosted service, or run your own server on hardware you control. Your data stays portable: export it at any time in standard formats, with no lock-in.\n\nThis is a beta release. Calendar, contacts, and task sync are the focus of this version and form its stable core. Feedback and bug reports are welcome through the link in the app.\n\nRequires a SilentSuite account. Self-hosting documentation is available at docs.silentsuite.io.\n",
+    "sig": "1a31ebb92095a1e01be87879ff0852b0c2a3738d592c59e239f63b761ecf5a8384efb80ad78053759fb4841b4ef491b6bb84ce2963806105c997356121c4a99b"
+  },
+  {
+    "kind": 3063,
+    "id": "2a617559f89d9b14e3cb84741e7938484404d27132f1932de9aa1a69a68a56f0",
+    "pubkey": "17390eb7e206999bdfa0b803c0bf7799bcf01713496f0a9d7e2a3409d5c142b2",
+    "created_at": 1798360286,
+    "tags": [
+      [
+        "i",
+        "io.silentsuite.android"
+      ],
+      [
+        "x",
+        "293268278b1d4f0cf5930a2f1da7371800dc76f8687480504045fb8af572a205"
+      ],
+      [
+        "version",
+        "0.6.1-beta"
+      ],
+      [
+        "url",
+        "https://cdn.zapstore.dev/293268278b1d4f0cf5930a2f1da7371800dc76f8687480504045fb8af572a205"
+      ],
+      [
+        "m",
+        "application/vnd.android.package-archive"
+      ],
+      [
+        "size",
+        "40162335"
+      ],
+      [
+        "f",
+        "android-arm64-v8a"
+      ],
+      [
+        "f",
+        "android-armeabi-v7a"
+      ],
+      [
+        "f",
+        "android-x86"
+      ],
+      [
+        "f",
+        "android-x86_64"
+      ],
+      [
+        "min_platform_version",
+        "29"
+      ],
+      [
+        "target_platform_version",
+        "36"
+      ],
+      [
+        "filename",
+        "silentsuite-android-v0.6.1-beta.apk"
+      ],
+      [
+        "commit",
+        "b27f03aa3b504f8e5306b09d1b371abb5fd72d38"
+      ],
+      [
+        "version_code",
+        "47"
+      ],
+      [
+        "apk_certificate_hash",
+        "8035a4ff1511e2045c579c905d26e93af6009b239e741ef78542ae04e7a7ca79"
+      ]
+    ],
+    "content": "",
+    "sig": "4dc133a986f478fd4edcf0d5d9a566ac21e77d479cccf5cd342460b741e914c4319a26ffa074f7115e576e120f4facc46d33ba7c48000318d95607e36bfa0c2c"
+  },
+  {
+    "kind": 30063,
+    "id": "829d79eaec6409cb0b543db54be98236e757d9728d516a97bfc5390e4a8f3613",
+    "pubkey": "17390eb7e206999bdfa0b803c0bf7799bcf01713496f0a9d7e2a3409d5c142b2",
+    "created_at": 1798360286,
+    "tags": [
+      [
+        "i",
+        "io.silentsuite.android"
+      ],
+      [
+        "version",
+        "0.6.1-beta"
+      ],
+      [
+        "d",
+        "io.silentsuite.android@0.6.1-beta"
+      ],
+      [
+        "c",
+        "main"
+      ],
+      [
+        "f",
+        "android-arm64-v8a"
+      ],
+      [
+        "f",
+        "android-armeabi-v7a"
+      ],
+      [
+        "f",
+        "android-x86"
+      ],
+      [
+        "f",
+        "android-x86_64"
+      ],
+      [
+        "e",
+        "2a617559f89d9b14e3cb84741e7938484404d27132f1932de9aa1a69a68a56f0",
+        "wss://relay.zapstore.dev"
+      ]
+    ],
+    "content": "Your calendar follows your phone’s time zone unless you choose another one. If you enable calendar sync in Settings, it starts after you grant permission.\n\nYou can set a due time for a task without losing its reminders. Contacts sync again with address books created before version 0.5.\n\nWhen an import finds duplicates, you can skip them, add copies or update items with a single match. Skip is preselected. Sync starts after the import.\n",
+    "sig": "9478a57e3984671eb9fe6fe30e504ce0a4cfcf161a48627a34e2b38401ccbb9bd157d790ddc676f17ddd9d0fc91f2a9ee4bdf1a306aca446f7d50843c380b559"
+  }
+]
