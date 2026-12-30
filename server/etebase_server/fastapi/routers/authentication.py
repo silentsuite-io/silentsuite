@@ -33,7 +33,7 @@ from etebase_server.django.models import (
 )
 from etebase_server.django.signals import user_signed_up
 from etebase_server.django.token_auth.models import REFRESH_GRACE_PERIOD, AuthToken, generate_key, get_default_expiry
-from etebase_server.django.utils import CallbackContext, create_user, get_user_queryset
+from etebase_server.django.utils import SIGNUP_DISABLED, CallbackContext, create_user, create_user_blocked, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
 from .. import hosted, mfa_service, webauthn_service
@@ -270,7 +270,7 @@ def get_login_user(request: Request, challenge: LoginChallengeIn, action: str) -
     name = normalize_login_name(challenge.username)
     user_queryset = get_user_queryset(User.objects.all(), CallbackContext(request.path_params))
     try:
-        user = get_user_by_username_or_email(user_queryset, challenge.username)
+        user = get_user_by_username_or_email(user_queryset, name)
     except User.DoesNotExist:
         user = None
     if user is None or not hasattr(user, "userinfo"):
@@ -829,6 +829,9 @@ def _signup_save_atomic(data: SignupIn, request: Request, signup_pass: t.Optiona
                     "A valid bootstrap token is required for the first account on this server.",
                     status.HTTP_403_FORBIDDEN,
                 )
+
+        if app_settings.CREATE_USER_FUNC is create_user_blocked:
+            raise HttpError("signup_disabled", SIGNUP_DISABLED, status.HTTP_403_FORBIDDEN)
 
         # Serializes against renames and other signups claiming the same names (PostgreSQL). Lock the
         # values create_user stores (normalized username, normalized and trimmed email), so a signup

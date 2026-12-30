@@ -43,7 +43,7 @@ def __renew_token(auth_token: AuthToken):
             auth_token.expiry = new_expiry
 
 
-def authenticate_token(api_token: str):
+def authenticate_token(api_token: str, *, renew: bool = True):
     parts = api_token.split()
     if len(parts) != 2:
         raise AuthenticationFailed(detail="Malformed Authorization header.")
@@ -66,10 +66,15 @@ def authenticate_token(api_token: str):
                 ).delete()
             raise AuthenticationFailed(detail="Invalid token.")
 
-        if AUTO_REFRESH:
+        if renew and AUTO_REFRESH:
             __renew_token(token)
 
     return token.user, token
+
+
+@django_db_cleanup_decorator
+def check_upload_session(api_token: str) -> None:
+    authenticate_token(api_token, renew=False)
 
 
 @django_db_cleanup_decorator
