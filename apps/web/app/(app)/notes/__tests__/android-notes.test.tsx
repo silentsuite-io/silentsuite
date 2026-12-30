@@ -8,6 +8,7 @@ import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { ANDROID_SETTINGS_BRIDGE } from '@/app/lib/android-settings-channel'
 import { androidDomainCanWrite, androidDomainVisible } from '@/app/lib/android-presentation'
 import { clearAll, enqueue, getAll } from '@/app/lib/offline-queue'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { registerNoteEditor, useNoteStore, type StoredNote } from '@/app/stores/use-note-store'
 import { useNotebookStore, type Notebook } from '@/app/stores/use-notebook-store'
@@ -167,6 +168,34 @@ describe('Notes in the Android bundle', () => {
     bundle()
     expect(await screen.findByRole('textbox', { name: 'Note title' })).toHaveValue('Shopping')
     expect(router.push).toHaveBeenCalledWith('/notes/')
+    expect(createNote).not.toHaveBeenCalled()
+  })
+
+  it('never redirects a delayed widget request from a paused notebook to a shared one', async () => {
+    const createNote = notesInStore()
+    const auth = useAuthStore.getState()
+    const selection = useFreeSelection.getState()
+    onTestFinished(() => {
+      useAuthStore.setState(auth, true)
+      useFreeSelection.setState(selection, true)
+    })
+    useNotebookStore.setState(({ lists }) => ({
+      lists: [...lists, { ...lists[0]!, id: 'work', name: 'Work' }],
+    }))
+    owner = 'native'
+    destination = '/notes/#new/notebook'
+    bundle()
+    await waitFor(() => expect(destination).toBeNull())
+    act(() => {
+      useAuthStore.setState({ hostedPlan: 'free' })
+      useFreeSelection.setState({
+        epoch: getAccountEpoch(),
+        usage: { revision: 1, storagePercent: 10, ownedCollections: ['notebook'],
+          incomingCollections: ['work'], editableCollections: ['work'] },
+      })
+    })
+    await changeOwner('web')
+    await screen.findByRole('button', { name: /Choose the notebook for a new note: Work/ })
     expect(createNote).not.toHaveBeenCalled()
   })
 

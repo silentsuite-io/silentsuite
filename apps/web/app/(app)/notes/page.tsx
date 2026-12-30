@@ -3,7 +3,7 @@
 import { collectionPaused, editableNotes, FREE_NOTES, ownNotes, unlistedNoteIds, useFreeSelection } from '@/app/lib/hosted-plan'
 import { androidDomainCanWrite, useAndroidUnsyncedNotes } from '@/app/lib/android-presentation'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type Ref, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -371,13 +371,18 @@ const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tab
  * Only a detach that the same commit answers with an attach counts, so a control that went away with focus
  * (Move after the choice is undone) does not hand it to the next one.
  */
-function useFocusAcrossRemount<T extends HTMLElement>(target: (node: T) => HTMLElement | null = (node) => node) {
-  const current = useRef<T | null>(null)
+function useFocusAcrossRemount<T extends HTMLElement>(
+  target: (node: T) => HTMLElement | null = (node) => node,
+  buttonRef?: RefObject<T | null>,
+) {
+  const local = useRef<T | null>(null)
+  const current = buttonRef ?? local
   const hadFocus = useRef(false)
   useLayoutEffect(() => { hadFocus.current = false })
   return useCallback((node: T | null) => {
     if (node === null) {
       hadFocus.current = !!current.current?.contains(document.activeElement)
+      current.current = null
       return
     }
     current.current = node
@@ -1652,6 +1657,9 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const listRef = useRef<HTMLUListElement>(null)
   const newNoteRef = useRef<HTMLButtonElement>(null)
   const noteNewNoteRef = useRef<HTMLButtonElement>(null)
+  // With the sidebar expanded, the floating button becomes a split button before we leave one pane.
+  const headerCreateRef = useFocusAcrossRemount<HTMLButtonElement>(undefined, newNoteRef)
+  const rowCreateRef = useFocusAcrossRemount<HTMLButtonElement>(undefined, noteNewNoteRef)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   useCollectionMenu('notes', () => setCollectionSheetOpen(true))
@@ -1739,24 +1747,12 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     [orderedNotebooks, selectedNote?.notebookId],
   )
   const canCopySelected = canEditSelected || ((selectedNotebookGone || selectedNotebookReadOnly) && canWrite && copyTargets.length > 0)
-  // Within the selected notebooks, phones prefer the open note's notebook.
-  // Keep the starred notebook as a fallback if the open one is read-only.
-  const newNoteTarget = useMemo(() => {
-    const current = isPhone && selectedNote?.notebookId
-    return newNoteNotebook(notebooks, current || activeListId, {
-      filterIds: narrowedListIds,
-      openNotebookId: current ? activeListId : selectedNote?.notebookId,
-    })
-  }, [notebooks, activeListId, isPhone, narrowedListIds, selectedNote?.notebookId])
   // One create at a time: a second click, or the empty-state action, while one runs would add a second note.
   // The ref closes the gap before the state has rendered; the state turns the buttons off meanwhile.
   const createInFlight = useRef(false)
   const [creating, setCreating] = useState(false)
   const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const needsConnection = !isOnline && !hasOfflineCopy
-  const acceptsNewNote = useCallback((book: Notebook) =>
-    canWriteNotebook(book) || (hasOfflineCopy && book.offlineCreate === true), [hasOfflineCopy])
-  // A notebook row's "+" names its notebook, so it needs no target of New note's own.
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const selection = useFreeSelection()
   const canDeleteSelected = canEditSelected || (free && canWrite && !editingPaused && !!selectedNote?.notebookId
@@ -1764,6 +1760,20 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     && canWriteNotebook(notebookById.get(selectedNote.notebookId)))
   // The toolbar and each notebook row can target different notebooks.
   const usage = selection.epoch === getAccountEpoch() ? selection.usage : null
+  const acceptsNewNote = useCallback((book: Notebook) =>
+    (canWriteNotebook(book) || (hasOfflineCopy && book.offlineCreate === true))
+      && !(free && collectionPaused(book.id, usage)), [free, hasOfflineCopy, usage])
+  // The choices of the split button's list.
+  const writableNotebooks = useMemo(() => visibleNotebooks.filter(acceptsNewNote), [visibleNotebooks, acceptsNewNote])
+  // Within the selected notebooks, phones prefer the open note's notebook.
+  // Keep the starred notebook as a fallback if the open one is read-only.
+  const newNoteTarget = useMemo(() => {
+    const current = isPhone && selectedNote?.notebookId
+    return newNoteNotebook(writableNotebooks, current || activeListId, {
+      filterIds: narrowedListIds,
+      openNotebookId: current ? activeListId : selectedNote?.notebookId,
+    })
+  }, [writableNotebooks, activeListId, isPhone, narrowedListIds, selectedNote?.notebookId])
   const full = free && ownNotes(notes, usage).length >= FREE_NOTES
   const atLimitFor = useCallback((id: string) => full && !usage?.incomingCollections.includes(id), [full, usage])
   const atNoteLimit = !!newNoteTarget && atLimitFor(newNoteTarget.id)
@@ -1788,8 +1798,6 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const canStartNote = canWrite && !needsConnection && !isLoading && !creating
   const canCreateNote = canStartNote && newNoteTarget !== undefined && !atNoteLimit
   const offlineNoticeId = useId()
-  // The choices of the split button's list.
-  const writableNotebooks = useMemo(() => visibleNotebooks.filter(acceptsNewNote), [visibleNotebooks, acceptsNewNote])
   // The last place left when the control that held focus is gone or turned off.
   const focusHeading = useCallback(() => headingRef.current?.focus(), [])
   // Offline is all that keeps New note off: the empty states then say so instead of inviting a note.
@@ -1888,7 +1896,9 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     if (!requestedNote || initializing || !notesLoaded || notebooks.length === 0) return
     onRequestedNoteTaken()
     const chosen = notebooks.find((notebook) => notebook.id === requestedNote.notebook)
-    void handleCreate(chosen && acceptsNewNote(chosen) ? chosen.id : undefined)
+    // A stale widget destination must never fall back to another, possibly shared, notebook.
+    if (requestedNote.notebook !== null && (!chosen || !acceptsNewNote(chosen))) return
+    void handleCreate(chosen?.id)
   }, [requestedNote, initializing, notesLoaded, onRequestedNoteTaken, notebooks, handleCreate, acceptsNewNote])
 
   // Run once New note is on again, so it can take the focus.
@@ -2183,7 +2193,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     if (noteReplacesHeading && isOnePane) backRef.current?.focus()
     else focusHeading()
   }, [noteReplacesHeading, isOnePane, focusHeading])
-  const renderNewNoteButton = (mainRef: RefObject<HTMLButtonElement | null>, onFocusLost: () => void = focusHeading, compact = false) => (
+  const renderNewNoteButton = (mainRef: Ref<HTMLButtonElement>, onFocusLost: () => void = focusHeading, compact = false) => (
     <NewNoteButton
       mainRef={mainRef}
       floating={isPhone}
@@ -2229,7 +2239,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     pickerRow: layout.pickerRow,
     picker: layout.picker,
     newNoteSlot: layout.newNoteSlot,
-    newNote: isOnePane ? <FocusReporter onUnmount={reportPhoneNewNote}>{renderNewNoteButton(noteNewNoteRef, focusBack, true)}</FocusReporter> : null,
+    newNote: isOnePane ? <FocusReporter onUnmount={reportPhoneNewNote}>{renderNewNoteButton(rowCreateRef, focusBack, true)}</FocusReporter> : null,
   } : undefined
 
   return (
@@ -2277,7 +2287,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
           )}
           {(!isPhone || !noteReplacesHeading) && (
             <FocusReporter onUnmount={held => { headingButtonHadFocus.current = held }}>
-              {renderNewNoteButton(newNoteRef, focusHeaderNewNoteLost)}
+              {renderNewNoteButton(headerCreateRef, focusHeaderNewNoteLost)}
             </FocusReporter>
           )}
         </div>
