@@ -1174,8 +1174,12 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(conflict.waitForExistence(timeout: 5))
         XCTAssertTrue(paused.waitForExistence(timeout: 5))
         let changes = app.staticTexts.matching(NSPredicate(
-            format: "value == %@ OR label == %@", "Location · Proposed Room 2", "Location · Proposed Room 2"))
+            format: "value BEGINSWITH %@ OR label BEGINSWITH %@", "Location · Proposed Room 2", "Location · Proposed Room 2"))
         XCTAssertEqual(changes.count, 2)
+        let comparison = text("Location · Proposed Room 2 · Provider Room 1", in: app)
+        XCTAssertTrue(comparison.exists)
+        XCTAssertLessThan(comparison.frame.minY, archive.frame.minY)
+        XCTAssertTrue(text("Location · Proposed Room 2", in: app).exists)
         XCTAssertLessThan(workshop.frame.maxY, conflict.frame.minY)
         XCTAssertLessThan(conflict.frame.maxY, archive.frame.minY)
         XCTAssertLessThan(archive.frame.maxY, paused.frame.minY)

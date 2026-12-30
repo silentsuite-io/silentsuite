@@ -55,7 +55,11 @@ struct ProviderCalendars: View {
                     let change = item.changes[index]
                     let value = change.proposed ?? language.string("proposal.empty")
                     let after = language.string("proposal.proposed \(value)")
-                    Text(verbatim: label(change.field) + " · " + after)
+                    let provider = change.provider.map { current in
+                        let text = current.value ?? language.string("proposal.empty")
+                        return " · " + language.string("proposal.provider \(text)")
+                    } ?? ""
+                    Text(verbatim: label(change.field) + " · " + after + provider)
                         .paragraph(.sm).foregroundStyle(Look.muted)
                 }
             }

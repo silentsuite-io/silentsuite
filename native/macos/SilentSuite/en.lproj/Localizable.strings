@@ -529,6 +529,7 @@
 "proposal.paused" = "Paused";
 "proposal.empty" = "(empty)";
 "proposal.proposed %@" = "Proposed %@";
+"proposal.provider %@" = "Provider %@";
 "proposal.occurrence %@" = "Occurrence %@";
 "provider.confirmed %@" = "Last confirmed exchange %@";
 "provider.awaiting" = "Awaiting first exchange";
