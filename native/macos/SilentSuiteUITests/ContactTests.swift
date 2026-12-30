@@ -46,7 +46,7 @@ extension AppTestCase {
 /// The contacts of the core's made-up account.
 final class ContactTests: AppTestCase {
     private func launchContacts() -> XCUIApplication {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Contacts")
         app.typeKey("3", modifierFlags: [.command, .option])
         XCTAssertTrue(text("Ada Lovelace", in: app).waitForExistence(timeout: 5), app.debugDescription)
         return app

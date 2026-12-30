@@ -18,12 +18,19 @@ class AppTestCase: XCTestCase {
         return app
     }
 
-    func launchDemo(zone: String = "Etc/UTC", arguments: [String] = []) -> XCUIApplication {
+    func launchDemo(zone: String = "Etc/UTC", arguments: [String] = [], readyFor page: String? = nil) -> XCUIApplication {
         let app = launch(zone: zone, arguments: ["--demo"] + arguments)
+        // Tests navigating straight to another page only need its sidebar command.
+        // Avoid opening Month and scanning its entire event grid on every launch.
+        if let page {
+            let button = app.buttons[page].firstMatch
+            XCTAssertTrue(button.exists || button.waitForExistence(timeout: 30), app.debugDescription)
+            return app
+        }
         // These fixtures include dates outside the current week.
-        XCTAssertTrue(app.buttons["Month"].waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(app.buttons["Month"].exists || app.buttons["Month"].waitForExistence(timeout: 30), app.debugDescription)
         app.buttons["Month"].click()
-        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(event("Stand-up", in: app).exists || event("Stand-up", in: app).waitForExistence(timeout: 30), app.debugDescription)
         return app
     }
 
@@ -67,7 +74,7 @@ class AppTestCase: XCTestCase {
 
     func create(_ title: String, in app: XCUIApplication) {
         app.typeKey("n", modifierFlags: .command)
-        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(titleField(app).exists || titleField(app).waitForExistence(timeout: 5), app.debugDescription)
         replaceTitle(title, in: app)
     }
 
@@ -139,7 +146,7 @@ class AppTestCase: XCTestCase {
 
     func typeEditorLabel(_ label: String, in app: XCUIApplication) {
         let field = app.textFields["label"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.exists || field.waitForExistence(timeout: 5))
         revealEditorControl(field, in: app)
         type(label, into: field)
         XCTAssertEqual(field.value as? String, label)
@@ -151,7 +158,7 @@ class AppTestCase: XCTestCase {
         if app.sheets.firstMatch.exists { revealEditorControl(button, in: app) }
         button.click()
         let field = app.textFields["label-color-hex"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.exists || field.waitForExistence(timeout: 5))
         type(hex, into: field)
         let apply = app.buttons["label-color-apply"]
         XCTAssertTrue(apply.isEnabled)
@@ -168,7 +175,7 @@ class AppTestCase: XCTestCase {
 
     func openTask(_ title: String, in app: XCUIApplication) {
         text(title, in: app).doubleClick()
-        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(titleField(app).exists || titleField(app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, title)
     }
 
@@ -183,7 +190,7 @@ class AppTestCase: XCTestCase {
     func edit(_ name: String, in app: XCUIApplication) {
         select(name, in: app)
         app.buttons["Edit"].firstMatch.click()
-        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(titleField(app).exists || titleField(app).waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func save(in app: XCUIApplication) {
@@ -231,7 +238,7 @@ class AppTestCase: XCTestCase {
     func enterOwnServer(_ address: String, in app: XCUIApplication) {
         app.buttons["Own server"].click()
         let field = app.textFields["server"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(field.exists || field.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["use-hosted"].exists)
         type(address, into: field)
         XCTAssertEqual(field.value as? String, address)
@@ -245,7 +252,7 @@ class AppTestCase: XCTestCase {
         XCTAssertTrue(challenge.waitForExistence(timeout: 5))
         type("123456", into: challenge)
         app.buttons["Sign In"].click()
-        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.exists || app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
     }
 
     func openEmptyCalendar(_ app: XCUIApplication) {
@@ -260,14 +267,14 @@ class AppTestCase: XCTestCase {
                                in app: XCUIApplication) {
         signOut(app)
         let field = app.textFields["username"]
-        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(field.exists || field.waitForExistence(timeout: 5), app.debugDescription)
         if let server { enterOwnServer(server, in: app) }
         type(username, into: field)
         type("made-up", into: app.secureTextFields["password"])
         if !remember { app.descendants(matching: .any)["Keep me signed in"].firstMatch.click() }
         app.buttons["Sign In"].click()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5), app.debugDescription)
-        if let title { XCTAssertTrue(event(title, in: app).waitForExistence(timeout: 5), app.debugDescription) }
+        if let title { XCTAssertTrue(event(title, in: app).exists || event(title, in: app).waitForExistence(timeout: 5), app.debugDescription) }
     }
 
     // Compare the content area with the desktop layout, excluding the native title bar.
@@ -407,7 +414,7 @@ class AppTestCase: XCTestCase {
     func openDemoFreePlan(_ app: XCUIApplication) {
         app.typeKey("1", modifierFlags: [.command, .option])
         changeAccount(to: "free", shows: nil, in: app)
-        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.exists || app.buttons["Settings"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["Settings"].firstMatch.click()
         let topic = app.buttons["settings-subscription"]
         XCTAssertTrue(topic.waitForExistence(timeout: 5))

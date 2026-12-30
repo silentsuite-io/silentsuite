@@ -61,7 +61,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testMoveRequiresConfirmationAndUsesTheFreshRevision() {
-        let app = launchDemo(arguments: ["--slow-note-response"])
+        let app = launchDemo(arguments: ["--slow-note-response"], readyFor: "Notes")
         app.buttons["Notes"].click()
         let row = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -119,7 +119,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testFailedSaveBeforeMoveKeepsOriginalAndText() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let row = noteRow("Planning", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -144,7 +144,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testNewNoteFromAnotherNotebookInSidebar() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         app.buttons["Personal Notes"].firstMatch.click()
@@ -165,7 +165,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testNewNoteInNotebookByKeyboard() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         let picker = app.buttons["new-note-in"]
@@ -192,7 +192,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testActionsAndPreviewKeepUnsentDraft() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let row = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -244,7 +244,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testNewNoteUsesPreviewBeforeClearingSearch() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let plan = noteRow("Planning", in: app)
         let trip = noteRow("Lisbon in December", in: app)
@@ -270,7 +270,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testEmptySelectionKeepsTheWayBackToOtherNotes() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let plan = noteRow("Planning", in: app)
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
@@ -293,7 +293,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testNotebookFilterKeepsTheStarAndResetsAcrossAccounts() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let plan = noteRow("Planning", in: app)
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
@@ -320,7 +320,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testDeletedNotebookLeavesSelection() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let plan = noteRow("Planning", in: app)
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
@@ -343,7 +343,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testNotebookSelectionAndVisibility() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let trip = noteRow("Lisbon in December", in: app)
         let plan = noteRow("Planning", in: app)
@@ -405,7 +405,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testSearchKeepsKeyboardThroughTheEditorsOwnSave() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let plan = noteRow("Planning", in: app)
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
@@ -426,7 +426,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testSwitchingRowsSavesTheEditorAndKeepsRefusedText() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let plan = noteRow("Planning", in: app)
         let trip = noteRow("Lisbon in December", in: app)
@@ -452,7 +452,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testNotebookChangeFlushesEditorAndKeepsRefusedText() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let plan = noteRow("Planning", in: app)
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
@@ -475,7 +475,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testVisibleNotebooksAndSearch() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let trip = noteRow("Lisbon in December", in: app)
         let work = noteRow("Planning", in: app)
@@ -514,7 +514,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testKeyboardPreview() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         app.typeKey("f", modifierFlags: .command)
@@ -536,7 +536,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testAutosaveKeepsTheEditorStillAtIntermediateWidth() {
-        let app = launchDemo(arguments: ["--narrow-window", "--slow-note-response"])
+        let app = launchDemo(arguments: ["--narrow-window", "--slow-note-response"], readyFor: "Notes")
         app.buttons["Notes"].click()
         let trip = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(trip.waitForExistence(timeout: 5))
@@ -583,7 +583,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testManageNotebooksPreservesTheNarrowEditor() {
-        let app = launchDemo(arguments: ["--narrow-window"])
+        let app = launchDemo(arguments: ["--narrow-window"], readyFor: "Notes")
         app.buttons["Notes"].click()
         let trip = noteRow("Lisbon in December", in: app)
         let folder = app.buttons["Manage notebooks"]
@@ -623,7 +623,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testExistingNoteSurvivesResizeAndFailedQuit() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let trip = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(trip.waitForExistence(timeout: 5))
@@ -676,7 +676,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testExistingNoteRecoveryStaysWithItsAccount() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let row = noteRow("Planning", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -714,7 +714,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testTypingDuringCreateUpdatesTheSameNote() {
-        let app = launchDemo(arguments: ["--slow-note-response"])
+        let app = launchDemo(arguments: ["--slow-note-response"], readyFor: "Notes")
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         app.typeKey("n", modifierFlags: .command)
@@ -759,7 +759,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testConflictRequiresExplicitCopyAndDoneFlushesEdits() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let original = noteRow("Planning", in: app)
         XCTAssertTrue(original.waitForExistence(timeout: 5))
@@ -786,7 +786,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testQueuedConflictOnlyMakesOneCopy() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let trip = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(trip.waitForExistence(timeout: 5))
@@ -821,7 +821,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testMarkdownKeepsTypedQuotesAndDashesThroughSave() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         create("Literal punctuation", in: app)
@@ -861,7 +861,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testExpiredSessionStillPreviewsDraftAndStoredNotes() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let row = noteRow("Planning", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -891,7 +891,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testOpenReaderKeepsItsSelectionWhenSessionEnds() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let plan = noteRow("Planning", in: app)
         XCTAssertTrue(plan.waitForExistence(timeout: 5))
@@ -914,7 +914,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testLockHidesAnOpenMarkdownPreview() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let row = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -934,7 +934,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testPreviewFollowsTheSelectedNoteAndLogin() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         let trip = noteRow("Lisbon in December", in: app)
         let plan = noteRow("Planning", in: app)
@@ -959,7 +959,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testPreviewTableAndSourceAtNarrowWidth() {
-        let app = launchDemo(arguments: ["--narrow-window"])
+        let app = launchDemo(arguments: ["--narrow-window"], readyFor: "Notes")
         app.buttons["Notes"].click()
         let trip = noteRow("Lisbon in December", in: app)
         XCTAssertTrue(trip.waitForExistence(timeout: 5))
@@ -1011,7 +1011,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testPreviewCountsPaddedCellsAndFallsBackToLiteralSource() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         create("Cell budget", in: app)
@@ -1037,7 +1037,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testPreviewDoesNotResolveImagesOrRawHTML() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         create("Preview safety", in: app)
@@ -1075,7 +1075,7 @@ final class NoteTests: AppTestCase {
     }
 
     func testErrorAndExpiredSessionKeepDraft() {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Notes")
         app.buttons["Notes"].click()
         XCTAssertTrue(noteRow("Planning", in: app).waitForExistence(timeout: 5))
         create("refused", in: app)

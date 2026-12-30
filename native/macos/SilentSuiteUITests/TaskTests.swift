@@ -4,7 +4,7 @@ import XCTest
 /// The tasks of the core's made-up account.
 final class TaskTests: AppTestCase {
     private func launchTasks() -> XCUIApplication {
-        let app = launchDemo()
+        let app = launchDemo(readyFor: "Tasks")
         app.typeKey("2", modifierFlags: [.command, .option])
         XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5), app.debugDescription)
         return app
