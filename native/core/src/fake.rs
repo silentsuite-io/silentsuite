@@ -606,6 +606,9 @@ impl FakeAccount {
                                 changes: vec![ReplicaField {
                                     field: "LOCATION".into(),
                                     proposed: Some("Room 2".into()),
+                                    provider: (state == "active").then(|| ReplicaValue {
+                                        value: Some("Room 1".into()),
+                                    }),
                                 }],
                             }],
                         }),

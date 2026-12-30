@@ -69,7 +69,12 @@ impl<'de> Visitor<'de> for Level {
     }
 }
 
-pub(super) fn read(header: &Header, uid: &str, epoch: i32, body: &[u8]) -> Option<Proposal> {
+pub(super) fn read(
+    header: &Header,
+    uid: Option<&str>,
+    epoch: i32,
+    body: &[u8],
+) -> Option<Proposal> {
     let mut json = serde_json::Deserializer::from_slice(body);
     let data = Level(0).deserialize(&mut json).ok()?;
     json.end().ok()?;
@@ -85,7 +90,7 @@ pub(super) fn read(header: &Header, uid: &str, epoch: i32, body: &[u8]) -> Optio
             "queued" | "needs-confirmation" | "conflict" | "denied" | "unsupported"
         )
         || !sdk_uid(event)
-        || event == uid
+        || Some(event) == uid
         || event == header.control_uid
     {
         return None;
@@ -93,7 +98,7 @@ pub(super) fn read(header: &Header, uid: &str, epoch: i32, body: &[u8]) -> Optio
     let previous = data.get("predecessorOpUid")?;
     if !previous.is_null() {
         let id = previous.as_str()?;
-        if !sdk_uid(id) || id == uid || id == header.control_uid || id == event {
+        if !sdk_uid(id) || Some(id) == uid || id == header.control_uid || id == event {
             return None;
         }
     }
@@ -177,14 +182,25 @@ fn display(field: &str, value: &Value) -> Option<Option<String>> {
 fn temporal(value: &Value) -> Option<String> {
     let form = value.get("form")?.as_str()?;
     let stamp = value.get("value")?.as_str()?;
+    if value.as_object()?.len() != 2 + usize::from(form == "tzid") {
+        return None;
+    }
+    let zone = if form == "tzid" {
+        Some(value.get("tzid")?.as_str()?)
+    } else {
+        None
+    };
+    stamp_display(form, stamp, zone)
+}
+
+pub(super) fn stamp_display(form: &str, stamp: &str, zone: Option<&str>) -> Option<String> {
     let pattern = match form {
         "date" => "00000000",
         "utc" => "00000000T000000Z",
         "floating" | "tzid" => "00000000T000000",
         _ => return None,
     };
-    if value.as_object()?.len() != 2 + usize::from(form == "tzid")
-        || stamp.len() != pattern.len()
+    if stamp.len() != pattern.len()
         || !stamp.bytes().zip(pattern.bytes()).all(|(byte, expected)| {
             if expected == b'0' {
                 byte.is_ascii_digit()
@@ -205,8 +221,7 @@ fn temporal(value: &Value) -> Option<String> {
     {
         return None;
     }
-    if form == "tzid" {
-        let zone = value.get("tzid")?.as_str()?;
+    if let Some(zone) = zone {
         return identifier_text(zone, 256).then(|| format!("{stamp} {zone}"));
     }
     Some(stamp.to_owned())
