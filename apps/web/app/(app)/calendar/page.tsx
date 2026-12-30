@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { ImportGuideEntry } from '@/app/components/import-guide-entry'
 import { OpeningContent } from '@/app/components/android-opening'
+import { LoadedPage } from '@/app/components/android-add-intent'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import dynamic from 'next/dynamic'
 
@@ -18,7 +19,9 @@ function AndroidCalendar() {
       () => setWorkspace(() => CalendarWorkspace),
     )
   }, [])
-  return Workspace ? <Workspace /> : <OpeningContent path="/calendar/" />
+  return Workspace ? <Workspace /> : (
+    <LoadedPage.Provider value={null}><OpeningContent path="/calendar/" /></LoadedPage.Provider>
+  )
 }
 
 export default function CalendarPage() {
