@@ -8,10 +8,10 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.os.bundleOf
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.appDialog
 import io.silentsuite.sync.ui.webapp.WebAppActivity
 import io.silentsuite.sync.ui.webapp.WebAppActivity.SetupOutcome
 import io.silentsuite.sync.ui.webapp.WebCalendar
@@ -103,7 +103,7 @@ internal class WebHomeSetupChoice(private val activity: PostLoginSetupActivity) 
     private fun ask(row: ExactAccountIdentity) {
         asking = true
         val notice = activity.getString(R.string.web_home_setup_recommended_notice)
-        val builder = MaterialAlertDialogBuilder(activity)
+        val builder = appDialog(activity)
             .setMessage(if (failed) activity.getString(R.string.web_home_setup_page_failed) + "\n\n" + notice else notice)
             .setNegativeButton(R.string.web_home_setup_recommended) { _, _ ->
                 if (saveRecommended(row)) {

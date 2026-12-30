@@ -56,7 +56,7 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
             val calendarNames = mutableListOf<String>()
             for (calendar in calendarsToSync(account, provider, inventory)) {
                 calendar.name?.let { calendarNames += it }
-                Logger.log.info("Synchronizing calendar #" + calendar.id)
+                Logger.log.info("Synchronizing calendar")
                 val outcome = cancelledIfInterrupted({ syncResult.fullSyncRequested = true }) {
                     CalendarSyncManager(context, account, settings, extras, authority, syncResult, calendar, principal).use { it.performSync() }
                 }

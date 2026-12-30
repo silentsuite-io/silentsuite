@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.InsetDrawable
 import android.os.Build
 import android.os.SystemClock
 import android.view.Gravity
@@ -26,6 +27,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.shape.MaterialShapeDrawable
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
@@ -149,6 +152,47 @@ class ColorParityRuntimeTest {
                 scenario.onActivity {
                     assertRoles(it, dayRoles)
                     assertActionBar(it, "action bar (day, recreated)")
+                }
+            }
+        } finally {
+            setNightModeOnMainThread(prior)
+        }
+    }
+
+    /** Android can put the resources back on the system's setting without telling the activity. */
+    @Test fun aQuestionStaysReadableWhenTheResourcesFallBackToTheOtherTheme() {
+        val prior = AppCompatDelegate.getDefaultNightMode()
+        try {
+            for ((mode, other, surface) in listOf(
+                Triple(AppCompatDelegate.MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES, "#F3F5F9"),
+                Triple(AppCompatDelegate.MODE_NIGHT_YES, Configuration.UI_MODE_NIGHT_NO, "#111B27"),
+            )) {
+                setNightModeOnMainThread(mode)
+                screen { scenario ->
+                    waitForActionBar(scenario)
+                    fun titleContrast(builder: (BaseActivity) -> MaterialAlertDialogBuilder): Pair<Int, Double> {
+                        lateinit var measured: Pair<Int, Double>
+                        scenario.onActivity { activity ->
+                            @Suppress("DEPRECATION")
+                            activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                                uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or other
+                            }, activity.resources.displayMetrics)
+                            val dialog = builder(activity).setTitle("Title").setMessage("Message")
+                                .setPositiveButton("OK", null).show()
+                            val inset = dialog.window!!.decorView.background as InsetDrawable
+                            val background = (inset.drawable as MaterialShapeDrawable).fillColor!!.defaultColor
+                            measured = background to listOf(androidx.appcompat.R.id.alertTitle, android.R.id.message).minOf {
+                                val color = dialog.findViewById<TextView>(it)!!.currentTextColor
+                                ColorUtils.calculateContrast(ColorUtils.compositeColors(color, background), background)
+                            }
+                            dialog.dismiss()
+                        }
+                        return measured
+                    }
+                    assertTrue("the fallback must split a plain dialog", titleContrast(::MaterialAlertDialogBuilder).second < 3)
+                    val (background, contrast) = titleContrast(::appDialog)
+                    assertTrue("contrast $contrast", contrast >= 4.5)
+                    assertEquals(surface, Color.parseColor(surface), background)
                 }
             }
         } finally {

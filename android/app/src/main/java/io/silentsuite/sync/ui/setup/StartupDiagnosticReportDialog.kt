@@ -14,8 +14,8 @@ import android.view.View
 import android.widget.TextView
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
+import io.silentsuite.sync.ui.appDialog
 
 /**
  * Previews the exact startup report snapshot. Copy and Share act on that same string; nothing is
@@ -27,10 +27,11 @@ class StartupDiagnosticReportDialog : DialogFragment() {
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val report = requireArguments().getString(ARG_REPORT).orEmpty()
         // getLayoutInflater() would re-enter onCreateDialog for a DialogFragment.
-        val content = LayoutInflater.from(requireContext())
+        val builder = appDialog(requireContext())
+        val content = LayoutInflater.from(builder.context)
             .inflate(R.layout.dialog_startup_diagnostic_report, null)
         content.findViewById<TextView>(R.id.startup_report_text).text = report
-        val dialog = MaterialAlertDialogBuilder(requireContext())
+        val dialog = builder
             .setTitle(R.string.startup_report_title)
             .setView(content)
             .setPositiveButton(R.string.startup_report_share, null)

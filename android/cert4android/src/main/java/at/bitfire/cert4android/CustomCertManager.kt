@@ -224,7 +224,7 @@ class CustomCertManager @JvmOverloads constructor(
     ): HostnameVerifier {
 
         override fun verify(host: String, sslSession: SSLSession): Boolean {
-            Constants.log.fine("Verifying certificate for $host")
+            Constants.log.fine("Verifying certificate")
 
             if (defaultVerifier?.verify(host, sslSession) == true)
                 return true

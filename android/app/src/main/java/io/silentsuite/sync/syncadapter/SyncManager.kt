@@ -202,7 +202,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         var syncPhase = R.string.sync_phase_prepare
         try {
             SystemSyncPolicy.checkRun()
-            Logger.log.info("Sync phase: " + context.getString(syncPhase))
+            Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
             specializedSync()?.let { return it }
             if (!prepare()) {
                 Logger.log.info("No reason to synchronize, aborting")
@@ -213,7 +213,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             if (Thread.interrupted())
                 throw InterruptedException()
             syncPhase = R.string.sync_phase_prepare_fetch
-            Logger.log.info("Sync phase: " + context.getString(syncPhase))
+            Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
             prepareFetch()
 
             var itemList: ItemListResponse?
@@ -239,7 +239,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_prepare_local
-                Logger.log.info("Sync phase: " + context.getString(syncPhase))
+                Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
                 prepareLocal()
 
                 /* Create push items out of local changes. */
@@ -247,14 +247,14 @@ constructor(protected val context: Context, protected val account: Account, prot
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_create_local_entries
-                Logger.log.info("Sync phase: " + context.getString(syncPhase))
+                Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
                 chunkPushItems = createPushItems()
 
                 SystemSyncPolicy.checkRun()
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_push_entries
-                Logger.log.info("Sync phase: " + context.getString(syncPhase))
+                Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
                 pushItems(chunkPushItems)
             } while (chunkPushItems.size == MAX_PUSH)
             uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
@@ -265,7 +265,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_fetch_entries
-                Logger.log.info("Sync phase: " + context.getString(syncPhase))
+                Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
                 itemList = fetchItems(stoken)
                 if (itemList == null) {
                     break
@@ -275,7 +275,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_apply_remote_entries
-                Logger.log.info("Sync phase: " + context.getString(syncPhase))
+                Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
                 applyRemoteItems(itemList)
 
                 SystemSyncPolicy.checkRun()
@@ -293,7 +293,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             if (Thread.interrupted())
                 throw InterruptedException()
             syncPhase = R.string.sync_phase_post_processing
-            Logger.log.info("Sync phase: " + context.getString(syncPhase))
+            Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
             if (unresolved.isNotEmpty()) {
                 synchronized(etebaseLocalCache) {
                     for (uid in blocked - unresolved) etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, false)

@@ -40,11 +40,23 @@ Diagnostic info never includes:
 - IP addresses
 - timestamps more precise than the time ranges above (optional sync observations give each event’s age in whole hours)
 
-## Include recent activity log (web)
+## Send log
+
+One tap on **Send log** sends the log to SilentSuite support. You then see **Sent** and a short reference code, such as `K7Q-4MX`, that you can quote in an email. Nothing is sent without that tap.
+
+- **Android:** **Settings → Advanced → Send log**, while **Log to file** is on. The app sends the end of its log: times, the part of the app that wrote each line, messages with fixed wording and the type and place of errors. Any other text is left out, so the log holds no names, addresses, item contents, account names or server addresses.
+- **Web and desktop:** **Settings → Report a problem → Send log**. It sends the activity log and sync details described below, with the diagnostic info.
+
+If it can't be sent, try again, or use **Share log** (Android) or **Email instead** (web).
+
+## Include log
+
+On Android, a problem report has an **Include log** switch while **Log to file** is on. It adds the same text as **Send log**, and the confirmation before sending shows it in full.
+
 
 The web app keeps a short activity log in your browser. It records sync and list-loading problems, and when sync recovers. Each entry has a fixed event code such as `sync_failed` or `calendar_load_failed`, the app version, how many times the event happened, and roughly how many hours ago, rounded to the hour. The log keeps up to 128 entries from the last seven days.
 
-If you open the form from a sync or loading warning and the log has entries, the **Include recent activity log** box is ticked for you. Otherwise it starts unticked. The form shows the entries before you send them. Untick the box to leave them out, or press **Clear log** to delete the log from this browser. Signing out clears it too.
+If you open the form from a sync or loading warning and the log has entries, the **Include log** box is ticked for you. Otherwise it starts unticked. The form shows the entries before you send them. Untick the box to leave them out, or press **Clear log** to delete the log from this browser. Signing out clears it too.
 
 ## Report a sync failure
 
@@ -62,7 +74,7 @@ The app keeps up to 32 sync observations per account on your device. It can incl
 
 Your report is sent through Cloudflare and delivered by email (via Resend) to the SilentSuite support inbox. It is not end-to-end encrypted and not linked to your account. We keep it for as long as we need it to deal with your report. To have it deleted, email [support@silentsuite.io](mailto:support@silentsuite.io). See the [privacy policy](https://silentsuite.io/privacy#problem-reports).
 
-If the report goes through, you see "Thanks, your report was sent." If the app can't confirm it (for example, the connection dropped or timed out), it says so and does not try again by itself, because the report may already have arrived. Use **Email instead** or **Copy** from there.
+If the report goes through, you see "Thanks, your report was sent." and a reference code. If the app can't confirm it (for example, the connection dropped or timed out), it says so and does not try again by itself, because the report may already have arrived. Use **Email instead** or **Copy** from there.
 
 ## Email instead or Copy
 

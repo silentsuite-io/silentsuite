@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.ContentUris
 import android.view.WindowManager
 import android.widget.EditText
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -20,6 +19,7 @@ import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.BaseActivity
+import io.silentsuite.sync.ui.appDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -118,7 +118,7 @@ class SuiteActionActivity : BaseActivity() {
         check(names.isNotEmpty())
         if (names.size == 1) return 0
         return suspendCancellableCoroutine { result ->
-            val dialog = MaterialAlertDialogBuilder(this).setTitle(title)
+            val dialog = appDialog(this).setTitle(title)
                 .setItems(names.toTypedArray()) { _, index -> result.resume(index) }
                 .setOnCancelListener { result.resume(null) }.show()
             result.invokeOnCancellation { dialog.dismiss() }
@@ -126,7 +126,7 @@ class SuiteActionActivity : BaseActivity() {
     }
 
     private suspend fun confirm(name: String): Boolean = suspendCancellableCoroutine { result ->
-        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.widget_complete).setMessage(name)
+        val dialog = appDialog(this).setTitle(R.string.widget_complete).setMessage(name)
             .setPositiveButton(android.R.string.ok) { _, _ -> result.resume(true) }
             .setNegativeButton(android.R.string.cancel) { _, _ -> result.resume(false) }
             .setOnCancelListener { result.resume(false) }.show()
@@ -134,8 +134,9 @@ class SuiteActionActivity : BaseActivity() {
     }
 
     private suspend fun taskTitle(list: String): String? = suspendCancellableCoroutine { result ->
-        val field = EditText(this).apply { setHint(R.string.widget_task); setSingleLine(true) }
-        val dialog = MaterialAlertDialogBuilder(this).setTitle(list).setView(field)
+        val builder = appDialog(this)
+        val field = EditText(builder.context).apply { setHint(R.string.widget_task); setSingleLine(true) }
+        val dialog = builder.setTitle(list).setView(field)
             .setPositiveButton(R.string.widget_add_task) { _, _ -> result.resume(field.text.toString().trim().ifBlank { null }) }
             .setNegativeButton(android.R.string.cancel) { _, _ -> result.resume(null) }
             .setOnCancelListener { result.resume(null) }.show()

@@ -23,7 +23,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.ExactAccountIdentity
-import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
+import io.silentsuite.sync.ui.appDialog
 
 /** One process-only form per host. Only the existing native sign-in fragment receives the credentials. */
 internal class SignInAgain {
@@ -58,7 +58,7 @@ internal class SignInAgain {
         val target = runCatching { CredentialReplacement(host, account, row.creationId) }.getOrNull()
             ?: return failed()
         if (!runCatching { target.current() && available(host, row) }.getOrDefault(false)) return failed()
-        val builder = WebCalendarPrompts.dialogBuilder(host)
+        val builder = appDialog(host)
         val form = LayoutInflater.from(builder.context).inflate(R.layout.sign_in_again, null)
         val login = form.findViewById<EditText>(R.id.relogin_username)
         val password = form.findViewById<EditText>(R.id.relogin_password)

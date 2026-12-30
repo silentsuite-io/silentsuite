@@ -1,0 +1,346 @@
+# Log texts that a sent log may contain. Everything else becomes "(text withheld)"; see LogExcerpt.
+# List a text here only when no account, server or item value can be part of it.
+# {n} is a count, {b} is true or false, {c} is a name from code. LogExcerptTest names missing fixed texts.
+A Notes delete notice could not be saved
+A WiFi network name is saved and cannot be checked, stopping
+A cached notebook could not be read: {c}
+A notebook could not be synced; continuing with the others
+A server sign-out retry failed: {c}
+A stored note was too large to read
+Account creation failed: {c}
+Account name is not an email address; changing EMAIL reminder to DISPLAY
+Account settings version {n}, current version: {n}
+Account update service was already unbound
+AccountInfoViewModel.doLoad failed
+AccountInfoViewModel.loadAccount failed
+Active Birthdays calendar: local changes are restored from the server, never uploaded
+Adding local address book
+Adding local calendar
+Adding local event resource
+Adding local task list
+Adding local task resource
+Address book sync complete
+Address book write permission? = {b}
+Android billing check disabled; no billing-specific token is available
+Android doesn't know a time zone, setting the best match
+Applying Synology WebDAV fix to invalid utc-offset
+Applying rules to a property
+Assigning exceptions to main events
+Assigning group member
+Assigning member
+Assigning members to group
+Assigning memberships of downloaded contact groups
+Batch operation returned only {n} instead of {n} results
+Binding to service
+Birthdays reconcile failed ({c})
+Birthdays reconcile stopped at a request boundary
+Birthdays reconcile stopped: {c}
+Birthdays source changed during the pass; reading it again
+Birthdays write met a newer calendar; reading everything again
+Built task object
+Calendar sync complete
+Calendar sync skipped: no valid URI
+Calendar wake registration failed: {c}
+Calendar wake registration was not scheduled
+Can't set proxy, ignoring
+Can't understand email PREF
+Can't understand phone number PREF
+Can't understand time zone definition
+Certificate decision notification unavailable; rejecting pending decision
+Certificate decision notification was rejected by the system
+Certificate is cached as trusted, accepting
+Certificate is cached as untrusted, rejecting
+Certificate is in custom trust store, accepting
+Certificate not known and running in interactive mode, asking user
+Certificate not trusted by system
+Changing timezone of an exception to same time zone as dtStart
+Checking account settings
+Cleaning up orphaned accounts
+Collections kept changing locally during the collection list refresh; leaving the rest to the next refresh
+Committing {n} operations
+Configuration detection failed
+Configuration detection failed: {c}
+Configuration lookup failed: {c}
+Connected to service
+Contact import parse failed: {c}
+Contacts sync complete
+Contacts sync skipped: no valid URI
+Could not check pending server sign-outs
+Could not confirm the end of a departing server session
+Could not store a server sign-out retry
+Could not wipe a departed web profile now; it is deleted at the next start
+Couldn't access contacts provider
+Couldn't access local storage
+Couldn't add certificate into key store
+Couldn't bind CustomCertService to context
+Couldn't check for updated account settings
+Couldn't create log file
+Couldn't delete orphaned address book
+Couldn't deliver certificate decision
+Couldn't find exception details
+Couldn't find system time zone, assuming a similar one
+Couldn't generate contact image in JPEG format
+Couldn't get certificate for host name verification
+Couldn't get max photo dimensions, assuming 720x720 px
+Couldn't handle certificate
+Couldn't initialize in-memory key store
+Couldn't initialize trust manager
+Couldn't insert contact photo
+Couldn't parse attendee information, ignoring
+Couldn't parse birthday/anniversary date from database
+Couldn't parse certificate
+Couldn't parse extended property
+Couldn't parse original vCard with retained properties
+Couldn't parse recurrence rules, ignoring
+Couldn't pre-process iCalendar
+Couldn't prepare local journals
+Couldn't process certificate
+Couldn't query custom key store
+Couldn't re-assign contacts to new account name
+Couldn't read a calendar of another account: {c}
+Couldn't read local contact photo file
+Couldn't reset custom certificates
+Couldn't save custom certificate key store
+Couldn't serialize unknown properties, dropping them
+Couldn't unbind CustomCertService
+Couldn't update account settings
+Creating local address book
+Creating local calendar
+Creating local contact
+Creating local group
+Creating local task list
+CustomCertService created
+CustomCertService destroyed
+DTSTART after DTEND; removing DTEND
+DTSTART is DATE but DUE is DATE-TIME, rewriting DTSTART to DATE-TIME
+DTSTART is DATE-TIME but DUE is DATE, rewriting DUE to DATE-TIME
+Deleting empty group
+Deleting obsolete local address book
+Deleting obsolete local calendar
+Deleting obsolete local task list
+DetectConfigurationFragment: loading
+Downloading photo
+Error when creating ORGANIZER mailto URI, ignoring
+Event/task without duration; can't calculate END-related alarm
+External resource fetch ran out of time, ignoring
+External resource host is a local address, ignoring
+External resource host is local or could not be resolved in time, ignoring
+Failed login configuration {c}
+Failed preparing local {c} resource
+Fetched items. Done={b}
+Finished sync
+Fixed entries: {n}
+Found DURATION without DTSTART; ignoring
+Found Etebase account
+Found deleted exception, removing; then re-schuling original event
+Found dirty exception, increasing SEQUENCE to re-schedule
+Found invalid DUE <= DTSTART; dropping DTSTART
+Found member of group
+Found property
+Found task
+Found unknown property type
+Full collection discovery is pending; running a full collection list refresh
+Group member not found
+HTTP Exception during sync
+I/O exception during sync, trying again later
+Ignoring IMPP address without protocol
+Ignoring ORGANIZER without email address (not supported by Android)
+Ignoring date/time without (partial) date
+Ignoring embedded photo: not usable image data
+Ignoring embedded photo: too large
+Ignoring event color (not available for this account)
+Ignoring exception of an event without recurrenceId
+Ignoring exception with other date type than dtStart
+Ignoring exception without recurrenceId
+Ignoring instant messenger record without handle
+Ignoring invalid locally stored SIP address
+Ignoring invalid task URL
+Ignoring unknown color from Calendar Provider
+Image decoding failed
+Import entry failed: {c}
+Inserting alarm
+Inserting category
+Inserting event colors
+Inserting relation
+Inserting unknown property
+Invalid GEO value
+Invalid ORGANIZER email
+Invalid URI for UID
+Invalid account: {c}
+Invalid external resource URL
+Keeping a local change made during this listing for the next upload
+Keeping a local change made during this re-read for the next upload
+Keeping a local change over a server deletion during this listing
+Keeping a local change over a server deletion during this re-read
+Keeping a local change over a server deletion for the next upload
+Keeping the stored task because its server copy can't be read
+Label projection: {n} recovered from the cache, {n} held, {n} awaiting delivery
+Listing from the start because this task list has not applied the saved collection cursor
+Listing this address book from the start for {n} contact edit(s) held for label recovery
+Listing this address book from the start, as it isn't marked complete
+Loaded {n} trusted certificate(s)
+Local Notes changes could not be read
+Local Notes changes could not be read: {c}
+Local {c} resource has been deleted -> deleting from server
+Logging settings changed; re-initializing logger
+Logging to file
+Login successful
+Loging in with old password
+Looking for changed group memberships of contact resource
+Merging memberships of downloaded contact groups with local changes
+Messenger type/value can't be expressed as URI; ignoring
+Minified timezone is invalid, using original one
+No calendar events found in selected file.
+No contacts found in selected file.
+No key store for trusted certifcates (yet); creating in-memory key store.
+No network available, stopping
+No reason to synchronize, aborting
+No stored copy of a notebook with pending notes; using the cached one
+No tasks found in selected file.
+Not allowed to access task provider
+Not authorized anymore
+Not marking an address book whose generation changed during this run
+Not merging memberships into an address book whose generation changed during this run
+Not on connected WiFi, stopping
+Notebook unchanged; skipping item fetch
+Notebooks could not be read from the local cache
+Notes changes wait: a discard that has not finished holds them back
+Notes could not be read from the local cache
+Notes sync cancelled
+Notes sync could not authenticate
+Notes sync could not reach the server
+Notes sync deferred: collection refresh is incomplete
+Notes sync failed
+Notes sync failed with an error
+Notes sync hit a temporary server error
+Notes sync job failed unexpectedly
+Notes sync listener failed
+Notes sync skipped: Notes is off for this account
+Notes sync skipped: another request owns the lifecycle
+Notes sync skipped: subscription inactive
+Notes sync stopped: cancelled, Notes turned off, or the account replaced while a request was in flight
+Notes sync stopped: the account was removed
+Notes were too large to read
+Package (un)installed; Syncing ({b}) for {c}
+Package {c} not installed
+Parsing iCalendar stream
+Pending notes discard permit could not be removed
+Permission denied
+Preparing upload of VCard resource
+Preparing upload of event resource
+Preparing upload of group VCard resource
+Preparing upload of task resource
+Processing deleted exceptions
+Processing dirty exceptions
+Processing photo
+Processing remote resource ({n}/{n}) deleted={b}
+Queued {n} contact(s) for upload after a label group was renamed or deleted
+RDATE PERIOD not supported, ignoring
+Read event attendee from calender provider
+Read event entity from calender provider
+Read event reminder from calender provider
+Read extended property from calender provider
+Reading this calendar from the start once, to store its events with the current time-zone rules
+Reapplying authoritative remote contact over a discarded read-only change
+Reapplying the server's event over a discarded local change
+Reapplying the server's task over a discarded local change
+Received VTODO without UID, generating new one
+Received vCard without UID, generating new one
+Refreshing {c} collections of service #{c}
+Refreshing {c} collections of service #{c} (forced)
+Released {n} held contact edit(s) that a complete listing did not return
+Removed {n} non-birthday events from the active Birthdays calendar
+Removed {n} unused label group(s)
+Removing a non-birthday event from the active Birthdays calendar
+Removing event colors
+Removing local event resource which has been deleted on the server
+Removing local record which has been deleted on the server
+Removing local task resource which has been deleted on the server
+Restoring locally deleted {c} resource on a read only collection
+Restoring locally modified {c} resource on a read only collection
+Retired Birthdays calendar: not synced, kept read-only and hidden
+Rewriting weeks as days in duration
+Running sync for address book
+Running {n} operations ({n} .. {n})
+Scheduling shares: an uploaded item changed again; busy time not sent
+Scheduling shares: busy time of these changes can't be computed; the share stays out of date
+Scheduling shares: calendar changed since the upload; busy time not sent
+Security exception when opening content provider for {c}
+Server sign-out retry pass failed
+Service unavailable
+Setup account-creation identity expired
+Setup configuration expired before account creation
+Setup login credentials expired before configuration detection
+SilentSuite was updated, checking for AccountSettings version
+SilentSuite was updated, checking for app version
+Skipping a collection that could not be decoded: {c}
+Skipping a note that could not be decoded: {c}
+Skipping a notebook that could not be decoded: {c}
+Skipping a notebook this account can no longer read: {c}
+Skipping fetch because local sync token is unchanged
+Skipping sync due to invalid account.
+Skipping sync for a replaced account generation
+Skipping sync for a replaced address-book generation
+Stopping a replay whose address book generation changed before its pending memberships were merged
+Sync blocked: subscription status is '{c}'
+Sync phase: {c}
+Sync postponed: an earlier sync of the same data is still running
+Sync skipped: subscription inactive
+Sync stopped by Android before it finished
+Sync stopped: its account or integration is no longer current
+Synchronizing address book
+Synchronizing calendar
+Synchronizing task list
+Taking settings from main account
+Task provider too old
+Task relation doesn't refer to same task list; can't be synchronized
+Task sync complete
+Task sync skipped: no valid URI
+The Rust sync library cannot be loaded
+The new calendar sync failed
+The new calendar sync is paused until the next app version
+The pending notes store could not be read: {c}
+The server sign-out retry was not scheduled
+Touching relations to set parent_id
+Transaction too large, splitting (losing atomicity)
+Tried deleting a non-existent local contact resource
+Tried deleting a non-existent local event resource
+Tried deleting a non-existent local task resource
+Unable to create attachment from calendar event
+Unable to create calendar invitation cache directory
+Unable to remove expired invitation attachment
+Unable to share calendar invitation attachment
+Unable to write calendar invitation attachment
+Unknown color
+Unknown sync error
+Updated configuration detection failed: {c}
+Updated credentials could not be saved: {c}
+Updated login credentials expired before configuration detection
+Updating account settings from version {n} to {n}
+Updating from version {n} to {n}
+Updating local address book
+Updating local address book resource
+Updating local calendar
+Updating local event resource
+Updating local task list
+Updating local task resource
+Upgrade migration from version {n} failed ({c}); it runs again at a later start
+Upgrade migration from version {n} isn't complete; it runs again at a later start
+Using in-memory cached subscription status: {c}
+Using proxy
+Using the new calendar sync
+VALARM TRIGGER type is not DURATION or DATE-TIME (requires event DTSTART for Android), ignoring alarm
+Verbose logging: {b}; to file: {b}
+Verifying certificate
+Waiting for an earlier sync of the same data to end
+Waiting for reply from service
+Waiting for service to be bound
+Web calendar operation failed ({c})
+addAccountExplicitly returned false
+dtEnd (allDay) < dtStart (allDay), ignoring
+dtEnd (allDay) = dtStart, won't generate DTEND property
+dtEnd < dtStart, ignoring
+dtEnd == dtStart, won't generate DTEND property
+iCalendar validation failed - This is only a warning!
+vCard validation warnings
+{c} sync has been initiated.

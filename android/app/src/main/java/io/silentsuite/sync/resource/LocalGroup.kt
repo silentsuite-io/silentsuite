@@ -266,7 +266,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
     private fun setMembers(batch: BatchOperation, members: List<Long>) {
         val id = id!!
         val addressBook = this.addressBook as LocalAddressBook
-        Constants.log.fine("Assigning members to group $id")
+        Constants.log.fine("Assigning members to group")
 
         // delete all memberships and cached memberships for this group; a member's rows for other groups stay
         batch.enqueue(BatchOperation.CpoBuilder.newDelete(addressBook.syncAdapterURI(ContactsContract.Data.CONTENT_URI))
@@ -279,10 +279,10 @@ class LocalGroup : AndroidGroup, LocalAddress {
 
         // insert memberships
         for (memberId in members) {
-            Constants.log.fine("Assigning member: $memberId")
+            Constants.log.fine("Assigning member")
             addressBook.findContactByID(memberId).let { member ->
                 member.addToGroup(batch, id)
-            } ?: Constants.log.warning("Group member not found: $memberId")
+            } ?: Constants.log.warning("Group member not found")
         }
 
 

@@ -40,7 +40,7 @@ abstract class AndroidTaskList<out T: AndroidTask>(
             info.put(TaskContract.ACCOUNT_TYPE, account.type)
             info.put(TaskLists.ACCESS_LEVEL, 0)
 
-            Ical4Android.log.info("Creating local task list: $info")
+            Ical4Android.log.info("Creating local task list")
             return provider.client.insert(TaskProvider.syncAdapterUri(provider.taskListsUri(), account), info) ?:
                     throw CalendarStorageException("Couldn't create task list (empty result from provider)")
         }

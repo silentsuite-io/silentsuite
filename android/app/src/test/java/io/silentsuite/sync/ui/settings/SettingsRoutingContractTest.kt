@@ -35,6 +35,7 @@ class SettingsRoutingContractTest {
         // The web app has the same controls; this page is for phones and accounts without it.
         assertTrue(logging.contains("if (savedInstanceState == null && webHomeOpens()) {\n" +
             "            startActivity(AppRoutes.active(this, AppRoutes.Page.DIAGNOSTICS))\n            finish()"))
+        assertTrue(logging.contains("LogReport.send(applicationContext)"))
         assertTrue(logging.contains("Logger.shareIntent(this)"))
         assertTrue(File("src/main/res/xml/log_paths.xml").readText()
             .contains("<external-files-path name=\"debug\" path=\"debug/\"/>"))

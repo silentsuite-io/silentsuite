@@ -5,10 +5,12 @@ import android.content.ContentProviderClient
 import android.content.ContentProviderOperation
 import android.content.ContentProviderResult
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.database.Cursor
+import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -49,9 +51,18 @@ class CategoryQueryFaultProvider : ContentProvider() {
             fault = null
         }
 
+        /**
+         * Answers as a phone that grants the contacts permission in name only: every read is empty, and
+         * every write is refused, or is accepted and forgotten when [silently] is set.
+         */
+        fun hideEverything(silently: Boolean) {
+            hidden = if (silently) Hidden.IGNORES_WRITES else Hidden.REFUSES_WRITES
+        }
+
         override fun close() {
             val errors = ArrayList<Throwable>()
             fault = null
+            hidden = null
             runCatching { client.close() }.onFailure { errors += it }
             runCatching { provider.shutdown() }.onFailure { errors += it }
             runCatching { real.close() }.onFailure { errors += it }
@@ -64,7 +75,10 @@ class CategoryQueryFaultProvider : ContentProvider() {
         }
     }
 
+    private enum class Hidden { REFUSES_WRITES, IGNORES_WRITES }
+
     companion object {
+        @Volatile private var hidden: Hidden? = null
         @Volatile private var delegate: ContentProviderClient? = null
         @Volatile private var fault: Fault? = null
         @Volatile private var instance: CategoryQueryFaultProvider? = null
@@ -121,6 +135,7 @@ class CategoryQueryFaultProvider : ContentProvider() {
     }
 
     override fun query(uri: Uri, projection: Array<String>?, queryArgs: Bundle?, cancellationSignal: CancellationSignal?): Cursor? {
+        if (hidden != null) return MatrixCursor(projection ?: emptyArray())
         val armed = fault
         if (armed != null && armed.matches(uri, queryArgs?.getString(ContentResolver.QUERY_ARG_SQL_SELECTION),
                 queryArgs?.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)?.toList() ?: emptyList())) {
@@ -147,21 +162,34 @@ class CategoryQueryFaultProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String? = real.getType(uri)
 
-    override fun insert(uri: Uri, values: ContentValues?): Uri? = real.insert(uri, values)
+    /** The answer of a hidden store to a write, or null when the write goes to the real one. */
+    private fun <T> hiddenWrite(ignored: T): T? = when (hidden) {
+        null -> null
+        Hidden.REFUSES_WRITES -> throw SecurityException("no access to contacts")
+        Hidden.IGNORES_WRITES -> ignored
+    }
+
+    override fun insert(uri: Uri, values: ContentValues?): Uri? =
+        hiddenWrite(ContentUris.withAppendedId(uri, 1)) ?: real.insert(uri, values)
 
     override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<String>?): Int =
-        real.update(uri, values, selection, selectionArgs)
+        hiddenWrite(0) ?: real.update(uri, values, selection, selectionArgs)
 
     override fun delete(uri: Uri, selection: String?, selectionArgs: Array<String>?): Int =
-        real.delete(uri, selection, selectionArgs)
+        hiddenWrite(0) ?: real.delete(uri, selection, selectionArgs)
 
-    override fun bulkInsert(uri: Uri, values: Array<ContentValues>): Int = real.bulkInsert(uri, values)
+    override fun bulkInsert(uri: Uri, values: Array<ContentValues>): Int =
+        hiddenWrite(values.size) ?: real.bulkInsert(uri, values)
+
+    private fun ignoredBatch(operations: List<ContentProviderOperation>) = operations.map {
+        if (it.isInsert) ContentProviderResult(ContentUris.withAppendedId(it.uri, 1)) else ContentProviderResult(0)
+    }.toTypedArray()
 
     override fun applyBatch(operations: ArrayList<ContentProviderOperation>): Array<ContentProviderResult> =
-        real.applyBatch(operations)
+        hiddenWrite(ignoredBatch(operations)) ?: real.applyBatch(operations)
 
     override fun applyBatch(authority: String, operations: ArrayList<ContentProviderOperation>): Array<ContentProviderResult> =
-        real.applyBatch(authority, operations)
+        hiddenWrite(ignoredBatch(operations)) ?: real.applyBatch(authority, operations)
 
     override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? = real.openAssetFile(uri, mode)
 

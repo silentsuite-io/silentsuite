@@ -54,6 +54,12 @@
     <string name="app_settings_log_verbose">Ausführliche Protokollierung</string>
     <string name="app_settings_log_verbose_summary">Ausführliche Protokolle können private Informationen enthalten</string>
     <string name="app_settings_share_log">Protokoll teilen</string>
+    <string name="send_log">Protokoll senden</string>
+    <string name="send_log_recipient">Geht an den SilentSuite-Support.</string>
+    <string name="send_log_details">Details</string>
+    <string name="send_log_sent">Gesendet</string>
+    <string name="send_log_reference">Gesendet · Referenz: %s</string>
+    <string name="send_log_failed">Es ließ sich nicht bestätigen, dass das Protokoll gesendet wurde.</string>
     <string name="app_settings_show_debug_info">Debug-Informationen anzeigen</string>
     <string name="app_settings_show_debug_info_details">Software- und Konfigurationsdetails ansehen oder teilen</string>
     <string name="app_settings_scheduling_diagnostics">Diagnose der Synchronisierungsplanung</string>

@@ -196,9 +196,9 @@ abstract class AndroidEvent(
             event.dtStart = DtStart(Date(tsStart))
             if (tsEnd != null) {
                 if (tsEnd < tsStart)
-                    Ical4Android.log.warning("dtEnd $tsEnd (allDay) < dtStart $tsStart (allDay), ignoring")
+                    Ical4Android.log.warning("dtEnd (allDay) < dtStart (allDay), ignoring")
                 else if (tsEnd == tsStart)
-                    Ical4Android.log.fine("dtEnd $tsEnd (allDay) = dtStart, won't generate DTEND property")
+                    Ical4Android.log.fine("dtEnd (allDay) = dtStart, won't generate DTEND property")
                 else /* tsEnd > tsStart */
                     event.dtEnd = DtEnd(Date(tsEnd))
             }
@@ -227,9 +227,9 @@ abstract class AndroidEvent(
 
             if (tsEnd != null) {
                 if (tsEnd < tsStart)
-                    Ical4Android.log.warning("dtEnd $tsEnd < dtStart $tsStart, ignoring")
+                    Ical4Android.log.warning("dtEnd < dtStart, ignoring")
                 else if (tsEnd == tsStart)
-                    Ical4Android.log.fine("dtEnd $tsEnd == dtStart, won't generate DTEND property")
+                    Ical4Android.log.fine("dtEnd == dtStart, won't generate DTEND property")
                 else /* tsEnd > tsStart */ {
                     val endTz = row.getAsString(Events.EVENT_END_TIMEZONE)?.let { tzId ->
                         DateUtils.ical4jTimeZone(tzId)
@@ -278,7 +278,7 @@ abstract class AndroidEvent(
             try {
                 event.color = Css3Color.valueOf(name)
             } catch (e: IllegalArgumentException) {
-                Ical4Android.log.warning("Ignoring unknown color $name from Calendar Provider")
+                Ical4Android.log.warning("Ignoring unknown color from Calendar Provider")
             }
         }
 
@@ -407,7 +407,7 @@ abstract class AndroidEvent(
 
     protected open fun populateExtended(row: ContentValues) {
         val name = row.getAsString(ExtendedProperties.NAME)
-        Ical4Android.log.log(Level.FINE, "Read extended property from calender provider (name=$name)")
+        Ical4Android.log.log(Level.FINE, "Read extended property from calender provider")
         val event = requireNotNull(event)
 
         try {
@@ -546,7 +546,7 @@ abstract class AndroidEvent(
 
             val recurrenceId = exception.recurrenceId
             if (recurrenceId == null) {
-                Ical4Android.log.warning("Ignoring exception of event ${event.uid} without recurrenceId")
+                Ical4Android.log.warning("Ignoring exception of an event without recurrenceId")
                 continue
             }
 
@@ -826,7 +826,7 @@ abstract class AndroidEvent(
                 if (cursor.moveToNext())
                     return@let colorName
                 else
-                    Ical4Android.log.fine("Ignoring event color: $colorName (not available for this account)")
+                    Ical4Android.log.fine("Ignoring event color (not available for this account)")
             }
             null
         })

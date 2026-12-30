@@ -65,6 +65,7 @@ import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.NotificationPermissionFlow
 import io.silentsuite.sync.ui.PermissionsActivity
+import io.silentsuite.sync.ui.appDialog
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
 import io.silentsuite.sync.ui.setup.SignInAgain
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
@@ -737,11 +738,11 @@ class WebAppActivity : BaseActivity() {
         ReminderDelivery.rebuild(this)
         BackgroundRefresh.schedule(applicationContext)
         if (hasDestination) settingsChannel?.destinationChanged()
-        upgradeDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+        upgradeDialog = appDialog(this)
             .setTitle(R.string.overview_upgrade_title)
             .setMessage(R.string.overview_upgrade_message)
             .setPositiveButton(R.string.overview_upgrade_next) { _, _ ->
-                upgradeDialog = androidx.appcompat.app.AlertDialog.Builder(this)
+                upgradeDialog = appDialog(this)
                     .setTitle(R.string.overview_upgrade_sync_title)
                     .setMessage(R.string.overview_upgrade_sync)
                     .setPositiveButton(android.R.string.ok, null)
@@ -777,7 +778,7 @@ class WebAppActivity : BaseActivity() {
                 fun offered() = current() && homeStatus?.offers(action) == true &&
                     (!enable || channel.canEnableMasterSync())
                 if (!offered()) return
-                statusPrompt = WebCalendarPrompts.dialogBuilder(this)
+                statusPrompt = appDialog(this)
                     .setTitle(if (enable) R.string.dashboard_enable_sync else R.string.web_recovery_sync)
                     .setMessage(if (enable) getString(R.string.web_settings_device_scope)
                         else getString(R.string.web_settings_account_scope, row.name))
@@ -807,7 +808,7 @@ class WebAppActivity : BaseActivity() {
                     }.show()
                 return
             }
-            statusPrompt = WebCalendarPrompts.dialogBuilder(this)
+            statusPrompt = appDialog(this)
                 .setTitle(R.string.subscription_manage)
                 .setMessage(getString(R.string.web_settings_open_subscription, row.name))
                 .setNegativeButton(android.R.string.cancel, null)

@@ -43,6 +43,7 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.UnsyncedNotesEntry
 import io.silentsuite.sync.ui.WebViewActivity
+import io.silentsuite.sync.ui.appDialog
 import io.silentsuite.sync.ui.applySystemBarInsetsAsPadding
 import io.silentsuite.sync.ui.setup.MfaCodePrompt
 import io.silentsuite.sync.ui.setup.SessionHandoff
@@ -375,7 +376,7 @@ class WebSignInActivity : BaseActivity() {
     }
 
     private fun askToClear(view: WebView, server: CustomSyncServer, origin: HttpUrl, alias: String, reply: JavaScriptReplyProxy) {
-        certificateQuestion = WebCalendarPrompts.dialogBuilder(this)
+        certificateQuestion = appDialog(this)
             .setTitle(R.string.login_clear_client_certificate)
             .setMessage(getString(R.string.app_settings_client_certificate_selected, alias, origin.host))
             .setNegativeButton(android.R.string.cancel, null)

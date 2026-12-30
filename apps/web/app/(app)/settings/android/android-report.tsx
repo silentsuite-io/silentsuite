@@ -11,7 +11,7 @@ import { SwitchRow } from './rows'
 
 export type ReportScreen = 'problem' | 'feature' | 'debug' | 'scheduling'
 const draftSchema = z.object({
-  failure: z.string().uuid().optional(), includeSync: z.boolean().optional(), dropped: z.boolean().optional(),
+  includeLog: z.boolean().optional(), failure: z.string().uuid().optional(), includeSync: z.boolean().optional(), dropped: z.boolean().optional(),
   kind: z.enum(['problem', 'feature']), include: z.boolean(), summary: z.string(), description: z.string(), email: z.string(),
 }).strict()
 export type ReportDraft = z.infer<typeof draftSchema> & { locked: boolean }
@@ -38,6 +38,7 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
   const scope = page === 'debug' || page === 'scheduling' ? page : 'report'
   const [kind, setKind] = useState<'problem' | 'feature'>(page === 'feature' ? 'feature' : 'problem')
   const [include, setInclude] = useState(draft?.include ?? page === 'problem')
+  const [includeLog, setIncludeLog] = useState(draft?.includeLog ?? page === 'problem')
   const [summary, setSummary] = useState(draft?.summary ?? initialSummary ?? '')
   const [includeSync, setIncludeSync] = useState(draft?.includeSync ?? !!failure)
   const [dropped, setDropped] = useState(draft?.dropped ?? false)
@@ -46,7 +47,8 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
   const guided = !!failure && kind === 'problem'
   const [description, setDescription] = useState(draft?.description ?? '')
   const [email, setEmail] = useState(draft?.email ?? '')
-  const [preview, setPreview] = useState<{ id: string; text: string; history: string }>()
+  const [preview, setPreview] = useState<{ id: string; text: string; history: string; log: boolean }>()
+  const [reference, setReference] = useState('')
   const [error, setError] = useState('')
   const [status, setStatus] = useState<'sent' | 'unconfirmed' | 'sending' | undefined>(draft?.locked ? 'unconfirmed' : undefined)
   const [copied, setCopied] = useState(false)
@@ -57,10 +59,10 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
   // Mirror edits only to Android's activity state. Restoring a draft never dispatches an action.
   useEffect(() => {
     if (!owner || scope !== 'report' || status) return
-    const text = JSON.stringify({ kind, include, summary, description, email,
+    const text = JSON.stringify({ kind, include, includeLog, summary, description, email,
       ...(failure && { failure, includeSync, dropped }) })
     void client.request({ operation: 'saveReportDraft', args: { owner, text } }).catch(() => {})
-  }, [client, owner, scope, kind, include, summary, description, email, status, failure, includeSync, dropped])
+  }, [client, owner, scope, kind, include, includeLog, summary, description, email, status, failure, includeSync, dropped])
 
   function dismiss() {
     if (owner && scope === 'report')
@@ -100,7 +102,7 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
         if (part.history) history += part.text
         else text += part.text
         if (!part.more) {
-          setPreview({ id: preview, text, history })
+          setPreview({ id: preview, text, history, log: part.log === true })
           return
         }
       }
@@ -127,7 +129,7 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
         : scope === 'report' && action !== 'share'
         ? await client.request({ operation: 'useReport', args: {
           preview: preview.id, action, kind, summary, description, email: action === 'send' ? email : '',
-          include, ...(failure && { includeSync: attached }),
+          include, ...(preview.log && { includeLog }), ...(failure && { includeSync: attached }),
         } })
         : await client.request({ operation: 'useDebugInfo', args: {
           preview: preview.id, action: action === 'share' ? 'share' : 'copy',
@@ -148,7 +150,10 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
         case 'characters': setError(`${label} — ${t('errors.controlChars')}`); break
         case 'copied': setCopied(true); return
         case 'opened': return
-        default: setStatus(result.status); return
+        default:
+          setReference(result.reference ?? '')
+          setStatus(result.status)
+          return
       }
       setStatus(undefined)
     } catch (reason) {
@@ -190,6 +195,7 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
                     if (value === kind) return
                     setKind(value)
                     setInclude(value === 'problem')
+                    setIncludeLog(value === 'problem')
                     if (failure) setDropped(true)
                   }}>
                   {value === 'problem' ? t('kindProblem') : t('kindFeature')}
@@ -208,6 +214,7 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
             {cleared && <p role="status">{android('reportSyncCleared')}</p>}
             <SwitchRow label={t('includeDiagnostics')} checked={include} onChange={setInclude} />
             {include && preview && <>{text}<p>{t('previewHint')}</p></>}
+            {preview?.log && <SwitchRow label={t('includeLog')} checked={includeLog} onChange={setIncludeLog} />}
           </fieldset>
           {hasHistory && <button type="button" disabled={busy} className={button}
             onClick={() => void act('clear')}>{android('reportSyncClear')}</button>}
@@ -218,7 +225,7 @@ export function AndroidReport({ page, client, owner, draft, failure, initialSumm
         {!preview && !error && <progress className="w-full" />}
         {error && <p role="alert">{error}</p>}
         {copied && <p role="status">{t('copied')}</p>}
-        {status && <p role="status">{t(status)}</p>}
+        {status && <p role="status" className="select-text">{t(status)}{reference && ` ${t('reference', { reference })}`}</p>}
         {status !== 'sent' && <fieldset disabled={!preview || busy} className="flex flex-wrap justify-end gap-1">
           {scope !== 'scheduling' && <button type="button" className={button} onClick={() => void act('copy')}>{t('copy')}</button>}
           {scope === 'report' ? <>

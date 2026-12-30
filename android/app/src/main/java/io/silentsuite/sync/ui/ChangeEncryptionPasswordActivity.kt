@@ -17,7 +17,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
@@ -85,7 +84,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
 
     fun changePasswordError(e: Exception) {
         progress.dismiss()
-        MaterialAlertDialogBuilder(this)
+        appDialog(this)
                 .setTitle(R.string.change_password_failed)
                 .setIcon(R.drawable.ic_error_dark)
                 .setMessage(e.localizedMessage)
@@ -95,7 +94,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
     }
 
     private fun showChangeOnWeb(settings: AccountSettings) {
-        val builder = MaterialAlertDialogBuilder(this)
+        val builder = appDialog(this)
                 .setTitle(R.string.mfa_title)
                 .setMessage(R.string.mfa_change_password_on_web)
         // Only the hosted service has a known web app; a self-hosted server's address may differ.
@@ -168,7 +167,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                 }
 
                 progress.dismiss()
-                MaterialAlertDialogBuilder(this@ChangeEncryptionPasswordActivity)
+                appDialog(this@ChangeEncryptionPasswordActivity)
                         .setTitle(R.string.change_encryption_password_success_title)
                         .setMessage(R.string.change_encryption_password_success_body)
                         .setPositiveButton(android.R.string.ok) { _, _ ->
@@ -182,7 +181,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                 // Declining the code step here means the account has 2FA; anything else is an error.
                 val message = MfaMessages.text(this@ChangeEncryptionPasswordActivity, e)
                 if (message == null) showChangeOnWeb(settings)
-                else MaterialAlertDialogBuilder(this@ChangeEncryptionPasswordActivity)
+                else appDialog(this@ChangeEncryptionPasswordActivity)
                         .setTitle(R.string.change_password_failed)
                         .setIcon(R.drawable.ic_error_dark)
                         .setMessage(message)
@@ -229,7 +228,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
             return
         }
 
-        MaterialAlertDialogBuilder(this)
+        appDialog(this)
                 .setTitle(R.string.delete_collection_confirm_title)
                 .setMessage(R.string.change_encryption_password_are_you_sure)
                 .setPositiveButton(android.R.string.yes) { _, _ ->
