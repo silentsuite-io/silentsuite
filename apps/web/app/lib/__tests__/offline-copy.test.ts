@@ -896,10 +896,12 @@ it.each(['replay', 'invalidate'] as const)('keeps only the saved copy of a colle
     const resume = new OfflineResume(f.account, f.access)
     await resume.read(domain)
     const keep = new Set([other.uid, 'never-saved'])
-    if (way === 'replay') await resume.replayed(domain, () => true, keep)
-    else await resume.invalidate(domain, keep)
+    resume.unavailable = () => keep
+    if (way === 'replay') await resume.replayed(domain, () => true)
+    else await resume.invalidate(domain)
     const { revision, snapshot } = await f.read()
     expect(revision).not.toBe(rev)
+    expect(snapshot!.partial).toBe(true)
     expect(snapshot!.collections.map(c => [c.collection.uid, c.items.map(i => i.uid), c.cursor])).toEqual([[other.uid, [otherNote.uid], 'other-1']])
     expect(await snapshot!.collections[0]!.items[0]!.getContent(1)).toBe('other text')
     // The generation marker, the head, and the rows of the kept collection and its one item.
@@ -911,15 +913,26 @@ it.each(['replay', 'invalidate'] as const)('keeps only the saved copy of a colle
     await new Promise<void>(resolve => { count.onsuccess = () => resolve() })
     db.close()
     expect(count.result).toBe(4)
-    // Later writes of this session continue from the kept revision.
-    await f.commit(revision)
+    // The next full write completes the copy around the kept collection; changes continue from there.
+    resume.prepare(domain, [f.page], [f.collection.uid])!()
+    await resume.settled()
+    const filled = await f.read()
+    expect(filled.snapshot!.partial).toBeUndefined()
+    expect(filled.snapshot!.collections.map(c => c.collection.uid)).toEqual([other.uid, f.collection.uid])
+    resume.prepare(domain, [{ ...f.page, items: [], previous: f.page.next, next: 'item-list-2' }])!()
+    await resume.settled()
+    expect((await f.read()).snapshot!.collections.map(c => [c.items.length, c.cursor])).toEqual([[1, 'other-1'], [1, 'item-list-2']])
+    // Readable again: the server's version replaces it.
+    keep.clear()
+    resume.prepare(domain, [f.page], [f.collection.uid])!()
+    await resume.settled()
     expect((await f.read()).snapshot!.collections.map(c => c.collection.uid)).toEqual([f.collection.uid])
   } finally {
     vi.unstubAllGlobals()
   }
 })
 
-it('keeps showing a saved notebook the server returns under another key, through a replay and a new notebook', async () => {
+it('keeps showing a saved calendar the server returns under another key, through a replay and a new calendar', async () => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('', { url: 'https://app.example.invalid/' })
   for (const name of ['window', 'document', 'localStorage', 'sessionStorage', 'Event', 'location'] as const) {
@@ -931,29 +944,32 @@ it('keeps showing a saved notebook the server returns under another key, through
   const { establishLogoutGeneration, getAccountEpoch } = await import('../account-epoch')
   const { secureSet, secureClear } = await import('../secure-storage')
   const { admitOfflineCopy } = await import('../offline-admission')
+  const { useCalendarListStore: lists } = await import('../../stores/use-calendar-list-store')
+  const calendar = 'etebase.vevent'
   const core = await import('@silentsuite/core')
-  const { account, manager, collection: a, note, create } = f
+  const { account, manager, create } = f
   const originals = manager.getItemManager.bind(manager)
-  const b = await create(domain)
-  const c = await create(domain)
-  const makeNote = async (owner: any, name: string) => {
-    const item = await originals(owner).create({ name, mtime: 1 }, name)
+  const a = await create(calendar)
+  const b = await create(calendar)
+  const c = await create(calendar)
+  const makeEvent = async (owner: any, name: string) => {
+    const item = await originals(owner).create({ name }, ['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:' + name, 'DTSTART:20260601T120000Z', 'SUMMARY:' + name, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
     item.encryptedItem.__markSaved()
     return item
   }
-  const rows = new Map<string, any[]>([[a.uid, [note]], [b.uid, [await makeNote(b, 'b.md')]], [c.uid, [await makeNote(c, 'c.md')]]])
+  const rows = new Map<string, any[]>([[a.uid, [await makeEvent(a, 'a')]], [b.uid, [await makeEvent(b, 'b')]], [c.uid, [await makeEvent(c, 'c')]]])
   // The same collection id, encrypted with a key that is not the pinned one.
-  const refused = await create(domain, false)
+  const refused = await create(calendar, false)
   refused.item.encryptedItem.uid = b.uid
-  const others = await Promise.all(['etebase.vevent', 'etebase.vcard', 'etebase.vtodo'].map(type => create(type)))
-  let notebooks = [a, b]
+  const others = await Promise.all([domain, 'etebase.vcard', 'etebase.vtodo'].map(type => create(type)))
+  let calendars = [a, b]
   const reads: string[] = []
   vi.spyOn(account, 'getCollectionManager').mockReturnValue(manager)
   vi.spyOn(manager, 'list').mockImplementation(async (request: string | string[]) => {
     const types = Array.isArray(request) ? request : [request]
-    return { data: [...notebooks, ...others].filter(entry => entry === refused ? types.includes(domain) : types.includes(entry.getCollectionType())), done: true }
+    return { data: [...calendars, ...others].filter(entry => entry === refused ? types.includes(calendar) : types.includes(entry.getCollectionType())), done: true }
   })
-  vi.spyOn(manager, 'fetch').mockImplementation(async (uid: string) => [...notebooks, ...others].find(entry => entry.uid === uid))
+  vi.spyOn(manager, 'fetch').mockImplementation(async (uid: string) => [...calendars, ...others].find(entry => entry.uid === uid))
   vi.spyOn(manager, 'getItemManager').mockImplementation((owner: any) => {
     const items = originals(owner)
     items.list = async ({ stoken }: { stoken?: string }) => {
@@ -964,10 +980,12 @@ it('keeps showing a saved notebook the server returns under another key, through
     return items
   })
   const open = () => store.getState().initialize({ onEngineReady: () => {}, onDomainLoaded: event => event.status === 'loaded' })
-  const shown = () => [...store.getState().itemCollectionMap.entries()].filter(([uid]) => store.getState().itemTypeMap.get(uid) === 'notes')
+  const shown = () => [...store.getState().itemCollectionMap.entries()].filter(([uid]) => store.getState().itemTypeMap.get(uid) === 'calendar')
     .map(([, owner]) => owner).sort()
-  const disk = async () => (await readOfflineSnapshot((await admitOfflineCopy())!, account, domain)).snapshot
+  const disk = async () => (await readOfflineSnapshot((await admitOfflineCopy())!, account, calendar)).snapshot
     ?.collections.map(entry => [entry.collection.uid, entry.items.length]).sort()
+  // The list choices are sealed in the background and read again at the next start.
+  const choicesSaved = () => new Promise(resolve => setTimeout(resolve, 200))
   const saved = (...entries: any[]) => entries.map(entry => [entry.uid, rows.get(entry.uid)!.length]).sort()
   try {
     localStorage.setItem('silentsuite-server-url', account.serverUrl)
@@ -981,33 +999,51 @@ it('keeps showing a saved notebook the server returns under another key, through
     await open()
     expect(await store.getState().setOfflineCopy(true)).toBe(true)
     await vi.waitFor(async () => expect(await disk()).toEqual(saved(a, b)))
+    lists.getState().setDefaultCalendar(a.uid)
+    lists.getState().toggleVisibility(a.uid)
+    const choice = () => [lists.getState().defaultCalendarId, lists.getState().calendars.find(({ id }) => id === a.uid)?.visible]
+    await choicesSaved()
     store.getState().destroy()
 
-    notebooks = [a, refused]
+    calendars = [a, refused]
     await open()
+    expect(choice()).toEqual([a.uid, false])
     expect(store.getState().unavailableCollections.map(({ uid }) => uid)).toEqual([b.uid])
     expect(shown()).toEqual([a.uid, b.uid].sort())
-    // A queued change of the healthy notebook reached the server.
-    await store.getState().retireOfflineBase('notes', { accountEpoch: getAccountEpoch(), accountFingerprint: f.access.profile })
-    await store.getState().syncEngine.syncNow()
+    // A queued change of the healthy calendar reached the server.
+    await store.getState().retireOfflineBase('calendar', { accountEpoch: getAccountEpoch(), accountFingerprint: f.access.profile })
     expect(await disk()).toEqual(saved(b))
     store.getState().destroy()
 
-    // A notebook made on another device joins; the refused one is not read.
-    notebooks = [a, refused, c]
+    // A calendar made on another device joins; the refused one is not read.
+    calendars = [a, refused, c]
     reads.length = 0
     await open()
     await store.getState().syncEngine.syncNow()
-    expect(store.getState().domainLoadState.notes).toBe('loaded')
+    expect(store.getState().domainLoadState.calendar).toBe('loaded')
     expect(shown()).toEqual([a.uid, b.uid, c.uid].sort())
     expect(reads).not.toContain(b.uid)
-    expect(await disk()).toEqual(saved(b))
+    expect(choice()).toEqual([a.uid, false])
+    expect(lists.getState().calendars.find(({ id }) => id === b.uid)?.accessLevel).toBe(0)
+    await vi.waitFor(async () => expect(await disk()).toEqual(saved(a, b, c)))
+
+    // The complete copy opens as before, and a chosen default that cannot be opened is replaced.
+    lists.getState().setDefaultCalendar(b.uid)
+    await choicesSaved()
+    store.getState().destroy()
+    reads.length = 0
+    await open()
+    expect(shown()).toEqual([a.uid, b.uid, c.uid].sort())
+    expect(reads).not.toContain(b.uid)
+    expect([a.uid, c.uid]).toContain(lists.getState().defaultCalendarId)
 
     // Readable again: one full copy of all three.
-    notebooks = [a, b, c]
+    calendars = [a, b, c]
     await store.getState().reconcileCollections()
     await store.getState().syncEngine.syncNow()
     expect(store.getState().unavailableCollections).toEqual([])
+    rows.get(b.uid)!.push(await makeEvent(b, 'b2'))
+    await store.getState().syncEngine.syncNow()
     await vi.waitFor(async () => expect(await disk()).toEqual(saved(a, b, c)))
   } finally {
     store.getState().destroy()

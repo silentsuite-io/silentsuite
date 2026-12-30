@@ -327,6 +327,7 @@ let syncSession: {
 // whether storage had room for the encrypted snapshot.
 function attachOfflineCopy(session: NonNullable<typeof syncSession>, offline: OfflineResume) {
   session.offline = offline
+  offline.unavailable = () => new Set(useEtebaseStore.getState().unavailableCollections.map(({ uid }) => uid))
   offline.onSaved = (domain, time) => {
     if (syncSession !== session || session.offline !== offline || !offline.current()) return
     const copy = useEtebaseStore.getState().offlineCopy
@@ -571,17 +572,8 @@ function buildInitialDomainPublish(
 const engineTrackedCollections = new WeakMap<object, Set<string>>()
 
 /** Refused by verification at the last listing. A copy opened before stays, but is not read from the server. */
-function isUnavailableCollection(uid: string): boolean {
+export function isUnavailableCollection(uid: string): boolean {
   return useEtebaseStore.getState().unavailableCollections.some(collection => collection.uid === uid)
-}
-
-/**
- * Whether the type still shows a collection opened before that the server now returns unreadable. Its
- * saved offline copy may be the last readable one, and a write covers the whole type, so nothing is
- * saved for the type until the collection can be read again or is left.
- */
-export function holdsUnavailableCopy(type: CollectionTypeKey): boolean {
-  return useEtebaseStore.getState().collections[type].some(({ uid }) => isUnavailableCollection(uid))
 }
 
 function trackCollectionWithSyncEngine(
@@ -4771,8 +4763,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             const localCollections = snapshot.collections.map(({ collection, items }) => {
               // The verified SDK snapshot carries the last known access. Allow local event
               // drafts, never administration. Replay waits for fresh permissions.
-              if ((key === 'notes' || key === 'tasks') && canWriteCollection(collection)) draftTargets.add(collection)
-              collection.encryptedCollection.accessLevel = key === 'calendar' && canWriteCollection(collection) ? 2 : 0
+              const writable = !snapshot.partial && canWriteCollection(collection)
+              if ((key === 'notes' || key === 'tasks') && writable) draftTargets.add(collection)
+              collection.encryptedCollection.accessLevel = key === 'calendar' && writable ? 2 : 0
               if (key === 'notes') markDisplayOnlyNotebook(collection)
               for (const item of items) {
                 if (key === 'notes' && !core.isMarkdownNoteItem(item.getMeta())) continue
@@ -4784,6 +4777,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             })
             const current = () => offline!.allowed(domain) && androidDomainVisible(key)
             if (!current()) continue
+            if (snapshot.partial) {
+              // Not the whole type: the saved lists and defaults stay as they are until discovery
+              // answers, and the type loads from the server together with these items.
+              set(state => ({
+                ...buildInitialDomainPublish(state, key, maps, state.domainLoadState, 'loaded'),
+                collections: { ...state.collections, [key]: localCollections },
+              }))
+              continue
+            }
             set(state => ({
               ...buildInitialDomainPublish(state, key, maps, { ...state.domainLoadState, [key]: 'loaded' }, 'loaded'),
               applyingInitialCalendar: key === 'calendar',
@@ -4921,7 +4923,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       for (const [key, domain] of loadOrder) {
         if (!androidDomainVisible(key) || offline?.covered.has(domain)) continue
         const coverageEpoch = offline?.coverageEpoch(domain)
-        const capture: AcceptedCollection[] | undefined = offline?.allowed(domain) && !holdsUnavailableCopy(key) ? [] : undefined
+        const capture: AcceptedCollection[] | undefined = offline?.allowed(domain) ? [] : undefined
         const notesAccess = captureAndroidNotesAccess(key)
         const phase = `listItems:${key}` as const
         diagnostics.startPhase(phase)
@@ -5324,7 +5326,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // Still a member, so its local copy and queued work stay as they were.
       const unavailableUids = new Set(unavailable.map(({ uid }) => uid))
       for (const type of listedTypes) {
-        activeCollections[type].push(...previousCollections[type].filter(({ uid }) => unavailableUids.has(uid)))
+        for (const collection of previousCollections[type]) {
+          if (!unavailableUids.has(collection.uid)) continue
+          // Still shown, but nothing new may go into it.
+          collection.encryptedCollection.accessLevel = 0
+          draftTargets.delete(collection)
+          activeCollections[type].push(collection)
+        }
       }
       if (!scope && offline && syncSession?.offline === offline) {
         await syncSession.checkKept?.()
@@ -5381,7 +5389,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           for (const uid of previousUids) syncSession?.seeds.delete(uid)
           if (activeUids.size) incomplete[type] = 'unknown'
           if (revoked) {
-            cleanupPromises.push(offline.invalidate(colType, unavailableUids))
+            cleanupPromises.push(offline.invalidate(colType))
             if (type === 'calendar') {
               // The calendar store change reschedules surviving reminders.
               // Finish the old clear before triggering that change.
@@ -5417,11 +5425,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
       }
 
-      // A visible type with no collections is completely discovered; types with
+      // A visible type with no collections to read is completely discovered; types with
       // collections reach 'loaded' through their item refresh.
       const emptyDomainState: Partial<DomainLoadState> = {}
       for (const [type] of COLLECTION_DEFINITIONS) {
-        if ((!scope || type === scope) && activeCollections[type].length === 0) emptyDomainState[type] = 'loaded'
+        if ((!scope || type === scope) && activeCollections[type].every(({ uid }) => unavailableUids.has(uid))) emptyDomainState[type] = 'loaded'
       }
 
       assertCurrentAccountEpoch(accountEpoch)
@@ -6042,8 +6050,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (session?.epoch === guard.accountEpoch && !session.offline && !offlineGeneration()) return
     if (session?.epoch !== guard.accountEpoch || !session.offline) throw new AccountBoundaryChangedError()
     await session.offline.replayed(keyToCollectionType(type), () => syncSession === session &&
-      isCurrentAccountEpoch(guard.accountEpoch) && get().accountFingerprint === guard.accountFingerprint,
-      new Set(get().unavailableCollections.map(({ uid }) => uid)))
+      isCurrentAccountEpoch(guard.accountEpoch) && get().accountFingerprint === guard.accountFingerprint)
   },
 
   replayQueuedMutation: async (entry, accountGuard, checkpoint = async () => {}) => {

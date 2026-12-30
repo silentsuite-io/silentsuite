@@ -6,7 +6,7 @@ import { captureOfflineQueueAccountGuard } from './offline-queue-account'
 import { assertCurrentAccountEpoch, isCurrentAccountEpoch } from './account-epoch'
 import { contactSource } from './contact-source'
 import { androidDomainVisible, captureAndroidNotesAccess } from './android-presentation'
-import { holdsUnavailableCopy, notebookDeletedOnServer, notebookReadLive, notebookReadStart, useEtebaseStore } from '../stores/use-etebase-store'
+import { isUnavailableCollection, notebookDeletedOnServer, notebookReadLive, notebookReadStart, useEtebaseStore } from '../stores/use-etebase-store'
 import { useContactStore } from '../stores/use-contact-store'
 import { useNoteStore } from '../stores/use-note-store'
 import { useSyncStore } from '../stores/use-sync-store'
@@ -188,12 +188,8 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     const domain = domains.get(type)
     const state = useEtebaseStore.getState()
     if (!domain || state.account !== account || !offline?.allowed(type)) return
-    const expected = group ? state.collections[domain].map(c => c.uid) : undefined
+    const expected = group ? state.collections[domain].map(c => c.uid).filter(uid => !isUnavailableCollection(uid)) : undefined
     const changedAccess = pages.some(({ collection }) => state.collections[domain].find(c => c.uid === collection.uid)?.accessLevel !== collection.accessLevel)
-    if (holdsUnavailableCopy(domain)) {
-      if (changedAccess) rediscover(type)
-      return
-    }
     // The host writes nothing for a type whose membership or access changed; the open app reconciles it.
     if (host && (changedAccess || host.stopped(type))) return rediscover(type)
     if (host && !group) {
@@ -232,9 +228,9 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       // A local create can reach the engine before the next discovery.
       // Its first page needs a new manifest containing the whole group.
       const offline = session?.offline
-      if (!offline?.allowed(type) || holdsUnavailableCopy(domain)) return false
+      if (!offline?.allowed(type)) return false
       const members = offline.members.get(type)
-      return !offline.covered.has(type) || !members || state.collections[domain].some(c => !members.has(c.uid))
+      return !offline.covered.has(type) || !members || state.collections[domain].some(c => !members.has(c.uid) && !isUnavailableCollection(c.uid))
     },
     domainSnapshotApplied: type => {
       const domain = domains.get(type)
