@@ -120,11 +120,15 @@ try {
   const taskClient = (command, input) => otherClient(command, input, settings.SS_FIXTURE_TASK_MOVE_USER)
   taskClient('signup')
   taskClient('tasks make')
-  const errandID = taskClient('tasks add', task('Errand')).trim()
+  const customReminder = ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT37M',
+    'DESCRIPTION:Keep this text', 'X-DETAIL:unchanged', 'END:VALARM'].join('\r\n')
+  const errandID = taskClient('tasks add', task('Errand').replace('END:VTODO',
+    'DUE;TZID=Europe/Berlin:20300516T140537\r\n' + customReminder + '\r\nEND:VTODO')).trim()
   const unchanged = task('Untouched')
   taskClient('tasks add', unchanged)
   taskClient('tasks add', task('Parent'))
-  taskClient('tasks add', task('Child').replace('END:VTODO', 'RELATED-TO:Parent\r\nEND:VTODO'))
+  taskClient('tasks add', task('Child').replace('END:VTODO',
+    'DTSTART;TZID=Europe/Berlin:20240102T080537\r\nRELATED-TO:Parent\r\nEND:VTODO'))
   const sharing = (command, input) => otherClient(command, input, settings.SS_FIXTURE_SHARE_USER)
   sharing('signup')
   sharing('birthdays active')
@@ -277,12 +281,18 @@ try {
     // xcodebuild hands variables with this prefix to the tests, without the prefix.
     env: { ...process.env, ...Object.fromEntries(Object.entries(settings).map(([name, value]) => [`TEST_RUNNER_${name}`, value])) },
   })
+  const foreignAlarm = ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=START:-PT5M',
+    'DESCRIPTION:Before the start', 'END:VALARM'].join('\r\n')
   const watch = setInterval(() => {
     if (!requests().slice(before).some(request => request.method === 'GET' && request.path.includes('/item/'))) return
     clearInterval(watch)
     // The app knows of none of this when it signs in.
     otherClient('tasks make')
-    for (const title of ['Water the plants', 'Pay the rent']) otherClient('tasks add', task(title))
+    otherClient('tasks add', task('Water the plants').replace('END:VTODO', [
+      'DTSTART;TZID=Europe/Berlin:20300515T080533', 'DUE;TZID=Europe/Berlin:20300516T160517',
+      foreignAlarm, 'END:VTODO'].join('\r\n')))
+    otherClient('tasks add', task('Pay the rent').replace('END:VTODO',
+      'DUE:20300501T100000Z\r\nRRULE:FREQ=MONTHLY;COUNT=4\r\nEND:VTODO'))
     otherClient('contacts make')
     otherClient('contacts add', contact('Ada', 'Lovelace'))
     otherClient('contacts add', contact('Mary', 'Somerville'))
@@ -308,9 +318,16 @@ try {
     const errand = movedTasks.find(item => /^UID:Errand\r$/m.test(item.content))
     assert.ok(errand)
     assert.match(errand.content, /^SUMMARY:Buy stamps\r$/m)
+    assert.match(errand.content, /^DUE;TZID=Europe\/Berlin:20300516T140537\r$/m)
+    assert.ok(errand.content.includes(customReminder), 'a rename and move preserve the custom reminder')
     assert.match(errand.content, /^DESCRIPTION:The can is in the shed\r$/m)
     assert.match(errand.content, /^X-KEPT;X-HOW=well:yes\r$/m)
     assert.ok(movedTasks.some(item => /^RELATED-TO:Parent\r$/m.test(item.content)))
+    const child = movedTasks.find(item => /^UID:Child\r$/m.test(item.content))
+    assert.ok(child)
+    assert.match(child.content, /^DTSTART;TZID=Europe\/Berlin:20240102T080537\r$/m)
+    assert.match(child.content, /^DUE;TZID=Europe\/Berlin:\d{8}T173000\r$/m)
+    assert.doesNotMatch(child.content, /BEGIN:VALARM/)
     const returned = JSON.parse(noteClient('notes show'))
     assert.equal(returned.length, 1)
     assert.equal(returned[0].content, 'Keep this itinerary')
@@ -383,6 +400,11 @@ try {
       assert.equal(/^X-PRESERVED:yes\r$/m.test(text), true)
     }
     assert.match(tasks[0].text, /^STATUS:COMPLETED\r$/m)
+    assert.match(tasks[0].text, /^DUE(?:;TZID=[^:\r\n]+)?:\d{8}T184500Z?\r$/m)
+    assert.deepEqual(tasks[0].text.match(/^TRIGGER[;:].*$/gm), ['TRIGGER;RELATED=END:-PT15M'])
+    assert.match(tasks[2].text, /^DTSTART;TZID=Europe\/Berlin:20300515T080533\r$/m)
+    assert.match(tasks[2].text, /^DUE;TZID=Europe\/Berlin:20300516T160517\r$/m)
+    assert.ok(tasks[2].text.includes(foreignAlarm), 'the offline rename keeps the start alarm')
     const contacts = items('contacts', 'FN')
     assert.deepEqual(contacts.map(one => one.name), ['Augusta Lovelace'])
     // These two came from the other client.

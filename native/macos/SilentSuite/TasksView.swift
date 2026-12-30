@@ -724,11 +724,10 @@ private final class ExpandedTask {
         }
     }
 
-    // A date-only picker cannot supply a missing time without changing the start.
+    // The core can convert a non-repeating midnight start back to a plain date.
     var canChangeDueDay: Bool {
-        guard case .timed? = details?.draft.start else { return true }
-        if case .timed? = details?.draft.due { return true }
-        return false
+        guard let details, let start = details.draft.start else { return true }
+        return details.draft.due?.clock != nil || !start.requiresTimedDue(repeats: details.repeats)
     }
 
     private var writable: Bool {

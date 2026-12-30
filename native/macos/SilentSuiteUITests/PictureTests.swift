@@ -143,7 +143,22 @@ final class PictureTests: AppTestCase {
             openTask("Tax return", in: app)
             let destination = app.buttons["task-list-work-tasks"]
             XCTAssertTrue(destination.waitForExistence(timeout: 5))
+            let time = app.textFields["task-due-time"]
+            XCTAssertTrue(time.isHittable)
             take("tasks-edit", width: width)
+            type("18:30", into: time)
+            let reminder = app.popUpButtons["task-reminder"]
+            XCTAssertTrue(reminder.waitForExistence(timeout: 5))
+            XCTAssertEqual(reminder.value as? String, "At due time")
+            pick("15 minutes before", from: "task-reminder", in: app)
+            XCTAssertTrue(window.frame.contains(reminder.frame))
+            XCTAssertGreaterThan(reminder.frame.minY, time.frame.maxY)
+            take("tasks-edit-time", width: width)
+            app.buttons["Cancel"].firstMatch.click()
+            XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+            openTask("Tax return", in: app)
+            XCTAssertTrue(destination.waitForExistence(timeout: 5))
+            XCTAssertFalse(reminder.exists)
             destination.click()
             XCTAssertTrue(destination.isSelected)
             let summary = app.staticTexts["task-move-summary"]

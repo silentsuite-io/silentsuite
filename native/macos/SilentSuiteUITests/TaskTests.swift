@@ -206,6 +206,75 @@ final class TaskTests: AppTestCase {
         XCTAssertEqual(expand("Tax return", in: app).value as? String, "The papers are in the blue folder.")
     }
 
+    func testDueTimeAndReminderSurviveInlineChanges() {
+        let app = launchTasks()
+        openTask("Tax return", in: app)
+        let time = app.textFields["task-due-time"]
+        let reminder = app.popUpButtons["task-reminder"]
+        let saveButton = app.buttons["Save"]
+        XCTAssertFalse(reminder.exists)
+        type("18:7", into: time)
+        XCTAssertFalse(saveButton.isEnabled)
+        XCTAssertFalse(reminder.exists)
+        type("18:45", into: time)
+        XCTAssertTrue(reminder.waitForExistence(timeout: 5))
+        XCTAssertEqual(reminder.value as? String, "At due time")
+        pick("No reminder", from: "task-reminder", in: app)
+        type("18:4", into: time)
+        XCTAssertFalse(saveButton.isEnabled)
+        XCTAssertEqual(reminder.value as? String, "No reminder")
+        time.typeKey("a", modifierFlags: .command)
+        time.typeKey(.delete, modifierFlags: [])
+        XCTAssertTrue(reminder.waitForNonExistence(timeout: 5))
+        type("6:45 PM", into: time)
+        XCTAssertEqual(reminder.value as? String, "No reminder")
+        pick("1 day before", from: "task-reminder", in: app)
+        save(in: app)
+
+        type("Check receipts", into: expand("Tax return", in: app))
+        saveRow(in: app)
+        openTask("Tax return", in: app)
+        XCTAssertEqual(reminder.value as? String, "1 day before")
+        XCTAssertTrue(["6:45 PM", "18:45"].contains(time.value as? String ?? ""))
+        time.click()
+        time.typeKey("a", modifierFlags: .command)
+        time.typeKey(.delete, modifierFlags: [])
+        XCTAssertTrue(reminder.waitForNonExistence(timeout: 5))
+        save(in: app)
+        openTask("Tax return", in: app)
+        XCTAssertEqual(time.value as? String, "")
+        XCTAssertFalse(reminder.exists)
+        XCTAssertEqual(app.datePickers.count, 2)
+    }
+
+    func testDueTimeNeedsADateAndKeepsExistingOptOut() {
+        let app = launchTasks()
+        let time = app.textFields["task-due-time"]
+        let reminder = app.popUpButtons["task-reminder"]
+        create("Call back", in: app)
+        XCTAssertFalse(time.exists)
+        let due = app.descendants(matching: .any)["due"].firstMatch
+        due.click()
+        type("18:30", into: time)
+        pick("No reminder", from: "task-reminder", in: app)
+        save(in: app)
+        XCTAssertTrue(text("Call back", in: app).waitForExistence(timeout: 5))
+        // Keep the task in view when clearing the date moves it to the last group.
+        type("Call back", into: app.textFields["search"])
+        XCTAssertTrue(text("Tax return", in: app).waitForNonExistence(timeout: 5))
+        openTask("Call back", in: app)
+        type("17:30", into: time)
+        XCTAssertEqual(reminder.value as? String, "No reminder")
+        pick("1 hour before", from: "task-reminder", in: app)
+        due.click()
+        XCTAssertTrue(time.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(reminder.exists)
+        save(in: app)
+        openTask("Call back", in: app)
+        XCTAssertFalse(time.exists)
+        XCTAssertFalse(reminder.exists)
+    }
+
     func testExpandedTimedAndRepeatingTasks() {
         let app = launchTasks()
         let search = app.textFields["search"]
@@ -227,6 +296,7 @@ final class TaskTests: AppTestCase {
         type("Every morning", into: expand("Water the plants", in: app))
         saveRow(in: app)
         openTask("Water the plants", in: app)
+        XCTAssertFalse(app.textFields["task-due-time"].exists)
         XCTAssertTrue(app.sheets.firstMatch.descendants(matching: .any).matching(
             NSPredicate(format: "label == 'Repeats' OR value == 'Repeats'")).firstMatch.exists)
     }

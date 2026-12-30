@@ -27,6 +27,8 @@ struct TaskEditor: View {
     @FocusState private var notesFocused: Bool
     @FocusState private var locationFocused: Bool
     @FocusState private var linkFocused: Bool
+    @FocusState private var timeFocused: Bool
+    @State private var typedTime: String?
 
     init(model: AppModel, state: WindowState, target: EditorTarget) {
         self.target = target
@@ -36,8 +38,8 @@ struct TaskEditor: View {
     private var client: CoreClient { editor.model.client }
 
     var body: some View {
-        EditorFrame(editor: editor, isFilled: form != nil, canSave: destination == nil || canMove,
-                    hasTyped: destination != nil || form.map { $0.draft != filled } == true,
+        EditorFrame(editor: editor, isFilled: form != nil, canSave: datesValid && (destination == nil || canMove),
+                    hasTyped: destination != nil || invalidTime || form.map { $0.draft != filled } == true,
                     isStored: details != nil, save: save, delete: { isAskingToDelete = true }, reload: reload,
                     adopt: findSaved, taskEditor: true, movingTask: destination != nil) {
             if let form = Binding($form) {
@@ -175,6 +177,17 @@ struct TaskEditor: View {
                 VStack(alignment: .leading, spacing: 12) {
                     day("Start", form.start, "start")
                     day("Due", form.due, "due")
+                    if form.wrappedValue.due.date?.clock != nil { reminder(form) }
+                    if replacesAnchor {
+                        Text("Clear the start date to save. This task repeats from its due date.")
+                            .foregroundStyle(Look.dangerText)
+                    } else if invalidTime {
+                        Text(editor.window.display.uses24Hours ? "Enter a time like 18:30." : "Enter a time like 6:30 PM.")
+                            .foregroundStyle(Look.dangerText)
+                    } else if missingTime {
+                        Text("This task needs a due time because its start has a time.")
+                            .foregroundStyle(Look.dangerText)
+                    }
                     if details?.repeats == true {
                         Label("Repeats", systemImage: "repeat").foregroundStyle(Look.muted)
                     }
@@ -208,7 +221,7 @@ struct TaskEditor: View {
                         .focused($notesFocused)
                         .lineLimit(3...8)
                         .padding(.horizontal, 12).padding(.vertical, 9)
-                        .frame(maxWidth: .infinity, minHeight: destination == nil ? 98 : 76, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, minHeight: notesHeight, alignment: .topLeading)
                         .panel(Look.surface, line: notesFocused ? Look.focusRing : Look.border, radius: 6)
                 }
             }
@@ -309,6 +322,97 @@ struct TaskEditor: View {
         }
     }
 
+    private var notesHeight: CGFloat {
+        if form?.due.date?.clock != nil { return 60 }
+        return destination == nil ? 98 : 76
+    }
+
+    private var repeats: Bool { details?.repeats == true }
+
+    private var replacesAnchor: Bool {
+        repeats && details?.draft.start == nil && details?.draft.due?.clock != nil && form?.start.isSet == true
+    }
+
+    private var requiresTime: Bool {
+        if repeats && details?.draft.due?.clock != nil { return true }
+        return form?.start.date?.requiresTimedDue(repeats: repeats) == true
+    }
+
+    private var missingTime: Bool {
+        guard let due = form?.due.date else { return false }
+        // A pre-existing mixed pair can still be renamed without rewriting either date.
+        return requiresTime && due.clock == nil && due != details?.draft.due
+    }
+
+    private var invalidTime: Bool {
+        guard let typedTime else { return false }
+        if typedTime.trimmingCharacters(in: .whitespaces).isEmpty {
+            return requiresTime && form?.due.date?.clock != nil
+        }
+        return TaskForm.parseTime(typedTime, uses24Hours: editor.window.display.uses24Hours) == nil
+    }
+
+    private var datesValid: Bool { !replacesAnchor && !missingTime && !invalidTime }
+
+    private var timeField: some View {
+        let display = editor.window.display
+        let text = Binding<String>(get: {
+            typedTime ?? form?.due.date?.clock.map { display.time($0) } ?? ""
+        }, set: { input in
+            typedTime = input
+            if let time = TaskForm.parseTime(input, uses24Hours: display.uses24Hours) {
+                form?.setDueTime(time)
+            } else if input.trimmingCharacters(in: .whitespaces).isEmpty && !requiresTime {
+                form?.setDueTime(nil)
+            }
+        })
+        return TextField("Time", text: text)
+            .textFieldStyle(.plain)
+            .monospacedDigit()
+            .focused($timeFocused)
+            .accessibilityLabel("Due time")
+            .accessibilityIdentifier("task-due-time")
+            .padding(.horizontal, 8)
+            .frame(width: display.uses24Hours ? 68 : 96, height: 28)
+            .panel(Look.background, line: invalidTime ? Look.dangerText : timeFocused ? Look.focusRing : Look.border, radius: 6)
+            .onChange(of: timeFocused) {
+                // Formatting while typing would move the caret. Required clocks revert on blur.
+                if !timeFocused && (!invalidTime || (requiresTime && form?.due.date?.clock != nil)) {
+                    typedTime = nil
+                }
+            }
+    }
+
+    private func reminder(_ form: Binding<TaskForm>) -> some View {
+        HStack(spacing: 12) {
+            icon(.bell)
+            if form.wrappedValue.reminder == .imported {
+                Text("Reminder set in another app").foregroundStyle(Look.muted)
+                    .accessibilityIdentifier("task-reminder-imported")
+            } else {
+                Picker("Reminder", selection: form.reminder) {
+                    Text("At due time").tag(TaskReminder.before(minutes: 0))
+                    ForEach([15, 60, 1440] as [Int32], id: \.self) { minutes in
+                        ReminderOptions.title(String(minutes)).tag(TaskReminder.before(minutes: minutes))
+                    }
+                    Text("No reminder").tag(TaskReminder.off)
+                    if let custom = form.wrappedValue.customReminder {
+                        if custom % 1440 == 0 {
+                            Text("\(Int(custom / 1440)) days before").tag(TaskReminder.before(minutes: custom))
+                        } else {
+                            Text("\(Int(custom)) minutes before").tag(TaskReminder.before(minutes: custom))
+                        }
+                    }
+                }
+                .labelsHidden()
+                .accessibilityLabel("Reminder")
+                .accessibilityIdentifier("task-reminder")
+                .controlSize(.large)
+            }
+        }
+        .frame(minHeight: 30)
+    }
+
     private func day(_ title: LocalizedStringKey, _ day: Binding<TaskForm.Day>, _ id: String) -> some View {
         HStack(spacing: 8) {
             Text(title).foregroundStyle(Look.muted).frame(width: 48, alignment: .leading)
@@ -319,18 +423,33 @@ struct TaskEditor: View {
                         .labelsHidden()
                         .accessibilityLabel(Text(title))
                         .fixedSize()
-                    if let time = day.wrappedValue.timeText(in: editor.window.display) {
+                    if id == "due" {
+                        if case .timed(_, let zone?)? = day.wrappedValue.date, zone != editor.window.display.zone {
+                            Text(verbatim: zone).lineLimit(1).truncationMode(.middle).foregroundStyle(Look.muted)
+                        }
+                    } else if let time = day.wrappedValue.timeText(in: editor.window.display) {
                         Text(time).foregroundStyle(Look.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Spacer(minLength: 0)
+                // A repeating date-only due cannot change form. A timed series without a due can add one.
+                if id == "due", day.wrappedValue.isSet,
+                   !repeats || day.wrappedValue.date?.clock != nil || (details?.draft.due == nil && requiresTime) {
+                    timeField
+                }
                 Toggle(title, isOn: day.isSet)
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                     .accessibilityLabel(Text(title))
                     .accessibilityIdentifier(id)
+                    .onChange(of: day.wrappedValue.isSet) {
+                        if id == "due" && !day.wrappedValue.isSet {
+                            if invalidTime && !requiresTime { form?.setDueTime(nil) }
+                            typedTime = nil
+                        }
+                    }
             }
             .padding(.horizontal, 9)
             .frame(minHeight: 34)
@@ -353,6 +472,7 @@ struct TaskEditor: View {
     }
 
     private func fill(_ form: TaskForm) {
+        typedTime = nil
         self.form = form
         filled = form.draft
     }
@@ -404,7 +524,7 @@ struct TaskEditor: View {
     }
 
     private func save() {
-        guard editor.canEdit, !editor.isClosed, let draft = form?.draft else { return }
+        guard datesValid, editor.canEdit, !editor.isClosed, let draft = form?.draft else { return }
         if let destination {
             guard canMove, let request = moveRequest, let details, let session, let owner else { return }
             editor.run(moving: true) {
