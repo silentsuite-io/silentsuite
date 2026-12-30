@@ -375,13 +375,18 @@ class RustContactSyncRuntimeTest {
         assertEquals(listOf("MEMBER:Ada"), restored.rows.single { name(it.text) == "Team" }.text.lines()
             .filter { it.startsWith("MEMBER:") })
         assertTrue(both(kotlin, rust).sent.isEmpty())
+        aPhoneRenameSurvivesDeletionOfAnUnreadableServerGroup()
     }
 
-    @Test fun aPhoneRenameSurvivesDeletionOfAnUnreadableServerGroup() {
-        val (kotlin, rust) = pair(card("Ada"), group("Team", "Ada"))
+    private fun aPhoneRenameSurvivesDeletionOfAnUnreadableServerGroup() {
+        // The group arrives before its member is readable. Its server list stays staged.
+        val (kotlin, rust) = pair("not a vCard", group("Team", "Ada"))
         val sides = listOf(kotlin, rust)
-        both(kotlin, rust)
-        for (side in sides) side.changeOnServer("Team") { "not a vCard" }
+        assertEquals(1, both(kotlin, rust).failed)
+        for (side in sides) {
+            side.changeOnServer(null) { card("Ada") }
+            side.changeOnServer("Team") { "not a vCard" }
+        }
         assertEquals(1, both(kotlin, rust).failed)
         for (side in sides) {
             side.renameGroup("Team", "Phone")

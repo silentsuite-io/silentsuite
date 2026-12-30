@@ -196,11 +196,11 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     /** Whether the change of [local] must not be uploaded in this run. It keeps its dirty flag. */
     internal fun waitsForServer(local: LocalAddress): Boolean = when (local) {
         // A replay withholds groups the server may already know until their server members are merged,
-        // so an incomplete local member list is never uploaded; groups without a filename upload as usual.
+        // so an incomplete local member list is never uploaded; a detached copy can still have staged members.
         // A filename, not an eTag, marks them: an upload whose dirty flag could not be cleared afterwards
         // leaves the filename without an eTag. A filename assigned before a failed upload only defers
         // that group's creation to the next ordinary run.
-        is LocalGroup -> keepsLocalEditsOfThisRun && local.fileName != null
+        is LocalGroup -> keepsLocalEditsOfThisRun && (local.fileName != null || local.hasStagedMembers())
         // Until its labels have a safe basis.
         is LocalContact -> local.id?.let { it in heldIds } == true
         else -> false
@@ -532,7 +532,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 }
                 local is LocalGroup && (item.isDeleted || contact?.group == true) -> {
                     if (!item.isDeleted && local.eTag == item.etag) return
-                    if (!local.detachForRepair(item.uid)) throw InvalidRemoteItem()
+                    if (!local.detachForRepair(item.uid, remoteDeleted = item.isDeleted)) throw InvalidRemoteItem()
                 }
                 else -> throw InvalidRemoteItem()
             }
