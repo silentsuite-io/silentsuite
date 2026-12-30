@@ -181,6 +181,8 @@ describe('restoreFiles', () => {
       { type: 'etebase.vevent', items: [{ content: 'not a calendar item' }] },
       { type: 'etebase.vcard', items: [
         { content: '' }, { content: 'not a contact' },
+        { content: 'BEGIN:VCARD \t\rVERSION:4.0\rUID:c4\rFN:Classic Mac\rEND:VCARD' },
+        { content: 'BEGIN:VCARD \t\r\nVERSION:4.0\r\nUID:c3\r\nFN:Kept from backup\r\nEND:VCARD' },
         { content: 'BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c2\r\nFN:No revision\r\nEND:VCARD' },
       ] },
       { type: 'etebase.vtodo', items: [{ content: TASK }] },
@@ -192,9 +194,11 @@ describe('restoreFiles', () => {
     // A collection whose key does not open takes its items with it.
     changed.filter((record) => record.t === 'col').at(-1)!.collectionKey[30] ^= 1
     const { zip, counts } = await restoreFiles(await openBackup(backupFile(changed), PASSWORD))
-    expect(counts).toEqual({ events: 1, tasks: 0, contacts: 2, notes: 2, other: 1, unreadable: 7 })
+    expect(counts).toEqual({ events: 1, tasks: 0, contacts: 4, notes: 2, other: 1, unreadable: 7 })
     const contacts = await zip.file('silentsuite-contacts.vcf')!.async('string')
-    expect(contacts.match(/BEGIN:VCARD/g)).toHaveLength(2)
+    expect(contacts.match(/BEGIN:VCARD/g)).toHaveLength(4)
+    expect(contacts).toContain('FN:Classic Mac')
+    expect(contacts).toContain('FN:Kept from backup')
     expect(contacts).toContain('FN:No revision')
     expect(await zip.file('silentsuite-calendar.ics')!.async('string')).toContain('SUMMARY:Lunch')
   })

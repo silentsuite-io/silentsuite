@@ -529,3 +529,29 @@ it('rejects ambiguous, noncanonical, malformed UTF-8 and oversized calendar cont
     }
   } finally { scope.close() }
 })
+
+it('keeps unsent edits across a missing list endpoint until membership is confirmed', async () => {
+  await queueOfflineEdit()
+  const keys = draftKeys()
+  expect(keys).toHaveLength(1)
+  const original = send.getMockImplementation()!
+  send.mockImplementation(async () => respond({}, 404))
+  useSyncStore.setState({ isOnline: true })
+  await waitFor(() => expect(view().events).toEqual([]))
+  await hostedEvents()!.refresh()
+  expect(view().events).toEqual([])
+  expect(draftKeys()).toEqual(keys)
+  expect(view().unavailable).toBe(true)
+  send.mockImplementation(async (url, init) => String(url).endsWith('/operations')
+    ? respond({ opId: writes()[0].opId, phase: 'queued', result: null }, 202) : original(url, init))
+  await hostedEvents()!.refresh()
+  expect(view().calendars[0]?.proposals[0]?.phase).toBe('queued')
+  expect(writes()).toHaveLength(1)
+})
+
+it('hides the connect shortcut for an empty disabled service', async () => {
+  send.mockResolvedValueOnce(respond({ enabled: false, sources: [] }))
+  renderWithIntl(<><HostedEvents /><CalendarListPanel /></>)
+  await waitFor(() => expect(view().supported).toBe(true))
+  expect(screen.queryByRole('link', { name: 'Connect an external calendar' })).toBeNull()
+})

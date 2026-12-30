@@ -1,4 +1,16 @@
 {
+  "TaskFile": {
+    "conflict": "The files contain different tasks with the same ID. Import one file at a time to choose which tasks to keep.",
+    "ambiguous": "More than one saved task has the same ID. Choose Skip or Add copies instead of Update.",
+    "empty": "No tasks found in the selected file(s).",
+    "invalid": "Failed to parse the file. Please make sure it is a valid .ics or .csv file.",
+    "skipped": "{count} already imported {count, plural, one {task was} other {tasks were}} skipped.",
+    "separated": "{count} changed {count, plural, one {date of a repeating task becomes a separate task} other {dates of repeating tasks become separate tasks}}.",
+    "incomplete": "{count} {count, plural, one {task has} other {tasks have}} a repeat rule, reminder or other detail that can't be kept.",
+    "uncertain": "Imported {saved} of {total} tasks. The other {unsaved} weren't confirmed as saved and are listed below. If the connection dropped, some may already be saved, so check your list before importing them again.",
+    "partial": "Imported {saved} of {total} tasks. The other {unsaved} weren't saved and are listed below so you can import them again.",
+    "none": "None of the {total} tasks were saved. They're listed below so you can import them again."
+  },
   "GuideChoice": {
     "all": "All into one calendar",
     "one": "Only one",

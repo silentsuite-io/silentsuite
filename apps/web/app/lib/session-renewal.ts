@@ -189,7 +189,7 @@ async function renewStoredSession(account: Account, failedToken: string, scope: 
     } catch {
       return null
     }
-    if (serverBase(stored.serverUrl) !== server || fingerprintOf(core, stored) !== fingerprint || !stored.authToken) return null
+    if (!live() || serverBase(stored.serverUrl) !== server || fingerprintOf(core, stored) !== fingerprint || !stored.authToken) return null
     if (stored.authToken !== failedToken) {
       adopt(core, account, failedToken, stored)
       announce({ serverUrl: server, fingerprint, from: failedToken, token: stored.authToken, saved })
@@ -213,6 +213,7 @@ async function renewStoredSession(account: Account, failedToken: string, scope: 
       logoutUnusedSession(stored.serverUrl, renewed.token)
       return null
     }
+    if (!live()) return null
     adopt(core, account, failedToken, stored)
     announce({ serverUrl: server, fingerprint, from: failedToken, token: renewed.token, saved: next })
     return { token: renewed.token, saved: next }
@@ -251,7 +252,7 @@ export async function adoptStoredSession(account: Account, stored: Account): Pro
     const saved = await secureGet('etebase_session')
     if (!saved || !boundary()) return false
     const latest = await core.restoreSession('', saved).catch(() => null)
-    if (!latest || !latest.authToken || latest.authToken !== stored.authToken || fingerprintOf(core, latest) !== fingerprint) return false
+    if (!boundary() || !latest || !latest.authToken || latest.authToken !== stored.authToken || fingerprintOf(core, latest) !== fingerprint) return false
     adopt(core, account, failed, latest)
     announce({ serverUrl: serverBase(account.serverUrl), fingerprint, from: failed, token: latest.authToken, saved })
     return account.authToken === stored.authToken
@@ -268,11 +269,11 @@ export async function fetchWithSessionRenewal(account: Account, send: (token: st
   const token = account.authToken
   if (!token) return send('')
   // Bound before the first send, so a sign-out while it is out keeps its 401.
-  bindingOf(account)
+  const live = bindingOf(account)
   const first = await send(token)
   if (first.status !== 401) return first
   const renewed = await renewSyncSession(account, token)
-  if (!renewed || renewed === token) return first
+  if (!live() || !renewed || renewed === token) return first
   void first.body?.cancel().catch(() => undefined)
   return send(renewed)
 }

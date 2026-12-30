@@ -1,4 +1,16 @@
 {
+  "TaskFile": {
+    "conflict": "Die Dateien enthalten verschiedene Aufgaben mit derselben ID. Importiere die Dateien einzeln, um zu wählen, welche Aufgaben du behalten möchtest.",
+    "ambiguous": "Mehrere gespeicherte Aufgaben haben dieselbe ID. Wähle „Überspringen“ oder „Kopien hinzufügen“ statt „Aktualisieren“.",
+    "empty": "Keine Aufgaben in den ausgewählten Dateien gefunden.",
+    "invalid": "Die Datei konnte nicht gelesen werden. Prüfe, ob sie eine gültige ICS- oder CSV-Datei ist.",
+    "skipped": "{count, plural, one {Eine bereits importierte Aufgabe wurde übersprungen.} other {# bereits importierte Aufgaben wurden übersprungen.}}",
+    "separated": "{count, plural, one {Ein geänderter Termin einer wiederkehrenden Aufgabe wird zu einer eigenen Aufgabe.} other {# geänderte Termine wiederkehrender Aufgaben werden zu eigenen Aufgaben.}}",
+    "incomplete": "{count, plural, one {Bei einer Aufgabe können nicht alle Angaben übernommen werden.} other {Bei # Aufgaben können nicht alle Angaben übernommen werden.}} Das betrifft etwa Wiederholungen und Erinnerungen.",
+    "uncertain": "{saved} von {total} Aufgaben importiert. Für die übrigen {unsaved} fehlt die Bestätigung. Prüfe vor dem erneuten Import deine Liste, da einige schon gespeichert sein könnten.",
+    "partial": "{saved} von {total} Aufgaben importiert. Die übrigen {unsaved} wurden nicht gespeichert. Du kannst sie unten erneut importieren.",
+    "none": "Keine der {total} Aufgaben wurde gespeichert. Du kannst sie unten erneut importieren."
+  },
   "GuideChoice": {
     "all": "Alle in einen Kalender",
     "one": "Nur einen",

@@ -277,3 +277,24 @@ it('does not promise disconnect when a legacy account is read-only', async () =>
     expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
   } finally { useAuthStore.setState({ canWrite }) }
 })
+
+it.each([0, 404])('keeps Import accessible for a known connection when the list fails (%s)', async status => {
+  useAuthStore.setState({ user: { id: 'self-hosted' } } as never)
+  localStorage.setItem('silentsuite-connected-caldav-seen-v1:owner', 'connected')
+  if (status) send.mockResolvedValue(new Response(null, { status }))
+  else send.mockRejectedValue(new TypeError('Failed to fetch'))
+  try {
+    render(<ConnectedCalendarsSetting />)
+    expect(await screen.findByRole('heading', { name: 'Connected calendars' })).toBeVisible()
+    expect(await screen.findByRole('alert')).toBeVisible()
+  } finally {
+    useAuthStore.setState({ user: { id: 'user' } } as never)
+  }
+})
+
+it('does not offer to disconnect an empty Free account', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: false, premiumRequired: true, sources: [] }))
+  render(<ConnectedCalendarsSetting />)
+  await screen.findByText(/Premium/)
+  expect(screen.queryByText(/You can still disconnect/)).toBeNull()
+})

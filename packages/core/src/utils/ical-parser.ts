@@ -634,15 +634,21 @@ function isRetainableProperty(line: unknown, modelled: ReadonlySet<string> | nul
   return modelled === null || !modelled.has(name);
 }
 
-/** Whether an array is exactly one complete, name-matched block with valid lines. `top`, when
- *  given, is the block's required own name, allowed even if it is otherwise forbidden. */
 function isRetainableComponent(block: unknown, forbidden: ReadonlySet<string>, top?: string): block is string[] {
+  return completeComponent(block, forbidden, top, 'retain');
+}
+
+/** One balanced block. Identity checks need the framing even when a description
+ *  contains characters we would not copy into a retained property. */
+function completeComponent(
+  block: unknown, forbidden: ReadonlySet<string>, top: string | undefined, purpose: 'retain' | 'identify',
+): block is string[] {
   if (!Array.isArray(block) || block.length < 2) return false;
   if (top !== undefined && (typeof block[0] !== 'string' || block[0].toUpperCase() !== `BEGIN:${top}`)) return false;
   const open: string[] = [];
   for (let i = 0; i < block.length; i++) {
     const line: unknown = block[i];
-    if (typeof line !== 'string' || RETAINED_CONTROL_CHARS.test(line)) return false;
+    if (typeof line !== 'string') return false;
     if (/^(BEGIN|END):/i.test(line)) {
       const match = /^(BEGIN|END):([A-Za-z0-9-]+)$/i.exec(line);
       if (!match) return false;
@@ -654,7 +660,7 @@ function isRetainableComponent(block: unknown, forbidden: ReadonlySet<string>, t
         if (open.pop() !== name) return false;
         if (open.length === 0 && i !== block.length - 1) return false;
       }
-    } else if (open.length === 0 || !isRetainableProperty(line, null)) {
+    } else if (open.length === 0 || (purpose === 'retain' && !isRetainableProperty(line, null))) {
       return false;
     }
   }
@@ -1011,7 +1017,12 @@ export function itemKey(item: { uid: string; unknownProperties?: readonly string
 
 /** `itemKey` of one stored item's text, or null when it has no readable UID. */
 export function storedItemKey(ical: string, type: 'VEVENT' | 'VTODO'): string | null {
-  const block = unfoldLines(splitCalendarItem(ical, type)?.main ?? ical.trim()).split(/\r?\n/);
+  // A damaged stored copy must never prevent recovery from an intact import.
+  const text = ical.trim();
+  const wrapped = /^BEGIN:VCALENDAR\s*$/im.test(text);
+  if (wrapped && !/\nEND:VCALENDAR$/i.test(text)) return null;
+  const block = unfoldLines(splitCalendarItem(text, type)?.main ?? text).split(/\r?\n/);
+  if (!completeComponent(block, TODO_FORBIDDEN_COMPONENTS, type, 'identify')) return null;
   const uid = topLevelProperty(block, 'UID')?.value;
   const slot = topLevelProperty(block, 'RECURRENCE-ID');
   return uid ? itemKey({ uid, unknownProperties: slot ? [`RECURRENCE-ID:${slot.value}`] : [] }) : null;

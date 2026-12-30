@@ -191,7 +191,12 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
         unreadable += incomplete
         for (const card of cards) {
           try {
-            readable.push({ item: parseVCard(card, { strictTextEncoding: true, keepMissingUid: true }), text: card })
+            const item = parseVCard(card, { strictTextEncoding: true, keepMissingUid: true, keepMissingName: true })
+            if (!item.fn.trim()) {
+              item.fn = item.org?.trim() || item.email?.find(e => e.value.trim())?.value.trim()
+                || item.tel?.find(t => t.value.trim())?.value.trim() || 'Untitled'
+            }
+            readable.push({ item, text: card })
           } catch (err) {
             // One unreadable card is skipped and counted; it never rejects the rest.
             console.error('[contact-import] Skipped an unreadable card', getSafeErrorDetails(err))

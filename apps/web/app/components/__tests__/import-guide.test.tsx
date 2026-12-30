@@ -14,7 +14,7 @@ vi.mock('../import/CalendarImport', () => ({
     <button data-source={source} disabled={!guided} onClick={() => onImportComplete(2)}>Save events</button>,
 }))
 vi.mock('../import/TaskImport', () => ({ default: ({ source }: { source: string }) => <div data-source={source}>Task picker</div> }))
-vi.mock('../import/ContactImport', () => ({ default: () => <div>Contact picker</div> }))
+vi.mock('../import/ContactImport', () => ({ default: ({ source }: { source: string }) => <div data-source={source}>Contact picker</div> }))
 
 describe('first workspace', () => {
   beforeEach(() => {
@@ -22,6 +22,17 @@ describe('first workspace', () => {
     confirm.mockClear()
     config.GOOGLE_IMPORT_CLIENT_ID = ''
     config.MICROSOFT_IMPORT_CLIENT_ID = ''
+  })
+
+  it('lets a returning contact importer choose an account without going through calendars', () => {
+    config.GOOGLE_IMPORT_CLIENT_ID = 'google'
+    writeGoogleImportExperiment(true)
+    renderWithIntl(<ImportGuide initial="contacts" onExit={vi.fn()} />)
+    fireEvent.click(screen.getByText('From an account'))
+    expect(screen.getByText('Contact picker')).toHaveAttribute('data-source', 'account')
+    fireEvent.click(screen.getByText('Back'))
+    fireEvent.click(screen.getByText('From a file'))
+    expect(screen.getByText('Contact picker')).toHaveAttribute('data-source', 'file')
   })
 
   it.each([

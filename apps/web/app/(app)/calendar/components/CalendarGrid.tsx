@@ -1063,7 +1063,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         scrollAnimRef.current = null
       }
 
-      if (!wasMoving || !moveStart) return
+      if (!canWrite || !wasMoving || !moveStart) return
 
       const gridEl = wrapper.querySelector(
         '.sx__week-grid, .sx__day-grid-wrapper, .sx__time-grid',
@@ -1102,7 +1102,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         isDragMovingRef.current = false
       }, 100)
     },
-    [getDayColumnInfo, getMovedStartHour, buildDateFromHour, openOccurrence, updateEvent, displayEvents, userTz],
+    [canWrite, getDayColumnInfo, getMovedStartHour, buildDateFromHour, openOccurrence, updateEvent, displayEvents, userTz],
   )
 
   // Track mouse position for event click anchoring + drag-to-select start
@@ -1577,7 +1577,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   // Phase 2C: Touch handlers for mobile long-press drag
   const handleTouchStart = useCallback(
     (e: React.TouchEvent) => {
-      if (effectiveView === 'month') return
+      if (!canWrite || effectiveView === 'month') return
       const touch = e.touches[0]
       const target = touch.target as HTMLElement
       const eventEl = target.closest<HTMLElement>('.sx__time-grid-event')
@@ -1620,7 +1620,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         haptic('longPress')
       }, 500)
     },
-    [effectiveView, getTimeFromY, userTz],
+    [canWrite, effectiveView, getTimeFromY, userTz],
   )
 
   const handleTouchMove = useCallback(
@@ -1722,6 +1722,10 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       scrollAnimRef.current = null
     }
   }, [])
+
+  useEffect(() => {
+    if (!canWrite) handleTouchCancel()
+  }, [canWrite, handleTouchCancel])
 
   // External drop (planning view): the 30-minute slot under the pointer, in the user's timezone.
   const [externalDropPreview, setExternalDropPreview] = useState<{

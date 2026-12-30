@@ -177,9 +177,17 @@ export async function qualifyCalendarFile(events: VEvent[], file: string, name: 
     const key = itemKey(event)
     const source = await sha256Hex(JSON.stringify([file, name, key]))
     const family = (await sha256Hex(key)).slice(0, 32)
-    const content = family + comparable(serializeCalendarEvent({
-      ...vEventToImportEvent(event, ''), uid: event.uid, id: '', created: new Date(0), updated: new Date(0),
-    }))
+    let content: string
+    try {
+      content = family + comparable(serializeCalendarEvent({
+        ...vEventToImportEvent(event, ''), uid: event.uid, id: '', created: new Date(0), updated: new Date(0),
+      }))
+    } catch (error) {
+      // A malformed date can survive parsing but fail when converted to a zoned clock.
+      if (!(error instanceof RangeError)) throw error
+      result.push({ ...event, importError: 'This event has an invalid or undefined time zone, or invalid calendar data.' })
+      continue
+    }
     const properties = event.unknownProperties?.filter(line => !/^X-SILENTSUITE-IMPORT-FILE[;:]/i.test(line)) ?? []
     result.push({
       ...event, file: { key, source, family, content },

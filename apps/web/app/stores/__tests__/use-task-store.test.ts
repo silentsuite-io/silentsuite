@@ -801,6 +801,21 @@ describe('C3a import-store contract: importTasks', () => {
     expect(await getAll(queueGuard())).toEqual([])
   })
 
+  it('refreshes tasks when a newer server edit refuses an import replacement', async () => {
+    const { collection, serverItems } = await installReferenceAccount('etebase.vtodo')
+    const listId = collection.uid
+    const { importTasks } = useTaskStore.getState()
+    await importTasks([{ title: 'Before', uid: 'original', listId }])
+    const [item] = await serverItems()
+    const match = new Map([[0, { id: item.uid, etag: item.etag }]])
+    const manager = useEtebaseStore.getState().account!.getCollectionManager().getItemManager(collection)
+    await item.setContent(new TextDecoder().decode(await item.getContent()).replace('SUMMARY:Before', 'SUMMARY:Newer'))
+    await manager.transaction([item])
+    await expect(importTasks([{ title: 'Stale', uid: 'original', listId }], undefined, match))
+      .rejects.toMatchObject({ saved: 0, unsaved: [0] })
+    expect(useTaskStore.getState().tasks).toMatchObject([{ id: item.uid, title: 'Newer' }])
+  })
+
   it('leaves a queued deletion intact and never sends the replacement', async () => {
     const { collection, serverItems, server } = await installReferenceAccount('etebase.vtodo')
     const listId = collection.uid

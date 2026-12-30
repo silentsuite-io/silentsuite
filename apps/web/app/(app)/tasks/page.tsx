@@ -549,9 +549,9 @@ const MOVE_ERRORS: Record<Exclude<TaskMoveOutcome, 'moved' | 'kept-both'>, strin
 
 // Adding DTSTART changes the recurrence anchor. Even copying the due time can move the
 // series to another weekday and leave its exclusions and moved occurrences behind.
-function replacesTimedDueAnchor(task: Task | undefined, start: string | null, original: string) {
+function replacesDueAnchor(task: Task | undefined, start: string | null, original: string) {
   return !!start && start !== original && !task?.start_date && isRepeatingTask(task)
-    && !!taskTime(task?.due_date, task?.due_ical)
+    && !!task?.due_date && (!!taskTime(task.due_date, task.due_ical) || start !== dateInputValue(task.due_date))
 }
 
 function TaskDialog({
@@ -707,7 +707,7 @@ function TaskDialog({
     if (!trimmed || saving || !canWrite || startDate === null || dueDate === null || !datesValid) return
 
     const was = opened.current
-    if (replacesTimedDueAnchor(current, startDate, was.start)) return
+    if (replacesDueAnchor(current, startDate, was.start)) return
     const time = dueDate ? dueTime ?? '' : ''
     const dates = taskDatesPatch({ start: startDate, due: dueDate, dueTime: time }, was, mode === 'edit' ? current : undefined)
     // A reminder follows the due time, so it goes when the time is removed. A task that had no time
@@ -812,7 +812,7 @@ function TaskDialog({
     onClose()
   }, [title, saving, canWrite, datesValid, alarmsChanged, description, startDate, dueDate, dueTime, reminder, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, current, createTask, updateTask, moveTask, onClose, tp])
 
-  const invalidSeriesStart = replacesTimedDueAnchor(current, startDate, opened.current.start)
+  const invalidSeriesStart = replacesDueAnchor(current, startDate, opened.current.start)
   if (typeof document === 'undefined') return null
 
   // Rendered into the body: the page's `main` is its own stacking context, so
@@ -826,7 +826,7 @@ function TaskDialog({
           <div className="mx-auto mt-2 mb-1 h-1 w-10 rounded-full bg-[rgb(var(--border))] sm:hidden" />
 
           {/* Header */}
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[rgb(var(--border))] px-4 py-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[rgb(var(--border))] px-2 py-2 sm:px-4 sm:py-3">
             <button
               onClick={close}
               disabled={saving}
@@ -834,7 +834,7 @@ function TaskDialog({
             >
               {tp('cancel')}
             </button>
-            <span className="text-sm font-semibold text-[rgb(var(--foreground))]">
+            <span className="max-sm:order-first max-sm:basis-full max-sm:text-center text-sm font-semibold text-[rgb(var(--foreground))]">
               {mode === 'create' ? tp('newTaskTitle') : tp('editTaskTitle')}
             </span>
             <button
@@ -866,6 +866,7 @@ function TaskDialog({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
                 if (e.key === 'Enter' && title.trim()) handleSave()
               }}
               placeholder={tp('taskTitle')}
@@ -1339,6 +1340,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
 
   const handleTitleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return
       if (e.key === 'Enter') {
         ;(e.target as HTMLInputElement).blur()
       }

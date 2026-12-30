@@ -739,7 +739,7 @@ describe('email-link seven-day no-card continuation', () => {
   it('requires the password acknowledgement before no-card creation, then does not ask twice', async () => {
     recordedSteps.length = 0
     await reachPlanScreen()
-    fireEvent.click(screen.getByRole('button', { name: /7-day free trial/i }))
+    fireEvent.click(screen.getByRole('radio', { name: /7-day free trial/i }))
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
     const complete = await screen.findByRole('button', { name: /continue to your workspace/i })
     expect(complete).toBeDisabled()
@@ -864,7 +864,7 @@ describe('email-link seven-day no-card continuation', () => {
     await openConfirmation()
     fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Cancellation is not confirmed')
-    expect(screen.queryByRole('button', { name: /30-day free trial/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('radio', { name: /30-day free trial/i })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Continue current selection' }))
     // Returning to the same reservation asks for the acknowledgement afresh; nothing was created.
     expect(await acknowledgePasswordKey()).toBeEnabled()
@@ -1210,7 +1210,7 @@ describe('email-link seven-day no-card continuation', () => {
 
   it('states each method\'s terms on the choice screen, opens the invoice directly and keeps terms beside it', async () => {
     await reachPlanScreen()
-    fireEvent.click(screen.getByRole('button', { name: /30-day free trial/i }))
+    fireEvent.click(screen.getByRole('radio', { name: /30-day free trial/i }))
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
     const bitcoin = await screen.findByRole('button', { name: /^pay .* with bitcoin, lightning and monero for/i })
     expect(bitcoin).toHaveTextContent('Bitcoin, Lightning and Monero')
@@ -1499,11 +1499,26 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.queryByText('Annual access only. Exact price and renewal terms are confirmed by Billing before checkout.')).not.toBeInTheDocument()
     // The first choice screen carries no price or annual wording; each card only says whether it needs a card.
     expect(screen.queryByText(/before day 30|no charge until|billed annually|annual plan|€36|€48|\/year/i)).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /30-day free trial/i })).toHaveTextContent('Full access to all features')
+    expect(screen.getByRole('radio', { name: /30-day free trial/i })).toHaveTextContent('Full access to all features')
     // Each trial card says up front whether it needs a card.
-    expect(screen.getByRole('button', { name: /30-day free trial/i })).toHaveTextContent('Card required. No charge for 30 days.')
-    expect(screen.getByRole('button', { name: /7-day free trial/i })).toHaveTextContent('No card needed.')
+    expect(screen.getByRole('radio', { name: /30-day free trial/i })).toHaveTextContent('Card required. No charge for 30 days.')
+    expect(screen.getByRole('radio', { name: /7-day free trial/i })).toHaveTextContent('No card needed.')
   }
+
+  it('announces the chosen trial and moves focus and selection with arrow keys', async () => {
+    await reachPlanScreen(signedCheckoutIntent)
+    expect(screen.getByRole('radiogroup', { name: /choose your free trial/i })).toBeVisible()
+    const card = screen.getByRole('radio', { name: /30-day free trial/i, checked: true })
+    const free = screen.getByRole('radio', { name: /7-day free trial/i, checked: false })
+    expect(card.tabIndex).toBe(0)
+    expect(free.tabIndex).toBe(-1)
+    fireEvent.keyDown(card, { key: 'ArrowDown' })
+    expect(free).toHaveFocus()
+    expect(free).toBeChecked()
+    fireEvent.keyDown(free, { key: 'ArrowLeft' })
+    expect(card).toHaveFocus()
+    expect(card).toBeChecked()
+  })
 
   it('sends the signed proof at activation without promising an affiliate buyer extra days', async () => {
     await reachPlanScreen(signedCheckoutIntent, undefined, 'affiliate')
@@ -1542,7 +1557,7 @@ describe('email-link seven-day no-card continuation', () => {
 
   /** 7-day + Continue reserves the trial and lands on the acknowledgement without any review screen. */
   async function chooseFreeTrial() {
-    fireEvent.click(await screen.findByRole('button', { name: /7-day free trial/i }))
+    fireEvent.click(await screen.findByRole('radio', { name: /7-day free trial/i }))
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
     const action = await acknowledgePasswordKey()
     expect(screen.queryByText(/Start your free trial|Free until|Create account and start free trial/)).not.toBeInTheDocument()
@@ -1552,7 +1567,7 @@ describe('email-link seven-day no-card continuation', () => {
 
   /** 30-day + Continue, then the method click; payment start mocks must already be in place. */
   async function choosePaymentMethod(provider: 'stripe' | 'btcpay') {
-    fireEvent.click(await screen.findByRole('button', { name: /30-day free trial/i }))
+    fireEvent.click(await screen.findByRole('radio', { name: /30-day free trial/i }))
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
     if (provider === 'stripe') fireEvent.click(await screen.findByRole('button', { name: /^pay by card for/i }))
     else fireEvent.click(await screen.findByRole('button', { name: /^pay .* with bitcoin, lightning and monero for/i }))
@@ -1759,7 +1774,7 @@ describe('email-link seven-day no-card continuation', () => {
     fireEvent.click(next)
     await chooseFreeTrial()
     fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
-    await screen.findByRole('button', { name: /7-day free trial/i })
+    await screen.findByRole('radio', { name: /7-day free trial/i })
     expect(cancellationPayloads).toHaveLength(2)
     expect(cancellationPayloads[1]).toEqual({ ...cancellationPayloads[0], emailOwnershipToken: renewedProof })
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
@@ -1838,7 +1853,7 @@ describe('email-link seven-day no-card continuation', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(provider === 'none'
         ? 'Cancellation is not confirmed'
         : 'Payment creation is not yet confirmed')
-      expect(screen.queryByRole('button', { name: /7-day free trial/i })).not.toBeInTheDocument()
+      expect(screen.queryByRole('radio', { name: /7-day free trial/i })).not.toBeInTheDocument()
       expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/activate'))).toHaveLength(1)
     } finally { clock.mockRestore() }
   })
@@ -2099,7 +2114,7 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(continuation).toBeEnabled())
     fireEvent.click(continuation)
     expect(await screen.findByRole('heading', { name: /choose your free trial/i })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /7-day free trial/i }))
+    fireEvent.click(screen.getByRole('radio', { name: /7-day free trial/i }))
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
     fireEvent.click(await acknowledgePasswordKey())
 
@@ -2140,7 +2155,7 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(continuation).toBeEnabled())
     fireEvent.click(continuation)
     expect(await screen.findByRole('heading', { name: /choose your free trial/i })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /7-day free trial/i }))
+    fireEvent.click(screen.getByRole('radio', { name: /7-day free trial/i }))
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
     fireEvent.click(await acknowledgePasswordKey())
 
@@ -2257,7 +2272,7 @@ describe('email-link seven-day no-card continuation', () => {
     fireEvent.click(continuation)
 
     expect(await screen.findByText('Standard Plan')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /30-day free trial/i })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /30-day free trial/i })).toBeInTheDocument()
     expect(screen.queryByText(/€48|\/year|\/month/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Early Adopter/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/€36/)).not.toBeInTheDocument()
@@ -2344,17 +2359,17 @@ describe('email-link seven-day no-card continuation', () => {
     const continuation = await screen.findByRole('button', { name: /continue to trial options/i })
     await waitFor(() => expect(continuation).toBeEnabled())
     fireEvent.click(continuation)
-    fireEvent.click(await screen.findByRole('button', { name: /7-day free trial/i }))
+    fireEvent.click(await screen.findByRole('radio', { name: /7-day free trial/i }))
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
 
     expect(await screen.findByText(/annual terms changed/i)).toBeInTheDocument()
     expect(screen.getByText('Standard Plan')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /30-day free trial/i })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /30-day free trial/i })).toBeInTheDocument()
     expect(screen.queryByText(/€48|€36/)).not.toBeInTheDocument()
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
     expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: /7-day free trial/i }))
+    fireEvent.click(screen.getByRole('radio', { name: /7-day free trial/i }))
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
     fireEvent.click(await acknowledgePasswordKey())
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledWith(signedCheckoutIntent))

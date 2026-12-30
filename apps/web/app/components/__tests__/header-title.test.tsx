@@ -40,15 +40,15 @@ describe('Header route title', () => {
     nav.plan = null
   })
 
-  it('keeps Free account controls on one line in the fixed-height Settings header', () => {
+  it('lets the Settings title and Free controls wrap on narrow screens', () => {
     nav.plan = 'free'
     nav.pathname = '/settings'
     renderHeader('en')
     const header = screen.getByRole('banner')
     const userMenu = screen.getByRole('button', { name: 'User menu' })
     const group = Array.from(header.children).find(child => child.contains(userMenu))
-    expect(header).not.toHaveClass('max-md:h-auto')
-    expect(group).not.toHaveClass('max-md:flex-wrap')
+    expect(header).toHaveClass('max-md:h-auto', 'max-md:flex-wrap')
+    expect(group).toHaveClass('max-md:flex-wrap')
   })
 
   it('offers Premium only to Free accounts outside the store apps', () => {

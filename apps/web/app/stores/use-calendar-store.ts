@@ -252,6 +252,12 @@ export function isPendingCalendarCreate(id: string): boolean {
   return savingCreates.has(id)
 }
 
+// Optimistic edits clear the revision for subsequent writes but still refer to a saved event.
+const pendingSavedEdits = new WeakSet<CalendarEvent>()
+function trackSavedEdit(before: StoredCalendarEvent, edited: CalendarEvent) {
+  if (before.revision || pendingSavedEdits.has(before)) pendingSavedEdits.add(edited)
+}
+
 const confirmedCreates = new WeakMap<CalendarEvent, { revision: string; id: string; calendarId?: string; epoch: number }>()
 
 /** Mark a create of `tempId` as pending; call the result once the local id was replaced. */
@@ -672,6 +678,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     const updated = { ...mergeEventPatch(events[index]!, patch), updated: new Date(), revision: undefined }
     const next = [...events]
     next[index] = updated
+    trackSavedEdit(events[index]!, updated)
     set({ events: next })
 
     // Wait for a pending create (see syncTargetId); drop the sync if the account changed.
@@ -896,6 +903,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       const updatedMaster = { ...master, ...overrideFields, updated: now, revision: undefined }
       const next = [...events]
       next[masterIndex] = updatedMaster
+      trackSavedEdit(master, updatedMaster)
       set({ events: next })
       // Wait for a pending create (see syncTargetId); drop the sync if the account changed.
       const accountEpoch = getAccountEpoch()
@@ -1028,6 +1036,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         else updated.recurrenceRule = retimedRecurrenceRule(master, updated)
         const next = [...events]
         next[masterIndex] = updated
+        trackSavedEdit(master, updated)
         set({ events: next })
 
         // Wait for a pending create (see syncTargetId); drop the sync if the account changed.
@@ -1284,7 +1293,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     const { events, selectedEventId } = get()
     const open = selectedEventId ? events.find((e) => e.id === selectedEventId) : undefined
     // Only an event the server had: an offline draft gets its server id here instead.
-    const deleted = open?.revision && !remoteEvents.some((e) => e.id === open.id) ? open : undefined
+    const deleted = open && (open.revision || pendingSavedEdits.has(open)) && !remoteEvents.some((e) => e.id === open.id) ? open : undefined
     set({ events: remoteEvents, syncStatus: 'synced', ...(deleted ? { openEventDeleted: deleted } : {}) })
   },
 

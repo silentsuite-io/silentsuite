@@ -78,7 +78,10 @@ export function checkOverdue(previous: ReminderOccurrence, item: CalendarEvent |
   if (timing.absoluteAt === undefined && event.recurrenceRule) {
     const { start, end, instance } = previous.occurrence
     try {
-      const slot = expandAlarmOccurrences(event, { start, end })
+      // All-day events exclude their end. A due-only task has a single instant,
+      // so include it in the lookup even when a moved date is a zero-length event.
+      const from = task && +start === +end ? new Date(+start - 1) : start
+      const slot = expandAlarmOccurrences(event, { start: from, end })
         .find((candidate) => candidate.instance.getTime() === instance.getTime())
       if (!slot) return null
       occurrence = slot
@@ -150,9 +153,10 @@ function taskEvent(task: Task): CalendarEvent | null {
   const alarms = taskAlarms(task)
   if (!alarms.length) return null
   const properties = (task.unknownProperties ?? []).map(parseProperty)
-  const timezone = task.start_ical?.tzid
-  const allDay = task.start_ical?.kind === 'date'
-  const floating = task.start_ical?.kind === 'floating' || undefined
+  const anchor = task.start_date ? task.start_ical : task.due_ical
+  const timezone = anchor?.tzid
+  const allDay = anchor?.kind === 'date'
+  const floating = anchor?.kind === 'floating' || undefined
   const duration = !task.due_date ? properties.find(p => p.name === 'DURATION')?.value : undefined
   const durationEnd = duration && task.start_date
     ? addICalDuration(task.start_date, duration, allDay, recurrenceTimeZone({ allDay, timezone, floating }))
@@ -163,17 +167,24 @@ function taskEvent(task: Task): CalendarEvent | null {
     location: task.location ?? '', created: task.created_at, updated: task.updated_at,
     alarms, startDate, endDate: task.due_date ?? durationEnd ?? startDate,
     allDay, timezone, floating, duration: durationEnd ? duration : undefined,
-    recurrenceRule: task.start_date ? properties.find(p => p.name === 'RRULE')?.value ?? null : null,
+    recurrenceRule: task.start_date || task.due_date ? properties.find(p => p.name === 'RRULE')?.value ?? null : null,
     exceptions: properties.filter(p => p.name === 'EXDATE').flatMap(p =>
       p.value.split(',').map(value => parseICalDateValue(value, p.params.TZID ?? timezone).date)),
-    overrides: task.overrides?.map(taskOverride),
+    overrides: task.overrides?.map(block => taskOverride(block, !!task.start_date)),
   }
 }
 
 // A completed exception hides the original slot, including completion recorded by percentage.
-function taskOverride(block: string[]): string[] {
+function taskOverride(block: string[], hasStart: boolean): string[] {
   const override = fromVTodo(block.join('\r\n'))
+  // An exception changing only DUE keeps a started task's original slot.
+  // For a due-only series the moved DUE itself is the slot, with no START alarm.
   const lines = block.map(line => line.replace(/^DUE(?=[:;])/i, 'DTEND'))
+  if (!override.start_date && override.due_date) {
+    const anchor = hasStart ? 'RECURRENCE-ID' : 'DUE'
+    const slot = block.find(line => line.toUpperCase().split(/[;:]/, 1)[0] === anchor)
+    if (slot) lines.splice(1, 0, 'DTSTART' + slot.slice(anchor.length))
+  }
   lines[0] = 'BEGIN:VEVENT'
   lines[lines.length - 1] = 'END:VEVENT'
   if (override.completed) lines.splice(1, 0, 'STATUS:CANCELLED')

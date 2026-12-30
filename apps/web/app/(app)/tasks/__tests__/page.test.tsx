@@ -1565,6 +1565,19 @@ describe('TasksPage tasks in a list shared read-only', () => {
     expect(storeMock.taskState.deleteTask).not.toHaveBeenCalled()
   })
 
+  it('lets the keyboard finish composing a task title before Enter saves it', () => {
+    storeMock.taskState.tasks = [taskFixture({ id: 'rw', title: 'Own task', listId: 'work' })]
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit task' }))
+    const field = within(screen.getByRole('dialog', { name: 'Edit Task' })).getByPlaceholderText('Task title')
+    fireEvent.change(field, { target: { value: 'Renamed' } })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 })
+    expect(storeMock.taskState.updateTask).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(storeMock.taskState.updateTask).toHaveBeenCalledTimes(1)
+  })
+
   it('disables Save in the full editor once its list turns read-only', () => {
     storeMock.taskState.tasks = [taskFixture({ id: 'rw', title: 'Own task', listId: 'work' })]
     const view = renderWithIntl(<TasksPage />)

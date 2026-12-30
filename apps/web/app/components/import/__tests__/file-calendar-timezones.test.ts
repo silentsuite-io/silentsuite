@@ -40,3 +40,14 @@ describe('file time zone preservation', () => {
   })
 
 })
+
+it('keeps valid siblings in a guided import when a zoned date lacks seconds', async () => {
+  const { qualifyCalendarFile } = await import('../calendar-matches')
+  const parsed = parseVCalendar(['BEGIN:VCALENDAR', 'BEGIN:VEVENT', 'UID:bad',
+    'DTSTART;TZID=Europe/Berlin:20261117T1000', 'END:VEVENT', 'BEGIN:VEVENT', 'UID:good',
+    'DTSTART:20261117T100000Z', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
+  const events = await qualifyCalendarFile(parsed, 'meetings.ics', 'Meetings')
+  expect(events[0]?.importError).toBeTruthy()
+  expect(events[1]?.uid).toBe('good')
+  expect(events[1]?.importError).toBeUndefined()
+})

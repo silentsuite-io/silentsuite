@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { GuidePicker, useGuidePicker } from './GuidePicker'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -32,24 +33,6 @@ import { importOutcome, startImportReport } from '@/app/lib/import-report'
 
 function isImportIncomplete(err: unknown): err is ImportIncompleteError {
   return err instanceof Error && err.name === 'ImportIncompleteError'
-}
-
-/** Only acknowledged tasks count as imported; an unconfirmed one may still exist remotely. */
-function incompleteImportMessage(saved: number, unsaved: number, uncertain: boolean): string {
-  const total = saved + unsaved
-  if (uncertain) {
-    return `Imported ${saved} of ${total} tasks. The other ${unsaved} weren't confirmed as saved and are listed below. If the connection dropped, some may already be saved, so check your list before importing them again.`
-  }
-  if (saved === 0) return `None of the ${total} tasks were saved. They're listed below so you can import them again.`
-  return `Imported ${saved} of ${total} tasks. The other ${unsaved} weren't saved and are listed below so you can import them again.`
-}
-
-/** What a file says that its tasks cannot carry; null when everything is kept. */
-function notKeptMessage(separated: number, incomplete: number): string | null {
-  return [
-    separated > 0 && `${separated} changed ${separated === 1 ? 'date of a repeating task becomes a separate task' : 'dates of repeating tasks become separate tasks'}.`,
-    incomplete > 0 && `${incomplete} ${incomplete === 1 ? 'task has' : 'tasks have'} a repeat rule, reminder or other detail that can't be kept.`,
-  ].filter(Boolean).join(' ') || null
 }
 
 interface TaskImportProps {
@@ -104,14 +87,13 @@ function parseTodoistCsv(csv: string): VTodo[] {
 
     const cols = parseCSVLine(line)
     const content = cols[contentIdx] ?? ''
-    if (!content) continue
-
     // Skip section headers and layout settings
     const type = typeIdx !== -1 ? cols[typeIdx]?.toLowerCase() : ''
     if (type === 'section' || type === 'meta') {
       commented = undefined
       continue
     }
+    if (!content) continue
     // A note row is a comment on the task above it, so it goes into that task's description.
     if (type === 'note') {
       if (commented) commented.description = [commented.description, content].filter(Boolean).join('\n\n')
@@ -234,6 +216,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
   const [fileSelection, setFileSelection] = useState(0)
   const [googleLists, setGoogleLists] = useState<GoogleTaskList[]>([])
   const picker = useGuidePicker()
+  const t = useTranslations('TaskFile')
   const { ask, dialog } = useImportChoice('tasks')
   const [tasks, setTasks] = useState<Task[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -284,6 +267,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
     const current = () => token === selection.current && isCurrentAccountEpoch(epoch)
     try {
       const allTasks: Task[] = []
+      const sources = new Map<string, string>()
       let separated = 0
       let incomplete = 0
       for (const file of files) {
@@ -293,26 +277,40 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
           return
         }
         const text = await readImportText(file)
-        if (file.name.endsWith('.csv')) {
-          allTasks.push(...await assignImportUids(parseTodoistCsv(text).map((todo) => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo) }))))
-        } else {
-          const found = tasksFromFile(text)
-          separated += found.filter((entry) => entry.separated).length
-          incomplete += found.filter((entry) => entry.incomplete).length
-          allTasks.push(...await assignImportUids(found.map(({ task, text: source }) => ({ item: task, text: source }))))
+        const entries = file.name.endsWith('.csv')
+          ? parseTodoistCsv(text).map(todo => ({ item: taskFromVTodo(todo), text: JSON.stringify(todo), separated: false, incomplete: false }))
+          : tasksFromFile(text).map(({ task, text, separated, incomplete }) => ({ item: task, text, separated, incomplete }))
+        const assigned = await assignImportUids(entries)
+        if (!current()) return
+        // IDs are stable per file. A collision across files says nothing about what was saved.
+        for (const [index, task] of assigned.entries()) {
+          const key = itemKey(task)
+          const { text: source, separated: split, incomplete: lost } = entries[index]!
+          if (sources.has(key)) {
+            if (sources.get(key) === source) continue
+            setError(t('conflict'))
+            return
+          }
+          sources.set(key, source)
+          if (split) separated++
+          if (lost) incomplete++
+          allTasks.push(task)
         }
       }
       if (!current()) return
       if (allTasks.length === 0) {
-        setError('No tasks found in the selected file(s).')
+        setError(t('empty'))
         return
       }
       setTasks(allTasks)
-      setNotKeptNotice(notKeptMessage(separated, incomplete))
+      setNotKeptNotice([
+        separated > 0 && t('separated', { count: separated }),
+        incomplete > 0 && t('incomplete', { count: incomplete }),
+      ].filter(Boolean).join(' ') || null)
     } catch {
-      if (current()) setError('Failed to parse the file. Please make sure it is a valid .ics or .csv file.')
+      if (current()) setError(t('invalid'))
     }
-  }, [epoch, reset])
+  }, [epoch, reset, t])
 
   const handleImport = useCallback(async () => {
     if (!isCurrentAccountEpoch(epoch) || (destination && !destination.current())) return
@@ -325,8 +323,10 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
       const etebase = useEtebaseStore.getState()
       const listId = etebase.resolveCollectionUid('tasks', selectedListId)
       const targets = new Map<string, TaskImportMatch | null>()
+      const ambiguous = new Set<string>()
       const stored = listId && await etebase.readCollectionUids('tasks', listId, report.facts, (key, id, etag) => {
         // More than one server item with this key is ambiguous. Never pick one to overwrite.
+        if (targets.has(key)) ambiguous.add(key)
         targets.set(key, targets.has(key) || !id || !etag ? null : { id, etag })
       })
       const current = () => isCurrentAccountEpoch(epoch)
@@ -348,6 +348,11 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
       const matches = unique.filter(task => stored.has(itemKey(task)))
       const choice = matches.length ? await ask(matches.length) : 'skip'
       if (!choice) return
+      if (current() && choice === 'update' && matches.some(task => ambiguous.has(itemKey(task)))) {
+        report.finish('not_saved')
+        setError(t('ambiguous'))
+        return
+      }
       if (!current() || (choice === 'update' && matches.some(task => !targets.get(itemKey(task))))) {
         report.finish('not_saved')
         failSave(RECONCILE_FAILED_MESSAGE)
@@ -367,7 +372,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
       // After a partial save, keep only the retry set, never the original source selection.
       setGoogleLists([])
       const skipped = tasks.length - pending.length
-      if (skipped > 0) setSkippedNotice(`${skipped} already imported ${skipped === 1 ? 'task was' : 'tasks were'} skipped.`)
+      if (skipped > 0) setSkippedNotice(t('skipped', { count: skipped }))
       if (pending.length === 0) {
         report.finish('saved')
         setTasks([])
@@ -384,14 +389,16 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
         report.finish(importOutcome(err.saved, err.unsaved.length, err.uncertain))
         const unsaved = new Set(err.unsaved)
         setTasks(pending.filter((_, position) => unsaved.has(position)))
-        failSave(incompleteImportMessage(err.saved, err.unsaved.length, err.uncertain))
+        failSave(t(err.uncertain ? 'uncertain' : err.saved ? 'partial' : 'none', {
+          saved: err.saved, total: err.saved + err.unsaved.length, unsaved: err.unsaved.length,
+        }))
       } else {
         failSave('An error occurred while importing tasks. Please try again.')
       }
     } finally {
       setIsImporting(false)
     }
-  }, [epoch, ask, tasks, importTasks, onImportComplete, selectedListId, failSave, destination])
+  }, [epoch, ask, tasks, importTasks, onImportComplete, selectedListId, failSave, destination, t])
 
   const handleCreateList = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('tasks', name, color)

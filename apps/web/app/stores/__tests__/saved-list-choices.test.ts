@@ -810,3 +810,16 @@ it.each(DEVICE_AND_TAB)('keeps hidden calendars, the default one and label color
   expect(reloaded.calendars.choices()).toEqual(CHOSEN)
   expect(reloaded.labelColors.getState().colors).toEqual({ synthetic: '#ef4444' })
 })
+
+it('clears unowned calendar and label names at a new custom login', async () => {
+  const page = await loadPage()
+  const keys = ['silentsuite-calendar-lists', 'silentsuite-label-colors']
+  for (const storage of [localStorage, sessionStorage]) {
+    for (const key of keys) storage.setItem(key, JSON.stringify({ state: { previous: 'Account A' } }))
+  }
+  await page.auth.getState().login(USERS.B.email, 'synthetic-password', CUSTOM_SERVER)
+  expect(page.auth.getState().user?.id).toBe('self-hosted')
+  for (const storage of [localStorage, sessionStorage]) {
+    for (const key of keys) expect(storage.getItem(key) ?? '').not.toContain('Account A')
+  }
+})

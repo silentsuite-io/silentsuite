@@ -92,14 +92,6 @@ export function getMonthWeekCount(date: Date, firstDayOfWeek = 1): number {
 }
 
 /**
- * Month chips shown per day, from the height each week row actually gets.
- * A six-week month on a 1280x720 laptop leaves roughly 580px for the grid,
- * about 97px per row: three compact chips fit under the date header, four
- * would clip. Five- and four-week months get taller rows in the same pane
- * and keep four. The "+n more" affordance overlays the cell corner, so it
- * never needs a row of its own. An unmeasured pane keeps four.
- */
-/**
  * First-row content heights, measured in the browser from globals.css.
  * The first week row is the tallest case because it carries the weekday
  * names above the date. Compact: 2px padding, 27px header, then chips on
@@ -115,6 +107,14 @@ export const MONTH_REGULAR_CHIP_PITCH_PX = 26
 /** Margin kept below the last chip so font rendering differences cannot spill. */
 export const MONTH_ROW_SAFETY_MARGIN_PX = 8
 
+/**
+ * Month chips shown per day, from the height each week row actually gets.
+ * A six-week month on a 1280x720 laptop leaves roughly 580px for the grid,
+ * about 97px per row: three compact chips fit under the date header, four
+ * would clip. Five- and four-week months get taller rows in the same pane
+ * and keep four. The "+n more" affordance overlays the cell corner, so it
+ * never needs a row of its own. An unmeasured pane keeps four.
+ */
 export function getMonthEventsPerDay(availableHeight = 0, weekCount = 6, maxEvents = 4, fontScale = 1): number {
   if (availableHeight <= 0 || weekCount <= 0) return maxEvents
   const rowHeight = availableHeight / weekCount
@@ -153,13 +153,6 @@ export function getMonthDensity(availableHeight = 0, weekCount = 6, fontScale = 
   return availableHeight / weekCount < regularFourChipRow ? 'compact' : undefined
 }
 
-/**
- * Compact visual label for the month "+n more" button. Schedule-X renders
- * the full translation ("+ 4 more", "+ 4 weitere"), which is wide enough
- * to cover the date when the sidebar narrows the cells. The button keeps
- * its full aria-label for screen readers; only the visible text shrinks.
- * Returns null when there is no count to compact.
- */
 interface CompactMoreEventsButton {
   getAttribute(name: string): string | null
   setAttribute(name: string, value: string): void
@@ -189,6 +182,13 @@ export function syncCompactMoreEventsLabel(button: CompactMoreEventsButton): voi
   }
 }
 
+/**
+ * Compact visual label for the month "+n more" button. Schedule-X renders
+ * the full translation ("+ 4 more", "+ 4 weitere"), which is wide enough
+ * to cover the date when the sidebar narrows the cells. The button keeps
+ * its full aria-label for screen readers; only the visible text shrinks.
+ * Returns null when there is no count to compact.
+ */
 export function getCompactMoreEventsLabel(text: string): string | null {
   // Localized counts use localized digits (Bengali, Arabic-Indic, and so
   // on), sometimes with grouping separators. Keep the digits as rendered.

@@ -120,6 +120,7 @@ function formatEventPreviewDate(dtstart: string, tzid?: string): string {
   // Timed: convert via parseICalDateValue so TZID is honoured
   try {
     const { date } = parseICalDateValue(dtstart, tzid)
+    if (!Number.isFinite(date.getTime())) return dtstart
     const zone = tzid ? resolveTimeZone(tzid) : undefined
     return date.toLocaleString(undefined, {
       ...(tzid && !zone ? { timeZone: 'UTC' } : {}),

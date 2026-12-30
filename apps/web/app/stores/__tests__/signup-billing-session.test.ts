@@ -164,7 +164,7 @@ describe('signup Billing session boundary', () => {
     await waitFor(() => expect(continueToOptions).toBeEnabled())
     fireEvent.click(continueToOptions)
     const choose = async () => {
-      fireEvent.click(await screen.findByRole('button', { name: /7-day free trial/i }))
+      fireEvent.click(await screen.findByRole('radio', { name: /7-day free trial/i }))
       fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
       // No review screen: the password-loss acknowledgement gates the only creation step.
       const action = await screen.findByRole('button', { name: /continue to your workspace/i })

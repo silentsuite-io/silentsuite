@@ -654,7 +654,7 @@ function storedForm(form: TimeForm): CalendarEvent['overridesForm'] {
  * override's RECURRENCE-ID moves with its slot, by the same steps as the series' EXDATEs, so a date
  * keeps its own guests (or its emptied list) instead of naming a slot the series no longer has.
  * Only that line is rewritten; the date's own DTSTART and fields stay. Undefined when nothing
- * moved or the series changed between dates and times (the existing form handling applies).
+ * moved. A split can also give an all-day slot a time in the continuation.
  *
  * With `move` (one of the series' days moved) each date follows its own day. When two of them fall
  * together the one that stayed keeps its changes, and a cancelled date cancels no other.
@@ -666,8 +666,9 @@ export function overridesMovedWith(
   fixedDates?: ReadonlySet<number>,
 ): Pick<CalendarEvent, 'overrides' | 'overridesForm'> | undefined {
   if (!before.overrides?.length) return undefined;
-  if (before.allDay !== after.allDay) return undefined;
-  let moved = false;
+  const changedForm = before.allDay !== after.allDay;
+  if (changedForm && (!fixedDates || !before.allDay)) return undefined;
+  let moved = changedForm;
   /** With `move`: the override kept for each slot, by its instant. */
   const kept = new Map<number, number>();
   const dropped = new Set<number>();

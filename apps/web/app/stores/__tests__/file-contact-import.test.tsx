@@ -626,3 +626,15 @@ it('stops guided contact uploads when the list pauses after the first batch', as
   expect(server.attempts).toHaveLength(1)
   expect(error).toMatchObject({ saved: 20, unsaved: [20], uncertain: false })
 })
+
+it('stops duplicate detection when the collection key check fails', async () => {
+  setup()
+  const core = await import('@silentsuite/core')
+  const read = vi.spyOn(core, 'getCollection').mockRejectedValueOnce(new core.CollectionKeyPinError())
+  try {
+    expect(await useEtebaseStore.getState().readCollectionUids('contacts', 'col-1')).toBeNull()
+    expect(read).toHaveBeenCalledWith(useEtebaseStore.getState().account, 'col-1')
+  } finally {
+    read.mockRestore()
+  }
+})

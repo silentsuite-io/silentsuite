@@ -179,7 +179,8 @@ function parseUntil(value: string, zone: Zone): number {
   const day = parseInt(clean.slice(6, 8), 10);
 
   if (clean.length <= 8) {
-    return zone.fromCivil(Date.UTC(year, month, day));
+    // A date-only limit includes the whole local day, even for an imported timed series.
+    return zone.fromCivil(Date.UTC(year, month, day, 23, 59, 59));
   }
 
   const hour = parseInt(clean.slice(9, 11), 10);
@@ -472,12 +473,12 @@ export function moveRecurrence(
   }
   let extra: number[] = [];
   if (several) {
-    // Only near the two ends can the rule name a day whose original lies outside the series.
+    // A finite series can also gain dates inside the range, e.g. moving the 31st to the 28th.
     const lead = start + Math.max(0, days, others) + 7;
     const tail = old.at(-1)! + Math.min(0, days, others) - 7;
     const generated = datesOf(endless, first, first, finite ? last : lead);
     const known = new Set(sorted);
-    extra = generated.filter((day) => !known.has(day) && (day < lead || day > tail)).map((day) => day * DAY_MS + newTime);
+    extra = generated.filter((day) => !known.has(day) && (finite || day < lead || day > tail)).map((day) => day * DAY_MS + newTime);
     // COUNT also counts removed dates. Dates that fell together are made up for at the end.
     if (Number.isFinite(count)) parts = withPart(parts, 'COUNT', String(generated.length + old.length - sorted.length));
   }

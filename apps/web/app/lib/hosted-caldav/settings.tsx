@@ -48,8 +48,9 @@ function AccountSetting() {
   const t = useTranslations('ConnectedCalendars')
   const session = useHostedSession()
   const enabled = useHostedEnabled(session)
-  const lacks = useOwnServerLacks(enabled ? session : null, askSources)
-  const shown = !!session && enabled && !lacks
+  const known = !!session && hadConnections(session)
+  const lacks = useOwnServerLacks(enabled && !known ? session : null, askSources)
+  const shown = !!session && enabled && (known || !lacks)
   useEffect(() => {
     if (!shown) return
     const followLink = () => {
@@ -163,7 +164,7 @@ function Connections({ session }: { session: HostedSession }) {
 
   return <div className="space-y-3 text-sm">
     {status && !status.enabled && <p>{status.premiumRequired
-      ? t('needsPremium') : t('unavailable')}{' '}{canWrite ? t('canDisconnect') : t('readOnly')}</p>}
+      ? t('needsPremium') : t('unavailable')}{status.sources.length > 0 && <> {canWrite ? t('canDisconnect') : t('readOnly')}</>}</p>}
     {status?.sources.map((source) => {
       const label = source.label || 'Calendar ' + source.sourceId.slice(0, 8)
       const paused = source.state === 'paused'

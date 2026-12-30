@@ -4,12 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 interface Fake { serverUrl: string; authToken: string | null; refreshToken: string | null; fp: string }
 const save = (a: Fake) => JSON.stringify({ serverUrl: a.serverUrl, authToken: a.authToken, refreshToken: a.refreshToken, fp: a.fp })
 
-const store = vi.hoisted(() => ({ saved: null as string | null, writes: 0 }))
+const store = vi.hoisted(() => ({ saved: null as string | null, writes: 0, afterRestore: vi.fn(), afterWrite: vi.fn() }))
 const refreshSession = vi.hoisted(() => vi.fn())
 
 vi.mock('@silentsuite/core', () => ({
   getAccountFingerprint: (a: Fake) => a.fp,
-  restoreSession: async (_s: string, saved: string) => ({ ...JSON.parse(saved) }),
+  restoreSession: async (_s: string, saved: string) => { store.afterRestore(); return JSON.parse(saved) },
   saveSession: async (a: Fake) => save(a),
   sessionRefreshToken: (a: Fake) => a.refreshToken || null,
   refreshSession,
@@ -22,6 +22,7 @@ vi.mock('@/app/lib/secure-storage', () => ({
     if (!current() || store.saved !== expected) return false
     store.saved = next
     store.writes += 1
+    store.afterWrite()
     return true
   },
 }))
@@ -90,6 +91,22 @@ describe('binding to the sign-in', () => {
     bindSessionAccount(mine as never)
     store.saved = save(account('renewed-elsewhere', 'h'.repeat(43)))
     await expect(renew(mine)).resolves.toBe('renewed-elsewhere')
+  })
+
+  it.each(['restore', 'write'])('stops a retry when sign-in changes during %s', async phase => {
+    const mine = account()
+    if (phase === 'restore') {
+      store.saved = save(account('rotated'))
+      store.afterRestore.mockImplementationOnce(signOutAndBackIn)
+    } else {
+      refreshSession.mockResolvedValue({ token: 'new-token', refreshToken: 'h'.repeat(43) })
+      store.afterWrite.mockImplementationOnce(signOutAndBackIn)
+    }
+    const send = vi.fn(async () => new Response(null, { status: 401 }))
+    await fetchWithSessionRenewal(mine as never, send)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(mine.authToken).toBe('old-token')
+    expect(JSON.parse(store.saved!).authToken).toBe('next-sign-in')
   })
 
   it('does not re-send a direct request whose 401 arrives after sign-out and a new sign-in', async () => {

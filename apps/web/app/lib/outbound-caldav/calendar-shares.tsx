@@ -3,7 +3,7 @@
 import { ShareNotice } from './share-focus'
 
 import { useEffect, useRef, useState } from 'react'
-import { listSources, openHostedScope, useHostedEnabled } from '../hosted-caldav/client'
+import { HostedError, listSources, openHostedScope, useHostedEnabled } from '../hosted-caldav/client'
 import { normalizeCalendarColor } from './calendar-colors'
 import { calendarName, CalendarNameNotice, CalendarColorNotice } from './calendar-names'
 import { approvalV2, sameScope, sourceKey, type CalendarGrant, type CalendarSource, type CredentialsV2,
@@ -26,14 +26,17 @@ function access(s: Selection) {
   return s.accessLevel === 'read_write' ? 'Full access' : 'Read only'
 }
 
-async function choices(session: Session, scope: Scope, hosted: boolean) {
+async function choices(session: Session, scope: Scope, hosted: boolean, onUnavailable?: () => void) {
   const calendars: Calendar[] = []
   if (hosted) {
     const read = openHostedScope(session, 'read')
     scope.signal.addEventListener('abort', read.close)
     try {
       // Connected calendars are optional. resolve() still rejects a missing selected source.
-      const result = await listSources(read).catch(() => undefined)
+      const result = await listSources(read).catch((error) => {
+        if (!scope.signal.aborted && error instanceof HostedError && error.status === 503) onUnavailable?.()
+        return undefined
+      })
       read.assertCurrent()
       if (result?.enabled) for (const s of result.sources) {
         if (s.state !== 'active' || s.label === null || s.stale || !s.rights.includes('read') || !s.lastSuccess ||
@@ -109,6 +112,7 @@ function Disclosure({ selection }: { selection: Selection }) {
 
 export function CalendarShareForm({ namesEnabled, colorsEnabled, paused, session, onBusy }: { namesEnabled: boolean; colorsEnabled: boolean; paused: boolean; session: Session; onBusy: (busy: boolean) => void }) {
   const hosted = useHostedEnabled(session)
+  const [unavailable, setUnavailable] = useState(false)
   const [calendars, setCalendars] = useState<Calendar[]>()
   const [level, setLevel] = useState('availability')
   const [picked, setPicked] = useState<string[]>([])
@@ -127,13 +131,14 @@ export function CalendarShareForm({ namesEnabled, colorsEnabled, paused, session
   useEffect(() => {
     if (waitingForConnection) return
     const scope = openOwnerScope(session, 'write')
+    setUnavailable(false)
     setCalendars(undefined)
     setBusy(false)
     setError('')
     setConsent(false)
     setPicked([])
     setDestination('')
-    void choices(session, scope, hosted).then((list) => {
+    void choices(session, scope, hosted, () => setUnavailable(true)).then((list) => {
       if (!scope.signal.aborted) setCalendars(list)
     }).catch(() => { if (!scope.signal.aborted) setError('Could not load calendars.') })
     return () => { scope.close(); pending.current?.close(); pending.current = null }
@@ -185,6 +190,7 @@ export function CalendarShareForm({ namesEnabled, colorsEnabled, paused, session
     <button type="button" className={primary} onClick={() => setCredentials(undefined)}>Done</button>
   </ShareNotice>
   return <div className={card}>
+    {unavailable && <p role="status">Connected calendars could not be refreshed.</p>}
     <fieldset disabled={paused || busy || !calendars?.length} className="min-w-0 space-y-3" onChange={() => setConsent(false)}>
       <label className="block">Access<select className={field} value={level}
         onChange={(e) => { setLevel(e.target.value); setPicked([]); setDestination('') }}>

@@ -327,11 +327,13 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
       if (!isAccountOwner(owner)) throw accountChanged()
       // Keep it where this sign-in was allowed to keep it: on the device only for
       // a local server or a device Billing confirmed as remembered.
-      await secureSet('etebase_session', newSession, { persist: mode === 'local' || user?.rememberDevice === true, owner: mode === 'local' ? null : user?.id ?? null })
+      await secureSet('etebase_session', newSession, {
+        persist: mode === 'local' || user?.rememberDevice === true,
+        owner: mode === 'local' ? null : user?.id ?? null,
+        current: () => isAccountOwner(owner),
+      })
       if (!isAccountOwner(owner)) {
-        // The write cannot be cancelled once started. Remove it only if it is
-        // still the stored value, so a newer account's later write survives;
-        // a newer value this write already replaced cannot be restored here.
+        // A write already committed before the switch can only be removed if still ours.
         await secureRemoveIfEqual('etebase_session', newSession)
         throw accountChanged()
       }
@@ -350,7 +352,7 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
             if (!isAccountOwner(owner)) throw accountChanged()
             return fetch(`${BILLING_API_URL}/account/password`, {
               method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
               body: JSON.stringify({ etebaseLinkProof, rememberDevice: user?.rememberDevice === true }),
               credentials: 'include',
             })
