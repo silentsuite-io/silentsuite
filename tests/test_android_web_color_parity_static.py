@@ -939,6 +939,7 @@ def test_immutable_assets_and_runtime_ledger_ownership_are_exact():
     ledger = json.loads(source("android/scripts/focused-runtime-ledger-v1.json"))
     color_class = "io.silentsuite.sync.ui.ColorParityRuntimeTest"
     assert sorted(ledger["classes"][color_class]) == [
+        "aQuestionStaysReadableWhenTheResourcesFallBackToTheOtherTheme",
         "dayNightRolesRecreateDeterministically",
         "repeatedInsetDispatchIsIdempotentAndDoesNotMoveContent",
         "systemBarProtectionMatchesApiAndInsets",
