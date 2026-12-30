@@ -275,8 +275,8 @@ def lock_user_info(user_id: int) -> UserInfo:
 @django_db_cleanup_decorator
 def login_email_request(
     request: Request,
-    body: bytes = Depends(raw_request_body),
     user: UserType = Depends(get_authenticated_user),
+    body: bytes = Depends(raw_request_body),
 ):
     """Start a login change from a msgpack `{response, signature}` signed like change_password."""
     invalid_signature = login_email_error(status.HTTP_401_UNAUTHORIZED, "invalid_signature")

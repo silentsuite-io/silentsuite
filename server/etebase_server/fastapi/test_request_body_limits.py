@@ -280,7 +280,7 @@ def test_declared_oversize_rejected_without_receiving_body(prod_app, settings, o
     "case",
     [
         pytest.param("auth", id="auth-login-challenge"),
-        pytest.param("default", id="default-item-batch-unauthenticated"),
+        pytest.param("default", id="default-item-batch-authenticated"),
     ],
 )
 def test_streamed_overflow_stops_receiving_and_never_decodes(prod_app, settings, owner, case):
@@ -299,12 +299,15 @@ def test_streamed_overflow_stops_receiving_and_never_decodes(prod_app, settings,
         chunks = _split(body, 256 * KIB)
     expected_deliveries = _overflow_delivery(chunks, limit)
 
+    headers = [("content-type", "application/msgpack"), ("accept", "application/msgpack")]
+    if case == "default":
+        headers.append(("authorization", f"Token {owner.token}"))
     with patch.object(msgpack_module, "msgpack_decode", wraps=msgpack_module.msgpack_decode) as decode_spy:
         result = _asgi(
             prod_app,
             "POST",
             path,
-            [("content-type", "application/msgpack"), ("accept", "application/msgpack")],
+            headers,
             chunks,
         )
 
@@ -313,6 +316,26 @@ def test_streamed_overflow_stops_receiving_and_never_decodes(prod_app, settings,
     assert result.deliveries == expected_deliveries, "receiving must stop at the fragment that crosses the limit"
     assert decode_spy.call_count == 0, "an oversize body must never reach the msgpack decoder"
     assert _code(result.body) == "request_too_large"
+
+
+@pytest.mark.parametrize("authorization", [None, "Token invalid"])
+@pytest.mark.parametrize("path,media", [
+    (f"{COLLECTION_PREFIX}/list_multi/", "application/msgpack"),
+    (f"{COLLECTION_PREFIX}/list_multi/", "application/json"),
+    ("/api/v1/invitation/outgoing/", "application/msgpack"),
+    (f"{AUTH_PREFIX}/change_password/", "application/msgpack"),
+    ("/api/v1/hosted-plan/", "application/json"),
+    ("/api/v1/billing/login-email/request/", "application/msgpack"),
+    ("/api/v1/billing/deletion/authorize/", "application/msgpack"),
+])
+def test_session_precedes_body_delivery(prod_app, path, media, authorization):
+    headers = [("content-type", media)]
+    if authorization:
+        headers.append(("authorization", authorization))
+    result = _asgi(prod_app, "POST", path, headers, [b"{}", b" "])
+    assert result.exception is None, result.exception
+    assert result.status in (401, 403)
+    assert result.deliveries == 0
 
 
 def test_false_small_content_length_counts_actual_bytes(prod_app):

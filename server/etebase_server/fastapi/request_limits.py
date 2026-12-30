@@ -13,6 +13,7 @@ import typing as t
 from django.conf import settings
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.types import Message
 
@@ -75,6 +76,26 @@ def bounded_request(
     return Request(request.scope, bounded_receive)
 
 
+def needs_session_before_body(route: APIRoute) -> bool:
+    """FastAPI parses declared bodies before resolving even nested dependencies."""
+    from .dependencies import get_auth_data, get_authenticated_user
+
+    def requires_session(node):
+        return node.call in (get_auth_data, get_authenticated_user) or any(
+            requires_session(child) for child in node.dependencies
+        )
+
+    return route.body_field is not None and requires_session(route.dependant)
+
+
+async def check_body_session(request: Request) -> None:
+    from .dependencies import check_upload_session, token_scheme
+
+    # Keep the normal dependency too. A session can change during an upload.
+    token = await token_scheme(request)
+    await run_in_threadpool(check_upload_session, token)
+
+
 class BoundedBodyRoute(APIRoute):
     """An APIRoute with the authentication-tier body limit and FastAPI's JSON error responses."""
 
@@ -82,9 +103,13 @@ class BoundedBodyRoute(APIRoute):
 
     def get_route_handler(self) -> t.Callable:
         handler = super().get_route_handler()
+        check_session = needs_session_before_body(self)
 
         async def bounded_handler(request: Request):
             limit = getattr(settings, self.limit_setting)
-            return await handler(bounded_request(request, limit, json_too_large, json_invalid_length))
+            request = bounded_request(request, limit, json_too_large, json_invalid_length)
+            if check_session:
+                await check_body_session(request)
+            return await handler(request)
 
         return bounded_handler

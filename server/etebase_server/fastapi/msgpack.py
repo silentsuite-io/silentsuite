@@ -13,8 +13,10 @@ from .request_limits import (
     AUTH_LIMIT_SETTING,
     DEFAULT_LIMIT_SETTING,
     bounded_request,
+    check_body_session,
     msgpack_invalid_length,
     msgpack_too_large,
+    needs_session_before_body,
 )
 from .utils import msgpack_decode, msgpack_encode
 
@@ -76,9 +78,13 @@ class MsgpackRoute(APIRoute):
         )
 
     def get_route_handler(self) -> t.Callable:
+        check_session = needs_session_before_body(self)
+
         async def custom_route_handler(request: Request) -> Response:
             limit = getattr(settings, self.limit_setting)
             request = bounded_request(request, limit, msgpack_too_large, msgpack_invalid_length)
+            if check_session:
+                await check_body_session(request)
             content_type = request.headers.get("Content-Type")
             if content_type is not None:
                 try:

@@ -96,6 +96,9 @@ class TestLoginChallenge:
             assert first["version"] == second["version"] == 1
             assert len(first["salt"]) == 32
             assert first["salt"] == second["salt"]
+            # Fullwidth letters normalize to the same stored login.
+            _, equivalent = login_challenge(auth_client, chr(ord(name[0]) + 0xFEE0) + name[1:])
+            assert first["salt"] == equivalent["salt"]
             assert first["challenge"] != second["challenge"]
             salts.add(first["salt"])
             sizes.add(len(first["challenge"]))
@@ -347,9 +350,12 @@ class TestSignup:
         assert decode_response(response)["code"] == "user_exists"
 
     @override_settings(ETEBASE_CREATE_USER_FUNC="etebase_server.django.utils.create_user_blocked")
+    @pytest.mark.parametrize("taken", [False, True])
     def test_disabled_signup_returns_403_without_writes_or_traceback(
-        self, auth_client, login_pubkey, encryption_pubkey, user_salt
+        self, auth_client, login_pubkey, encryption_pubkey, user_salt, user_factory, taken
     ):
+        if taken:
+            user_factory(username="test_user_closed")
         # ETEBASE_DISABLE_SIGNUP selects this callback at settings startup.
         # Resolve it afresh because the production AppSettings caches callbacks.
         callback = AppSettings("ETEBASE_").CREATE_USER_FUNC

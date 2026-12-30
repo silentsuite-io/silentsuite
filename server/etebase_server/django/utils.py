@@ -33,5 +33,8 @@ def create_user(context: CallbackContext, *args, **kwargs) -> UserType:
     return User.objects.create_user(*args, **kwargs)
 
 
+SIGNUP_DISABLED = "Signup is disabled for this server. Please refer to the README for more information."
+
+
 def create_user_blocked(*args, **kwargs):
-    raise PermissionDenied("Signup is disabled for this server. Please refer to the README for more information.")
+    raise PermissionDenied(SIGNUP_DISABLED)

@@ -102,7 +102,7 @@ def fresh(row):
 
 @router.post("/authorize/")
 @django_db_cleanup_decorator
-def authorize(request: Request, body: bytes = Depends(raw_request_body), auth: AuthData = Depends(get_auth_data)):
+def authorize(request: Request, auth: AuthData = Depends(get_auth_data), body: bytes = Depends(raw_request_body)):
     admission()
     if mfa_service.login_rate_limit(request, "delete", f"user:{auth.user.pk}"):
         raise HTTPException(429, "Too many attempts")
