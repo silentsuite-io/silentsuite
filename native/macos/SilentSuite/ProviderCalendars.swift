@@ -46,10 +46,13 @@ struct ProviderCalendars: View {
     private var sources: some View {
         ForEach(calendars, id: \.id) { calendar in
             if let provider = calendar.provider {
-                row(calendar, provider)
-                if let replica = provider.replica {
-                    ForEach(replica.proposals.indices, id: \.self) { index in
-                        proposal(replica.proposals[index])
+                // Proposal indices are unique only within their calendar.
+                VStack(alignment: .leading, spacing: 6) {
+                    row(calendar, provider)
+                    if let replica = provider.replica {
+                        ForEach(replica.proposals.indices, id: \.self) { index in
+                            proposal(replica.proposals[index])
+                        }
                     }
                 }
             }

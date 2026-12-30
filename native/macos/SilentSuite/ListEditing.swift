@@ -175,7 +175,12 @@ struct ListNameField: View {
                 .padding(.top, calendar && !adding ? 4 : 0)
                 .accessibilityIdentifier("list-name")
                 .focused($focused)
-                .onAppear { focused = true }
+                .task(id: field.id) {
+                    // The actions menu restores focus as it dismisses.
+                    await Task.yield()
+                    guard !Task.isCancelled, editing.field?.id == field.id else { return }
+                    focused = true
+                }
                 .onSubmit {
                     guard editing.field?.id == field.id else { return }
                     if field.list != nil || !field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

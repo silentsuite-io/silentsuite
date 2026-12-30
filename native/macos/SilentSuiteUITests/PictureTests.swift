@@ -732,6 +732,7 @@ final class PictureTests: AppTestCase {
         XCTAssertTrue(app.windows.buttons["Discard"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         take("app-question")
         choose("Discard", in: app)
+        XCTAssertTrue(app.windows.buttons["Discard"].firstMatch.waitForNonExistence(timeout: 5))
         func takeReplica(width: Int) {
             app.typeKey("1", modifierFlags: [.command, .option])
             changeAccount(to: "replica", server: "https://sync.example.com", shows: nil, in: app)
@@ -762,6 +763,7 @@ final class PictureTests: AppTestCase {
             if toggle.exists { toggle.click() }
             XCTAssertTrue(window.frame.contains(status.frame))
             XCTAssertLessThan(status.frame.maxY, app.textFields["search"].frame.minY)
+            app.buttons["Week"].click()
             app.buttons["Today"].click()
             let visit = event("Studio visit", in: app)
             XCTAssertTrue(visit.waitForExistence(timeout: 5))
