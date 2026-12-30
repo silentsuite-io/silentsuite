@@ -2,7 +2,7 @@
 
 import { edge, linkTargets, neighbours, privateLinksEnabled, refKey } from './private-links'
 import { useExperimentalStore } from './use-experimental-store'
-import { withLinkCopy, type Change, type Move } from '@/app/lib/note-contact-links/offline'
+import { cachePairs, withLinkCopy, type Change, type Move } from '@/app/lib/note-contact-links/offline'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { NoteContactPair, NoteContactRef, createNoteContactLinkTransport } from '@silentsuite/core'
@@ -228,7 +228,7 @@ function fail(origin: LinkSession): void {
   if (isCurrent(origin)) useNoteContactLinkStore.setState({ status: 'error', missing: emptyMissing })
 }
 
-function syncGraph(origin: LinkSession, change?: Change): Promise<Result | 'queued'> {
+function syncGraph(origin: LinkSession, change?: Change, allowQueue = true): Promise<Result | 'queued'> {
   const current = () => isCurrent(origin) && origin.extended
   const work = origin.tail.then(() => withLinkCopy<Result | 'queued'>(origin.fingerprint, origin.epoch, current, async (copy, save) => {
     if (!current()) throw new LinkUnavailable()
@@ -242,6 +242,7 @@ function syncGraph(origin: LinkSession, change?: Change): Promise<Result | 'queu
     if (persisted) origin.moves.splice(0, receipts.length)
     if (change && (!canEditLinks() || !edge(change.pair.note, change.pair.contact))) throw new LinkUnavailable()
     if (!online) {
+      if (!allowQueue) throw new LinkUnavailable()
       if (change) {
         copy.pending = copy.pending.filter(c => pairKey(c.pair) !== pairKey(change.pair))
         copy.pending.push(change)
@@ -298,8 +299,7 @@ function syncGraph(origin: LinkSession, change?: Change): Promise<Result | 'queu
     await publish(origin, pairs)
     assertCurrent(origin)
     useNoteContactLinkStore.setState({ extra, offline: null })
-    copy.pairs = [...pairs, ...extra]
-    await save()
+    await cachePairs(origin.fingerprint, origin.epoch, current, [...pairs, ...extra]).catch(() => undefined)
     return 'saved'
   }))
   origin.tail = work.catch(() => undefined)
@@ -351,7 +351,8 @@ export async function restorePrivateLinkArchive(bytes: Uint8Array, resolve: (old
   const pairs = core.importPrivateLinks(origin.account, bytes, resolve)
   for (const { note, contact } of pairs) {
     assertWritable(origin)
-    if (await setPrivateLink(note, contact, true) !== 'saved') throw new LinkUnavailable()
+    const target = edge(note, contact)
+    if (!target || await syncGraph(origin, { ...target, active: true }, false) !== 'saved') throw new LinkUnavailable()
   }
   return pairs.length
 }

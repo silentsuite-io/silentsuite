@@ -25,7 +25,11 @@ export function resetNoteContactLinks(): void {
   current?.reset()
 }
 
+export function tracksLinkMoves(domain = 'notes'): boolean {
+  return domain === 'notes' || !!current?.allDomains?.()
+}
+
 export function noteContactLinkMoveCommitted(move: LinkMove): void {
-  if (move.domain && move.domain !== 'notes' && !current?.allDomains?.()) return
+  if (!tracksLinkMoves(move.domain)) return
   current?.moved(move)
 }

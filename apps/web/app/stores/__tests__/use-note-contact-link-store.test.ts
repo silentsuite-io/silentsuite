@@ -1,7 +1,9 @@
 import 'fake-indexeddb/auto'
 import { webcrypto } from 'node:crypto'
 import { ensureEncryptedEnvelope, ensureFingerprint } from '@/app/lib/data-cache'
-import { readReplicaName } from '@/app/lib/secure-storage'
+import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
+import { getAll, getPendingCount } from '@/app/lib/offline-queue'
+import { saveReplicaName } from '@/app/lib/secure-storage'
 import { useCalendarStore } from '../use-calendar-store'
 import { useTaskStore } from '../use-task-store'
 import { useExperimentalStore } from '../use-experimental-store'
@@ -324,6 +326,10 @@ describe('private links experiment', () => {
         (p.note.collectionUid === notebook.uid && p.contact.collectionUid === book.uid) === !scope)
       return {
         read,
+        remapNote: async (from: NoteContactPair['note'], to: NoteContactPair['note']) => {
+          await transport.remapNote(from, to)
+          return read()
+        },
         setLinked: async (target: NoteContactPair, linked: boolean, beforeWrite: () => void) => {
           guards.assertWritable()
           beforeWrite()
@@ -373,9 +379,9 @@ describe('private links experiment', () => {
     expect(privateLinkTimeline(event)).toEqual([])
   })
 
-  it('seals offline edits, restores on restart and replays when online', async () => {
+  it('seals offline edits, restores on restart and replays when online', async ({ onTestFinished }) => {
     vi.stubGlobal('crypto', webcrypto)
-    vi.stubGlobal('navigator', { locks: { request: (_name: string, run: () => unknown) => run() } })
+    onTestFinished(installLocks())
     await ensureFingerprint('account-a')
     expect(await ensureEncryptedEnvelope(getAccountEpoch(), 'account-a')).toBe(true)
     useExperimentalStore.setState({ privateLinksAccounts: ['account-a'] })
@@ -383,7 +389,8 @@ describe('private links experiment', () => {
     await start()
     expect(await setPrivateLink(task, event, true)).toBe('queued')
     expect(transport.setLinked).not.toHaveBeenCalled()
-    const sealed = await readReplicaName('account-a|private-links|1')
+    const sealed = await getAll()
+    expect(await getPendingCount({ accountFingerprint: 'account-a', accountEpoch: getAccountEpoch() })).toBe(1)
     expect(JSON.stringify(sealed)).not.toContain(event.collectionUid)
     stop?.()
     await start()
@@ -391,6 +398,49 @@ describe('private links experiment', () => {
     useSyncStore.setState({ isOnline: true })
     await useNoteContactLinkStore.getState().refresh()
     expect(transport.setLinked).toHaveBeenCalledTimes(1)
+    expect(await getAll()).toEqual([])
     expect(privateLinkTimeline(event).map(row => row.ref)).toEqual([task])
   })
+  it('still reads and edits remote links with an unreadable snapshot after account takeover', async ({ onTestFinished }) => {
+    vi.stubGlobal('crypto', webcrypto)
+    onTestFinished(installLocks())
+    await ensureFingerprint('account-b')
+    await ensureFingerprint('account-a')
+    await ensureEncryptedEnvelope(getAccountEpoch(), 'account-a')
+    await saveReplicaName('private-link-snapshot', { iv: [0], ct: [1] }, () => true)
+    useExperimentalStore.setState({ privateLinksAccounts: ['account-a'] })
+    await start()
+    expect(useNoteContactLinkStore.getState().status).toBe('ready')
+    expect(await setPrivateLink(pair.note, pair.contact, true)).toBe('saved')
+    expect(privateLinkTimeline(pair.note).map(row => row.ref)).toEqual([pair.contact])
+  })
+
+  it('applies a confirmed calendar move before replaying an offline link', async ({ onTestFinished }) => {
+    vi.stubGlobal('crypto', webcrypto)
+    onTestFinished(installLocks())
+    await ensureFingerprint('account-a')
+    await ensureEncryptedEnvelope(getAccountEpoch(), 'account-a')
+    useExperimentalStore.setState({ privateLinksAccounts: ['account-a'] })
+    useSyncStore.setState({ isOnline: false })
+    await start()
+    expect(await setPrivateLink(event, task, true)).toBe('queued')
+    const destination = { collectionUid: 'moved', itemUid: 'copy' }
+    const state = useEtebaseStore.getState()
+    state.collections.calendar.push({ uid: destination.collectionUid, accessLevel: 0 })
+    state.itemTypeMap.set(destination.itemUid, 'calendar')
+    state.itemCache.set(destination.itemUid, { uid: destination.itemUid })
+    state.itemCollectionMap.set(destination.itemUid, destination.collectionUid)
+    useCalendarStore.setState(state => ({
+      events: state.events.map(row => ({ ...row, id: destination.itemUid, calendarId: destination.collectionUid })),
+    }))
+    noteContactLinkMoveCommitted({ epoch: getAccountEpoch(), domain: 'calendar', source: event, destination })
+    await useNoteContactLinkStore.getState().refresh()
+    stop?.()
+    useSyncStore.setState({ isOnline: true })
+    await start()
+    expect(transport.remapNote).toHaveBeenCalledWith(event, destination)
+    expect(privateLinkTimeline(task).map(row => row.ref)).toEqual([destination])
+    expect(await getAll()).toEqual([])
+  })
+
 })

@@ -17,7 +17,7 @@ import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { canDeleteCollection, canWriteCollection } from '@/app/lib/collection-access'
 import { requestBirthdayReconcile } from '@/app/lib/birthday-calendar/trigger'
-import { noteContactLinkMoveCommitted, requestNoteContactLinkRefresh, resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
+import { tracksLinkMoves, noteContactLinkMoveCommitted, requestNoteContactLinkRefresh, resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
 import {
   isBirthdayProjectionReady,
   projectBirthdayMarkers,
@@ -5998,6 +5998,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       throw new ReplayNotConfirmedError('Task list is unavailable')
     }
 
+    if (entry.type === 'private-links') throw new ReplayNotConfirmedError('Waiting for private link sync')
     if (entry.type === 'replica-intent') {
       const { replayConnectedIntent } = await import('./connected-calendars')
       assertOfflineQueueAccountGuard(guard, get())
@@ -6582,6 +6583,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         throw new ReplayNotConfirmedError('Sealed custody target kept changing')
       }
       case 'delete': {
+        const survivingMoveCopy = async () => !!entry.movedCopy && tracksLinkMoves(entry.collectionType)
+          && await movedCopyLive().catch(err => {
+            if (err instanceof AccountBoundaryChangedError || isOfflineError(err)) throw err
+            return false
+          })
         // A moved item's private links follow it to its copy once the original is deleted.
         const moveLinksToCopy = (copyLive: boolean) => {
           if (!copyLive || !entry.movedCopy || !entry.collectionUid || !entry.itemUid) return
@@ -6632,10 +6638,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             // another device's): recorded as this delete would be.
             // The server already holds the end state: a copy read that fails leaves only the links
             // where they are. A lost connection waits for the next replay, which reads it again.
-            const copyLive = entry.movedCopy !== undefined && await movedCopyLive().catch((err) => {
-              if (err instanceof AccountBoundaryChangedError || isOfflineError(err)) throw err
-              return false
-            })
+            const copyLive = await survivingMoveCopy()
             assertOfflineQueueAccountGuard(guard, get())
             noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
             moveLinksToCopy(copyLive)
@@ -6690,7 +6693,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         // Already gone on the server (deleted elsewhere, or an earlier delete
         // whose response was lost): the wanted end state holds.
         if (!item) {
-          if (entry.movedCopy) moveLinksToCopy(await movedCopyLive())
+          moveLinksToCopy(await survivingMoveCopy())
           return { remoteMutationConfirmed: true }
         }
         // An offline move at an unknown revision: sent, as above, only while its copy is live.

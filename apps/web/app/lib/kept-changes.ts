@@ -322,6 +322,7 @@ export function payloadBinding(record: QueueEntry, accountFingerprint: string, s
     return calendarCreateBinding(accountFingerprint, record.collectionUid, record.tempId)
   }
   if (record.type === 'sealed-update') return `${accountFingerprint}|${record.collectionType}|${record.itemUid}`
+  if (record.type === 'private-links') return accountFingerprint + '|private-links|1'
   if (record.type === 'replica-intent') {
     return JSON.stringify([serverUrl, accountFingerprint, 'external-caldav-v1', record.collectionUid, record.itemUid])
   }

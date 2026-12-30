@@ -2340,3 +2340,30 @@ describe('kept changes and a second real account (#1267)', () => {
     expect(requests).toEqual([])
   })
 })
+
+it('keeps sealed link changes over a forced session end and removes them on takeover', async () => {
+  const { withLinkCopy } = await import('../note-contact-links/offline')
+  const epoch = getAccountEpoch()
+  await ensureFingerprint(fingerprint, epoch)
+  expect(await ensureEncryptedEnvelope(epoch, fingerprint)).toBe(true)
+  const move = { domain: 'calendar', source: { collectionUid: 'a', itemUid: 'private master' }, destination: { collectionUid: 'b', itemUid: 'copy' } }
+  await withLinkCopy(fingerprint, epoch, () => true, async (copy, save) => {
+    copy.moves.push(move)
+    copy.pending.push({ pair: { note: move.source, contact: move.destination }, active: true, legacy: false })
+    expect(await save()).toBe(true)
+  })
+  const records = await getAll()
+  expect(records).toHaveLength(1)
+  expect(JSON.stringify(records)).not.toContain('private master')
+  expect((await keepChanges({ account, accountFingerprint: fingerprint, current: () => true })).kept).toBe(1)
+  await endSessionLocally()
+  await ensureFingerprint(fingerprint, epoch)
+  expect(await ensureEncryptedEnvelope(epoch, fingerprint)).toBe(true)
+  expect((await restoreKeptChanges({ account, accountFingerprint: fingerprint, accountEpoch: epoch })).restored).toBe(1)
+  await withLinkCopy(fingerprint, epoch, () => true, async copy => {
+    expect(copy.moves).toEqual([move])
+    expect(copy.pending[0].pair.note).toEqual(move.source)
+  })
+  await clearOtherAccounts('other')
+  expect(await getAll()).toEqual([])
+})
