@@ -19,7 +19,8 @@
         <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
       <local:DayField x:Name="DueField" />
-      <TextBox Grid.Column="1" x:Name="DueTimeBox" Width="96" PlaceholderText="Time"
+      <!-- WinUI adds a clear button while focused. Keep the AM/PM suffix visible beside it. -->
+      <TextBox Grid.Column="1" x:Name="DueTimeBox" Width="136" PlaceholderText="Time"
           AutomationProperties.Name="Due time" Visibility="Collapsed" />
     </Grid>
     <Grid x:Name="ReminderRow" ColumnSpacing="8" Visibility="Collapsed">

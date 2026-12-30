@@ -883,7 +883,8 @@ function Take-TaskMove {
         $panel = (Find-Id 'EditorScroll').Current.BoundingRectangle
         $time = (Find-Id 'DueTimeBox').Current.BoundingRectangle
         $reminder = (Find-Id 'TaskReminderBox').Current.BoundingRectangle
-        $time.Width -gt 0 -and $time.Right -le $panel.Right -and $reminder.Top -ge $time.Bottom -and
+        $time.Width -ge 132 -and (Get-Text 'DueTimeBox') -eq '4:30 PM' -and
+            $time.Right -le $panel.Right -and $reminder.Top -ge $time.Bottom -and
             $reminder.Height -gt 0 -and $reminder.Bottom -le $panel.Bottom -and $reminder.Right -le $panel.Right
     } | Out-Null
     Take 'tasks-edit-time'
