@@ -185,12 +185,12 @@ describe('calendar day boundaries', () => {
   })
 
   it.each([
-    ['Link to 0 more events on 5 August 2026', 'Link to 2 more events on 5 August 2026'],
-    ['Link zu -1 weiteren Terminen am 5. August 2026', 'Link zu 2 weiteren Terminen am 5. August 2026'],
-    ['Link a 1 eventi in più il 5 agosto 2026', 'Link a 2 eventi in più il 5 agosto 2026'],
-  ])('counts hidden events across gaps in multi-day rows: %s', (label, expected) => {
+    ['+ 2 events', 'Link to 0 more events on 5 August 2026', 'Link to 2 more events on 5 August 2026'],
+    ['+ 2 Ereignisse', 'Link zu -1 weiteren Terminen am 5. August 2026', 'Link zu 2 weiteren Terminen am 5. August 2026'],
+    ['+ 2 eventi', 'Link a 0 eventi in più il 5 agosto 2026', 'Link a 2 eventi in più il 5 agosto 2026'],
+  ])('counts hidden events across gaps in multi-day rows: %s', (text, label, expected) => {
     const button = document.createElement('button')
-    button.textContent = '+ 2 events'
+    button.textContent = text
     button.setAttribute('aria-label', label)
     syncCompactMoreEventsLabel(button)
     expect(button.textContent).toBe('+2')

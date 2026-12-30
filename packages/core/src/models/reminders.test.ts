@@ -22,6 +22,37 @@ it.each(vectors.cases)('$name', ({ ics, previous, expected, cancel }) => {
   expect(cancelledReminderIds(times(previous ?? []), next)).toEqual(cancel ?? [])
 })
 
+it('repeats END alarms for a due-only task across a clock change without inventing START alarms', () => {
+  const task = fromVTodo(['BEGIN:VTODO', 'UID:weekly', 'DUE;TZID=Europe/Berlin:20270322T100000',
+    'RRULE:FREQ=WEEKLY;COUNT=3', 'EXDATE;TZID=Europe/Berlin:20270405T100000',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VTODO'].join('\r\n'))
+  const alarms = reminderOccurrences(task, Date.parse('2027-03-20'), Date.parse('2027-04-10'))
+  expect(alarms.map(a => new Date(a.triggerAt).toISOString())).toEqual(['2027-03-22T08:55:00.000Z', '2027-03-29T07:55:00.000Z'])
+})
+
+it('uses the moved due time for a due-only exception without creating a start reminder', () => {
+  const task = fromVTodo(['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', 'UID:daily', 'DUE:20270322T100000Z',
+    'RRULE:FREQ=DAILY;COUNT=2', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VTODO',
+    'BEGIN:VTODO', 'UID:daily', 'RECURRENCE-ID:20270323T100000Z', 'DUE:20270323T120000Z', 'END:VTODO',
+    'END:VCALENDAR'].join('\r\n'))
+  const alarms = reminderOccurrences(task, Date.parse('2027-03-23'), Date.parse('2027-03-24'))
+  expect(alarms.map(a => a.triggerAt)).toEqual([Date.parse('2027-03-23T11:55:00Z')])
+})
+
+it('keeps the start of a started task when only its due time changes', () => {
+  const task = fromVTodo(['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', 'UID:daily',
+    'DTSTART:20270322T090000Z', 'DUE:20270322T100000Z', 'RRULE:FREQ=DAILY;COUNT=2',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM', 'END:VTODO',
+    'BEGIN:VTODO', 'UID:daily', 'RECURRENCE-ID:20270323T090000Z', 'DUE:20270323T120000Z', 'END:VTODO',
+    'END:VCALENDAR'].join('\r\n'))
+  const alarms = reminderOccurrences(task, Date.parse('2027-03-23'), Date.parse('2027-03-24'))
+  expect(alarms.map(a => a.triggerAt)).toEqual([Date.parse('2027-03-23T08:45:00Z'), Date.parse('2027-03-23T11:55:00Z')])
+  for (const alarm of alarms) expect(checkOverdue(alarm, task)?.triggerAt).toBe(alarm.triggerAt)
+})
+
 it('reads supported alarms without rewriting vendor fields or unsupported components on edit', () => {
   const task = fromVTodo([
     'BEGIN:VTODO', 'UID:T', 'DTSTART:20260307T100000Z',
@@ -85,4 +116,15 @@ it('schedules only the first 16 alarms per series without dropping stored alarms
   const reminders = reminderOccurrences(event, Date.parse('2026-03-07T09:00:00Z'), Date.parse('2026-03-07T11:00:00Z'))
   expect(reminders.map(r => r.alarmIndex)).toEqual(Array.from({ length: 16 }, (_, i) => i))
   expect(event.alarms).toHaveLength(20)
+})
+
+it('revalidates date-only due reminders, including a moved occurrence at the window boundary', () => {
+  const task = fromVTodo(['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VTODO', 'UID:daily',
+    'DUE;VALUE=DATE:20270322', 'RRULE:FREQ=DAILY;COUNT=2',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM', 'END:VTODO',
+    'BEGIN:VTODO', 'UID:daily', 'RECURRENCE-ID;VALUE=DATE:20270323', 'DUE;VALUE=DATE:20270324', 'END:VTODO',
+    'END:VCALENDAR'].join('\r\n'))
+  const alarms = reminderOccurrences(task, Date.parse('2027-03-20'), Date.parse('2027-03-25'))
+  expect(alarms.map(a => a.occurrence.end.getDate())).toEqual([22, 24])
+  for (const alarm of alarms) expect(checkOverdue(alarm, task)?.triggerAt).toBe(alarm.triggerAt)
 })

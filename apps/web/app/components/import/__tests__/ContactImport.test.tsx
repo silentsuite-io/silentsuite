@@ -183,6 +183,19 @@ describe('ContactImport categories normalization', () => {
     })
   })
 
+  it('previews and saves nameless contacts by company, then email, then phone', async () => {
+    const { container } = renderWithIntl(<ContactImport onImportComplete={mocks.onImportComplete} />)
+    const cards = ['ORG:Workshop;Sales\nEMAIL:office@example.org', 'EMAIL:alex@example.org\nTEL:111', 'TEL:222', 'FN:Untitled\nORG:Other']
+      .map(row => 'BEGIN:VCARD\nVERSION:3.0\n' + row + '\nEND:VCARD').join('\n')
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File([cards], 'cards.vcf')] } })
+    const button = await screen.findByRole('button', { name: 'Import 4 contacts' })
+    expect(screen.getAllByText('Workshop').length).toBeGreaterThan(0)
+    fireEvent.click(button)
+    await waitFor(() => expect(mocks.importContacts).toHaveBeenCalledOnce())
+    expect(mocks.importContacts.mock.calls[0]![0].map((c: { displayName: string }) => c.displayName))
+      .toEqual(['Workshop', 'alex@example.org', '222', 'Untitled'])
+  })
+
   it('imports sample-shaped legacy cards without losing unlabeled numbers, photos, or the following duplicate-name card', async () => {
     const { container } = renderWithIntl(<ContactImport onImportComplete={mocks.onImportComplete} />)
     // Synthetic values reproduce both reports without committing customer contact data.

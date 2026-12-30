@@ -15,7 +15,7 @@ const RETRY_MS = 60_000
 type Entry = { source: HostedSource; data?: Snapshot; proposals: Proposal[]; keepDrafts: boolean; failed?: boolean }
 type Calendar = CalendarList & { source: HostedSource; stale: boolean; proposals: Proposal[] }
 type EventView = CalendarEvent & { revision: string; linked: { update: boolean; delete: boolean; scheduled: boolean; participants: string[] } }
-const empty = { calendars: [] as Calendar[], events: [] as EventView[], unavailable: false, supported: false }
+const empty = { calendars: [] as Calendar[], events: [] as EventView[], unavailable: false, supported: false, disabledEmpty: false }
 export const useHostedEvents = create(() => empty)
 let current: ReturnType<typeof controller> | undefined
 
@@ -56,6 +56,7 @@ function controller(session: HostedSession) {
   let unavailable = false
   let connected = hadConnections(session)
   let supported = false
+  let disabledEmpty = false
   let nextLook = 0
   let retry = 0
   const active = () => current === instance && isCurrentAccountEpoch(session.epoch) && androidDomainVisible('calendar')
@@ -88,7 +89,7 @@ function controller(session: HostedSession) {
           update: canEdit(entry, 'update', uid), delete: canEdit(entry, 'delete', uid) } })
       }
     }
-    useHostedEvents.setState({ calendars, events, supported, unavailable: unavailable && connected })
+    useHostedEvents.setState({ calendars, events, supported, disabledEmpty, unavailable: unavailable && connected })
     if (Number.isFinite(deadline)) timer = setTimeout(publish, Math.min(2147483647, Math.max(0, deadline - Date.now())))
   }
 
@@ -166,6 +167,7 @@ function controller(session: HostedSession) {
       }
       entries.clear()
       for (const [id, entry] of next) entries.set(id, entry)
+      disabledEmpty = !result.enabled && !result.sources.length
       unavailable = !result.enabled
       settle(entries.size > 0)
       publish()
@@ -191,14 +193,19 @@ function controller(session: HostedSession) {
       // A server without the endpoint may omit CORS headers on its 404. Retry on return
       // without discarding any loaded calendars or unsent changes on a network failure.
       const missing = session.userId === 'self-hosted' && !connected && !supported && error instanceof HostedError && error.status === 0
-      if (missing || (error instanceof HostedError && error.status === 404)) settle(false, false)
+      const missingList = error instanceof HostedError && error.status === 404
+      if (missing || (missingList && !connected)) settle(false, false)
       else {
         retry = retry ? Math.min(retry * 2, EMPTY_MS) : RETRY_MS
         nextLook = Date.now() + retry
       }
       if (error instanceof HostedError && [401, 403, 404].includes(error.status)) {
         entries.clear()
-        try { purge(session) } catch { /* Storage is unavailable. */ }
+        // A missing list endpoint hides the snapshot but cannot confirm a
+        // revocation. The next successful listing reconciles encrypted drafts.
+        if (!missingList) {
+          try { purge(session) } catch { /* Storage is unavailable. */ }
+        }
       }
       publish()
     } finally {

@@ -1438,6 +1438,40 @@ describe('useEtebaseStore.createItem failure reporting', () => {
     expect(onRefused).toHaveBeenCalledWith('failed')
   })
 
+  it.each([false, true])('recounts Free notes after an autosave changes only the sync token (full: %s)', async (full) => {
+    const { useAuthStore } = await import('../use-auth-store')
+    const { useFreeSelection } = await import('@/app/lib/hosted-plan')
+    const plan = useAuthStore.getState().hostedPlan
+    const selection = useFreeSelection.getState()
+    onTestFinished(() => {
+      useAuthStore.setState({ hostedPlan: plan })
+      useFreeSelection.setState(selection, true)
+    })
+    useAuthStore.setState({ hostedPlan: 'free' })
+    useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
+      revision: 1, storagePercent: 0, ownedCollections: [liveNotebook.uid],
+      editableCollections: [liveNotebook.uid], incomingCollections: [],
+    } })
+    const notes = Array.from({ length: 10 }, (_, uid) => ({ uid: String(uid), getMeta: () => ({}) }))
+    useEtebaseStore.setState(state => ({ domainLoadState: { ...state.domainLoadState, notes: 'loaded' } }))
+    const list = vi.fn().mockResolvedValueOnce({ data: notes.slice(1), done: true })
+      .mockResolvedValue({ data: full ? notes : notes.slice(1), done: true })
+    useEtebaseStore.setState({ account: { ...account, getCollectionManager: () => ({
+      getItemManager: () => ({ list, transaction }),
+    }) } as any })
+    coreMock.getCollection.mockResolvedValueOnce({ ...liveNotebook, stoken: 'before' })
+      .mockResolvedValue({ ...liveNotebook, stoken: 'after' })
+    transaction.mockRejectedValueOnce(Object.assign(new Error('autosave'), { name: 'ConflictError' }))
+
+    const result = await useEtebaseStore.getState().createItem('notes', 'text', undefined, liveNotebook.uid)
+
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(coreMock.prepareItem).toHaveBeenCalledTimes(1)
+    expect(transaction).toHaveBeenCalledTimes(full ? 1 : 2)
+    if (!full) expect(transaction).toHaveBeenLastCalledWith([{ uid: 'new-note' }], [liveNotebook.item], { stoken: 'after' })
+    expect(result).toBe(full ? null : 'new-note')
+  })
+
   it('reads the notebook fresh and sends the note depending on it, and never through core.createItem', async () => {
     const onRefused = vi.fn()
 

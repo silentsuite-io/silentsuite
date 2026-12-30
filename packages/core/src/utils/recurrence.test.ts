@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { expandRecurrence } from './recurrence.js';
+import { expandRecurrence, moveRecurrence, retimeUntil } from './recurrence.js';
 import type { DateRange } from '../models/types.js';
 
 // ── Helpers ──
@@ -305,6 +305,21 @@ describe('COUNT limit', () => {
 // ── UNTIL date limit ──
 
 describe('UNTIL date limit', () => {
+  it('includes the last local day of an imported date limit after moving midnight to 08:00', () => {
+    const start = new Date('2026-01-25T02:30:00Z')
+    const range = { start, end: new Date('2026-01-30T00:00:00Z') }
+    const zone = 'Asia/Kolkata'
+    const rule = retimeUntil('FREQ=DAILY;UNTIL=20260127', Date.UTC(2026, 0, 25), Date.UTC(2026, 0, 25, 8), zone, zone)
+    const dates = expandRecurrence(rule, start, range, [], { timeZone: zone })
+    expect(dates.map(d => d.getUTCDate())).toEqual([25, 26, 27])
+  })
+
+  it('keeps a date limit when midnight is skipped on its original day', () => {
+    const start = Date.UTC(2026, 8, 4)
+    const moved = moveRecurrence('FREQ=DAILY;UNTIL=20260906', start, Date.UTC(2026, 8, 5), start, 'America/Santiago', {})
+    expect(moved?.rule).toBe('FREQ=DAILY;UNTIL=20260907')
+  })
+
   it('stops at UNTIL date', () => {
     const start = d(2026, 3, 15);
     const range: DateRange = { start: d(2026, 3, 15), end: d(2026, 12, 31) };

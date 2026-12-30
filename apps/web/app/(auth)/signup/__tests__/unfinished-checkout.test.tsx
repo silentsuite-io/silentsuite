@@ -121,7 +121,7 @@ async function choosePassword(password: string) {
   fireEvent.click(next)
 }
 async function openMethods() {
-  fireEvent.click(await screen.findByRole('button', { name: /30-day free trial/i }))
+  fireEvent.click(await screen.findByRole('radio', { name: /30-day free trial/i }))
   fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
   return screen.findByRole('heading', { name: 'Choose how to pay' })
 }
@@ -185,7 +185,7 @@ describe('activation refused by an earlier checkout', () => {
     ['card', async () => { await openMethods(); await payByCard() }],
     ['Bitcoin', async () => { await openMethods(); fireEvent.click(await screen.findByRole('button', { name: /^pay .* with bitcoin, lightning and monero for/i })) }],
     ['no-card trial', async () => {
-      fireEvent.click(await screen.findByRole('button', { name: /7-day free trial/i }))
+      fireEvent.click(await screen.findByRole('radio', { name: /7-day free trial/i }))
       fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
     }],
   ])('%s: inspects with the activation proof and shows support-only copy for needs-support', async (_label, choose) => {

@@ -650,6 +650,21 @@ describe('Task due time and reminder', () => {
     expect(content.replace(/\r\n[ \t]/g, '')).toContain(kept.join('\r\n'))
   })
 
+  it('keeps a date-only Monday series on Monday when a Saturday start is entered', () => {
+    seedTask(['DUE;VALUE=DATE:20260601', 'RRULE:FREQ=WEEKLY', 'EXDATE;VALUE=DATE:20260608'])
+    const updateItem = acknowledgedAccount()
+    renderWithIntl(<TasksPage />)
+    const dialog = openEditor()
+    const start = within(dialog).getByLabelText('Start date')
+    fireEvent.change(start, { target: { value: '2026-05-30' } })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Clear the start date')
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled()
+    fireEvent.keyDown(within(dialog).getByPlaceholderText('Task title'), { key: 'Enter' })
+    expect(updateItem).not.toHaveBeenCalled()
+    fireEvent.change(start, { target: { value: '2026-06-01' } })
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+  })
+
   it('protects the rule and moved occurrence when adding a start would replace the timed due anchor', async () => {
     const rule = 'RRULE:FREQ=WEEKLY;UNTIL=20261220T090000Z'
     const skip = 'EXDATE:20260615T090000Z'
@@ -664,6 +679,8 @@ describe('Task due time and reminder', () => {
     fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2026-05-30' } })
     fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'New title' } })
     expect(within(dialog).getByRole('alert')).toHaveTextContent('Clear the start date')
+    fireEvent.keyDown(within(dialog).getByPlaceholderText('Task title'), { key: 'Enter' })
+    expect(updateItem).not.toHaveBeenCalled()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
     expect(updateItem).not.toHaveBeenCalled()
     fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '' } })

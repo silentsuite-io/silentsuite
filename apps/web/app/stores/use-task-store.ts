@@ -307,7 +307,12 @@ async function replaceImportedTask(
       onDispatch()
     },
   })
-  if (result.kind !== 'saved') return false
+  if (result.kind !== 'saved') {
+    if (isCurrentAccountEpoch(guard.accountEpoch) && useEtebaseStore.getState().account === etebase.account) {
+      await refreshAfterConflict(guard.accountEpoch)
+    }
+    return false
+  }
   if (current()) {
     useEtebaseStore.setState(state => ({ itemCache: new Map(state.itemCache).set(id, result.item) }))
     useTaskStore.setState(state => ({ tasks: state.tasks.map(t => t === shown ? { ...task, id } : t) }))

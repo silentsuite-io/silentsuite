@@ -9,6 +9,7 @@
 import * as Etebase from '../../../packages/core/node_modules/etebase/dist/lib-cjs/Etebase.js'
 import { decode, encode } from '../../../packages/core/node_modules/@msgpack/msgpack'
 import JSZip from 'jszip'
+import { isVCardBoundary } from '@silentsuite/core/utils/vcard-parser'
 import {
   COLLECTION_TYPE_CALENDAR,
   COLLECTION_TYPE_CONTACTS,
@@ -293,8 +294,9 @@ export async function restoreFiles(backup: OpenedBackup): Promise<{ zip: JSZip; 
         if (type === COLLECTION_TYPE_TASKS) tasks.push({ ...deserializeTask(text), id: item.uid, listId: id })
         else if (type === COLLECTION_TYPE_CONTACTS) {
           // The shared parser would turn non-card text into an Untitled contact.
-          if (!/^BEGIN:VCARD$/im.test(text)) continue
-          contacts.push({ ...deserializeContact(text), id: item.uid, listId: id })
+          const card = text.replace(/\r\n?/g, '\n')
+          if (!card.split('\n').some((line, i) => isVCardBoundary(line, i === 0) === 'BEGIN')) continue
+          contacts.push({ ...deserializeContact(card), id: item.uid, listId: id })
         } else {
           const event = { ...deserializeCalendarEvent(text), id: item.uid, calendarId: id }
           if (birthdays === 'retired' || (birthdays === 'active' && !isGeneratedBirthdayUid(event.uid ?? ''))) other += 1

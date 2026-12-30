@@ -653,10 +653,10 @@ describe('Security page password change billing boundary', () => {
     expect(mocks.core.logIn).toHaveBeenCalledWith('https://server.silentsuite.io', 'login@example.test', 'OldPassw0rd')
     expect(mocks.core.changePassword).toHaveBeenCalledWith(LIVE_ACCOUNT, 'NewPassw0rd', undefined)
     // Hosted user without "Keep me signed in": the new session stays in the tab.
-    expect(mocks.secureStorage.secureSet).toHaveBeenCalledWith('etebase_session', 'saved-session', { persist: false, owner: 'hosted-user-1' })
+    expect(mocks.secureStorage.secureSet).toHaveBeenCalledWith('etebase_session', 'saved-session', { persist: false, owner: 'hosted-user-1', current: expect.any(Function) })
     expect(passwordPatchCalls()).toEqual([[PASSWORD_PATCH_URL, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       body: JSON.stringify({ etebaseLinkProof: 'fresh-proof', rememberDevice: false }),
       credentials: 'include',
     }]])
@@ -700,7 +700,7 @@ describe('Security page password change billing boundary', () => {
     expect(mocks.core.logIn).toHaveBeenCalledWith(CUSTOM_SERVER_URL, 'login@example.test', 'OldPassw0rd')
     expect(mocks.core.changePassword).toHaveBeenCalledWith(mocks.etebaseState.account, 'NewPassw0rd', undefined)
     // A custom server always keeps the session on the device.
-    expect(mocks.secureStorage.secureSet).toHaveBeenCalledWith('etebase_session', 'saved-session', { persist: true, owner: null })
+    expect(mocks.secureStorage.secureSet).toHaveBeenCalledWith('etebase_session', 'saved-session', { persist: true, owner: null, current: expect.any(Function) })
     expect(passwordPatchCalls()).toEqual([])
     // Nothing here signed other sessions out, so that claim must not appear.
     expect(screen.queryByText(SUCCESS_TEXT)).not.toBeInTheDocument()
@@ -992,7 +992,10 @@ describe('Security page password change across account boundaries', () => {
     submitPasswordChange()
 
     await waitFor(() => expect(mocks.secureStorage.secureSet).toHaveBeenCalledTimes(1))
+    const { current } = mocks.secureStorage.secureSet.mock.calls[0][2]
+    expect(current()).toBe(true)
     switchAccount()
+    expect(current()).toBe(false)
     await act(async () => pendingPersist.resolve())
 
     expect(await screen.findByText(ACCOUNT_CHANGED_PASSWORD)).toBeInTheDocument()

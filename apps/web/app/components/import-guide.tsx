@@ -25,11 +25,12 @@ const link = 'inline-flex min-h-11 items-center text-[rgb(var(--primary-text))] 
 
 export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (status: GuideStatus) => void }) {
   const t = useTranslations('ImportGuide')
-  const [step, setStep] = useState(initial)
   const google = useGoogleImportExperiment()
   const tasksEnabled = useGoogleImportExperiment('tasks')
   const available = !isIOSStore && ((google && providerImportEnabled(GOOGLE_IMPORT_CLIENT_ID))
     || providerImportEnabled(MICROSOFT_IMPORT_CLIENT_ID))
+  const destination = initial === 'contacts' ? 'contacts' : 'calendar'
+  const [step, setStep] = useState<GuideStep>(initial === 'contacts' && available ? 'source' : initial)
   const [source, setSource] = useState<'file' | 'account'>('file')
   const account = source === 'account' && available && (step !== 'tasks' || (tasksEnabled && providerImportEnabled(GOOGLE_IMPORT_CLIENT_ID)))
   const [saved, setSaved] = useState(false)
@@ -55,8 +56,8 @@ export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (
       {step === 'source' && <>
         <p>{t('copy')}</p>
         <div className="space-y-2">
-          {available && <button type="button" className={choice} onClick={() => { setSource('account'); show('calendar') }}>{t('account')}</button>}
-          <button type="button" className={choice} onClick={() => { setSource('file'); show('calendar') }}>{t('file')}</button>
+          {available && <button type="button" className={choice} onClick={() => { setSource('account'); show(destination) }}>{t('account')}</button>}
+          <button type="button" className={choice} onClick={() => { setSource('file'); show(destination) }}>{t('file')}</button>
           <button type="button" className={choice} onClick={() => show('android')}>{t('phone')}</button>
         </div>
       </>}

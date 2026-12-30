@@ -686,6 +686,21 @@ describe('CalendarGrid timed-event integration', () => {
       expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
     })
 
+    it.each(['before', 'during'])('refuses a touch move when write access ends %s the hold', when => {
+      vi.useFakeTimers()
+      onTestFinished(() => { mocks.canWrite = true; vi.useRealTimers() })
+      const { target, y, rerender } = grab(utc(11), utc(12), utc(10), utc(11))
+      const revoke = () => { mocks.canWrite = false; rerender() }
+      if (when === 'before') revoke()
+      fireEvent.touchStart(target, { touches: [{ clientX: 20, clientY: y(utc(11, 6)), target }] })
+      act(() => vi.advanceTimersByTime(500))
+      if (when === 'during') revoke()
+      const end = { clientX: 20, clientY: y(utc(13, 6)), target }
+      fireEvent.touchMove(target, { touches: [end] })
+      fireEvent.touchEnd(target, { changedTouches: [end] })
+      expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
+    })
+
     it('by touch, too', () => {
       vi.useFakeTimers()
       try {

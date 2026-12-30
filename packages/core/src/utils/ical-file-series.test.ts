@@ -7,6 +7,25 @@ const cancelled = ['BEGIN:VEVENT', 'UID:series', 'RECURRENCE-ID:20261119T100000Z
 const calendar = (...blocks: string[][]) => ['BEGIN:VCALENDAR', ...blocks.flat(), 'END:VCALENDAR'].join('\r\n');
 
 describe('file recurrence units', () => {
+  it.each(['VEVENT', 'VTODO'] as const)('recognizes complete stored %s items with controls in text', (type) => {
+    for (const value of ['one\u000btwo', 'one\r\\ntwo']) {
+      const item = [`BEGIN:${type}`, 'UID:kept', `DESCRIPTION:${value}`, `END:${type}`];
+      expect(storedItemKey(calendar(item), type)).toBe('kept');
+      expect(storedItemKey(item.join('\n'), type)).toBe('kept');
+    }
+  });
+
+  it.each(['VEVENT', 'VTODO'] as const)('only trusts a complete stored %s of the requested type', (type) => {
+    const other = type === 'VEVENT' ? 'VTODO' : 'VEVENT';
+    const item = [`BEGIN:${type}`, 'UID:recover', `END:${type}`];
+    expect(storedItemKey(item.join('\n'), type)).toBe('recover');
+    expect(storedItemKey(item.join('\n'), other)).toBeNull();
+    expect(storedItemKey(item.slice(0, 2).join('\n'), type)).toBeNull();
+    expect(storedItemKey(calendar([...item.slice(0, 2), `END:${other}`]), type)).toBeNull();
+    expect(storedItemKey(calendar(item).replace('END:VCALENDAR', ''), type)).toBeNull();
+    expect(storedItemKey([...item, ...item].join('\n'), type)).toBeNull();
+  });
+
   it.each([
     ['RECURRENCE-ID;TZID=Europe/Berlin:garbage', 'FREQ=DAILY'],
     ['RECURRENCE-ID:', 'FREQ=DAILY'],

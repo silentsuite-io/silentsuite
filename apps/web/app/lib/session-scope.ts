@@ -367,12 +367,12 @@ export function ownedPreference(name: string, value: string, owner: string | nul
 
 /**
  * Once `owner` is the confirmed account, removes what was saved for any other one, or by an older version
- * that named none. Null, for a sign-in to a self-hosted or custom server, removes every copy of the task
- * lists, address books and notebooks: those name no owner, so nothing tells one account's from another's.
+ * that named none. Null, for a sign-in to a self-hosted or custom server, removes all saved
+ * lists and label colors because those records have no owner.
  */
 export function removeOtherSavedCopies(owner: string | null): void {
   for (const storage of [deviceStorage(), tabStorage()]) {
-    for (const name of owner === null ? SAVED_LIST_KEYS : OWNED_KEYS) {
+    for (const name of OWNED_KEYS) {
       try {
         const raw = storage?.getItem(name)
         if (raw && !(owner !== null && savedOwner(raw) === owner)) storage?.removeItem(name)

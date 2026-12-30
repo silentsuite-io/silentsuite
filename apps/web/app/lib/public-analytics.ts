@@ -7,7 +7,7 @@ import { annualOfferAnalyticsDimensions, type AnnualOfferAnalyticsDimensions } f
 const CAMPAIGN_LABEL = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const CAMPAIGN_ID = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/
 // Keep numbered campaigns and partner names, but drop numbers, IPv4 shapes and labelled account IDs.
-const CAMPAIGN_RECIPIENT = /^\d+$|(?:^|[._-])(?:\d{1,3}(?:\.\d{1,3}){3}(?:$|[._-])|(?:user|uid|account|acct|customer|client|member|subscriber|recipient|contact|profile|id)[._-]?(?:id[._-]?)?\d)/
+const CAMPAIGN_RECIPIENT = /^\d+$|(?:^|[._-])(?:\d{1,3}(?:[._-]\d{1,3}){3}(?:$|[._-])|(?:user|uid|account|acct|customer|client|member|subscriber|recipient|contact|profile|id)[._-]*(?:id[._-]*)?\d)/
 
 // Baseline pageviews are deliberately property-free: a Plausible site property
 // allowlist can discard every pageview that carries an unapproved custom property,

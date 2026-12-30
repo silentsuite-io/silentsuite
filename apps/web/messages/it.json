@@ -1,4 +1,16 @@
 {
+  "TaskFile": {
+    "conflict": "I file contengono attività diverse con lo stesso ID. Importa un file alla volta per scegliere quali attività conservare.",
+    "ambiguous": "Più attività salvate hanno lo stesso ID. Scegli «Salta» o «Aggiungi copie» invece di «Aggiorna».",
+    "empty": "Nessun’attività trovata nei file selezionati.",
+    "invalid": "Impossibile leggere il file. Verifica che sia un file .ics o .csv valido.",
+    "skipped": "{count, plural, one {Un’attività già importata è stata saltata.} other {# attività già importate sono state saltate.}}",
+    "separated": "{count, plural, one {Una data modificata di un’attività ricorrente diventa un’attività separata.} other {# date modificate di attività ricorrenti diventano attività separate.}}",
+    "incomplete": "Per {count} attività non è possibile conservare tutti i dettagli, come le ripetizioni o i promemoria.",
+    "uncertain": "Importate {saved} attività su {total}. Manca la conferma per le altre {unsaved}. Controlla la lista prima di riprovare perché alcune potrebbero essere già salvate.",
+    "partial": "Importate {saved} attività su {total}. Le altre {unsaved} non sono state salvate. Puoi importarle di nuovo qui sotto.",
+    "none": "Nessuna delle {total} attività è stata salvata. Puoi importarle di nuovo qui sotto."
+  },
   "GuideChoice": {
     "all": "Tutti in un solo calendario",
     "one": "Solo uno",

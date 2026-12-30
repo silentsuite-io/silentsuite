@@ -1507,6 +1507,7 @@ it.each([404, 0, 503])('offers native calendars when connected calendars are una
   renderSettings()
   fireEvent.click(await screen.findByRole('button', { name: 'Share connected or always-on calendars' }))
   expect(await screen.findByRole('checkbox', { name: 'Personal calendar · SilentSuite' })).not.toBeChecked()
+  expect(!!screen.queryByText('Connected calendars could not be refreshed.')).toBe(status === 503)
 })
 
 it.each(['accepted', 'named', 'widened', 'failed approval', 'provider offline'])('requires the exact connected calendar scope before activation (%s)', async (result) => {

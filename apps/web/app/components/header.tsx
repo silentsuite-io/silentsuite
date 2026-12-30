@@ -53,6 +53,7 @@ export function Header() {
   const titleKey = Object.entries(titleKeys).find(([path]) =>
     pathname.startsWith(path)
   )?.[1]
+  const wrapHeader = collection || titleKey === 'settings'
   const title = titleKey ? t(titleKey) : 'SilentSuite'
 
   // L-01: Page titles are set via useEffect rather than Next.js metadata API because
@@ -139,7 +140,7 @@ export function Header() {
   // The sidebars can leave a tablet header narrower than a phone. Size the extra
   // labels against the header so the menu always fits in the remaining space.
   return (
-    <header className={`relative z-40 [container-type:inline-size] flex shrink-0 items-center justify-between gap-2 ${collection ? 'max-md:flex-wrap max-md:h-auto max-md:min-h-11 max-md:gap-0 max-md:px-1' : ''} ${isAndroidBundle ? 'h-11 px-1' : 'h-12 px-4 border-b'} border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm`}>
+    <header className={`relative z-40 [container-type:inline-size] flex shrink-0 items-center justify-between gap-2 ${wrapHeader ? 'max-md:flex-wrap max-md:h-auto max-md:min-h-11 max-md:gap-0 max-md:px-1' : ''} ${isAndroidBundle ? 'h-11 px-1' : 'h-12 px-4 border-b'} border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm`}>
 
       <div className="flex min-w-0 items-center gap-2 max-md:gap-1">
         {isAndroidBundle && <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-[rgb(var(--surface))]"
@@ -162,8 +163,7 @@ export function Header() {
         </span>
       </div>
 
-      {/* Only collection pages let the header grow to fit a second row. */}
-      <div className={`ml-auto flex items-center gap-1 max-md:gap-0 ${collection ? 'max-md:flex-wrap max-md:justify-end' : ''}`}>
+      <div className={`ml-auto flex items-center gap-1 max-md:gap-0 ${wrapHeader ? 'max-md:flex-wrap max-md:justify-end' : ''}`}>
         <PremiumButton />
         {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
         <SyncIndicator />

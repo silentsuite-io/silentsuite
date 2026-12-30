@@ -223,7 +223,7 @@ export function untilLastDay(rrule: string, from: number, timeZone: string | und
   return Number.isFinite(day) ? new Date(day * DAY_MS).toISOString().slice(0, 10) : undefined;
 }
 
-/** UNTIL moved by whole `days`, in its own form. `before` is the zone of the series before the move. */
+/** UNTIL moved by whole `days`. `before` is the zone of the series before the move. */
 function moveUntil(value: string, days: number, from: number, to: number, zone: Zone, before = zone): string {
   const utc = /Z$/i.test(value);
   const end = parseUntil(value, before);
@@ -235,8 +235,13 @@ function moveUntil(value: string, days: number, from: number, to: number, zone: 
   civil = lastDay(value, from, before) + days === dayOf(civil)
     ? Math.max(civil, dayStart + timeOfDay(to))
     : Math.min(civil, dayStart + timeOfDay(to) - 1000);
-  const text = new Date(utc ? zone.fromCivil(civil) : civil).toISOString().replace(/[-:]|\.\d{3}Z$/g, '');
-  return !/T/i.test(value) ? text.slice(0, 8) : utc ? `${text}Z` : text;
+  // A DATE means midnight. Dropping the adjusted clock would lose the final occurrence
+  // when a series moves from midnight to later that day.
+  const dateOnly = !/T/i.test(value);
+  if (dateOnly && (timeOfDay(to) === 0 || civil <= dayStart)) return new Date(civil).toISOString().slice(0, 10).replace(/-/g, '');
+  const absolute = utc || (dateOnly && zone !== HOST_ZONE);
+  const text = new Date(absolute ? zone.fromCivil(civil) : civil).toISOString().replace(/[-:]|\.\d{3}Z$/g, '');
+  return absolute ? `${text}Z` : text;
 }
 
 const dayOf = (civil: number): number => Math.floor(civil / DAY_MS);
@@ -472,12 +477,12 @@ export function moveRecurrence(
   }
   let extra: number[] = [];
   if (several) {
-    // Only near the two ends can the rule name a day whose original lies outside the series.
+    // A finite series can also gain dates inside the range, e.g. moving the 31st to the 28th.
     const lead = start + Math.max(0, days, others) + 7;
     const tail = old.at(-1)! + Math.min(0, days, others) - 7;
     const generated = datesOf(endless, first, first, finite ? last : lead);
     const known = new Set(sorted);
-    extra = generated.filter((day) => !known.has(day) && (day < lead || day > tail)).map((day) => day * DAY_MS + newTime);
+    extra = generated.filter((day) => !known.has(day) && (finite || day < lead || day > tail)).map((day) => day * DAY_MS + newTime);
     // COUNT also counts removed dates. Dates that fell together are made up for at the end.
     if (Number.isFinite(count)) parts = withPart(parts, 'COUNT', String(generated.length + old.length - sorted.length));
   }

@@ -2476,7 +2476,10 @@ async function createNoteInLiveNotebook(
         throw err
       }
       if (!reread) return null
-      if (reread.etag === asRead.etag) throw err
+      // An autosave can advance the Free count's sync token without changing the
+      // notebook itself. Recount against the fresh token before retrying the same item.
+      const recount = useAuthStore.getState().hostedPlan === 'free' && reread.stoken !== asRead.stoken
+      if (reread.etag === asRead.etag && !recount) throw err
       asRead = reread
     }
   }
@@ -6898,7 +6901,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (!account || !collection) return null
     try {
       const colManager = account.getCollectionManager()
-      const fresh = await withFileImportTimeout(colManager.fetch(collection.uid))
+      const core = await import('@silentsuite/core')
+      const fresh = await withFileImportTimeout(core.getCollection(account, collection.uid))
       assertCurrentAccountEpoch(accountEpoch)
       const itemManager = colManager.getItemManager(fresh)
       const uids = new Set<string>()

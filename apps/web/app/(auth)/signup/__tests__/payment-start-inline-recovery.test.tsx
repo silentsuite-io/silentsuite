@@ -74,7 +74,7 @@ it('routes a same-attempt Bitcoin retry refused as in progress to the existing r
   const next = screen.getByRole('button', { name: /continue to trial options/i })
   await waitFor(() => expect(next).toBeEnabled())
   fireEvent.click(next)
-  fireEvent.click(await screen.findByRole('button', { name: /30-day free trial/i }))
+  fireEvent.click(await screen.findByRole('radio', { name: /30-day free trial/i }))
   fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
   fireEvent.click(await screen.findByRole('button', { name: /^pay .* with bitcoin, lightning and monero for/i }))
 
@@ -133,7 +133,7 @@ it('keeps historical consent on its own lineage but submits a fresh email as an 
   const next = screen.getByRole('button', { name: /continue to trial options/i })
   await waitFor(() => expect(next).toBeEnabled())
   fireEvent.click(next)
-  fireEvent.click(await screen.findByRole('button', { name: /30-day free trial/i }))
+  fireEvent.click(await screen.findByRole('radio', { name: /30-day free trial/i }))
   fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
   fireEvent.click(await screen.findByRole('button', { name: /^pay .* with bitcoin, lightning and monero for/i }))
   fireEvent.click(await screen.findByRole('button', { name: /^retry cryptocurrency payment$/i }))

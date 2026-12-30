@@ -21,6 +21,7 @@ export function CalendarListPanel() {
   const { defaultCalendarId, toggleVisibility, setDefaultCalendar, getNextColor } = useCalendarListStore()
   const session = useHostedSession()
   const enabled = useHostedEnabled(session)
+  const disabledEmpty = useHostedEvents((s) => s.disabledEmpty)
   const supported = useHostedEvents((s) => s.supported)
   const calendars = useShownCalendars()
   const createCollection = useEtebaseStore((s) => s.createCollection)
@@ -97,7 +98,7 @@ export function CalendarListPanel() {
           />
         ))}
 
-        {enabled && (session?.userId !== 'self-hosted' || supported) && (
+        {enabled && !disabledEmpty && (session?.userId !== 'self-hosted' || supported) && (
           <Link href={connectedCalendarsHref()} className="flex min-h-11 items-center px-2 text-sm underline">
             {t('connect')}
           </Link>

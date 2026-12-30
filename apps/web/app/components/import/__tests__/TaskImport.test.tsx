@@ -210,14 +210,14 @@ describe('TaskImport keeps what the file says about a task', () => {
 })
 
 describe('TaskImport says what it cannot keep', () => {
-  it('names changed dates imported as separate tasks and tasks that lose details', async () => {
+  it.each([1, 2])('counts each changed date and incomplete task once across %i copies', async copies => {
     mocks.importTasks.mockReset().mockResolvedValue(2)
     const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
     const file = new File([[
       'BEGIN:VTODO', 'UID:s', 'SUMMARY:Series', 'RRULE:FREQ=WEEKLY', 'END:VTODO',
       'BEGIN:VTODO', 'UID:s', 'RECURRENCE-ID:20260608T090000Z', 'SUMMARY:Moved', 'DUE:20260609T090000Z', 'END:VTODO',
     ].join('\n')], 'tasks.ics')
-    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: Array(copies).fill(file) } })
     const notice = "1 changed date of a repeating task becomes a separate task. 1 task has a repeat rule, reminder or other detail that can't be kept."
     expect(await screen.findByText(notice)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Import 2 tasks' }))
@@ -517,6 +517,8 @@ describe('TaskImport Todoist rows that are not tasks', () => {
       'note,Vendor is closed on Monday,,,,me,,,,,,',
       'task,Check the flange,,4,1,me,,,,,,',
       'note,Use the new gauge,,,,me,,,,,,',
+      'section,,,,,,,,,,,',
+      'note,Comment on an unnamed section,,,,me,,,,,,',
       'section,Later,,,,,,,,,,',
       'note,Comment on a section,,,,me,,,,,,',
     ].join('\n')
@@ -585,6 +587,22 @@ describe('TaskImport importing the same file again', () => {
     expect(screen.queryByText('One')).not.toBeInTheDocument()
   })
 
+  it('flags conflicting tasks from two files before attempting the first write', async () => {
+    const file = (name: string) => new File([`BEGIN:VTODO\nUID:a\nSUMMARY:${name}\nEND:VTODO`], name + '.ics')
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const input = container.querySelector('input[type="file"]')!
+    fireEvent.change(input, { target: { files: [file('One'), file('Two')] } })
+    expect(await screen.findByText(/different tasks with the same ID/)).toBeVisible()
+    expect(screen.queryByText(/already imported/)).toBeNull()
+    expect(mocks.importTasks).not.toHaveBeenCalled()
+
+    fireEvent.change(input, { target: { files: [file('One'), file('One')] } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 tasks' }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledOnce())
+    expect(sent()).toMatchObject([{ uid: 'a', title: 'One' }])
+    expect(screen.queryByText(/already imported/)).toBeNull()
+  })
+
   it('refuses ambiguous replacements before writing even the new tasks', async () => {
     mocks.readCollectionUids.mockImplementationOnce(async (_, __, ___, match) => {
       match('b', 'first', 'rev1')
@@ -594,7 +612,7 @@ describe('TaskImport importing the same file again', () => {
     await importFile(mixed(), 2)
     fireEvent.click(await screen.findByRole('radio', { name: /^Update/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Update and import' }))
-    await screen.findByText(/Couldn't check what is already saved/)
+    await screen.findByText(/More than one saved task/)
     expect(mocks.importTasks).not.toHaveBeenCalled()
   })
 

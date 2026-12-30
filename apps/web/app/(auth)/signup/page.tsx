@@ -1362,15 +1362,30 @@ function StepChoosePlan({
   return (
     <div ref={contentRef} className="space-y-4 sm:space-y-6 animate-in fade-in slide-in-from-left-4 duration-300 motion-reduce:animate-none">
       <div className="space-y-2 text-center">
-        <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Choose your free trial</h2>
+        <h2 id="trial-title" className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Choose your free trial</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {annualOfferPlanLabel(annualOfferDetails)}
         </p>
       </div>
 
-      <div className="space-y-3 sm:space-y-4">
+      <div
+        role="radiogroup"
+        aria-labelledby="trial-title"
+        className="space-y-3 sm:space-y-4"
+        onKeyDown={(event) => {
+          if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return
+          event.preventDefault()
+          // With two options, either direction selects the other trial.
+          const other = event.currentTarget.querySelector<HTMLButtonElement>('[aria-checked="false"]')
+          other?.focus()
+          other?.click()
+        }}
+      >
         {/* Card A: 7-day free trial — no card */}
         <button
+          role="radio"
+          aria-checked={selectedTrial === '7day'}
+          tabIndex={selectedTrial === '7day' ? 0 : -1}
           onClick={() => setSelectedTrial('7day')}
           aria-label="7-day free trial — no card needed, full access to all features"
           className={`group w-full rounded-xl border-2 p-4 sm:p-5 text-left transition-all ${
@@ -1399,6 +1414,9 @@ function StepChoosePlan({
         {/* Card B: 30-day free trial. It states that a card is needed before the
             choice; price and payment-method terms are stated on the next screen. */}
         <button
+          role="radio"
+          aria-checked={selectedTrial === '30day'}
+          tabIndex={selectedTrial === '30day' ? 0 : -1}
           onClick={() => setSelectedTrial('30day')}
           aria-label="30-day free trial — card required, no charge for 30 days, full access to all features"
           className={`group w-full rounded-xl border-2 p-4 sm:p-6 text-left transition-all ${

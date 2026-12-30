@@ -1306,6 +1306,22 @@ describe('WEB-05 calendar update refused by the production queue', () => {
     toastMock.showErrorToast.mockReset()
   })
 
+  it('keeps the editor draft when a deletion arrives during a refused save', async () => {
+    const event = { ...uncachedTempEvent(), revision: 'original' }
+    useCalendarStore.setState({ events: [event], selectedEventId: event.id })
+    etebaseMock.state.itemCache = new Map([[event.id, {}]])
+    etebaseMock.state.itemCollectionMap = new Map([[event.id, 'cal-1']])
+    etebaseMock.state.moveItem.mockResolvedValue(null)
+    const store = useCalendarStore.getState()
+    const save = store.updateEvent(event.id, { calendarId: 'cal-2', title: 'Draft' }, event)
+    store.syncFromRemote([])
+    expect(await save).toBe('conflict')
+    expect(useCalendarStore.getState().events).toEqual([])
+    expect(useCalendarStore.getState().openEventDeleted).toMatchObject({ id: event.id, title: 'Draft' })
+    store.setSelectedEvent(null)
+    expect(useCalendarStore.getState().openEventDeleted).toBeNull()
+  })
+
   it.each(['single', 'all'])('restores the original event after a refused offline move (%s)', async (scope) => {
     const event = {
       ...makeRecurringEvent({ calendarId: 'cal-1', ...(scope === 'single' ? { recurrenceRule: null } : {}) }),
@@ -1389,6 +1405,18 @@ describe('useCalendarStore keeps unsupported event content (WEB-03)', () => {
 
   beforeEach(() => {
     resetStore()
+  })
+
+  it('retains the selected invited date when the server removes it during a refused save', async () => {
+    const master = seedRemote(SERIES.replace('END:VEVENT', 'X-SILENTSUITE-INVITE:1\r\nEND:VEVENT'))
+    useCalendarStore.setState({ selectedEventId: master.id, openEventDeleted: null })
+    etebaseMock.state.updateItem.mockResolvedValueOnce(null)
+    const store = useCalendarStore.getState()
+    const save = store.updateRecurringEvent(master.id, { title: 'Rehearsal' }, 'this', master.startDate)
+    store.syncFromRemote([])
+    await save
+    expect(useCalendarStore.getState().events).toEqual([])
+    expect(useCalendarStore.getState().openEventDeleted?.overrides?.[0]).toContain('SUMMARY:Rehearsal')
   })
 
   const html = 'DESCRIPTION;ALTREP="data:text/html,Weekly":Hello'
@@ -1991,6 +2019,35 @@ describe('useCalendarStore keeps VTIMEZONE blocks and overrides of a series', ()
     ).sort((a, b) => +a.startDate - +b.startDate)
     const days = (events: ReturnType<typeof shown>, timeZone = 'Europe/Berlin') =>
       events.map((entry) => Number(entry.startDate.toLocaleDateString('en-US', { day: 'numeric', timeZone })))
+
+    it('does not fill months without a 31st when moving May 31 to May 28', async () => {
+      const event = seedRemote(['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:monthly',
+        'DTSTART:20270101T100000Z', 'DTEND:20270101T110000Z', 'SUMMARY:Monthly',
+        'RRULE:FREQ=MONTHLY;BYMONTHDAY=1,31;COUNT=8', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        startDate: new Date(+event.startDate - 72 * HOUR), endDate: new Date(+event.endDate - 72 * HOUR),
+      }, 'all', new Date('2027-05-31T10:00:00Z'))
+      const saved = deserializeCalendarEvent(lastUpdated())
+      const dates = expandEventsForRange([saved], { start: new Date('2027-01-01'), end: new Date('2028-01-01') })
+      expect(dates.map(e => e.startDate.toISOString().slice(5, 10)))
+        .toEqual(['01-01', '01-28', '02-01', '03-01', '03-28', '04-01', '05-01', '05-28'])
+    })
+
+    it('keeps moved and cancelled dates after splitting an all-day series into timed events', async () => {
+      const source = item('').replace(/(DTSTART|DTEND|RECURRENCE-ID):(\d{8})T\d{6}/g, '$1;VALUE=DATE:$2')
+        .replace('DTEND;VALUE=DATE:20270301', 'DTEND;VALUE=DATE:20270302')
+        .replace('DTEND;VALUE=DATE:20270317', 'DTEND;VALUE=DATE:20270318')
+      const event = seedRemote(source)
+      await useCalendarStore.getState().updateRecurringEvent(event.id, {
+        allDay: false, floating: true, recurrenceRule: 'FREQ=WEEKLY;COUNT=3',
+        startDate: new Date(2027, 2, 8, 10), endDate: new Date(2027, 2, 8, 11),
+      }, 'this_and_future', new Date(2027, 2, 8))
+      const { masterContent, copyContent } = lastScoped()
+      const after = shown(masterContent, copyContent)
+      expect(after.map(e => e.startDate.getDate())).toEqual([1, 8, 17])
+      expect(copyContent).toContain('RECURRENCE-ID:20270322T100000')
+      expect(after[2]!.title).toBe('Moved')
+    })
 
     it.each([['zoned', 'Europe/Berlin'], ['Windows zone', 'W. Europe Standard Time'], ['floating', '']])('all events, %s: a new time keeps both', async (_name, tzid) => {
       const event = seedRemote(item(tzid))
