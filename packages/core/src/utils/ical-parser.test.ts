@@ -20,6 +20,12 @@ function normalizeLineEndings(s: string): string {
   return s.replace(/\r\n/g, '\n');
 }
 
+describe('escapeText', () => {
+  it('writes every kind of line break as an escape, so none can start a new property', () => {
+    expect(escapeText('Lunch\rATTENDEE:x\r\nb\nc')).toBe('Lunch\\nATTENDEE:x\\nb\\nc');
+  });
+});
+
 describe('unescapeText', () => {
   it.each(['C:\\new', '\\\\server\\notes', '\\nabla, \\Nu; end', 'two\nlines', 'trailing\\'])('reads back what was escaped: %j', (text) => {
     expect(unescapeText(escapeText(text))).toBe(text);

@@ -135,3 +135,50 @@ export async function admitCollections(
     return added;
   });
 }
+
+/**
+ * Apply the same rules to each collection on its own: pin and keep the ones that
+ * pass, and return the UIDs that fail. When unpinned UIDs share a key, nothing
+ * tells which one is genuine, so all of them fail.
+ */
+export async function admitReadableCollections(
+  account: Etebase.Account,
+  collections: readonly Etebase.Collection[],
+): Promise<ReadonlySet<string>> {
+  const refused = new Set<string>();
+  const batch = new Map<string, string>();
+  const users = new Map<string, Set<string>>();
+  for (const collection of collections) {
+    let fingerprint: string | undefined;
+    try {
+      fingerprint = collectionKeyFingerprints(account, [collection]).get(collection.uid);
+    } catch {
+      refused.add(collection.uid);
+      continue;
+    }
+    if (fingerprint === undefined) continue;
+    const known = batch.get(collection.uid);
+    if (known !== undefined && known !== fingerprint) refused.add(collection.uid);
+    batch.set(collection.uid, fingerprint);
+    users.set(fingerprint, (users.get(fingerprint) ?? new Set()).add(collection.uid));
+  }
+  if (batch.size === 0) return refused;
+  if (!pinStore) throw new Error('No collection key pin store is registered');
+
+  await pinStore.update(getAccountFingerprint(account), (pins) => {
+    const owners = new Map<string, string>();
+    for (const [uid, fingerprint] of pins) owners.set(fingerprint, uid);
+    const added = new Map<string, string>();
+    for (const [uid, fingerprint] of batch) {
+      const pinned = pins.get(uid);
+      const owner = owners.get(fingerprint);
+      if (pinned !== undefined ? pinned !== fingerprint : owner !== undefined || users.get(fingerprint)!.size > 1) {
+        refused.add(uid);
+      } else if (pinned === undefined && !refused.has(uid)) {
+        added.set(uid, fingerprint);
+      }
+    }
+    return added;
+  });
+  return refused;
+}

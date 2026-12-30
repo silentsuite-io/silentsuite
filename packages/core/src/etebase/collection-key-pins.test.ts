@@ -119,6 +119,50 @@ describe('collection key pins', () => {
     }
   });
 
+  it('lists the readable collections and reports the ones that fail verification', async () => {
+    const z = (await create(CALENDAR, 'Z')).serialize();
+    // The membership holds another key than the one the collection was made with.
+    const wrongKey = { ...z, collectionKey: y.collectionKey, collectionType: y.collectionType };
+    const unreadableKey = { ...(await create(CALENDAR, 'W')).serialize(), collectionKey: new Uint8Array(60).fill(1) };
+    const batch = [x, wrongKey, unreadableKey, y];
+    await expect(listCollections(server(() => batch), CALENDAR)).rejects.toThrow();
+
+    const onUnavailable = vi.fn();
+    const account = server(() => batch);
+    const listed = await listCollections(account, [CALENDAR, NOTES], { onUnavailable });
+    expect(listed.get(CALENDAR)!.map((c) => c.uid)).toEqual([x.item.uid]);
+    expect(listed.get(NOTES)!.map((c) => c.uid)).toEqual([y.item.uid]);
+    expect(onUnavailable.mock.calls).toEqual([[[
+      { uid: z.item.uid, accessLevel: 1 }, { uid: unreadableKey.item.uid, accessLevel: 1 },
+    ]]]);
+    expect([...pinsOf(account).keys()].sort()).toEqual([x.item.uid, y.item.uid].sort());
+  });
+
+  it('keeps a pinned collection and refuses a later one under its key', async () => {
+    const onUnavailable = vi.fn();
+    await listCollections(server(() => [y]), NOTES);
+    const listed = await listCollections(server(() => [xUnderYKey, y]), [CALENDAR, NOTES], { onUnavailable });
+    expect([...listed.values()].flat().map((c) => c.uid)).toEqual([y.item.uid]);
+    expect(onUnavailable).toHaveBeenLastCalledWith([{ uid: x.item.uid, accessLevel: 1 }]);
+    // Without a pin nothing tells which of the two is genuine.
+    store = memoryPinStore();
+    setCollectionKeyPinStore(store);
+    const account = server(() => [xUnderYKey, y]);
+    expect([...(await listCollections(account, [CALENDAR, NOTES], { onUnavailable })).values()].flat()).toEqual([]);
+    expect(onUnavailable.mock.lastCall![0]).toHaveLength(2);
+    expect(pinsOf(account).size).toBe(0);
+  });
+
+  it('fails the whole listing on a refused request, without a second one', async () => {
+    const account = server();
+    const list = vi.fn(async () => { throw new Etebase.UnauthorizedError('expired'); });
+    (account.getCollectionManager() as any).onlineManager.list = list;
+    const onUnavailable = vi.fn();
+    await expect(listCollections(account, CALENDAR, { onUnavailable })).rejects.toBeInstanceOf(Etebase.UnauthorizedError);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(onUnavailable).not.toHaveBeenCalled();
+  });
+
   it('refuses a listing in which two collections share a key and pins nothing from it', async () => {
     const account = server(() => [xUnderYKey, y]);
     await expect(listCollections(account, NOTES)).rejects.toBeInstanceOf(CollectionKeyPinError);

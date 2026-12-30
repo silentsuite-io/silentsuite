@@ -32,6 +32,7 @@ import type {
   ItemMeta,
   SyncChangeEvent,
   ScopedCalendarItems,
+  UnavailableCollection,
 } from '@silentsuite/core'
 import {
   calendarCreateBinding,
@@ -249,6 +250,7 @@ async function ensureCollectionsForAccount(
   account: any,
   core: EtebaseCore,
   accountEpoch?: number,
+  onUnavailable: (collections: UnavailableCollection[]) => void = () => {},
 ): Promise<Record<CollectionTypeKey, any[]>> {
   const collections: Record<CollectionTypeKey, any[]> = {
     calendar: [],
@@ -262,10 +264,13 @@ async function ensureCollectionsForAccount(
   // the whole discovery completed, never from a partial or failed listing.
   // Address books share this listing, so a stalled page fails the whole
   // discovery: no partial membership and no defaults.
+  let unavailable: UnavailableCollection[] = []
   const listed = await core.listCollections(
-    account, COLLECTION_DEFINITIONS.map(([, type]) => type), { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS },
+    account, COLLECTION_DEFINITIONS.map(([, type]) => type),
+    { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS, onUnavailable: collections => { unavailable = collections } },
   )
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
+  onUnavailable(unavailable)
   for (const [key, colType] of COLLECTION_DEFINITIONS) {
     collections[key] = listed.get(colType)!
   }
@@ -275,7 +280,8 @@ async function ensureCollectionsForAccount(
     const existing = collections[key]
     if (existing.length > 0) {
       logger.debug(`[etebase-store] Found ${existing.length} existing ${key} collection(s)`)
-    } else if (key !== 'notes' && androidDomainVisible(key) && (!desktopAuth || desktopAuth.getState().canWrite())) {
+    // The type of an unavailable collection is unknown, so it could be the one missing here.
+    } else if (!unavailable.length && key !== 'notes' && androidDomainVisible(key) && (!desktopAuth || desktopAuth.getState().canWrite())) {
       if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
       const created = await runAndroidDomainWrite(key, null, async () => {
         if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
@@ -4131,6 +4137,8 @@ interface EtebaseState {
   accountFingerprint: string | null
   // Collection references keyed by type; each type may have multiple collections.
   collections: Record<CollectionTypeKey, any[]>
+  // Listed by the server but refused by verification. Never part of `collections` unless a readable copy was already open.
+  unavailableCollections: UnavailableCollection[]
   // Item cache: itemUid -> Etebase.Item (needed for update/delete which require the Item object)
   itemCache: Map<string, any>
   // Tracks which collection type each item belongs to
@@ -4292,6 +4300,9 @@ interface EtebaseActions {
    * Leave a shared collection as the current account.
    */
   leaveCollection: (type: CollectionTypeKey, collectionUid: string) => Promise<boolean>
+
+  /** Leave a collection listed in `unavailableCollections`. */
+  leaveUnavailableCollection: (collectionUid: string) => Promise<boolean>
 
   /**
    * Change a member's access level.
@@ -4519,6 +4530,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   account: null,
   accountFingerprint: null,
   collections: { calendar: [], tasks: [], contacts: [], notes: [], preferences: [] },
+  unavailableCollections: [],
   itemCache: new Map(),
   itemTypeMap: new Map(),
   itemCollectionMap: new Map(),
@@ -4817,7 +4829,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           await get().reconcileCollections()
           assertCurrent()
           collections = get().collections
-        } else collections = await ensureCollectionsForAccount(account, core, accountEpoch)
+        } else {
+          collections = await ensureCollectionsForAccount(account, core, accountEpoch,
+            unavailableCollections => set({ unavailableCollections }))
+        }
       } catch (err) {
         if (listing) endCollectionListing(listing)
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
@@ -5276,11 +5291,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       listing = beginCollectionListing(accountEpoch)
       const listingStart = listing.start
       const listedTypes = scope ? [scope] : LISTED_COLLECTION_TYPES
+      let unavailable: UnavailableCollection[] = []
+      const onUnavailable = (collections: UnavailableCollection[]) => { unavailable = collections }
       const discover = async () => {
-        if (scope !== 'notes') return ensureCollectionsForAccount(account, core, accountEpoch)
-        const notes = await (options
-          ? core.listCollections(account, core.COLLECTION_TYPE_NOTES, options)
-          : core.listCollections(account, core.COLLECTION_TYPE_NOTES))
+        if (scope !== 'notes') return ensureCollectionsForAccount(account, core, accountEpoch, onUnavailable)
+        const notes = await core.listCollections(account, core.COLLECTION_TYPE_NOTES, { ...options, onUnavailable })
         assertCurrentAccountEpoch(accountEpoch)
         return { ...get().collections, notes }
       }
@@ -5292,6 +5307,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       })
       recordWebSyncStep(accountEpoch, 'discovery', 'recovered', discoveryStartedAt)
       assertCurrentAccountEpoch(accountEpoch)
+      // Still a member, so its local copy and queued work stay as they were.
+      const unavailableUids = new Set(unavailable.map(({ uid }) => uid))
+      for (const type of listedTypes) {
+        activeCollections[type].push(...previousCollections[type].filter(({ uid }) => unavailableUids.has(uid)))
+      }
       if (!scope && offline && syncSession?.offline === offline) {
         await syncSession.checkKept?.()
         assertCurrentAccountEpoch(accountEpoch)
@@ -5325,14 +5345,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
 
         for (const [itemUid, mappedCollectionUid] of get().itemCollectionMap.entries()) {
-          if (get().itemTypeMap.get(itemUid) === type && !activeUids.has(mappedCollectionUid)) {
+          if (get().itemTypeMap.get(itemUid) === type && !activeUids.has(mappedCollectionUid) && !unavailableUids.has(mappedCollectionUid)) {
             removedUids.add(mappedCollectionUid)
           }
         }
 
         let clearAlarms: Promise<void> | undefined
         const removedFromDisk = offline?.members.get(colType)
-        const revoked = removedUids.size > 0 || (removedFromDisk && [...removedFromDisk].some(uid => !activeUids.has(uid)))
+        const revoked = removedUids.size > 0 || (removedFromDisk && [...removedFromDisk].some(uid => !activeUids.has(uid) && !unavailableUids.has(uid)))
         if (offline && (revoked || [...activeUids].some(uid => !previousUids.has(uid)))) {
           // A delta cannot establish new membership. Drop old coverage before
           // replay and request one all-or-nothing snapshot of the new group.
@@ -5388,6 +5408,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
         return {
           collections: scope ? { ...state.collections, notes: activeCollections.notes } : activeCollections,
+          // A notes listing says nothing about the other types.
+          unavailableCollections: scope ? [
+            ...state.unavailableCollections.filter(({ uid }) => !unavailableUids.has(uid) && !activeCollections.notes.some(c => c.uid === uid)),
+            ...unavailable,
+          ] : unavailable,
           itemCache, itemTypeMap, itemCollectionMap,
           domainLoadState: { ...state.domainLoadState, ...incomplete, ...emptyDomainState },
         }
@@ -5757,6 +5782,27 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
+  leaveUnavailableCollection: async (collectionUid: string) => {
+    const accountEpoch = getAccountEpoch()
+    const { account, unavailableCollections } = get()
+    if (!account || !unavailableCollections.some(({ uid }) => uid === collectionUid)) return false
+
+    try {
+      const core = await import('@silentsuite/core')
+      assertCurrentAccountEpoch(accountEpoch)
+      await core.leaveUnavailableCollection(account, collectionUid)
+      assertCurrentAccountEpoch(accountEpoch)
+      await get().reconcileCollections()
+      assertCurrentAccountEpoch(accountEpoch)
+      return true
+    } catch (err) {
+      if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
+      console.error('[etebase-store] Failed to leave collection', getSafeErrorDetails(err))
+      showErrorToast('Failed to leave shared collection. Please try again.')
+      return false
+    }
+  },
+
   modifyCollectionMemberAccess: async (type: CollectionTypeKey, collectionUid: string, username: string, accessLevel: CollectionAccessLevel) => {
     const accountEpoch = getAccountEpoch()
     const notesAccess = captureAndroidNotesAccess(type)
@@ -5984,6 +6030,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const { account, collections, itemCache, itemCollectionMap } = get()
     if (!account) throw new ReplayNotConfirmedError('Replay requires an active Etebase account')
     if (get().offlineReplayBlocked) throw new ReplayNotConfirmedError('Waiting for collection discovery')
+    if (get().unavailableCollections.some(({ uid }) => uid === entry.collectionUid || uid === entry.targetCollectionUid)) {
+      throw new ReplayNotConfirmedError('Collection cannot be opened')
+    }
 
     // A vanished parent never authorizes switching to a different notebook or list.
     if (entry.type === 'create' && entry.sealed && (entry.collectionType === 'notes' || entry.collectionType === 'tasks')
@@ -8105,6 +8154,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         account: null,
         accountFingerprint: null,
         collections: { calendar: [], tasks: [], contacts: [], notes: [], preferences: [] },
+        unavailableCollections: [],
         itemCache: new Map(),
         itemTypeMap: new Map(),
         itemCollectionMap: new Map(),
@@ -8209,7 +8259,9 @@ export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promi
   // holds is compared, so a listing failure fails the run before any type is written.
   let listed: Map<string, any[]> | undefined
   const listedOf = async () => listed ??= await core.listCollections(
-    account, COLLECTION_DEFINITIONS.map(([, type]) => type), { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS },
+    account, COLLECTION_DEFINITIONS.map(([, type]) => type),
+    // A copy that holds an unavailable collection no longer matches the listing, which stops its type below.
+    { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS, onUnavailable: () => {} },
   )
   const stores = await Promise.all([import('./use-calendar-store'), import('./use-task-store'), import('./use-contact-store')])
   let envelopeOpened = false

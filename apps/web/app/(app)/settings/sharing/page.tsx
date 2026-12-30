@@ -71,6 +71,8 @@ type PendingShare = {
 
 type AddForm = { username: string; accessLevel: CollectionAccessLevel }
 
+const ADMIN_ACCESS = 1
+
 /** Member lists read at the same time, and the pause before a failed one is read again. */
 const MEMBER_READS = 3
 const MEMBER_RETRY_MS = 1000
@@ -111,6 +113,8 @@ export default function SharingSettingsPage() {
   const removeCollectionMember = useEtebaseStore((state) => state.removeCollectionMember)
   const modifyCollectionMemberAccess = useEtebaseStore((state) => state.modifyCollectionMemberAccess)
   const leaveCollection = useEtebaseStore((state) => state.leaveCollection)
+  const unavailableCollections = useEtebaseStore((state) => state.unavailableCollections)
+  const leaveUnavailableCollection = useEtebaseStore((state) => state.leaveUnavailableCollection)
 
   const [incomingInvitations, setIncomingInvitations] = useState<IncomingInvitationView[]>([])
   // Undefined until this account's first read finishes, null when the last read failed.
@@ -563,6 +567,13 @@ export default function SharingSettingsPage() {
     }
   }
 
+  async function handleLeaveUnavailable(uid: string) {
+    if (!window.confirm(t('leaveConfirm', { collection: t('sharedCollection') }))) return
+    const generation = requestGeneration.current
+    const left = await leaveUnavailableCollection(uid)
+    if (left && generation === requestGeneration.current) setMessage(t('left', { collection: t('sharedCollection') }))
+  }
+
   // A collection's own page links to its members here. Once per address, so closing it stays closed.
   const linkedUid = sharingCollection(useAndroidSettingsHash())
   const openedLink = useRef<string | null>(null)
@@ -719,6 +730,25 @@ export default function SharingSettingsPage() {
             ))}
           </ul>
         </section>
+      )}
+
+      {unavailableCollections.length > 0 && (
+        <ul className="divide-y divide-[rgb(var(--border))] rounded-lg border border-[rgb(var(--border))]">
+          {unavailableCollections.map(({ uid, accessLevel }) => (
+            <li key={uid} className="flex items-center justify-between gap-2 px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate text-sm text-[rgb(var(--foreground))]">{t('sharedCollection')}</p>
+                <p className="text-xs text-red-400">{t('collectionCannotOpen')}</p>
+              </div>
+              {/* An admin membership can be the owner's own, and leaving that would give up the data. */}
+              {accessLevel !== ADMIN_ACCESS && (
+                <button type="button" onClick={() => void handleLeaveUnavailable(uid)} className={secondaryButton}>
+                  {t('leave')}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
 
       {/* Android-only collections may have no web collection card to open. */}

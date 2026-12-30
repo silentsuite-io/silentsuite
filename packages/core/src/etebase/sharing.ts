@@ -327,6 +327,18 @@ export async function leaveCollection(account: Etebase.Account, collection: Eteb
 }
 
 /**
+ * Leave a shared collection that cannot be opened, by the UID the server listed it under.
+ */
+export async function leaveUnavailableCollection(account: Etebase.Account, collectionUid: string): Promise<void> {
+  const manager = account.getCollectionManager();
+  // The SDK's member manager reads nothing but the UID of the encrypted collection.
+  const members = new Etebase.CollectionMemberManager(
+    account, manager, { uid: collectionUid } as Etebase.EncryptedCollection,
+  );
+  await members.leave();
+}
+
+/**
  * Change a collection member's access level.
  */
 export async function modifyCollectionMemberAccess(
