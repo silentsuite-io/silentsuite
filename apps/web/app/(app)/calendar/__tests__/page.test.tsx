@@ -324,7 +324,7 @@ describe('CalendarPage calendar visibility', () => {
       renderWithIntl(<CalendarPage />)
       const picker = screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView })
       fireEvent.change(picker, { target: { value: 'custom:Sprint' } })
-      expect(screen.getAllByRole('button', { name: /Visible event/ })).toHaveLength(2)
+      expect(screen.getByRole('button', { name: /Visible event/ })).toBeInTheDocument()
       expect(screen.queryByText('Hidden event')).not.toBeInTheDocument()
       expect(screen.getByText('The calendars in this view are hidden or no longer available.')).toBeVisible()
       expect(screen.queryByTestId('mobile-agenda')).not.toBeInTheDocument()

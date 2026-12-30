@@ -21,7 +21,6 @@ vi.mock('@/app/lib/outbound-caldav/mount', () => ({ ExternalSharingPublisher: ()
 vi.mock('@/app/components/sidebar', () => ({ Sidebar: () => null }))
 vi.mock('@/app/components/right-sidebar', () => ({ RightSidebarSlot: () => null }))
 vi.mock('@/app/components/header', () => ({ Header: () => null }))
-vi.mock('@/app/components/bottom-nav', () => ({ BottomNav: () => null }))
 vi.mock('@/app/components/read-only-overlay', () => ({ ReadOnlyBanner: () => null, DegradedModeBanner: () => null }))
 vi.mock('@/app/components/restore-blocked-banner', () => ({ RestoreBlockedBanner: () => null }))
 vi.mock('@/app/components/partial-load-banner', () => ({ PartialLoadBanner: () => null }))
@@ -50,8 +49,7 @@ it('gives way to an open note that is fitted above an iPhone keyboard (notes/vis
 
   // Without the variable there is no limit, so no other page and no other browser changes.
   expect(shell).toHaveClass('max-h-[var(--note-fit-height,none)]')
-  // The room kept for the bottom nav goes while the nav is behind the keyboard.
-  expect(container.querySelector('#main-content')).toHaveClass('pb-[var(--bottom-nav-height,5rem)]', '[[data-note-fit=on]_&]:pb-2')
+  expect(container.querySelector('#main-content')).toHaveClass('pb-[max(0.5rem,var(--android-bottom,env(safe-area-inset-bottom)))]', '[[data-note-fit=on]_&]:pb-2')
 })
 
 it('keeps the active Android dialog field in view when the keyboard resizes the window', () => {

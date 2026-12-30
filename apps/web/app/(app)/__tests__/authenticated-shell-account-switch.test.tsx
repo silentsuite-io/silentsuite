@@ -33,7 +33,6 @@ vi.mock('@/app/providers/sync-provider', async () => {
 vi.mock('@/app/providers/notification-provider', () => ({ NotificationProvider: ({ children }: { children: ReactNode }) => <>{children}</> }))
 vi.mock('@/app/components/sidebar', () => ({ Sidebar: () => null }))
 vi.mock('@/app/components/header', () => ({ Header: () => null }))
-vi.mock('@/app/components/bottom-nav', () => ({ BottomNav: () => null }))
 vi.mock('@/app/components/read-only-overlay', () => ({ ReadOnlyBanner: () => null, DegradedModeBanner: () => null }))
 vi.mock('@/app/components/restore-blocked-banner', () => ({ RestoreBlockedBanner: () => null }))
 vi.mock('@/app/components/partial-load-banner', () => ({ PartialLoadBanner: () => null }))

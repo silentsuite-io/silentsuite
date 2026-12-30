@@ -76,13 +76,12 @@ describe('toast stack', () => {
     expect(stack()).toContainElement(screen.getByRole('status'))
   })
 
-  it('sits above the bottom nav, and takes no clicks of its own', () => {
+  it('clears the safe area, and takes no clicks of its own', () => {
     renderStack()
     act(() => showErrorToast('Server said no.'))
     enqueue()
 
-    // BottomNav publishes its height; 0 from md up, where this is the old bottom-4.
-    expect(stack()).toHaveClass('fixed', 'inset-x-4', 'bottom-[calc(var(--bottom-nav-height,0px)+1rem)]', 'pointer-events-none')
+    expect(stack()).toHaveClass('fixed', 'inset-x-4', 'bottom-[calc(1rem+var(--android-bottom,env(safe-area-inset-bottom)))]', 'pointer-events-none')
     expect(screen.getByRole('alert')).toHaveClass('pointer-events-auto')
     expect(screen.getByRole('status')).toHaveClass('pointer-events-auto')
     // The store's toasts keep the right edge, and the full width on the narrowest screens.
@@ -103,12 +102,12 @@ describe('toast stack', () => {
     // jsdom evaluates neither the media query nor the layout: the rule and what it rests on are pinned.
     const button = screen.getByRole('button', { name: 'New event' })
     expect(button).toHaveAttribute('data-floating-add')
-    expect(button).toHaveClass('fixed', 'bottom-[max(5rem,calc(var(--bottom-nav-height,0px)+1rem))]', 'h-14', 'md:hidden')
+    expect(button).toHaveClass('fixed', 'bottom-[calc(1rem+var(--android-bottom,env(safe-area-inset-bottom)))]', 'h-14', 'md:hidden')
     const css = readFileSync(path.resolve(__dirname, '../../globals.css'), 'utf8')
     expect(css).toContain([
       '@media not all and (min-width: 768px) {',
       '  body:has([data-floating-add]) [data-toast-stack] {',
-      '    bottom: max(9rem, calc(var(--bottom-nav-height, 0px) + 5rem));',
+      '    bottom: calc(5rem + var(--android-bottom, env(safe-area-inset-bottom)));',
     ].join('\n'))
   })
 })

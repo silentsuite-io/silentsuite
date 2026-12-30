@@ -168,19 +168,13 @@ function event(overrides: Partial<CalendarEvent> & { id: string; title: string; 
   }
 }
 
-function mobileSearchRoot() {
-  const input = screen.getAllByLabelText('Search events').find((field) => field.closest('[class*="md:hidden"]'))
-  expect(input, 'mobile search field').toBeTruthy()
-  return input!.closest('[class*="md:hidden"]')!
-}
-
 function desktopResultsRoot() {
   const root = document.querySelector('.hidden.md\\:block')
   expect(root, 'desktop search results container').toBeTruthy()
   return root as HTMLElement
 }
 
-describe('Calendar mobile search', () => {
+describe('Calendar search', () => {
   beforeEach(() => {
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
     calendarMock.state.events = []
@@ -202,21 +196,15 @@ describe('Calendar mobile search', () => {
     expect(screen.queryByRole('dialog', { name: 'Edit recurring event' })).not.toBeInTheDocument()
   })
 
-  it('shows a matching result in the mobile search container and opens the real edit dialog', () => {
+  it('shows a matching result in the inline search container and opens the real edit dialog', () => {
     calendarMock.state.events = [
       event({ id: 'standup', title: 'Standup', calendarId: 'cal-a' }),
       event({ id: 'hidden-standup', title: 'Hidden standup', calendarId: 'cal-hidden' }),
     ]
     renderWithIntl(<CalendarPage />)
 
-    fireEvent.change(screen.getAllByLabelText('Search events').find((field) => field.closest('[class*="md:hidden"]'))!, {
-      target: { value: 'standup' },
-    })
-
-    const mobile = mobileSearchRoot()
-    const result = within(mobile).getByRole('button', { name: /^Standup\b/ })
-    expect(within(mobile).queryByRole('button', { name: /Hidden standup/ })).not.toBeInTheDocument()
-    expect(within(desktopResultsRoot()).getByRole('button', { name: /^Standup\b/ })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Search events'), { target: { value: 'standup' } })
+    const result = within(desktopResultsRoot()).getByRole('button', { name: /^Standup\b/ })
     expect(within(desktopResultsRoot()).queryByRole('button', { name: /Hidden standup/ })).not.toBeInTheDocument()
 
     fireEvent.click(result)

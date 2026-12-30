@@ -1721,6 +1721,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const isPhone = usePhoneLayout()
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+  useEffect(() => { if (isPhone) setQuery('') }, [isPhone])
   // The notebooks the list is narrowed to, chosen in the sidebar or the phone picker; empty is all.
   const narrowedListIds = useNotebookStore((s) => s.narrowedListIds)
   const toggleNarrowed = useNotebookStore((s) => s.toggleNarrowed)
@@ -2254,7 +2255,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const renderNewNoteButton = (mainRef: Ref<HTMLButtonElement>, onFocusLost: () => void = focusHeading, compact = false) => (
     <NewNoteButton
       mainRef={mainRef}
-      floating={isPhone && (compact || isAndroidBundle)}
+      floating={isPhone}
       canCreate={canCreateNote}
       atLimitFor={atLimitFor}
       loading={isLoading}
@@ -2329,7 +2330,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
           </h2>
         </div>
         <div className={`ml-auto flex w-full min-w-0 items-center justify-end gap-1 md:gap-2 ${noteReplacesHeading ? layout.headingButtons : ''}`}>
-          {!isAndroidBundle && !isLoading && visibleNotes.length > 0 && !(isOnePane && selectedNote) && <div
+          {!isPhone && !isAndroidBundle && !isLoading && visibleNotes.length > 0 && !(isOnePane && selectedNote) && <div
             className="relative mr-auto min-w-0"
             style={{ width: isOnePane ? "100%" : listPane.width - 8 }}>
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
@@ -2359,7 +2360,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
               title={collectionsT('manageNotebooks')}
               className={`${NOTE_CONTROL} max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
             >
-              {isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
+              {isPhone || isAndroidBundle ? <Layers className="h-5 w-5" /> : <Folder className="h-5 w-5" />}
             </button>
           )}
           {(!isPhone || !noteReplacesHeading) && (

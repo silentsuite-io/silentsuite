@@ -11,7 +11,6 @@ let updateScheduled = false
 let afterEntries: (() => void) | undefined
 
 function onPopState(event: PopStateEvent) {
-  if (!isAndroidBundle) return
   const previous = entries
   entries = event.state?.[HISTORY_KEY] ?? []
   restoringHistory = false
@@ -76,10 +75,15 @@ export function afterAndroidOverlays(run: () => void) {
  * one whose `onClose` returns false because it asks something first.
  */
 export function useAndroidOverlayBack(open: boolean, onClose: () => unknown, canClose = true) {
+  usePhoneOverlayBack(isAndroidBundle && open, onClose, canClose)
+}
+
+/** The drawer and search share Back handling with the Android overlays. */
+export function usePhoneOverlayBack(open: boolean, onClose: () => unknown, canClose = true) {
   const closeRef = useRef({ onClose, canClose })
   useLayoutEffect(() => { closeRef.current = { onClose, canClose } }, [onClose, canClose])
   useLayoutEffect(() => {
-    if (!isAndroidBundle) return
+    if (!open && !isAndroidBundle) return
     // Keep listening after close so Back can skip an unmounted page's overlay entry.
     window.addEventListener('popstate', onPopState)
     if (!open) return

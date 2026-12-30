@@ -8,10 +8,7 @@ issues.
 The web app is mobile-first below the Tailwind `md` breakpoint (768px). On mobile
 the desktop sidebar (`app/components/sidebar.tsx`, `hidden md:flex`) is hidden, so
 every piece of functionality that lives in the sidebar on desktop **must have a
-mobile-reachable replacement**. The bottom navigation
-(`app/components/bottom-nav.tsx`, `md:hidden`) provides top-level page switching;
-per-page primary actions, collection switching, and search are the
-responsibility of each page.
+mobile-reachable replacement**. Open the left menu from the header to switch pages. The magnifying glass searches the current section. The three dots open collection controls. The plus button creates an item.
 
 ## How to QA
 
@@ -42,8 +39,8 @@ For each width:
 - **Lower fields are reachable.** In every dialog and sheet, scroll to the last
   field and the last button and confirm they can be tapped.
 - **Open overlays own the screen.** While a dialog, confirmation or sheet is
-  open, it paints above the bottom navigation, and tapping where the bottom nav
-  tabs are must not switch pages.
+  open, the controls behind it stay out of reach. Back or Escape closes the
+  left menu and returns focus to the menu button.
 - No clipped controls, and every item in the per-area checklists below is
   reachable with touch.
 
@@ -67,8 +64,7 @@ For each width:
 ## Dialogs / bottom sheets
 
 - Create/edit dialogs and their delete confirmations are rendered into the
-  document body, so they paint above the bottom navigation and the nav cannot be
-  tapped through them: the task dialog, the task delete confirmation, the new
+  document body above the workspace. Check the task dialog, the task delete confirmation, the new
   contact form, the contact delete confirmation, the event dialog and the note
   delete confirmation. Each page renders its own confirmation into the body; the
   shared `ConfirmDialog` component does not do this itself (its only change is
@@ -96,23 +92,17 @@ For each width:
 
 - [x] Primary create reachable on mobile — floating add button
   (`app/(app)/calendar/components/FloatingAddButton.tsx`, `md:hidden`).
-- [x] Collection switching reachable on mobile — folder button opens the
+- [x] Collection switching reachable on mobile — three-dot button opens the
   collection sheet (`type="calendar"`).
-- [x] Search works on mobile — the inline field above the agenda shows matching
-  events from visible calendars only, with a "No results" state. Tapping a result
-  opens that event's editor for the whole series; any previously opened
-  occurrence is cleared. Typing a query no longer crashes the calendar page (all
-  widths).
+- [x] Search works on mobile — open Search in the header. Check dates on matches, open a repeating event, and jump to a public holiday.
 - [x] Mobile-appropriate views — agenda list, 3 days and 7 days instead of the
   desktop grid (#391, #394, #395).
 - [x] Touch targets — mobile toolbar nav/folder buttons use `touch-target`.
 
 ### Tasks
 
-- [x] Primary create reachable on mobile — "New task" header button (visible on
-  all widths) plus the inline quick-add field, which shrinks to fit narrow
-  screens instead of pushing "Add" off the edge.
-- [x] Collection switching reachable on mobile — folder button opens the
+- [x] Primary create reachable on mobile — the floating plus opens the task form. Quick add still spans the row.
+- [x] Collection switching reachable on mobile — three-dot button opens the
   collection sheet (`type="tasks"`).
 - [x] Search — "Search tasks" matches title, description (notes), location and
   labels within the visible lists, with a no-match message. It stays available
@@ -133,24 +123,21 @@ For each width:
 
 ### Notes
 
-- [x] Reachable on mobile — Notes is a top-level item in the bottom nav
-  (between Tasks and Contacts, matching the desktop sidebar order).
-- [x] Primary create reachable on mobile — "New note" header button (visible on
-  all widths).
-- [x] Collection switching reachable on mobile — folder button opens the
+- [x] Reachable on mobile — open Notes in the left menu after Contacts.
+- [x] Create a note with the floating plus in the list or editor.
+- [x] Collection switching reachable on mobile — three-dot button opens the
   notebooks sheet (`type="notes"`).
-- [x] Search reachable on mobile — search field above the note list.
+- [x] Search reachable on mobile — Search in the header.
 - [x] List ↔ editor navigation on mobile — list hides when a note is open and a
   back control returns to the list.
-- [x] Delete — the note delete confirmation appears above the bottom nav.
+- [x] Delete — the note delete confirmation covers the workspace.
 
 ### Contacts
 
-- [x] Primary create reachable on mobile — "New Contact" header button (visible
-  on all widths). After saving, the new contact's detail opens.
-- [x] Collection switching reachable on mobile — folder button opens the
+- [x] Primary create reachable on mobile — the floating plus opens the contact form. After saving, the new contact's detail opens.
+- [x] Collection switching reachable on mobile — three-dot button opens the
   collection sheet (`type="contacts"`).
-- [x] Search reachable on mobile — `SearchBar` above the list.
+- [x] Search reachable on mobile — Search in the header.
 - [x] List ↔ detail navigation on mobile — list hides when a contact is open and
   a back control returns to the list.
 - [x] Touch targets — collection trigger, edit, delete, close and the
@@ -158,10 +145,7 @@ For each width:
 
 ### Settings
 
-- [x] Reachable on mobile — Settings is a top-level item in the bottom nav, with
-  a grouped overview and a back link on each sub-page (#832). That navigation
-  was verified across mobile and desktop widths in #832, and its files are
-  unchanged here.
+- [x] Reachable on mobile — open Settings from the left menu. Each sub-page has a way back to the grouped overview.
 - [x] Sub-page content at mobile widths — checked in the source of every
   sub-page. Forms stack to one column, long fingerprints wrap, and nothing
   needs horizontal scrolling. Action buttons, selects and the invite field on
@@ -211,8 +195,8 @@ component:
 - `app/components/__tests__/confirm-dialog.test.tsx`
 - `app/(app)/settings/sharing/__tests__/page.test.tsx` (phone touch targets)
 
-Bottom-nav tab access and active state (including the Notes tab) are covered by
-`app/components/__tests__/bottom-nav.test.tsx`.
+The drawer tests cover links and current-page state in
+`app/components/__tests__/phone-drawer.test.tsx`.
 
 They check that the primary actions, collection switchers and search render on
 mobile, and cover search, editor, focus and portal behaviour. jsdom does not

@@ -30,13 +30,17 @@ export const metadata: Metadata = {
   },
   appleWebApp: {
     capable: true,
-    statusBarStyle: 'black-translucent',
+    statusBarStyle: 'default',
     title: 'SilentSuite',
   },
 }
 
 export const viewport: Viewport = {
-  themeColor: '#0f172a',
+  viewportFit: 'cover',
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#fcfdff' },
+    { media: '(prefers-color-scheme: dark)', color: '#0a1018' },
+  ],
   width: 'device-width',
   initialScale: 1,
 }

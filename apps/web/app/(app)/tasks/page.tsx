@@ -824,7 +824,7 @@ function TaskDialog({
     <>
       <div className="fixed inset-0 z-[60] bg-black/40" aria-hidden="true" onClick={leave} />
       <div className="fixed inset-0 z-[61] flex items-end justify-center sm:items-center sm:p-4">
-        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={mode === 'create' ? tp('newTaskTitle') : tp('editTaskTitle')} tabIndex={-1} className="flex w-full max-h-[90vh] flex-col pb-[var(--android-bottom,0px)] bg-[rgb(var(--background))] sm:max-w-lg sm:rounded-xl sm:border sm:border-[rgb(var(--border))] sm:shadow-xl rounded-t-2xl focus:outline-none">
+        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={mode === 'create' ? tp('newTaskTitle') : tp('editTaskTitle')} tabIndex={-1} className="flex w-full max-h-[90vh] flex-col pb-[var(--android-bottom,env(safe-area-inset-bottom))] bg-[rgb(var(--background))] sm:max-w-lg sm:rounded-xl sm:border sm:border-[rgb(var(--border))] sm:shadow-xl rounded-t-2xl focus:outline-none">
           {/* Mobile drag handle */}
           <div className="mx-auto mt-2 mb-1 h-1 w-10 rounded-full bg-[rgb(var(--border))] sm:hidden" />
 
@@ -1608,6 +1608,7 @@ export default function TasksPage() {
   const phone = usePhoneLayout()
   const createTitle = listsLoading ? undefined : !canWriteAccount ? tp('subscriptionRequired') : !hasWritableList ? tp('listReadOnly') : undefined
   const [taskQuery, setTaskQuery] = useState('')
+  useEffect(() => { if (phone) setTaskQuery('') }, [phone])
 
   // Visible lists first, then local search, then the existing sort.
   const visibleListIds = useMemo(() => new Set(taskLists.filter(l => l.visible).map(l => l.id)), [taskLists])
@@ -1655,7 +1656,7 @@ export default function TasksPage() {
 
       {/* Header */}
       <div className="flex items-center justify-end gap-2 empty:hidden">
-        {!isAndroidBundle && !isLoading && !isEmpty && (
+        {!phone && !isAndroidBundle && !isLoading && !isEmpty && (
           <input
             type="search"
             value={taskQuery}
@@ -1665,7 +1666,7 @@ export default function TasksPage() {
             className="min-w-0 flex-1 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
         )}
-        {phone && isAndroidBundle ? (
+        {phone ? (
           <MobileAddButton
             label={taskText('newTask')}
             onClick={() => setShowDialog(true)}

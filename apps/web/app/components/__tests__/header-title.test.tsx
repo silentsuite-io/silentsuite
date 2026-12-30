@@ -40,6 +40,28 @@ describe('Header route title', () => {
     nav.plan = null
   })
 
+  it('opens the browser drawer on phones and returns focus on Back without changing the route', async () => {
+    nav.pathname = '/tasks'
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query.includes('767'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    onTestFinished(() => vi.unstubAllGlobals())
+    window.history.replaceState({}, '', '/tasks?view=today#list')
+    renderHeader('en')
+    const trigger = screen.getByRole('button', { name: 'User menu' })
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Mobile navigation' })
+    expect(within(dialog).getByRole('link', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page')
+    expect(dialog).toHaveClass('overscroll-contain')
+    expect(within(dialog).getByRole('button', { name: 'Close menu' })).toHaveFocus()
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
+    window.history.back()
+    await waitFor(() => expect(trigger).toHaveFocus())
+    expect(dialog).not.toBeInTheDocument()
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(window.location.href).toMatch(/\/tasks\?view=today#list$/)
+  })
+
   it('lets the Settings title and Free controls wrap on narrow screens', () => {
     nav.plan = 'free'
     nav.pathname = '/settings'
