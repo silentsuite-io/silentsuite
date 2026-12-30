@@ -501,7 +501,7 @@ function TaskQuickAdd() {
           aria-label={t('addTask')}
           disabled={!canWrite}
           readOnly={pending}
-          className={`flex-1 max-md:min-w-0 max-md:min-h-[44px] rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
+          className={`flex-1 max-md:min-w-0 max-md:min-h-[44px] rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-transparent ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
           title={!canWrite ? readOnlyTitle : undefined}
         />
         <QuickDueControl
@@ -1090,7 +1090,7 @@ function TaskDialog({
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={tp('addNotes')}
                 rows={4}
-                className="flex-1 resize-none rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="flex-1 resize-none rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500"
               />
             </div>
           </fieldset>

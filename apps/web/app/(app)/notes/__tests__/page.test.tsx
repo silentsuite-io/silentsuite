@@ -2319,8 +2319,8 @@ describe('NotesPage', () => {
       expect(field).not.toHaveClass('z-30')
       // Escape folds it and leaves the person where they were; typing or a tap opens it again.
       expect(field).toHaveFocus()
-      // With a ring to show where focus is and no caret to sit on a line that is not shown.
-      expect(field).toHaveClass('ring-2', 'caret-transparent')
+      // With an outline to show where focus is and no caret to sit on a line that is not shown.
+      expect(field).toHaveClass('focus:outline-1', 'caret-transparent')
       fireEvent.click(field)
       expect(field).toHaveClass('z-30')
       fireEvent.keyDown(field, { key: 'Escape' })

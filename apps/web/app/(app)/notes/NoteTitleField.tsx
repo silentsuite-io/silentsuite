@@ -214,12 +214,12 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
         autoComplete="off"
         data-gramm="false"
         data-note-title
-        className={`absolute -left-1.5 -top-1.5 block w-[calc(100%+0.75rem)] resize-none p-1.5 text-lg font-semibold leading-7 placeholder:text-[rgb(var(--muted))] ${
+        className={`absolute -left-1.5 -top-1.5 block w-[calc(100%+0.75rem)] resize-none focus:outline focus:outline-1 focus:outline-offset-0 focus:outline-[rgb(var(--focus-ring))] p-1.5 text-lg font-semibold leading-7 placeholder:text-[rgb(var(--muted))] ${
           open
-            ? 'z-30 overflow-y-auto rounded-md bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] shadow-lg ring-2 ring-[rgb(var(--focus-ring))]'
+            ? 'z-30 overflow-y-auto rounded-md bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] shadow-lg'
             : `h-10 overflow-hidden bg-transparent text-transparent ${
-              // Folded with focus kept: the caret could sit on a line the one-line view does not show, so a ring says where focus is.
-              focused ? 'caret-transparent rounded-md ring-2 ring-[rgb(var(--focus-ring))]' : 'caret-[rgb(var(--foreground))]'
+              // Folded with focus kept: the caret could sit on a line the one-line view does not show, so an outline says where focus is.
+              focused ? 'caret-transparent rounded-md' : 'caret-[rgb(var(--foreground))]'
             }${dim ? ' opacity-60' : ''}`
         }`}
       />

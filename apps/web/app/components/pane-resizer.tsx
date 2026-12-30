@@ -65,7 +65,7 @@ export function usePaneResize({ pane, label, defaultWidth, minWidth, maxWidth, r
       aria-valuemax={limit}
       aria-valuenow={width}
       tabIndex={limit > minWidth ? 0 : -1}
-      className="absolute inset-y-0 -right-2 z-10 flex w-4 touch-none select-none items-stretch justify-center opacity-0 hover:opacity-100 focus-visible:opacity-100 active:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-500"
+      className="absolute inset-y-0 -right-2 z-10 flex w-4 touch-none select-none items-stretch justify-center opacity-0 hover:opacity-100 focus:opacity-100 active:opacity-100 focus-visible:outline-none"
       style={{ cursor: 'col-resize', visibility: limit > minWidth ? 'visible' : 'hidden' }}
       onPointerDown={(event) => {
         if (event.button !== 0 || drag.current) return
@@ -101,7 +101,7 @@ export function usePaneResize({ pane, label, defaultWidth, minWidth, maxWidth, r
         }
       }}
     >
-      <span className="w-0.5 bg-[rgb(var(--primary-text))]" />
+      <span className="w-0.5 bg-[rgb(var(--focus-ring))] forced-colors:bg-[Highlight] forced-colors:forced-color-adjust-none" />
     </div>
   )
   return { width, handle }
