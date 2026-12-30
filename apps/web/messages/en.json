@@ -8,6 +8,13 @@
     "unavailable": "Sync your account and make sure you have an editable calendar before importing."
   },
   "GuidePicker": {
+    "taskCompleted": "Completed",
+    "tasksRead": "Read all your Google task lists, including completed tasks. Choose what to copy before saving.",
+    "tasksEmpty": "No tasks found in Google Tasks.",
+    "tasksSource": "Google task list",
+    "tasksChoose": "Choose a list",
+    "tasksAll": "All lists into one",
+    "tasksLimits": "Subtasks become separate tasks. Repeat schedules, reminders, deadlines and assignments aren’t copied.",
     "matches": "{count, plural, one {# match} other {# matches}}",
     "matchHelp": "Choose what to do with matching items.",
     "question": "What should happen to the matches?",
@@ -139,6 +146,7 @@
     "close": "Close"
   },
   "Premium": {
+    "upgrade": "Upgrade to Premium",
     "yourPlan": "Your plan",
     "storage": "Storage",
     "title": "Get more with Premium",
@@ -157,6 +165,8 @@
     "choiceFailed": "Couldn’t confirm your choices. Check your connection and try again.",
     "chooseNotes": "Choose up to 10 notes to edit on Free. The rest stay readable.",
     "benefits": {
+      "moreNotes": "Keep more than 10 notes",
+      "webCalendars": "Connect external calendars in the web app",
       "collections": "More calendars, lists and notebooks",
       "sharing": "Share with others, encrypted",
       "connectedCalendars": "Connect external calendars",
@@ -241,6 +251,8 @@
     "connect": "Connect your phone or computer"
   },
   "Signup": {
+    "creatingAccount": "Creating your account…",
+    "activatingFree": "Activating your Free plan…",
     "suggestDomain": "Did you mean {domain}?"
   },
   "AuthLayout": {
@@ -287,6 +299,8 @@
     "setupExists": "This account is already on this phone.",
     "setupSignInFailed": "Sign-in failed.",
     "setupWrongCredentials": "Username or password is incorrect.",
+    "setupAccountReady": "Your account is ready. Log in with the email and password you just chose.",
+    "setupOpening": "Opening your account…",
     "setupStaysSignedIn": "This device stays signed in.",
     "invalidEmail": "Please enter a valid email address",
     "requiredPassword": "Password is required",
@@ -343,6 +357,7 @@
     "showCities": "Show cities",
     "planningTitle": "Planning view",
     "noteImport": "Import Markdown notes",
+    "googleTasks": "Import Google Tasks",
     "googleImport": "Import from Google",
     "referralsTitle": "Invite a friend",
     "referrals": "Shows your invitation code under Subscription. This setting applies to this browser.",
@@ -426,7 +441,9 @@
     "permissionDefault": "Turn on reminder notifications so reminders can reach you.",
     "permissionDenied": "Reminder notifications are blocked in this browser. Allow notifications for this site in your browser settings, then reopen this page.",
     "permissionUnsupported": "This browser does not support reminder notifications.",
-    "enableNotifications": "Enable notifications"
+    "enableNotifications": "Enable notifications",
+    "hapticFeedback": "Haptic feedback",
+    "hapticFeedbackDescription": "A small buzz for deliberate actions, like finishing a task."
   },
   "AppError": {
     "title": "Something went wrong",
@@ -563,6 +580,7 @@
     "formatAnyway": "Format anyway",
     "formatAnywayHint": "This tab may stop responding while the note is formatted.",
     "offlineMessage": "You are offline. Edits to an open note are saved encrypted on this device and sync when you reconnect, unless the note changed elsewhere or the editor shows Not saved. New notes and moves need a connection, so New note and the notebook picker are turned off.",
+    "offlineWithCopy": "You are offline. New notes are saved on this device. Connect to move notes.",
     "offlineMessageTab": "You are offline. Edits to an open note are saved encrypted on this device and sync when you reconnect, unless the note changed elsewhere or the editor shows Not saved. Keep the tab open until then: they can be lost if you close it. New notes and moves need a connection, so New note and the notebook picker are turned off.",
     "storageWarningNotSaved": "This browser can delete this text after seven days of browsing without using SilentSuite. Save as a copy keeps it as a new, encrypted note.",
     "storageWarningOffline": "This browser can delete edits kept on this device after seven days of browsing without using SilentSuite.",
@@ -707,9 +725,9 @@
   "SettingsAccount": {
     "Preferences": {
       "Language": {
-        "desktopDescription": "German and Italian are partial; some screens stay in English. Saved in this app.",
+        "desktopDescription": "Some screens are still in English. Saved in this app.",
         "title": "Language",
-        "description": "German and Italian are partial; some screens stay in English. Saved in this browser."
+        "description": "Some screens are still in English. Saved in this browser."
       }
     }
   },
@@ -976,7 +994,6 @@
     "displayAlerts": "Display and alerts",
     "network": "Network",
     "diagnostics": "Diagnostics",
-    "androidHome": "Android home",
     "reminders": "Reminders",
     "disableReminders": "Turn off reminders",
     "enableReminders": "Notify me in SilentSuite",
@@ -1826,8 +1843,8 @@
     "moveOffline": "Connect to move this task.",
     "moveLinked": "Subtasks and tasks with subtasks can't be moved.",
     "moveUnconfirmed": "Move not confirmed: the task may be in both lists. Check after the next sync.",
-    "offline": "You are offline. New tasks and edits need a connection.",
-    "offlineWithCopy": "You are offline. New tasks need a connection.",
+    "offline": "You are offline. To add tasks offline, you need a saved copy on this device.",
+    "offlineWithCopy": "You are offline. New tasks are saved on this device.",
     "invalidDateFormat": "Use {dateExample} format",
     "openCalendar": "Open calendar",
     "previousMonth": "Previous month",
@@ -2181,5 +2198,143 @@
     "handedOver": "Handed to your email app",
     "subjectRequest": "Invitation",
     "subjectCancel": "Event cancelled"
+  },
+  "CloudBackup": {
+    "title": "Automatic backups",
+    "learnMore": "Learn more",
+    "cloud": "Cloud",
+    "otherCloud": "Other WebDAV server",
+    "address": "Server address or folder link",
+    "folderAddress": "Full folder address",
+    "username": "User name",
+    "usernameHint": "The one Nextcloud shows next to a new app password.",
+    "password": "Password",
+    "appPassword": "App password",
+    "interval": "Back up",
+    "daily": "Daily",
+    "weekly": "Weekly",
+    "monthly": "Monthly",
+    "keep": "Keep",
+    "weekRetention": "7 days",
+    "copies": "{count, plural, one {# copy} other {# copies}}",
+    "cannotDelete": "Old copies can’t be deleted in this folder.",
+    "accessFolder": "Our server keeps access to this folder so it can upload your encrypted backups. To remove it, switch this off and delete the link in your cloud.",
+    "accessAccount": "Our server keeps access to your cloud account so it can upload your encrypted backups. To remove it, switch this off and delete the app password in your cloud.",
+    "connect": "Connect",
+    "connecting": "Connecting…",
+    "cancel": "Cancel",
+    "reconnect": "Reconnect",
+    "run": "Back up now",
+    "restoreTool": "Download restore tool",
+    "checking": "Checking the connection…",
+    "running": "Backing up…",
+    "last": "Last backup {when} · {size}",
+    "lastComplete": "Last complete backup {when} · {size}",
+    "stopTitle": "Switch off automatic backups?",
+    "stopMessage": "We delete your cloud login. The backups in your cloud stay.",
+    "stop": "Switch off",
+    "premium": "Automatic backups are part of Premium.",
+    "tooMany": "Too many attempts. Try again later.",
+    "failed": "That didn’t work. Try again.",
+    "notice": "Automatic backups need your attention",
+    "dismiss": "Dismiss",
+    "accessWebdav": "Our server keeps access to your WebDAV account so it can upload your encrypted backups. To remove it, switch this off and change the password there.",
+    "invalidLogin": "Check the address and user name.",
+    "checkStuck": "This is taking longer than it should. We’ll keep trying.",
+    "needsHttps": "Open SilentSuite over HTTPS to connect a cloud.",
+    "backupsOff": "Automatic backups are off.",
+    "deletionBlocked": "Automatic backups couldn’t be switched off, so your account wasn’t deleted. Try again or email info@silentsuite.io.",
+    "accessGoogle": "Our server can only create, read and delete its own encrypted backups in your Google Drive, and keeps this access until you switch this off.",
+    "continueGoogle": "Continue to Google",
+    "googleBlocked": "Your browser blocked the Google window. Allow pop-ups and try again.",
+    "googleClosed": "The Google window was closed too early. Try again.",
+    "googleDenied": "Google Drive access wasn’t allowed.",
+    "googleReconnect": "To reconnect, open SilentSuite in your browser.",
+    "closeWindow": "You can close this window.",
+    "errors": {
+      "unauthorized": "Your cloud refused the login.",
+      "not_found": "The folder wasn’t found.",
+      "forbidden": "Your cloud doesn’t allow saving there.",
+      "redirect": "This address leads to another one. Enter that one.",
+      "invalid": "Check the address.",
+      "tls": "Your cloud’s certificate isn’t valid.",
+      "private_address": "This address isn’t public.",
+      "full": "Your cloud is full.",
+      "too_large": "Your data is too large for automatic backups.",
+      "damaged": "Parts of some items could not be backed up.",
+      "unreachable": "Your cloud can’t be reached. We’ll keep trying.",
+      "timeout": "The backup took too long. We’ll keep trying.",
+      "internal": "The backup failed. We’ll keep trying.",
+      "plan": "Backups are paused. Press “Back up now” to resume.",
+      "expired": "The connection to Google took too long. Connect again."
+    }
+  },
+  "SettingsRegion": {
+    "time": "Time format",
+    "short": "12-hour",
+    "long": "24-hour",
+    "date": "Date format",
+    "system": "System locale",
+    "zone": "Default timezone",
+    "defaultZone": "System default",
+    "sync": "Account preference sync",
+    "hint": "Save your account preferences to your encrypted vault so your other SilentSuite web sessions can use them. Notification sound stays local to this device.",
+    "saving": "Syncing preferences...",
+    "save": "Sync account preferences",
+    "saved": "Preferences synced.",
+    "error": "Could not sync preferences. Check your connection and try again."
+  },
+  "SettingsAccountOptions": {
+    "loading": "Loading account details...",
+    "email": "Email address",
+    "status": "Status",
+    "server": "Connected server",
+    "own": "Self-Hosted",
+    "trial": "Free trial"
+  },
+  "SettingsCalendarOptions": {
+    "monday": "Monday",
+    "sunday": "Sunday",
+    "hours": "Visible calendar day",
+    "start": "Start",
+    "end": "End",
+    "hint": "Choose 00:00–24:00 to show the full day.",
+    "defaultReminder": "Default reminder for new events",
+    "none": "None"
+  },
+  "SettingsAppearanceOptions": {
+    "sound": "Notification sound",
+    "play": "Play sound when reminders fire"
+  },
+  "SettingsLinks": {
+    "subscription": "Subscription",
+    "billing": "Plan & billing",
+    "import": "Import",
+    "importHint": "Calendars, tasks & contacts",
+    "export": "Export",
+    "exportHint": "Download your data",
+    "apps": "Get the apps",
+    "mobile": "Mobile app",
+    "mobileHint": "Android install options",
+    "bridge": "Desktop bridge",
+    "bridgeHint": "Use desktop calendar clients",
+    "help": "Help",
+    "report": "Report a problem",
+    "reportHint": "Problems & feature requests"
+  },
+  "ImportChecklist": {
+    "calendar": "Import your calendar",
+    "calendarHint": "Bring your events from Google, Apple, or Outlook",
+    "contacts": "Import your contacts",
+    "contactsHint": "Bring your contacts from other apps",
+    "tasks": "Import your tasks",
+    "tasksHint": "Bring your tasks from Todoist or other apps",
+    "start": "Get started",
+    "dismiss": "Dismiss checklist"
+  },
+  "TrialStatus": {
+    "days": "{count, plural, one {# day left} other {# days left}}",
+    "summary": "Free trial · {days}",
+    "details": "Free trial, {days}. Subscription details"
   }
 }

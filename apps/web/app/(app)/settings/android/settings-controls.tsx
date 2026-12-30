@@ -1,6 +1,8 @@
 'use client'
 
 import { useSyncStore } from '@/app/stores/use-sync-store'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { haptic } from '@/app/lib/haptics'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
@@ -125,6 +127,11 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [wake, setWake] = useState<AndroidSettingsResult<'readCalendarWake'> | null>(null)
   const [transfers, setTransfers] = useState<(AndroidSettingsResult<'readTransfers'> & { offset: number }) | null>(null)
   const notes = useTranslations('AndroidNotes')
+  const tNotifications = useTranslations('Notifications')
+  const hapticChoice = usePreferencesStore(s => s.hapticFeedback)
+  const setHapticFeedback = usePreferencesStore(s => s.setHapticFeedback)
+  // null while the phone setting is still being read, undefined if it could not be read.
+  const [phoneHaptics, setPhoneHaptics] = useState<boolean | null | undefined>(null)
   const [busy, setBusy] = useState(false)
   const router = useRouter()
   const notesVisible = useAndroidNotesVisible()
@@ -177,6 +184,9 @@ export function AndroidSettingsControls({ topic, plan }: {
         void readReminders(client).then(state => {
           if (currentRead()) setReminders(state)
         })
+        void client.request({ operation: 'readHapticFeedback', args: {} }).then(state => {
+          if (currentRead()) setPhoneHaptics(state.phoneEnabled)
+        }, () => { if (currentRead()) setPhoneHaptics(undefined) })
       }
       if (extras) {
         void client.request({ operation: 'readBirthdaysState', args: {} }).then(state => {
@@ -528,6 +538,9 @@ export function AndroidSettingsControls({ topic, plan }: {
           <ChoiceRow label={t('syncInterval')} value={account?.syncInterval} placeholder={placeholder} options={syncIntervals} labels={intervalLabels}
             onChange={seconds => void run({ operation: 'setSyncInterval', args: { seconds } })} />
           <SwitchRow label={t('syncWifiOnly')} checked={account?.syncWifiOnly} onChange={enabled => void run({ operation: 'setSyncWifiOnly', args: { enabled } })} />
+          {account?.useWebHome && account.backgroundRefresh !== undefined && (
+            <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
+          )}
           {account?.hasLegacyWifiNetwork && <Row label={t('removeSavedWifi')} onClick={open({ operation: 'clearLegacyWifiNetwork', args: {} })} />}
           <Row label={shared('syncNow')} disabled={syncStatus === 'offline' || syncStatus === 'syncing'}
             onClick={open({ operation: 'syncAll', args: {} })} />
@@ -591,6 +604,9 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           <Row label={t('notifications')} value={device && !device.notificationsAllowed ? navigation('off') : undefined}
             onClick={open({ operation: 'openNotificationSettings', args: {} })} />
+          <SwitchRow label={tNotifications('hapticFeedback')} note={tNotifications('hapticFeedbackDescription')}
+            checked={hapticChoice ?? phoneHaptics ?? false} disabled={hapticChoice === null && phoneHaptics === null}
+            onChange={enabled => { setHapticFeedback(enabled); if (enabled) haptic('tap') }} />
           <SwitchRow label={t('showChangeNotifications')} checked={device?.showChangeNotification} onChange={enabled => void run({ operation: 'setChangeNotifications', args: { enabled } })} />
         </Group>
         {account?.useWebHome && reminders === null && (
@@ -719,6 +735,8 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           <Row label={t('recoverContacts')} href={collectionHref({ type: 'contacts', deleted: true })} />
           <RemovedCalendars />
+          {/* Android allows this review only at its own address. */}
+          <Row label={t('reviewWebAppData')} href="/settings/android/#android-home" />
           <Row label={t('resetHints')} onClick={open({ operation: 'resetHints', args: {} })} />
           {device?.canResetCertificates && <Row danger label={t('resetCertificates')} onClick={open({ operation: 'resetCertificates', args: {} })} />}
         </Group>
@@ -731,9 +749,6 @@ export function AndroidSettingsControls({ topic, plan }: {
     return (
       <>
         <Group>
-          {account?.useWebHome && account.backgroundRefresh !== undefined && (
-            <SwitchRow label={t('backgroundRefresh')} checked={account.backgroundRefresh} onChange={enabled => void run({ operation: 'setBackgroundRefresh', args: { enabled } })} />
-          )}
           <Row label={t('reviewWebAppData')} disabled={!!account && !account.activeConsent && !account.hasEarlierWebData}
             expanded={!!webData} onClick={webData ? () => setWebData(null) : review(0)} />
         </Group>
@@ -823,7 +838,7 @@ export function AndroidSettingsControls({ topic, plan }: {
         <Group>
           <ChoiceRow label={languageLabel} value={device?.appLanguage ?? undefined} placeholder={placeholder}
             disabled={busy || device?.appLanguage === undefined} options={androidAppLanguages}
-            labels={{ system: t('followSystem'), en: 'English', de: 'Deutsch', it: 'Italiano' }}
+            labels={{ system: t('followSystem'), en: 'English', de: 'Deutsch', it: 'Italiano', ru: 'Русский' }}
             onChange={language => void run({ operation: 'setAppLanguage', args: { language } })} />
           <ChoiceRow label={t('theme')} value={themeModes.find(mode => mode === theme)} options={themeModes} labels={themeLabels} onChange={chooseTheme} />
         </Group>

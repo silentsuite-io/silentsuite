@@ -1,5 +1,5 @@
 import { fireEvent, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, onTestFinished, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { markNewSignup, claimNewSignup, readGuide, saveGuide } from '@/app/lib/import-guide'
 import { ImportGuide } from '../import-guide'
@@ -13,7 +13,7 @@ vi.mock('../import/CalendarImport', () => ({
   default: ({ onImportComplete, guided, source }: { source: string; onImportComplete: (n: number) => void; guided: boolean }) =>
     <button data-source={source} disabled={!guided} onClick={() => onImportComplete(2)}>Save events</button>,
 }))
-vi.mock('../import/TaskImport', () => ({ default: () => <div>Task picker</div> }))
+vi.mock('../import/TaskImport', () => ({ default: ({ source }: { source: string }) => <div data-source={source}>Task picker</div> }))
 vi.mock('../import/ContactImport', () => ({ default: () => <div>Contact picker</div> }))
 
 describe('first workspace', () => {
@@ -44,6 +44,24 @@ describe('first workspace', () => {
     }
     fireEvent.click(screen.getByText('From a file'))
     expect(screen.getByText('Save events')).toHaveAttribute('data-source', 'file')
+  })
+
+  it.each([
+    ['From an account', true, 'account', true],
+    ['From an account', true, 'file', false],
+    ['From an account', false, 'file', true],
+    ['From a file', true, 'file', true],
+  ] as const)('routes %s with Tasks enabled %s to %s with build flag %s', (source, enabled, expected, available) => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_TASKS_IMPORT', available ? 'true' : undefined)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    config.GOOGLE_IMPORT_CLIENT_ID = 'google'
+    writeGoogleImportExperiment(true)
+    writeGoogleImportExperiment(enabled, 'tasks')
+    renderWithIntl(<ImportGuide initial="source" onExit={vi.fn()} />)
+    fireEvent.click(screen.getByText(source))
+    fireEvent.click(screen.getByText('Skip to contacts'))
+    fireEvent.click(screen.getByText('Skip to tasks'))
+    expect(screen.getByText('Task picker')).toHaveAttribute('data-source', expected)
   })
 
   it('only claims an explicit signup once for the matching session', () => {

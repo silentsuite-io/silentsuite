@@ -27,6 +27,14 @@ describe('TaskDatePicker calendar popover', () => {
     expect(screen.getByRole('gridcell', { name: /November 20, 2026/ })).toHaveAttribute('aria-current', 'date')
   })
 
+  it('keeps every day inside its column without shrinking the touch height', () => {
+    renderWithIntl(<TaskDateInput value="2026-01-06" onChange={() => {}} aria-label="Due date" />)
+    openPicker()
+    for (const cell of screen.getAllByRole('gridcell')) {
+      expect(cell).toHaveClass('max-w-full', 'max-sm:h-11')
+    }
+  })
+
   it('picking a day reports the exact ISO day and shows it in the date-format preference', () => {
     usePreferencesStore.setState({ dateFormat: 'DD.MM.YYYY' })
     const onChange = vi.fn()
@@ -102,6 +110,20 @@ describe('TaskDatePicker calendar popover', () => {
     expect(screen.getByRole('button', { name: 'Open calendar: Due date' })).toHaveFocus()
   })
 
+  it.each([
+    ['2026-01-31', 'PageDown', false, 'February 28, 2026'],
+    ['2024-03-31', 'PageUp', false, 'February 29, 2024'],
+    ['2024-02-29', 'PageDown', true, 'February 28, 2025'],
+    ['2026-12-31', 'PageDown', false, 'January 31, 2027'],
+  ] as const)('clamps the day when paging from %s with %s', (value, key, shiftKey, expected) => {
+    const onChange = vi.fn()
+    renderWithIntl(<TaskDateInput value={value} onChange={onChange} aria-label="Due date" />)
+    openPicker()
+    fireEvent.keyDown(document.activeElement!, { key, shiftKey })
+    expect(screen.getByRole('gridcell', { name: new RegExp(expected) })).toHaveFocus()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('Escape closes only the calendar and never reaches a document listener', () => {
     const onDocumentEscape = vi.fn()
     document.addEventListener('keydown', onDocumentEscape)
@@ -128,11 +150,13 @@ describe('TaskDatePicker calendar popover', () => {
     const backdrop = screen.getByTestId('task-date-picker-backdrop')
     // Pointer down must not remove the backdrop, or the click that follows
     // could land on a button underneath.
-    fireEvent.pointerDown(backdrop)
+    // WebKit needs the default pointer action to deliver a tap as a click.
+    expect(fireEvent.pointerDown(backdrop)).toBe(true)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     fireEvent.click(backdrop)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(underneath).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Open calendar: Due date' })).toHaveFocus()
   })
 
   it('Tab and Shift+Tab cycle inside the picker instead of leaving it', () => {

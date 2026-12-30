@@ -6,7 +6,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import {
   Activity, ArrowDownUp, CalendarClock, CalendarDays, ChevronLeft, CircleHelp, CircleUser, FlaskConical,
-  House, LayoutGrid, Network, RefreshCw, Shield, StickyNote, SunMoon, Users,
+  LayoutGrid, Network, RefreshCw, Shield, StickyNote, SunMoon, Users,
 } from 'lucide-react'
 import { parseCollectionHash } from '@/app/lib/collection-link'
 import { Group, Row } from './rows'
@@ -93,7 +93,6 @@ function useGroups() {
       { label: t('help'), href: base + '#help', icon: CircleHelp },
       { label: t('network'), href: base + '#network', icon: Network },
       { label: t('diagnostics'), href: base + '#diagnostics', icon: Activity },
-      { label: t('androidHome'), href: base + '#android-home', icon: House },
       { label: settings('experimental'), href: '/settings/experimental/', icon: FlaskConical },
     ],
   ]
@@ -163,7 +162,8 @@ export function AndroidSettingsBar() {
         className={`-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-md ${focusRing} lg:hidden`}>
         <ChevronLeft aria-hidden="true" className="h-5 w-5" />
       </Link>
-      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{current === base + '#advanced' ? android('advanced') : page?.label}</h2>
+      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{current === base + '#advanced' ? android('advanced')
+        : current === base + '#android-home' ? android('reviewWebAppData') : page?.label}</h2>
     </div>
   )
 }

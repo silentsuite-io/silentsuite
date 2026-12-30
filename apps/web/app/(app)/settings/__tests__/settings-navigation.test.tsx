@@ -139,7 +139,7 @@ describe('settings navigation', () => {
       '/settings/account/', '/settings/security/', '/settings/sharing/',
       '/settings/android/#system-sync', '/settings/android/#date-time', '/settings/android/#calendar',
       '/settings/android/#appearance', '/settings/android/#extras', '/settings/android/#notes', '/settings/android/#transfers',
-      '/settings/android/#help', '/settings/android/#network', '/settings/android/#diagnostics', '/settings/android/#android-home', '/settings/experimental/',
+      '/settings/android/#help', '/settings/android/#network', '/settings/android/#diagnostics', '/settings/experimental/',
     ])
     expect(state.replace).not.toHaveBeenCalled()
     expect(settingsNav().parentElement).not.toHaveClass('lg:hidden')

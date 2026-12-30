@@ -30,6 +30,7 @@ const notebook = { uid: 'notebook', accessLevel: 1, getMeta: () => ({ name: 'Per
 const fetchCollection = vi.fn()
 const account = { getCollectionManager: () => ({ fetch: fetchCollection }) }
 const item = { uid: 'note', getContent: vi.fn(async () => 'example note'), getMeta: () => ({}) }
+let guidePending: boolean
 let guideOffer: boolean
 let destination: string | null
 let unsyncedNotes: boolean
@@ -77,6 +78,7 @@ beforeEach(async () => {
   fingerprint = `notes-account-${++attempt}`
   owner = 'web'
   presentationFailed = false
+  guidePending = false
   guideOffer = false
   destination = null
   unsyncedNotes = false
@@ -96,7 +98,7 @@ beforeEach(async () => {
       }
       expect(operation).toBe('readPresentation')
       if (guideOffer) offerReads++
-      const result = { calendar: true, tasks: true, contacts: true, notesEditor: owner, ...(guideOffer ? { guideOffer: true } : {}), ...(destination ? { destination: true } : {}), ...(unsyncedNotes ? { unsyncedNotes: true } : {}) }
+      const result = { calendar: true, tasks: true, contacts: true, notesEditor: owner, ...(guidePending ? { guidePending: true } : guideOffer ? { guideOffer: true } : {}), ...(destination ? { destination: true } : {}), ...(unsyncedNotes ? { unsyncedNotes: true } : {}) }
       queueMicrotask(() => port.dispatchEvent(new MessageEvent('message', {
         data: JSON.stringify(presentationFailed
           ? { version: 1, id, ok: false, error: 'failed' }
@@ -132,9 +134,16 @@ afterEach(() => {
 
 describe('Notes in the Android bundle', () => {
   it('opens a pending guide once even if focus repeats the offer before navigation', async () => {
-    guideOffer = true
+    guidePending = true
     bundle()
+    await changeOwner('web')
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Android settings')
+    expect(router.push).not.toHaveBeenCalled()
+    guidePending = false
+    guideOffer = true
+    await changeOwner('web')
     await waitFor(() => expect(router.push).toHaveBeenCalledWith('/settings/android/#transfers'))
+    expect(screen.getByRole('status')).toHaveTextContent('Loading Android settings')
     await changeOwner('web')
     expect(offerReads).toBeGreaterThanOrEqual(2)
     expect(router.push).toHaveBeenCalledTimes(1)

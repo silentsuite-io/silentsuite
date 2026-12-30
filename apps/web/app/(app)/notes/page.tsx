@@ -1752,7 +1752,10 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   // The ref closes the gap before the state has rendered; the state turns the buttons off meanwhile.
   const createInFlight = useRef(false)
   const [creating, setCreating] = useState(false)
-  // The offline queue refuses a new note, so New note is off until there is a connection.
+  const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
+  const needsConnection = !isOnline && !hasOfflineCopy
+  const acceptsNewNote = useCallback((book: Notebook) =>
+    canWriteNotebook(book) || (hasOfflineCopy && book.offlineCreate === true), [hasOfflineCopy])
   // A notebook row's "+" names its notebook, so it needs no target of New note's own.
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const selection = useFreeSelection()
@@ -1782,15 +1785,15 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     noteEditableOnFree: unlistedNoteIds.has(selectedNote.id) || editableNotes(notes, selection).includes(selectedNote.id),
     noteChoiceLoaded: (usage !== null && selection.notes !== null) || preferencesLoaded,
   })
-  const canStartNote = canWrite && isOnline && !isLoading && !creating
+  const canStartNote = canWrite && !needsConnection && !isLoading && !creating
   const canCreateNote = canStartNote && newNoteTarget !== undefined && !atNoteLimit
   const offlineNoticeId = useId()
   // The choices of the split button's list.
-  const writableNotebooks = useMemo(() => visibleNotebooks.filter(canWriteNotebook), [visibleNotebooks])
+  const writableNotebooks = useMemo(() => visibleNotebooks.filter(acceptsNewNote), [visibleNotebooks, acceptsNewNote])
   // The last place left when the control that held focus is gone or turned off.
   const focusHeading = useCallback(() => headingRef.current?.focus(), [])
   // Offline is all that keeps New note off: the empty states then say so instead of inviting a note.
-  const createNeedsConnection = !isOnline && canWrite && newNoteTarget !== undefined
+  const createNeedsConnection = needsConnection && canWrite && newNoteTarget !== undefined
   // The picker offers every shown writable notebook, plus the note's own so it always shows.
   const pickerNotebooks = useMemo(
     () => orderedNotebooks.filter((notebook) => notebook.id === selectedNote?.notebookId || (notebook.visible && canWriteNotebook(notebook))),
@@ -1885,8 +1888,8 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     if (!requestedNote || initializing || !notesLoaded || notebooks.length === 0) return
     onRequestedNoteTaken()
     const chosen = notebooks.find((notebook) => notebook.id === requestedNote.notebook)
-    void handleCreate(chosen && canWriteNotebook(chosen) ? chosen.id : undefined)
-  }, [requestedNote, initializing, notesLoaded, onRequestedNoteTaken, notebooks, handleCreate])
+    void handleCreate(chosen && acceptsNewNote(chosen) ? chosen.id : undefined)
+  }, [requestedNote, initializing, notesLoaded, onRequestedNoteTaken, notebooks, handleCreate, acceptsNewNote])
 
   // Run once New note is on again, so it can take the focus.
   useEffect(() => {
@@ -2188,7 +2191,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
       atLimitFor={atLimitFor}
       loading={isLoading}
       canWrite={canWrite}
-      isOnline={isOnline}
+      needsConnection={needsConnection}
       creating={creating}
       target={newNoteTarget}
       notebooks={writableNotebooks}
@@ -2240,7 +2243,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
             className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400"
           >
             <WifiOff className="h-3.5 w-3.5 shrink-0" />
-            <span><span id={offlineNoticeId}>{t(tabOnly ? 'offlineMessageTab' : 'offlineMessage')}</span>
+            <span><span id={offlineNoticeId}>{t(hasOfflineCopy ? 'offlineWithCopy' : tabOnly ? 'offlineMessageTab' : 'offlineMessage')}</span>
               {webKitStorageCap && ` ${t('storageWarningOffline')}`}
             </span>
           </div>
@@ -2349,7 +2352,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
                       : !canWrite ? ''
                       : !newNoteTarget ? t('noWritableNotebook')
                       // "Here" only when the one selected notebook can take a note.
-                      : selectedNotebooks.length === 1 && canWriteNotebook(selectedNotebooks[0])
+                      : selectedNotebooks.length === 1 && acceptsNewNote(selectedNotebooks[0])
                         ? t('noNotesInNotebookDescription')
                         : isPhone ? t('newNoteInNotebook', { name: newNoteTarget.name }) : t('noNotesInSelectedDescription')}
                     actionLabel={t('newNote')}

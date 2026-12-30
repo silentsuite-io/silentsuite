@@ -88,6 +88,36 @@ describe('TasksPage mobile reachability', () => {
     storeMock.authState.canWrite.mockReturnValue(true)
   })
 
+  it.each([true, false])('describes offline task creation as the saved copy and lists load (Android: %s)', android => {
+    build.android = android
+    storeMock.syncState.isOnline = false
+    onTestFinished(() => {
+      build.android = false
+      storeMock.syncState.isOnline = true
+    })
+    const view = renderWithIntl(<TasksPage />)
+    expect(screen.getByText(messages.TasksPage.offline)).toBeInTheDocument()
+    expect(screen.queryByText(messages.AndroidSettings.offline)).not.toBeInTheDocument()
+
+    storeMock.taskListState.lists = []
+    act(() => useEtebaseStore.setState({ offlineCopy: { generation: 'test', saved: {} } }))
+    view.rerender(<TasksPage />)
+    expect(screen.getByText(messages.Navigation.offline)).toBeInTheDocument()
+    expect(screen.queryByText(messages.TasksPage.offlineWithCopy)).not.toBeInTheDocument()
+
+    storeMock.taskListState.lists = [
+      { id: 'work', name: 'Work', color: '#3b82f6', visible: true, accessLevel: 0, offlineCreate: true },
+    ]
+    view.rerender(<TasksPage />)
+    expect(screen.getByText(messages.TasksPage.offlineWithCopy)).toBeInTheDocument()
+    storeMock.authState.canWrite.mockReturnValue(false)
+    view.rerender(<TasksPage />)
+    expect(screen.getByText(messages.Navigation.offline)).toBeInTheDocument()
+    storeMock.syncState.isOnline = true
+    view.rerender(<TasksPage />)
+    expect(screen.queryByText(messages.Navigation.offline)).not.toBeInTheDocument()
+  })
+
   it('derives its skeleton from the tasks domain and skips it for cached tasks (#747)', () => {
     const hasSkeleton = () => document.querySelector('.skeleton-shimmer') !== null
     const view = renderWithIntl(<TasksPage />)
@@ -1203,6 +1233,17 @@ describe('TasksPage mobile row and quick-add containment', () => {
     storeMock.authState.canWrite.mockReturnValue(true)
   })
 
+  it('reserves no phone space for Add until a task title is entered', () => {
+    renderWithIntl(<TasksPage />)
+    const input = screen.getByLabelText('Add a task')
+    const add = input.closest('form')!.querySelector('button[type="submit"]')!
+    expect(add).toHaveClass('max-md:hidden')
+    fireEvent.change(input, { target: { value: 'Plan dinner' } })
+    expect(add).not.toHaveClass('max-md:hidden')
+    fireEvent.change(input, { target: { value: '  ' } })
+    expect(add).toHaveClass('max-md:hidden')
+  })
+
   it('lets the quick-add input shrink below md without changing desktop', () => {
     renderWithIntl(<TasksPage />)
     const input = screen.getByLabelText('Add a task')
@@ -1452,10 +1493,15 @@ describe('TasksPage tasks in a list shared read-only', () => {
     expect(screen.getByRole('button', { name: 'Delete task' })).toBeInTheDocument()
   })
 
-  it('creates new tasks only in a writable list, even when the default list is read-only', async () => {
+  it.each([false, true])('creates new tasks only in a writable list (cached lists: %s)', async (cached) => {
+    if (cached) {
+      storeMock.syncState.isOnline = false
+      useEtebaseStore.setState({ offlineCopy: { generation: 'test', saved: {} } })
+      onTestFinished(() => { storeMock.syncState.isOnline = true })
+    }
     storeMock.taskListState.lists = [
       { id: 'shared', name: 'Shared', color: '#ef4444', visible: true, accessLevel: 0 },
-      { id: 'work', name: 'Work', color: '#3b82f6', visible: true, accessLevel: 2 },
+      { id: 'work', name: 'Work', color: '#3b82f6', visible: true, accessLevel: cached ? 0 : 2, offlineCreate: cached },
     ]
     storeMock.taskListState.activeListId = 'shared'
     storeMock.taskState.tasks = []

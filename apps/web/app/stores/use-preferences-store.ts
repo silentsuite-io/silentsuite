@@ -75,6 +75,7 @@ interface PreferencesState {
   defaultReminder: DefaultReminder
   notificationSound: boolean
   notificationSnoozeMinutes: 5 | 10 | 60
+  hapticFeedback: boolean | null
   defaultTimezone: string // SYSTEM_TIMEZONE or an IANA timezone, e.g. 'Europe/Amsterdam'
   dateFormat: import('@silentsuite/core').DateFormat
   feedbackPromptFirstSeenAt: number
@@ -96,6 +97,7 @@ interface PreferencesState {
   setDefaultReminder: (value: DefaultReminder) => void
   setNotificationSound: (enabled: boolean) => void
   setNotificationSnoozeMinutes: (minutes: 5 | 10 | 60) => void
+  setHapticFeedback: (enabled: boolean) => void
   setDefaultTimezone: (tz: string) => void
   updateFeedbackPrompt: (values: Partial<Pick<SyncedPreferenceValues, FeedbackPromptKey>>) => void
   setTaskSectionExpanded: (section: 'completed' | 'cancelled', expanded: boolean) => void
@@ -110,6 +112,7 @@ export const usePreferencesStore = create<PreferencesState>()(
       ...DEFAULT_SYNCED_PREFERENCES,
       notificationSound: true,
       notificationSnoozeMinutes: 5,
+      hapticFeedback: null,
       syncedPreferenceUpdatedAt: zeroTimestamps(),
       markReleaseNotesSeen: (version) => set((state) => ({
         lastSeenReleaseNotes: version,
@@ -158,6 +161,7 @@ export const usePreferencesStore = create<PreferencesState>()(
       setNotificationSnoozeMinutes: (minutes) => set({
         notificationSnoozeMinutes: minutes === 10 || minutes === 60 ? minutes : 5,
       }),
+      setHapticFeedback: (hapticFeedback) => set({ hapticFeedback }),
       setDefaultTimezone: (value) => set((state) => ({
         defaultTimezone: value.trim() ? value : SYSTEM_TIMEZONE,
         syncedPreferenceUpdatedAt: { ...state.syncedPreferenceUpdatedAt, defaultTimezone: Date.now() },

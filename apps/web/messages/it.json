@@ -8,6 +8,13 @@
     "unavailable": "Sincronizza il tuo account e verifica di avere un calendario modificabile prima di importare."
   },
   "GuidePicker": {
+    "taskCompleted": "Completata",
+    "tasksRead": "Leggi tutti gli elenchi di Google Tasks, comprese le attività completate. Scegli cosa copiare prima di salvare.",
+    "tasksEmpty": "Nessuna attività trovata in Google Tasks.",
+    "tasksSource": "Elenco di Google Tasks",
+    "tasksChoose": "Scegli un elenco",
+    "tasksAll": "Tutti gli elenchi in uno",
+    "tasksLimits": "Le attività secondarie diventano attività separate. Ripetizioni, promemoria, scadenze e assegnazioni non vengono copiati.",
     "matches": "{count, plural, one {# corrispondenza} other {# corrispondenze}}",
     "matchHelp": "Questi elementi esistono già.",
     "question": "Cosa vuoi fare con questi elementi?",
@@ -139,6 +146,7 @@
     "close": "Chiudi"
   },
   "Premium": {
+    "upgrade": "Passa a Premium",
     "yourPlan": "Il tuo piano",
     "storage": "Spazio",
     "title": "Di più con Premium",
@@ -157,6 +165,8 @@
     "choiceFailed": "Impossibile confermare le tue scelte. Controlla la connessione e riprova.",
     "chooseNotes": "Scegli fino a 10 note da modificare con Free. Le altre restano leggibili.",
     "benefits": {
+      "moreNotes": "Salva più di 10 note",
+      "webCalendars": "Collega calendari esterni nell’app web",
       "collections": "Più calendari, elenchi e blocchi appunti",
       "sharing": "Condivisione cifrata con altri",
       "connectedCalendars": "Collega calendari esterni",
@@ -241,6 +251,8 @@
     "connect": "Collega il telefono o il computer"
   },
   "Signup": {
+    "creatingAccount": "Creazione del tuo account…",
+    "activatingFree": "Attivazione del piano gratuito…",
     "suggestDomain": "Intendevi {domain}?"
   },
   "AuthLayout": {
@@ -287,6 +299,8 @@
     "setupExists": "Questo account è già su questo telefono.",
     "setupSignInFailed": "Accesso non riuscito.",
     "setupWrongCredentials": "Nome utente o password non corretti.",
+    "setupAccountReady": "Il tuo account è pronto. Accedi con l’indirizzo email e la password che hai appena scelto.",
+    "setupOpening": "Apertura del tuo account…",
     "setupStaysSignedIn": "Questo dispositivo resta connesso.",
     "invalidEmail": "Inserisci un indirizzo email valido.",
     "requiredPassword": "Inserisci la password.",
@@ -343,6 +357,7 @@
     "showCities": "Mostra città",
     "planningTitle": "Vista pianificazione",
     "noteImport": "Importa note Markdown",
+    "googleTasks": "Importa da Google Tasks",
     "googleImport": "Importa da Google",
     "referralsTitle": "Invita un amico",
     "referrals": "Mostra il tuo codice di invito in Subscription. Vale per questo browser.",
@@ -426,7 +441,9 @@
     "permissionDefault": "Attiva le notifiche dei promemoria per riceverli.",
     "permissionDenied": "Le notifiche dei promemoria sono bloccate in questo browser. Consenti le notifiche per questo sito nelle impostazioni del browser, poi riapri questa pagina.",
     "permissionUnsupported": "Questo browser non supporta le notifiche dei promemoria.",
-    "enableNotifications": "Attiva le notifiche"
+    "enableNotifications": "Attiva le notifiche",
+    "hapticFeedback": "Feedback aptico",
+    "hapticFeedbackDescription": "Una piccola vibrazione per le azioni deliberate, come completare un’attività."
   },
   "AppError": {
     "title": "Qualcosa è andato storto",
@@ -563,6 +580,7 @@
     "formatAnyway": "Formatta comunque",
     "formatAnywayHint": "Questa scheda potrebbe non rispondere mentre la nota viene formattata.",
     "offlineMessage": "Sei offline. Le modifiche a una nota aperta vengono salvate in forma crittografata su questo dispositivo e sincronizzate alla riconnessione, a meno che la nota non sia cambiata altrove o l'editor mostri Non salvata. Le nuove note e gli spostamenti richiedono una connessione, quindi il pulsante Nuova nota e il selettore del blocco appunti sono disattivati.",
+    "offlineWithCopy": "Sei offline. Le nuove note vengono salvate su questo dispositivo. Per spostarle serve una connessione.",
     "offlineMessageTab": "Sei offline. Le modifiche a una nota aperta vengono salvate in forma crittografata su questo dispositivo e sincronizzate alla riconnessione, a meno che la nota non sia cambiata altrove o l'editor mostri Non salvata. Tieni aperta la scheda fino ad allora, altrimenti possono andare perse. Le nuove note e gli spostamenti richiedono una connessione, quindi il pulsante Nuova nota e il selettore del blocco appunti sono disattivati.",
     "storageWarningNotSaved": "Questo browser può eliminare questo testo dopo sette giorni di navigazione senza usare SilentSuite. Il pulsante Salva come copia lo conserva come nuova nota crittografata.",
     "storageWarningOffline": "Questo browser può eliminare le modifiche conservate su questo dispositivo dopo sette giorni di navigazione senza usare SilentSuite.",
@@ -707,9 +725,9 @@
   "SettingsAccount": {
     "Preferences": {
       "Language": {
-        "desktopDescription": "Le traduzioni in tedesco e in italiano sono parziali. Alcune schermate restano in inglese. La scelta viene salvata in questa app.",
+        "desktopDescription": "Alcune schermate restano in inglese. La scelta viene salvata in questa app.",
         "title": "Lingua",
-        "description": "Le traduzioni in tedesco e in italiano sono parziali. Alcune schermate restano in inglese. La scelta viene salvata in questo browser."
+        "description": "Alcune schermate restano in inglese. La scelta viene salvata in questo browser."
       }
     }
   },
@@ -976,7 +994,6 @@
     "displayAlerts": "Schermo e notifiche",
     "network": "Rete",
     "diagnostics": "Diagnostica",
-    "androidHome": "Home Android",
     "reminders": "Promemoria",
     "disableReminders": "Disattiva promemoria",
     "enableReminders": "Avvisami in SilentSuite",
@@ -1826,8 +1843,8 @@
     "moveOffline": "Connettiti per spostare questa attività.",
     "moveLinked": "Le sottoattività e le attività che ne contengono non si possono spostare.",
     "moveUnconfirmed": "Spostamento non confermato: l’attività potrebbe trovarsi in entrambi gli elenchi. Controlla dopo la prossima sincronizzazione.",
-    "offline": "Sei offline. Per le nuove attività e le modifiche serve una connessione.",
-    "offlineWithCopy": "Sei offline. Per le nuove attività serve una connessione.",
+    "offline": "Sei offline. Per aggiungere attività offline, serve una copia salvata su questo dispositivo.",
+    "offlineWithCopy": "Sei offline. Le nuove attività vengono salvate su questo dispositivo.",
     "invalidDateFormat": "Usa il formato {dateExample}",
     "openCalendar": "Apri calendario",
     "previousMonth": "Mese precedente",
@@ -2181,5 +2198,143 @@
     "handedOver": "Passato alla tua app email",
     "subjectRequest": "Invito",
     "subjectCancel": "Evento annullato"
+  },
+  "CloudBackup": {
+    "title": "Backup automatici",
+    "learnMore": "Scopri di più",
+    "cloud": "Cloud",
+    "otherCloud": "Altro server WebDAV",
+    "address": "Indirizzo del server o link alla cartella",
+    "folderAddress": "Indirizzo completo della cartella",
+    "username": "Nome utente",
+    "usernameHint": "Quello che Nextcloud mostra accanto a una nuova password per app.",
+    "password": "Password",
+    "appPassword": "Password per app",
+    "interval": "Esegui backup",
+    "daily": "Ogni giorno",
+    "weekly": "Ogni settimana",
+    "monthly": "Ogni mese",
+    "keep": "Conserva",
+    "weekRetention": "7 giorni",
+    "copies": "{count, plural, one {# copia} other {# copie}}",
+    "cannotDelete": "In questa cartella non è possibile eliminare le vecchie copie.",
+    "accessFolder": "Il nostro server mantiene l’accesso a questa cartella per caricare i tuoi backup cifrati. Per rimuoverlo, disattiva questa opzione ed elimina il link nel tuo cloud.",
+    "accessAccount": "Il nostro server mantiene l’accesso al tuo account cloud per caricare i tuoi backup cifrati. Per rimuoverlo, disattiva questa opzione ed elimina la password per app nel tuo cloud.",
+    "connect": "Connetti",
+    "connecting": "Connessione…",
+    "cancel": "Annulla",
+    "reconnect": "Riconnetti",
+    "run": "Esegui ora",
+    "restoreTool": "Scarica lo strumento di ripristino",
+    "checking": "Verifica della connessione…",
+    "running": "Backup in corso…",
+    "last": "Ultimo backup {when} · {size}",
+    "lastComplete": "Ultimo backup completo {when} · {size}",
+    "stopTitle": "Disattivare i backup automatici?",
+    "stopMessage": "Eliminiamo le credenziali del tuo cloud. I backup nel tuo cloud restano.",
+    "stop": "Disattiva",
+    "premium": "I backup automatici fanno parte di Premium.",
+    "tooMany": "Troppi tentativi. Riprova più tardi.",
+    "failed": "Non ha funzionato. Riprova.",
+    "notice": "I backup automatici richiedono la tua attenzione",
+    "dismiss": "Nascondi",
+    "accessWebdav": "Il nostro server mantiene l’accesso al tuo account WebDAV per caricare i tuoi backup cifrati. Per rimuoverlo, disattiva questa opzione e cambia lì la password.",
+    "invalidLogin": "Controlla l’indirizzo e il nome utente.",
+    "checkStuck": "Ci sta mettendo più del previsto. Continueremo a provare.",
+    "needsHttps": "Apri SilentSuite tramite HTTPS per connettere un cloud.",
+    "backupsOff": "I backup automatici sono disattivati.",
+    "deletionBlocked": "Non è stato possibile disattivare i backup automatici, quindi il tuo account non è stato eliminato. Riprova o scrivi a info@silentsuite.io.",
+    "accessGoogle": "Il nostro server può creare, leggere ed eliminare solo i propri backup cifrati nel tuo Google Drive e mantiene questo accesso finché non disattivi questa opzione.",
+    "continueGoogle": "Continua su Google",
+    "googleBlocked": "Il browser ha bloccato la finestra di Google. Consenti i popup e riprova.",
+    "googleClosed": "La finestra di Google è stata chiusa troppo presto. Riprova.",
+    "googleDenied": "L’accesso a Google Drive non è stato consentito.",
+    "googleReconnect": "Per riconnetterti, apri SilentSuite nel browser.",
+    "closeWindow": "Puoi chiudere questa finestra.",
+    "errors": {
+      "unauthorized": "Il tuo cloud ha rifiutato l’accesso.",
+      "not_found": "Cartella non trovata.",
+      "forbidden": "Il tuo cloud non consente di salvare lì.",
+      "redirect": "Questo indirizzo rimanda a un altro. Inserisci quello.",
+      "invalid": "Controlla l’indirizzo.",
+      "tls": "Il certificato del tuo cloud non è valido.",
+      "private_address": "Questo indirizzo non è pubblico.",
+      "full": "Il tuo cloud è pieno.",
+      "too_large": "I tuoi dati sono troppo grandi per i backup automatici.",
+      "damaged": "Non è stato possibile salvare parti di alcuni elementi.",
+      "unreachable": "Il tuo cloud non è raggiungibile. Continueremo a provare.",
+      "timeout": "Il backup ha richiesto troppo tempo. Continueremo a provare.",
+      "internal": "Il backup non è riuscito. Continueremo a provare.",
+      "plan": "I backup sono in pausa. Premi “Esegui ora” per riprendere.",
+      "expired": "La connessione a Google ha richiesto troppo tempo. Connettiti di nuovo."
+    }
+  },
+  "SettingsRegion": {
+    "time": "Formato ora",
+    "short": "12 ore",
+    "long": "24 ore",
+    "date": "Formato data",
+    "system": "Formato di sistema",
+    "zone": "Fuso orario predefinito",
+    "defaultZone": "Impostazione di sistema",
+    "sync": "Sincronizzazione delle preferenze",
+    "hint": "Salva le preferenze nel tuo archivio cifrato per usarle nelle altre sessioni web di SilentSuite. Il suono delle notifiche vale solo per questo dispositivo.",
+    "saving": "Sincronizzazione…",
+    "save": "Sincronizza le preferenze",
+    "saved": "Preferenze sincronizzate.",
+    "error": "Sincronizzazione non riuscita. Controlla la connessione e riprova."
+  },
+  "SettingsAccountOptions": {
+    "loading": "Caricamento dei dati…",
+    "email": "Indirizzo email",
+    "status": "Stato",
+    "server": "Server connesso",
+    "own": "Server proprio",
+    "trial": "Prova gratuita"
+  },
+  "SettingsCalendarOptions": {
+    "monday": "Lunedì",
+    "sunday": "Domenica",
+    "hours": "Ore visibili nel calendario",
+    "start": "Inizio",
+    "end": "Fine",
+    "hint": "Scegli 00:00–24:00 per vedere tutto il giorno.",
+    "defaultReminder": "Promemoria predefinito per i nuovi eventi",
+    "none": "Nessuno"
+  },
+  "SettingsAppearanceOptions": {
+    "sound": "Suono delle notifiche",
+    "play": "Riproduci un suono per i promemoria"
+  },
+  "SettingsLinks": {
+    "subscription": "Abbonamento",
+    "billing": "Piano e pagamenti",
+    "import": "Importa",
+    "importHint": "Calendari, attività e contatti",
+    "export": "Esporta",
+    "exportHint": "Scarica i tuoi dati",
+    "apps": "Scarica le app",
+    "mobile": "App mobile",
+    "mobileHint": "Installazione su Android",
+    "bridge": "Bridge per computer",
+    "bridgeHint": "Usa i calendari sul computer",
+    "help": "Aiuto",
+    "report": "Segnala un problema",
+    "reportHint": "Problemi e suggerimenti"
+  },
+  "ImportChecklist": {
+    "calendar": "Importa il calendario",
+    "calendarHint": "Trasferisci gli eventi da Google, Apple o Outlook",
+    "contacts": "Importa i contatti",
+    "contactsHint": "Trasferisci i contatti da altre app",
+    "tasks": "Importa le attività",
+    "tasksHint": "Trasferisci le attività da Todoist o da altre app",
+    "start": "Primi passi",
+    "dismiss": "Nascondi la lista"
+  },
+  "TrialStatus": {
+    "days": "{count, plural, one {Resta # giorno} other {Restano # giorni}}",
+    "summary": "Prova gratuita · {days}",
+    "details": "Prova gratuita, {days}. Dettagli abbonamento"
   }
 }

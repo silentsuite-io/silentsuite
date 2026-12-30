@@ -2,7 +2,13 @@
 
 import { GuidePicker, useGuidePicker } from './GuidePicker'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useGoogleImportExperiment } from '@/app/lib/google-import/experiment'
+import { GOOGLE_IMPORT_CLIENT_ID } from '@/app/lib/config'
+import { isIOSStore } from '@/app/lib/ios-store'
+import type { GoogleTaskList } from '@/app/lib/google-import/importer'
+import GoogleImportButton from './GoogleImportButton'
+import { providerImportEnabled } from './ProviderImportButton'
 import { ChevronDown } from 'lucide-react'
 import { itemKey } from '@silentsuite/core/utils/ical-parser'
 import type { VTodo } from '@silentsuite/core/utils/ical-parser'
@@ -47,6 +53,7 @@ function notKeptMessage(separated: number, incomplete: number): string | null {
 }
 
 interface TaskImportProps {
+  source?: 'file' | 'account'
   guided?: boolean
   onImportComplete: (count: number) => void
   heading?: string
@@ -90,6 +97,7 @@ function parseTodoistCsv(csv: string): VTodo[] {
   if (contentIdx === -1) return []
 
   const todos: VTodo[] = []
+  let commented: VTodo | undefined
   for (let i = 1; i < lines.length; i++) {
     const line = lines[i]!.trim()
     if (!line) continue
@@ -98,9 +106,17 @@ function parseTodoistCsv(csv: string): VTodo[] {
     const content = cols[contentIdx] ?? ''
     if (!content) continue
 
-    // Skip section headers
+    // Skip section headers and layout settings
     const type = typeIdx !== -1 ? cols[typeIdx]?.toLowerCase() : ''
-    if (type === 'section') continue
+    if (type === 'section' || type === 'meta') {
+      commented = undefined
+      continue
+    }
+    // A note row is a comment on the task above it, so it goes into that task's description.
+    if (type === 'note') {
+      if (commented) commented.description = [commented.description, content].filter(Boolean).join('\n\n')
+      continue
+    }
 
     const todo: VTodo = {
       uid: '',
@@ -126,8 +142,9 @@ function parseTodoistCsv(csv: string): VTodo[] {
         todo.due = due
         const timezone = timezoneIdx !== -1 ? cols[timezoneIdx]?.trim() : undefined
         if (due.includes('T') && timezone && isKnownTimeZone(timezone)) todo.dueParams = { TZID: timezone }
-      } else if (d) {
-        // Convert to iCal date format YYYYMMDD
+      } else if (/\b\d{4}\b|\d[./-]\d+[./-]\d/.test(d)) {
+        // Convert to iCal date format YYYYMMDD. Only when the value names a year: Date reads the
+        // recurring "every january 31" as a day in 2001.
         const parsed = new Date(d)
         if (!isNaN(parsed.getTime())) {
           const y = parsed.getFullYear()
@@ -139,6 +156,7 @@ function parseTodoistCsv(csv: string): VTodo[] {
     }
 
     todos.push(todo)
+    commented = todo
   }
 
   return todos
@@ -196,17 +214,25 @@ function parseCSVLine(line: string): string[] {
 
 export default function TaskImport({ guided, ...props }: TaskImportProps) {
   const lists = useTaskListStore(s => s.lists)
-  if (!guided) return <ImportForm {...props} />
+  const google = useGoogleImportExperiment('tasks') && !isIOSStore && providerImportEnabled(GOOGLE_IMPORT_CLIENT_ID) && props.source !== 'file'
+  const form = (destination?: Destination) => (
+    <ImportForm key={getAccountEpoch() + ':' + google} {...props} google={google} destination={destination} />
+  )
+  if (!guided) return google ? <GuidePicker>{form()}</GuidePicker> : form()
   return (
     <GuidePicker>
       <GuidedList lists={lists} readLists={() => useTaskListStore.getState().lists}>
-        {destination => <ImportForm {...props} destination={destination} />}
+        {form}
       </GuidedList>
     </GuidePicker>
   )
 }
 
-function ImportForm({ onImportComplete, heading, destination }: TaskImportProps & { destination?: Destination }) {
+function ImportForm({ onImportComplete, heading, destination, google, source }: TaskImportProps & { destination?: Destination; google: boolean }) {
+  const [epoch] = useState(getAccountEpoch)
+  const selection = useRef(0)
+  const [fileSelection, setFileSelection] = useState(0)
+  const [googleLists, setGoogleLists] = useState<GoogleTaskList[]>([])
   const picker = useGuidePicker()
   const { ask, dialog } = useImportChoice('tasks')
   const [tasks, setTasks] = useState<Task[]>([])
@@ -240,18 +266,28 @@ function ImportForm({ onImportComplete, heading, destination }: TaskImportProps 
     }
   }, [activeListId, selectedListId, taskLists])
 
-  const handleFiles = useCallback(async (files: File[]) => {
+  const reset = useCallback(() => {
+    selection.current++
+    setGoogleLists([])
     setError(null)
     setTasks([])
     setImportedCount(null)
     setSkippedNotice(null)
     setNotKeptNotice(null)
+  }, [])
 
+  const handleFiles = useCallback(async (files: File[]) => {
+    reset()
+    const token = selection.current
+    // A replacement file also unmounts the provider button, cancelling any pending read.
+    setFileSelection(token)
+    const current = () => token === selection.current && isCurrentAccountEpoch(epoch)
     try {
       const allTasks: Task[] = []
       let separated = 0
       let incomplete = 0
       for (const file of files) {
+        if (!current()) return
         if (file.size > 10 * 1024 * 1024) {
           setError('File is too large. Maximum size is 10 MB.')
           return
@@ -266,6 +302,7 @@ function ImportForm({ onImportComplete, heading, destination }: TaskImportProps 
           allTasks.push(...await assignImportUids(found.map(({ task, text: source }) => ({ item: task, text: source }))))
         }
       }
+      if (!current()) return
       if (allTasks.length === 0) {
         setError('No tasks found in the selected file(s).')
         return
@@ -273,19 +310,18 @@ function ImportForm({ onImportComplete, heading, destination }: TaskImportProps 
       setTasks(allTasks)
       setNotKeptNotice(notKeptMessage(separated, incomplete))
     } catch {
-      setError('Failed to parse the file. Please make sure it is a valid .ics or .csv file.')
+      if (current()) setError('Failed to parse the file. Please make sure it is a valid .ics or .csv file.')
     }
-  }, [])
+  }, [epoch, reset])
 
   const handleImport = useCallback(async () => {
-    if (destination && !destination.current()) return
+    if (!isCurrentAccountEpoch(epoch) || (destination && !destination.current())) return
     setIsImporting(true)
     setError(null)
     setSkippedNotice(null)
     const report = startImportReport('tasks')
     let pending = tasks
     try {
-      const epoch = getAccountEpoch()
       const etebase = useEtebaseStore.getState()
       const listId = etebase.resolveCollectionUid('tasks', selectedListId)
       const targets = new Map<string, TaskImportMatch | null>()
@@ -328,6 +364,8 @@ function ImportForm({ onImportComplete, heading, destination }: TaskImportProps 
           pending.push(task)
         }
       }
+      // After a partial save, keep only the retry set, never the original source selection.
+      setGoogleLists([])
       const skipped = tasks.length - pending.length
       if (skipped > 0) setSkippedNotice(`${skipped} already imported ${skipped === 1 ? 'task was' : 'tasks were'} skipped.`)
       if (pending.length === 0) {
@@ -353,20 +391,12 @@ function ImportForm({ onImportComplete, heading, destination }: TaskImportProps 
     } finally {
       setIsImporting(false)
     }
-  }, [ask, tasks, importTasks, onImportComplete, selectedListId, failSave, destination])
+  }, [epoch, ask, tasks, importTasks, onImportComplete, selectedListId, failSave, destination])
 
   const handleCreateList = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('tasks', name, color)
     if (uid) setSelectedListId(uid)
   }, [createCollection])
-
-  const handleCancel = useCallback(() => {
-    setTasks([])
-    setError(null)
-    setImportedCount(null)
-    setSkippedNotice(null)
-    setNotKeptNotice(null)
-  }, [])
 
   return (
     <div className="space-y-4">
@@ -410,7 +440,40 @@ function ImportForm({ onImportComplete, heading, destination }: TaskImportProps 
         />}
       </fieldset>
 
-      <FileDropZone accept=".ics,.csv" onFiles={handleFiles} disabled={isImporting} />
+      {google && picker && (
+        <div className="space-y-2">
+          <p className="text-sm">{picker('tasksRead')}</p>
+          <GoogleImportButton key={fileSelection} kind="tasks" disabled={isImporting} onStart={reset}
+            onLoaded={lists => {
+              if (!isCurrentAccountEpoch(epoch)) return
+              if (!lists.length) return setError(picker('tasksEmpty'))
+              setGoogleLists(lists)
+              if (lists.length === 1) setTasks(lists[0]!.tasks)
+            }}
+            onError={message => { if (isCurrentAccountEpoch(epoch)) setError(message) }}
+          />
+          {googleLists.length > 0 && <>
+            <label className="block text-sm">
+              {picker('tasksSource')}
+              <select disabled={isImporting} defaultValue={googleLists.length === 1 ? '0' : ''}
+                className="mt-1 block w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-2"
+                onChange={event => {
+                  const value = event.target.value
+                  setError(null)
+                  setTasks(value === 'all' ? googleLists.flatMap(list => list.tasks) : googleLists[Number(value)]!.tasks)
+                }}>
+                {googleLists.length > 1 && <>
+                  <option value="" disabled>{picker('tasksChoose')}</option>
+                  <option value="all">{picker('tasksAll')}</option>
+                </>}
+                {googleLists.map((list, i) => <option key={i} value={i}>{list.name || picker('noTitle')} ({list.tasks.length})</option>)}
+              </select>
+            </label>
+            <p className="text-sm">{picker('tasksLimits')}</p>
+          </>}
+        </div>
+      )}
+      {(!google || source !== 'account') && <FileDropZone accept=".ics,.csv" onFiles={handleFiles} disabled={isImporting} />}
 
       {[skippedNotice, notKeptNotice].map((notice) => notice && (
         <p key={notice} className="rounded-md bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--muted))]">{notice}</p>
@@ -425,13 +488,18 @@ function ImportForm({ onImportComplete, heading, destination }: TaskImportProps 
 
       {tasks.length > 0 && (
         <ImportPreview
-          items={tasks.map((t) => ({
-            title: t.title || picker?.('noTitle') || 'Untitled Task',
-            subtitle: t.due_ical ? picker?.('due', { date: t.due_ical.value }) ?? `Due: ${t.due_ical.value}` : undefined,
-          }))}
+          items={tasks.map(t => {
+            const date = t.due_ical?.value.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
+            const due = date && (picker?.('due', { date }) ?? `Due: ${date}`)
+            const done = t.completed && (picker?.('taskCompleted') ?? 'Completed')
+            return {
+              title: t.title || picker?.('noTitle') || 'Untitled Task',
+              subtitle: [done, due].filter(Boolean).join(' · '),
+            }
+          })}
           type="tasks"
           onImport={handleImport}
-          onCancel={handleCancel}
+          onCancel={reset}
           isImporting={isImporting}
           importedCount={importedCount}
         />
@@ -442,7 +510,7 @@ function ImportForm({ onImportComplete, heading, destination }: TaskImportProps 
           items={[]}
           type="tasks"
           onImport={handleImport}
-          onCancel={handleCancel}
+          onCancel={reset}
           isImporting={false}
           importedCount={importedCount}
         />

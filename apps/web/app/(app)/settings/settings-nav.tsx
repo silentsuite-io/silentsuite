@@ -1,11 +1,12 @@
 'use client'
 
+import { useAffiliateAvailability } from './affiliate/availability'
 import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { ChevronRight } from 'lucide-react'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { formatDaysLeft, useAccountTrialCountdown } from '@/app/hooks/use-trial-countdown'
+import { useAccountTrialCountdown } from '@/app/hooks/use-trial-countdown'
 import { isIOSPage, isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 
@@ -21,11 +22,13 @@ const adminGroup: SettingsGroup = {
 }
 
 function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
+  const copy = useTranslations('SettingsLinks')
   const t = useTranslations('SettingsNavigation')
   const navigation = useTranslations('Navigation')
   const appearance = useTranslations('SettingsExperimental.Appearance')
   const language = useTranslations('SettingsAccount.Preferences.Language')
   const android = useTranslations('AndroidSettings')
+  const affiliate = useAffiliateAvailability()
   const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
   const settingsGroups: SettingsGroup[] = [
     {
@@ -35,7 +38,8 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
         { label: android('account'), href: '/settings/account', hint: t('accountHint') },
         { label: language('title'), href: '/settings/language', hint: t('languageHint'), desktopOnly: true },
         { label: t('security'), href: '/settings/security', hint: isIOSStore ? 'Account fingerprint' : t('securityHint') },
-        { label: 'Subscription', href: '/settings/subscription', hint: 'Plan & billing', hostedOnly: true },
+        { label: copy('subscription'), href: '/settings/subscription', hint: copy('billing'), hostedOnly: true },
+        ...(affiliate.enabled ? [{ label: 'Affiliate', href: '/settings/affiliate', hint: 'Link & rewards', hostedOnly: true }] : []),
       ],
     },
     {
@@ -53,16 +57,16 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
       label: t('data'),
       links: [
         { label: t('sharing'), href: '/settings/sharing', hint: t('sharingHint') },
-        { label: 'Import', href: '/settings/import', hint: 'Calendars, tasks & contacts' },
-        { label: 'Export', href: '/settings/export', hint: 'Download your data' },
+        { label: copy('import'), href: '/settings/import', hint: copy('importHint') },
+        { label: copy('export'), href: '/settings/export', hint: copy('exportHint') },
       ],
     },
     {
       id: 'apps',
-      label: 'Get the apps',
+      label: copy('apps'),
       links: [
-        { label: 'Mobile app', href: '/settings/mobile', hint: 'Android install options' },
-        { label: 'Desktop bridge', href: '/settings/desktop', hint: 'Use desktop calendar clients' },
+        { label: copy('mobile'), href: '/settings/mobile', hint: copy('mobileHint') },
+        { label: copy('bridge'), href: '/settings/desktop', hint: copy('bridgeHint') },
       ],
     },
     {
@@ -74,9 +78,9 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
     },
     {
       id: 'help',
-      label: 'Help',
+      label: copy('help'),
       links: [
-        { label: 'Report a problem', href: '/settings/report', hint: 'Problems & feature requests' },
+        { label: copy('report'), href: '/settings/report', hint: copy('reportHint') },
       ],
     },
   ]
@@ -105,8 +109,9 @@ const focusRing =
 
 export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail'; pathname: string }) {
   const isOverview = variant === 'overview'
+  const trial = useTranslations('TrialStatus')
   const countdown = useAccountTrialCountdown()
-  const trialDays = countdown ? formatDaysLeft(countdown.daysLeft) : null
+  const trialDays = countdown ? trial('days', { count: countdown.daysLeft }) : null
   // Same rule as the sidebar.
   const isAdmin = useAuthStore((s) => s.user?.isAdmin && s.user.id !== 'self-hosted') || isSelfHosted
 
@@ -145,7 +150,7 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-medium text-[rgb(var(--foreground))]">{link.label}</span>
                           <span className={`mt-0.5 block text-xs ${linkTrialDays ? 'text-amber-800 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`}>
-                            {linkTrialDays ? `Free trial · ${linkTrialDays}` : link.hint}
+                            {linkTrialDays ? trial('summary', { days: linkTrialDays }) : link.hint}
                           </span>
                         </span>
                         <ChevronRight className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" aria-hidden="true" />

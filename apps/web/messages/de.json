@@ -8,6 +8,13 @@
     "unavailable": "Synchronisiere dein Konto und stelle sicher, dass du einen Kalender bearbeiten kannst."
   },
   "GuidePicker": {
+    "taskCompleted": "Erledigt",
+    "tasksRead": "Lies alle deine Listen aus Google Tasks ein, einschließlich erledigter Aufgaben. Wähle vor dem Speichern aus, was du kopieren möchtest.",
+    "tasksEmpty": "Keine Aufgaben in Google Tasks gefunden.",
+    "tasksSource": "Liste aus Google Tasks",
+    "tasksChoose": "Liste auswählen",
+    "tasksAll": "Alle Listen zusammenführen",
+    "tasksLimits": "Unteraufgaben werden zu eigenen Aufgaben. Wiederholungen, Erinnerungen, Fristen und Zuweisungen werden nicht übernommen.",
     "matches": "{count, plural, one {# Treffer} other {# Treffer}}",
     "matchHelp": "Diese Einträge sind schon vorhanden.",
     "question": "Was soll mit diesen Einträgen geschehen?",
@@ -139,6 +146,7 @@
     "close": "Schließen"
   },
   "Premium": {
+    "upgrade": "Auf Premium upgraden",
     "yourPlan": "Dein Tarif",
     "storage": "Speicher",
     "title": "Mehr mit Premium",
@@ -157,6 +165,8 @@
     "choiceFailed": "Deine Auswahl konnte nicht bestätigt werden. Prüfe die Verbindung und versuche es erneut.",
     "chooseNotes": "Wähle bis zu 10 Notizen, die du mit Free bearbeitest. Die übrigen bleiben lesbar.",
     "benefits": {
+      "moreNotes": "Mehr als 10 Notizen speichern",
+      "webCalendars": "Externe Kalender in der Web-App verbinden",
       "collections": "Mehr Kalender, Listen und Notizbücher",
       "sharing": "Verschlüsselt mit anderen teilen",
       "connectedCalendars": "Externe Kalender verbinden",
@@ -241,6 +251,8 @@
     "connect": "Handy oder Computer verbinden"
   },
   "Signup": {
+    "creatingAccount": "Dein Konto wird erstellt…",
+    "activatingFree": "Dein kostenloser Tarif wird aktiviert…",
     "suggestDomain": "Meintest du {domain}?"
   },
   "AuthLayout": {
@@ -287,6 +299,8 @@
     "setupExists": "Dieses Konto ist schon auf diesem Handy.",
     "setupSignInFailed": "Anmeldung fehlgeschlagen.",
     "setupWrongCredentials": "Benutzername oder Passwort ist falsch.",
+    "setupAccountReady": "Dein Konto ist bereit. Melde dich mit der E-Mail-Adresse und dem Passwort an, die du gerade gewählt hast.",
+    "setupOpening": "Dein Konto wird geöffnet…",
     "setupStaysSignedIn": "Dieses Gerät bleibt angemeldet.",
     "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
     "requiredPassword": "Gib dein Passwort ein.",
@@ -343,6 +357,7 @@
     "showCities": "Städte anzeigen",
     "planningTitle": "Planungsansicht",
     "noteImport": "Markdown-Notizen importieren",
+    "googleTasks": "Google Tasks importieren",
     "googleImport": "Aus Google importieren",
     "referralsTitle": "Freunde einladen",
     "referrals": "Zeigt deinen Einladungscode unter Subscription. Gilt für diesen Browser.",
@@ -426,7 +441,9 @@
     "permissionDefault": "Aktivieren Sie Erinnerungsbenachrichtigungen, damit Erinnerungen Sie erreichen.",
     "permissionDenied": "Erinnerungsbenachrichtigungen sind in diesem Browser blockiert. Erlauben Sie Benachrichtigungen für diese Website in den Browsereinstellungen und öffnen Sie diese Seite erneut.",
     "permissionUnsupported": "Dieser Browser unterstützt keine Erinnerungsbenachrichtigungen.",
-    "enableNotifications": "Benachrichtigungen aktivieren"
+    "enableNotifications": "Benachrichtigungen aktivieren",
+    "hapticFeedback": "Haptisches Feedback",
+    "hapticFeedbackDescription": "Ein kleines Vibrieren bei bewussten Aktionen, zum Beispiel beim Abschließen einer Aufgabe."
   },
   "AppError": {
     "title": "Etwas ist schiefgelaufen",
@@ -563,6 +580,7 @@
     "formatAnyway": "Trotzdem formatieren",
     "formatAnywayHint": "Dieser Tab reagiert möglicherweise nicht mehr, während die Notiz formatiert wird.",
     "offlineMessage": "Du bist offline. Änderungen an einer geöffneten Notiz werden verschlüsselt auf diesem Gerät gespeichert und synchronisiert, sobald du wieder verbunden bist – außer die Notiz wurde anderswo geändert oder der Editor zeigt „Nicht gespeichert“. Neue Notizen und Verschiebungen brauchen eine Verbindung, daher sind „Neue Notiz“ und die Notizbuchauswahl deaktiviert.",
+    "offlineWithCopy": "Du bist offline. Neue Notizen werden auf diesem Gerät gespeichert. Zum Verschieben brauchst du eine Verbindung.",
     "offlineMessageTab": "Du bist offline. Änderungen an einer geöffneten Notiz werden verschlüsselt auf diesem Gerät gespeichert und synchronisiert, sobald du wieder verbunden bist – außer die Notiz wurde anderswo geändert oder der Editor zeigt „Nicht gespeichert“. Lass den Tab bis dahin offen, sonst können sie verloren gehen. Neue Notizen und Verschiebungen brauchen eine Verbindung, daher sind „Neue Notiz“ und die Notizbuchauswahl deaktiviert.",
     "storageWarningNotSaved": "Dieser Browser kann diesen Text löschen, wenn du an sieben Tagen surfst, ohne SilentSuite zu verwenden. Mit „Als Kopie speichern“ behältst du ihn als neue, verschlüsselte Notiz.",
     "storageWarningOffline": "Dieser Browser kann Änderungen, die auf diesem Gerät gespeichert sind, löschen, wenn du an sieben Tagen surfst, ohne SilentSuite zu verwenden.",
@@ -707,9 +725,9 @@
   "SettingsAccount": {
     "Preferences": {
       "Language": {
-        "desktopDescription": "Die Übersetzungen ins Deutsche und Italienische sind unvollständig. Einige Ansichten bleiben auf Englisch. Die Auswahl wird in dieser App gespeichert.",
+        "desktopDescription": "Einige Ansichten bleiben auf Englisch. Die Auswahl wird in dieser App gespeichert.",
         "title": "Sprache",
-        "description": "Die Übersetzungen ins Deutsche und Italienische sind unvollständig. Einige Ansichten bleiben auf Englisch. Die Auswahl wird in diesem Browser gespeichert."
+        "description": "Einige Ansichten bleiben auf Englisch. Die Auswahl wird in diesem Browser gespeichert."
       }
     }
   },
@@ -976,7 +994,6 @@
     "displayAlerts": "Anzeige und Benachrichtigungen",
     "network": "Netzwerk",
     "diagnostics": "Diagnose",
-    "androidHome": "Android-Startseite",
     "reminders": "Erinnerungen",
     "disableReminders": "Erinnerungen ausschalten",
     "enableReminders": "In SilentSuite benachrichtigen",
@@ -1826,8 +1843,8 @@
     "moveOffline": "Stelle eine Verbindung her, um diese Aufgabe zu verschieben.",
     "moveLinked": "Teilaufgaben und Aufgaben mit Teilaufgaben lassen sich nicht verschieben.",
     "moveUnconfirmed": "Verschieben nicht bestätigt: Die Aufgabe ist möglicherweise in beiden Listen. Prüfe das nach der nächsten Synchronisierung.",
-    "offline": "Du bist offline. Neue Aufgaben und Änderungen brauchen eine Verbindung.",
-    "offlineWithCopy": "Du bist offline. Neue Aufgaben brauchen eine Verbindung.",
+    "offline": "Du bist offline. Um offline Aufgaben hinzuzufügen, brauchst du eine gespeicherte Kopie auf diesem Gerät.",
+    "offlineWithCopy": "Du bist offline. Neue Aufgaben werden auf diesem Gerät gespeichert.",
     "invalidDateFormat": "Verwende das Format {dateExample}",
     "openCalendar": "Kalender öffnen",
     "previousMonth": "Vorheriger Monat",
@@ -2181,5 +2198,143 @@
     "handedOver": "An deine E-Mail-App übergeben",
     "subjectRequest": "Einladung",
     "subjectCancel": "Termin abgesagt"
+  },
+  "CloudBackup": {
+    "title": "Automatische Backups",
+    "learnMore": "Mehr erfahren",
+    "cloud": "Cloud",
+    "otherCloud": "Anderer WebDAV-Server",
+    "address": "Serveradresse oder Ordner-Link",
+    "folderAddress": "Vollständige Ordneradresse",
+    "username": "Benutzername",
+    "usernameHint": "Der Name, den Nextcloud neben einem neuen App-Passwort anzeigt.",
+    "password": "Passwort",
+    "appPassword": "App-Passwort",
+    "interval": "Sichern",
+    "daily": "Täglich",
+    "weekly": "Wöchentlich",
+    "monthly": "Monatlich",
+    "keep": "Behalten",
+    "weekRetention": "7 Tage",
+    "copies": "{count, plural, one {# Kopie} other {# Kopien}}",
+    "cannotDelete": "Alte Kopien können in diesem Ordner nicht gelöscht werden.",
+    "accessFolder": "Unser Server behält Zugriff auf diesen Ordner, um deine verschlüsselten Backups hochzuladen. Um ihn zu entfernen, schalte dies aus und lösche den Link in deiner Cloud.",
+    "accessAccount": "Unser Server behält Zugriff auf dein Cloud-Konto, um deine verschlüsselten Backups hochzuladen. Um ihn zu entfernen, schalte dies aus und lösche das App-Passwort in deiner Cloud.",
+    "connect": "Verbinden",
+    "connecting": "Wird verbunden …",
+    "cancel": "Abbrechen",
+    "reconnect": "Neu verbinden",
+    "run": "Jetzt sichern",
+    "restoreTool": "Wiederherstellungstool herunterladen",
+    "checking": "Verbindung wird geprüft …",
+    "running": "Wird gesichert …",
+    "last": "Letztes Backup {when} · {size}",
+    "lastComplete": "Letztes vollständiges Backup {when} · {size}",
+    "stopTitle": "Automatische Backups ausschalten?",
+    "stopMessage": "Wir löschen deine Cloud-Anmeldedaten. Die Backups in deiner Cloud bleiben.",
+    "stop": "Ausschalten",
+    "premium": "Automatische Backups gehören zu Premium.",
+    "tooMany": "Zu viele Versuche. Versuche es später erneut.",
+    "failed": "Das hat nicht geklappt. Versuche es erneut.",
+    "notice": "Deine automatischen Backups brauchen Aufmerksamkeit",
+    "dismiss": "Ausblenden",
+    "accessWebdav": "Unser Server behält Zugriff auf dein WebDAV-Konto, um deine verschlüsselten Backups hochzuladen. Um ihn zu entfernen, schalte dies aus und ändere dort das Passwort.",
+    "invalidLogin": "Prüfe Adresse und Benutzername.",
+    "checkStuck": "Das dauert länger als üblich. Wir versuchen es weiter.",
+    "needsHttps": "Öffne SilentSuite über HTTPS, um eine Cloud zu verbinden.",
+    "backupsOff": "Automatische Backups sind ausgeschaltet.",
+    "deletionBlocked": "Automatische Backups konnten nicht ausgeschaltet werden, daher wurde dein Konto nicht gelöscht. Versuche es erneut oder schreibe an info@silentsuite.io.",
+    "accessGoogle": "Unser Server kann in deinem Google Drive nur seine eigenen verschlüsselten Backups anlegen, lesen und löschen und behält diesen Zugriff, bis du dies ausschaltest.",
+    "continueGoogle": "Weiter zu Google",
+    "googleBlocked": "Dein Browser hat das Google-Fenster blockiert. Erlaube Pop-ups und versuche es erneut.",
+    "googleClosed": "Das Google-Fenster wurde zu früh geschlossen. Versuche es erneut.",
+    "googleDenied": "Der Zugriff auf Google Drive wurde nicht erlaubt.",
+    "googleReconnect": "Um neu zu verbinden, öffne SilentSuite im Browser.",
+    "closeWindow": "Du kannst dieses Fenster schließen.",
+    "errors": {
+      "unauthorized": "Deine Cloud hat die Anmeldung abgelehnt.",
+      "not_found": "Der Ordner wurde nicht gefunden.",
+      "forbidden": "Deine Cloud erlaubt dort kein Speichern.",
+      "redirect": "Diese Adresse leitet auf eine andere weiter. Gib diese ein.",
+      "invalid": "Prüfe die Adresse.",
+      "tls": "Das Zertifikat deiner Cloud ist ungültig.",
+      "private_address": "Diese Adresse ist nicht öffentlich.",
+      "full": "Deine Cloud ist voll.",
+      "too_large": "Deine Daten sind zu groß für automatische Backups.",
+      "damaged": "Teile einiger Einträge konnten nicht gesichert werden.",
+      "unreachable": "Deine Cloud ist nicht erreichbar. Wir versuchen es weiter.",
+      "timeout": "Das Backup hat zu lange gedauert. Wir versuchen es weiter.",
+      "internal": "Das Backup ist fehlgeschlagen. Wir versuchen es weiter.",
+      "plan": "Backups sind pausiert. Tippe auf „Jetzt sichern“, um fortzufahren.",
+      "expired": "Die Verbindung mit Google hat zu lange gedauert. Verbinde dich erneut."
+    }
+  },
+  "SettingsRegion": {
+    "time": "Zeitformat",
+    "short": "12 Stunden",
+    "long": "24 Stunden",
+    "date": "Datumsformat",
+    "system": "Systemformat",
+    "zone": "Standardzeitzone",
+    "defaultZone": "Systemeinstellung",
+    "sync": "Kontoeinstellungen synchronisieren",
+    "hint": "Speichere deine Kontoeinstellungen verschlüsselt, damit sie auch in anderen SilentSuite-Websitzungen verfügbar sind. Der Benachrichtigungston gilt nur für dieses Gerät.",
+    "saving": "Synchronisiere Einstellungen …",
+    "save": "Einstellungen synchronisieren",
+    "saved": "Einstellungen synchronisiert.",
+    "error": "Synchronisierung fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut."
+  },
+  "SettingsAccountOptions": {
+    "loading": "Kontodaten werden geladen …",
+    "email": "E-Mail-Adresse",
+    "status": "Status",
+    "server": "Verbundener Server",
+    "own": "Eigener Server",
+    "trial": "Kostenlose Testphase"
+  },
+  "SettingsCalendarOptions": {
+    "monday": "Montag",
+    "sunday": "Sonntag",
+    "hours": "Sichtbare Tageszeit",
+    "start": "Beginn",
+    "end": "Ende",
+    "hint": "Wähle 00:00–24:00 für den ganzen Tag.",
+    "defaultReminder": "Standarderinnerung für neue Termine",
+    "none": "Keine"
+  },
+  "SettingsAppearanceOptions": {
+    "sound": "Benachrichtigungston",
+    "play": "Ton bei Erinnerungen abspielen"
+  },
+  "SettingsLinks": {
+    "subscription": "Abonnement",
+    "billing": "Tarif und Abrechnung",
+    "import": "Importieren",
+    "importHint": "Kalender, Aufgaben und Kontakte",
+    "export": "Exportieren",
+    "exportHint": "Daten herunterladen",
+    "apps": "Apps herunterladen",
+    "mobile": "Mobile App",
+    "mobileHint": "Installation auf Android",
+    "bridge": "Desktop-Bridge",
+    "bridgeHint": "Kalenderprogramme nutzen",
+    "help": "Hilfe",
+    "report": "Problem melden",
+    "reportHint": "Probleme und Wünsche"
+  },
+  "ImportChecklist": {
+    "calendar": "Kalender importieren",
+    "calendarHint": "Termine aus Google, Apple oder Outlook übernehmen",
+    "contacts": "Kontakte importieren",
+    "contactsHint": "Kontakte aus anderen Apps übernehmen",
+    "tasks": "Aufgaben importieren",
+    "tasksHint": "Aufgaben aus Todoist oder anderen Apps übernehmen",
+    "start": "Erste Schritte",
+    "dismiss": "Checkliste ausblenden"
+  },
+  "TrialStatus": {
+    "days": "{count, plural, one {Noch # Tag} other {Noch # Tage}}",
+    "summary": "Testphase · {days}",
+    "details": "Testphase, {days}. Abodetails"
   }
 }

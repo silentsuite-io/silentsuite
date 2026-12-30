@@ -1569,6 +1569,8 @@ export default function ContactsPage() {
 function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   const t = useTranslations('Collections')
   const android = useTranslations('AndroidSettings')
+  const copy = useTranslations('SettingsExperimental.OfflineCopy')
+  const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const navigation = useTranslations('Navigation')
   const contactsText = useTranslations('ContactsWorkspace')
   const linksT = useTranslations('NoteContactLinks')
@@ -1645,7 +1647,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          {isAndroidBundle ? android('offline') : ct('offline')}
+          {!isAndroidBundle ? ct('offline') : hasOfflineCopy ? copy('offline') : android('offline')}
         </div>
       )}
 

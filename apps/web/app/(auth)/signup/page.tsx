@@ -83,10 +83,8 @@ const methodOrder = (id: string) => ((({ 'BTC-CHAIN': 0, BTC: 0, 'BTC-LN': 1, 'X
 
 type EmailProofContext = {
   hasReferral?: true
-  // The address was typed after opening a link in a browser without the saved
-  // signup. That request may carry an invitation this browser cannot see, so a
-  // replacement link reuses its id and Billing re-applies the invitation only
-  // if one exists. Nothing about the invitation is revealed here.
+  // A partner link or a link opened in another browser may have benefits bound
+  // to this request. Keep its ID for resends without storing the code.
   keepsRequestId?: true
   email: string
   requestId: string
@@ -232,7 +230,7 @@ function emailLinkContinuation(context: EmailProofContext, token: string) {
     consume,
     proof => fetchAnonymousAnnualOffer({
       fetcher: fetch, billingApiUrl: BILLING_API_URL, email: context.email, requestId: context.requestId,
-      emailOwnershipToken: proof.referralDays !== undefined ? proof.emailOwnershipToken : undefined,
+      emailOwnershipToken: proof.referralDays !== undefined || proof.partnerBonus ? proof.emailOwnershipToken : undefined,
     }),
   )
   let discovery: ReturnType<typeof discoverFreeSignup> | undefined
@@ -1655,6 +1653,16 @@ export default function SignupPage() {
   return <SignupJourney initialPaymentRecovery={paymentRecovery} />
 }
 
+function FreeSignupProgress({ activatingFree }: { activatingFree: boolean }) {
+  const t = useTranslations('Signup')
+  return (
+    <div role="status" className="flex flex-col items-center gap-3 py-6 text-center">
+      <span aria-hidden="true" className="h-8 w-8 motion-safe:animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
+      {t(activatingFree ? 'activatingFree' : 'creatingAccount')}
+    </div>
+  )
+}
+
 function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecovery?: boolean }) {
   const router = useRouter()
   const prepareSignupDraft = useAuthStore((s) => s.prepareSignupDraft)
@@ -1693,10 +1701,11 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const [returnTo, setReturnTo] = useState<string | null>(null)
   const [showReturnFallback, setShowReturnFallback] = useState(false)
   const claimAttemptedRef = useRef(false)
-  const [referralOfferRead, setReferralOfferRead] = useState(false)
+  const [quoteNeedsProof, setQuoteNeedsProof] = useState(false)
   const [emailOwnershipToken, setEmailOwnershipToken] = useState<string | null>(null)
   const [signupOptions, setSignupOptions] = useState<SignupOptions | null>({ available: false })
   const freeAvailable = signupOptions?.available ?? null
+  const [activatingFree, setActivatingFree] = useState(false)
   const [freeSignup, setFreeSignup] = useState(false)
   const [premiumSelected, setPremiumSelected] = useState(false)
   const canChoose = freeAvailable === true && signupOptions?.premiumUpfront === true
@@ -1855,8 +1864,9 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const { setCode: setReferralCode } = referral
 
   useEffect(() => {
-    if (unconfirmedInvite.current?.code !== referral.code || !referral.enabled) unconfirmedInvite.current = null
-  }, [referral.code, referral.enabled])
+    const currentCode = referral.enabled && isReferralCode(referral.code) ? referral.code : affiliateCode
+    if (unconfirmedInvite.current?.code !== currentCode) unconfirmedInvite.current = null
+  }, [affiliateCode, referral.code, referral.enabled])
 
   useEffect(() => {
     mountedRef.current = true
@@ -1934,8 +1944,9 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       const { ownership, offer, options } = await continuation.load()
       if (cancelled) return
       prepareSignupDraft(context.email, context.wantsProductUpdates, context.rememberDevice)
-      setReferralOfferRead(ownership.referralDays !== undefined)
-      setReferralDeclined(context.hasReferral === true && (offer ?? ownership).referralDays !== 30)
+      offerQuoteRef.current = null
+      setQuoteNeedsProof(ownership.referralDays !== undefined || !!ownership.partnerBonus)
+      setReferralDeclined(context.hasReferral === true && (offer ?? ownership).referralDays === 0)
       setEmailOwnershipToken(ownership.emailOwnershipToken)
       setEmailOwnershipExpiresAt(ownership.expiresAt)
       setAnnualOffer(offer)
@@ -2153,11 +2164,13 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setPlanView('cards')
     setUsingSelfHostedServer(false)
     const referralCode = referral.enabled && isReferralCode(referral.code) ? referral.code : undefined
+    const code = referralCode ?? affiliateCode
     const previous = unconfirmedInvite.current
-    const requestId = previous && previous.email === identifier && previous.code === referralCode ? previous.requestId : crypto.randomUUID()
-    unconfirmedInvite.current = referralCode ? { email: identifier, code: referralCode, requestId } : null
+    const requestId = previous && previous.email === identifier && previous.code === code ? previous.requestId : crypto.randomUUID()
+    unconfirmedInvite.current = code ? { email: identifier, code, requestId } : null
     const context: EmailProofContext = {
       ...(referralCode && { hasReferral: true as const }),
+      ...(!referralCode && affiliateCode && { keepsRequestId: true as const }),
       email: identifier,
       requestId,
       wantsProductUpdates: false,
@@ -2267,12 +2280,12 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     if (!annualOfferRequestId || !emailOwnershipToken) throw new Error('Your signup options are no longer available. Request a new email link.')
     const offer = await fetchAnonymousAnnualOffer({
       fetcher: fetch, billingApiUrl: BILLING_API_URL, email, requestId: annualOfferRequestId,
-      emailOwnershipToken: referralOfferRead ? emailOwnershipToken : undefined,
+      emailOwnershipToken: quoteNeedsProof ? emailOwnershipToken : undefined,
     })
     if (emailContinuationRef.current?.context.requestId !== annualOfferRequestId) return false
     // A quote that arrives expired (slow response or clock skew) would show and charge stale terms.
     if (canChoose && (!offer.premiumUpfront || !(Date.parse(offer.offer.expiresAt) > Date.now()))) throw new Error('Premium is unavailable right now. Try again or continue for free.')
-    setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays !== 30)
+    setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays === 0)
     setAnnualOffer(offer)
     return true
   }
@@ -2315,6 +2328,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const renewAnnualOfferAndRequireConsent = useCallback(async (staleOffer: AnnualOfferResponse | null) => {
     const email = normalizeEmailForComparison(recoveredSignupEmail ?? '')
     const requestId = staleOffer?.requestId ?? annualOfferRequestId
+    const continuation = emailContinuationRef.current
     // Provider choice, card secret, and cryptocurrency checkout data are consent
     // derived from the rejected offer, so none may survive a refresh.
     setClientSecret(null)
@@ -2335,20 +2349,22 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         billingApiUrl: BILLING_API_URL,
         email,
         requestId,
-        emailOwnershipToken: referralOfferRead ? emailOwnershipToken ?? undefined : undefined,
+        emailOwnershipToken: quoteNeedsProof ? emailOwnershipToken ?? undefined : undefined,
       })
+      if (continuation !== emailContinuationRef.current) return
       if (canChoose && !renewedOffer.premiumUpfront) throw new Error('Upfront Premium is unavailable.')
-      setReferralDeclined(emailContinuationRef.current?.context.hasReferral === true && renewedOffer.referralDays !== 30)
+      setReferralDeclined(emailContinuationRef.current?.context.hasReferral === true && renewedOffer.referralDays === 0)
       setAnnualOffer(renewedOffer)
       setAnnualOfferRequestId(renewedOffer.requestId)
       setProvisionError('The annual terms changed. Review the updated offer and choose again.')
     } catch {
+      if (continuation !== emailContinuationRef.current) return
       // Never fall back to stale signed terms if the authoritative refetch
       // fails. The visible retry only renews terms; it cannot start payment.
       setAnnualOffer(null)
       setProvisionError('The annual terms changed, but the current offer could not be loaded. Retry to review current terms before continuing.')
     }
-  }, [annualOfferRequestId, canChoose, emailOwnershipToken, recoveredSignupEmail, referralOfferRead])
+  }, [annualOfferRequestId, canChoose, emailOwnershipToken, recoveredSignupEmail, quoteNeedsProof])
 
   /**
    * Activation was refused because an earlier checkout still holds this email.
@@ -2479,6 +2495,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       if (!useAuthStore.getState().pendingSignup?.provisionedUser) {
         await createVerifiedAccount(data.password, undefined, authority)
       }
+      setActivatingFree(true)
       await provisionAnnualNoCard(authority)
       setNoCardAcknowledged(true)
       setStep('vault')
@@ -2491,6 +2508,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       } else setProvisionError(error instanceof Error ? error.message : 'Could not create your Free account.')
     } finally {
       operationRef.current = false
+      setActivatingFree(false)
       setProvisioning(false)
     }
   }
@@ -2898,6 +2916,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     try {
       saveEmailProofContext({ email: recoveredSignupEmail, requestId: annualOfferRequestId,
         ...(annualOffer?.referralDays === 30 && { hasReferral: true }),
+        keepsRequestId: true,
         wantsProductUpdates, rememberDevice, returnTo, expiresAt: Date.now() + 15 * 60_000 })
       await requestSignupEmailOwnership({ fetcher: fetch, billingApiUrl: BILLING_API_URL,
         email: recoveredSignupEmail, requestId: annualOfferRequestId })
@@ -3222,12 +3241,13 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             {provisionError ? <>
               <p role="alert">{provisionError}</p>
               <Button disabled={provisioning} onClick={handleCreateFree}>Retry setup</Button>
-            </> : <p role="status">Creating your account…</p>}
+            </> : <FreeSignupProgress activatingFree={activatingFree} />}
           </div> : planView === 'choice' ? <StepPlanChoice
             busy={provisioning}
             freeLocked={hasPaymentEvidence() || claimAttemptedRef.current}
             error={provisionError}
             price={annualOffer?.premiumUpfront && expiredQuote !== annualOffer.offer.offerToken ? {
+              partner: annualOffer.partnerBonus?.partner,
               monthly: wholeEuros(annualOffer.offer.monthlyEquivalentMinor, annualOffer.offer.currency),
               annual: wholeEuros(annualOffer.offer.annualAmountMinor, annualOffer.offer.currency),
             } : null}

@@ -822,7 +822,8 @@ describe('Android Settings', () => {
     let logToFile = false
     const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
       result: command.operation === 'readDeviceSettings' ? { ...device, logToFile }
-        : command.operation === 'readAccountSettings' ? account : null }))
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readHapticFeedback' ? { phoneEnabled: false } : null }))
     install(bridge)
     renderSettings('diagnostics')
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Log to file' })).toBeEnabled())
@@ -876,6 +877,17 @@ describe('Android Settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep for now' }))
     expect(screen.queryByText('Earlier sign-in 1')).toBeNull()
     expect(bridge.commands.filter(c => c.operation === 'confirmWebDataDeletion')).toHaveLength(1)
+  })
+
+  it('keeps background refresh under Sync and reaches the web app data from Diagnostics', async () => {
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? device : { ...account, useWebHome: true, backgroundRefresh: true } }))
+    install(bridge)
+    const view = renderSettings('sync')
+    expect(await screen.findByRole('switch', { name: 'Background refresh' })).toBeChecked()
+    view.unmount()
+    renderSettings('diagnostics')
+    expect(await screen.findByRole('link', { name: 'Review web app data' })).toHaveAttribute('href', expect.stringMatching(/^\/settings\/android\/?#android-home$/))
   })
 
   it('reads complete APK notices on demand as text and leaves links to the system browser', async () => {
@@ -1013,12 +1025,12 @@ describe('Android Settings', () => {
     expect(trigger).toHaveFocus()
     expect(bridge.commands.some(command => command.operation === 'setAppLanguage')).toBe(false)
 
-    for (const label of ['Deutsch', 'Italiano', 'English', 'System']) {
+    for (const label of ['Deutsch', 'Italiano', 'Русский', 'English', 'System']) {
       choose(trigger, label)
       await waitFor(() => expect(trigger).toHaveAccessibleDescription(label))
     }
     expect(bridge.commands.filter(command => command.operation === 'setAppLanguage').map(command => command.args))
-      .toEqual([{ language: 'de' }, { language: 'it' }, { language: 'en' }, { language: 'system' }])
+      .toEqual([{ language: 'de' }, { language: 'it' }, { language: 'ru' }, { language: 'en' }, { language: 'system' }])
     expect(document.cookie).toBe(cookie)
 
     // The OS language picker can change the override while the app is in the background.
@@ -1415,9 +1427,10 @@ describe('Android Settings', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle).toBeChecked())
     expect(bridge.commands.map(({ operation }) => operation)).toEqual([
-      'readReminders', 'readDeviceSettings', 'readAccountSettings', 'setChangeNotifications', 'readDeviceSettings', 'readAccountSettings',
+      'readReminders', 'readHapticFeedback', 'readDeviceSettings', 'readAccountSettings', 'setChangeNotifications', 'readDeviceSettings', 'readAccountSettings',
     ])
-    expect(bridge.commands[3]).toMatchObject({ version: 1, args: { enabled: true } })
+    expect(screen.getByRole('switch', { name: 'Haptic feedback' })).not.toBeChecked()
+    expect(bridge.commands[4]).toMatchObject({ version: 1, args: { enabled: true } })
   })
 
   it('settles an admitted write before hiding a domain and fences further writes until it returns', async () => {

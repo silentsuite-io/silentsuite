@@ -105,6 +105,7 @@ describe('service worker never caches Google import traffic (#48)', () => {
     'https://www.googleapis.com/calendar/v3/users/me/calendarList?maxResults=250',
     'https://www.googleapis.com/calendar/v3/calendars/me%40example.com/events?pageToken=p2',
     'https://people.googleapis.com/v1/people/me/connections?pageSize=1000',
+    'https://tasks.googleapis.com/tasks/v1/lists/abc/tasks?showHidden=true',
   ])('%s is NetworkOnly', (href) => {
     expect(firstMatch(nextPwaDefaults as Rule[], href)?.options?.cacheName).toBe('cross-origin')
     expect(firstMatch(routes, href)).toMatchObject({ handler: 'NetworkOnly' })
@@ -492,6 +493,7 @@ describe('pages of the signed-in app open offline from "app-shell"', () => {
     '/confirm-login-email',
     '/admin',
     '/oauth/google-callback.html?code=synthetic',
+    '/google-drive-callback?code=synthetic',
     '/notesx',
   ])('sends the page load of %s to the network only', (pathname) => {
     expect(routeFor(`https://app.silentsuite.io${pathname}`, 'navigate')).toBe(others)

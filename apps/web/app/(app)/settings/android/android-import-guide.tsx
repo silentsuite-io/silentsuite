@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { CalendarDays, ContactRound, FileUp, ListChecks, Monitor, Smartphone, Users } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { AndroidSettingsClient, AndroidSettingsResult } from '@/app/lib/android-settings-channel'
@@ -15,6 +16,20 @@ type Review = Extract<Page, { id: string }>
 type Props = { client: AndroidSettingsClient; autoStart: boolean }
 const docs = 'https://docs.silentsuite.io/user-guide/'
 const steps: Step[] = ['calendar', 'contacts', 'tasks', 'apps', 'computer']
+
+const icons = { calendar: CalendarDays, contacts: ContactRound, tasks: ListChecks, apps: Smartphone, computer: Monitor }
+const icon = 'h-5 w-5 shrink-0 text-[rgb(var(--primary-text))]'
+
+function GuideActions({ back, later, finish = false, steps = false }: {
+  back?: () => void; later: () => void; finish?: boolean; steps?: boolean
+}) {
+  const t = useTranslations('AndroidImportGuide')
+  const action = 'min-h-12 rounded-lg px-4 text-sm font-medium text-[rgb(var(--primary-text))] focus-visible:outline-2 focus-visible:outline-[rgb(var(--focus-ring))]'
+  return <>
+    {back && <button type="button" className={action} onClick={back}>{t(steps ? 'list' : 'back')}</button>}
+    <button type="button" className={action + ' mt-auto'} onClick={later}>{t(finish ? 'finish' : 'later')}</button>
+  </>
+}
 
 export function AndroidImportGuide({ client, autoStart }: Props) {
   const t = useTranslations('AndroidImportGuide')
@@ -67,49 +82,46 @@ export function AndroidImportGuide({ client, autoStart }: Props) {
     <dialog ref={dialog} aria-labelledby="bring-title" onCancel={event => {
       event.preventDefault()
       previous()
-    }} className="m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto bg-[rgb(var(--background))] p-4 text-[rgb(var(--foreground))]">
-      <div key={step ?? source ?? 'start'} className="mx-auto max-w-xl space-y-4 py-4">
+    }} className="m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto bg-[rgb(var(--background))] p-4 pb-[calc(1rem+var(--android-bottom,env(safe-area-inset-bottom,0px)))] text-[rgb(var(--foreground))]">
+      <div key={step ?? source ?? 'start'} className="mx-auto flex min-h-full max-w-xl flex-col gap-3 py-2">
         <h2 id="bring-title" className="text-xl font-semibold">{step ? t(step) : t('bring')}</h2>
         {!source ? <>
           <p className="text-sm">{t('intro')}</p>
           <Group>
-            <Row label={transfers('device')} onClick={() => setSource('account')} />
-            <Row label={t('file')} onClick={() => setSource('file')} />
+            <Row icon={<Users aria-hidden className={icon} />} label={transfers('device')} onClick={() => setSource('account')} />
+            <Row icon={<FileUp aria-hidden className={icon} />} label={t('file')} onClick={() => setSource('file')} />
           </Group>
-          <Row label={t('later')} onClick={later} />
-        </> : !step ? (
+          <GuideActions later={later} />
+        </> : !step ? <>
           <Group label={file ? t('file') : transfers('device')}>
             {steps.map(item => {
+              const Icon = icons[item]
               const format = item === 'tasks' ? 'ICS / Todoist CSV'
                 : file && item === 'calendar' ? 'ICS' : file && item === 'contacts' ? 'VCF' : ''
               const label = format ? `${t(item)} · ${format}` : t(item)
-              return <Row key={item} label={done.includes(item) ? t('checked', { label }) : label}
+              return <Row key={item} icon={<Icon aria-hidden className={icon} />} label={done.includes(item) ? t('checked', { label }) : label}
                 onClick={() => setStep(item)} />
             })}
-            <Row label={t('back')} onClick={previous} />
-            <Row label={t(done.length ? 'finish' : 'later')} onClick={later} />
           </Group>
-        ) : step === 'calendar' || step === 'contacts' || step === 'tasks' ? (
+          <GuideActions back={previous} later={later} finish={done.length > 0} />
+        </> : step === 'calendar' || step === 'contacts' || step === 'tasks' ? (
+          <PhoneImport key={step} type={step} client={client} dismissed={dismissed} guideFile={file} leaveImport={leaveImport}
+            back={back} later={later} complete={complete} />
+        ) : <>
           <Group>
-            <PhoneImport key={step} type={step} client={client} dismissed={dismissed} guideFile={file} leaveImport={leaveImport}
-              back={back} later={later} complete={complete} />
+            {step === 'apps' && <>
+              <Row label={t('app_help')} />
+              <Row label={t('android')} href={docs + 'apps/android'} />
+              <Row label={t('tasks_org')} href={docs + 'apps/tasks-org'} />
+            </>}
+            {step === 'computer' && <>
+              <Row label={t('bridge_help')} />
+              <Row label={t('bridge')} href={docs + 'apps/dav-bridge'} />
+            </>}
+            <Row label={t('done')} onClick={complete} />
           </Group>
-        ) : (
-          <Group>
-          {step === 'apps' && <>
-            <Row label={t('app_help')} />
-            <Row label={t('android')} href={docs + 'apps/android'} />
-            <Row label={t('tasks_org')} href={docs + 'apps/tasks-org'} />
-          </>}
-          {step === 'computer' && <>
-            <Row label={t('bridge_help')} />
-            <Row label={t('bridge')} href={docs + 'apps/dav-bridge'} />
-          </>}
-          <Row label={t('done')} onClick={complete} />
-          <Row label={t('list')} onClick={back} />
-          <Row label={t('later')} onClick={later} />
-          </Group>
-        )}
+          <GuideActions steps back={back} later={later} />
+        </>}
       </div>
     </dialog>
   )
@@ -349,10 +361,13 @@ function PhoneImport({ client, type, uid, dismissed, back, later, complete, guid
     }
   }
 
-  return <>
+  if (uid) return <>
     {content()}
-    <Row label={uid ? transfers('back') : t('list')} onClick={() => leave(back)} />
-    {!uid && <Row label={t('later')} onClick={() => leave(later)} />}
+    <Row label={transfers('back')} onClick={() => leave(back)} />
+  </>
+  return <>
+    <Group>{content()}</Group>
+    <GuideActions steps back={() => leave(back)} later={() => leave(later)} />
   </>
 }
 

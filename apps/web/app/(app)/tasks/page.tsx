@@ -12,7 +12,8 @@ import { useTaskStore, type TaskMoveOutcome, type TaskSaveError } from '@/app/st
 import { useTakesWrites } from '@/app/hooks/use-takes-writes'
 import { useDomainInitializing, useTaskListsLoading } from '@/app/hooks/use-domain-initializing'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { useTaskListStore } from '@/app/stores/use-task-list-store'
+import { collectionPaused, currentUsage, useFreeSelection } from '@/app/lib/hosted-plan'
+import { useTaskListStore, type TaskList } from '@/app/stores/use-task-list-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
@@ -37,6 +38,7 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { TaskDateInput } from './components/TaskDateInput'
 import { TimeInput } from '@/app/components/time-input'
 import { NotificationPrompt } from '@/app/components/notification-prompt'
+import { haptic } from '@/app/lib/haptics'
 import { isRepeatingTask, requiresTimedDue, taskAlarmBlocks, taskDatesPatch, taskReminder, taskTime, withTaskReminder } from '@/app/lib/task-dates'
 import type { Task, TaskStatus, Priority } from '@silentsuite/core'
 
@@ -425,6 +427,16 @@ function QuickDueControl({
   )
 }
 
+// Cached permissions allow creation only. Edits and moves still need live access.
+function useTakesNewTasks() {
+  const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
+  const free = useAuthStore((s) => s.hostedPlan === 'free')
+  const usage = useFreeSelection(() => currentUsage())
+  return useCallback((list: Pick<TaskList, 'id' | 'accessLevel' | 'offlineCreate'>) =>
+    (canWriteCollection(list) || (hasOfflineCopy && list.offlineCreate === true))
+      && !(free && collectionPaused(list.id, usage)), [hasOfflineCopy, free, usage])
+}
+
 function TaskQuickAdd() {
   const t = useTranslations('TasksWorkspace')
   const tp = useTranslations('TasksPage')
@@ -444,8 +456,8 @@ function TaskQuickAdd() {
   const listsLoading = useTaskListsLoading(taskLists)
 
   // A new task never goes to a list shared read-only or paused on Free.
-  const takesWrites = useTakesWrites()
-  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesWrites), [activeListId, taskLists, takesWrites])
+  const takesNewTasks = useTakesNewTasks()
+  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesNewTasks), [activeListId, taskLists, takesNewTasks])
   const canWrite = canWriteAccount && defaultListId !== undefined
   const readOnlyTitle = listsLoading ? undefined : !canWriteAccount ? tp('subscriptionRequired') : tp('listReadOnly')
 
@@ -502,7 +514,7 @@ function TaskQuickAdd() {
         <button
           type="submit"
           disabled={!title.trim() || !canWrite || pending || dueDate === null}
-          className={`${!title.trim() ? 'max-md:invisible' : ''} rounded-lg bg-emerald-700 px-4 py-2 max-md:min-h-[44px] text-sm font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${canWrite ? 'hover:bg-emerald-800' : ''}`}
+          className={`${!title.trim() ? 'max-md:hidden' : ''} rounded-lg bg-emerald-700 px-4 py-2 max-md:min-h-[44px] text-sm font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${canWrite ? 'hover:bg-emerald-800' : ''}`}
           title={!canWrite ? readOnlyTitle : undefined}
         >
           {tp('add')}
@@ -567,9 +579,9 @@ function TaskDialog({
   useFocusTrap(dialogRef)
 
   // Only lists the account may write to are offered for a new task, and the default is one of them.
-  const takesWrites = useTakesWrites()
-  const writableLists = useMemo(() => taskLists.filter(takesWrites), [taskLists, takesWrites])
-  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesWrites), [activeListId, taskLists, takesWrites])
+  const takesNewTasks = useTakesNewTasks()
+  const writableLists = useMemo(() => taskLists.filter(takesNewTasks), [taskLists, takesNewTasks])
+  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesNewTasks), [activeListId, taskLists, takesNewTasks])
 
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
@@ -599,6 +611,7 @@ function TaskDialog({
   const canWrite = canWriteAccount && listWritable
   const readOnlyTitle = !canWriteAccount ? tp('subscriptionRequired') : tp('listReadOnly')
   // An edit offers the task's own list and every list it can move to.
+  const takesWrites = useTakesWrites()
   const moveLists = taskLists.filter(takesWrites)
   const listOptions = mode === 'create' ? writableLists : moveLists
   const showLists = mode === 'create'
@@ -610,7 +623,8 @@ function TaskDialog({
   const alarmsChanged = JSON.stringify(currentAlarms) !== JSON.stringify(taskAlarmBlocks(task))
   const startPresent = startDate === dateInputValue(task?.start_date) ? !!current?.start_date : !!startDate
   const timedStart = startPresent && requiresTimedDue(current)
-  const showTime = dueDate !== '' && (!repeating || dueTime !== '' || timedStart)
+  // Keep the input mounted while correcting a date, even for an incomplete time (null).
+  const showTime = dueDate !== '' && (dueTime !== '' || (dueDate !== null && (!repeating || timedStart)))
   // Untouched dates are omitted on save. Never require a guessed time just to rename a task.
   const dueEdited = dueDate !== dateInputValue(task?.due_date) || dueTime !== taskTime(task?.due_date, task?.due_ical)
   const datesValid = startDate !== null && dueDate !== null && (!dueDate || (dueTime !== null && (!timedStart || !dueEdited || !!dueTime)))
@@ -1353,7 +1367,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
         {/* Checkbox */}
         <button
           type="button"
-          onClick={() => canWrite && toggleComplete(task.id)}
+          onClick={() => { if (!canWrite) return; haptic(task.completed ? 'selection' : 'tap'); toggleComplete(task.id) }}
           disabled={!canWrite}
           className={`max-md:min-h-[44px] max-md:min-w-[44px] flex shrink-0 items-center justify-center ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
           aria-label={task.completed ? tp('markIncomplete') : tp('markComplete')}
@@ -1480,6 +1494,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             {requiresTimedDue(task) && !taskTime(task.due_date, task.due_ical) ? (
               <button type="button" className="text-xs underline" disabled={!canWrite}
                 title={canWrite ? undefined : readOnlyTitle} onClick={() => onEdit(task)}>
+                {task.due_date && <span className="sr-only">{tp('taskDueDate')} </span>}
                 {task.due_date ? formatDate(task.due_date, 'system', { dateStyle: 'medium' }) : tp('taskDueDate')}
               </button>
             ) : (
@@ -1561,13 +1576,13 @@ function TaskSkeleton() {
 
 export default function TasksPage() {
   const t = useTranslations('Collections')
-  const android = useTranslations('AndroidSettings')
   const navigation = useTranslations('Navigation')
   const taskText = useTranslations('TasksWorkspace')
   const tp = useTranslations('TasksPage')
   const canWriteAccount = useAuthStore((s) => s.canWrite())
   // A new task needs a list the account may write to.
-  const hasWritableList = useTaskListStore((s) => s.lists.some(canWriteCollection))
+  const takesNewTasks = useTakesNewTasks()
+  const hasWritableList = useTaskListStore((s) => s.lists.some(takesNewTasks))
   const canWrite = canWriteAccount && hasWritableList
   const tasks = useTaskStore((s) => s.tasks)
   const isLoading = useDomainInitializing('tasks') && tasks.length === 0
@@ -1575,7 +1590,6 @@ export default function TasksPage() {
   // unfinished load (for example offline with nothing cached) the account may still have tasks.
   const tasksLoaded = useEtebaseStore((s) => s.domainLoadState.tasks === 'loaded')
   const isOnline = useSyncStore((s) => s.isOnline)
-  // Edits to existing tasks are kept offline only with the offline copy on, and once a list is writable.
   const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const taskLists = useTaskListStore((s) => s.lists)
   const listsLoading = useTaskListsLoading(taskLists)
@@ -1628,7 +1642,7 @@ export default function TasksPage() {
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          {isAndroidBundle ? android('offline') : tp(hasOfflineCopy && canWrite ? 'offlineWithCopy' : 'offline')}
+          {!hasOfflineCopy ? tp('offline') : canWrite ? tp('offlineWithCopy') : navigation('offline')}
         </div>
       )}
 

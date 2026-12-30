@@ -31,6 +31,8 @@ describe('Import from Google button', () => {
   })
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    localStorage.removeItem('silentsuite-experimental-google-tasks-v1')
     localStorage.removeItem('silentsuite-experimental-google-import-v1')
   })
 
@@ -44,6 +46,16 @@ describe('Import from Google button', () => {
     expect(screen.getByRole('button', { name: 'Import from Google' })).toBeInTheDocument()
     fireEvent.click(toggle)
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('hides Tasks on standard builds even with both browser preferences saved', () => {
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_TASKS_IMPORT', undefined)
+    writeGoogleImportExperiment(true, 'tasks')
+    renderWithIntl(<><GoogleImportSetting /><GoogleImportButton kind="tasks" onStart={vi.fn()} onLoaded={vi.fn()} onError={vi.fn()} /></>)
+    expect(screen.getByRole('switch', { name: 'Import from Google' })).toBeChecked()
+    expect(screen.queryByRole('switch', { name: 'Import Google Tasks' })).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(window.open).not.toHaveBeenCalled()
   })
 
   it('is hidden when no Google client ID is configured', () => {

@@ -110,6 +110,7 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
     setTimeout(() => removeToast(toast.id), 300)
   }, [removeToast, toast.id])
 
+  // Toasts can arrive automatically, so they never buzz. Haptics stay with deliberate actions.
   useEffect(() => {
     if (toast.stay) return
     const fadeTimer = setTimeout(() => setFadeOut(true), TOAST_DURATION - 300)
