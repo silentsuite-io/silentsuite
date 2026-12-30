@@ -806,7 +806,9 @@ fn tasks_and_contacts_go_both_ways() {
         other_client(LISTER, &[list, "make"], "");
     }
     let task = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:one\r\nSUMMARY:Milk\r\n\
-                X-OTHER;X-A=1:kept\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+                X-OTHER;X-A=1:kept\r\nDUE;TZID=Europe/Berlin:20300602T160517\r\n\
+                BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT37M\r\n\
+                DESCRIPTION:Remember milk\r\nX-ALARM:kept\r\nEND:VALARM\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
     let task = other_client(LISTER, &["tasks", "add"], task);
     let body = "# Café\n\n- [ ] Milk\n";
     other_client(LISTER, &["notes", "add"], body);
@@ -862,14 +864,29 @@ fn tasks_and_contacts_go_both_ways() {
     assert_eq!(block_on(client.note_details(id)), Err(CoreError::NotFound));
     // The calendar is still there, and only that.
     assert_eq!(block_on(client.calendars()).unwrap().len(), 1);
+    let details = block_on(client.task_details(tasks()[0].id.clone())).unwrap();
+    let mut draft = details.draft;
+    assert_eq!(draft.reminder, TaskReminder::Before { minutes: 37 });
+    draft.reminder = TaskReminder::Before { minutes: 60 };
+    let edit = client.update_task(details.task_id, details.revision, draft, None);
+    assert_eq!(block_on(edit), Ok(SaveResult::Saved));
     let shown = tasks().remove(0);
     let done = client.set_task_done(shown.id.clone(), shown.revision, true);
     assert_eq!(block_on(done), Ok(SaveResult::Saved));
     let stored = only_stored("tasks");
     assert_eq!(stored["uid"], *task);
-    for line in ["SUMMARY:Milk", "STATUS:COMPLETED", "X-OTHER;X-A=1:kept"] {
+    for line in [
+        "SUMMARY:Milk",
+        "STATUS:COMPLETED",
+        "X-OTHER;X-A=1:kept",
+        "DUE;TZID=Europe/Berlin:20300602T160517",
+        "TRIGGER;RELATED=END:-PT1H",
+        "DESCRIPTION:Remember milk",
+        "X-ALARM:kept",
+    ] {
         assert!(has_line(&stored, line), "{stored}");
     }
+    assert!(!has_line(&stored, "TRIGGER;RELATED=END:-PT37M"));
     let changed = stored["content"]
         .as_str()
         .unwrap()
