@@ -1,11 +1,14 @@
 //! Compare only the pinned component. Calendar structure and folds have already
 //! been checked by calendar(). Keep at most one component's fields in memory.
 
-use super::{operation::stamp_display, Proposal};
+use super::operation;
 use crate::ical::{outside_quotes, Property};
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
-pub(super) fn compare(text: &str, op: &Proposal) -> Option<Vec<Option<String>>> {
+pub(super) fn compare(text: &str, op: &Value) -> Option<Vec<Value>> {
+    let component = op.get("componentKey")?;
+    let uid = component.get("uid")?.as_str()?;
     let mut depth = 0;
     let mut event = false;
     let mut fields: HashMap<String, &str> = HashMap::new();
@@ -30,21 +33,21 @@ pub(super) fn compare(text: &str, op: &Proposal) -> Option<Vec<Option<String>>> 
             }
             "END" => {
                 if depth == 2 && event {
-                    if Property::read(fields.get("UID")?).value != op.title {
+                    if Property::read(fields.get("UID")?).value != uid {
                         return None;
                     }
                     let occurrence = match fields.get("RECURRENCE-ID") {
-                        Some(line) => Some(temporal(line)?),
+                        Some(line) => temporal(line)?,
                         None => {
                             temporal(fields.get("DTSTART")?)?;
                             if let Some(end) = fields.get("DTEND") {
                                 temporal(end)?;
                             }
-                            None
+                            Value::Null
                         }
                     };
-                    if occurrence == op.occurrence {
-                        result = Some(current(&fields, op)?);
+                    if occurrence == component["recurrenceId"] {
+                        result = Some(current(&fields, op["changes"].as_array()?)?);
                     }
                     if !occurrences.insert(occurrence) {
                         return None;
@@ -56,7 +59,12 @@ pub(super) fn compare(text: &str, op: &Proposal) -> Option<Vec<Option<String>>> 
             _ if depth == 2 && event => {
                 let relevant = matches!(
                     name.as_str(),
-                    "UID" | "RECURRENCE-ID" | "DTSTART" | "DTEND" | "SUMMARY" | "LOCATION"
+                    "UID"
+                        | "RECURRENCE-ID"
+                        | "DTSTART"
+                        | "DTEND"
+                        | "SUMMARY"
+                        | "LOCATION"
                         | "DESCRIPTION"
                 );
                 if relevant && fields.insert(name, line).is_some() {
@@ -66,43 +74,36 @@ pub(super) fn compare(text: &str, op: &Proposal) -> Option<Vec<Option<String>>> 
             _ => {}
         }
     }
-    if !occurrences.contains(&None) {
+    if !occurrences.contains(&Value::Null) {
         return None;
     }
     result
 }
 
-fn current(fields: &HashMap<String, &str>, op: &Proposal) -> Option<Vec<Option<String>>> {
-    let mut values = Vec::with_capacity(op.changes.len());
-    for (field, after) in &op.changes {
+fn current(fields: &HashMap<String, &str>, changes: &[Value]) -> Option<Vec<Value>> {
+    let mut values = Vec::with_capacity(changes.len());
+    for change in changes {
+        let field = change["field"].as_str()?;
         let line = fields.get(field);
-        if matches!(field.as_str(), "DTSTART" | "DTEND") {
+        if matches!(field, "DTSTART" | "DTEND") {
             let value = temporal(line?)?;
-            // Validated stamps have distinct lengths for date, floating and UTC.
-            // A zoned stamp alone has a space followed by the exact TZID.
-            if domain(&value) != domain(after.as_deref()?) {
+            let after = &change["after"];
+            if value["form"] != after["form"] || value["tzid"] != after["tzid"] {
                 return None;
             }
-            values.push(Some(value));
+            values.push(value);
         } else {
             let text = line.map(|line| Property::read(line).text());
             if text.as_ref().is_some_and(|s| s.len() > 4096) {
                 return None;
             }
-            values.push(text);
+            values.push(Value::from(text));
         }
     }
     Some(values)
 }
 
-fn domain(value: &str) -> (usize, Option<&str>) {
-    match value.split_once(' ') {
-        Some((stamp, zone)) => (stamp.len(), Some(zone)),
-        None => (value.len(), None),
-    }
-}
-
-fn temporal(line: &str) -> Option<String> {
+fn temporal(line: &str) -> Option<Value> {
     let colon = outside_quotes(line, ':').next()?;
     let left = &line[..colon];
     let stamp = &line[colon + 1..];
@@ -144,5 +145,10 @@ fn temporal(line: &str) -> Option<String> {
     } else {
         "floating"
     };
-    stamp_display(form, stamp, zone)
+    let mut value = json!({"form": form, "value": stamp});
+    if let Some(zone) = zone {
+        value["tzid"] = zone.into();
+    }
+    operation::temporal(&value)?;
+    Some(value)
 }

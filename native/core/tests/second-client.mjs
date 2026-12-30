@@ -7,8 +7,8 @@
 //   damage <uid>   cuts what the server has stored of an event down to a few bytes
 //   share          another user shares a calendar that this one can only read
 //   replica <create|advance|invite>   creates a private calendar, changes its epoch, or invites a reader
-//   replica review   creates a separate fixture with every reviewable state
-//   replica snapshot | replica touch <control|conflict|queued>   reads or revises one record
+//   replica review [apply]   creates every reviewable state, optionally with a stale conflict base
+//   replica snapshot [replaced] | replica touch <control|event|conflict|queued>   reads or revises one record
 //   birthdays <active|retired>   turns the calendar of the web app for birthdays on or off
 //   two-factor     turns it on, which ends all other sessions, and prints the recovery codes
 //   expire         makes the access tokens of all sessions that can be renewed too old
@@ -92,6 +92,16 @@ async function replica(account, action, argument) {
     for (const name of names) {
       const row = records.find(record => record.name === name)
       const body = { ...JSON.parse(row.body.text), eventUid: entry.uid }
+      if (action === 'review' && argument === 'apply' && body.state === 'conflict') {
+        // A prior operation and an old provider version must not survive the rebase.
+        body.predecessorOpUid = operations[0].uid
+        body.baseProviderVersion = '44444444-4444-4444-8444-444444444444'
+        body.changes = [
+          { field: 'SUMMARY', before: 'Old agenda', after: 'My workshop' },
+          // The provider already made this part of the edit.
+          { field: 'LOCATION', before: 'Meeting room B', after: 'Meeting room A' },
+        ]
+      }
       operations.push(await items.create({}, replicaFrame(
         Buffer.from(row.metaHex, 'hex'), Buffer.from(JSON.stringify(body)))))
     }
@@ -124,7 +134,8 @@ async function replica(account, action, argument) {
         : { etag: item.etag, content: bytes.toString('hex') }
       if ((op ? op.state : header.externalKind) === argument) target = item
     }
-    if (Object.keys(rows).length !== 6) throw new Error('Expected control, event and four operations')
+    const expected = action === 'snapshot' && argument === 'replaced' ? 7 : 6
+    if (Object.keys(rows).length !== expected) throw new Error(`Expected ${expected} replica records`)
     if (action === 'snapshot') {
       console.log(JSON.stringify({ stoken: page.stoken, rows }))
     } else {

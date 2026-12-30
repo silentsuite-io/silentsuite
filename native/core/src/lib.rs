@@ -444,7 +444,20 @@ impl CoreClient {
         review_id: String,
     ) -> Result<ListStatus> {
         self.save(move |account| match account {
-            Account::Real(a) => a.keep_replica(&session, &review_id),
+            Account::Real(a) => a.resolve_replica(&session, &review_id, false),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
+        .await
+    }
+
+    /// Queue the reviewed differences in the private mirror, retiring the old proposal atomically.
+    pub async fn apply_replica(
+        &self,
+        session: SessionState,
+        review_id: String,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.resolve_replica(&session, &review_id, true),
             Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
         })
         .await

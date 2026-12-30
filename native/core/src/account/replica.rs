@@ -274,7 +274,7 @@ impl Read {
                 .collect();
             // Repeated proposals can refer to the same large event. Limit the
             // additional parsing across the entire refresh, including failed reviews.
-            let mut values = name
+            let comparison = name
                 .filter(|_| op.state == "conflict" && control.state == "active")
                 .and_then(|_| self.items.get(&op.event_uid))
                 .and_then(|(_, event)| {
@@ -285,12 +285,16 @@ impl Read {
                     self.compared_bytes = total;
                     header.review(control_frame, event, bytes)
                 })
-                .filter(|values| values.len() == op.changes.len())
-                .into_iter()
-                .flatten();
+                .filter(|values| values.len() == op.changes.len());
+            let can_apply = comparison.is_some();
+            let mut values = comparison.into_iter().flatten();
             let review_id = if current && control.state == "active" && op.decidable() {
                 let key = with_stamp(|stamp| stamp.uid.to_owned());
-                let review = Review::new(root, control_revision, uid, revision)?;
+                let mut review = Review::new(root, control_revision, uid, revision)?;
+                if can_apply {
+                    let (etag, _) = self.items.get(&op.event_uid)?;
+                    review.event = Some((op.event_uid.clone(), etag.clone()));
+                }
                 self.reviews.insert(key.clone(), review);
                 Some(key)
             } else {
@@ -307,6 +311,7 @@ impl Read {
                 .collect();
             proposals.push(ReplicaProposal {
                 review_id,
+                can_apply,
                 title,
                 action: op.action,
                 state: op.state,

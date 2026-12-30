@@ -59,6 +59,8 @@ pub struct ReplicaStatus {
 pub struct ReplicaProposal {
     /// Single-use reference to this exact private snapshot, absent for paused or queued changes.
     pub review_id: Option<String>,
+    /// True only when the exact current event and all changed fields were reviewed.
+    pub can_apply: bool,
     pub title: String,
     pub action: String,
     pub state: String,
