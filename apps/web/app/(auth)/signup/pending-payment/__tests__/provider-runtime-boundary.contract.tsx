@@ -2,7 +2,8 @@ import { Buffer } from 'node:buffer'
 import { webcrypto } from 'node:crypto'
 import { useEffect, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import PendingPaymentPage from '../page'
 
 vi.hoisted(() => {

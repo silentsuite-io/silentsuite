@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SignupSuccessPage from '../success/page'
 import { useAuthStore } from '@/app/stores/use-auth-store'
