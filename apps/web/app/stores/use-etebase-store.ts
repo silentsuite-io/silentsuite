@@ -5565,7 +5565,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         throw new Error('Sender fingerprint changed before accept')
       }
       if (!isCurrentSharingBoundary(binding, get())) throw new AccountBoundaryChangedError()
-      await core.acceptInvitation(account, binding.invitation, confirmedFromPubkey)
+      await core.acceptInvitation(account, binding.invitation, confirmedFromPubkey, () => {
+        if (!isCurrentSharingBoundary(binding, get())) throw new AccountBoundaryChangedError()
+      })
       if (!isCurrentSharingBoundary(binding, get())) return false
       // The server already accepted the invitation. Neither refresh can undo it.
       if (isAndroidBundle) {

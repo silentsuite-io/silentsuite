@@ -1,7 +1,8 @@
 import { createRequire } from 'node:module';
 import { encode as msgpackEncode } from '@msgpack/msgpack';
 import * as Etebase from 'etebase';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { CollectionKeyPinError, collectionKeyFingerprints, setCollectionKeyPinStore } from './collection-key-pins.js';
 import { getAccountFingerprint } from './client.js';
 import {
   COLLECTION_TYPE_CALENDAR,
@@ -60,6 +61,15 @@ function signedInvitation(overrides: Record<string, unknown> = {}): Etebase.Sign
 
 beforeAll(async () => { await Etebase.ready; });
 
+const pins = new Map<string, string>();
+beforeEach(() => {
+  pins.clear();
+  setCollectionKeyPinStore({ async update(_, admit) {
+    for (const [uid, fingerprint] of admit(pins)) pins.set(uid, fingerprint);
+  } });
+});
+afterEach(() => setCollectionKeyPinStore(null));
+
 function fixtureAccount(seed: number): Etebase.Account {
   // An inert synthetic account with real keys, built without signup or login.
   const Constructor = Etebase.Account as unknown as new (key: Uint8Array, version: number) => Etebase.Account;
@@ -82,8 +92,9 @@ async function sdkInvitation(
   collectionType: string,
   sender: Etebase.Account,
   recipient: Etebase.Account,
+  existing?: Etebase.Collection,
 ): Promise<Etebase.SignedInvitation> {
-  const collection = await sender.getCollectionManager().create(collectionType, {}, '');
+  const collection = existing ?? await sender.getCollectionManager().create(collectionType, {}, '');
   const senderIdentity = sender._getIdentityCryptoManager();
   const invitation = await collection.encryptedCollection.createInvitation(
     sender._getCryptoManager(),
@@ -173,6 +184,37 @@ describe('invitation collection types', () => {
     expect(isSupportedInvitationType(collectionType)).toBe(SUPPORTED_TYPES.includes(collectionType as never));
   });
 
+  it('checks existing pins before accepting and never pins an unverified invitation', async () => {
+    const recipient = fixtureAccount(95);
+    const sender = fixtureAccount(96);
+    const collection = await sender.getCollectionManager().create(COLLECTION_TYPE_CALENDAR, {}, '');
+    const fingerprint = collectionKeyFingerprints(sender, [collection]).get(collection.uid)!;
+    const invitation = await sdkInvitation(COLLECTION_TYPE_CALENDAR, sender, recipient);
+    const request = recordInvitationRequests(recipient);
+    pins.set(invitation.collection, fingerprint);
+    await expect(acceptInvitation(recipient, invitation, invitation.fromPubkey)).rejects.toThrow(CollectionKeyPinError);
+    expect(request).not.toHaveBeenCalled();
+    pins.clear();
+    await acceptInvitation(recipient, invitation, invitation.fromPubkey);
+    expect(pins.size).toBe(0);
+  });
+
+  it('accepts a matching re-invite but refuses the same key under a different collection ID', async () => {
+    const recipient = fixtureAccount(97);
+    const sender = fixtureAccount(98);
+    const collection = await sender.getCollectionManager().create(COLLECTION_TYPE_CALENDAR, {}, '');
+    const invitation = await sdkInvitation(COLLECTION_TYPE_CALENDAR, sender, recipient, collection);
+    const request = recordInvitationRequests(recipient);
+    const fingerprint = collectionKeyFingerprints(sender, [collection]).get(collection.uid)!;
+    pins.set('other', fingerprint);
+    await expect(acceptInvitation(recipient, invitation, invitation.fromPubkey)).rejects.toThrow(CollectionKeyPinError);
+    expect(request).not.toHaveBeenCalled();
+    pins.clear();
+    pins.set(collection.uid, fingerprint);
+    await acceptInvitation(recipient, invitation, invitation.fromPubkey);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
   it('reads the type when the padding ends in zero bytes', async () => {
     const sender = fixtureAccount(69);
     const recipient = fixtureAccount(70);
@@ -193,6 +235,8 @@ describe('invitation collection types', () => {
     ['only zero bytes', () => new Uint8Array(16)],
     ['no content', () => new Uint8Array(0)],
     ['a list instead of a map', () => padded(msgpackEncode([COLLECTION_TYPE_CALENDAR]), 0)],
+    ['missing key', () => padded(msgpackEncode({ collectionType: COLLECTION_TYPE_NOTES }), 0)],
+    ['short key', () => padded(msgpackEncode({ collectionType: COLLECTION_TYPE_NOTES, encryptionKey: new Uint8Array(31) }), 0)],
     ['no collection type', () => padded(msgpackEncode({ encryptionKey: new Uint8Array(32) }), 0)],
     ['a numeric collection type', () => padded(msgpackEncode({ collectionType: 5 }), 0)],
     ['an empty collection type', () => padded(msgpackEncode({ collectionType: '' }), 0)],
@@ -265,7 +309,7 @@ describe('sharing invitation wrappers', () => {
     const accept = vi.fn().mockResolvedValue({});
     const reject = vi.fn().mockResolvedValue({});
     const disinvite = vi.fn().mockResolvedValue({});
-    vi.spyOn(account, 'getInvitationManager').mockReturnValue({ accept, reject, disinvite } as any);
+    vi.spyOn(account, 'getInvitationManager').mockReturnValue({ accept, reject, disinvite, pubkey: account._getIdentityCryptoManager().pubkey } as any);
 
     await acceptInvitation(account, invitation, invitation.fromPubkey.slice());
     await rejectInvitation(account, invitation);

@@ -226,9 +226,16 @@ function expandEvents(
   return { events: result, droppedCount }
 }
 
+/** Reminder scheduling needs to distinguish an unreadable series from a valid empty range. */
+export function expandEventsForRangeWithStatus(
+  events: CalendarEvent[], range: DateRange, overrideRange?: DateRange,
+): DisplayEventExpansion {
+  return expandEvents(events, range, false, undefined, overrideRange)
+}
+
 /** Preserve the established Agenda/list expansion contract. */
 export function expandEventsForRange(events: CalendarEvent[], range: DateRange, overrideRange?: DateRange): DisplayEvent[] {
-  return expandEvents(events, range, false, undefined, overrideRange).events
+  return expandEventsForRangeWithStatus(events, range, overrideRange).events
 }
 
 /** Half-open grid range with duration lookback. The renderer supplies its floating-time conversion. */

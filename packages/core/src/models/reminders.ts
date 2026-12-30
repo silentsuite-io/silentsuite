@@ -1,5 +1,5 @@
 import { addICalDuration, parseICalDateValue, recurrenceTimeZone, type CalendarEvent } from './calendar-event.js'
-import { expandEventsForRange } from './event-occurrences.js'
+import { expandEventsForRangeWithStatus } from './event-occurrences.js'
 import { fromVTodo, type Task } from './task.js'
 import { parseProperty, parseVAlarmBlock, type VAlarm } from '../utils/ical-parser.js'
 import { parseICalDurationSeconds } from '../utils/ical-duration.js'
@@ -47,7 +47,9 @@ function singleOccurrence(event: CalendarEvent): AlarmOccurrence {
 }
 
 function expandAlarmOccurrences(event: CalendarEvent, range: { start: Date; end: Date }, overrideRange = range): AlarmOccurrence[] {
-  return expandEventsForRange([event], range, overrideRange).map((occurrence) => ({
+  const { events, droppedCount } = expandEventsForRangeWithStatus([event], range, overrideRange)
+  if (droppedCount) throw new RangeError('Could not expand the reminder series')
+  return events.map((occurrence) => ({
     start: occurrence.startDate, end: occurrence.endDate, title: occurrence.title, instance: occurrence.instanceDate,
   }))
 }
