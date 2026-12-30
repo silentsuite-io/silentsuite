@@ -27,6 +27,12 @@ pub(super) struct Proposal {
     pub(super) changes: Vec<(String, Option<String>)>,
 }
 
+impl Proposal {
+    pub(super) fn decidable(&self) -> bool {
+        matches!(self.state.as_str(), "conflict" | "denied" | "unsupported")
+    }
+}
+
 pub(super) struct Control {
     pub(super) epoch: i32,
     pub(super) state: String,
@@ -180,6 +186,26 @@ impl Header {
         }
         let (epoch, body) = self.decode(frame, Kind::Operation)?;
         operation::read(self, Some(uid), epoch, body)
+    }
+
+    pub(super) fn discard(&self, marker: &[u8], uid: &str, frame: &[u8]) -> Option<Vec<u8>> {
+        let control = self.control(marker)?;
+        let proposal = self.proposal(uid, frame)?;
+        if control.state != "active" || proposal.epoch != control.epoch || !proposal.decidable() {
+            return None;
+        }
+        // The strict decoder above has checked the entire JSON object, including
+        // duplicate keys. Preserve the exact frame header and all other fields.
+        let (_, body) = self.decode(frame, Kind::Operation)?;
+        let mut data: serde_json::Value = serde_json::from_slice(body).ok()?;
+        data["state"] = "discarded".into();
+        let json = serde_json::to_vec(&data).ok()?;
+        if json.len() > 96 * 1024 {
+            return None;
+        }
+        let mut updated = frame[..frame.len() - body.len()].to_vec();
+        updated.extend_from_slice(&json);
+        Some(updated)
     }
 
     /// The caller pins the records and validates their SDK IDs with proposal/event.
@@ -465,6 +491,45 @@ mod tests {
     fn frame(meta: &[u8], body: &[u8], length: Option<u64>) -> Vec<u8> {
         let size = length.unwrap_or(meta.len() as u64) as u32;
         [size.to_be_bytes().as_slice(), meta, body].concat()
+    }
+
+    #[test]
+    fn discard_changes_only_the_state_of_an_active_decision() {
+        let (header, cases) = vectors();
+        let records = cases["records"].as_array().unwrap();
+        let find = |name: &str| records.iter().find(|r| r["name"] == name).unwrap();
+        let encode = |r: &Value| {
+            let meta = hex(r["metaHex"].as_str().unwrap());
+            frame(&meta, &body(&r["body"]), None)
+        };
+        let marker = encode(find("control"));
+        for name in [
+            "pending",
+            "disposition-conflict",
+            "disposition-denied",
+            "disposition-unsupported",
+            "disposition-discarded",
+        ] {
+            let record = find(name);
+            let uid = record["uid"].as_str().unwrap();
+            let original = encode(record);
+            let result = header.discard(&marker, uid, &original);
+            if matches!(name, "pending" | "disposition-discarded") {
+                assert!(result.is_none());
+                continue;
+            }
+            let discarded = result.unwrap();
+            let start = original.len() - body(&record["body"]).len();
+            assert_eq!(original[..start], discarded[..start]);
+            let mut expected: Value = serde_json::from_slice(&original[start..]).unwrap();
+            expected["state"] = Value::from("discarded");
+            let actual: Value = serde_json::from_slice(&discarded[start..]).unwrap();
+            assert_eq!(actual, expected);
+            assert!(header.discard(&marker, uid, &discarded).is_none());
+            assert!(header
+                .discard(&marker, &header.control_uid, &original)
+                .is_none());
+        }
     }
 
     #[test]

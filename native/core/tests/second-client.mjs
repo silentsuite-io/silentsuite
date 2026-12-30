@@ -7,6 +7,8 @@
 //   damage <uid>   cuts what the server has stored of an event down to a few bytes
 //   share          another user shares a calendar that this one can only read
 //   replica <create|advance|invite>   creates a private calendar, changes its epoch, or invites a reader
+//   replica review   creates a separate fixture with every reviewable state
+//   replica snapshot | replica touch <control|conflict|queued>   reads or revises one record
 //   birthdays <active|retired>   turns the calendar of the web app for birthdays on or off
 //   two-factor     turns it on, which ends all other sessions, and prints the recovery codes
 //   expire         makes the access tokens of all sessions that can be renewed too old
@@ -71,12 +73,12 @@ function replicaFrame(header, body) {
   return bytes
 }
 
-async function replica(account, action, recipient) {
+async function replica(account, action, argument) {
   const fixtures = new URL('../../../tests/fixtures/external-caldav/', import.meta.url)
   const { collection, records } = JSON.parse(readFileSync(new URL('wire-v1.json', fixtures), 'utf8'))
   const control = records.find(row => row.name === 'control')
   const manager = account.getCollectionManager()
-  if (action === 'create') {
+  if (action === 'create' || action === 'review') {
     const event = records.find(row => row.name === 'event')
     const root = await manager.create(collection.type, { name: 'Workshop', color: '#047857' }, '')
     const items = manager.getItemManager(root)
@@ -85,7 +87,9 @@ async function replica(account, action, recipient) {
     const entry = await items.create({}, replicaFrame(
       Buffer.from(event.metaHex, 'hex'), readFileSync(new URL(event.body.fixture, fixtures))))
     const operations = []
-    for (const name of ['pending', 'disposition-conflict']) {
+    const names = ['pending', 'disposition-conflict']
+    if (action === 'review') names.push('disposition-denied', 'disposition-unsupported')
+    for (const name of names) {
       const row = records.find(record => record.name === name)
       const body = { ...JSON.parse(row.body.text), eventUid: entry.uid }
       operations.push(await items.create({}, replicaFrame(
@@ -100,7 +104,36 @@ async function replica(account, action, recipient) {
   const roots = await manager.list(collection.type)
   if (!roots.done || roots.data.length !== 1) throw new Error('Expected one replica')
   const root = roots.data[0]
-  if (action === 'advance') {
+  if (action === 'snapshot' || action === 'touch') {
+    const items = manager.getItemManager(root)
+    const page = await items.list({})
+    if (!page.done || !page.stoken) throw new Error('Expected one complete fixture page')
+    const rows = {}
+    let target
+    for (const item of page.data) {
+      if (item.uid === root.uid) continue
+      if (item.isDeleted || !item.etag) throw new Error('Missing fixture item')
+      if (item.isMissingContent) await items.downloadContent(item)
+      const bytes = Buffer.from(await item.getContent())
+      const end = 4 + bytes.readUInt32BE()
+      const header = decode(bytes.subarray(4, end))
+      const op = header.externalKind === 'operation' && JSON.parse(bytes.subarray(end).toString())
+      // Keep binary provider data exact. Operation JSON may be reserialized in another key order.
+      rows[item.uid] = op
+        ? { etag: item.etag, header, op }
+        : { etag: item.etag, content: bytes.toString('hex') }
+      if ((op ? op.state : header.externalKind) === argument) target = item
+    }
+    if (Object.keys(rows).length !== 6) throw new Error('Expected control, event and four operations')
+    if (action === 'snapshot') {
+      console.log(JSON.stringify({ stoken: page.stoken, rows }))
+    } else {
+      if (!target) throw new Error('Missing selection')
+      // Advance the revision without changing any bytes visible in the review.
+      await target.setMeta({ name: 'Concurrent edit' })
+      await items.transaction([target])
+    }
+  } else if (action === 'advance') {
     const items = manager.getItemManager(root)
     const { controlUid } = JSON.parse(await root.getContent(Etebase.OutputFormat.String))
     const marker = await items.fetch(controlUid)
@@ -109,6 +142,7 @@ async function replica(account, action, recipient) {
     await marker.setContent(replicaFrame(encode({ ...control.meta, epoch: 2 }), Buffer.from(JSON.stringify(body))))
     await items.transaction([marker])
   } else if (action === 'invite') {
+    const recipient = argument
     const invitations = account.getInvitationManager()
     const { pubkey } = await invitations.fetchUserProfile(recipient)
     await invitations.invite(root, recipient, pubkey, Etebase.CollectionAccessLevel.ReadOnly)

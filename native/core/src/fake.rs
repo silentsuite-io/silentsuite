@@ -598,6 +598,7 @@ impl FakeAccount {
                             state: state.into(),
                             last_confirmed_exchange: exchange.map(str::to_owned),
                             proposals: vec![ReplicaProposal {
+                                review_id: None,
                                 title: "Design review".into(),
                                 action: "update".into(),
                                 state: "conflict".into(),
