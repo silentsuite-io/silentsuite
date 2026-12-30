@@ -488,9 +488,15 @@ mod tests {
         assert_eq!(data["state"], row.state);
         let display = |value: &Value| match value["tzid"].as_str() {
             Some(zone) => Some(format!("{} {zone}", value["value"].as_str().unwrap())),
-            None => value.as_str().or(value["value"].as_str()).map(str::to_owned),
+            None => value
+                .as_str()
+                .or(value["value"].as_str())
+                .map(str::to_owned),
         };
-        assert_eq!(display(&data["componentKey"]["recurrenceId"]), row.occurrence);
+        assert_eq!(
+            display(&data["componentKey"]["recurrenceId"]),
+            row.occurrence
+        );
         let changes = data["changes"].as_array().unwrap();
         assert_eq!(changes.len(), row.changes.len());
         for (change, (field, after)) in changes.iter().zip(row.changes) {
