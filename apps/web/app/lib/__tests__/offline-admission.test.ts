@@ -6,7 +6,9 @@ import { useEtebaseStore } from '../../stores/use-etebase-store'
 import { establishLogoutGeneration, writeLogoutGeneration } from '../account-epoch'
 import { ETEBASE_SERVER_URL } from '../config'
 import { ensureFingerprint } from '../data-cache'
-import { admitOfflineCopy } from '../offline-admission'
+import * as snapshots from '../offline-copy'
+import * as queue from '../offline-queue'
+import { admitOfflineCopy, openingCalendar } from '../offline-admission'
 import { offlineDatabase, offlineGeneration } from '../offline-generation'
 import { REPLICA_KEY, secureClear, secureGet, secureRemove, secureSet } from '../secure-storage'
 import { NAME_STORE_KEYS, resetOwnedPreferencesInMemory, setSessionScope, tabScopedStateStorage as names } from '../session-scope'
@@ -311,4 +313,36 @@ describe.each(['silentsuite-notebooks', 'silentsuite-task-lists', 'silentsuite-c
     expect(await access.disable()).toBe(true)
     expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ owner, ...chosen })
   })
+})
+
+it('opens only visible ordinary calendars for the same remembered owner and stops at logout', async () => {
+  const calendars = [
+    { id: 'one', visible: true, birthdayMarker: 'none' },
+    { id: 'two', visible: false, birthdayMarker: 'none' },
+    { id: 'three', visible: true, birthdayMarker: 'retired' },
+  ]
+  names.setItem('silentsuite-calendar-lists', JSON.stringify({ state: { calendars }, version: 1 }))
+  expect(await admitOfflineCopy(true)).not.toBeNull()
+  setSessionScope(null)
+  useAuthStore.setState({ user: null, isAuthenticated: false })
+  const items = calendars.map(c => ({ uid: c.id }))
+  const read = vi.spyOn(snapshots, 'readOfflineSnapshot').mockResolvedValue({
+    revision: 'one',
+    snapshot: {
+      collections: items.map(item => ({ collection: item, items: [item] })),
+      verified: new Map(items.map(item => [item, { content: item.uid }])),
+    } as never,
+  })
+  vi.spyOn(core, 'deserializeCalendarEvent').mockImplementation(value => ({ title: value }) as never)
+  const projection = vi.spyOn(queue, 'readQueueProjection').mockResolvedValue([])
+  expect(await openingCalendar('wrong', () => true)).toBeNull()
+  expect(await openingCalendar(owner, () => false)).toBeNull()
+  expect(read).not.toHaveBeenCalled()
+  const agenda = await openingCalendar(owner, () => true)
+  expect(agenda?.events.map(event => event.title)).toEqual(['one'])
+  expect(useAuthStore.getState().isAuthenticated).toBe(false)
+  projection.mockResolvedValue([{ collectionType: 'calendar' } as never])
+  expect(await openingCalendar(owner, () => true)).toBeNull()
+  writeLogoutGeneration()
+  expect(agenda?.current()).toBe(false)
 })

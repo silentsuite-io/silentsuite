@@ -171,6 +171,20 @@ afterEach(() => {
 })
 
 describe('hosted restore when the refresh never answers', () => {
+  it('withdraws the saved agenda on 401 headers even when the response body stalls', async () => {
+    await seedRememberedDevice()
+    localStorage.setItem('silentsuite-offline-generation', 'synthetic')
+    const opening = vi.fn()
+    replies.refresh.push(stalledBody(401))
+    const restore = useAuthStore.getState().restoreSession(opening)
+    await until(() => opening.mock.calls.length >= 2)
+    expect(opening).toHaveBeenNthCalledWith(1, account.id)
+    expect(opening).toHaveBeenLastCalledWith(null)
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    await restore
+  })
+
   it.each([
     ['the response never arrives', hang],
     ['the headers arrive and the body never does', bodyHang],

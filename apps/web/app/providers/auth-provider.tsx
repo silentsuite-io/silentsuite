@@ -26,13 +26,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // iOS restore already checked access. Don't delay offline launch with a second network timeout.
       .then(() => {
         if (isIOSStore) return
-        if (isAndroidBundle) {
-          const state = useAuthStore.getState()
-          // No plan to check after sign-out. Offline admission already has
-          // its own proof and expiry, so don't wait out a second timeout.
-          if (!state.isAuthenticated) return
-          if (state.isDegraded()) { void fetchSubscription(); return }
-        }
+        const state = useAuthStore.getState()
+        if (!state.isAuthenticated) setOpeningOwner(null)
+        // Android offline admission needs the degraded identity until the
+        // regular retry confirms both identity and plan together.
+        if (isAndroidBundle && (!state.isAuthenticated || state.isDegraded())) return
         // An unknown plan allows writes. Keep editors behind this first read.
         return fetchSubscription()
       })

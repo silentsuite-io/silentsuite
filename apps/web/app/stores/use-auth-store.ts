@@ -3977,11 +3977,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       // Only a cold, remembered hosted restore may read the saved agenda.
       // Sign-in, retries and tab-only sessions never acquire this capability.
-      const marker = onOpening && !originalUser && getSessionScope() === null ? readHostedValidationMarker() : null
-      const opening = marker?.rememberDevice && reminderDeadline(marker.userId) && offlineGeneration() ? onOpening : undefined
-      if (opening && marker) opening(marker.userId)
-      const close = opening ? () => opening(null) : undefined
-      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal, close).finally(() => close?.())
+      let openingOwner: string | undefined
+      if (onOpening && !originalUser && getSessionScope() === null) {
+        try {
+          const marker = offlineGeneration() && readHostedValidationMarker()
+          if (marker && marker.rememberDevice && reminderDeadline(marker.userId)) openingOwner = marker.userId
+        } catch { /* Optional local display must never prevent the refresh. */ }
+      }
+      if (openingOwner) onOpening?.(openingOwner)
+      const close = openingOwner ? () => onOpening?.(null) : undefined
+      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal, close)
 
       // Three total requests; only this exact transient problem retries.
       for (let attempt = 1; ; attempt += 1) {
@@ -4035,6 +4040,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (res.ok) {
         if (!current()) return
         confirmedRefreshRetrySequence = false
+        if (openingOwner && (data.id !== openingOwner || data.rememberDevice !== true ||
+          (isAndroidBundle && checkAndroidSession(data.email, androidBoundAccount()) !== 'allowed'))) close?.()
         const rememberDevice = data.rememberDevice === true
         let restoreUnmarked = false
         if (!rememberDevice) {

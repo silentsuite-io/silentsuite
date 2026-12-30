@@ -340,5 +340,19 @@ export async function openingCalendar(owner: string, active: () => boolean, bind
       const event = core.deserializeCalendarEvent(typeof content === 'string' ? content : new TextDecoder().decode(content))
       return { ...event, id: item.uid, calendarId: collection.uid }
     }) : [])
-  return events.length && current() ? { calendars, events, current, expires } : null
+  if (!events.length || !current()) return null
+  // Successful restore resets the in-memory stores and advances their epoch.
+  // Keep the already verified display through the plan read only for that same identity.
+  const displayCurrent = () => {
+    if (current()) return true
+    try {
+      const { user, isAuthenticated } = useAuthStore.getState()
+      return active() && boundary() && isAuthenticated && user?.id === owner && user.rememberDevice
+        && getDeviceOwner() === owner && server() === base && offlineGeneration() === generation
+        && (!user.etebasePrincipal || user.etebasePrincipal === String(stored.entry.identity.id))
+        && androidBoundAccount() === email && checkAndroidSession(user.email, email) === 'allowed'
+        && Date.now() < expires && !!reminderDeadline(owner)
+    } catch { return false }
+  }
+  return { calendars, events, current: displayCurrent, expires }
 }

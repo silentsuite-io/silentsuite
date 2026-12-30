@@ -27,6 +27,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 afterEach(() => {
   cleanup()
   useAuthStore.setState({ isAuthenticated: false, user: null })
+  useAuthStore.setState({ isDegraded: () => false })
   app.path = '/login/'
   app.account = 'qa@example.invalid'
   vi.clearAllMocks()
@@ -82,5 +83,18 @@ it('keeps the selected destination through native adoption after an empty restor
   fireEvent.click(screen.getByText('Contacts'))
   await act(async () => finish())
   expect(app.replace).toHaveBeenCalledWith('/login/?returnTo=%2Fcontacts%2F')
+  expect(app.subscription).not.toHaveBeenCalled()
+})
+
+it('keeps offline admission until a retry confirms identity and plan together', async () => {
+  app.path = '/calendar/'
+  app.restore.mockImplementationOnce(async () => {
+    useAuthStore.setState({
+      isAuthenticated: true, isDegraded: () => true,
+      user: { id: 'one', email: '', planId: 'unknown', isAdmin: false, onboardedAt: null },
+    })
+  })
+  renderWithIntl(<AuthProvider>Offline workspace</AuthProvider>)
+  expect(await screen.findByText('Offline workspace')).toBeInTheDocument()
   expect(app.subscription).not.toHaveBeenCalled()
 })
