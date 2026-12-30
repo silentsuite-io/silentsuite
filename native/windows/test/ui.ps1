@@ -3521,7 +3521,7 @@ Check 'encrypted calendar freshness and visibility on an own server' {
     $archiveId = $archive.Current.AutomationId
     $conflict = Wait-Id "$($workshopId)Proposal1"
     $paused = Wait-Id "$($archiveId)Proposal1"
-    Assert ($conflict.Current.Name -like 'Design review · update · Conflict*Location · Proposed Room 2') 'proposal under Workshop shows the conflict and proposed value'
+    Assert ($conflict.Current.Name -like 'Design review · update · Conflict*Location · Proposed Room 2 · Provider Room 1') 'Workshop shows the proposed and confirmed values together'
     Assert ($paused.Current.Name -like 'Design review · update · Paused*Location · Proposed Room 2') 'Archive pause overrides conflict without hiding the proposal'
     $workshop.SetFocus()
     Send ' '

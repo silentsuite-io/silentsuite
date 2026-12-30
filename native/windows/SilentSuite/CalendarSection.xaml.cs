@@ -192,7 +192,13 @@ public sealed partial class CalendarSection : Section
                 };
                 var value = change.Proposed ?? Page.Translate("(empty)");
                 var proposed = string.Format(Page.Translate("Proposed {0}"), value);
-                lines.Add($"{Page.Translate(field)} · {proposed}");
+                var line = $"{Page.Translate(field)} · {proposed}";
+                if (change.Provider is { } provider)
+                {
+                    var current = provider.Value ?? Page.Translate("(empty)");
+                    line += " · " + string.Format(Page.Translate("Provider {0}"), current);
+                }
+                lines.Add(line);
             }
         }
         if (proposal.Occurrence is { } occurrence)

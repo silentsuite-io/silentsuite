@@ -381,6 +381,7 @@ internal sealed class WindowChoices
             "End" => german ? "Ende" : "Fine",
             "(empty)" => german ? "(leer)" : "(vuoto)",
             "Proposed {0}" => german ? "Vorgeschlagen: {0}" : "Proposta: {0}",
+            "Provider {0}" => german ? "Anbieter: {0}" : "Provider: {0}",
             "Occurrence {0}" => german ? "Einzeltermin: {0}" : "Occorrenza: {0}",
             "Cancel" => german ? "Abbrechen" : "Annulla",
             "already shared" => german ? "bereits geteilt" : "già condiviso",
