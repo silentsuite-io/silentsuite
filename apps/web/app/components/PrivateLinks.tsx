@@ -7,7 +7,8 @@ import { useLocale, useTranslations } from 'next-intl'
 import { CalendarDays, Check, Plus, Search, SquareCheck, StickyNote, UserRound, X } from 'lucide-react'
 import { requestLinkedItem } from '@/app/hooks/use-linked-item-selection'
 import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
-import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { afterAndroidOverlays, useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -131,8 +132,17 @@ function Links({ kind, id, collection, disabled, beforeOpen }: Props & { collect
           className={timeline ? 'flex w-full items-center gap-3 rounded-lg py-2 text-left hover:bg-emerald-500/10'
             : 'inline-flex max-w-full items-center gap-2 rounded-full bg-emerald-500/10 px-3 py-2 text-xs font-medium hover:bg-emerald-500/20'}
           onClick={() => {
-            if (!state.accountFingerprint || beforeOpen?.() === false) return
-            if (requestLinkedItem(row.kind, row.ref.itemUid, state.accountFingerprint) && row.kind !== kind) router.push('/' + row.kind)
+            const fingerprint = state.accountFingerprint
+            const epoch = getAccountEpoch()
+            if (!fingerprint || beforeOpen?.() === false) return
+            const navigate = () => {
+              if (!isCurrentAccountEpoch(epoch) || !requestLinkedItem(row.kind, row.ref.itemUid, fingerprint)) return
+              if (row.kind !== kind) router.push('/' + row.kind)
+            }
+            // Only event and task editors close an overlay. Wait for Android Back
+            // to finish restoring its history entry before changing pages.
+            if (beforeOpen) afterAndroidOverlays(navigate)
+            else navigate()
           }}>
           {when && <time dateTime={row.date.toISOString()} className={`w-16 shrink-0 text-xs ${muted}`}>{date.format(row.date)}</time>}
           <span className={timeline ? 'rounded-full bg-emerald-500/10 p-2' : ''}><Icon size={16} className={accent} aria-label={nav(row.kind)} /></span>
