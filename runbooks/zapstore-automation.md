@@ -21,16 +21,29 @@ Coordinate any listing change with an approved replacement of the app
 event on the relay. Verify the text and every image before publication.
 A difference normally triggers `app-drift`. Stop and reconcile it under section 5.3.
 
-For the first 0.6.2-beta publication, the normal publisher carries the new
-listing with the release. New uploads can remain unavailable until release
-promotion. Do not send a standalone listing. Reconciliation checks the three
-signed 0.6.1 event IDs, the new APK hash, version, certificate and commit,
-and a digest of the complete replacement app event with timestamp zero
-and platform tags in canonical order. Neither a release nor an APK event
-for the new version may already exist. A partial set requires inspection.
-The new text and image links may appear before the images are served. If
-promotion stalls, inspect relay and CDN state before any further action.
-An exact new listing alone permits bounded read-back only.
+For 0.6.2-beta, use the protected template. The tagged YAML still points
+to the original 689,070-byte first screenshot. The template uses a lossless
+373,254-byte copy. Staging enforces the [Blossom image limit](https://github.com/zapstore/relay/blob/9229935f4f83d82830544195501cf8fe3de9867e/pkg/blossom/blossom.go#L30-L31)
+of 500,000 bytes for the icon and each screenshot. The APK check enforces
+500,000,000 bytes. Both checks precede signing. CI stages the media on
+every pull request and push to main.
+
+The publisher sends events before files. The app can appear while the relay
+holds release and APK events pending promotion. Public absence alone cannot
+exclude pending events. Allow for pending expiry before recovery (upstream
+defaults to five hours plus an hourly sweep) and recheck the relay and CDN.
+Only the exact signed package history in
+`scripts/zapstore/test/fixtures/listing-only-062.json` may advance to the
+pinned replacement app and 0.6.2 build. Use section 10 once after inspection.
+The exception is manual only, from 30 December 2026 at 09:45 CET until
+1 January 2027 at 09:45 CET (exclusive). Admission, both relay checks
+and the signer step require a first attempt inside the window.
+Automatic runs and reruns cannot use this exception. A replacement listing
+alone permits bounded read-back only. If the run fails, stop and inspect.
+A fresh dispatch with the same confirmation could still match if the old
+listing remains visible. A later version still needs a reviewed listing transition
+if the relay differs from its template.
+
 The newest-release gate, fresh second check, normal signing and post-promotion
 read-back of all events and CDN bytes still apply. A complete match skips.
 
@@ -174,7 +187,7 @@ Sibling paths:
 | Release published before assets exist | Binding fails; the next schedule retries. |
 | Tag moved / asset replaced / ruleset drift | Fails closed at binding, at `publish` drift check, and at revalidation before signing. |
 | Relay: nothing for this version, app metadata absent or exactly equal to the template (except 0.6.2-beta) | `absent` → publish (newest only). |
-| Relay: 0.6.2-beta listing alone or missing | Exact new listing alone → unrecoverable partial, wait on read-back only. Missing listing → stop. Only the pinned predecessor permits first publication. |
+| Relay: 0.6.2-beta listing alone or missing | Exact new listing alone → unrecoverable partial, wait on read-back only. Missing listing → stop. Only the confirmed manual recovery in section 10 permits a write. |
 | Relay: nothing for this version, unapproved app metadata difference | `app-drift` → fail closed; the template must be updated by a reviewed change, or the listing reviewed by hand. |
 | Relay: exact lane set present | `complete-match` → skip, CDN verified. |
 | Relay: pre-lane set (APK without `commit` tag) whose identity tuple matches and whose release e-links it | `legacy-complete` → skip (newest or not), CDN verified, never rewritten; same-hash duplicate APK events from earlier manual publications are tolerated. The identity tuple is exact (one value each) except the release `c` tag, which is the zsp release channel, not a commit: a `vX.Y.Z-beta` release published by hand on channel `beta` (0.5.0-beta, 0.5.3-beta) matches the lane's `main`. No other channel, version shape, or cardinality is accepted, and lane-owned sets or a release without its APK still compare `c` exactly. |
@@ -377,8 +390,8 @@ for the next scheduled reconciliation to read the relay first.
 | `absent` | Nothing for this version | Newest candidate is published. |
 | `superseded` | Relay or GitHub already has a newer version | Nothing; not an incident. |
 | `app-drift` | Store listing differs from the approved template | Reviewed template change, or manual listing review. Nothing is published. |
-| `partial` (`partial-recovery`) | Release/app present and exact, no APK event for this version | Automatic for the newest candidate: one publisher run; the regenerated release supersedes the stranded one under its `d` tag; read-back must be `complete-match`. No accepted event id is lost because no immutable event existed. |
-| `partial` (`partial-unrecoverable`) | A matching APK event exists without its release or app | **Stop; no automatic recovery exists.** Accepted limitation: see 5.3. The issue names the preserved event ids. |
+| `partial` (`partial-recovery`) | Exact release/app or pinned 0.6.2 listing alone, no visible APK event for this version | Only for the newest candidate. The pinned 0.6.2 exception requires manual confirmation. Other eligible releases recover automatically. Require `complete-match` on read-back. |
+| `partial` (`partial-unrecoverable`) | A matching APK lacks its release or app, or an unapproved partial transition exists | **Stop; no automatic recovery exists.** Accepted limitation: see 5.3. The issue names the preserved event ids. |
 | `partial` (`partial-not-newest`) | Recoverable state on a release that is no longer the newest | Nothing is published; a newer release is the publishable one. |
 | `conflict` | Same version, different bytes or tuples | Manual relay review. Never overwrite. |
 | `incomplete` | Relay did not finish answering, after the bounded read-only retries for transport failures | Re-run later. Without a signer/upload attempt nothing was published by the run; it is not evidence of absence. |
@@ -576,7 +589,7 @@ them.
 
 ### 10.1 Request
 
-Five required string inputs, no defaults, matched exactly with no trimming:
+Five required strings and one optional confirmation, matched exactly without trimming.
 
 | Input | Grammar |
 |---|---|
@@ -585,6 +598,11 @@ Five required string inputs, no defaults, matched exactly with no trimming:
 | `expected_apk_asset_id` | positive decimal, as `release_id` |
 | `expected_apk_sha256` | 64 lowercase hex: the APK asset digest |
 | `expected_workflow_sha` | 40 lowercase hex: the protected-main commit the run must load and execute |
+
+For 0.6.2 recovery only, enter release ID `502599127` and set
+`recovery_event_id` to the verified stranded app event ID
+`a6da24b73f02b7e0b5e53d4d1cd202f53f4838b682c1bd63b28aac46cc7ae94e`.
+Leave this field empty for other releases.
 
 Inputs are untrusted text. Only the `admit` step reads them, as environment
 data; it validates them and re-exports them as job outputs, and every later job

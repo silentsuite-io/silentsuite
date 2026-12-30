@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 
 import { retiredHistoricalReason, selectScheduleCandidates } from './lib/eligibility.mjs'
 import { activationState, requireManualPublish, requireManualRehearsal, requireManualSigningRehearsal, requireProtectedAutomaticRun } from './lib/dispatch.mjs'
-import { MANUAL_REQUEST_FIELDS, parseManualPublishRequest, requireApprovedBinding, selectManualCandidate } from './lib/manual-publish.mjs'
+import { confirmedRecovery, MANUAL_REQUEST_FIELDS, parseManualPublishRequest, requireApprovedBinding, selectManualCandidate } from './lib/manual-publish.mjs'
 import { createGitHubClient, hashFromChecksumText } from './lib/github.mjs'
 import { buildBinding, revalidateBinding, verifyApkHashes } from './lib/binding.mjs'
 import { parseApksignerOutput, requireSignedBy } from './lib/apksigner.mjs'
@@ -178,11 +178,13 @@ const commands = {
       workflowSha: process.env.GITHUB_WORKFLOW_SHA,
       repository: process.env.GITHUB_REPOSITORY,
     }, request)
+    const recovery = confirmedRecovery(process.env)
     if (!opt('workspace')) throw new Error('admit-manual-publish requires --workspace')
     requireCheckout(opt('workspace'), revision)
     output('active', String(state.active))
     output('rehearsal', String(Boolean(state.rehearsal)))
     output('revision', revision)
+    if (recovery) output('recovery_event_id', process.env.MANUAL_RECOVERY_EVENT_ID)
     output('release_id', request.releaseId)
     output('expected_source_sha', request.sourceSha)
     output('expected_apk_asset_id', request.apkAssetId)
@@ -331,7 +333,7 @@ const commands = {
     const read = async () => {
       try {
         const { events } = await queryRelay({ url: RELAY_URL, filters })
-        return assessRelayState({ expected, observed: events, schnorr })
+        return assessRelayState({ expected, observed: events, schnorr, recovery: confirmedRecovery(process.env) })
       } catch (error) {
         return { outcome: 'incomplete', detail: redact(error.message) }
       }
@@ -414,6 +416,7 @@ const commands = {
     const binding = readJson(opt('binding'))
     const workDir = opt('work-dir')
     const zspPath = verifyZspBinary(opt('zsp'))
+    if (binding.version === '0.6.2-beta' && !confirmedRecovery(process.env)) throw new Error('missing manual listing recovery confirmation')
     const signWith = process.env.ZAPSTORE_SIGN_WITH?.trim()
     const clientKey = process.env.ZAPSTORE_BUNKER_CLIENT_KEY
     // Two signer forms (runbook section 6): the publisher nsec held as an

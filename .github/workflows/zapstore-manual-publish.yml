@@ -7,7 +7,7 @@ name: Zapstore Manual Publication
 # zapstore-publish.yml: the scheduled lane, its trigger and its admission are
 # unchanged. The jobs are the scheduled lane's six jobs; the only differences
 # are the admission command, the selection of the single requested release, the
-# approved-binding check in `bind`, and the freshness check in `revalidate`.
+# recovery confirmation, approved-binding check in `bind`, and the freshness check in `revalidate`.
 # The workflow boundary tests compare the two parsed definitions.
 #
 # `workflow_dispatch` loads the definition from the selected ref, so admission
@@ -21,6 +21,10 @@ name: Zapstore Manual Publication
 on:
   workflow_dispatch:
     inputs:
+      recovery_event_id:
+        description: Optional stranded app event id for manual 0.6.2 recovery only
+        required: false
+        type: string
       release_id:
         description: Exact GitHub release id; must be the single newest eligible release
         required: true
@@ -63,6 +67,7 @@ jobs:
       active: ${{ steps.admit.outputs.active }}
       rehearsal: ${{ steps.admit.outputs.rehearsal }}
       revision: ${{ steps.admit.outputs.revision }}
+      recovery_event_id: ${{ steps.admit.outputs.recovery_event_id }}
       release_id: ${{ steps.admit.outputs.release_id }}
       expected_source_sha: ${{ steps.admit.outputs.expected_source_sha }}
       expected_apk_asset_id: ${{ steps.admit.outputs.expected_apk_asset_id }}
@@ -84,6 +89,7 @@ jobs:
         id: admit
         env:
           ZAPSTORE_AUTOMATION_ENABLED: ${{ vars.ZAPSTORE_AUTOMATION_ENABLED }}
+          MANUAL_RECOVERY_EVENT_ID: ${{ inputs.recovery_event_id }}
           MANUAL_RELEASE_ID: ${{ inputs.release_id }}
           MANUAL_EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
           MANUAL_EXPECTED_APK_ASSET_ID: ${{ inputs.expected_apk_asset_id }}
@@ -220,6 +226,8 @@ jobs:
       - name: Reconcile against the relay
         id: reconcile
         env:
+          MANUAL_RELEASE_ID: ${{ needs.admit.outputs.release_id }}
+          MANUAL_RECOVERY_EVENT_ID: ${{ needs.admit.outputs.recovery_event_id }}
           PUBLISHABLE: ${{ matrix.publishable }}
         run: node scripts/zapstore/cli.mjs reconcile --publishable "$PUBLISHABLE" --expected "$RUNNER_TEMP/assess/prepare/expected-events.jsonl" --out "$RUNNER_TEMP/assess/reconcile.json"
       - name: Verify CDN bytes for a published set
@@ -400,6 +408,9 @@ jobs:
             --work-dir "$RUNNER_TEMP/publish/prepare"
       - name: Reconcile against the relay immediately before signing
         id: reconcile
+        env:
+          MANUAL_RELEASE_ID: ${{ needs.admit.outputs.release_id }}
+          MANUAL_RECOVERY_EVENT_ID: ${{ needs.admit.outputs.recovery_event_id }}
         run: node scripts/zapstore/cli.mjs reconcile --publishable true --expected "$RUNNER_TEMP/publish/prepare/expected-events.jsonl" --out "$RUNNER_TEMP/publish/reconcile.json"
       - name: Require the publication input to equal the approved assessment
         id: drift
@@ -435,6 +446,8 @@ jobs:
         id: sign
         if: steps.reconcile.outputs.action == 'publish'
         env:
+          MANUAL_RELEASE_ID: ${{ needs.admit.outputs.release_id }}
+          MANUAL_RECOVERY_EVENT_ID: ${{ needs.admit.outputs.recovery_event_id }}
           ZAPSTORE_SIGN_WITH: ${{ secrets.ZAPSTORE_SIGN_WITH }}
           ZAPSTORE_BUNKER_CLIENT_KEY: ${{ secrets.ZAPSTORE_BUNKER_CLIENT_KEY }}
           CONFIG_PATH: ${{ steps.prepare.outputs.config_path }}

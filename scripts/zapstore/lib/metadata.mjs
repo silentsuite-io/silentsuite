@@ -7,7 +7,7 @@
 // so no YAML emitter is needed.
 
 import { createHash } from 'node:crypto'
-import { copyFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
 export const APPROVED_SCREENSHOTS = [
@@ -48,6 +48,8 @@ export function stageMedia({ template, sourceRoot, outDir }) {
   const stage = (relative) => {
     const from = resolve(sourceRoot, relative)
     const to = join(outDir, basename(relative))
+    // Blossom caps each image at 500,000 bytes. zsp sends events before files.
+    if (statSync(from).size > 500_000) throw new Error(`Zapstore image exceeds 500000 bytes: ${relative}`)
     copyFileSync(from, to)
     return { path: relative, localPath: to, sha256: sha256File(to), size: readFileSync(to).length }
   }
