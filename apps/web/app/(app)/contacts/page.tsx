@@ -1609,6 +1609,9 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   useCollectionMenu('contacts', () => setCollectionSheetOpen(true))
   const phone = usePhoneLayout()
+  useEffect(() => {
+    if (phone && searchQuery) useContactStore.getState().setSearchQuery('')
+  }, [phone, searchQuery])
   const navigation = useTranslations('Navigation')
   const listPane = usePaneResize({
     pane: 'contacts', label: navigation('contacts'), defaultWidth: 320, minWidth: 192, maxWidth: 480, reserve: 304,
@@ -1705,7 +1708,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       )}
 
       {/* Search */}
-      {!isAndroidBundle && <SearchBar />}
+      {!phone && !isAndroidBundle && <SearchBar />}
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex w-fit rounded-lg bg-[rgb(var(--surface))] p-1" role="group" aria-label={contactsText('view')}>
@@ -1756,7 +1759,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
             {contactsText(showMap ? 'list' : 'map')}
           </button>
         )}
-        {phone && isAndroidBundle ? (
+        {phone ? (
           <MobileAddButton
             label={contactsText('newContact')}
             onClick={openNewForm}

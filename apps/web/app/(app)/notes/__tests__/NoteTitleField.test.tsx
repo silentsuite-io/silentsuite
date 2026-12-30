@@ -92,23 +92,18 @@ describe('NoteTitleField', () => {
     expect(field.style.height).toBe('56px')
   })
 
-  describe('room above the bottom navigation', () => {
+  describe('room in the visible viewport', () => {
     afterEach(() => {
       vi.restoreAllMocks()
       delete (window as { visualViewport?: unknown }).visualViewport
-      document.querySelectorAll('.bottom-nav-safe').forEach((nav) => nav.remove())
     })
 
-    // jsdom lays nothing out: the viewport, the field and the nav are stubbed with the rects a phone would report.
-    function openWithRoom({ viewportHeight, navTop, navHeight, moved = 0 }: { viewportHeight: number; navTop: number; navHeight: number; moved?: number }) {
+    // jsdom lays nothing out: the viewport, the field are stubbed with the rects a phone would report.
+    function openWithRoom({ viewportHeight, moved = 0 }: { viewportHeight: number; moved?: number }) {
       Object.defineProperty(window, 'visualViewport', {
         configurable: true,
         value: { offsetTop: moved, pageTop: moved, height: viewportHeight, addEventListener: () => {}, removeEventListener: () => {} },
       })
-      const nav = document.createElement('nav')
-      nav.className = 'bottom-nav-safe'
-      nav.getBoundingClientRect = () => ({ top: navTop, height: navHeight, bottom: navTop + navHeight, left: 0, right: 0, width: 0, x: 0, y: navTop, toJSON: () => ({}) })
-      document.body.appendChild(nav)
       render(<Harness />)
       const field = titleBox()
       field.getBoundingClientRect = () => ({ top: 100, height: 40, bottom: 140, left: 0, right: 0, width: 0, x: 0, y: 100, toJSON: () => ({}) })
@@ -116,26 +111,22 @@ describe('NoteTitleField', () => {
       return field
     }
 
-    it('stops the open title 12 px above the nav when the nav is the lowest edge', () => {
-      expect(openWithRoom({ viewportHeight: 800, navTop: 700, navHeight: 64 }).style.maxHeight).toBe('588px')
-    })
-
-    it('stops at the keyboard when the keyboard is higher than the nav', () => {
-      expect(openWithRoom({ viewportHeight: 500, navTop: 700, navHeight: 64 }).style.maxHeight).toBe('388px')
+    it('stops at the keyboard when it covers the viewport', () => {
+      expect(openWithRoom({ viewportHeight: 500 }).style.maxHeight).toBe('388px')
     })
 
     it('stops at the keyboard on a moved page whose rects already include the move, as on an iPhone', () => {
       document.documentElement.getBoundingClientRect = () => ({ top: -256 }) as DOMRect
       try {
         // 500 px can be seen, from 0, not from 256: the field at 100 has 388 px of room.
-        expect(openWithRoom({ viewportHeight: 500, navTop: 700, navHeight: 64, moved: 256 }).style.maxHeight).toBe('388px')
+        expect(openWithRoom({ viewportHeight: 500, moved: 256 }).style.maxHeight).toBe('388px')
       } finally {
         Reflect.deleteProperty(document.documentElement, 'getBoundingClientRect')
       }
     })
 
-    it('ignores a nav that is not shown', () => {
-      expect(openWithRoom({ viewportHeight: 800, navTop: 700, navHeight: 0 }).style.maxHeight).toBe('688px')
+    it('uses the full viewport without a keyboard', () => {
+      expect(openWithRoom({ viewportHeight: 800 }).style.maxHeight).toBe('688px')
     })
 
     it('follows the field when something moves it down after it opened, with no resize or scroll', () => {
@@ -147,8 +138,8 @@ describe('NoteTitleField', () => {
       const events: string[] = []
       const record = (event: Event) => events.push(event.type)
       for (const name of ['resize', 'scroll']) window.addEventListener(name, record)
-      const field = openWithRoom({ viewportHeight: 800, navTop: 700, navHeight: 64 })
-      expect(field.style.maxHeight).toBe('588px')
+      const field = openWithRoom({ viewportHeight: 800 })
+      expect(field.style.maxHeight).toBe('688px')
       let top = 100
       field.getBoundingClientRect = () => ({ top, height: 40, bottom: top + 40, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) })
       top = 206
@@ -156,14 +147,14 @@ describe('NoteTitleField', () => {
       expect(field.getBoundingClientRect().top).toBe(206)
       expect(events).toEqual([])
       act(() => { frames.splice(0).forEach((callback) => callback(0)) })
-      // The room is what is left between the field's new top and the nav, not the old 588 px that now reaches under it.
-      expect(field.style.maxHeight).toBe('482px')
+      // The room is what is left between the field's new top and the viewport edge.
+      expect(field.style.maxHeight).toBe('582px')
       // The same frame loop keeps watching: a second move is followed too, and a frame with no move changes nothing.
       act(() => { frames.splice(0).forEach((callback) => callback(0)) })
-      expect(field.style.maxHeight).toBe('482px')
+      expect(field.style.maxHeight).toBe('582px')
       top = 150
       act(() => { frames.splice(0).forEach((callback) => callback(0)) })
-      expect(field.style.maxHeight).toBe('538px')
+      expect(field.style.maxHeight).toBe('638px')
       for (const name of ['resize', 'scroll']) window.removeEventListener(name, record)
     })
 
@@ -172,7 +163,7 @@ describe('NoteTitleField', () => {
       let lastId = 0
       const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
       vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.push(callback); return ++lastId })
-      const field = openWithRoom({ viewportHeight: 800, navTop: 700, navHeight: 64 })
+      const field = openWithRoom({ viewportHeight: 800 })
       // Each frame asks for the next, so the id to cancel is the latest one, not the first.
       act(() => { frames.splice(0).forEach((callback) => callback(0)) })
       act(() => { frames.splice(0).forEach((callback) => callback(0)) })

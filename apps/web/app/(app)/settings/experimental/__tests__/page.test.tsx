@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as mfa from '@/app/lib/mfa'
 import ExtrasPage from '../../extras/page'
 import ExperimentalSettingsPage from '../page'
-import { BottomNav } from '@/app/components/bottom-nav'
+import { AndroidDrawer } from '@/app/components/android-drawer'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
@@ -47,7 +47,7 @@ vi.mock('@/app/stores/use-etebase-store', async () => {
 })
 
 function renderSettings(locale: AppLocale = 'en') {
-  return renderWithIntl(<><ExperimentalSettingsPage /><BottomNav /></>, { locale })
+  return renderWithIntl(<><ExperimentalSettingsPage /><AndroidDrawer close={vi.fn()} signOut={vi.fn()} /></>, { locale })
 }
 
 beforeEach(() => {

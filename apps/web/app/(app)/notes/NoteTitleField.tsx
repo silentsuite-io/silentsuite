@@ -60,11 +60,7 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
       const field = fieldRef.current
       if (!field) return
       const visibleBottom = viewport ? visibleTop(viewport) + viewport.height : window.innerHeight
-      // Below md the app's bottom nav (bottom-nav.tsx) is fixed over the page, and the open field must stop above it.
-      // No nav on the screen, or display: none from md up, has no height.
-      const nav = field.ownerDocument.querySelector('.bottom-nav-safe')?.getBoundingClientRect()
-      const bottom = nav?.height ? Math.min(visibleBottom, nav.top) : visibleBottom
-      setMaxHeight(Math.max(88, Math.floor(bottom - field.getBoundingClientRect().top - 12)))
+      setMaxHeight(Math.max(88, Math.floor(visibleBottom - field.getBoundingClientRect().top - 12)))
       // A width-only resize changes neither the value nor the room above the keyboard, so the
       // layout effect below does not run: the lines the new width needs are fitted here.
       fitHeight(field)
@@ -72,7 +68,7 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
     update()
     // Something can move the field with no event for it: a save-failure notice grows the page and the pinned
     // bar (NoteBar) then shifts by a transform. The room above the bottom edge is measured again when the field's
-    // top has moved, so the open field never reaches under the nav it was fitted above.
+    // top has moved, so the open field stays within the visible viewport.
     let top = fieldRef.current?.getBoundingClientRect().top
     let frame = requestAnimationFrame(function follow() {
       const moved = fieldRef.current?.getBoundingClientRect().top

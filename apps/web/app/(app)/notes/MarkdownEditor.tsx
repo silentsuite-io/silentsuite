@@ -161,16 +161,6 @@ const editorTheme = EditorView.theme({
       width: 'var(--cm-strip-width, 0px)',
     },
   },
-  // Below md the bottom nav can cover the foot of the editor. At the end of a
-  // note, caretAboveNav can only lift the caret if the text can scroll that
-  // far, so it gets the nav's height (4rem holds it) and the safe-area inset
-  // as room under it.
-  '@media not all and (min-width: 768px)': {
-    '.cm-content': { paddingBottom: 'calc(4.75rem + env(safe-area-inset-bottom))' },
-  },
-  // Fitted above an iPhone's keyboard (visible-area.ts), the nav is behind the keyboard and the box is a
-  // few lines tall, so that room goes. Outside the at-rule, which takes no & (see above); the attribute
-  // makes it more specific than the rule there.
   '[data-note-fit=on] & .cm-content': { paddingBottom: '0.75rem' },
 })
 
@@ -183,44 +173,6 @@ const quietFindFields = EditorView.updateListener.of((update) => {
     field.setAttribute('data-gramm', 'false')
   }
 })
-
-/** Reads how far the caret reaches under the app's bottom nav, and scrolls by that much. */
-const liftAboveNav = {
-  key: 'lift-above-nav',
-  read(view: EditorView): { covered: number; pageRoom: number } {
-    const nothing = { covered: 0, pageRoom: 0 }
-    // The class that pads BottomNav (bottom-nav.tsx) for the safe area.
-    const nav = view.dom.ownerDocument.querySelector('.bottom-nav-safe')?.getBoundingClientRect()
-    // No nav on the screen, or display: none from md up.
-    if (!nav?.height) return nothing
-    const { head, assoc } = view.state.selection.main
-    const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
-    if (!caret) return nothing
-    const page = view.dom.closest('main')
-    // A bar pinned to the top of the page (NoteBar) covers that much of it.
-    const bar = view.dom.ownerDocument.querySelector<HTMLElement>('[data-pinned-bar]')
-    const barHeight = bar && getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0
-    return {
-      // 5px clear of the nav, the margin CodeMirror itself leaves.
-      covered: caret.bottom + 5 - nav.top,
-      // The page moves no further than the editor's top, so the find panel there stays on screen,
-      // and no further than the bottom of the pinned bar, so the panel is not under it.
-      pageRoom: page ? Math.max(0, view.dom.getBoundingClientRect().top - page.getBoundingClientRect().top - barHeight) : 0,
-    }
-  },
-  write({ covered, pageRoom }: { covered: number; pageRoom: number }, view: EditorView) {
-    if (covered <= 0) return
-    let left = covered
-    // The page first, which keeps more of the note on screen, then the note.
-    const page = view.dom.closest('main')
-    if (page) {
-      const from = page.scrollTop
-      page.scrollTop = from + Math.min(left, pageRoom)
-      left -= page.scrollTop - from
-    }
-    view.scrollDOM.scrollTop += left
-  },
-}
 
 /**
  * The room beside the text column in CSS px: the scroller's client box (it leaves out a classic scrollbar and
@@ -259,20 +211,6 @@ const stripWidthVar = ViewPlugin.fromClass(class {
   destroy() {
     this.observer?.disconnect()
   }
-})
-
-/**
- * Keeps the caret above the bottom nav when typing, moving and pasting.
- * CodeMirror brings the caret into view itself, but below md the flex boxes
- * around the editor are shorter than it; CodeMirror takes them for scroll
- * boxes and trims the caret to them, so it never scrolls the page, and a
- * scroll margin (EditorView.scrollMargins) is trimmed away with it. This
- * measures again after CodeMirror's own scroll and moves what the nav still
- * covers.
- */
-const caretAboveNav = EditorView.scrollHandler.of((view) => {
-  view.requestMeasure(liftAboveNav)
-  return false
 })
 
 /**
@@ -1223,7 +1161,6 @@ export function MarkdownEditor({
           EditorView.lineWrapping,
           syntaxHighlighting(markdownHighlight),
           editorTheme,
-          caretAboveNav,
           caretAboveKeyboard,
           stripWidthVar,
           compartments.label.of(EditorView.contentAttributes.of({ 'aria-label': initial.ariaLabel })),

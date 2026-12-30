@@ -3,9 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useRouter } from 'next/navigation'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { X } from 'lucide-react'
-import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useUserTimezone } from '@/app/hooks/use-user-timezone'
+import { usePublicHolidays } from '@/app/lib/use-public-holidays'
+import { formatSearchResultDate, matchingHolidays, toSearchResults } from '@/app/(app)/calendar/lib/search-results'
+import { usePhoneOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { requestLinkedItem } from '@/app/hooks/use-linked-item-selection'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
@@ -22,7 +27,7 @@ import type { SearchPage } from './android-search'
 
 type Scope = SearchPage | 'all'
 type Available = Record<SearchPage, boolean>
-type Match = { page: SearchPage; id: string; title: string }
+type Match = { page: SearchPage; id: string; title: string; dateLabel?: string; holiday?: Date }
 
 function useMatches(scope: Scope, available: Available, text: string) {
   const tasks = useTaskStore(s => s.tasks)
@@ -36,6 +41,11 @@ function useMatches(scope: Scope, available: Available, text: string) {
   const bridge = useConnectedCalendars()
   const hosted = useHostedEvents()
   const events = useShownEventsOf(useMemo(() => [...native, ...bridge.events, ...hosted.events], [native, bridge, hosted]))
+  const holidays = usePublicHolidays()
+  const locale = useLocale()
+  const zone = useUserTimezone()
+  const dateFormat = usePreferencesStore(s => s.dateFormat)
+  const timeFormat = usePreferencesStore(s => s.timeFormat)
   const query = foldForSearch(text.trim())
   if (!query) return []
   const include = (page: SearchPage) => available[page] && (scope === 'all' || scope === page)
@@ -51,8 +61,16 @@ function useMatches(scope: Scope, available: Available, text: string) {
   if (include('calendar')) {
     const lists = [...calendars, ...bridge.calendars, ...hosted.calendars]
     const ids = lists.length ? visible(lists) : new Set(['default'])
-    for (const event of events) if (ids.has(event.calendarId ?? 'default') && matches(event))
-      rows.push({ page: 'calendar', id: event.id, title: event.title })
+    const found = events.filter(event => ids.has(event.calendarId ?? 'default') && matches(event))
+    for (const { event, startDate } of toSearchResults(found, new Date(), zone)) {
+      rows.push({ page: 'calendar', id: event.id, title: event.title,
+        dateLabel: formatSearchResultDate(startDate, dateFormat, timeFormat, zone, event.allDay, locale) })
+    }
+    for (const { name, date } of matchingHolidays(holidays, query)) {
+      const holiday = new Date(date + 'T00:00:00')
+      rows.push({ page: 'calendar', id: 'holiday:' + date + name, title: name, holiday,
+        dateLabel: formatSearchResultDate(holiday, dateFormat, timeFormat, zone, true, locale) })
+    }
   }
   if (include('contacts')) {
     const ids = visible(addressBooks)
@@ -79,11 +97,13 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
     dialog.current?.close()
     close()
   }
-  useAndroidOverlayBack(true, () => {
+  usePhoneOverlayBack(true, () => {
     const row = selected.current
     dismiss()
-    if (!row || !available[row.page] || !requestLinkedItem(row.page, row.id, fingerprint)) return
-    if (row.page !== current) router.push('/' + row.page + '/')
+    if (!row || !available[row.page]) return
+    if (row.holiday) useCalendarStore.getState().setCurrentDate(row.holiday)
+    else if (!requestLinkedItem(row.page, row.id, fingerprint)) return
+    if (row.page !== current) router.push('/' + row.page + (isAndroidBundle ? '/' : ''))
   })
   const [all, setAll] = useState(false)
   const [query, setQuery] = useState('')
@@ -101,8 +121,8 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
     }
   }, [])
   return createPortal(
-    <dialog ref={dialog} onCancel={dismiss} aria-label={t('searchItems')}
-      className="mx-auto mt-3 max-h-[85dvh] w-[95%] max-w-lg rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-3 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-black/60">
+    <dialog ref={dialog} aria-modal="true" onCancel={dismiss} aria-label={t('searchItems')}
+      className="mx-auto mt-[max(0.75rem,env(safe-area-inset-top))] max-h-[85dvh] w-[95%] max-w-lg rounded-2xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-3 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-black/60">
       <div className="flex items-center gap-2">
         <input type="text" role="searchbox" inputMode="search" autoFocus autoComplete="off" value={query} aria-label={t('searchItems')} placeholder={t('searchItems')}
           onChange={event => { setQuery(event.target.value); setLimit(30) }}
@@ -125,7 +145,10 @@ export function AndroidSearchDialog({ current, available, allowAll, close, finge
           selected.current = row
           window.history.back()
         }}>
-        <bdi className="truncate">{row.title || t('searchUntitled')}</bdi>
+        <span className="min-w-0">
+          <bdi className="block truncate">{row.title || t('searchUntitled')}</bdi>
+          {row.dateLabel && <span className="block text-xs text-[rgb(var(--muted))]">{row.dateLabel}</span>}
+        </span>
         {scope === 'all' && <span className="text-xs text-[rgb(var(--muted))]">{t(row.page)}</span>}
       </button>)}
       {rows.length > limit && <button className="min-h-12 w-full rounded-xl text-sm font-medium text-[rgb(var(--primary-text))] hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" onClick={() => setLimit(limit + 30)}>{more('more')}</button>}

@@ -1608,6 +1608,7 @@ export default function TasksPage() {
   const phone = usePhoneLayout()
   const createTitle = listsLoading ? undefined : !canWriteAccount ? tp('subscriptionRequired') : !hasWritableList ? tp('listReadOnly') : undefined
   const [taskQuery, setTaskQuery] = useState('')
+  useEffect(() => { if (phone) setTaskQuery('') }, [phone])
 
   // Visible lists first, then local search, then the existing sort.
   const visibleListIds = useMemo(() => new Set(taskLists.filter(l => l.visible).map(l => l.id)), [taskLists])
@@ -1655,7 +1656,7 @@ export default function TasksPage() {
 
       {/* Header */}
       <div className="flex items-center justify-end gap-2 empty:hidden">
-        {!isAndroidBundle && !isLoading && !isEmpty && (
+        {!phone && !isAndroidBundle && !isLoading && !isEmpty && (
           <input
             type="search"
             value={taskQuery}
@@ -1665,7 +1666,7 @@ export default function TasksPage() {
             className="min-w-0 flex-1 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
           />
         )}
-        {phone && isAndroidBundle ? (
+        {phone ? (
           <MobileAddButton
             label={taskText('newTask')}
             onClick={() => setShowDialog(true)}

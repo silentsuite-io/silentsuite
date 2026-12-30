@@ -3,7 +3,8 @@
 import { useState, useSyncExternalStore } from 'react'
 import { useTranslations } from 'next-intl'
 import { Search } from 'lucide-react'
-import { useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
+import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
+import { useAndroidPresentation } from '@/app/lib/android-presentation'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { AndroidSearchDialog } from './android-search-dialog'
@@ -46,7 +47,7 @@ export type SearchPage = 'tasks' | 'calendar' | 'contacts' | 'notes'
 export function AndroidSearch({ page }: { page: SearchPage | 'settings' }) {
   const t = useTranslations('Navigation')
   const { fingerprint, enabled } = useSearchAll()
-  const available = { ...useAndroidPresentation(), notes: useAndroidNotesVisible() }
+  const available = { ...useAndroidPresentation(), notes: useNotesEnabled() }
   const [openedFor, open] = useState<string | null>(null)
   const current = page !== 'settings' && available[page] ? page : null
   if (!fingerprint || (!current && !enabled)) return null

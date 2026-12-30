@@ -152,8 +152,7 @@ export function PageToast({ children }: { children: ReactNode }) {
 /**
  * The one stack for the app's toasts, so they never cover each other: the offline toast
  * (`children`) centered on top, the store's toasts below it, bottom right (below sm, the full
- * width). Below md it sits above the bottom nav, whose height BottomNav publishes; from md up the
- * nav is hidden and that height is 0. The calendar's add button raises it further (globals.css).
+ * width). The floating add button raises the stack on phones (globals.css).
  * z-[65]: over the z-60 sheets and dialogs whichever reached the body first, under the z-70
  * confirmations.
  */
@@ -171,7 +170,7 @@ export function ToastContainer({ children }: { children?: ReactNode }) {
     // The stack itself takes no clicks: only its toasts do.
     <div
       data-toast-stack
-      className="pointer-events-none fixed inset-x-4 bottom-[calc(var(--bottom-nav-height,0px)+1rem)] z-[65] flex flex-col gap-2"
+      className="pointer-events-none fixed inset-x-4 bottom-[calc(1rem+var(--android-bottom,env(safe-area-inset-bottom)))] z-[65] flex flex-col gap-2"
     >
       {children}
       {toasts.length > 0 && (

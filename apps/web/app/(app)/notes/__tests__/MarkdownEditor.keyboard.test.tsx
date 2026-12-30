@@ -153,7 +153,7 @@ describe('MarkdownEditor with the on-screen keyboard open', () => {
       expect(dispatch).not.toHaveBeenCalled()
     })
 
-    it('takes back the room for the bottom nav under the text', () => {
+    it('keeps padding compact above the keyboard', () => {
       render(<MarkdownEditor value="Hello" onChange={() => {}} ariaLabel="Note body" />)
       // At the top level: inside an at-rule the editor's own class is not put in, and browsers drop the rule.
       const rules = [...document.styleSheets, ...(document.adoptedStyleSheets ?? [])].flatMap((sheet) => [...sheet.cssRules])

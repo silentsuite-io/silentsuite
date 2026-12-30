@@ -1,7 +1,7 @@
 import { AndroidSearch, SearchAllSetting } from '@/app/components/android-search'
 const pushSearch = vi.hoisted(() => vi.fn())
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: pushSearch }) }))
-vi.mock('@/app/stores/connected-calendars', () => ({ useConnectedCalendars: () => ({ calendars: [{ id: 'book', visible: true }], events: [{ title: 'Book club', calendarId: 'book', id: 'event' }] }) }))
+vi.mock('@/app/stores/connected-calendars', () => ({ useConnectedCalendars: () => ({ calendars: [{ id: 'book', visible: true }], events: [{ title: 'Book club', calendarId: 'book', id: 'event', startDate: new Date(2026, 11, 30), allDay: true }] }) }))
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -232,7 +232,7 @@ describe('TasksPage mobile reachability', () => {
     storeMock.taskListState.activeListId = 'work'
     renderWithIntl(<TasksPage />)
     const add = screen.getByRole('button', { name: 'New task' })
-    expect(add).not.toHaveAttribute('data-floating-add')
+    expect(add).toHaveAttribute('data-floating-add')
     fireEvent.click(add)
     const dialog = within(screen.getByRole('dialog', { name: 'New Task' }))
     expect(dialog.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')

@@ -1,5 +1,6 @@
 'use client'
 
+import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTranslations } from 'next-intl'
 import { useSyncFailures } from '@/app/lib/sync-activity'
@@ -59,6 +60,8 @@ function getTooltipText(t: Translate, status: SyncStatus, lastSyncedAt: Date | n
 }
 
 export function SyncIndicator() {
+  const phone = usePhoneLayout()
+  const compact = phone || isAndroidBundle
   const t = useTranslations('SharedSync')
   const android = useTranslations('AndroidSettings')
   const syncStatus = useSyncStore((s) => s.syncStatus)
@@ -87,10 +90,10 @@ export function SyncIndicator() {
   const [turning, setTurning] = useState(false)
   // Keep the status dot independent of manual sync feedback.
   // The app's own problem stays visible meanwhile.
-  const pulsing = isAndroidBundle && !isOffline && !isError && !syncedWarning && (isSyncing || !!systemProgress)
+  const pulsing = compact && !isOffline && !isError && !syncedWarning && (isSyncing || !!systemProgress)
   const handleSync = useCallback(async () => {
     if (isSyncing || isOffline) return
-    if (isAndroidBundle && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setTurning(true)
+    if (compact && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) setTurning(true)
     simulateSyncCycle()
     if (!isAndroidBundle) return
     const epoch = getAccountEpoch()
@@ -103,7 +106,7 @@ export function SyncIndicator() {
     } finally {
       client.close()
     }
-  }, [isSyncing, isOffline, simulateSyncCycle, android])
+  }, [isSyncing, isOffline, simulateSyncCycle, android, compact])
 
   useEffect(() => {
     if (!isAndroidBundle || isSyncing || isOffline) return
@@ -232,7 +235,7 @@ export function SyncIndicator() {
         title={t('syncNow')}
       >
         <RefreshCw
-          className={`h-3.5 w-3.5 transition-transform duration-300 ${isAndroidBundle ? (turning ? 'android-sync-turn' : '') : isSyncing ? 'animate-spin' : ''}`}
+          className={`h-3.5 w-3.5 transition-transform duration-300 ${compact ? (turning ? 'android-sync-turn' : '') : isSyncing ? 'animate-spin' : ''}`}
           onAnimationIteration={() => {
             // Finish a full turn even when the request completes immediately.
             if (!isSyncing && !systemProgress) setTurning(false)

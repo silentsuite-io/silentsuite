@@ -1,5 +1,7 @@
 'use client'
 
+import { useTheme } from 'next-themes'
+import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
@@ -37,6 +39,18 @@ const titleKeys: Record<string, 'calendar' | 'tasks' | 'notes' | 'contacts' | 's
 }
 
 export function Header() {
+  const phone = usePhoneLayout()
+  const drawer = isAndroidBundle || phone
+  const { resolvedTheme } = useTheme()
+  useEffect(() => {
+    if (!phone || isAndroidBundle || !resolvedTheme) return
+    // An explicit workspace theme may differ from the phone's system theme.
+    const color = document.createElement('meta')
+    color.name = 'theme-color'
+    color.content = resolvedTheme === 'dark' ? '#0a1018' : '#fcfdff'
+    document.head.prepend(color)
+    return () => color.remove()
+  }, [phone, resolvedTheme])
   const pathname = usePathname()
   const t = useTranslations('Navigation')
   const chrome = useTranslations('SharedChrome')
@@ -75,6 +89,8 @@ export function Header() {
     document.addEventListener('mousedown', handleClick)
     return () => document.removeEventListener('mousedown', handleClick)
   }, [])
+
+  useEffect(() => { setMenuOpen(false) }, [drawer])
 
   // Auto-focus first menu item on open
   useEffect(() => {
@@ -141,17 +157,14 @@ export function Header() {
   // The sidebars can leave a tablet header narrower than a phone. Size the extra
   // labels against the header so the menu always fits in the remaining space.
   return (
-    <header className={`relative z-40 [container-type:inline-size] flex shrink-0 items-center justify-between gap-2 ${wrapHeader ? 'max-md:flex-wrap max-md:h-auto max-md:min-h-11 max-md:gap-0 max-md:px-1' : ''} ${isAndroidBundle ? 'h-11 px-1' : 'h-12 px-4'} bg-[rgb(var(--background))]/95 backdrop-blur-sm`}>
+    <header className={`relative z-40 [container-type:inline-size] flex shrink-0 items-center justify-between gap-2 ${wrapHeader ? 'max-md:flex-wrap max-md:h-auto max-md:min-h-11 max-md:gap-0 max-md:px-1' : ''} ${drawer ? 'h-11 px-1' : 'h-12 px-4'} bg-[rgb(var(--background))]/95 backdrop-blur-sm`}>
 
       <div className="flex min-w-0 items-center gap-2 max-md:gap-1">
-        {isAndroidBundle && <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-[rgb(var(--surface))]"
-          aria-label={chrome('userMenu')} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+        {drawer && <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-[rgb(var(--surface))]"
+          aria-label={chrome('userMenu')} ref={triggerRef} aria-haspopup="dialog" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
           <Menu size={19} />
         </button>}
-        {!isAndroidBundle && !collection && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
-          <span className="h-7 w-7 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: "url('/logo-shield.svg')" }} aria-hidden="true" />
-        </div>}
-        <h1 className={`truncate text-sm text-[rgb(var(--foreground))] ${isAndroidBundle ? 'font-medium' : 'font-semibold'}`}>
+        <h1 className={`truncate text-sm text-[rgb(var(--foreground))] ${drawer ? 'font-medium' : 'font-semibold'}`}>
           {title}
         </h1>
         <span
@@ -165,15 +178,15 @@ export function Header() {
         {isAndroidBundle && <span className="workspace-shell-status"><OpeningStatus /></span>}
       </div>
 
-      {isAndroidBundle && menuOpen && <AndroidDrawer email={user?.email} close={() => setMenuOpen(false)} signOut={handleLogout} />}
+      {drawer && menuOpen && <AndroidDrawer email={user?.email} close={() => { setMenuOpen(false); triggerRef.current?.focus() }} signOut={handleLogout} />}
       <div className={`workspace-actions ml-auto flex items-center gap-1 max-md:gap-0 ${wrapHeader ? 'max-md:flex-wrap max-md:justify-end' : ''}`}>
         <PremiumButton />
-        {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
+        {drawer && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
         <SyncIndicator />
-        {!isAndroidBundle && <ThemeToggle />}
+        {!drawer && <ThemeToggle />}
 
         {/* User menu */}
-        {!isAndroidBundle && <div ref={menuRef} className="md:relative">
+        {!drawer && <div ref={menuRef} className="md:relative">
           <button
             ref={triggerRef}
             // Keep a pointer click on the trigger from closing on blur and reopening on click.

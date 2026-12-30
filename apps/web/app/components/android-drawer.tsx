@@ -5,8 +5,10 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { LogOut, RefreshCw, Settings, X } from 'lucide-react'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { ThemeToggle } from './theme-toggle'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
-import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { usePhoneOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { StatusDot, systemTone, useNavigationStatus, worseTone, type SyncTone } from './android-sync-status'
 import { androidNavItems, isAndroidNavItemActive } from './navigation-items'
 
@@ -35,6 +37,7 @@ export function AndroidDrawer({ email, close, signOut }: {
 
   /** The dot, and the same status in words for screen readers. */
   function detail(key: string): [SyncTone, string] | null {
+    if (!isAndroidBundle) return [appTone, appState]
     if (key === 'notes') return [notes ? appTone : 'off', t('webOnly') + ' · ' + (notes ? appState : t('off'))]
     if (!data || !(key === 'calendar' || key === 'contacts' || key === 'tasks')) return null
     const { mode, label = 'CHECKING' } = data[key]
@@ -59,11 +62,12 @@ export function AndroidDrawer({ email, close, signOut }: {
     const slide = node.getAnimations?.().find(animation => 'transitionProperty' in animation && animation.transitionProperty === 'transform')
     if (slide) await slide.finished.catch(() => {})
     if (!node.isConnected) return false
+    node.close?.()
     close()
     destination.current?.()
     return true
   }
-  useAndroidOverlayBack(true, dismiss)
+  usePhoneOverlayBack(true, dismiss)
   useEffect(() => {
     const node = dialog.current!
     if (node.showModal) node.showModal()
@@ -84,10 +88,10 @@ export function AndroidDrawer({ email, close, signOut }: {
   }
 
   return (
-    <dialog ref={dialog} onCancel={event => { event.preventDefault(); void dismiss() }}
+    <dialog ref={dialog} aria-modal="true" onCancel={event => { event.preventDefault(); void dismiss() }}
       onTouchStart={event => {
         const point = event.touches[0]
-        touch.current = point && event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null
+        touch.current = point && (isAndroidBundle || point.clientX > 24) && event.touches.length === 1 ? { x: point.clientX, y: point.clientY } : null
       }}
       onTouchEnd={event => {
         const start = touch.current
@@ -99,8 +103,8 @@ export function AndroidDrawer({ email, close, signOut }: {
       }} aria-label={t('mobileNavigation')}
       onClick={event => { if (event.target === event.currentTarget) void dismiss() }}
       className="android-drawer m-0 h-full max-h-full w-[min(20rem,88vw)] max-w-none bg-[rgb(var(--background))] p-0 text-[rgb(var(--foreground))] shadow-xl backdrop:bg-[rgb(var(--background))]/80">
-      <div className="flex min-h-full flex-col px-3 pb-[calc(1rem+var(--android-bottom,0px))] pt-2">
-        <div className="mb-3 flex items-center gap-3 pb-[13px] pl-2 pt-1">
+      <div className="flex min-h-full flex-col px-3 pb-[calc(1rem+var(--android-bottom,env(safe-area-inset-bottom)))] pt-2">
+        <div className="relative mb-3 flex items-center gap-3 pb-[13px] pl-2 pt-1">
           <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-[rgb(var(--primary))]/35 bg-[rgb(var(--primary))]/15 text-base font-bold text-[rgb(var(--primary-text))]">
             {email?.trim().charAt(0).toUpperCase() || 'S'}
           </span>
@@ -108,15 +112,16 @@ export function AndroidDrawer({ email, close, signOut }: {
             <div className="truncate text-sm font-semibold text-[rgb(var(--foreground))]">SilentSuite.io</div>
             {email && <bdi className="block truncate text-xs text-[rgb(var(--muted))]">{email}</bdi>}
           </div>
+          {!isAndroidBundle && <ThemeToggle />}
           <button type="button" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" aria-label={t('closeMenu')} onClick={dismiss}>
             <X size={18} />
           </button>
         </div>
         <nav aria-label={t('mobileNavigation')} className="space-y-1">
-          {androidNavItems(notes).filter(item => item.labelKey !== 'settings').map(({ labelKey, icon: Icon, href }) => {
+          {androidNavItems(notes).filter(item => item.labelKey !== 'settings' && (isAndroidBundle || notes || item.labelKey !== 'notes')).map(({ labelKey, icon: Icon, href }) => {
             const status = detail(labelKey)
             return (
-              <a key={labelKey} href={href} onClick={navigate} aria-label={t(labelKey)} aria-describedby={`menu-${labelKey}-status`} aria-current={isAndroidNavItemActive(pathname, href) ? 'page' : undefined}
+              <a key={labelKey} href={isAndroidBundle ? href : '/' + labelKey} onClick={navigate} aria-label={t(labelKey)} aria-describedby={`menu-${labelKey}-status`} aria-current={isAndroidNavItemActive(pathname, href) ? 'page' : undefined}
                 className={row + ' aria-[current=page]:bg-[rgb(var(--primary))]/15 aria-[current=page]:text-[rgb(var(--primary-text))]'}>
                 <Icon size={19} className="shrink-0" />
                 <span className="min-w-0 flex-1">{t(labelKey)}</span>
@@ -126,14 +131,14 @@ export function AndroidDrawer({ email, close, signOut }: {
             )
           })}
           <div className="my-2 pt-[9px]">
-            <a href="/settings/" onClick={navigate} className={row} aria-current={pathname.startsWith('/settings') ? 'page' : undefined}>
+            <a href={isAndroidBundle ? '/settings/' : '/settings'} onClick={navigate} className={row} aria-current={pathname.startsWith('/settings') ? 'page' : undefined}>
               <Settings size={19} className="shrink-0" />{t('settings')}
             </a>
           </div>
         </nav>
-        <a href="/settings/android/#system-sync" onClick={navigate} className={row + ' mt-1'}>
+        {isAndroidBundle && <a href="/settings/android/#system-sync" onClick={navigate} className={row + ' mt-1'}>
           <RefreshCw size={19} className="shrink-0" />{t('syncOverview')}
-        </a>
+        </a>}
         <div className="mt-auto pt-[9px]">
           <button type="button" className={row + ' text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'} onClick={async () => { if (!destination.current && await dismiss()) signOut() }}>
             <LogOut size={19} className="shrink-0" />{android('signOut')}

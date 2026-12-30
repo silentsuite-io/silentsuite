@@ -1,5 +1,6 @@
 'use client'
 
+import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { useRouter } from 'next/navigation'
 import { useEffect } from 'react'
 import { FreePlanSync } from '@/app/components/free-plan'
@@ -7,7 +8,6 @@ import { useTranslations } from 'next-intl'
 import { Sidebar } from '@/app/components/sidebar'
 import { RightSidebarSlot } from '@/app/components/right-sidebar'
 import { Header } from '@/app/components/header'
-import { BottomNav } from '@/app/components/bottom-nav'
 import { ReadOnlyBanner, DegradedModeBanner } from '@/app/components/read-only-overlay'
 import { RestoreBlockedBanner } from '@/app/components/restore-blocked-banner'
 import { PartialLoadBanner } from '@/app/components/partial-load-banner'
@@ -69,6 +69,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
     }
   }, [])
 
+  const phone = usePhoneLayout()
   const Delivery = isAndroidBundle ? AndroidReminderProvider : NotificationProvider
   const t = useTranslations('Navigation')
   const readOnly = useAuthStore((s) => s.isReadOnly())
@@ -86,7 +87,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
           {!isAndroidBundle && <ExternalSharingPublisher />}
           {/* dvh follows the visible window; vh (the window with the URL bar hidden) stays the baseline for engines without dvh.
               An open note limits the height to what is left above an iPhone's keyboard (notes/visible-area.ts). */}
-          <div className="flex h-screen max-h-[var(--note-fit-height,none)] supports-[height:1dvh]:h-dvh bg-[rgb(var(--background))]">
+          <div className="app-viewport flex h-screen max-h-[var(--note-fit-height,none)] supports-[height:1dvh]:h-dvh bg-[rgb(var(--background))]">
             {/* Skip navigation link for keyboard/screen reader users */}
             <a
               href="#main-content"
@@ -104,12 +105,11 @@ export default function AuthenticatedShell({ children }: { children: React.React
               {!isSelfHosted && readOnly && <ReadOnlyBanner />}
               <PendingSyncBanner />
               <CloudBackupNotice />
-              <main id="main-content" data-android-shell={isAndroidBundle || undefined} className={`relative z-0 flex-1 overflow-auto page-transition ${isAndroidBundle ? 'p-2 pb-[max(0.5rem,var(--android-bottom,env(safe-area-inset-bottom)))] md:p-4' : 'p-3 pb-[var(--bottom-nav-height,5rem)] md:p-4 md:pb-4 [[data-note-fit=on]_&]:pb-2'}`}>
+              <main id="main-content" data-android-shell={isAndroidBundle || phone || undefined} className="relative z-0 flex-1 overflow-auto page-transition p-2 pb-[max(0.5rem,var(--android-bottom,env(safe-area-inset-bottom)))] md:p-4 [[data-note-fit=on]_&]:pb-2">
                 {children}
               </main>
             </div>
             <RightSidebarSlot />
-            {!isAndroidBundle && <BottomNav />}
             <FeedbackPrompt />
             <ToastContainer>
               <OfflineToast />

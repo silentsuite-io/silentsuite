@@ -4,7 +4,6 @@ import { useCollectionMenu } from '../collection-menu'
 import { AndroidDrawer } from '../android-drawer'
 import { Header } from '../header'
 import { systemTone, worseTone } from '../android-sync-status'
-import { BottomNav } from '../bottom-nav'
 import { AndroidDomainRoute } from '../android-home-policy'
 import { publishAndroidPresentation } from '@/app/lib/android-presentation'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
@@ -28,11 +27,11 @@ const drawer = <AndroidDrawer close={vi.fn()} signOut={vi.fn()} />
 
 function renderNav(pathname: string) {
   nav.pathname = pathname
-  renderWithIntl(nav.android ? drawer : <BottomNav />)
+  renderWithIntl(drawer)
   return screen.getByRole('navigation', { name: 'Mobile navigation' })
 }
 
-describe('BottomNav', () => {
+describe('Phone drawer', () => {
   beforeEach(() => {
     nav.fingerprint = 'nav-account'
     localStorage.clear()
@@ -40,12 +39,12 @@ describe('BottomNav', () => {
     nav.android = false
   })
 
-  it('exposes Notes as a top-level tab, in the same order as the desktop sidebar', () => {
+  it('exposes Notes as a top-level destination in the Android order', () => {
     const mobileNav = renderNav('/calendar')
     const links = within(mobileNav).getAllByRole('link')
 
-    expect(links.map((link) => link.textContent)).toEqual(['Calendar', 'Tasks', 'Notes', 'Contacts', 'Settings'])
-    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/calendar', '/tasks', '/notes', '/contacts', '/settings'])
+    expect(links.map((link) => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['Calendar', 'Tasks', 'Contacts', 'Notes', 'Settings'])
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/calendar', '/tasks', '/contacts', '/notes', '/settings'])
 
     const notes = within(mobileNav).getByRole('link', { name: 'Notes' })
     expect(notes).toHaveAttribute('href', '/notes')
@@ -84,39 +83,6 @@ describe('BottomNav', () => {
     const mobileNav = renderNav('/tasks')
     expect(within(mobileNav).getByRole('link', { name: 'Notes' })).not.toHaveAttribute('aria-current')
     expect(within(mobileNav).getByRole('link', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page')
-  })
-
-  it('keeps the mobile-only, fixed-bottom layout contract that the app layout relies on', () => {
-    // jsdom does not evaluate media queries, so assert the Tailwind classes the
-    // (app)/layout.tsx `pb-20 md:pb-4` main padding is paired with.
-    const mobileNav = renderNav('/notes')
-    expect(mobileNav).not.toHaveClass('border-t')
-    expect(mobileNav).toHaveClass('fixed', 'bottom-0', 'md:hidden', 'bottom-nav-safe')
-  })
-
-  it('publishes the height it takes for the toast stack, and follows it', () => {
-    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(96)
-    let resized = () => {}
-    const observed: ResizeObserverOptions[] = []
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(callback: () => void) { resized = callback }
-      observe(_target: Element, options: ResizeObserverOptions) { observed.push(options) }
-      disconnect() {}
-    })
-    onTestFinished(() => { height.mockRestore(); vi.unstubAllGlobals() })
-    const published = () => document.documentElement.style.getPropertyValue('--bottom-nav-height')
-
-    const { unmount } = renderWithIntl(<BottomNav />)
-    expect(published()).toBe('96px')
-    // The safe-area padding counts too.
-    expect(observed).toEqual([{ box: 'border-box' }])
-
-    height.mockReturnValue(0) // md and up: display none
-    resized()
-    expect(published()).toBe('0px')
-
-    unmount()
-    expect(published()).toBe('')
   })
 
   it('shows four Android drawer destinations and Settings with Notes pointing to its experimental control', () => {

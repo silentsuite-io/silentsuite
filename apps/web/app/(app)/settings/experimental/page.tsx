@@ -1,5 +1,6 @@
 'use client'
 
+import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { connectedCalendarsHref } from '@/app/lib/hosted-caldav/link'
 import { SearchAllSetting } from '@/app/components/android-search'
 import { SecurityKeysExperiment } from '../security/security-keys-section'
@@ -31,6 +32,7 @@ export default function ExperimentalSettingsPage() {
 }
 
 function ExperimentalSettings() {
+  const phone = usePhoneLayout()
   const t = useTranslations('SettingsNavigation')
   const router = useRouter()
   useEffect(() => {
@@ -57,7 +59,7 @@ function ExperimentalSettings() {
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">{t('experimentalDescription')}</p>
       </div>}
       {isAndroidBundle ? <AndroidSettingsControls topic="experimental" /> : <BrowserExperiments />}
-      {isAndroidBundle && <SearchAllSetting />}
+      {(phone || isAndroidBundle) && <SearchAllSetting />}
       {isIOSStore && <AppLockSetting />}
       {isIOSStore && <IOSRemindersSetting />}
       {isIOSStore && <IOSFileSetting />}

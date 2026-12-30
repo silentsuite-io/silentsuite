@@ -532,7 +532,7 @@ describe('ContactsPage mobile reachability', () => {
     storeMock.contactListState.activeListId = 'work'
     renderWithIntl(<ContactsPage />)
     const add = screen.getByRole('button', { name: 'New contact' })
-    expect(add).not.toHaveAttribute('data-floating-add')
+    expect(add).toHaveAttribute('data-floating-add')
     fireEvent.click(add)
     const dialog = within(screen.getByRole('dialog', { name: 'New contact' }))
     expect(dialog.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')

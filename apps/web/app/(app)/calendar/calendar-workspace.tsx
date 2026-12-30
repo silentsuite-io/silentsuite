@@ -1,5 +1,6 @@
 'use client'
 
+import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { CreateButton } from '@/app/components/CreateButton'
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
@@ -47,8 +48,8 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useReminderTarget } from '@/app/lib/android-reminder-target'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
-import { toSearchResults } from './lib/search-results'
-import { holidayYears, localDate } from '@/app/lib/public-holidays'
+import { formatSearchResultDate, matchingHolidays, toSearchResults } from './lib/search-results'
+import { holidayYears } from '@/app/lib/public-holidays'
 import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 
 const PLANNING_SIDEBAR_KEY = 'silentsuite-planning-sidebar-open-v1'
@@ -69,26 +70,6 @@ function snapTo30Min(date: Date): Date {
     snapped.setMinutes(minutes + (30 - remainder), 0, 0)
   }
   return snapped
-}
-
-function formatSearchResultDate(
-  date: Date,
-  dateFormat: import('@silentsuite/core').DateFormat,
-  timeFormat: string,
-  timeZone: string,
-  allDay: boolean,
-  locale: string,
-): string {
-  const dateLabel = formatDate(allDay ? date : floatingFromDisplay(date, timeZone), dateFormat, { dateStyle: 'medium' }, formatLocale(locale))
-  if (allDay) return dateLabel
-
-  const timeLabel = date.toLocaleTimeString(locale, {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: timeFormat !== '24h',
-    timeZone,
-  })
-  return `${dateLabel}, ${timeLabel}`
 }
 
 type CalendarDateLabelView = 'week' | 'month' | 'threeDay' | 'sevenDay'
@@ -237,7 +218,9 @@ function CalendarPageBody() {
     if (!custom) setSelectedView('')
   }, [custom])
   const hasCustomViews = enabled && views.length > 0
-  const useMobileMenu = isAndroidBundle || hasCustomViews
+  const phone = usePhoneLayout()
+  const compactLayout = phone || isAndroidBundle
+  const useMobileMenu = compactLayout || hasCustomViews
   const mobileViews = [
     ['agenda', calendarText('agenda')], ['week', viewText('week')], ['month', viewText('month')],
     ['threeDay', calendarText('threeDays')], ['sevenDay', calendarText('sevenDays')],
@@ -452,20 +435,10 @@ function CalendarPageBody() {
   // Public holidays are searchable by name too. Each matching holiday shows
   // its next occurrence from today; choosing one only navigates to that
   // date, because a holiday has no editor and nothing stored to open.
-  const holidaySearchResults = useMemo(() => {
-    if (!searching || !holidayRows.length) return []
-    const query = foldForSearch(searchQuery.trim())
-    const today = localDate(new Date())
-    const byName = new Map<string, string>()
-    for (const holiday of holidayRows) {
-      if (holiday.date < today || byName.has(holiday.name)) continue
-      if (foldForSearch(holiday.name).includes(query)) byName.set(holiday.name, holiday.date)
-    }
-    return [...byName.entries()]
-      .map(([name, date]) => ({ name, date }))
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .slice(0, 5)
-  }, [searching, holidayRows, searchQuery])
+  const holidaySearchResults = useMemo(
+    () => matchingHolidays(holidayRows, foldForSearch(searchQuery.trim())),
+    [holidayRows, searchQuery],
+  )
 
   const handleSlotClick = useCallback((slot: SlotClickEvent) => {
     if (!canWrite) return
@@ -598,7 +571,7 @@ function CalendarPageBody() {
   ) : null
 
   return (
-    <div className={`flex h-full flex-col ${isAndroidBundle ? 'gap-1 md:gap-3' : 'gap-3'}`}>
+    <div className={`flex h-full flex-col ${compactLayout ? 'gap-1 md:gap-3' : 'gap-3'}`}>
       {/* New events, edits and deletions are queued offline. Moving to another calendar and splitting a series are not. */}
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
@@ -790,7 +763,7 @@ function CalendarPageBody() {
       ) : (
         <>
           {/* Search bar */}
-          {!isAndroidBundle && <div className="px-1">
+          {!compactLayout && <div className="px-1">
             <div className="hidden md:block">
               <div className="relative max-w-md">
                 <SearchIcon className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
@@ -891,7 +864,7 @@ function CalendarPageBody() {
                 )}
               </PullToRefresh>
             ) : (
-              <div className={`mobile-calendar-grid-scroll flex flex-1 ${isAndroidBundle ? '-mx-2 min-h-0' : '-mx-3 min-h-[240px]'} overflow-x-auto overflow-y-hidden ${!canWrite && !isAndroidBundle ? 'pb-1' : ''}`}>
+              <div className={`mobile-calendar-grid-scroll flex flex-1 ${compactLayout ? '-mx-2 min-h-0' : '-mx-3 min-h-[240px]'} overflow-x-auto overflow-y-hidden ${!canWrite && !compactLayout ? 'pb-1' : ''}`}>
                 <CalendarGrid
                   key={mobileCalendarMode}
                   displayView={mobileCalendarMode}

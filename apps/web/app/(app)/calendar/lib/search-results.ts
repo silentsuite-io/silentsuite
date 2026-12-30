@@ -1,5 +1,8 @@
+import { formatDate, formatLocale } from '@/app/lib/date'
+import { localDate, type PublicHoliday } from '@/app/lib/public-holidays'
+import { foldForSearch } from '@/app/lib/note-search-fold'
 import type { CalendarEvent } from '@silentsuite/core'
-import { expandEventsForRange, floatingToDisplay } from './calendar-grid-events'
+import { expandEventsForRange, floatingFromDisplay, floatingToDisplay } from './calendar-grid-events'
 
 const DAY_MS = 86_400_000
 
@@ -47,4 +50,38 @@ export function toSearchResults(events: CalendarEvent[], now: Date = new Date(),
       return { event, startDate, ...(occurrence && { instanceDate: occurrence.instanceDate }) }
     })
     .sort((a, b) => a.startDate.getTime() - b.startDate.getTime())
+}
+
+export function formatSearchResultDate(
+  date: Date,
+  dateFormat: import('@silentsuite/core').DateFormat,
+  timeFormat: string,
+  timeZone: string,
+  allDay: boolean,
+  locale: string,
+): string {
+  const dateLabel = formatDate(allDay ? date : floatingFromDisplay(date, timeZone), dateFormat, { dateStyle: 'medium' }, formatLocale(locale))
+  if (allDay) return dateLabel
+
+  const timeLabel = date.toLocaleTimeString(locale, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: timeFormat !== '24h',
+    timeZone,
+  })
+  return `${dateLabel}, ${timeLabel}`
+}
+
+export function matchingHolidays(holidayRows: PublicHoliday[], query: string) {
+  if (!query || !holidayRows.length) return []
+  const today = localDate(new Date())
+  const byName = new Map<string, string>()
+  for (const holiday of holidayRows) {
+    if (holiday.date < today || byName.has(holiday.name)) continue
+    if (foldForSearch(holiday.name).includes(query)) byName.set(holiday.name, holiday.date)
+  }
+  return [...byName.entries()]
+    .map(([name, date]) => ({ name, date }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(0, 5)
 }

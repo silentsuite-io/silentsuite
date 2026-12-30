@@ -1,14 +1,29 @@
 'use client'
 
+import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { useAffiliateAvailability } from './affiliate/availability'
 import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
-import { ChevronRight } from 'lucide-react'
+import {
+  BadgePercent, CalendarClock, CalendarDays, ChevronRight, CircleUser, CreditCard,
+  Download, FlaskConical, Languages, LayoutGrid, MessageCircle, Monitor, Shield, Smartphone,
+  SunMoon, Upload, Users, type LucideIcon,
+} from 'lucide-react'
+import { Group, Row } from './android/rows'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useAccountTrialCountdown } from '@/app/hooks/use-trial-countdown'
 import { isIOSPage, isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
+
+const phoneIcons: Record<string, LucideIcon> = {
+  '/settings/account': CircleUser, '/settings/security': Shield, '/settings/subscription': CreditCard,
+  '/settings/affiliate': BadgePercent, '/settings/region': CalendarClock, '/settings/calendar': CalendarDays,
+  '/settings/appearance': SunMoon, '/settings/extras': LayoutGrid, '/settings/sharing': Users,
+  '/settings/import': Upload, '/settings/export': Download, '/settings/mobile': Smartphone,
+  '/settings/desktop': Monitor, '/settings/experimental': FlaskConical, '/settings/report': MessageCircle,
+  '/settings/language': Languages, '/admin': Shield,
+}
 
 type SettingsLink = { label: string; href: string; hint: string; hostedOnly?: boolean; desktopOnly?: boolean }
 type SettingsGroup = { id: string; label: string; links: SettingsLink[] }
@@ -108,6 +123,7 @@ const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 dark:focus-visible:ring-emerald-300'
 
 export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail'; pathname: string }) {
+  const phone = usePhoneLayout()
   const isOverview = variant === 'overview'
   const trial = useTranslations('TrialStatus')
   const countdown = useAccountTrialCountdown()
@@ -117,6 +133,20 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
 
   const t = useTranslations('Navigation')
   const groups = useVisibleGroups(isOverview && isAdmin)
+
+  // Keep the browser and iOS route lists, including their account and store restrictions.
+  if (phone && isOverview && (!isDesktopBundle || isIOSStore)) return (
+    <nav aria-label={t('settings')} className="space-y-4">
+      {groups.map(group => <Group key={group.id}>
+        {group.links.map(({ href, label }) => {
+          const Icon = phoneIcons[href]
+          return <Row key={href} href={href} label={label}
+            value={href === '/settings/subscription' && trialDays ? trial('summary', { days: trialDays }) : undefined}
+            icon={Icon && <Icon aria-hidden="true" className="h-5 w-5 shrink-0 text-[rgb(var(--primary-text))]" />} />
+        })}
+      </Group>)}
+    </nav>
+  )
 
   return (
     <nav aria-label={t('settings')} className={isOverview ? 'space-y-6' : 'space-y-4'}>
