@@ -2030,6 +2030,20 @@
     "otherFields": "Weitere Felder",
     "offline": "Du bist offline. Neue Kontakte und Änderungen brauchen eine Verbindung. Favoriten und Löschungen werden später synchronisiert."
   },
+  "MapPlugin": {
+    "plugins": "Plugins",
+    "title": "Ausgewählte Kontakte auf der Karte",
+    "permission": "Zeige pro Stadt die Anzahl meiner ausgewählten Kontakte.",
+    "add": "Hinzufügen",
+    "enable": "Aktivieren",
+    "disable": "Deaktivieren",
+    "remove": "Entfernen",
+    "select": "Auswählen",
+    "cancel": "Abbrechen",
+    "show": "Auf Karte zeigen",
+    "totals": "Kontakte nach Stadt",
+    "unplaced": "Nicht zugeordnet"
+  },
   "ContactsMap": {
     "loadFailed": "Die Kartendaten konnten nicht geladen werden. Lade die Seite neu und versuche es erneut.",
     "unavailable": "Dieser Browser kann die Karte nicht anzeigen. Es kann helfen, in seinen Einstellungen die Hardwarebeschleunigung einzuschalten.",

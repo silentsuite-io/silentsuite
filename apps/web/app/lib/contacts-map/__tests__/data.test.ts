@@ -84,6 +84,7 @@ describe('contacts map shipping code', () => {
   const WORKER_LINE = "setWorkerUrl(new URL('maplibre-gl/dist/maplibre-gl-worker.mjs', import.meta.url).href)"
   const files = [
     path.join(webRoot, 'app/components/ContactsMap.tsx'),
+    path.join(webRoot, 'app/components/SelectedCities.tsx'),
     engine,
     ...readdirSync(here).filter((name) => name.endsWith('.ts')).map((name) => path.join(here, name)),
     ...readdirSync(path.join(here, 'data')).filter((name) => name.endsWith('.json')).map((name) => path.join(here, 'data', name)),

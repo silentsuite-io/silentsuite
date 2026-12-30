@@ -21,6 +21,7 @@ import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
 import { CloudBackupSetting } from './cloud-backup-setting'
+import { PluginsSetting } from './plugins-setting'
 
 export default function ExperimentalSettingsPage() {
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
@@ -62,6 +63,7 @@ function ExperimentalSettings() {
       {isIOSStore && <CalendarViewsSetting />}
       <EventInvitationsSetting />
       <CloudBackupSetting />
+      <PluginsSetting />
       {!isAndroidBundle && (
         <>
           {isIOSStore && <AppearanceSetting />}

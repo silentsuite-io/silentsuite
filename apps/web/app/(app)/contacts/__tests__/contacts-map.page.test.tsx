@@ -1,3 +1,6 @@
+import * as cities from '@/app/lib/contacts-map/cities'
+import { supportedMapEntry } from '@/app/hooks/use-map-plugin'
+import { PluginsSetting } from '../../settings/experimental/plugins-setting'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ContactsPage from '../page'
@@ -410,5 +413,115 @@ describe('contacts map on the Contacts page', () => {
     expect(screen.getByRole('button', { name: 'Edit contact' })).toBeInTheDocument()
     expect(screen.getByTestId('contacts-map')).toBeInTheDocument()
     await waitFor(() => expect(mapped()).toEqual(['Ada, Germany', 'Bob, Italy', 'Dan, Spain', 'Grace, Germany']))
+  })
+})
+
+describe('built-in selected contacts map', () => {
+  const button = (name: string) => screen.getByRole('button', { name })
+  const click = (name: string) => fireEvent.click(button(name))
+  const check = (name: RegExp) => fireEvent.click(screen.getByRole('checkbox', { name }))
+  const key = 'silentsuite-plugins/selected-city-totals/v1/account-a'
+
+  function enable() {
+    localStorage.setItem(key, 'enabled')
+    renderWithIntl(<ContactsPage />)
+    click('Select')
+    check(/Ada/)
+  }
+
+  it('ignores direct links and rejects unknown, withdrawn or expanded entries', () => {
+    const valid = { operation: 'selected-city-totals', view: 'city-map', version: 1 }
+    expect(supportedMapEntry(valid)).toBe(true)
+    for (const bad of [null, {}, false, { ...valid, version: 2 }, { ...valid, operation: 'all' },
+      { ...valid, view: 'html' }, { ...valid, script: 'x' }, { ...valid, permissions: ['write'] }]) {
+      expect(supportedMapEntry(bad)).toBe(false)
+    }
+    history.replaceState(null, '', '/contacts?plugin=enabled#map')
+    try {
+      localStorage.setItem(key, 'enabled-v2')
+      renderWithIntl(<ContactsPage />)
+      expect(screen.queryByRole('button', { name: 'Select' })).toBeNull()
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally { history.replaceState(null, '', '/') }
+  })
+
+  it('requires Add then Enable and forgets the grant on removal and switch-off', () => {
+    renderWithIntl(<><PluginsSetting /><ContactsPage /></>)
+    const toggle = screen.getByRole('switch', { name: 'Plugins' })
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    expect(screen.getByText('Show city totals for the contacts I select.')).toBeVisible()
+    click('Add')
+    expect(screen.queryByRole('button', { name: 'Select' })).toBeNull()
+    click('Enable')
+    click('Select')
+    check(/Bob/)
+    click('Show on map (1)')
+    click('Disable')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    click('Enable')
+    click('Remove')
+    expect(button('Add')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Select' })).toBeNull()
+    fireEvent.click(toggle)
+    expect(localStorage.getItem(key)).toBeNull()
+  })
+
+  it('counts unique selected contacts per city offline, skipping ambiguous and country-only addresses', async () => {
+    storeMock.contactState.contacts = [...contacts,
+      person('f', 'Finn', [address('DE', 'Munich'), address('DE', 'Munich'), address('IT', 'Rome')]),
+      person('g', 'Gail', [address('', 'London')]),
+      person('h', 'Helen', [address('DE', '')])]
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    enable()
+    expect(screen.queryByRole('checkbox', { name: /Cleo/ })).toBeNull()
+    for (const name of [/Finn/, /Gail/, /Helen/]) check(name)
+    click('Show on map (4)')
+    const dialog = screen.getByRole('dialog')
+    await within(dialog).findByText('Munich, DE', {}, CITIES_LOAD)
+    expect(within(dialog).getByRole('list', { name: 'Contacts by city' })).toHaveAttribute('tabindex', '0')
+    expect(dialog).toHaveTextContent('Munich, DE2')
+    expect(dialog).toHaveTextContent('Rome, IT1')
+    expect(dialog).toHaveTextContent('Unplaced2')
+    expect(dialog.innerHTML).not.toMatch(/MARKER|Ada|Finn|Milan|Madrid|London|Paris/)
+    expect(fetch).not.toHaveBeenCalled()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    click('Select')
+    expect(button('Show on map (0)')).toBeDisabled()
+  })
+
+  it.each(['lock', 'hidden', 'sign-out', 'switch', 'disable', 'close'])('drops pending results on %s', async boundary => {
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const load = cities.loadCityData
+    vi.spyOn(cities, 'loadCityData').mockImplementationOnce(async () => { await pending; return load() })
+    enable()
+    click('Show on map (1)')
+    expect(screen.getByRole('dialog')).toHaveTextContent('Loading')
+    act(() => {
+      if (boundary === 'lock') useEtebaseStore.setState({ restoreBlocked: true })
+      else if (boundary === 'hidden') {
+        vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+        document.dispatchEvent(new Event('visibilitychange'))
+      } else if (boundary === 'disable') {
+        localStorage.setItem(key, 'added')
+        window.dispatchEvent(new Event('storage'))
+      } else if (boundary === 'close') click('Close')
+      else useEtebaseStore.setState({ accountFingerprint: boundary === 'switch' ? 'account-b' : null })
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await act(async () => { finish(); await load() })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /Ada/ })).toBeNull()
+  })
+
+  it('returns to Contacts if a map chunk fails', async () => {
+    vi.spyOn(cities, 'loadCityData').mockRejectedValueOnce(new Error('offline'))
+    enable()
+    click('Show on map (1)')
+    await waitFor(() => expect(button('Select')).toBeVisible())
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
