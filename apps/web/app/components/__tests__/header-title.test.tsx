@@ -53,6 +53,7 @@ describe('Header route title', () => {
     const dialog = screen.getByRole('dialog', { name: 'Mobile navigation' })
     expect(within(dialog).getByRole('link', { name: 'Tasks' })).toHaveAttribute('aria-current', 'page')
     expect(dialog).toHaveClass('overscroll-contain')
+    expect(within(dialog).getByRole('button', { name: 'Close menu' })).toHaveFocus()
     await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
     window.history.back()
     await waitFor(() => expect(trigger).toHaveFocus())

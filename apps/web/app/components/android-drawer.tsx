@@ -48,6 +48,7 @@ export function AndroidDrawer({ email, close, signOut }: {
       : `${t('webOnly')} · ${appState}, ${t('androidOnly')} · ${device}`]
   }
   const dialog = useRef<HTMLDialogElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   // Rewind the drawer's history entry before navigating, just like Android search.
   const destination = useRef<(() => void) | null>(null)
   const closing = useRef(false)
@@ -75,6 +76,8 @@ export function AndroidDrawer({ email, close, signOut }: {
     // Establish the offscreen position before starting the transition.
     node.getBoundingClientRect()
     node.classList.add('drawer-visible')
+    // The theme button is replaced after mount, so focus the stable close control.
+    closeButton.current?.focus({ preventScroll: true })
     return () => node.close?.()
   }, [])
 
@@ -113,7 +116,7 @@ export function AndroidDrawer({ email, close, signOut }: {
             {email && <bdi className="block truncate text-xs text-[rgb(var(--muted))]">{email}</bdi>}
           </div>
           {!isAndroidBundle && <ThemeToggle />}
-          <button type="button" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" aria-label={t('closeMenu')} onClick={dismiss}>
+          <button ref={closeButton} type="button" className="grid h-12 w-12 shrink-0 place-items-center rounded-xl transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--surface))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]" aria-label={t('closeMenu')} onClick={dismiss}>
             <X size={18} />
           </button>
         </div>
