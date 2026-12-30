@@ -61,7 +61,7 @@ function loadFirst(entry: string): void {
     compileFunction(compile(file), ['require', 'exports'], { filename: file })((specifier: string) => {
       const target = ts.resolveModuleName(specifier, file, options, ts.sys).resolvedModule?.resolvedFileName
       return target && /(?<!\.d)\.tsx?$/.test(target) && !target.includes('node_modules') ? load(target) : packageRequire(specifier)
-    }, exports)
+    }, seenByImporters)
     loading = false
     return seenByImporters
   }

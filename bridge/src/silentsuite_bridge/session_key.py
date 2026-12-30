@@ -42,7 +42,7 @@ _UNREADABLE = (
 _STILL_SEALED = "Session key protection is off, but saved sessions stay sealed until the credential store is available"
 
 # With the switch off, signing out an older-format session never asks the credential store.
-_LEFTOVER = "a sign-out of that account removes it while session key protection is on"
+_LEFTOVER = "sign out of that account while session key protection is on and the same credential store is available"
 
 _lock = threading.RLock()
 _keys: dict[str, bytes] = {}

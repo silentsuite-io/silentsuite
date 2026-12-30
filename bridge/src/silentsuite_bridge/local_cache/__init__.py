@@ -1154,6 +1154,26 @@ class StorageException(Exception):
     pass
 
 
+class _UpdateTooLarge(StorageException):
+    """One remote revision exceeds the server's response limit."""
+
+
+def _fetch_updates(item_mgr, items):
+    # The SDK keeps the server detail but drops the status. Only split this
+    # read-only request on the explicit response limit, never retry writes.
+    try:
+        return item_mgr.fetch_updates(items, None).data
+    except _etebase_sdk.Error as error:
+        if str(error) != "Request fewer items or use medium prefetch.":
+            raise
+        if len(items) <= 1:
+            message = "One remote item exceeds the server response limit. The edit is still pending."
+            logger.warning(message)
+            raise _UpdateTooLarge(message) from error
+    middle = len(items) // 2
+    return [*_fetch_updates(item_mgr, items[:middle]), *_fetch_updates(item_mgr, items[middle:])]
+
+
 class HostedSessionRefused(StorageException):
     """The sync token was refused by the hosted plan route."""
 
@@ -1922,14 +1942,15 @@ class Etebase:
         """Sync a single collection (push then pull).
 
         When the server refuses the push because the member may no longer
-        write, waiting would never help, so remote changes are still pulled.
+        write or a single update exceeds the response limit, remote changes
+        are still pulled.
         The refused edits stay pending and the refusal is still reported. After
         any other failed push the pull waits for the next cycle.
         """
         try:
             self.push_collection(uid)
         except Exception as exc:
-            if is_write_refused(exc):
+            if is_write_refused(exc) or isinstance(exc, _UpdateTooLarge):
                 self.pull_collection(uid)
             raise
         self.pull_collection(uid)
@@ -2632,7 +2653,7 @@ class Etebase:
         # the revision each local edit was based on.
         remote_by_uid = {
             remote.uid: remote
-            for remote in item_mgr.fetch_updates(chunk_items, None).data
+            for remote in _fetch_updates(item_mgr, chunk_items)
         }
         upload = []
         acknowledged = []
@@ -2928,7 +2949,7 @@ class Etebase:
             new_items = [item_mgr.cache_load(row.eb_item) for row in rows if row.new]
             for chunk in batch(new_items, 30):
                 # An upload whose answer was lost can have put a new item there.
-                for item in item_mgr.fetch_updates(chunk, None).data:
+                for item in _fetch_updates(item_mgr, chunk):
                     versions[item.uid] = item
             for item in new_items:
                 if item.uid not in versions:
