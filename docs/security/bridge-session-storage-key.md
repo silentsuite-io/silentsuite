@@ -83,8 +83,9 @@ Bridge never falls back to the old format without saying so:
 - The operator opts in to file storage by setting `SILENTSUITE_SESSION_KEY_FILE` to a file that
   holds a base64-encoded 32-byte key, for example a Docker secret under `/run/secrets/`. The
   file must be outside the data folder; Bridge refuses a key file inside it, because a copy of
-  the folder would then include the key. When the variable is set, the credential store is not
-  used.
+  the folder would then include the key. When the variable is set, Bridge leaves the credential
+  store alone. Signing out leaves both the shared file and any earlier key in the credential
+  store in place.
 - An unreadable, malformed or moved key file is treated like a locked credential store (below).
 
 ### Migration of an existing `credentials.json`
@@ -126,8 +127,9 @@ bring back the sealed file. The next start then opens that file and converts it 
 
 A failed folder `fsync` or an interruption after the save therefore leaves a key. Once the old
 format is safely on disk that key protects nothing. The next sealed write for the same account and
-profile reuses it. It is removed at a sign-out with the switch on, or when the switch is turned on
-and off again with a start after each change.
+profile reuses it if Bridge still uses the same credential store. With that store available,
+signing out with protection on removes the key. Switching protection on and off again with
+a start after each change also removes it.
 
 ### Credential store unavailable or locked when reading
 
@@ -145,8 +147,9 @@ and off again with a start after each change.
 entry first and deletes the key second, both under the renewal lock, so a sign-in in another
 process never picks up a key that is about to go. If the store is locked, Bridge cannot read the
 session, so it signs out on this computer only. A key whose entry is gone is harmless. If deleting the
-key fails, sign-out still succeeds and a warning is logged; the key is removed at the next
-sign-out of that account in that profile with the switch on. Signing in again reuses the key id.
+key fails, sign-out still succeeds and Bridge logs a warning. Bridge tries again when you next
+sign out of that account in the same profile with protection on and the same credential store
+available. Signing in again reuses the key id.
 
 ### Backward compatibility
 

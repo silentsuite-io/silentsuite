@@ -61,12 +61,6 @@ class NotesLoaderTest {
         assertTrue(notebook.contains("?: return@load NotebookContents(row, sortNotes(notes), unreadable.size, pending.unavailable(), writable)"))
         val note = loader.substringAfter("    fun note(").substringBefore("\n    }\n")
         assertTrue(note.contains("?: return@load cached?.copy(pending = pending.unavailable(), writable = writable)"))
-        // An action on a store a discard closed closes the screen only once the account is gone.
-        val screen = java.io.File("src/main/java/io/silentsuite/sync/ui/notes/HeldTextFragment.kt").readText().replace("\r\n", "\n")
-        val withStore = screen.substringAfter("    private fun <T> withStore(").substringBefore("\n    }\n")
-        val cleared = clause(withStore, "} catch (_: PendingNotesStore.Cleared) {").trimStart()
-        assertTrue(cleared, cleared.startsWith(
-            "if (!current()) {\n                StoreCall.Stale\n            } else if (store?.clearStopped() == true) {\n                StoreCall.Stopped"))
     }
 
     private fun hex(s: String) = s.replace(" ", "").chunked(2).map { it.toInt(16).toByte() }.toByteArray()

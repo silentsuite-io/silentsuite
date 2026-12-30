@@ -65,6 +65,65 @@ const deps = (fetcher: ReturnType<typeof upstream>) => ({
 describe('browser error relay', () => {
   afterEach(() => vi.unstubAllEnvs())
 
+  function websiteRequest(body: unknown = websiteReport) {
+    const request = relayRequest(body, { origin: 'https://silentsuite.io' })
+    request.headers.delete('sec-fetch-site')
+    return request
+  }
+
+  const websiteReport = { v: 1, type: 'TypeError', browser: 'firefox', mechanism: 'onerror', route: 'website', handled: false, frames: [] }
+
+  it('keeps website errors separate without app release, frames or client headers', async () => {
+    env('on')
+    const fetcher = upstream()
+    expect((await relayErrorReport(websiteRequest(), deps(fetcher))).status).toBe(202)
+    const [url, init] = fetcher.mock.calls[0]
+    expect(url).toBe('https://errors.silentsuite.io/api/3/store/')
+    expect([...new Headers(init?.headers).keys()].sort()).toEqual(['content-type', 'user-agent', 'x-sentry-auth'])
+    const event = JSON.parse(String(init?.body))
+    expect(event).not.toHaveProperty('release')
+    expect(event.tags).toEqual({ route: 'website', browser: 'firefox' })
+    expect(event.fingerprint).toEqual(['website', 'TypeError'])
+    expect(event.exception.values).toEqual([{ type: 'TypeError', mechanism: { type: 'onerror', handled: false } }])
+    expect(init?.body).not.toContain(CANARY)
+  })
+
+  it('rejects mixed sources, extra fields and non-server website requests', async () => {
+    env('on')
+    const fetcher = upstream()
+    const invalid = [
+      { route: '/calendar' }, { op: 'sync-provider: init failed' }, { frames: REPORT.frames },
+      { handled: true }, { mechanism: 'manual' }, { type: CANARY }, { browser: CANARY },
+      { message: CANARY }, { project: 9 }, { v: 2 },
+    ]
+    for (const change of invalid) {
+      await relayErrorReport(websiteRequest({ ...websiteReport, ...change }), deps(fetcher))
+    }
+    await relayErrorReport(relayRequest(websiteReport), deps(fetcher))
+    for (const headers of [{ 'sec-fetch-site': 'same-site' }, { host: 'preview.example' }, { 'content-type': 'text/plain' }]) {
+      const request = websiteRequest()
+      for (const [key, value] of Object.entries(headers)) request.headers.set(key, value)
+      await relayErrorReport(request, deps(fetcher))
+    }
+    await relayErrorReport(websiteRequest(' '.repeat(512) + JSON.stringify(websiteReport)), deps(fetcher))
+    env('canary')
+    await relayErrorReport(websiteRequest(), deps(fetcher))
+    env('on')
+    vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
+    await relayErrorReport(websiteRequest(), deps(fetcher))
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('limits website reports independently of app errors', async () => {
+    env('on')
+    const fetcher = upstream()
+    const options = { ...deps(fetcher), allow: undefined }
+    for (let i = 0; i < 11; i++) await relayErrorReport(websiteRequest(), options)
+    expect(fetcher).toHaveBeenCalledTimes(10)
+    expect((await relayErrorReport(relayRequest(REPORT), options)).status).toBe(202)
+  })
+
+
   it('forwards the relay-built event to the fixed GlitchTip store URL with no client headers', async () => {
     env('on')
     const fetcher = upstream()

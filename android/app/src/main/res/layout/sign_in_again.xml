@@ -1,15 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:orientation="vertical" android:paddingStart="24dp" android:paddingEnd="24dp">
-    <EditText
-        android:id="@+id/relogin_username"
+    android:orientation="vertical" android:paddingStart="24dp" android:paddingEnd="24dp"
+    android:paddingTop="@dimen/spacing_8">
+    <com.google.android.material.textfield.TextInputLayout
+        style="@style/Widget.AppTheme.Material3.TextInputLayout"
         android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:hint="@string/login_username" android:inputType="textEmailAddress"
-        android:autofillHints="username" android:saveEnabled="false" />
-    <EditText
-        android:id="@+id/relogin_password"
+        android:hint="@string/login_username">
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/relogin_username"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:inputType="textEmailAddress" android:imeOptions="actionNext"
+            android:autofillHints="username" android:saveEnabled="false" />
+    </com.google.android.material.textfield.TextInputLayout>
+    <com.google.android.material.textfield.TextInputLayout
+        style="@style/Widget.AppTheme.Material3.TextInputLayout"
         android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:hint="@string/login_password" android:inputType="textPassword"
-        android:autofillHints="password" android:saveEnabled="false" />
+        android:layout_marginTop="@dimen/spacing_16"
+        android:hint="@string/login_password" app:endIconMode="password_toggle">
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/relogin_password"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:inputType="textPassword" android:imeOptions="actionDone"
+            android:autofillHints="password" android:saveEnabled="false" />
+    </com.google.android.material.textfield.TextInputLayout>
 </LinearLayout>

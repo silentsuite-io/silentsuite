@@ -107,13 +107,13 @@ const jobContracts: Record<string, Record<string, { steps: string; permissions: 
   'deploy-docs-standalone.yml': {
     admission: { steps: '73ab530335bd89541c24b3c6ffb70983a5d78802ec7f697b4d7686e760524702', permissions: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a' },
     build: { steps: 'a527a38c9e90e0c49af2a169ea06ff183f0ebb5679451dbfbee8fecdbee6d2e9', permissions: 'd8d6aceb1abc41990618a503082c3badcca8897feee0976f222af5b74e30bec2' },
-    deploy: { steps: '8c92735f92c01962455fd109a4838196c955f13ebca713da2516313bb271ea3c', permissions: '551b70084a8244c7f3114d8603c3d2ddac6b642093a4b34cd2e3a00b7e4f8ee1' },
+    deploy: { steps: '2af341f20236f6bfbc5202f804f326e936ce023b76d946f548d02a3c95e5e1bd', permissions: '551b70084a8244c7f3114d8603c3d2ddac6b642093a4b34cd2e3a00b7e4f8ee1' },
   },
 }
 
 const workflowContracts: Record<string, string> = {
   'deploy-server.yml': '7e999ce4a68f2fd3e7841624d8075780988efdcb678bca4ecd7a1554b0e40926',
-  'deploy-docs-standalone.yml': '3be0fec1d0d3a017de29410597ce6859e65ae2ebd6d9c6e87736d4027cf7bc81',
+  'deploy-docs-standalone.yml': 'c3ab7e6988af8c3d645add60eff5e01ed4d6aa4f1f294fb8e24d6a0eeb0008f7',
 }
 
 const approvedNode24ActionPins: Record<string, string> = {

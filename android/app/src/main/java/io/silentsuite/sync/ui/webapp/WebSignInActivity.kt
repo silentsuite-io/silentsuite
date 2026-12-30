@@ -2,13 +2,18 @@
 
 package io.silentsuite.sync.ui.webapp
 
+import android.accounts.AccountManager
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.security.KeyChain
+import android.view.Menu
 import android.view.MenuItem
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -19,20 +24,34 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.widget.Toolbar
+import androidx.core.content.ContextCompat
+import androidx.core.view.MenuItemCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseClientCertificates
+import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.BaseActivity
+import io.silentsuite.sync.ui.UnsyncedNotesEntry
+import io.silentsuite.sync.ui.WebViewActivity
 import io.silentsuite.sync.ui.applySystemBarInsetsAsPadding
+import io.silentsuite.sync.ui.setup.MfaCodePrompt
 import io.silentsuite.sync.ui.setup.SessionHandoff
 import io.silentsuite.sync.ui.setup.WebSessionAdmission
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.io.SequenceInputStream
 import java.net.URI
@@ -45,9 +64,14 @@ import java.util.concurrent.atomic.AtomicLong
  * The page runs in a fresh storage profile that is deleted afterwards; the account's web home
  * later receives its copy of the session from the account itself. Only this view gets the setup
  * bridge, and the bridge answers only a verified bundled sign-in document while the screen is
- * in front. Nothing here saves the view's state, so no credential reaches saved state or intents.
+ * in front. At the user's own server Android signs in itself, so this page never holds a token
+ * for it and can only name the server it already had checked. Nothing here saves the view's state, so no credential reaches saved state or intents.
  */
 class WebSignInActivity : BaseActivity() {
+    override val firstRunBackground get() = true
+    override val statusBarMatchesPage get() = true
+
+    private val unsyncedNotes = UnsyncedNotesEntry(this)
     private var webView: WebView? = null
     private var profileName: String? = null
     private val handoff = SessionHandoff { SystemClock.elapsedRealtime() }
@@ -55,6 +79,8 @@ class WebSignInActivity : BaseActivity() {
     @Volatile private var servedMarker: Pair<Long, String>? = null
     private var verifiedLoad = -1L
     private var resumed = false
+    /** The user's own server, checked and kept here for the page now loaded. */
+    private var ownServer: CustomSyncServer? = null
     // Leaving while the account is being created would strand it without its setup screen.
     private val stayWhileAdmitting = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() = Unit
@@ -66,16 +92,27 @@ class WebSignInActivity : BaseActivity() {
         }
     private var pageLost = false
 
+    // When Android cannot start the page's process, the view reports nothing and stays empty.
+    private var pageShown = false
+    private val startTimeout = Runnable { if (!pageShown) failed() }
+    private var certificateQuestion: AlertDialog? = null
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         EngineHost.webActivityCreated()
         // A recreated page has lost its sign-in. After process death the login screen may also restart
         // without taking this result (Android's Add account), so the sign-in starts again from there.
-        if (savedInstanceState != null) return finish()
+        if (savedInstanceState != null) return restart()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val view = webView
+                if (view != null && view.canGoBack()) view.goBack() else finish()
+            }
+        })
         onBackPressedDispatcher.addCallback(this, stayWhileAdmitting)
         val bundle = WebCalendar.get().bundle()
-        if (!entryAllowed() || bundle == null) return finish()
+        if (!entryAllowed() || bundle == null) return failed()
         deleteStaleProfiles()
         val name = PROFILE_PREFIX + UUID.randomUUID().toString().replace("-", "")
         val view = try {
@@ -88,7 +125,10 @@ class WebSignInActivity : BaseActivity() {
             WebViewCompat.setProfile(view, name)
             WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(BlockedServiceWorkers)
             WebSystemBars.listen(view, bundle) { dark ->
-                if (webView === view) webDarkTheme = dark
+                if (webView === view && webDarkTheme != dark) {
+                    webDarkTheme = dark
+                    invalidateOptionsMenu()
+                }
             }
             WebViewCompat.addWebMessageListener(view, BRIDGE, setOf(bundle.originUrl)) { sender, message, origin, mainFrame, reply ->
                 if (sender === view && mainFrame && WebAppRequestPolicy.Origin.of(origin.toString()) == bundle.origin &&
@@ -147,14 +187,18 @@ class WebSignInActivity : BaseActivity() {
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 verifiedLoad = -1
+                ownServer = null
             }
 
             override fun onPageCommitVisible(view: WebView, url: String) {
+                pageShown = true
                 WebSystemBars.observeTheme(view)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
+                pageShown = true
                 WebSystemBars.observeTheme(view)
+                if (intent.getBooleanExtra(EXTRA_AFTER_SIGNUP, false)) showSignupNote(view)
                 val (load, marker) = servedMarker ?: return
                 if (load != loads.get()) return
                 // An error page or a network document at the same address cannot carry this marker.
@@ -170,29 +214,71 @@ class WebSignInActivity : BaseActivity() {
                 // An account being created still finishes and reports itself.
                 pageLost = true
                 // Behind another app, Android may only have reclaimed the page's memory.
-                if (!admitting) if (resumed) failed() else finish()
+                if (!admitting) if (resumed) failed() else restart()
                 return true
             }
         }
         view.webChromeClient = WebChromeClient()
         // The keyboard must not cover the password field; BaseActivity only pads for the system bars.
+        view.setBackgroundColor(Color.TRANSPARENT)
+        // The page reserves its first row for the theme switch and this native menu.
+        val toolbar = Toolbar(this).apply {
+            id = androidx.appcompat.R.id.action_bar
+            setContentInsetsAbsolute(0, 0)
+        }
         setContentView(FrameLayout(this).apply {
             addView(view)
+            addView(toolbar, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, resources.getDimensionPixelSize(R.dimen.touch_target_min),
+                android.view.Gravity.TOP or android.view.Gravity.END))
             applySystemBarInsetsAsPadding(includeIme = true)
         })
+        setSupportActionBar(toolbar)
+        supportActionBar?.setDisplayShowTitleEnabled(false)
         view.loadUrl(bundle.originUrl + bundle.startPath)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_AFTER_SIGNUP, false)) {
+            setIntent(intent)
+            webView?.let(::showSignupNote)
+        }
+    }
+
+    private fun showSignupNote(view: WebView) {
+        // Only a presentation flag crosses into the fresh sign-in profile.
+        view.evaluateJavascript("""
+            document.documentElement.dataset.afterSignup = '1';
+            window.dispatchEvent(new Event('androidsignupcomplete'));
+        """.trimIndent(), null)
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.activity_login, menu)
+        unsyncedNotes.addTo(menu)
+        webDarkTheme?.let { dark ->
+            val ink = ColorStateList.valueOf(ContextCompat.getColor(pageColors(dark), R.color.semantic_on_surface))
+            MenuItemCompat.setIconTintList(menu.getItem(0), ink)
+            findViewById<Toolbar>(androidx.appcompat.R.id.action_bar)?.overflowIcon?.mutate()?.setTintList(ink)
+        }
+        return true
+    }
+
+    fun showHelp(item: MenuItem) = WebViewActivity.openUrl(this, Constants.androidSignInDocsUri)
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
-        (admitting && item.itemId == android.R.id.home) || super.onOptionsItemSelected(item)
+        (admitting && item.itemId == android.R.id.home) || unsyncedNotes.opens(item) || super.onOptionsItemSelected(item)
 
     override fun onResume() {
         super.onResume()
         resumed = true
+        if (!pageShown) webView?.postDelayed(startTimeout, startTimeoutForTesting ?: START_TIMEOUT_MS)
     }
 
     override fun onPause() {
         resumed = false
+        webView?.removeCallbacks(startTimeout)
         super.onPause()
     }
 
@@ -201,6 +287,7 @@ class WebSignInActivity : BaseActivity() {
         handoff.cancel()
         webView?.let { view ->
             webView = null
+            certificateQuestion?.dismiss()
             runCatching { WebViewCompat.removeWebMessageListener(view, BRIDGE) }
             view.destroy()
         }
@@ -221,33 +308,116 @@ class WebSignInActivity : BaseActivity() {
             else send(reply, error = "invalid")
             "session" -> {
                 val message = SessionHandoff.parse(fields)?.let(handoff::claim) ?: return send(reply, error = "invalid")
-                admitting = true
-                lifecycleScope.launch {
-                    val outcome = withContext(Dispatchers.IO) { WebSessionAdmission(applicationContext).admit(message) }
-                    admitting = false
-                    when (outcome) {
-                        is WebSessionAdmission.Outcome.Committed -> {
-                            // Consent for the home profile; opening the home repairs an interrupted one.
-                            runCatching { WebCalendar.get().enable(io.silentsuite.sync.ui.ExactAccountIdentity(
-                                outcome.account.type, outcome.account.name, outcome.creationId)) }
-                            send(reply, JSONObject().put("outcome", "committed"))
-                            setResult(RESULT_OK, Intent()
-                                .putExtra(EXTRA_ACCOUNT, outcome.account.name)
-                                .putExtra(EXTRA_CREATION_ID, outcome.creationId))
-                            finish()
-                        }
-                        is WebSessionAdmission.Outcome.Rejected ->
-                            if (pageLost) failed()
-                            else send(reply, JSONObject().put("outcome", "rejected").put("reason", outcome.reason))
-                        WebSessionAdmission.Outcome.Unknown -> {
-                            send(reply, JSONObject().put("outcome", "unknown"))
-                            setResult(RESULT_UNKNOWN)
-                            finish()
-                        }
-                    }
+                finishWith(reply) { WebSessionAdmission(applicationContext).admit(message) }
+            }
+            "signIn" -> {
+                val server = ownServer
+                val username = (fields["username"] as? String)?.takeIf { SessionHandoff.validUsername(it) }
+                val password = (fields["password"] as? String)?.takeIf { it.isNotEmpty() }
+                if (server == null || username == null || password == null || admitting ||
+                    fields.keys != setOf("v", "op", "server", "username", "password") || !names(fields, server))
+                    return send(reply, error = "invalid")
+                val codes = MfaCodePrompt.forActivity(this)
+                finishWith(reply) {
+                    WebSessionAdmission(applicationContext).signIn(server, username, password, codes) { !isFinishing && !isDestroyed }
                 }
             }
+            "certificate", "clearCertificate" -> {
+                val server = ownServer
+                val origin = server?.let { EtebaseClientCertificates.origin(it.base) }
+                if (server == null || origin == null || admitting || certificateQuestion?.isShowing == true ||
+                    fields.keys != setOf("v", "op", "server") || !names(fields, server)) return send(reply, error = "invalid")
+                if (fields["op"] == "clearCertificate") {
+                    val alias = EtebaseClientCertificates.alias(this, origin)
+                    if (alias != null && usedByAccount(origin)) return askToClear(view, server, origin, alias, reply)
+                    EtebaseClientCertificates.setAlias(this, origin, null)
+                    return send(reply, describe(server))
+                }
+                try {
+                    // The page learns only whether one is selected, never its name.
+                    KeyChain.choosePrivateKeyAlias(this, { alias ->
+                        if (alias != null) EtebaseClientCertificates.setAlias(applicationContext, origin, alias)
+                        runOnUiThread { if (webView === view) send(reply, describe(server)) }
+                    }, null, null, origin.host, origin.port, EtebaseClientCertificates.alias(this, origin))
+                } catch (_: ActivityNotFoundException) {
+                    send(reply, error = "unavailable")
+                }
+            }
+            "signup" -> if (fields.keys == setOf("v", "op") && fields["v"] == 1 && !admitting) {
+                send(reply)
+                setResult(RESULT_SIGNUP)
+                finish()
+            } else send(reply, error = "invalid")
+            "server" -> {
+                val server = (fields["server"] as? String)
+                    ?.takeIf { it.length <= MAX_SERVER_CHARS && it.toHttpUrlOrNull() != null }
+                if (server == null || fields.keys != setOf("v", "op", "server") || fields["v"] != 1 || admitting)
+                    return send(reply, error = "invalid")
+                if (CustomServerHome.enabled()) {
+                    val selected = CustomServerHome.typed(server, bundle) ?: return send(reply, error = "invalid")
+                    ownServer = selected
+                    return send(reply, describe(selected))
+                }
+                send(reply)
+                setResult(RESULT_SERVER, Intent().putExtra(EXTRA_SERVER, server))
+                finish()
+            }
             else -> send(reply, error = "invalid")
+        }
+    }
+
+    /** The choice belongs to the server's address, so an account that already syncs there uses it too. */
+    private fun usedByAccount(origin: HttpUrl): Boolean {
+        val manager = AccountManager.get(this)
+        return manager.getAccountsByType(App.accountType).any {
+            manager.getUserData(it, AccountSettings.KEY_URI)?.toHttpUrlOrNull()?.let(EtebaseClientCertificates::origin) == origin
+        }
+    }
+
+    private fun askToClear(view: WebView, server: CustomSyncServer, origin: HttpUrl, alias: String, reply: JavaScriptReplyProxy) {
+        certificateQuestion = WebCalendarPrompts.dialogBuilder(this)
+            .setTitle(R.string.login_clear_client_certificate)
+            .setMessage(getString(R.string.app_settings_client_certificate_selected, alias, origin.host))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ -> EtebaseClientCertificates.setAlias(this, origin, null) }
+            // After either answer, the page learns whether one is still selected.
+            .setOnDismissListener { if (webView === view) send(reply, describe(server)) }
+            .show()
+    }
+
+    private fun names(fields: Map<String, Any?>, server: CustomSyncServer) =
+        fields["v"] == 1 && fields["server"] == server.base.toString()
+
+    private fun describe(server: CustomSyncServer) = JSONObject().put("server", server.base.toString())
+        .put("certificate", EtebaseClientCertificates.origin(server.base)
+            ?.let { EtebaseClientCertificates.alias(this, it) } != null)
+
+    /** Creates the account off the main thread, then reports it and closes, or lets the page go on. */
+    private fun finishWith(reply: JavaScriptReplyProxy, create: () -> WebSessionAdmission.Outcome) {
+        admitting = true
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) { create() }
+            admitting = false
+            when (outcome) {
+                is WebSessionAdmission.Outcome.Committed -> {
+                    // Consent for the home profile; opening the home repairs an interrupted one.
+                    runCatching { WebCalendar.get().enable(io.silentsuite.sync.ui.ExactAccountIdentity(
+                        outcome.account.type, outcome.account.name, outcome.creationId)) }
+                    send(reply, JSONObject().put("outcome", "committed"))
+                    setResult(RESULT_OK, Intent()
+                        .putExtra(EXTRA_ACCOUNT, outcome.account.name)
+                        .putExtra(EXTRA_CREATION_ID, outcome.creationId))
+                    finish()
+                }
+                is WebSessionAdmission.Outcome.Rejected ->
+                    if (pageLost) failed()
+                    else send(reply, JSONObject().put("outcome", "rejected").put("reason", outcome.reason))
+                WebSessionAdmission.Outcome.Unknown -> {
+                    send(reply, JSONObject().put("outcome", "unknown"))
+                    setResult(RESULT_UNKNOWN)
+                    finish()
+                }
+            }
         }
     }
 
@@ -270,6 +440,11 @@ class WebSignInActivity : BaseActivity() {
         finish()
     }
 
+    private fun restart() {
+        setResult(RESULT_RESTART)
+        finish()
+    }
+
     override fun finish() {
         super.finish()
         val name = profileName ?: return
@@ -282,14 +457,27 @@ class WebSignInActivity : BaseActivity() {
     }
 
     companion object {
+        const val EXTRA_AFTER_SIGNUP = "afterSignup"
         const val EXTRA_ACCOUNT = "account"
         const val EXTRA_CREATION_ID = "creationId"
         /** The page cannot run on this device; the native form still can. */
         const val RESULT_FAILED = android.app.Activity.RESULT_FIRST_USER
         /** An account may exist; app start finishes or recovers it. */
         const val RESULT_UNKNOWN = android.app.Activity.RESULT_FIRST_USER + 1
+        /** Android dropped the page before anyone signed in; the caller opens it again. */
+        const val RESULT_RESTART = android.app.Activity.RESULT_FIRST_USER + 2
+        /** Sign-up was chosen; the caller opens it in the browser. */
+        const val RESULT_SIGNUP = android.app.Activity.RESULT_FIRST_USER + 3
+        /** Another server was chosen, in [EXTRA_SERVER]; the caller signs in there. */
+        const val RESULT_SERVER = android.app.Activity.RESULT_FIRST_USER + 4
+        const val EXTRA_SERVER = "server"
+        private const val MAX_SERVER_CHARS = 2048
         private const val BRIDGE = "silentSuiteAndroidSetup"
         private const val PROFILE_PREFIX = "websignin-"
+        private const val START_TIMEOUT_MS = 15_000L
+
+        @Volatile
+        internal var startTimeoutForTesting: Long? = null
 
         /** Tests choose the entry without depending on the device's WebView or the packaged bundle. */
         @Volatile

@@ -105,6 +105,7 @@ const sources = [
   { urlPath: '/_next/static/chunks/note-probe-dependency.js', extension: '.js', contentType: 'text/javascript',
     content: Buffer.from("self.fixtureChunk = 'worker chunk ran'") },
   { urlPath: '/settings/experimental/', extension: '.html', contentType: 'text/html', ...page('fixture experimental') },
+  { urlPath: '/settings/account/', extension: '.html', contentType: 'text/html', ...page('fixture settings') },
   { urlPath: '/settings/android/', extension: '.html', contentType: 'text/html', ...page('fixture settings'),
     cspOverride: ["frame-src 'none'", "frame-src 'self'"] },
   { urlPath: '/settings/channel-test-frame.html', extension: '.html', contentType: 'text/html', ...page('fixture frame', frameScript),

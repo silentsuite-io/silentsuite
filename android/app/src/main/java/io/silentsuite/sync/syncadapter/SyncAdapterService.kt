@@ -29,8 +29,7 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.ui.DebugInfoActivity
-import io.silentsuite.sync.ui.AppSettingsActivity
-import io.silentsuite.sync.ui.PermissionsActivity
+import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.wake.EXTRA_CALENDAR_WAKE
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
@@ -391,8 +390,11 @@ abstract class SyncAdapterService : Service() {
             // stay open, or it still reads as waiting after access is granted. A started attempt records itself.
             if (syncAttempt(extras) == null) persistStatus(syncResult) { dropUnstartedRequest(extras) }
 
-            val intent = Intent(context, PermissionsActivity::class.java)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // The address book adapter names no service of its own.
+            val type = SystemSyncPolicy.Type.entries.firstOrNull { it.name == outcomeService?.name }
+                ?: SystemSyncPolicy.Type.CONTACTS
+            val intent = AppRoutes.owner(context, account)?.let { AppRoutes.sync(context, it, type) }
+                ?: AppRoutes.active(context, AppRoutes.Page.SYNC)
 
             val notify = NotificationUtils.newBuilder(context, NotificationUtils.CHANNEL_SYNC_ERRORS)
                     .setSmallIcon(R.drawable.ic_error_light)
@@ -401,6 +403,7 @@ abstract class SyncAdapterService : Service() {
                     .setContentText(context.getString(R.string.sync_error_permissions_text))
                     .setContentIntent(PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                     .setCategory(NotificationCompat.CATEGORY_ERROR)
+                    .setAutoCancel(true)
                     .build()
             NotificationUtils.notify(context, Constants.NOTIFICATION_PERMISSIONS, notify)
         }

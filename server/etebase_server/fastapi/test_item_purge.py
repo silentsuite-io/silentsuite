@@ -35,6 +35,7 @@ client = test_list_limits.client
 account = test_hosted_plan.account
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 DAYS_30 = timedelta(days=30)
+PAST_RETENTION = DAYS_30 + timedelta(microseconds=1)
 
 
 class Book:
@@ -64,7 +65,7 @@ class Book:
     def emptied(self):
         """A deletion that is past the retention time and has been emptied by its owner."""
         uid, chunk, etag = self.deleted()
-        self.now += DAYS_30
+        self.now += PAST_RETENTION
         return uid, chunk, self.write(uid, deleted=True, etag=etag)
 
     def purge(self, *items, iterator=None, headers=None, status=200, col=None):
@@ -137,6 +138,9 @@ def test_thirty_days_are_exact(book):
     assert book.purge((uid, etag))["data"] == []
     assert book.stored() == before
     book.now = START + DAYS_30
+    assert book.purge((uid, etag))["data"] == []
+    assert book.stored() == before
+    book.now += timedelta(microseconds=1)
     assert book.listed() == [(uid, etag)]
     assert book.purge((uid, etag))["data"] == []
     assert book.revisions(uid) == [etag]
@@ -154,6 +158,8 @@ def test_deletion_without_a_time_gets_the_full_retention_from_the_first_request(
     book.now += DAYS_30 - timedelta(seconds=1)
     assert book.listed() == []
     book.now += timedelta(seconds=1)
+    assert book.listed() == []
+    book.now += timedelta(microseconds=1)
     assert book.listed() == [(uid, etag)]
 
 
@@ -183,7 +189,7 @@ def test_purge_removes_only_the_emptied_items_older_content(book):
     book.write(borrower, chunk=shared)
     book.write(borrower)
     book.write(uid, deleted=True)
-    book.now += DAYS_30
+    book.now += PAST_RETENTION
     listed = book.listed()
     assert [entry[0] for entry in listed] == [neighbour, uid]
     etag = book.write(uid, deleted=True, etag=dict(listed)[uid])
@@ -210,7 +216,7 @@ def test_purge_removes_only_the_emptied_items_older_content(book):
 def test_items_that_no_longer_match_are_left_alone(book, case):
     if case == "content":
         uid, _, etag = book.deleted()
-        book.now += DAYS_30
+        book.now += PAST_RETENTION
     else:
         uid, _, etag = book.emptied()
     if case == "etag":
@@ -249,7 +255,7 @@ def test_deleted_collection_and_off_switch_refuse(book, settings):
     assert book.stored() == before
     settings.ETEBASE_ITEM_PURGE_ENABLED = True
     book.write(book.col.uid, deleted=True)
-    book.now += DAYS_30
+    book.now += PAST_RETENTION
     before = book.stored()
     book.purge((uid, etag), status=404)
     assert book.stored() == before
@@ -267,7 +273,7 @@ def test_request_size_is_bounded(book, monkeypatch):
 def test_pages_move_past_items_that_stay(book, monkeypatch):
     monkeypatch.setattr(routes, "PURGE_PAGE_SIZE", 2)
     expected = [book.deleted()[0] for _ in range(5)]
-    book.now += DAYS_30
+    book.now += PAST_RETENTION
     seen, iterator, done = [], None, False
     while not done:
         page = book.purge(iterator=iterator)
@@ -301,7 +307,7 @@ def test_devices_with_an_older_cursor_still_learn_about_the_deletion(book):
     live = book.write(uid, b"secret", chunk=chunk)
     synced = book.get("item/")["stoken"]
     etag = book.write(uid, chunk=chunk, deleted=True)
-    book.now += DAYS_30
+    book.now += PAST_RETENTION
     etag = book.write(uid, deleted=True, etag=etag)
     current = book.get("item/")["stoken"]
     book.purge((uid, etag))
@@ -331,7 +337,36 @@ def test_same_content_can_be_uploaded_again_after_a_purge(book):
     assert book.get(f"item/{uid}/")["content"]["chunks"] == [[chunk, b"secret"]]
 
 
-def test_hosted_upload_prepared_before_a_purge_can_be_retried(client, account, monkeypatch, tmp_path):
+def test_hosted_purge_scope_is_checked_on_listing_and_confirmation(client, account, settings, monkeypatch, tmp_path):
+    owner, _, plans = account
+    plans[owner.pk] = "premium"
+    book = _use_clock(monkeypatch, Book(client, owner, tmp_path))
+    uid, _, etag = book.emptied()
+    path = f"{COLLECTION_PREFIX}/{book.col.uid}/item/purge/"
+    headers = {**book.headers, "Origin": "https://app.silentsuite.io"}
+    body = {"items": [], "client": "web-v1"}
+    before = book.stored()
+    for scope in ("", "invalid", "0"):
+        settings.ETEBASE_HOSTED_ITEM_PURGE_SCOPE = scope
+        assert msgpack_post(client, path, body, headers=headers).status_code == 404
+    settings.ETEBASE_HOSTED_ITEM_PURGE_SCOPE = str(owner.pk)
+    assert msgpack_post(client, path, body, headers=book.headers).status_code == 404
+    other = {**headers, "Origin": "https://example.org"}
+    assert msgpack_post(client, path, body, headers=other).status_code == 404
+    assert msgpack_post(client, path, {"items": []}, headers=headers).status_code == 404
+    assert msgpack_post(client, path, body, headers=headers).status_code == 200
+    body["items"] = [{"uid": uid, "etag": etag}]
+    settings.ETEBASE_ITEM_PURGE_ENABLED = False
+    assert msgpack_post(client, path, body, headers=headers).status_code == 404
+    assert book.stored() == before
+    settings.ETEBASE_ITEM_PURGE_ENABLED = True
+    settings.ETEBASE_HOSTED_ITEM_PURGE_SCOPE = "all"
+    assert msgpack_post(client, path, body, headers=headers).status_code == 200
+    assert book.revisions(uid) == [etag]
+
+
+def test_hosted_upload_prepared_before_a_purge_can_be_retried(client, account, monkeypatch, tmp_path, settings):
+    settings.ETEBASE_HOSTED_ITEM_PURGE_SCOPE = "all"
     owner, _, plans = account
     plans[owner.pk] = "premium"
     book = _use_clock(monkeypatch, Book(client, owner, tmp_path))
@@ -341,8 +376,8 @@ def test_hosted_upload_prepared_before_a_purge_can_be_retried(client, account, m
     def purge_after_preparing(items, collection):
         payloads = chunk_payloads(items, collection)
         assert payloads == {}, "the chunk still exists, so nothing is staged"
-        purged = routes.ItemPurgeIn(items=[routes.ItemDepIn(uid=uid, etag=etag)])
-        routes.item_purge(purged, book.col.uid, owner)
+        purged = routes.ItemPurgeIn(client="web-v1", items=[routes.ItemDepIn(uid=uid, etag=etag)])
+        routes.item_purge(purged, book.col.uid, owner, origin="https://app.silentsuite.io")
         return payloads
 
     with monkeypatch.context() as patch:

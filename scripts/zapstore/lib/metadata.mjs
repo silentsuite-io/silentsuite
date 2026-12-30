@@ -7,16 +7,17 @@
 // so no YAML emitter is needed.
 
 import { createHash } from 'node:crypto'
-import { copyFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, statSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
 export const APPROVED_SCREENSHOTS = [
-  '1-encrypted-sync.png',
-  '2-cross-platform-sync.png',
-  '3-calendar-contacts-tasks.png',
-  '4-collections-sharing.png',
-  '5-import-export.png',
-  '6-encryption-fingerprint.png',
+  '1-encrypted.png',
+  '2-everything.png',
+  '3-calendar.png',
+  '4-tasks.png',
+  '5-contacts.png',
+  '6-notes.png',
+  '7-devices.png',
 ]
 
 const REPO_RELATIVE = /^(?!\/)(?!.*\.\.)[A-Za-z0-9._\/-]+$/
@@ -29,7 +30,7 @@ export function loadTemplate(path) {
     if (!REPO_RELATIVE.test(path)) throw new Error(`template path is not repository-relative: ${path}`)
   }
   const names = template.images.map((p) => basename(p))
-  if (JSON.stringify(names) !== JSON.stringify(APPROVED_SCREENSHOTS)) throw new Error('template screenshots are not the six approved names in order')
+  if (JSON.stringify(names) !== JSON.stringify(APPROVED_SCREENSHOTS)) throw new Error('template screenshots are not the seven approved names in order')
   if (template.channel !== 'main') throw new Error('template channel must stay main unless a new channel policy is approved')
   for (const key of ['repository', 'website']) if (!/^https:\/\//.test(template[key])) throw new Error(`template ${key} must be https`)
   const text = JSON.stringify(template)
@@ -47,6 +48,8 @@ export function stageMedia({ template, sourceRoot, outDir }) {
   const stage = (relative) => {
     const from = resolve(sourceRoot, relative)
     const to = join(outDir, basename(relative))
+    // Blossom caps each image at 500,000 bytes. zsp sends events before files.
+    if (statSync(from).size > 500_000) throw new Error(`Zapstore image exceeds 500000 bytes: ${relative}`)
     copyFileSync(from, to)
     return { path: relative, localPath: to, sha256: sha256File(to), size: readFileSync(to).length }
   }

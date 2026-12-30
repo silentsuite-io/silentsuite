@@ -9,17 +9,18 @@ import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
 import { useTaskStore, type TaskMoveOutcome, type TaskSaveError } from '@/app/stores/use-task-store'
+import { useTakesWrites } from '@/app/hooks/use-takes-writes'
 import { useDomainInitializing, useTaskListsLoading } from '@/app/hooks/use-domain-initializing'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { useTaskListStore } from '@/app/stores/use-task-list-store'
+import { collectionPaused, currentUsage, useFreeSelection } from '@/app/lib/hosted-plan'
+import { useTaskListStore, type TaskList } from '@/app/stores/use-task-list-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { formatDate, formatEventTimeInput } from '@/app/lib/date'
 import { canWriteCollection, defaultWritableListId, findItemCollection } from '@/app/lib/collection-access'
-import { currentUsage, useFreeSelection } from '@/app/lib/hosted-plan'
-import { hasTaskRelation, listTakesMoves } from '@/app/lib/task-move'
+import { hasTaskRelation } from '@/app/lib/task-move'
 
 import { PullToRefresh } from '@/app/components/PullToRefresh'
 import { MobileAddButton } from '@/app/components/MobileAddButton'
@@ -27,15 +28,17 @@ import { usePhoneLayout } from '@/app/hooks/use-match-media'
 import { useCollectionMenu } from '@/app/components/collection-menu'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { EmptyState, TasksEmptyState } from '@/app/components/empty-state'
-import { ConfirmDialog } from '@/app/components/confirm-dialog'
+import { ConfirmDialog, DiscardDialog } from '@/app/components/confirm-dialog'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { useReminderTarget } from '@/app/lib/android-reminder-target'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { TaskDateInput } from './components/TaskDateInput'
 import { TimeInput } from '@/app/components/time-input'
 import { NotificationPrompt } from '@/app/components/notification-prompt'
+import { haptic } from '@/app/lib/haptics'
 import { isRepeatingTask, requiresTimedDue, taskAlarmBlocks, taskDatesPatch, taskReminder, taskTime, withTaskReminder } from '@/app/lib/task-dates'
 import type { Task, TaskStatus, Priority } from '@silentsuite/core'
 
@@ -424,6 +427,16 @@ function QuickDueControl({
   )
 }
 
+// Cached permissions allow creation only. Edits and moves still need live access.
+function useTakesNewTasks() {
+  const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
+  const free = useAuthStore((s) => s.hostedPlan === 'free')
+  const usage = useFreeSelection(() => currentUsage())
+  return useCallback((list: Pick<TaskList, 'id' | 'accessLevel' | 'offlineCreate'>) =>
+    (canWriteCollection(list) || (hasOfflineCopy && list.offlineCreate === true))
+      && !(free && collectionPaused(list.id, usage)), [hasOfflineCopy, free, usage])
+}
+
 function TaskQuickAdd() {
   const t = useTranslations('TasksWorkspace')
   const tp = useTranslations('TasksPage')
@@ -442,8 +455,9 @@ function TaskQuickAdd() {
   // Until the real lists arrive, writability is unknown: say "Loading…", not "Read-only mode".
   const listsLoading = useTaskListsLoading(taskLists)
 
-  // A new task never goes to a list shared read-only.
-  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId), [activeListId, taskLists])
+  // A new task never goes to a list shared read-only or paused on Free.
+  const takesNewTasks = useTakesNewTasks()
+  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesNewTasks), [activeListId, taskLists, takesNewTasks])
   const canWrite = canWriteAccount && defaultListId !== undefined
   const readOnlyTitle = listsLoading ? undefined : !canWriteAccount ? tp('subscriptionRequired') : tp('listReadOnly')
 
@@ -500,7 +514,7 @@ function TaskQuickAdd() {
         <button
           type="submit"
           disabled={!title.trim() || !canWrite || pending || dueDate === null}
-          className={`${!title.trim() ? 'max-md:invisible' : ''} rounded-lg bg-emerald-700 px-4 py-2 max-md:min-h-[44px] text-sm font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${canWrite ? 'hover:bg-emerald-800' : ''}`}
+          className={`${!title.trim() ? 'max-md:hidden' : ''} rounded-lg bg-emerald-700 px-4 py-2 max-md:min-h-[44px] text-sm font-medium text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${canWrite ? 'hover:bg-emerald-800' : ''}`}
           title={!canWrite ? readOnlyTitle : undefined}
         >
           {tp('add')}
@@ -553,8 +567,6 @@ function TaskDialog({
   const updateTask = useTaskStore((s) => s.updateTask)
   const moveTask = useTaskStore((s) => s.moveTask)
   const canWriteAccount = useAuthStore((s) => s.canWrite())
-  const hostedPlan = useAuthStore((s) => s.hostedPlan)
-  const usage = useFreeSelection(() => currentUsage())
   const taskLists = useTaskListStore((s) => s.lists)
   const activeListId = useTaskListStore((s) => s.activeListId)
   const titleRef = useRef<HTMLInputElement>(null)
@@ -567,8 +579,9 @@ function TaskDialog({
   useFocusTrap(dialogRef)
 
   // Only lists the account may write to are offered for a new task, and the default is one of them.
-  const writableLists = useMemo(() => taskLists.filter(canWriteCollection), [taskLists])
-  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId), [activeListId, taskLists])
+  const takesNewTasks = useTakesNewTasks()
+  const writableLists = useMemo(() => taskLists.filter(takesNewTasks), [taskLists, takesNewTasks])
+  const defaultListId = useMemo(() => defaultWritableListId(taskLists, activeListId, takesNewTasks), [activeListId, taskLists, takesNewTasks])
 
   const [title, setTitle] = useState(task?.title ?? '')
   const [description, setDescription] = useState(task?.description ?? '')
@@ -598,7 +611,8 @@ function TaskDialog({
   const canWrite = canWriteAccount && listWritable
   const readOnlyTitle = !canWriteAccount ? tp('subscriptionRequired') : tp('listReadOnly')
   // An edit offers the task's own list and every list it can move to.
-  const moveLists = taskLists.filter((list) => listTakesMoves(list, hostedPlan, usage))
+  const takesWrites = useTakesWrites()
+  const moveLists = taskLists.filter(takesWrites)
   const listOptions = mode === 'create' ? writableLists : moveLists
   const showLists = mode === 'create'
     || (canWrite && moveLists.length > 1 && moveLists.some((list) => list.id === currentListId))
@@ -609,7 +623,8 @@ function TaskDialog({
   const alarmsChanged = JSON.stringify(currentAlarms) !== JSON.stringify(taskAlarmBlocks(task))
   const startPresent = startDate === dateInputValue(task?.start_date) ? !!current?.start_date : !!startDate
   const timedStart = startPresent && requiresTimedDue(current)
-  const showTime = dueDate !== '' && (!repeating || dueTime !== '' || timedStart)
+  // Keep the input mounted while correcting a date, even for an incomplete time (null).
+  const showTime = dueDate !== '' && (dueTime !== '' || (dueDate !== null && (!repeating || timedStart)))
   // Untouched dates are omitted on save. Never require a guessed time just to rename a task.
   const dueEdited = dueDate !== dateInputValue(task?.due_date) || dueTime !== taskTime(task?.due_date, task?.due_ical)
   const datesValid = startDate !== null && dueDate !== null && (!dueDate || (dueTime !== null && (!timedStart || !dueEdited || !!dueTime)))
@@ -653,18 +668,34 @@ function TaskDialog({
   const close = useCallback(() => {
     if (!saving) onClose()
   }, [saving, onClose])
-  useAndroidOverlayBack(true, close, !saving)
+  // The list is left out for a new task: it can change by itself as the lists load.
+  const draft = JSON.stringify([title, description, startDate, dueDate, dueTime, reminder, priority, status,
+    percentComplete, location, url, categories, mode === 'edit' && selectedListId])
+  const [openedDraft] = useState(draft)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  // Escape, a click beside the form and Android Back are easily meant for something else.
+  const leave = useCallback(() => {
+    if (draft !== openedDraft && !saving) {
+      setConfirmDiscard(true)
+      return false
+    }
+    close()
+  }, [draft, openedDraft, saving, close])
+  useAndroidOverlayBack(true, leave, !saving)
+  useAndroidOverlayBack(confirmDiscard, () => setConfirmDiscard(false))
 
   useEffect(() => {
+    // The question handles its own Escape.
+    if (confirmDiscard) return
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') close()
+      if (e.key === 'Escape') leave()
       // While saving, every control is disabled and focus rests on the dialog itself; the shared
       // trap neither wraps nor cancels from there, so Tab must not move focus into the background.
       else if (e.key === 'Tab' && saving) e.preventDefault()
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [close, saving])
+  }, [leave, saving, confirmDiscard])
 
   // A failed save returns focus to the editable draft.
   useEffect(() => {
@@ -788,7 +819,7 @@ function TaskDialog({
   // inside it the dialog painted under the bottom nav and the nav stayed tappable.
   return createPortal(
     <>
-      <div className="fixed inset-0 z-[60] bg-black/40" aria-hidden="true" onClick={close} />
+      <div className="fixed inset-0 z-[60] bg-black/40" aria-hidden="true" onClick={leave} />
       <div className="fixed inset-0 z-[61] flex items-end justify-center sm:items-center sm:p-4">
         <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={mode === 'create' ? tp('newTaskTitle') : tp('editTaskTitle')} tabIndex={-1} className="flex w-full max-h-[90vh] flex-col pb-[var(--android-bottom,0px)] bg-[rgb(var(--background))] sm:max-w-lg sm:rounded-xl sm:border sm:border-[rgb(var(--border))] sm:shadow-xl rounded-t-2xl focus:outline-none">
           {/* Mobile drag handle */}
@@ -842,23 +873,23 @@ function TaskDialog({
             />
 
             {/* Dates */}
-            <div className="grid gap-3 sm:grid-cols-[2fr_3fr]">
+            <div className="grid gap-3">
               <label className="flex items-center gap-3">
                 <span className="sr-only">{tp('startDate')}</span>
                 <div className="flex flex-1 items-center gap-2">
-                  <span className="text-sm text-[rgb(var(--muted))]">{tp('start')}</span>
+                  <span className="min-w-12 text-sm text-[rgb(var(--muted))]">{tp('start')}</span>
                   <TaskDateInput
                     value={startDate}
                     onChange={setStartDate}
                     aria-label={tp('startDate')}
-                    containerClassName="flex-1"
+                    containerClassName="flex-1 basis-48"
                     className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                 </div>
               </label>
               <div className="flex items-center gap-3">
-                <div className="flex flex-1 items-center gap-2">
-                  <span className="text-sm text-[rgb(var(--muted))]">{tp('due')}</span>
+                <div className="flex flex-1 flex-wrap items-center gap-2">
+                  <span className="min-w-12 text-sm text-[rgb(var(--muted))]">{tp('due')}</span>
                   <TaskDateInput
                     value={dueDate}
                     onChange={(day) => {
@@ -867,7 +898,7 @@ function TaskDialog({
                       if (day === '') setDueTime((time) => time ?? '')
                     }}
                     aria-label={tp('dueDate')}
-                    containerClassName="flex-1"
+                    containerClassName="flex-1 basis-48"
                     className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                   {showTime && (
@@ -1064,6 +1095,7 @@ function TaskDialog({
           </div>
         </div>
       </div>
+      {confirmDiscard && <DiscardDialog onConfirm={close} onCancel={() => setConfirmDiscard(false)} />}
     </>,
     document.body,
   )
@@ -1335,7 +1367,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
         {/* Checkbox */}
         <button
           type="button"
-          onClick={() => canWrite && toggleComplete(task.id)}
+          onClick={() => { if (!canWrite) return; haptic(task.completed ? 'selection' : 'tap'); toggleComplete(task.id) }}
           disabled={!canWrite}
           className={`max-md:min-h-[44px] max-md:min-w-[44px] flex shrink-0 items-center justify-center ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
           aria-label={task.completed ? tp('markIncomplete') : tp('markComplete')}
@@ -1462,6 +1494,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             {requiresTimedDue(task) && !taskTime(task.due_date, task.due_ical) ? (
               <button type="button" className="text-xs underline" disabled={!canWrite}
                 title={canWrite ? undefined : readOnlyTitle} onClick={() => onEdit(task)}>
+                {task.due_date && <span className="sr-only">{tp('taskDueDate')} </span>}
                 {task.due_date ? formatDate(task.due_date, 'system', { dateStyle: 'medium' }) : tp('taskDueDate')}
               </button>
             ) : (
@@ -1543,13 +1576,13 @@ function TaskSkeleton() {
 
 export default function TasksPage() {
   const t = useTranslations('Collections')
-  const android = useTranslations('AndroidSettings')
   const navigation = useTranslations('Navigation')
   const taskText = useTranslations('TasksWorkspace')
   const tp = useTranslations('TasksPage')
   const canWriteAccount = useAuthStore((s) => s.canWrite())
   // A new task needs a list the account may write to.
-  const hasWritableList = useTaskListStore((s) => s.lists.some(canWriteCollection))
+  const takesNewTasks = useTakesNewTasks()
+  const hasWritableList = useTaskListStore((s) => s.lists.some(takesNewTasks))
   const canWrite = canWriteAccount && hasWritableList
   const tasks = useTaskStore((s) => s.tasks)
   const isLoading = useDomainInitializing('tasks') && tasks.length === 0
@@ -1557,12 +1590,12 @@ export default function TasksPage() {
   // unfinished load (for example offline with nothing cached) the account may still have tasks.
   const tasksLoaded = useEtebaseStore((s) => s.domainLoadState.tasks === 'loaded')
   const isOnline = useSyncStore((s) => s.isOnline)
-  // Edits to existing tasks are kept offline only with the offline copy on, and once a list is writable.
   const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const taskLists = useTaskListStore((s) => s.lists)
   const listsLoading = useTaskListsLoading(taskLists)
   const [showDialog, setShowDialog] = useState(false)
   const [editTask, setEditTask] = useState<Task | null>(null)
+  useReminderTarget('tasks', ({ id }) => setEditTask(useTaskStore.getState().tasks.find(task => task.id === id) ?? null))
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   useCollectionMenu('tasks', () => setCollectionSheetOpen(true))
   const phone = usePhoneLayout()
@@ -1609,7 +1642,7 @@ export default function TasksPage() {
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          {isAndroidBundle ? android('offline') : tp(hasOfflineCopy && canWrite ? 'offlineWithCopy' : 'offline')}
+          {!hasOfflineCopy ? tp('offline') : canWrite ? tp('offlineWithCopy') : navigation('offline')}
         </div>
       )}
 

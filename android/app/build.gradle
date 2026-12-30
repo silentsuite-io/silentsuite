@@ -23,8 +23,8 @@ android {
         minSdkVersion 29
         targetSdkVersion 36
 
-        versionCode 47
-        versionName "0.6.1-beta"
+        versionCode 48
+        versionName "0.6.2-beta"
 
         buildConfigField "boolean", "customCerts", "true"
     }
@@ -287,6 +287,7 @@ dependencies {
     // JSON parser for ProblemReport assertions only; the app's own code does not use Gson.
     testImplementation 'com.google.code.gson:gson:2.13.2'
     testImplementation "com.squareup.okhttp3:mockwebserver:$okhttp3Version"
+    testImplementation "com.squareup.okhttp3:okhttp-tls:$okhttp3Version"
     // Compile-time supertypes of the connector's decryption class; the same version the connector brings.
     testImplementation 'com.google.crypto.tink:tink:1.24.0'
     // Comparison oracle for NoteMetaCodec, unit tests only: not in the APK and not on the app or androidTest classpaths.

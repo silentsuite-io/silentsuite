@@ -1,4 +1,13 @@
 import type { DateFormat, FirstDayOfWeek } from '@silentsuite/core'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+
+// Clamp the 31st instead of skipping a shorter month.
+export function addMonths(date: Date, months: number): Date {
+  const next = new Date(date)
+  next.setMonth(next.getMonth() + months + 1, 0)
+  next.setDate(Math.min(date.getDate(), next.getDate()))
+  return next
+}
 
 function pad(n: number) {
   return String(n).padStart(2, '0')
@@ -88,7 +97,9 @@ export function getWeekNumber(date: Date, firstDay: FirstDayOfWeek): number {
  */
 export function formatLocale(appLocale: string): string | undefined {
   if (typeof navigator === 'undefined' || !navigator.language) return appLocale
-  return navigator.language.split('-')[0]!.toLowerCase() === appLocale ? undefined : appLocale
+  if (navigator.language.split('-')[0]!.toLowerCase() !== appLocale) return appLocale
+  // Android's page follows the app's language, but its own format can stay in the phone's.
+  return isAndroidBundle ? navigator.language : undefined
 }
 
 // ── Cached Intl formatters ──

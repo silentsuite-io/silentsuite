@@ -202,19 +202,15 @@ class SchedulingDiagnosticsContractTest {
     }
 
     @Test
-    fun boundedReportIsReachableFromExistingAdvancedSettings() {
-        val preferences = File(main, "res/xml/settings_advanced.xml").readText()
-        val strings = File(main, "res/values/strings.xml").readText()
-        val settings = File(main, "java/io/silentsuite/sync/ui/AppSettingsActivity.kt").readText()
-        val debugInfo = File(main, "java/io/silentsuite/sync/ui/DebugInfoActivity.kt").readText()
+    fun boundedReportIsReachableFromTheLoggingScreenAndTheWebSettings() {
+        val layout = File(main, "res/layout/activity_logging_controls.xml").readText()
+        val logging = File(main, "java/io/silentsuite/sync/ui/LoggingControlsActivity.kt").readText()
+        val webReports = File(main, "java/io/silentsuite/sync/ui/webapp/WebReports.kt").readText()
 
-        assertTrue(preferences.contains("""android:key="show_debug_info""""))
-        assertTrue(preferences.contains("""android:key="show_scheduling_diagnostics""""))
-        assertTrue(preferences.contains("""android:title="@string/app_settings_scheduling_diagnostics""""))
-        assertTrue(strings.contains("""<string name="app_settings_scheduling_diagnostics">"""))
-        assertTrue(settings.contains("""requirePreference<Preference>("show_scheduling_diagnostics")"""))
-        assertTrue(settings.contains("DebugInfoActivity.newSchedulingIntent("))
-        assertTrue(debugInfo.contains("fun newSchedulingIntent("))
+        assertTrue(layout.contains("@string/app_settings_show_debug_info"))
+        assertTrue(layout.contains("@string/app_settings_scheduling_diagnostics"))
+        assertTrue(logging.contains("diagnostics.showScheduling(it)"))
+        assertTrue(webReports.contains("\"scheduling\" -> SchedulingDiagnostics.report(app)"))
     }
 
     @Test
@@ -254,7 +250,7 @@ class SchedulingDiagnosticsContractTest {
                 setOf(
                         "ACCESS_NETWORK_STATE", "ACCESS_WIFI_STATE", "INTERNET",
                         "READ_SYNC_SETTINGS", "READ_SYNC_STATS", "WRITE_SYNC_SETTINGS",
-                        "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "POST_NOTIFICATIONS",
+                        "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "POST_NOTIFICATIONS", "VIBRATE",
                         "SCHEDULE_EXACT_ALARM", "RECEIVE_BOOT_COMPLETED",
                         "AUTHENTICATE_ACCOUNTS", "GET_ACCOUNTS", "MANAGE_ACCOUNTS",
                         "WRITE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE",

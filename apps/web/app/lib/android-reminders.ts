@@ -14,7 +14,7 @@ function wall(date: Date) {
   return local.toISOString().slice(0, -1)
 }
 
-async function digest(key: string) {
+export async function digest(key: string) {
   const bytes = await crypto.subtle.digest('SHA-256', encoder.encode(key))
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
 }

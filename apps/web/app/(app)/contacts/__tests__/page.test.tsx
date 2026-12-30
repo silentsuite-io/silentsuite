@@ -779,6 +779,19 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
     window.history.back()
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New Contact' })).toBeNull())
 
+    // Back asks about a typed contact, and asks again after it was kept.
+    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Given name' }), { target: { value: 'Grace' } })
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
+    for (const answer of ['Cancel', 'Discard']) {
+      window.history.back()
+      const question = await screen.findByRole('dialog', { name: 'Discard contact?' })
+      await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(2))
+      fireEvent.click(within(question).getByRole('button', { name: answer }))
+      await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays ?? []).toHaveLength(answer === 'Cancel' ? 1 : 0))
+    }
+    expect(screen.queryByRole('dialog', { name: 'New Contact' })).toBeNull()
+
     fireEvent.click(screen.getByText('Ada'))
     expect(document.querySelector(`img[src="${photoUrl}"]`)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Change photo' })).toBeNull()

@@ -159,6 +159,13 @@
             android:text="@string/post_login_creating_body"
             android:textAppearance="@style/TextAppearance.AppTheme.FirstRun.Body" />
 
+        <ProgressBar
+            android:id="@+id/setup_progress"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/spacing_24"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/setup_integration_details"
             android:layout_width="match_parent"

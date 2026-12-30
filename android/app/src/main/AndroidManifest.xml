@@ -26,6 +26,9 @@
     <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Lets the bundled web app use navigator.vibrate for haptic feedback.
+         Normal permission, no runtime prompt. -->
+    <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
@@ -237,12 +240,6 @@
             android:theme="@style/AppTheme.NoActionBar"/>
 
         <activity
-            android:name=".ui.account.AccountActivity"
-            android:label="@string/app_name"
-            android:exported="false"
-            android:theme="@style/AppTheme.Material3.NoActionBar" />
-
-        <activity
             android:name=".ui.HomeActivity"
             android:exported="false"
             android:theme="@style/AppTheme.Material3.NoActionBar" />
@@ -259,12 +256,15 @@
             </intent-filter>
         </activity-alias>
 
-        <activity
-            android:name=".ui.AboutActivity"
-            android:exported="false"
-            android:label="@string/app_name"
-            android:theme="@style/AppTheme.Material3.NoActionBar"
-            android:parentActivityName=".ui.HomeActivity"/>
+        <!-- Notifications of earlier versions can still name these removed screens. HomeActivity opens their page instead. -->
+        <activity-alias
+            android:name=".ui.AppSettingsActivity"
+            android:targetActivity=".ui.HomeActivity"
+            android:exported="false" />
+        <activity-alias
+            android:name=".ui.etebase.CollectionActivity"
+            android:targetActivity=".ui.HomeActivity"
+            android:exported="false" />
 
         <activity
             android:name=".syncadapter.SyncNotification$NotificationHandlerActivity"
@@ -272,16 +272,22 @@
             android:theme="@style/Theme.Transparent" />
 
         <activity
-            android:name=".ui.AppSettingsActivity"
+            android:name=".ui.LoggingControlsActivity"
             android:exported="false"
-            android:label="@string/app_settings"
-            android:parentActivityName=".ui.HomeActivity"/>
+            android:label="@string/app_settings_debug"
+            android:theme="@style/AppTheme.Material3.FirstRun" />
 
         <activity
-            android:name=".ui.report.ReportProblemActivity"
+            android:name=".ui.ClientCertificateActivity"
             android:exported="false"
-            android:label="@string/report_problem_title"
-            android:parentActivityName=".ui.AppSettingsActivity"/>
+            android:label="@string/app_settings_client_certificate"
+            android:theme="@style/AppTheme.Material3" />
+
+        <activity
+            android:name=".ui.UnsyncedNotesActivity"
+            android:theme="@style/AppTheme.Material3.FirstRun"
+            android:exported="false"
+            android:label="@string/settings_unsynced_notes" />
 
         <activity android:name=".ui.PermissionsActivity"
             android:exported="false"
@@ -313,38 +319,11 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".externalcaldav.ReplicaStatusActivity" android:exported="false" />
-
-        <activity
-            android:name=".ui.etebase.CollectionActivity"
-            android:exported="false"
-            android:theme="@style/AppTheme.Material3"
-            />
-        <activity
-            android:name=".ui.notes.NotesActivity"
-            android:exported="false"
-            android:label="@string/notes_title"
-            android:theme="@style/AppTheme.Material3"
-            />
         <activity
             android:name=".ui.setup.PostLoginSetupActivity"
             android:exported="false"
             android:label="@string/post_login_setup_title"
             android:theme="@style/AppTheme.Material3.FirstRun" />
-        <activity
-            android:name=".ui.etebase.InvitationsActivity"
-            android:exported="false"
-            android:theme="@style/AppTheme.Material3"
-            />
-        <activity
-            android:name=".ui.importlocal.ImportActivity"
-            android:exported="false"
-            android:theme="@style/AppTheme.Material3"
-            />
-        <activity
-            android:name=".ui.AccountSettingsActivity"
-            android:exported="false"
-            />
         <activity
             android:name=".ui.ChangeEncryptionPasswordActivity"
             android:exported="false"
@@ -354,8 +333,8 @@
         <activity
             android:name=".ui.DebugInfoActivity"
             android:exported="false"
-            android:label="@string/debug_info_title">
-        </activity>
+            android:label="@string/debug_info_title"
+            android:theme="@style/AppTheme.Material3.NoActionBar" />
 
         <activity
             android:name=".ui.WebViewActivity"
@@ -363,27 +342,29 @@
             />
         <activity
             android:name=".ui.webapp.WebSignInActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|fontScale|density|locale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|assetsPaths|fontScale|density|locale|layoutDirection"
             android:exported="false"
+            android:label="@string/login_title"
+            android:theme="@style/AppTheme.Material3.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.webapp.WebAppActivity"
             android:exported="false"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|assetsPaths|fontScale|density|locale|layoutDirection"
             android:theme="@style/AppTheme.NoActionBar"
             android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".ui.webapp.DeviceSignOutActivity"
             android:exported="false"
-            android:theme="@style/AppTheme.Material3" />
+            android:theme="@style/AppTheme.Material3.NoActionBar" />
         <activity
             android:name=".ui.webapp.WebRecoveryActivity"
             android:exported="false"
-            android:theme="@style/AppTheme.Material3" />
+            android:theme="@style/AppTheme.Material3.FirstRun" />
         <activity
             android:name=".ui.webapp.WebCalendarChoiceActivity"
             android:exported="false"
-            android:theme="@style/AppTheme.Material3" />
+            android:theme="@style/AppTheme.Material3.NoActionBar" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -394,8 +375,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/log_paths" />
         </provider>
+        <!-- Its own task: left with Home, it must not stay on top of the app. -->
         <activity android:name=".widgets.WidgetOptionsActivity" android:exported="false"
-            android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
+            android:taskAffinity="" android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
         <activity android:name=".widgets.SuiteActionActivity" android:exported="false"
             android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
         <service android:name=".widgets.SuiteWidgetService" android:exported="false"

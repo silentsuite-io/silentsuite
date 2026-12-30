@@ -41,7 +41,7 @@ For a connected booking destination, the provider receives a plain booking event
 
 ## Stop Sharing
 
-Under **Settings → Sharing → Apps and people**, find the share under **Existing shares**. If the list is empty, select **List shares**. Choose **Revoke** next to the recipient, then confirm with **Revoke access**. Repeat for each share you want to stop. Revoke your shares before you use **Delete my account**, which does not revoke them.
+Under **Settings → Sharing → Apps and people**, find the share under **Existing shares**. If the list is empty, select **List shares**. Choose **Revoke** next to the recipient, then confirm with **Revoke access**. Repeat for each share you want to stop. If **Delete my account** asks you to type DELETE, revoke your shares first. That action leaves them active. If it asks for an email code and your password, erasure revokes access. Recipients may still have copies they downloaded.
 
 ## Create a Share
 

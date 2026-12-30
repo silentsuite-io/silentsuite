@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => {
     firstDayOfWeek: 'monday' as const,
     dayStartHour: 7,
     dayEndHour: 23,
+    hapticFeedback: true as boolean | null,
   }
   const calendar = {
     _setCustomComponentFn: () => {},
@@ -190,6 +191,7 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.preferencesState.hapticFeedback = true
   mocks.latestConfig = undefined
   mocks.projectedSegment = true
   mocks.calendarState.currentView = 'week'
@@ -331,6 +333,7 @@ describe('CalendarGrid timed-event integration', () => {
   it.each([
     ['en', '12h', 'en-US'], ['de', '12h', 'en-US'], ['it', '12h', 'en-US'],
     ['en', '24h', 'en-GB'], ['de', '24h', 'de-DE'], ['it', '24h', 'it-IT'],
+    ['ru', '24h', 'ru-RU'], ['ru', '12h', 'en-US'],
   ] as const)('picks the Schedule-X locale for %s with %s time', (appLocale, timeFormat, expected) => {
     expect(scheduleXLocaleFor(appLocale, timeFormat)).toBe(expected)
   })
@@ -410,14 +413,21 @@ describe('CalendarGrid timed-event integration', () => {
     expect(mocks.calendarState.setSelectedEvent).not.toHaveBeenCalled()
   })
 
-  it('opens the selected week on the phone without changing the desktop view', () => {
+  it.each(['onClickDate', 'onClickPlusEvents'])('opens the selected week on the phone via %s without changing the desktop view', (callback) => {
     const openWeek = vi.fn()
     render(<CalendarGrid events={[]} displayView="month" onOpenWeek={openWeek} />)
     expect(mocks.latestConfig?.defaultView).toBe('month-grid')
-    act(() => mocks.latestConfig?.callbacks.onClickDate(Temporal.PlainDate.from('2026-07-18')))
+    act(() => mocks.latestConfig?.callbacks[callback](Temporal.PlainDate.from('2026-07-18')))
     expect(mocks.calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2026, 6, 18))
     expect(openWeek).toHaveBeenCalledOnce()
     expect(mocks.calendarState.setCurrentView).not.toHaveBeenCalled()
+  })
+
+  it('opens the matching week from a desktop month overflow count', () => {
+    render(<CalendarGrid events={[]} displayView="month" />)
+    act(() => mocks.latestConfig?.callbacks.onClickPlusEvents(Temporal.PlainDate.from('2027-01-03')))
+    expect(mocks.calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2027, 0, 3))
+    expect(mocks.calendarState.setCurrentView).toHaveBeenCalledWith('week')
   })
 
   it('pushes live timezone and view changes through the Schedule-X signals', async () => {
@@ -763,7 +773,7 @@ describe('CalendarGrid timed-event integration', () => {
       })
       act(() => vi.advanceTimersByTime(500))
       expect(document.body.classList.contains('is-drag-moving')).toBe(true)
-      expect(navigator.vibrate).toHaveBeenCalledWith(50)
+      expect(navigator.vibrate).toHaveBeenCalledWith(30)
 
       fireEvent.touchMove(target, {
         touches: [{ clientX: 25, clientY: 1590, target }],

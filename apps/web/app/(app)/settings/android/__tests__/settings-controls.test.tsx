@@ -1,7 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { setImportTarget, takeImportTarget } from '@/app/lib/collection-link'
 import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { AndroidSettingsControls } from '../settings-controls'
 import { androidSettingsTopic } from '../settings-list'
 import { acceptGuideOffer, takeGuideOffer } from '@/app/lib/android-guide-offer'
@@ -15,6 +16,7 @@ import {
   type AndroidSettingsRequest,
   type AndroidSettingsResult,
 } from '@/app/lib/android-settings-channel'
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { publishAndroidNotesOwner, androidDomainVisible, runAndroidDomainWrite } from '@/app/lib/android-presentation'
@@ -46,7 +48,7 @@ const account: AndroidAccountSettings = {
   widgetsEnabled: false, calendarWidgetsAvailable: true, newSync: 'off',
   integrations: { calendar: integration, contacts: integration, tasks: integration },
   syncInterval: -1, syncWifiOnly: false, hasLegacyWifiNetwork: false,
-  canRecoverDeletedContacts: false, hasUnsyncedNotes: false, canRemoveAccount: true,
+  hasUnsyncedNotes: false, canRemoveAccount: true,
 }
 
 class FakeBridge extends EventTarget {
@@ -164,6 +166,49 @@ describe('Android Settings', () => {
     await waitFor(() => expect(screen.queryByText(/Last synced ·/)).toBeNull())
     expect(screen.queryByText('Check your connection')).toBeNull()
     expect(screen.queryByRole('link', { name: 'Calendars' })).toBeNull()
+  })
+
+  it('shows pending local edits separately from queued Notes work and the automatic network rule', async () => {
+    let details: NonNullable<AndroidAccountSettings['repairs']> = {
+      ...repairs, pendingNotes: 2,
+      notesStatus: { label: 'SYNCED', held: 'savedWifi', lastSuccessAt: 1740000000000 },
+    }
+    repairBridge(() => ({ ...healthy, repairs: details, notesEnabled: true, hasUnsyncedNotes: true }))
+    await screen.findByText('A saved Wi-Fi name is blocking automatic sync.')
+    expect(screen.getByText('2 notes have unsynced changes on this device.')).toBeVisible()
+    expect(screen.queryByText('Synced')).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Sync interval' })).toHaveLength(1)
+    details = { ...repairs, pendingNotes: null, notesStatus: { label: 'QUEUED', lastSuccessAt: null } }
+    window.dispatchEvent(new Event('systemsyncchange'))
+    await screen.findByText('Sync queued')
+    expect(screen.getByText(/Couldn’t check for unsynced Notes/)).toBeVisible()
+    expect(screen.queryByText(/saved Wi-Fi name/)).toBeNull()
+    expect(screen.queryByText(/2 notes have/)).toBeNull()
+  })
+
+  it('keeps recovery reachable without claiming a native sync result for the web editor', async () => {
+    vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
+    repairBridge(() => ({ ...healthy, notesEditor: 'web', notesEnabled: false, hasUnsyncedNotes: true,
+      repairs: { ...repairs, pendingNotes: 1, notesStatus: { label: 'SYNCED', lastSuccessAt: null } } }))
+    await screen.findByText('1 note has unsynced changes on this device.')
+    expect(screen.getByRole('link', { name: 'Notes' })).toHaveAttribute('href', '/settings/android/#notes')
+    expect(screen.queryByText('Synced')).toBeNull()
+  })
+
+  it('distinguishes the last failed run from a recovered issue even after a clock change', async () => {
+    let recovered = false
+    repairBridge(() => ({ ...healthy, integrations: { ...healthy.integrations, calendar: {
+      ...integration, availability: recovered ? 'permissionRequired' : 'ready',
+      status: { label: recovered ? 'SYNCED' : 'NETWORK', lastSuccessAt: 1740000000000,
+        lastIssue: { at: 1740001000000, reason: 'NETWORK', recovered } },
+    } } }))
+    await screen.findByText(/Last sync issue · Connection/)
+    expect(screen.getByText(/Last synced ·/)).toBeVisible()
+    recovered = true
+    window.dispatchEvent(new Event('systemsyncchange'))
+    await screen.findByText(/Resolved sync issue · Connection/)
+    expect(screen.queryByText('Synced')).toBeNull()
+    expect(screen.queryByText(/Last sync issue ·/)).toBeNull()
   })
 
   it('requests one device sync alongside the app refresh', async () => {
@@ -350,6 +395,53 @@ describe('Android Settings', () => {
     await waitFor(() => expect(bridge.commands.length).toBeGreaterThan(count))
   })
 
+  it.each([true, false, undefined])('offers device sign-in only when Android allows it (%s)', async canSignInAgain => {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, canSignInAgain } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('account')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Switch account' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled()
+    if (!canSignInAgain) {
+      expect(screen.queryByRole('button', { name: 'Sign in again' })).toBeNull()
+      return
+    }
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in again' })) })
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'openSignInAgain', args: {} })
+    expect(bridge.commands.at(-1)?.args).toEqual({})
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+
+  it('hands sign-out in Account to the one question Android asks', async () => {
+    let refuse = true
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : null
+      if (command.operation === 'reviewDeviceSignOut' && refuse) {
+        return bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+      }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('account')
+    const signOut = screen.getByRole('button', { name: 'Sign out' })
+    await waitFor(() => expect(signOut).toBeEnabled())
+    const previousState = window.history.state
+    fireEvent.click(signOut)
+    expect(screen.getByRole('dialog', { name: 'Sign out' })).toHaveTextContent('Checking for unsynced changes…')
+    expect(await screen.findByRole('alert')).toHaveTextContent('This control is unavailable')
+    refuse = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    // The count of the page was not readable here, so Android is told that it is unknown.
+    expect(bridge.commands.filter(command => command.operation === 'reviewDeviceSignOut').map(command => command.args.webCount)).toEqual([-1, -1])
+    await waitFor(() => expect(window.history.state).toEqual(previousState))
+  })
+
   it('keeps native controls disabled without a negotiated channel', () => {
     const view = renderSettings()
     expect(screen.getByText('Android controls are unavailable.')).toBeInTheDocument()
@@ -359,10 +451,12 @@ describe('Android Settings', () => {
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled()
   })
 
-  function installTransfers(ready: AndroidSettingsResult<'readTransfers'>['ready']) {
+  function installTransfers(ready: AndroidSettingsResult<'readTransfers'>['ready'],
+    status: AndroidSettingsResult<'readGuideStatus'> = { state: 'idle' }) {
     const bridge = new FakeBridge(command => {
       const result = command.operation === 'readDeviceSettings' ? device
         : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true }
+          : command.operation === 'readGuideStatus' ? status
           : command.operation === 'readTransfers' ? {
             ready, more: !command.args.offset,
             collections: command.args.offset
@@ -376,17 +470,56 @@ describe('Android Settings', () => {
     return bridge
   }
 
+  it('backs out of a running file import one level at a time without leaving transfers', async () => {
+    const id = 'a525d941-3a65-45df-9298-6285e807c280'
+    window.history.replaceState({}, '', '/settings/')
+    window.history.pushState({}, '', '/settings/android/#transfers')
+    const url = window.location.href
+    expect(acceptGuideOffer(bumpAccountEpoch())).toBe(true)
+    const bridge = installTransfers(['calendar'], { state: 'running', id, done: 1, total: 2 })
+    fireEvent.click(await screen.findByText('From a file'))
+    fireEvent.click(screen.getByText('Import calendars · ICS'))
+    await screen.findByText(/Copying/)
+    await waitFor(() => expect(window.history.state?.silentsuiteAndroidOverlays).toHaveLength(3))
+    window.history.back()
+    await screen.findByText('Import calendars · ICS')
+    expect(bridge.commands.at(-1)).toMatchObject({
+      operation: 'decideGuide', args: { type: 'calendar', file: true, id, choice: 'cancel' },
+    })
+    window.history.back()
+    await screen.findByText('From an account on this phone')
+    window.history.back()
+    await screen.findByText('Get started')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(window.location.href).toBe(url)
+  })
+
   it('opens the guide once even if two presentation reads overlap and keeps transfer tools after dismissal', async () => {
     const epoch = bumpAccountEpoch()
     expect(acceptGuideOffer(epoch)).toBe(true)
     expect(acceptGuideOffer(epoch)).toBe(false)
     installTransfers(['calendar'])
-    expect(await screen.findByText('Import calendars')).toBeVisible()
+    expect(await screen.findByText('Bring your data')).toBeVisible()
     fireEvent.click(screen.getByText('Not now'))
     expect(await screen.findByText('Family')).toBeVisible()
     expect(takeGuideOffer(epoch)).toBe(false)
     fireEvent.click(screen.getByText('Get started'))
+    fireEvent.click(screen.getByText('From an account on this phone'))
     expect(screen.getByText('Import contacts')).toBeVisible()
+  })
+
+  it('opens the import of the collection its own page chose, once and only with Android sync', async () => {
+    setImportTarget({ type: 'calendar', uid: 'cal9', name: 'Work' })
+    const view = installTransfers(['calendar'])
+    fireEvent.click(await screen.findByText('Back to transfers'))
+    expect(await screen.findByText('Family')).toBeVisible()
+    expect(view.commands.some(command => command.operation === 'importCollection' && command.args.uid === 'cal9')).toBe(false)
+    expect(takeImportTarget()).toBeNull()
+    cleanup()
+    setImportTarget({ type: 'contacts', uid: 'book', name: 'Friends' })
+    installTransfers(['calendar'])
+    expect(await screen.findByText('Family')).toBeVisible()
+    expect(screen.queryByText('Back to transfers')).toBeNull()
   })
 
   it('discards a pending offer on account change', async () => {
@@ -396,7 +529,7 @@ describe('Android Settings', () => {
     expect(acceptGuideOffer(epoch)).toBe(false)
     installTransfers([])
     expect(await screen.findByText('Get started')).toBeVisible()
-    expect(screen.queryByText('Import calendars')).toBeNull()
+    expect(screen.queryByText('Bring your data')).toBeNull()
   })
 
   it('asks for no transfer list with the web app home disabled', async () => {
@@ -420,8 +553,18 @@ describe('Android Settings', () => {
     expect(reads()).toBe(1)
     fail = false
     fireEvent.click(retry)
-    expect(await screen.findByText(/ZIP unavailable/)).toBeVisible()
+    expect(await screen.findByText('Exports need Android sync.')).toBeVisible()
     expect(reads()).toBe(2)
+  })
+
+  it('adds a type whose first sync ends while the page is open', async () => {
+    const ready: AndroidSettingsResult<'readTransfers'>['ready'] = ['calendar', 'contacts']
+    installTransfers(ready)
+    expect(await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')).toBeVisible()
+    ready.push('tasks')
+    fireEvent(window, new Event('systemsyncchange'))
+    expect(await screen.findByRole('button', { name: /ZIP/ })).toBeVisible()
+    expect(screen.queryByText(/ZIP unavailable/)).toBeNull()
   })
 
   it('withholds partial ZIPs and limits read-only collections to export', async () => {
@@ -441,8 +584,18 @@ describe('Android Settings', () => {
     expect(await screen.findByRole('group', { name: 'Family' })).toBeVisible()
   })
 
+  it('keeps source selection in Transfers without starting a copy or opening a provider', async () => {
+    const bridge = installTransfers(['calendar'])
+    fireEvent.click(await screen.findByRole('button', { name: 'Import' }))
+    expect(await screen.findByRole('button', { name: 'From a file (ICS)' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'From an account on this phone' })).toBeVisible()
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'readGuideStatus', args: { type: 'calendar', uid: 'cal1' } })
+    expect(bridge.commands.some(command => command.operation === 'importCollection')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Back to transfers' }))
+    expect(await screen.findByRole('group', { name: 'Family' })).toBeVisible()
+  })
+
   it.each([
-    ['Import', 'importCollection', { type: 'calendar', uid: 'cal1' }],
     ['Export', 'exportData', { type: 'calendar', uid: 'cal1' }],
     ['Contacts (VCF)', 'exportData', { type: 'contacts' }],
     ['Tasks (ICS)', 'exportData', { type: 'tasks' }],
@@ -459,31 +612,353 @@ describe('Android Settings', () => {
     expect(launches[0].args).toEqual(args)
   })
 
-  it.each([
-    ['Report a problem', 'reportProblem'],
-    ['Feature request', 'requestFeature'],
-    ['Debug info', 'openDebugInfo'],
-    ['Credits and licenses', 'openLicenses'],
-  ])('opens %s without passing any report data', async (label, operation) => {
+  const preview = '1cbdac1d-b7c7-4665-89d7-6aa745cbcdb0'
+  it('reviews current and recovered failures without letting the page supply sync evidence', async () => {
+    const ticket = 'e688ca09-b45f-4c12-930f-184a3f237dcb'
+    const failures = [{ ticket, service: 'calendar', recent: false }, { ticket: preview, service: 'notes', recent: true }]
     const bridge = new FakeBridge(command => {
       const result = command.operation === 'readDeviceSettings' ? device
-        : command.operation === 'readAccountSettings' ? account : null
+        : command.operation === 'readAccountSettings' ? { ...healthy, repairs: { ...repairs, failures } }
+        : command.operation === 'readReportPreview' ? command.args.offset === 0
+          ? { preview, text: 'Diagnostics', more: true } : { preview, text: 'Reviewed history', history: true, more: false }
+        : command.operation === 'useReport' ? { status: 'copied' } : null
       bridge.reply({ version: 1, id: command.id, ok: true, result })
     })
     install(bridge)
-    if (operation === 'openDebugInfo') renderSettings('diagnostics')
-    else {
-      renderSettings('help')
-      expect(await screen.findByText('0.5.26-beta')).toBeVisible()
-      expect(screen.getByRole('link', { name: 'Guide' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/apps/android')
-      expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/faq')
-      expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('rel', 'noreferrer')
-      expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/silentsuite-io/silentsuite')
+    renderSettings()
+    await screen.findByText('Report recent failure · Notes')
+    fireEvent.click(screen.getByRole('button', { name: 'Report this failure · Calendar' }))
+    await screen.findByText('Reviewed history')
+    expect(screen.getByLabelText('Summary')).toHaveValue('Calendar sync failed')
+    expect(screen.getByLabelText('Description (optional)')).not.toBeRequired()
+    expect(bridge.commands.at(-1)?.args).toEqual({ scope: 'report', preview, offset: 11, failure: ticket })
+    fireEvent.click(screen.getByRole('switch', { name: 'Include diagnostic info' }))
+    expect(screen.getByText('Reviewed history')).toBeVisible()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })) })
+    expect(bridge.commands.at(-1)?.args).toEqual({ preview, action: 'copy', kind: 'problem',
+      summary: 'Calendar sync failed', description: '', email: '', include: false, includeSync: true })
+    fireEvent.click(screen.getByRole('switch', { name: 'Include this sync failure and recent sync history' }))
+    expect(screen.queryByText('Reviewed history')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Copy' })) })
+    expect(bridge.commands.at(-1)?.args).toMatchObject({ includeSync: false })
+  })
+
+  function installReports() {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readReportPreview' ? command.args.offset === 0
+          ? { preview, text: 'Frozen ', more: true } : { preview, text: 'snapshot', more: false }
+        : command.operation === 'useReport' && command.args.action === 'send' ? { status: 'unconfirmed' }
+        : command.operation === 'useReport' || command.operation === 'useDebugInfo'
+          ? { status: command.args.action === 'copy' ? 'copied' : 'opened' } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    return bridge
+  }
+
+  it('keeps Help links and opens credits without a report', async () => {
+    const bridge = installReports()
+    renderSettings('help')
+    expect(await screen.findByText('0.5.26-beta')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Guide' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/apps/android')
+    expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/faq')
+    expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('rel', 'noreferrer')
+    expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/silentsuite-io/silentsuite')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Credits and licenses' })) })
+    expect(bridge.commands[2]).toMatchObject({ operation: 'readCredits', args: {} })
+  })
+
+  it('keeps edits after a failed focus refresh and dismisses on account mismatch', async () => {
+    let refresh: 'ok' | 'failed' | 'stale' = 'ok'
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'readAccountSettings' && refresh !== 'ok') {
+        bridge.reply({ version: 1, id: command.id, ok: false, error: refresh })
+        return
+      }
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readReportPreview' ? { preview, text: 'Frozen snapshot', more: false } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('help')
+    await screen.findByText('0.5.26-beta')
+    fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+    await screen.findByText('Frozen snapshot')
+    fireEvent.change(screen.getByLabelText('Summary'), { target: { value: 'Unfinished' } })
+    refresh = 'failed'
+    await act(async () => { fireEvent(window, new Event('focus')) })
+    expect(screen.getByLabelText('Summary')).toHaveValue('Unfinished')
+    refresh = 'ok'
+    await act(async () => { fireEvent(window, new Event('focus')) })
+    expect(screen.getByLabelText('Summary')).toHaveValue('Unfinished')
+    refresh = 'stale'
+    await act(async () => { fireEvent(window, new Event('focus')) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(bridge.commands.some(c => c.operation === 'useReport')).toBe(false)
+  })
+
+  it('mirrors edits to the activity and forgets the draft on explicit close', async () => {
+    const original = useAuthStore.getState().user
+    useAuthStore.setState({ user: { id: 'one', email: 'one@example.org', planId: null, emailVerified: true } })
+    const bridge = installReports()
+    const view = renderSettings('help')
+    try {
+      await screen.findByText('0.5.26-beta')
+      fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+      await screen.findByText('Frozen snapshot')
+      fireEvent.change(screen.getByLabelText('Summary'), { target: { value: 'Unfinished' } })
+      const saved = bridge.commands.at(-1)
+      if (saved?.operation !== 'saveReportDraft') throw new Error('No draft saved')
+      expect(JSON.parse(saved.args.text)).toMatchObject({ summary: 'Unfinished', kind: 'problem' })
+      // Android Back asks first; the X closes.
+      fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))
+      const question = screen.getByRole('dialog', { name: 'Discard changes?' })
+      expect(bridge.commands.at(-1)).toEqual(saved)
+      fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+      expect(screen.getByLabelText('Summary')).toHaveValue('Unfinished')
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Close' })) })
+      expect(bridge.commands.at(-1)).toMatchObject({ operation: 'saveReportDraft', args: { text: '' } })
+      expect(bridge.commands.some(c => c.operation === 'useReport')).toBe(false)
+    } finally {
+      view.unmount()
+      useAuthStore.setState({ user: original })
     }
-    await waitFor(() => expect(screen.getByRole('button', { name: label })).toBeEnabled())
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: label })) })
-    expect(bridge.commands[2].operation).toBe(operation)
-    expect(bridge.commands[2].args).toEqual({})
+  })
+
+  it('restores a locked feature draft without resubmitting or exposing it after an account switch', async () => {
+    const original = useAuthStore.getState().user
+    const user = { id: 'one', email: 'one@example.org', planId: null, emailVerified: true }
+    useAuthStore.setState({ user })
+    const text = JSON.stringify({ kind: 'feature', include: false, summary: 'Saved', description: 'Details', email: '' })
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readReportDraft' && JSON.parse(command.args.owner)[0] === user.id ? { text, more: false, locked: true }
+        : command.operation === 'readReportPreview' ? { preview, text: 'Frozen snapshot', more: false } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    const view = renderSettings('help')
+    try {
+      expect(await screen.findByLabelText('Summary')).toHaveValue('Saved')
+      expect(screen.getByLabelText('Description')).toBeDisabled()
+      expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+      expect(bridge.commands.some(c => c.operation === 'useReport' || c.operation === 'saveReportDraft')).toBe(false)
+      await act(async () => { useAuthStore.setState({ user: { ...user, id: 'two', email: 'two@example.org' } }) })
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      view.unmount()
+      useAuthStore.setState({ user: original })
+    }
+  })
+
+  it('names validation fields, keeps Send on preflight refusal and explains missing mail apps', async () => {
+    let refused = false
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'useReport' && refused) {
+        bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+        return
+      }
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readReportPreview' ? { preview, text: 'Frozen snapshot', more: false }
+        : command.operation === 'useReport' && command.args.action === 'email' ? { status: 'noMail' }
+        : { status: 'tooLong', field: 'SUMMARY' }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('help')
+    await screen.findByText('0.5.26-beta')
+    fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+    await screen.findByText('Frozen snapshot')
+    const send = screen.getByRole('button', { name: 'Send' })
+    fireEvent.click(send)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Summary — This is too long.')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Email instead' })) })
+    expect(screen.getByRole('alert')).toHaveTextContent('No email app is available. Use Copy instead.')
+    refused = true
+    await act(async () => { fireEvent.click(send) })
+    expect(send).toBeEnabled()
+  })
+
+  it('edits a full-length draft locally and never retries an unconfirmed send, even after Copy', async () => {
+    const bridge = installReports()
+    renderSettings('help')
+    await screen.findByText('0.5.26-beta')
+    fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+    expect(await screen.findByText('Frozen snapshot')).toBeVisible()
+    const description = '😀'.repeat(4000)
+    fireEvent.change(screen.getByLabelText('Summary'), { target: { value: 'Example' } })
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: description } })
+    fireEvent.click(screen.getByRole('switch', { name: 'Include diagnostic info' }))
+    expect(screen.queryByText('Frozen snapshot')).toBeNull()
+    expect(bridge.commands.slice(2).map(c => c.operation)).toEqual(['readReportPreview', 'readReportPreview'])
+    const send = screen.getByRole('button', { name: 'Send' })
+    await act(async () => { fireEvent.click(send); fireEvent.click(send) })
+    expect(bridge.commands.filter(c => c.operation === 'useReport')).toHaveLength(1)
+    expect(bridge.commands.at(-1)?.args).toEqual({ preview, action: 'send', kind: 'problem', summary: 'Example', description, email: '', include: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+    await screen.findByText('Copied')
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull()
+  })
+
+  it('defaults feature requests to no diagnostics and excludes reply email from email drafts', async () => {
+    const bridge = installReports()
+    renderSettings('help')
+    await screen.findByText('0.5.26-beta')
+    fireEvent.click(screen.getByRole('button', { name: 'Feature request' }))
+    expect(screen.getByRole('switch', { name: 'Include diagnostic info' })).not.toBeChecked()
+    fireEvent.change(screen.getByLabelText('Reply email (optional)'), { target: { value: 'reply@example.org' } })
+    const email = screen.getByRole('button', { name: 'Email instead' })
+    await waitFor(() => expect(email).toBeEnabled())
+    await act(async () => { fireEvent.click(email) })
+    expect(bridge.commands.at(-1)?.args).toMatchObject({ preview, action: 'email', kind: 'feature', email: '', include: false })
+  })
+
+  it('shares the log only while it is written', async () => {
+    let logToFile = false
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? { ...device, logToFile }
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readHapticFeedback' ? { phoneEnabled: false } : null }))
+    install(bridge)
+    renderSettings('diagnostics')
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Log to file' })).toBeEnabled())
+    expect(screen.queryByRole('button', { name: 'Share log' })).toBeNull()
+    logToFile = true
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Share log' }))
+    await waitFor(() => expect(bridge.commands).toContainEqual(expect.objectContaining({ operation: 'shareLog', args: {} })))
+  })
+
+  it.each([['Debug info', 'debug'], ['Sync diagnostics', 'scheduling']])('previews %s before sharing only its native snapshot', async (label, scope) => {
+    const bridge = installReports()
+    renderSettings('diagnostics')
+    const open = screen.getByRole('button', { name: label })
+    await waitFor(() => expect(open).toBeEnabled())
+    fireEvent.click(open)
+    expect(await screen.findByText('Frozen snapshot')).toBeVisible()
+    expect(bridge.commands.at(-1)?.args).toEqual({ scope, preview, offset: 7 })
+    expect(Boolean(screen.queryByRole('button', { name: 'Copy' }))).toBe(scope === 'debug')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Share' })) })
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'useDebugInfo', args: { preview, action: 'share' } })
+  })
+
+  it('reviews current and earlier web data and sends only the selected offer for native confirmation', async () => {
+    const offers = [crypto.randomUUID(), crypto.randomUUID()]
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'confirmWebDataDeletion') {
+        bridge.reply({ version: 1, id: command.id, ok: false, error: 'cancelled' })
+        return
+      }
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'reviewWebAppData' ? {
+          offer: offers[command.args.offset], notes: command.args.offset === 0,
+          kept: command.args.offset === 1, more: command.args.offset === 0,
+        } : { ...account, hasEarlierWebData: true }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('android-home')
+    const review = screen.getByRole('button', { name: 'Review web app data' })
+    await waitFor(() => expect(review).toBeEnabled())
+    fireEvent.click(review)
+    expect(await screen.findByText(/unsynced changes.*Notes/)).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Open to sync first' })).toHaveAttribute('href', '/calendar')
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('Earlier sign-in 1')).toBeVisible()
+    expect(screen.getByText(/must first delete the current/)).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'Open to sync first' })).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete earlier data' })) })
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'confirmWebDataDeletion', args: { offer: offers[1] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Keep for now' }))
+    expect(screen.queryByText('Earlier sign-in 1')).toBeNull()
+    expect(bridge.commands.filter(c => c.operation === 'confirmWebDataDeletion')).toHaveLength(1)
+  })
+
+  it('keeps background refresh under Sync and reaches the web app data from Diagnostics', async () => {
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? device : { ...account, useWebHome: true, backgroundRefresh: true } }))
+    install(bridge)
+    const view = renderSettings('sync')
+    expect(await screen.findByRole('switch', { name: 'Background refresh' })).toBeChecked()
+    view.unmount()
+    renderSettings('diagnostics')
+    expect(await screen.findByRole('link', { name: 'Review web app data' })).toHaveAttribute('href', expect.stringMatching(/^\/settings\/android\/?#android-home$/))
+  })
+
+  it('reads complete APK notices on demand as text and leaves links to the system browser', async () => {
+    const first = 'First 📄 <img src="https://example.org/a"> '
+    const website = 'https://example.org/project'
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readCredits' ? {
+          warranty: 'No warranty', components: [{ title: 'Example 1.0', copyright: 'Authors', website }],
+        }
+        : command.operation === 'readLicense' && command.args.offset === 0 ? { text: first, more: true }
+        : { text: 'Last line. http://fsf.org/', more: false }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('help')
+    const entry = screen.getByRole('button', { name: 'Credits and licenses' })
+    await waitFor(() => expect(entry).toBeEnabled())
+    expect(bridge.commands.some(c => c.operation === 'readCredits')).toBe(false)
+    fireEvent.click(entry)
+    const dialog = screen.getByRole('dialog', { name: 'Credits and licenses' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Example 1.0', expanded: false }))
+    await waitFor(() => expect(dialog).toHaveTextContent(first + 'Last line.'))
+    expect(dialog).toHaveTextContent('No warranty')
+    expect(dialog).toHaveTextContent('© Authors')
+    expect(dialog.querySelector('img')).toBeNull()
+    expect(screen.getByRole('link', { name: website })).toHaveAttribute('rel', 'noreferrer')
+    expect(screen.getByRole('link', { name: 'http://fsf.org/' })).toHaveAttribute('href', 'https://fsf.org/')
+    expect(bridge.commands.filter(c => c.operation === 'readLicense').map(c => c.args))
+      .toEqual([{ index: 0, offset: 0 }, { index: 0, offset: first.length }])
+    fireEvent(screen.getByRole('dialog'), new Event('cancel'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(entry).toHaveFocus()
+  })
+
+  it('ignores a previous notice after switching and retries an unreadable notice from the start', async () => {
+    let pending = ''
+    let failed = false
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'readLicense') {
+        if (command.args.index === 0) { pending = command.id; return }
+        if (!failed) {
+          failed = true
+          bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+          return
+        }
+      }
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account
+        : command.operation === 'readCredits' ? {
+          warranty: 'No warranty', components: ['One', 'Two'].map(title => ({
+            title, website: 'https://example.org/', copyright: 'Authors',
+          })),
+        } : { text: 'Second notice', more: false }
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('help')
+    const entry = screen.getByRole('button', { name: 'Credits and licenses' })
+    await waitFor(() => expect(entry).toBeEnabled())
+    fireEvent.click(entry)
+    fireEvent.click(await screen.findByRole('button', { name: 'One' }))
+    await waitFor(() => expect(pending).not.toBe(''))
+    fireEvent.click(screen.getByRole('button', { name: 'Two' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText('Second notice')).toBeVisible()
+    await act(async () => bridge.reply({ version: 1, id: pending, ok: true, result: { text: 'Stale', more: true } }))
+    expect(screen.queryByText('Stale')).toBeNull()
+    expect(bridge.commands.filter(c => c.operation === 'readLicense').map(c => c.args))
+      .toEqual([{ index: 0, offset: 0 }, { index: 1, offset: 0 }, { index: 1, offset: 0 }])
   })
 
   it('offers provider setup in Import without enabling Android calendar access', async () => {
@@ -516,20 +991,90 @@ describe('Android Settings', () => {
     expect(enabled).toBe(true)
   })
 
-  it('keeps the Notes editor choice off until Android has confirmed the owner', async () => {
-    const view = renderSettings('notes')
-    expect(screen.getByRole('button', { name: 'Notes editor' })).toBeDisabled()
-    view.unmount()
-    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
-      result: command.operation === 'readDeviceSettings' ? device : { ...account, notesEditor: 'transition' } }))
+  it('opens device recovery without a store or account argument even when this account is clear', async () => {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, hasUnsyncedNotes: false } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
     install(bridge)
     renderSettings('notes')
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'Android notes' })).toBeEnabled())
-    expect(screen.getByRole('button', { name: 'Notes editor' })).toBeDisabled()
+    const entry = screen.getByRole('button', { name: 'Unsynced Notes' })
+    await waitFor(() => expect(entry).toBeEnabled())
+    fireEvent.click(entry)
+    await waitFor(() => expect(bridge.commands).toContainEqual(
+      expect.objectContaining({ operation: 'openUnsyncedNotes', args: {} })))
+  })
+
+  it('reads the Android language independently of the web locale and writes only from Appearance', async () => {
+    let language: AndroidDeviceSettings['appLanguage'] = 'system'
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'setAppLanguage') language = command.args.language
+      const result = command.operation === 'readDeviceSettings' ? { ...device, appLanguage: language }
+        : command.operation === 'readAccountSettings' ? account : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    const cookie = document.cookie
+    const view = renderSettings('appearance')
+    const trigger = screen.getByRole('button', { name: 'Language' })
+    await waitFor(() => expect(trigger).toHaveAccessibleDescription('System'))
+    fireEvent.click(trigger)
+    expect(screen.getByRole('button', { name: 'System', pressed: true })).toHaveFocus()
+    fireEvent(screen.getByRole('dialog'), new Event('cancel'))
+    expect(trigger).toHaveFocus()
+    expect(bridge.commands.some(command => command.operation === 'setAppLanguage')).toBe(false)
+
+    for (const label of ['Deutsch', 'Italiano', 'Русский', 'English', 'System']) {
+      choose(trigger, label)
+      await waitFor(() => expect(trigger).toHaveAccessibleDescription(label))
+    }
+    expect(bridge.commands.filter(command => command.operation === 'setAppLanguage').map(command => command.args))
+      .toEqual([{ language: 'de' }, { language: 'it' }, { language: 'ru' }, { language: 'en' }, { language: 'system' }])
+    expect(document.cookie).toBe(cookie)
+
+    // The OS language picker can change the override while the app is in the background.
+    language = 'de'
+    fireEvent.focus(window)
+    await waitFor(() => expect(trigger).toHaveAccessibleDescription('Deutsch'))
+    view.unmount()
+    renderSettings('sync')
+    expect(screen.queryByRole('button', { name: 'Language' })).toBeNull()
+  })
+
+  it('offers no Notes editor choice in the web home, and only sending while changes wait', async () => {
+    let settings = { ...account, useWebHome: true, notesEditor: 'native', notesEnabled: true, widgetsEnabled: true }
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? settings : null }))
+    install(bridge)
+    window.history.replaceState(null, '', '/settings/android/#notes')
+    onTestFinished(() => {
+      act(() => publishAndroidNotesOwner('native', () => null))
+      window.history.replaceState(null, '', '/')
+    })
+    replace.mockClear()
+    renderSettings('notes')
+    expect(await screen.findByText('Changes from the Android editor are sent first. Then Notes opens here.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Notes editor' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }))
+    await waitFor(() => expect(bridge.commands).toContainEqual(expect.objectContaining({ operation: 'syncNativeNotesForHandoff' })))
+
+    settings = { ...settings, notesEditor: 'web' }
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Android notes' })).toBeNull())
+    expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
+    // The note widgets keep the network choice for their own copy.
+    expect(screen.getByRole('button', { name: 'Automatic sync' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Manual sync' })).toBeNull()
+    expect(replace).not.toHaveBeenCalled()
+    act(() => publishAndroidNotesOwner('web', () => 'verified'))
+    expect(replace).toHaveBeenCalledWith('/notes/')
   })
 
   it('sets the theme of the app and of Android with one choice, and of the app alone without Android', async () => {
     const view = renderSettings('appearance')
+    expect(screen.getByRole('button', { name: 'Language' })).toBeDisabled()
     choose(screen.getByRole('button', { name: 'Theme' }), 'Light')
     expect(setTheme).toHaveBeenLastCalledWith('light')
     view.unmount()
@@ -605,8 +1150,9 @@ describe('Android Settings', () => {
 
   it.each([
     ['', '/settings/'], ['#unknown', '/settings/'], ['#account', '/settings/account/'],
+    ['#collection/contacts/b_-1', '/settings/collection/#contacts/b_-1'],
     ['#date-time', 'Time format'], ['#calendar', 'First day of week'],
-    ['#system-sync', 'Calendar'], ['#contacts-sync', 'Contacts'], ['#notes', 'Notes editor'],
+    ['#system-sync', 'Calendar'], ['#contacts-sync', 'Contacts'], ['#notes', 'Unsynced Notes'],
   ])('opens the right place for the earlier link %s', async (hash, target) => {
     window.history.replaceState(null, '', '/settings/android/' + hash)
     replace.mockClear()
@@ -644,7 +1190,7 @@ describe('Android Settings', () => {
       )
       expect(screen.getByRole('button', { name: 'Calendar' })).toBeInTheDocument()
       push('/settings/android/#notes')
-      expect(screen.getByRole('button', { name: 'Notes editor' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Unsynced Notes' })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Calendar' })).toBeNull()
       push('/calendar/')
       expect(replace).not.toHaveBeenCalled()
@@ -660,33 +1206,6 @@ describe('Android Settings', () => {
       renderSettings('experimental')
       expect(replace).toHaveBeenCalledWith('/settings/android/#notes')
     } finally {
-      window.history.replaceState(null, '', '/')
-    }
-  })
-
-  it('returns from the Notes tab only after the switch and a verified web session', async () => {
-    window.history.replaceState(null, '', '/settings/android/#notes')
-    replace.mockClear()
-    let switched = false
-    const bridge = new FakeBridge(command => {
-      if (command.operation === 'beginNotesHandoff') switched = true
-      const result = command.operation === 'readDeviceSettings' ? device
-        : command.operation === 'readAccountSettings' ? { ...account, notesEditor: switched ? 'web' : 'native' }
-        : command.operation === 'readBirthdaysState' ? { enabled: false, blockedBy: null } : null
-      bridge.reply({ version: 1, id: command.id, ok: true, result })
-    })
-    install(bridge)
-    try {
-      renderSettings('notes')
-      const editor = screen.getByRole('button', { name: 'Notes editor' })
-      await waitFor(() => expect(editor).toHaveAccessibleDescription('Android'))
-      choose(editor, 'This app')
-      await waitFor(() => expect(editor).toHaveAccessibleDescription('This app'))
-      expect(replace).not.toHaveBeenCalled()
-      act(() => publishAndroidNotesOwner('web', () => 'verified'))
-      expect(replace).toHaveBeenCalledWith('/notes/')
-    } finally {
-      act(() => publishAndroidNotesOwner('native', () => null))
       window.history.replaceState(null, '', '/')
     }
   })
@@ -716,6 +1235,76 @@ describe('Android Settings', () => {
     window.dispatchEvent(new Event('focus'))
     await screen.findByText('Paused after an error. The current sync is used instead.')
     expect(toggle).toBeChecked()
+  })
+
+  it('turns faster calendar updates on after setup and always lets them be turned off', async () => {
+    let wake: AndroidSettingsResult<'readCalendarWake'> = { visible: true, on: false, enabled: true, status: 'off' }
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'setCalendarWake') wake = command.args.enabled
+        ? { visible: true, on: true, enabled: true, status: 'settingUp' }
+        : { visible: true, on: false, enabled: false, status: 'off' }
+      const result = command.operation === 'readCalendarWake' || command.operation === 'setCalendarWake' ? wake
+        : command.operation === 'readDeviceSettings' ? device : account
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings('experimental')
+    const toggle = await screen.findByRole('switch', { name: 'Faster calendar updates' })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(screen.getByText('Uses your ntfy app')).toBeVisible()
+    fireEvent.click(toggle)
+    await screen.findByText('Setting up')
+    expect(toggle).toBeChecked()
+    wake = { visible: true, on: true, enabled: true, status: 'wrongPushServer', server: 'push.example.org' }
+    await screen.findByText(/default server to push\.example\.org/, undefined, { timeout: 5000 })
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).not.toBeChecked())
+    expect(toggle).toBeDisabled()
+    wake = { visible: false }
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Faster calendar updates' })).toBeNull())
+  }, 10_000)
+
+  it('opens the phone app of a type kept in both places and says when there is none', async () => {
+    const bridge = repairBridge(() => ({ ...healthy, integrations: { ...healthy.integrations,
+      contacts: { ...integration, mode: 'androidOnly' }, tasks: { ...integration, availability: 'permissionRequired' } } }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open calendar app' }))
+    expect(screen.queryByRole('button', { name: 'Open contacts app' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open tasks app' })).toBeNull()
+    const command = bridge.commands.find(item => item.operation === 'openSystemApp')!
+    expect(command.args).toEqual({ type: 'calendar' })
+    act(() => bridge.reply({ version: 1, id: command.id, ok: false, error: 'failed' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t open a compatible app.')
+  })
+
+  it('opens the certificate choice only for a server that can use one', async () => {
+    let clientCertificate = true
+    const bridge = new FakeBridge(command => {
+      if (command.operation !== 'openClientCertificate') bridge.reply({ version: 1, id: command.id, ok: true,
+        result: command.operation === 'readDeviceSettings' ? device : { ...account, clientCertificate } })
+    })
+    install(bridge)
+    renderSettings('network')
+    fireEvent.click(await screen.findByRole('button', { name: 'Client certificate' }))
+    const command = bridge.commands.find(item => item.operation === 'openClientCertificate')!
+    expect(command.args).toEqual({})
+    act(() => bridge.reply({ version: 1, id: command.id, ok: true, result: null }))
+    clientCertificate = false
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Client certificate' })).toBeNull())
+  })
+
+  it('offers a subscription only on the hosted service', async () => {
+    let hosted: boolean | undefined
+    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+      result: command.operation === 'readDeviceSettings' ? device : { ...account, hosted } }))
+    install(bridge)
+    renderSettings('account')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Subscription' })).toBeEnabled())
+    hosted = false
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Subscription' })).toBeNull())
+    expect(screen.getByRole('button', { name: 'Switch account' })).toBeEnabled()
   })
 
   it('keeps other controls available while Birthdays waits for its server state', async () => {
@@ -838,9 +1427,10 @@ describe('Android Settings', () => {
     fireEvent.click(toggle)
     await waitFor(() => expect(toggle).toBeChecked())
     expect(bridge.commands.map(({ operation }) => operation)).toEqual([
-      'readReminders', 'readDeviceSettings', 'readAccountSettings', 'setChangeNotifications', 'readDeviceSettings', 'readAccountSettings',
+      'readReminders', 'readHapticFeedback', 'readDeviceSettings', 'readAccountSettings', 'setChangeNotifications', 'readDeviceSettings', 'readAccountSettings',
     ])
-    expect(bridge.commands[3]).toMatchObject({ version: 1, args: { enabled: true } })
+    expect(screen.getByRole('switch', { name: 'Haptic feedback' })).not.toBeChecked()
+    expect(bridge.commands[4]).toMatchObject({ version: 1, args: { enabled: true } })
   })
 
   it('settles an admitted write before hiding a domain and fences further writes until it returns', async () => {
@@ -984,13 +1574,14 @@ it('offers local reminders only on opt-in and explains retained copies and inexa
   const toggle = await screen.findByLabelText('Notify me in SilentSuite')
   expect(toggle).not.toBeChecked()
   fireEvent.click(toggle)
-  expect(await screen.findByText(/Check old Calendar copies first/)).toBeInTheDocument()
-  expect(screen.queryByText('May arrive late')).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove old Calendar copies to be reminded' }))
+  await waitFor(() => expect(bridge.commands).toContainEqual(expect.objectContaining({ operation: 'removePhoneCopies', args: { type: 'calendar' } })))
+  expect(await screen.findByText('May arrive late')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Alarms & reminders' })).toBeInTheDocument()
   retrying = true
   fireEvent(window, new Event('focus'))
   expect(await screen.findByText('Retrying reminders')).toBeInTheDocument()
-  expect(screen.queryByText(/Check old Calendar copies first/)).toBeNull()
+  expect(screen.queryByText(/Remove old Calendar copies/)).toBeNull()
   expect(toggle).toBeChecked()
   await waitFor(() => expect(toggle).toBeEnabled())
   fireEvent.click(toggle)

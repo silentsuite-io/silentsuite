@@ -1,6 +1,7 @@
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { androidCollectionRoute, androidSettingsTopic } from '../android/settings-list'
 import SettingsLayout, { metadata } from '../layout'
 import SettingsPage from '../page'
 
@@ -138,11 +139,20 @@ describe('settings navigation', () => {
       '/settings/account/', '/settings/security/', '/settings/sharing/',
       '/settings/android/#system-sync', '/settings/android/#date-time', '/settings/android/#calendar',
       '/settings/android/#appearance', '/settings/android/#extras', '/settings/android/#notes', '/settings/android/#transfers',
-      '/settings/android/#help', '/settings/android/#network', '/settings/android/#diagnostics', '/settings/android/#android-home', '/settings/experimental/',
+      '/settings/android/#help', '/settings/android/#network', '/settings/android/#diagnostics', '/settings/experimental/',
     ])
     expect(state.replace).not.toHaveBeenCalled()
     expect(settingsNav().parentElement).not.toHaveClass('lg:hidden')
     expect(screen.queryByTestId('onboarding-checklist')).not.toBeInTheDocument()
+  })
+
+  it('resolves every address Android can open', () => {
+    for (const type of ['calendar', 'contacts', 'tasks']) expect(androidSettingsTopic(`#${type}-sync`)).toBe('sync')
+    expect(androidCollectionRoute('#collection/notes/abc_-1')).toEqual({ type: 'notes', uid: 'abc_-1' })
+    expect(androidSettingsTopic('#collection/tasks/abc')).toBe('sync')
+    for (const hash of ['#collection/other/abc', '#collection/tasks/', '#collection/tasks/a/b', '#collection/tasks/a?b']) {
+      expect(androidCollectionRoute(hash)).toBeNull()
+    }
   })
 
   it('names the open Android topic and leads back to the list', () => {

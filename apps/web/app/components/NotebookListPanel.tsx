@@ -9,6 +9,7 @@ import { useNoteStore } from '@/app/stores/use-note-store'
 import { useEtebaseStore, type CollectionDeleteRefusal } from '@/app/stores/use-etebase-store'
 import { useNewCollectionOffer } from '@/app/lib/new-collection-offer'
 import { CollectionListItem } from '@/app/components/CollectionListItem'
+import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canDeleteCollection } from '@/app/lib/collection-access'
@@ -35,6 +36,7 @@ export function NotebookListPanel() {
     narrowedListIds, narrowTo, toggleNarrowed, clearNarrowing,
   } = useNotebookStore()
   const closeSheet = useContext(NotebookSheetCloseContext)
+  const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const createCollection = useEtebaseStore((s) => s.createCollection)
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
   const updateCollectionMeta = useEtebaseStore((s) => s.updateCollectionMeta)
@@ -43,6 +45,8 @@ export function NotebookListPanel() {
   const [isAdding, setIsAdding] = useState(false)
   const offerPremiumIfFull = useNewCollectionOffer('notes')
   const [pendingDelete, setPendingDelete] = useState<Notebook | null>(null)
+  // Back dismisses the confirmation first, keeping the notebook picker open.
+  useAndroidOverlayBack(!!closeSheet && !!pendingDelete, () => setPendingDelete(null))
   const addButtonRef = useRef<HTMLButtonElement>(null)
   // Return focus to the add button only if the user has not moved on.
   const focusAddRef = useRef(false)
@@ -134,7 +138,7 @@ export function NotebookListPanel() {
   return (
     <div ref={panelRef} className="px-3 py-2" data-notebook-panel>
       <div className="flex items-center justify-between mb-1">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--muted))]">
+        <span className="max-md:hidden text-[10px] font-semibold uppercase tracking-wider text-[rgb(var(--muted))]">
           {t('notebooks')}
         </span>
         <button
@@ -144,10 +148,11 @@ export function NotebookListPanel() {
             // The Enter that added a notebook gives focus back here and may still be held.
             if (event.key === 'Enter' && event.repeat) event.preventDefault()
           }}
-          className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
+          className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:gap-2 max-md:text-sm max-md:font-medium max-md:text-[rgb(var(--primary-text))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={t('addNotebook')}
         >
           <Plus className="h-3.5 w-3.5" />
+          <span className="md:hidden">{t('addNotebook')}</span>
         </button>
       </div>
 
@@ -175,6 +180,7 @@ export function NotebookListPanel() {
           <CollectionListItem
             kind="notes"
             key={list.id}
+            uid={list.id}
             // The store's placeholder, shown before the notebooks are known, has an English name.
             name={list.id === 'default' ? t('firstNotebookName') : list.name}
             color={list.color}
@@ -188,7 +194,7 @@ export function NotebookListPanel() {
             // 16px below md and on touch screens: iOS Safari zooms in on a focused field under 16px.
             renameInputClassName="max-md:text-base [@media(pointer:coarse)]:text-base"
             renameWritingAidsOff
-            newItem={canWriteNotebook(list)
+            newItem={canWriteNotebook(list) || (hasOfflineCopy && list.offlineCreate)
               ? { label: t('newNoteInNotebook', { name: list.name }), disabled: !createInNotebook || !!atLimitFor?.(list.id), onClick: () => createInNotebook?.(list.id) }
               : null}
             selection={{

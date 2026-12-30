@@ -168,6 +168,20 @@ describe('Mobile task editor keeps untouched dates (#295)', () => {
     expect(saved.due_date).toBeNull()
   })
 
+  it('names the date-only due button and preserves it when editing a timed start', async () => {
+    const due = 'DUE;VALUE=DATE:20260601'
+    const original = seedTask([START_LINE, due])
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(screen.getByText('Timed task'))
+    fireEvent.click(screen.getByRole('button', { name: /Task due date.*2026/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Edit Task' })
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2026-05-25' } })
+    const { lines, saved } = await saveAndReadContent(dialog, updateItem)
+    expect(lines).toContain(due)
+    expect(saved.due_ical).toEqual(original.due_ical)
+    expect(saved.start_ical).toEqual({ kind: 'tzid', value: '20260525T080000', tzid: 'Europe/Berlin' })
+  })
+
   it('moves only the start date to the picked day and keeps its time and zone', async () => {
     const original = seedTask([START_LINE, DUE_LINE])
     renderWithIntl(<TasksPage />)
@@ -482,6 +496,17 @@ describe('Task due time and reminder', () => {
     type(dialog, '18:00')
     const { saved } = await saveAndReadContent(dialog, updateItem)
     expect(saved.unknownComponents).toEqual([repeated])
+  })
+
+  it('waits for a valid due date before offering a time on an undated task', () => {
+    seedTask([])
+    renderWithIntl(<TasksPage />)
+    const editor = within(openEditor())
+    const due = editor.getByLabelText('Due date')
+    fireEvent.change(due, { target: { value: '2' } })
+    expect(editor.queryByLabelText('Due time')).toBeNull()
+    fireEvent.change(due, { target: { value: '2026-06-05' } })
+    expect(editor.getByLabelText('Due time')).toHaveValue('')
   })
 
   it('keeps a timed due when the start has a non-midnight time', () => {

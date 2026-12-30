@@ -130,29 +130,4 @@ class DeviceImportTest {
         assertEquals("uid2445=? AND original_id IS NULL", DeviceImport.DESTINATION_SERIES_SELECTION)
     }
 
-    @Test fun `calendars and address books offer the choice and tasks keep direct file import`() {
-        val view = File("src/main/java/io/silentsuite/sync/ui/etebase/ViewCollectionFragment.kt").readText()
-        val startImport = view.substringAfter("private fun startImport").substringBefore("private fun createExportDocument")
-        assertTrue(startImport.contains("Constants.ETEBASE_TYPE_CALENDAR -> CollectionInfo.Type.CALENDAR"))
-        assertTrue(startImport.contains("Constants.ETEBASE_TYPE_ADDRESS_BOOK -> CollectionInfo.Type.ADDRESS_BOOK"))
-        assertTrue(startImport.contains("ImportActivity.newIntent("))
-        assertTrue(startImport.contains("add(ImportFragment.newInstance(identity), null)"))
-        // The read-only refusal still comes first.
-        assertTrue(startImport.indexOf("CollectionAccessLevel.ReadOnly") < startImport.indexOf("ImportActivity.newIntent("))
-    }
-
-    @Test fun `pickers open only after access and refuse without it or without a writable destination`() {
-        val dir = File("src/main/java/io/silentsuite/sync/ui/importlocal")
-        val activity = File(dir, "ImportActivity.kt").readText()
-        assertTrue(activity.substringAfter("override fun importAccount()").substringBefore("override fun onResume")
-            .contains("deviceAccess.start()"))
-        listOf("LocalCalendarImportFragment.kt", "LocalContactImportFragment.kt").forEach { name ->
-            val source = File(dir, name).readText()
-            val created = source.substringAfter("override fun onViewCreated").substringBefore("private fun showSourcesIfDestinationWritable")
-            assertTrue(name, created.contains("DeviceImportAccess.granted("))
-            assertTrue(name, created.indexOf("DeviceImportAccess.refuse(") < created.indexOf("showSourcesIfDestinationWritable()"))
-            assertTrue(name, source.contains("DeviceImportAccess.destinationProblem(destination)"))
-            assertTrue(name, source.contains("catch (e: SecurityException)"))
-        }
-    }
 }

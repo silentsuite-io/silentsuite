@@ -25,20 +25,25 @@ internal object WebBundleResponses {
      * Tells a bundled page which language the app uses: the app's own choice, else the system's.
      * A comment preserves the exported HTML and its CSP script hashes.
      */
-    fun languageMarker(context: Context): String {
+    fun languageMarker(context: Context): String = "<!--$LANGUAGE_MARKER${pageLanguage(context)}-->"
+
+    const val LANGUAGE_MARKER = "android-web-language:"
+
+    fun pageLanguage(context: Context): String {
         // Read the preferred language before Android falls back to matching native resources.
         val preferred = AppCompatDelegate.getApplicationLocales()[0]
             ?: LocaleManagerCompat.getSystemLocales(context)[0]
-        val language = when (preferred?.language) {
+        return when (preferred?.language) {
             "de" -> "de"
             "it" -> "it"
+            "ru" -> "ru"
             else -> "en"
         }
-        return "<!--android-web-language:$language-->"
     }
 
     fun bundled(
         bundle: WebAppBundle, path: String, status: Int, reason: String,
+        localOnly: Boolean = false,
         decorate: (InputStream) -> InputStream = { it },
     ): WebResourceResponse {
         val file = bundle.file(path) ?: return empty(404, "Not Found")
@@ -46,10 +51,18 @@ internal object WebBundleResponses {
         headers["X-Content-Type-Options"] = "nosniff"
         headers["Referrer-Policy"] = "no-referrer"
         headers["Cache-Control"] = "no-store"
-        file.contentSecurityPolicy?.let { headers["Content-Security-Policy"] = it }
+        file.contentSecurityPolicy?.let { headers["Content-Security-Policy"] = if (localOnly) withoutNetwork(it) else it }
         val stream = try { bundle.open(file) } catch (_: Exception) { return empty(404, "Not Found") }
         return WebResourceResponse(file.contentType, if (isText(file.contentType)) "utf-8" else null, status, reason, headers, decorate(stream))
     }
+
+    /**
+     * The same policy without any other address. The request policy cannot see a page's sockets, so this
+     * is what keeps a document for the user's own server from opening one.
+     */
+    internal fun withoutNetwork(policy: String): String = policy.split(';').joinToString(";") { directive ->
+        if (directive.trim().substringBefore(' ') == "connect-src") " connect-src 'self' data:" else directive
+    }.trim()
 
     private fun isText(contentType: String) =
         contentType.startsWith("text/") || contentType == "application/json" || contentType == "image/svg+xml"

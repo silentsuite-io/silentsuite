@@ -85,6 +85,8 @@ def member_list(
 
 def locked_member(instance: models.CollectionMember, user: UserType) -> models.CollectionMember:
     collection = get_object_or_404(models.Collection.objects.select_for_update(), pk=instance.collection_id)
+    hosted.require_active(user.pk)
+    hosted.require_not_erasing(collection.owner_id, instance.user_id)
     verify_collection_admin(collection, user)
     member = get_object_or_404(collection.members, pk=instance.pk)
     if member.user_id == collection.owner_id and user.pk != collection.owner_id:
@@ -144,4 +146,9 @@ def member_leave(
     user: UserType = Depends(get_authenticated_user), collection: models.Collection = Depends(leave_target)
 ):
     obj = get_object_or_404(collection.members, user=user)
-    obj.revoke()
+    with models.stoken_write_transaction():
+        get_object_or_404(models.Collection.objects.select_for_update(), pk=collection.pk)
+        hosted.require_active(user.pk)
+        hosted.require_not_erasing(collection.owner_id)
+        if collection.members.filter(pk=obj.pk).exists():
+            obj.revoke_locked()

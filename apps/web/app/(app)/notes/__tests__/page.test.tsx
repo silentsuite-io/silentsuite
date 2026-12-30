@@ -31,6 +31,7 @@ type DomainStatus = 'unknown' | 'loaded' | 'failed'
 
 const storeMock = vi.hoisted(() => ({
   etebaseState: {
+    offlineCopy: null as object | null,
     accountFingerprint: 'notes-test-account' as string | null,
     account: null as object | null,
     isInitialized: false,
@@ -2653,7 +2654,24 @@ describe('NotesPage', () => {
     storeMock.syncState.isOnline = true
   })
 
-  describe('while offline, a new note needs a connection', () => {
+  it('allows a new note with the offline copy active', () => {
+    loaded([note('n1')], [NOTEBOOK, WORK])
+    storeMock.syncState.isOnline = false
+    storeMock.etebaseState.offlineCopy = {}
+    try {
+      renderWithIntl(<NotesPage />)
+      expect(screen.getByRole('button', { name: 'New note' })).toBeEnabled()
+      expect(notebookPart()).toBeEnabled()
+      expect(screen.queryByText(/New notes and moves need a connection/)).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'New note' }))
+      expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: NOTEBOOK.id })
+    } finally {
+      storeMock.syncState.isOnline = true
+      storeMock.etebaseState.offlineCopy = null
+    }
+  })
+
+  describe('without an offline copy, a new note needs a connection', () => {
     const NOTICE = /You are offline\. Edits to an open note are saved encrypted on this device and sync when you reconnect, unless the note changed elsewhere or the editor shows Not saved\. New notes and moves need a connection, so New note and the notebook picker are turned off\./
 
     const OFFLINE_EMPTY = 'New notes need a connection, so New note is turned off while you are offline.'

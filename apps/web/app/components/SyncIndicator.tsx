@@ -169,7 +169,7 @@ export function SyncIndicator() {
 
   return (
     <div
-      className="relative flex items-center gap-1.5"
+      className="relative max-md:static flex items-center gap-1.5"
       onMouseEnter={() => setShowTooltip(true)}
       onMouseLeave={() => setShowTooltip(false)}
     >
@@ -241,9 +241,9 @@ export function SyncIndicator() {
       </button>
 
       {showTooltip && (
-        <div className="absolute top-full right-0 z-50 mt-2 whitespace-nowrap rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2.5 py-1.5 text-xs text-[rgb(var(--foreground))] shadow-md md:left-1/2 md:right-auto md:-translate-x-1/2">
+        <div className="absolute top-full right-0 z-50 mt-2 max-md:max-w-full md:whitespace-nowrap rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2.5 py-1.5 text-xs text-[rgb(var(--foreground))] shadow-md md:left-1/2 md:right-auto md:-translate-x-1/2">
           {tooltipText}
-          <div className="absolute bottom-full right-3 md:left-1/2 md:right-auto md:-translate-x-1/2 border-4 border-transparent border-b-[rgb(var(--border))]" />
+          <div className="absolute bottom-full max-md:hidden right-3 md:left-1/2 md:right-auto md:-translate-x-1/2 border-4 border-transparent border-b-[rgb(var(--border))]" />
         </div>
       )}
     </div>

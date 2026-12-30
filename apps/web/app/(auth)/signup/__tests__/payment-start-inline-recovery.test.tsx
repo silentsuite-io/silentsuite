@@ -50,7 +50,7 @@ it('routes a same-attempt Bitcoin retry refused as in progress to the existing r
     const url = String(input)
     const body = init?.body ? JSON.parse(String(init.body)) : undefined
     if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
-    if (url.endsWith('/consume')) return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken, expiresAt: '2099-01-01T00:00:00Z' }))
+    if (url.endsWith('/consume?partnerBonus=1')) return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken, expiresAt: '2099-01-01T00:00:00Z' }))
     if (url.endsWith('/activate')) return new Response(JSON.stringify({ contractVersion: 2, checkoutIntentToken, expiresAt: '2099-01-01T00:00:00Z', disclosure: prepaidDisclosure }))
     if (url.endsWith('/auth/signup/payment-session/v2')) {
       starts.push(body)
@@ -108,7 +108,7 @@ it('keeps historical consent on its own lineage but submits a fresh email as an 
     // Billing's proof expiry is a whole-second UTC timestamp (`isUtcTimestamp`
     // rejects fractional seconds), so the near-future expiry drops milliseconds.
     if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
-    if (url.endsWith('/consume')) return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken, expiresAt: new Date(Date.now() + 5 * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z') }))
+    if (url.endsWith('/consume?partnerBonus=1')) return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken, expiresAt: new Date(Date.now() + 5 * 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z') }))
     if (url.endsWith('/activate')) return new Response(JSON.stringify({ contractVersion: 2, checkoutIntentToken, expiresAt: '2099-01-01T00:00:00Z', disclosure: prepaidDisclosure }))
     if (url.endsWith('/auth/signup/payment-session/v2')) {
       starts.push(body)

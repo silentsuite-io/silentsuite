@@ -16,7 +16,6 @@ import androidx.lifecycle.MutableLiveData
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
-import io.silentsuite.sync.ui.account.AccountActivity
 import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.notes.edit.PendingNotesStore
@@ -301,7 +300,7 @@ class CurrentAccountSignOutViewModel(application: Application) : AndroidViewMode
     }
 }
 
-internal fun BaseActivity.finishSignOut(state: CurrentAccountSignOutState.Complete, openHome: Boolean = false) {
+internal fun BaseActivity.finishSignOut(state: CurrentAccountSignOutState.Complete) {
     if (state.sessionsUnverified)
         android.widget.Toast.makeText(applicationContext, R.string.device_sign_out_sessions_unverified,
             android.widget.Toast.LENGTH_LONG).show()
@@ -311,11 +310,7 @@ internal fun BaseActivity.finishSignOut(state: CurrentAccountSignOutState.Comple
     val replacement = state.replacement
     val intent = if (replacement == null) Intent(this, LoginActivity::class.java).apply {
         addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
-    } else {
-        val account = Account(replacement.name, replacement.type)
-        if (openHome) AccountActivity.newHomeIntent(this, account, replacement.creationId)
-        else AccountActivity.newIntent(this, account, replacement.creationId)
-    }.apply {
+    } else HomeActivity.newIntent(this, replacement).apply {
         addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     startActivity(intent)

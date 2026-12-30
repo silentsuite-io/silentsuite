@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import Link from 'next/link'
 import { Trash2, MapPin, Clock, AlignLeft, Repeat, Pencil, Bell, X, CalendarDays, Tag } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import { LabelEditor } from '@/app/components/LabelEditor'
@@ -26,6 +27,8 @@ import { dateFormatExample, formatDate, formatEventDateInput, formatEventTimeInp
 import { TimeInput } from '@/app/components/time-input'
 import { NotificationPrompt } from '@/app/components/notification-prompt'
 import { canWriteCollection, findItemCollection } from '@/app/lib/collection-access'
+import { useTakesWrites } from '@/app/hooks/use-takes-writes'
+import { freePlanSettingsHref } from '@/app/(app)/notes/note-read-only-reason'
 import { Globe } from 'lucide-react'
 import {
   formatDateForInputInZone,
@@ -90,7 +93,7 @@ function makeFormatTime(hour12: boolean, tz: string, locale: string) {
     })
   }
 }
-import { ConfirmDialog } from '@/app/components/confirm-dialog'
+import { ConfirmDialog, DiscardDialog } from '@/app/components/confirm-dialog'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
@@ -522,9 +525,10 @@ export function EventDialog({
     isEdit ? (event.calendarId ?? defaultCalendarId) : defaultCalendarId,
   )
 
-  // Only calendars the account may write to are offered as targets; an edited
+  // Only calendars that take new events are offered as targets; an edited
   // event's own calendar stays listed so it always shows.
-  const writableCalendars = useMemo(() => calendarLists.filter(canWriteCollection), [calendarLists])
+  const takesWrites = useTakesWrites()
+  const writableCalendars = useMemo(() => calendarLists.filter(takesWrites), [calendarLists, takesWrites])
   const eventCalendar = isEdit ? findItemCollection(calendarLists, event.calendarId) : undefined
   const pickerCalendars = isConnected ? (eventCalendar ? [eventCalendar] : []) : eventCalendar && !writableCalendars.includes(eventCalendar)
     ? [eventCalendar, ...writableCalendars]
@@ -533,10 +537,12 @@ export function EventDialog({
   const target = isConnectedId(selectedCalendarId) ? connectedCalendars.find(c => c.id === selectedCalendarId)
     : findItemCollection(listedCalendars.filter(c => !managedCalendarIds.includes(c.id)), selectedCalendarId)
   const calendarWritable = isConnected ? !!linked?.update : canWriteCollection(isEdit ? eventCalendar : target)
-  const canWrite = canWriteAccount && calendarWritable && !isManagedEvent
+  // On Free, events in the other calendars can only be read and deleted.
+  const paused = !isConnected && calendarWritable && !takesWrites(isEdit ? eventCalendar : target)
+  const canWrite = canWriteAccount && calendarWritable && !isManagedEvent && !paused
 
   const hostedCreate = !isEdit && selectedCalendarId?.startsWith('caldav:hosted:')
-  const canDelete = isConnected ? canWriteAccount && !!linked?.delete : canWrite
+  const canDelete = isConnected ? canWriteAccount && !!linked?.delete : canWriteAccount && calendarWritable && !isManagedEvent
 
   // ---------------------------------------------------------------------------
   // Email invitations (Settings › Experimental). Only events in a calendar this account owns, so
@@ -646,7 +652,22 @@ export function EventDialog({
   } | null>(null)
 
   const [confirmDelete, setConfirmDelete] = useState(false)
-  useAndroidOverlayBack(true, onClose)
+  // The calendar is left out for a new event: it can change by itself as the calendars load.
+  const draft = JSON.stringify([title, location, description, startDate, startTime, endDate, endTime, allDay, timezone,
+    recurrenceRule, categories, alarms.map((row) => row.value), guests, typedOrganizer, isEdit && selectedCalendarId])
+  const [openedDraft] = useState(draft)
+  const typed = !sendPlan && (draft !== openedDraft || !!startDateError || !!endDateError)
+  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  // Escape, a click beside the form and Android Back are easily meant for something else.
+  const leave = useCallback(() => {
+    if (typed && !saving) {
+      setConfirmDiscard(true)
+      return false
+    }
+    onClose()
+  }, [typed, saving, onClose])
+  useAndroidOverlayBack(true, leave, !saving)
+  useAndroidOverlayBack(confirmDiscard, () => setConfirmDiscard(false))
   useAndroidOverlayBack(confirmDelete, () => setConfirmDelete(false))
   useAndroidOverlayBack(scopeDialog !== null, () => setScopeDialog(null))
 
@@ -681,17 +702,18 @@ export function EventDialog({
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
-        if (confirmDelete) return
+        // These questions handle their own Escape.
+        if (confirmDelete || confirmDiscard) return
         if (scopeDialog) {
           setScopeDialog(null)
           return
         }
-        onClose()
+        leave()
       }
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose, scopeDialog, confirmDelete])
+  }, [leave, scopeDialog, confirmDelete, confirmDiscard])
 
   // ---------------------------------------------------------------------------
   // Build date objects from form state
@@ -1475,7 +1497,7 @@ export function EventDialog({
       <div
         className="fixed inset-0 z-[200] bg-slate-950/55 backdrop-blur-sm transition-opacity dark:bg-black/75"
         aria-hidden="true"
-        onClick={onClose}
+        onClick={leave}
       />
 
       {/* Dialog container — centered on desktop, full-screen on mobile */}
@@ -1519,7 +1541,7 @@ export function EventDialog({
                 onClick={() => void handleSave()}
                 disabled={!canSave || saving || !canWrite}
                 className={`shrink-0 rounded-full bg-[rgb(var(--primary-strong))] px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-black/15 transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--primary-strong-hover))] disabled:cursor-not-allowed disabled:opacity-50 ${buttonFocusRing}`}
-                title={!canWriteAccount ? te('subscriptionRequired') : !calendarWritable ? te('calendarReadOnly') : undefined}
+                title={!canWriteAccount ? te('subscriptionRequired') : !calendarWritable || paused ? te('calendarReadOnly') : undefined}
               >
                 {saving ? te('saving') : te('done')}
               </button>
@@ -1554,6 +1576,13 @@ export function EventDialog({
                   {linked?.participants.map((participant, i) => <p key={i}>{participant}</p>)}
                 </div>
               )}
+              {paused && canWriteAccount && !isManagedEvent && (
+                <p className="text-sm text-[rgb(var(--muted))]">
+                  {te.rich('calendarPaused', {
+                    settings: (chunks) => <Link href={freePlanSettingsHref()} className="font-medium text-[rgb(var(--primary-text))] underline">{chunks}</Link>,
+                  })}
+                </p>
+              )}
               {isManagedEvent && (
                 <div className="space-y-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-2 text-sm text-[rgb(var(--muted))]">
                   <p>{te('birthdayFromContacts')}</p>
@@ -1579,7 +1608,7 @@ export function EventDialog({
                   className={`w-full ${fieldClass} text-base font-medium ${disabledClass}`}
                 />
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
                   <div className="flex items-center gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-2.5">
                     <MapPin className={iconClass} />
                     <input
@@ -2023,6 +2052,12 @@ export function EventDialog({
               void handleDelete()
             }}
           />
+        </div>
+      )}
+
+      {confirmDiscard && (
+        <div className="relative z-[202]">
+          <DiscardDialog onConfirm={onClose} onCancel={() => setConfirmDiscard(false)} />
         </div>
       )}
 

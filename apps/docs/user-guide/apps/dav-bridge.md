@@ -29,7 +29,9 @@ The bridge handles encryption/decryption locally. Your data is still end-to-end 
 
 The bridge exposes every SilentSuite calendar, task list, and address book as its own DAV collection, so compatible clients can select the destination collection for new events, tasks, and contacts.
 
-## Install
+## Install Bridge {#install}
+
+Choose your operating system to install SilentSuite Bridge on Linux, macOS or Windows.
 
 ### Linux
 

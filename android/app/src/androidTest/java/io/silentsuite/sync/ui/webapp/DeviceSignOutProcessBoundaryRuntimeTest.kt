@@ -23,6 +23,8 @@ import android.app.job.JobScheduler
 import io.silentsuite.sync.DepartingSession
 import io.silentsuite.sync.ServerSignOutRecords
 import io.silentsuite.sync.ServerSignOutRetry
+import io.silentsuite.sync.resource.LocalAddressBook
+import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
@@ -48,6 +50,7 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val fixture = context.getSharedPreferences("device-signout-boundary-fixture", Context.MODE_PRIVATE)
     private val name = "device-signout-boundary@example.invalid"
+    private val addressBook get() = Account("device-signout-boundary-book@example.invalid", App.addressBookAccountType)
     private fun row(generation: String) = ExactAccountIdentity(App.accountType, name, generation)
     private fun marker(generation: String, notesClearing: Boolean = false) =
         DeviceSignOut.Marker(row(generation), "webapp-v2-boundary-$generation", 7, notesClearing)
@@ -278,12 +281,18 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
     @Test fun killAfterRemovalBeforeProfileWipe() {
         removeRowsQuietly()
         assertTrue(DeviceSignOut.writeMarker(context, addRowWithProfile("g1")))
-        assertTrue(manager.removeAccountExplicitly(Account(name, App.accountType)))
+        val main = Account(name, App.accountType)
+        assertTrue(manager.addAccountExplicitly(addressBook, null, LocalAddressBook.initialUserData(main,
+            SyncStatusStore(context).identity(main), "https://example.invalid/device-signout-boundary")))
+        assertTrue(manager.removeAccountExplicitly(main))
     }
 
     @Test fun nextStartFinishesCleanupOnlyForTheExactGeneration() {
         waitUntil("the start to finish the cleanup") { DeviceSignOut.readMarker(context) == null }
         assertFalse(rowPresent("g1"))
+        waitUntil("the contacts of the signed-out account to go") {
+            addressBook !in manager.getAccountsByType(addressBook.type)
+        }
         if (realProfile("g1")) waitUntil("the g1 profile to be deleted") { profileDeparted("g1") }
         // Set up the next step: the marker of an old generation while a same-name row of another one, with its
         // own real profile, exists.

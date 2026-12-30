@@ -24,15 +24,14 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.provider.CalendarContract
 import android.provider.ContactsContract
-import android.view.Menu
-import android.view.MenuItem
+import android.view.Gravity
 import android.view.View
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebViewCompat
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import at.bitfire.ical4android.TaskProvider.ProviderName
@@ -43,77 +42,76 @@ import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.syncadapter.NewSync
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SyncStops
-import io.silentsuite.sync.ui.notes.SensitiveClip
-import java.io.File
+import io.silentsuite.sync.ui.setup.ExactAccountRouting
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class DebugInfoActivity : BaseActivity() {
 
-    internal lateinit var tvReport: TextView
-    internal lateinit var report: String
+    private val diagnostics = DiagnosticsPreview(this, ::current)
 
-    internal var reportFile: File? = null
+    private fun current(): Boolean {
+        if (isFinishing || isDestroyed) return false
+        if (verified(application, intent.extras)) return true
+        finish()
+        return false
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        setContentView(R.layout.activity_debug_info)
-        tvReport = findViewById(R.id.text_report)
-
+        if (!current()) return
+        val waiting = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setText(R.string.please_wait)
+        }
+        setContentView(waiting)
         val model = ViewModelProvider(this).get(ReportViewModel::class.java)
-        model.reportData.observe(this) { data ->
-            if (data != null) {
-                report = data
-                tvReport.text = report
-                if (intent.getBooleanExtra(KEY_SHOW_COPY, false)) {
-                    findViewById<View>(R.id.copy_debug_info).apply {
-                        visibility = View.VISIBLE
-                        setOnClickListener {
-                            if (SensitiveClip.copy(this@DebugInfoActivity, getString(R.string.debug_info_title), data) &&
-                                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
-                                Toast.makeText(this@DebugInfoActivity, R.string.notes_held_copied, Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
+        lifecycleScope.launch {
+            val text = model.report(intent.extras)
+            lifecycle.withResumed {
+                waiting.visibility = View.GONE
+                diagnostics.showReport(text, ::finish)
             }
         }
-        if (savedInstanceState == null) {
-            model.generateReport(intent.extras)
-        }
     }
 
-    override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menuInflater.inflate(R.menu.activity_debug_info, menu)
-        return true
+    override fun onResume() {
+        super.onResume()
+        current()
     }
 
-
-    fun onShare(item: MenuItem) {
-        val sendIntent = Intent().apply {
-            action = Intent.ACTION_SEND
-            putExtra(Intent.EXTRA_TEXT, report)
-            type = "text/plain"
-        }
-        startActivity(Intent.createChooser(sendIntent, "Share debug info"))
+    override fun onDestroy() {
+        diagnostics.dismiss()
+        super.onDestroy()
     }
-
 
     internal class ReportViewModel(application: Application) : AndroidViewModel(application) {
-        val reportData = MutableLiveData<String>()
+        // Keep the reviewed snapshot across rotation without putting diagnostic text in saved state.
+        private var snapshot: Deferred<String?>? = null
 
-        fun generateReport(extras: Bundle?) {
-            viewModelScope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    if (extras?.getBoolean(KEY_SCHEDULING_ONLY) == true) SchedulingDiagnostics.report(getApplication<Application>()) else buildReport(extras)
-                }
-                reportData.value = result
-            }
+        suspend fun report(extras: Bundle?): String? {
+            val task = snapshot ?: viewModelScope.async(Dispatchers.IO) {
+                val app = getApplication<Application>()
+                runCatching {
+                    if (!verified(app, extras)) return@runCatching null
+                    // A legacy error can carry a name without a generation. Keep the redacted
+                    // cause and platform information without sampling a possible replacement.
+                    ReportBuilder(app).buildReport(extras,
+                        deviceOnly = extras?.getString(HomeActivity.EXTRA_CREATION_ID) == null)
+                }.getOrNull()
+            }.also { snapshot = it }
+            return task.await()
         }
+    }
 
+    internal class ReportBuilder(private val context: Application) {
         @SuppressLint("MissingPermission")
-        private fun buildReport(extras: Bundle?): String {
+        fun buildReport(extras: Bundle?, deviceOnly: Boolean = false): String {
+            if (extras?.getBoolean(KEY_SCHEDULING_ONLY) == true)
+                return SchedulingDiagnostics.report(context, deviceOnly)
+
             var throwable: Throwable? = null
             var logs: String? = null
             var account: Account? = null
@@ -123,10 +121,9 @@ class DebugInfoActivity : BaseActivity() {
                 throwable = extras.getSerializable(KEY_THROWABLE) as Throwable?
                 logs = extras.getString(KEY_LOGS)
                 account = extras.getParcelable(KEY_ACCOUNT)
-                phase = if (extras.containsKey(KEY_PHASE)) getApplication<Application>().getString(extras.getInt(KEY_PHASE)) else null
+                phase = if (extras.containsKey(KEY_PHASE)) context.getString(extras.getInt(KEY_PHASE)) else null
             }
 
-            val context = getApplication<Application>()
             val report = StringBuilder("--- BEGIN DEBUG INFO ---\n")
 
             // begin with most specific information
@@ -176,6 +173,26 @@ class DebugInfoActivity : BaseActivity() {
             report.append("System-wide synchronization: ")
                     .append(if (ContentResolver.getMasterSyncAutomatically()) "automatically" else "manually")
                     .append("\n")
+            if (!deviceOnly) appendAccounts(report, now)
+
+            report.append("\n")
+
+            // Settings DB dump removed — settings migrated to SharedPreferences
+            report.append("\n")
+
+            // Legacy Requery database dump removed
+
+            report.append(optional { processExits(context, now) })
+
+            report.append("SYSTEM INFORMATION\n" + "Android version: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
+                    .append("Security patch: ").append(Build.VERSION.SECURITY_PATCH).append("\n\n")
+
+            report.append("--- END DEBUG INFO ---\n")
+            return report.toString()
+        }
+
+        @SuppressLint("MissingPermission")
+        private fun appendAccounts(report: StringBuilder, now: Long) {
             // main accounts
             val accountManager = AccountManager.get(context)
             for ((idx, acct) in accountManager.getAccountsByType(context.getString(R.string.account_type)).withIndex())
@@ -201,21 +218,6 @@ class DebugInfoActivity : BaseActivity() {
                 } catch (e: ContactsStorageException) {
                     report.append("Address book account #").append(idx + 1).append(" is invalid\n")
                 }
-
-            report.append("\n")
-
-            // Settings DB dump removed — settings migrated to SharedPreferences
-            report.append("\n")
-
-            // Legacy Requery database dump removed
-
-            report.append(optional { processExits(context, now) })
-
-            report.append("SYSTEM INFORMATION\n" + "Android version: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
-                    .append("Security patch: ").append(Build.VERSION.SECURITY_PATCH).append("\n\n")
-
-            report.append("--- END DEBUG INFO ---\n")
-            return report.toString()
         }
 
         /** One part of the report. A part that can't be read on this device must not cost the user the rest. */
@@ -281,6 +283,15 @@ class DebugInfoActivity : BaseActivity() {
     }
 
     companion object {
+        @Suppress("DEPRECATION")
+        private fun verified(context: Context, extras: Bundle?): Boolean {
+            val generation = extras?.get(HomeActivity.EXTRA_CREATION_ID) ?: return true
+            return generation is String && runCatching {
+                ExactAccountRouting.validate(extras.getParcelable<Account>(KEY_ACCOUNT), generation,
+                    App.accountType, AccountManager.get(context)) != null
+            }.getOrDefault(false)
+        }
+
         val KEY_THROWABLE = "throwable"
         val KEY_LOGS = "logs"
         val KEY_PHASE = "phase"
@@ -288,13 +299,7 @@ class DebugInfoActivity : BaseActivity() {
         const val KEY_ERROR_AT = "errorAt"
         internal const val KEY_WEB_RECOVERY = "webRecovery"
 
-        private const val KEY_SHOW_COPY = "showCopy"
-        internal fun newWebSettingsIntent(context: Context) = newIntent(context).putExtra(KEY_SHOW_COPY, true)
-
         val KEY_SCHEDULING_ONLY = "schedulingOnly"
-
-        fun newSchedulingIntent(context: Context?): Intent =
-                Intent(context, DebugInfoActivity::class.java).putExtra(KEY_SCHEDULING_ONLY, true)
 
         fun newIntent(context: Context?): Intent = Intent(context, DebugInfoActivity::class.java)
     }

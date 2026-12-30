@@ -241,6 +241,25 @@ function persistedPaidSignupIdentities() {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const RECOVERY_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
 
+it.each([true, false])('opens the guide only for a new self-hosted signup (recovered=%s)', async recovered => {
+  const { claimNewSignup } = await import('@/app/lib/import-guide')
+  const { getAccountEpoch } = await import('@/app/lib/account-epoch')
+  const { etebaseSignUp } = await import('@/app/lib/etebase-auth')
+  selfHostedMode.enabled = true
+  try {
+    resetStore()
+    if (recovered) vi.mocked(etebaseSignUp).mockRejectedValueOnce(new Error('409 conflict'))
+    await useAuthStore.getState().createEtebaseAccount('local@example.test', 'password')
+    await useAuthStore.getState().signup('self-hosted', 'immediate')
+    useAuthStore.getState().completeSignup(true)
+    expect(claimNewSignup('self-hosted', getAccountEpoch())).toBe(!recovered)
+  } finally {
+    vi.mocked(etebaseSignUp).mockClear()
+    selfHostedMode.enabled = false
+    resetStore()
+  }
+})
+
 // C1 W3: self-hosted signup subscribes only for a stored historical opt-in;
 // new drafts (no checkbox: absent or explicit false) never call the newsletter.
 describe('self-hosted signup newsletter consent', () => {
@@ -4051,6 +4070,21 @@ describe('desktop account admission', () => {
     expect(auth().subscriptionStatus).toBe('billing_unavailable')
     expect(auth().canWrite()).toBe(true)
     expect(calls).toEqual([whoami, proof, summary])
+  })
+
+  it('keeps a fresh desktop login unconfirmed when the proof and retry are unanswered', async () => {
+    storeAdmission()
+    const online = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (new URL(String(input)).pathname === proof) throw new TypeError('Failed to fetch')
+      return online(input, init)
+    })
+    await auth().login(email, 'test password')
+    expect(auth().desktopAuthIssue).toBe('serverUnreachable')
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'))
+    expect(await auth().checkDesktopAccount()).toBe(false)
+    expect(auth().desktopAuthIssue).toBe('serverUnreachable')
+    expectNoAdmission()
   })
 
   it('reports an unanswered restore as offline, not signed out, and opens on a later check', async () => {

@@ -2,6 +2,7 @@
 package io.silentsuite.sync.syncadapter
 
 import android.content.Context
+import androidx.core.app.NotificationManagerCompat
 import io.silentsuite.sync.R
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.resource.LocalCollection
@@ -23,5 +24,10 @@ internal fun notifyUnsentChanges(context: Context) {
         .setContentText(context.getString(R.string.sync_changes_kept))
         .setOnlyAlertOnce(true)
         .build()
-    NotificationUtils.notify(context, "changes-kept", NotificationUtils.NOTIFY_REFRESH_COLLECTIONS, notification)
+    NotificationUtils.notify(context, CHANGES_KEPT, NotificationUtils.NOTIFY_REFRESH_COLLECTIONS, notification)
 }
+
+internal fun cancelUnsentChanges(context: Context) =
+    NotificationManagerCompat.from(context).cancel(CHANGES_KEPT, NotificationUtils.NOTIFY_REFRESH_COLLECTIONS)
+
+private const val CHANGES_KEPT = "changes-kept"

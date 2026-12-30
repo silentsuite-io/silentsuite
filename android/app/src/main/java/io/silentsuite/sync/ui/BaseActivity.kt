@@ -89,7 +89,9 @@ open class BaseActivity : AppCompatActivity() {
 
     protected open fun onWebBottomInset(pixels: Int) = Unit
 
-    /** First-run screens have no navy bar: their status bar takes the page colour. */
+    protected open val firstRunBackground: Boolean get() = false
+
+    /** First-run screens and the pages beside the web app use the page's status icon contrast. */
     protected open val statusBarMatchesPage: Boolean get() = false
 
     /** Resolves colours for the bundled page, whose light or dark choice can differ from Android's. */
@@ -113,11 +115,25 @@ open class BaseActivity : AppCompatActivity() {
             Configuration.UI_MODE_NIGHT_YES
 
         // Display cutouts and the space behind an opening keyboard show the window itself.
-        if (webDark != null) window.setBackgroundDrawable(ColorDrawable(pageColor))
+        if (firstRunBackground) {
+            // One drawable behind the safe content, toolbar and both system bars. Keep the
+            // normal inset handling for controls, cutouts, landscape and the keyboard.
+            val palette = webDark?.let(::pageColors) ?: this
+            val surface = ContextCompat.getColor(palette, R.color.semantic_surface)
+            val accent = ContextCompat.getColor(palette, R.color.semantic_primary_container)
+            val colors = intArrayOf(background, surface, ColorUtils.blendARGB(background, accent, 0.18f))
+            window.setBackgroundDrawable(android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR, colors))
+            supportActionBar?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        } else if (webDark != null) window.setBackgroundDrawable(ColorDrawable(pageColor))
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        if (Build.VERSION.SDK_INT >= 35) {
+        if (firstRunBackground) {
+            val transparent = SystemBarStyle.dark(Color.TRANSPARENT)
+            enableEdgeToEdge(transparent, transparent)
+            window.setNavigationBarContrastEnforced(false)
+        } else if (Build.VERSION.SDK_INT >= 35) {
             window.setNavigationBarContrastEnforced(false)
             installSystemBarScrims(statusColor, pageColor)
         } else if (webDark != null) {

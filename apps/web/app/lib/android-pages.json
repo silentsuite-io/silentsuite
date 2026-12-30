@@ -7,6 +7,7 @@
   "/settings/account/",
   "/settings/security/",
   "/settings/sharing/",
+  "/settings/collection/",
   "/settings/experimental/",
   "/settings/android/"
 ]

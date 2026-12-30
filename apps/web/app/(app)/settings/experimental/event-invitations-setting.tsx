@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useEventInvitationsEnabled, writeEventInvitationExperiment } from '@/app/lib/event-invitations/access'
 
 /** Switch for "Invite people" in the event editor. Off by default, per browser. */
@@ -33,7 +34,7 @@ export function EventInvitationsSetting() {
           className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
         />
       </div>
-      <p id="event-invitations-experiment-description" className="text-sm text-[rgb(var(--muted))]">{t('eventInvitations')}</p>
+      <p id="event-invitations-experiment-description" className="text-sm text-[rgb(var(--muted))]">{t(isAndroidBundle ? 'eventInvitationsApp' : 'eventInvitations')}</p>
       {failed && <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t('iosFilesFailed')}</p>}
     </div>
   )

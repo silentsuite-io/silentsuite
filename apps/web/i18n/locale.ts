@@ -1,6 +1,6 @@
 // Web UI languages a browser may opt into. English is the default and the
-// source catalogue; Italian and German are partial translations.
-export const SUPPORTED_LOCALES = ['en', 'it', 'de'] as const
+// source catalogue; Italian, German and Russian are partial translations.
+export const SUPPORTED_LOCALES = ['en', 'it', 'de', 'ru'] as const
 export type AppLocale = (typeof SUPPORTED_LOCALES)[number]
 export const DEFAULT_LOCALE: AppLocale = 'en'
 

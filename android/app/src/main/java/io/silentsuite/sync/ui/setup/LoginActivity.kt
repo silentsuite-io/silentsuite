@@ -14,6 +14,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.MainThread
@@ -78,6 +79,7 @@ open class LoginActivity : BaseActivity() {
         val claim: SignupContinuationRegistry.ClaimRef,
     )
 
+    override val firstRunBackground get() = true
     override val statusBarMatchesPage get() = true
 
     private lateinit var authenticatorResponse: AuthenticatorResponseController
@@ -93,10 +95,16 @@ open class LoginActivity : BaseActivity() {
     private var accountEntryAdmissionPublished = false
     /** From the launch until this screen pauses: a second tap or callback opens nothing more. */
     private var webSignInLaunching = false
+    /** The page could not run here: the native screens take over, and their Sign in tries it again. */
+    private var webSignInFailed = false
+    private var hostedSignupRequested = false
     private val unsyncedNotes = UnsyncedNotesEntry(this)
 
     private val signupResumeObserver = LifecycleEventObserver { _, event ->
-        if (event == Lifecycle.Event.ON_RESUME) processSignupContinuation()
+        if (event == Lifecycle.Event.ON_RESUME) {
+            processSignupContinuation()
+            openWebSignIn()
+        }
     }
 
     private val destinationCallbacks = object : FragmentManager.FragmentLifecycleCallbacks() {
@@ -123,6 +131,8 @@ open class LoginActivity : BaseActivity() {
                 acknowledgeSignupDestinationIfReady(f)
             }
             updateDestinationTitle()
+            // Back from the native form. On a resume of the whole screen the lifecycle observer does it.
+            if (f is AccountChoiceFragment) openWebSignIn()
         }
     }
 
@@ -375,22 +385,39 @@ open class LoginActivity : BaseActivity() {
     /** The native form: for other servers, and the fallback where the web app can run. */
     fun requestNativeSignIn() = navigateToCredentials(fromCallback = false)
 
-    private fun requestWebSignIn() {
+    /** Whether the web sign-in is the first screen, so the native choice behind it stays blank. */
+    internal fun usesWebSignIn(): Boolean = !webSignInFailed && WebSignInActivity.entryAllowed()
+
+    /** The first screen where the web app can run; sign-up asked for there leaves for the browser instead. */
+    private fun openWebSignIn() {
+        if (isFinishing || !::admission.isInitialized || lifecycle.currentState != Lifecycle.State.RESUMED ||
+            !usesWebSignIn()) return
+        if (hostedSignupRequested) {
+            hostedSignupRequested = false
+            if (requestHostedSignup()) return
+            Toast.makeText(this, R.string.signup_open_failed, Toast.LENGTH_LONG).show()
+        }
+        requestWebSignIn()
+    }
+
+    private fun requestWebSignIn(afterSignup: Boolean = false) {
         if (webSignInLaunching || credentialsTransactionPending || currentDestination() != Destination.CHOICE ||
             lifecycle.currentState != Lifecycle.State.RESUMED) return
         webSignInLaunching = true
         // A signup return can bring this screen in front of an open web sign-in: reuse that one.
-        webSignIn.launch(WebSignInActivity.newIntent(this).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+        webSignIn.launch(WebSignInActivity.newIntent(this)
+            .putExtra(WebSignInActivity.EXTRA_AFTER_SIGNUP, afterSignup)
+            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION))
     }
 
-    private fun navigateToCredentials(fromCallback: Boolean) {
+    private fun navigateToCredentials(fromCallback: Boolean, server: String? = null) {
         if (!::admission.isInitialized || supportFragmentManager.isStateSaved ||
             webSignInLaunching || credentialsTransactionPending || currentDestination() != Destination.CHOICE ||
             supportFragmentManager.backStackEntryCount != 0) return
         credentialsTransactionPending = true
         try {
             supportFragmentManager.beginTransaction()
-                .replace(android.R.id.content, LoginCredentialsFragment(), CREDENTIALS_TAG)
+                .replace(android.R.id.content, LoginCredentialsFragment.newInstance(server), CREDENTIALS_TAG)
                 .addToBackStack(CHOICE_TO_CREDENTIALS_BACK_STACK)
                 .commit()
         } catch (e: RuntimeException) {
@@ -471,11 +498,11 @@ open class LoginActivity : BaseActivity() {
                             creator?.ownsActivePresentation(this, admission.lease) == true)
                 // From the choice the web sign-in follows; a native form already open keeps its guidance.
                 val opensWebSignIn = destination == Destination.CHOICE && !credentialsTransactionPending &&
-                    WebSignInActivity.entryAllowed()
+                    usesWebSignIn()
                 if (operationOwnsPresentation || opensWebSignIn) {
                     if (SignupContinuationRegistry.markHandled(token, admission.flowId)) {
                         completeSignupTransportWithoutGuidance()
-                        if (opensWebSignIn) requestWebSignIn()
+                        if (opensWebSignIn) requestWebSignIn(afterSignup = true)
                     }
                     return
                 }
@@ -677,7 +704,24 @@ open class LoginActivity : BaseActivity() {
     private val webSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         webSignInLaunching = false
         when (result.resultCode) {
-            WebSignInActivity.RESULT_FAILED -> return@registerForActivityResult navigateToCredentials(fromCallback = false)
+            // Leaving the first screen leaves account entry; after a failure that is the native choice.
+            RESULT_CANCELED -> {
+                if (!webSignInFailed) finish()
+                return@registerForActivityResult
+            }
+            // The page was lost, not left: resuming opens it again.
+            WebSignInActivity.RESULT_RESTART -> return@registerForActivityResult
+            WebSignInActivity.RESULT_FAILED -> {
+                webSignInFailed = true
+                return@registerForActivityResult navigateToCredentials(fromCallback = false)
+            }
+            WebSignInActivity.RESULT_SIGNUP -> {
+                // Started once this screen is in front, where the browser hand-over is tracked.
+                hostedSignupRequested = true
+                return@registerForActivityResult
+            }
+            WebSignInActivity.RESULT_SERVER -> return@registerForActivityResult navigateToCredentials(
+                fromCallback = false, server = result.data?.getStringExtra(WebSignInActivity.EXTRA_SERVER))
             WebSignInActivity.RESULT_UNKNOWN -> {
                 // App start opens setup or recovery for an account that exists, and this screen for none.
                 startActivity(Intent(this, io.silentsuite.sync.ui.HomeActivity::class.java))

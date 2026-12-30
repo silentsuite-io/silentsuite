@@ -19,7 +19,7 @@ Use the same account on every device. Use the browser or Android app directly. F
 
 ::: details Android
 1. Install SilentSuite from [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android) or [F-Droid](https://f-droid.org/packages/io.silentsuite.android). [Other installation options](https://docs.silentsuite.io/user-guide/apps/android).
-2. Open SilentSuite and tap **Sign in**.
+2. Open SilentSuite and log in.
 3. To use your phone's calendar app, select **Use the recommended setup** and follow the permission prompts. This also syncs contacts and tasks with available apps. Apps with permission can read these copies. To pick what to sync, tap [Choose yourself](./apps/android.md#set-up).
 4. Open a calendar app such as Etar and select your SilentSuite calendar. Choose that calendar when saving new events, too.
 

@@ -86,6 +86,29 @@ ETEBASE_HOSTED_CALDAV_KEYRING = os.environ.get("ETEBASE_HOSTED_CALDAV_KEYRING", 
 ETEBASE_HOSTED_CALDAV_DEPLOYMENT = os.environ.get("ETEBASE_HOSTED_CALDAV_DEPLOYMENT", "")
 ETEBASE_HOSTED_CALDAV_ACCESS_ORIGIN = os.environ.get("ETEBASE_HOSTED_CALDAV_ACCESS_ORIGIN", "")
 ETEBASE_HOSTED_CALDAV_ACCESS_TOKEN_FILE = os.environ.get("ETEBASE_HOSTED_CALDAV_ACCESS_TOKEN_FILE", "")
+# Automatic encrypted backups to a cloud the user chooses. Off unless this is on, the server has the public
+# key and `manage.py cloud_backup_worker` runs with the matching keyring file.
+ETEBASE_CLOUD_BACKUP_ENABLED = env_flag("ETEBASE_CLOUD_BACKUP_ENABLED")
+ETEBASE_CLOUD_BACKUP_PUBLIC_KEY = os.environ.get("ETEBASE_CLOUD_BACKUP_PUBLIC_KEY", "")
+# For the worker only. The server that answers requests must not be able to read this file.
+ETEBASE_CLOUD_BACKUP_KEYRING = os.environ.get("ETEBASE_CLOUD_BACKUP_KEYRING", "")
+# Self-hosted only: also accept addresses in the server's own network, other ports and plain http.
+ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE = env_flag("ETEBASE_CLOUD_BACKUP_ALLOW_PRIVATE")
+# Where a backup is built before its upload. Empty means the system's temporary directory.
+ETEBASE_CLOUD_BACKUP_SPOOL_DIR = os.environ.get("ETEBASE_CLOUD_BACKUP_SPOOL_DIR", "")
+# The restore page is proven to open files up to the default size. The maximum (405 MiB) is what a slow cloud
+# can still take and give back within the worker's one hour for a run.
+ETEBASE_CLOUD_BACKUP_MAX_BYTES = env_byte_limit("ETEBASE_CLOUD_BACKUP_MAX_BYTES", 268435456, 1048576, 424673280)
+# A comma-separated list of login names. When set, everyone else sees a server without this feature.
+ETEBASE_CLOUD_BACKUP_ONLY = os.environ.get("ETEBASE_CLOUD_BACKUP_ONLY", "")
+# Google Drive as a place for backups. Not offered without these. The operator registers a web client in an own
+# Google project that only uses the drive.file permission. The address is <web app>/google-drive-callback, exactly
+# as registered there. The server and the worker need both.
+ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_ID = os.environ.get("ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_ID", "")
+ETEBASE_CLOUD_BACKUP_GOOGLE_REDIRECT_URI = os.environ.get("ETEBASE_CLOUD_BACKUP_GOOGLE_REDIRECT_URI", "")
+# For the worker only: a file with the client secret and nothing else, readable only by its owner. The server
+# that answers requests must not be able to read it.
+ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_SECRET_FILE = os.environ.get("ETEBASE_CLOUD_BACKUP_GOOGLE_CLIENT_SECRET_FILE", "")
 # Only trust X-Forwarded-For when an operator explicitly says the server is
 # behind a proxy that overwrites the header.
 ETEBASE_BEHIND_PROXY = env_flag("ETEBASE_BEHIND_PROXY")
@@ -120,6 +143,7 @@ INSTALLED_APPS = [
     "etebase_server.django.token_auth.apps.TokenAuthConfig",
     "etebase_server.outbound_caldav",
     "etebase_server.hosted_caldav",
+    "etebase_server.cloud_backup",
 ]
 
 MIDDLEWARE = [
@@ -291,6 +315,8 @@ ETEBASE_CALENDAR_WAKE_ORIGIN = os.environ.get("ETEBASE_CALENDAR_WAKE_ORIGIN", ""
 
 # Purging cannot be undone and installed apps can stay old for long, so the server needs its own off switch.
 ETEBASE_ITEM_PURGE_ENABLED = env_flag("ETEBASE_ITEM_PURGE_ENABLED", default=True)
+# Hosted rollout requires an explicit sync user ID or "all". Missing or invalid means nobody.
+ETEBASE_HOSTED_ITEM_PURGE_SCOPE = os.environ.get("ETEBASE_HOSTED_ITEM_PURGE_SCOPE", "")
 
 # ──────────────────────────────────────────────────────────────────────
 # Production HTTPS and secure-cookie defaults (SEC-R7.8)

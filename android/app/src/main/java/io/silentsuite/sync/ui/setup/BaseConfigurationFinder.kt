@@ -33,7 +33,8 @@ class BaseConfigurationFinder(
         val canonical = credentials.replacement?.let { CanonicalLogin() }
         var etebaseSession: String? = null
         var refreshGrant: String? = null
-        HttpClient.Builder(context).build().use { httpClient ->
+        // The certificate question must show even when Android may not post notifications.
+        HttpClient.Builder(context).setForeground(true).build().use { httpClient ->
             // Capture only a classified TLS alert from this server, scoped to this login attempt.
             val tlsFailure = ClientCertificateAlerts()
             val mfa = MfaLoginInterceptor(mfaCodes)

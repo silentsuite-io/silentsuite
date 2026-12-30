@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { writeGoogleImportExperiment } from '@/app/lib/google-import/experiment'
 import TaskImport from '../TaskImport'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { serializeTask, taskICalDateFromProperty } from '@silentsuite/core'
@@ -9,6 +10,7 @@ import type { NewTask } from '@/app/stores/use-task-store'
 import { ImportIncompleteError } from '@/app/lib/import-outcome'
 
 const mocks = vi.hoisted(() => ({
+  loadGoogleTasks: vi.fn(),
   importTasks: vi.fn(),
   createCollection: vi.fn(),
   readCollectionUids: vi.fn(async (
@@ -50,6 +52,57 @@ vi.mock('@/app/stores/use-etebase-store', () => {
   }
 })
 vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: { getState: () => ({ canWrite: () => true }) } }))
+
+vi.mock('@/app/lib/config', async original => ({ ...await original<object>(), GOOGLE_IMPORT_CLIENT_ID: 'test' }))
+vi.mock('@/app/lib/google-import/importer', () => ({
+  loadGoogleTasks: mocks.loadGoogleTasks, loadGoogleCalendars: vi.fn(), loadGoogleContacts: vi.fn(), cancelGoogleImport: vi.fn(),
+}))
+
+describe('Google Tasks', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    mocks.importTasks.mockReset().mockResolvedValue(1)
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_TASKS_IMPORT', 'true')
+    mocks.loadGoogleTasks.mockReset()
+    const open = vi.spyOn(window, 'open').mockReturnValue({ sessionStorage: { clear: vi.fn() }, close: vi.fn() } as unknown as Window)
+    onTestFinished(() => { open.mockRestore(); vi.unstubAllEnvs(); localStorage.clear() })
+    writeGoogleImportExperiment(true)
+  })
+
+  it('requires a separate opt-in and explicit source choice and confirmation', async () => {
+    renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    expect(screen.queryByText('Import from Google')).toBeNull()
+    act(() => writeGoogleImportExperiment(true, 'tasks'))
+    mocks.loadGoogleTasks.mockResolvedValue([
+      { name: 'Family', tasks: [{ uid: 'a', title: 'Apples' }] },
+      { name: 'Work', tasks: [{ uid: 'b', title: 'Review', completed: true, due_ical: { value: '20261230' } }] },
+    ])
+    fireEvent.click(screen.getByText('Import from Google'))
+    const list = await screen.findByLabelText('Google task list')
+    expect(screen.queryByText('Review')).toBeNull()
+    fireEvent.change(list, { target: { value: 'all' } })
+    expect(screen.getByText('Import 2 tasks')).toBeVisible()
+    fireEvent.change(list, { target: { value: '1' } })
+    expect(screen.getByText('Completed · Due 2026-12-30')).toBeVisible()
+    expect(screen.queryByText('Apples')).toBeNull()
+    expect(mocks.importTasks).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Import 1 task'))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledOnce())
+    expect(mocks.importTasks.mock.calls[0]![0]).toMatchObject([{ uid: 'b', title: 'Review' }])
+  })
+
+  it('cancels a pending account read when a file replaces it', async () => {
+    writeGoogleImportExperiment(true, 'tasks')
+    mocks.loadGoogleTasks.mockReturnValue(new Promise(() => {}))
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    fireEvent.click(screen.getByText('Import from Google'))
+    await waitFor(() => expect(mocks.loadGoogleTasks).toHaveBeenCalledOnce())
+    const file = new File(['BEGIN:VTODO\nUID:file\nSUMMARY:File task\nEND:VTODO'], 'tasks.ics')
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    expect(mocks.loadGoogleTasks.mock.calls[0]![0].signal.aborted).toBe(true)
+    expect(await screen.findByText('File task')).toBeVisible()
+  })
+})
 
 describe('TaskImport categories normalization', () => {
   beforeEach(() => {
@@ -424,11 +477,57 @@ describe('TaskImport Todoist due time of day', () => {
     expect(task.due_date).toEqual(new Date(2026, 11, 5, 14, 30))
   })
 
+  it.each(['every january 31', 'every other 5', 'Dec 5'])('gives "%s", which names no year, no due date', async (date) => {
+    const task = await importRow(date, '')
+
+    expect(task.due_ical).toBeUndefined()
+    expect(task.due_date).toBeNull()
+  })
+
+  it.each(['October 15 2026', '15 Oct 2026', '10/15/2026', '10/15/26'])('still reads the day of "%s"', async (date) => {
+    const task = await importRow(date, '')
+
+    expect(task.due_ical).toEqual({ kind: 'date', value: '20261015' })
+  })
+
   it('control: a date without a time stays a date', async () => {
     const task = await importRow('2026-12-05', 'Europe/Berlin')
 
     expect(task.due_ical).toEqual({ kind: 'date', value: '20261205' })
     expect(task.due_date).toEqual(new Date(2026, 11, 5))
+  })
+})
+
+describe('TaskImport Todoist rows that are not tasks', () => {
+  const HEADER = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT'
+
+  beforeEach(() => {
+    mocks.importTasks.mockReset().mockResolvedValue(2)
+    mocks.onImportComplete.mockReset()
+  })
+
+  it('adds comments to the task above them and leaves out layout rows', async () => {
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const csv = [
+      HEADER,
+      'meta,view_style=board,,,,,,,,,,',
+      'note,Comment without a task,,,,me,,,,,,',
+      'task,Order valves,Two of them,4,1,me,,,,,,',
+      'note,"Call the vendor, then order",,,,me,,,,,,',
+      'note,Vendor is closed on Monday,,,,me,,,,,,',
+      'task,Check the flange,,4,1,me,,,,,,',
+      'note,Use the new gauge,,,,me,,,,,,',
+      'section,Later,,,,,,,,,,',
+      'note,Comment on a section,,,,me,,,,,,',
+    ].join('\n')
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File([csv], 'todoist.csv', { type: 'text/csv' })] } })
+    fireEvent.click(await screen.findByRole('button', { name: /^Import \d+ tasks$/ }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+
+    expect((mocks.importTasks.mock.calls[0]![0] as NewTask[]).map(({ title, description }) => ({ title, description }))).toEqual([
+      { title: 'Order valves', description: 'Two of them\n\nCall the vendor, then order\n\nVendor is closed on Monday' },
+      { title: 'Check the flange', description: 'Use the new gauge' },
+    ])
   })
 })
 

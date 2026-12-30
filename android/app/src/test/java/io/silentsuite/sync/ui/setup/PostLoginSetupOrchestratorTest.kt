@@ -163,6 +163,66 @@ class PostLoginSetupOrchestratorTest {
     }
 
     @Test
+    fun `web setup asks Android once and continues whatever the answer`() {
+        fun next(
+            permissions: Map<PostLoginSetupOrchestrator.Integration, PostLoginSetupOrchestrator.PermissionEvidence>,
+            answered: Boolean,
+            inventory: PostLoginSetupOrchestrator.InventoryOutcome = usable,
+        ) = PostLoginSetupOrchestrator.decide(
+            PostLoginSetupOrchestrator.Input(
+                state = PostLoginSetupState.PERMISSIONS,
+                ownership = exact,
+                bootstrapSucceeded = true,
+                inventory = inventory,
+                permissions = permissions,
+                webSetup = true,
+                permissionsAnswered = answered,
+            )
+        )
+        val calendar = PostLoginSetupOrchestrator.Integration.CALENDAR
+        val contacts = PostLoginSetupOrchestrator.Integration.CONTACTS
+        val tasks = PostLoginSetupOrchestrator.Integration.TASKS
+        val eligible = PostLoginSetupOrchestrator.PermissionEvidence.NEWLY_ELIGIBLE
+        val unknown = PostLoginSetupOrchestrator.PermissionEvidence.UNKNOWN_AFTER_LAUNCH_WITHOUT_RESULT
+        val granted = PostLoginSetupOrchestrator.PermissionEvidence.GRANTED
+        val limited = PostLoginSetupOrchestrator.Decision.BeginInitialSync(limited = true)
+        val full = PostLoginSetupOrchestrator.Decision.BeginInitialSync(limited = false)
+
+        assertEquals(PostLoginSetupOrchestrator.Decision.RequestPermissions(setOf(calendar, contacts)),
+            next(mapOf(calendar to eligible, contacts to unknown, tasks to granted), answered = false))
+        assertEquals(full, next(emptyMap(), answered = false))
+        assertEquals(full, next(mapOf(calendar to granted, contacts to granted), answered = true))
+        // An empty answer leaves the evidence open; it must not ask again.
+        assertEquals(limited, next(mapOf(calendar to eligible), answered = true))
+        listOf(
+            PostLoginSetupOrchestrator.PermissionEvidence.DENIED_CAN_ASK_RETURNED,
+            PostLoginSetupOrchestrator.PermissionEvidence.DENIED_BLOCKED_RETURNED,
+            PostLoginSetupOrchestrator.PermissionEvidence.NO_PROVIDER,
+        ).forEach { evidence ->
+            assertEquals(limited, next(mapOf(calendar to granted, tasks to evidence), answered = false))
+        }
+        assertEquals(PostLoginSetupOrchestrator.Decision.ShowInventoryRecovery,
+            next(emptyMap(), answered = false, PostLoginSetupOrchestrator.InventoryOutcome.RECOVERY))
+        assertEquals(PostLoginSetupOrchestrator.Decision.LoadInventory,
+            next(emptyMap(), answered = true, PostLoginSetupOrchestrator.InventoryOutcome.NOT_STARTED))
+    }
+
+    @Test
+    fun `web setup finishes without a confirmation`() {
+        assertEquals(
+            PostLoginSetupOrchestrator.Decision.PersistState(PostLoginSetupState.COMPLETE),
+            PostLoginSetupOrchestrator.decide(
+                PostLoginSetupOrchestrator.Input(
+                    state = PostLoginSetupState.READY,
+                    ownership = exact,
+                    bootstrapSucceeded = true,
+                    webSetup = true,
+                )
+            ),
+        )
+    }
+
+    @Test
     fun `every user decision is admitted only at its durable decision point`() {
         val expectedAtPermissions = mapOf(
             PostLoginSetupOrchestrator.UserDecision.NONE to

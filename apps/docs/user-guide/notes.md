@@ -2,7 +2,7 @@
 
 Your notes are end-to-end encrypted by default. People you share a notebook with in SilentSuite can read its notes. If you use [External sharing](./external-sharing.md) to give an outside app access, the server keeps a readable copy of that notebook.
 
-You can use Notes in the web app, including in a phone's browser, and in the Android app. The Android app's new overview has the same Notes as the web app. Its classic overview has a separate editor that is experimental and off by default. Where this page says something is different in the Android app, it means that [Android editor](./apps/android.md#android-notes-editor-experimental).
+You can use Notes in the web app, including in a phone's browser, and in the Android app. Notes in the Android app are the same as in the web app. Where this page says **this browser**, it means the app there.
 
 Notes use the [Etebase Markdown notes](https://docs.etebase.com/type-specs/notes) collection type (`etebase.md.note`), so existing EteSync Notes notebooks on the same account appear in SilentSuite without conversion.
 
@@ -12,7 +12,7 @@ Open **Notes** from the navigation. In the web app, Notes is there for every acc
 
 If your account has no notebooks yet, opening Notes creates one named **Personal Notes**. In German it is named **Persönliche Notizen** and in Italian **Note personali**, following the language the app shows when it is created. A notebook that already exists keeps its name, and you can rename it like any other. No notebook is created when you sign in, or while your account is read-only.
 
-In the Android app's new overview, **Notes** is in the menu too; see [Notes on Android](./apps/android.md#notes).
+In the Android app, **Notes** is in the menu too; see [Notes on Android](./apps/android.md#notes).
 
 ## Notebooks
 
@@ -26,7 +26,7 @@ Notes are grouped into notebooks. Each notebook is its own encrypted collection,
 - The selection lasts until you leave Notes or reload the page. It is not saved anywhere.
 - The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's color square, or **Hide notebook** and **Show notebook** in its actions menu, to hide or show it. The menu also has **Rename**, **Add to selection** or **Remove from selection**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. Choose **Set as default** on another notebook to change it.
 - A hidden notebook's notes are not listed or searched, and it is not offered for a new note or a move. It also leaves the selection. Selecting its name shows it again.
-- On a computer, the folder button next to **New note** opens the collapsed sidebar. On a phone, tap the menu at the top left. In the Android app, then tap **Manage notebooks**. Selecting a name or **All notebooks** closes the panel unless you are entering or creating a notebook name.
+- On a computer, the folder button next to **New note** opens the collapsed sidebar. On a phone, tap **⋯** at the top right. Selecting a name or **All notebooks** closes the panel unless you are entering or creating a notebook name.
 - Each notebook you can write to also has a **+** button on its row, which creates a note in that notebook (see [Create a Note](#create-a-note)). Read-only notebooks have none.
 - A notebook's name and color sync to your other devices. Which notebooks are hidden, and which one is the default, is kept in this browser only: until you log out if you chose "Keep me signed in on this device" or use a self-hosted server, and otherwise only in the current tab.
 - A note whose title and details this browser cannot decrypt is left out of the list, and the other notes still load, also when another device changes it later. The list does not say that a note was left out; an export does count it. A notebook that holds such a note cannot be deleted from the web app or the Android app; see [Delete a Notebook](#delete-a-notebook).
@@ -38,7 +38,6 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 - You cannot delete your last notebook. Create another one first.
 - Only an admin of a shared notebook can delete it. For other members, **Delete notebook** is turned off; they can leave the notebook instead: select it in **Settings → Sharing**, then **Leave**. A self-hosted SilentSuite server enforces this only from v0.5.22-beta. An older server also accepts the delete from members who can write to the notebook, for example from an earlier version of the web app, so on such a server, share a notebook read-only with anyone who should not be able to delete it.
 - The web app does not delete a notebook while a note in it has changes that are not on the server yet, such as a note marked **Not saved**. It also refuses while this browser cannot confirm that it shows everything in the notebook, for example after a change on another device or for a note just moved there. Nor does it delete a notebook that holds a note this browser cannot read, because a delete cannot be undone and the web app cannot show you that note. In each case a message says why, and nothing is deleted.
-- The Android app does not delete a notebook that holds a note it cannot show either; see [Notes on Android](./apps/android.md#notebooks).
 - Deleting a notebook needs a connection.
 - In the web app, deleting your default notebook or losing access to it clears the default in this browser. Choose **Set as default** on another notebook to replace it.
 
@@ -62,7 +61,7 @@ When all notebooks are listed or none of the selected ones can take a note, the 
 
 If notebooks are selected and a new note goes to another one, that notebook joins the selection, so the note is listed.
 
-To choose the notebook yourself, select the **+** on its row in the sidebar (**New note in** and the notebook's name). On a phone, open the notebook panel from the top left first. It closes when you create the note unless you are typing a notebook name or confirming a deletion.
+To choose the notebook yourself, select the **+** on its row in the sidebar (**New note in** and the notebook's name). On a phone, open the notebook panel with **⋯** at the top right first. It closes when you create the note unless you are typing a notebook name or confirming a deletion.
 
 - A hidden notebook is shown again.
 - The default notebook stays as it is. If notebooks are selected and this one is not among them, it joins the selection, so the new note is listed.
@@ -128,8 +127,6 @@ A notebook shared with you that is read-only shows the first line even while you
 In the web app, the notebook menu in the row above the title on a computer, and under the title on a phone, shows which notebook the note is in. Choose another notebook there, then select **Move** to move the note. Choosing a notebook alone moves nothing, so you can go through the menu with the arrow keys first; Escape puts the menu back to the note's notebook. The menu lists the notebooks you can write to that are not hidden, and it is turned off for a read-only note or when there is no other such notebook. The note keeps its text and its last-edited time. Moving needs a connection.
 
 The web app does not move a note while this browser tab has not saved its latest text: while the last save of a note you just switched away from is still running, or while the tab keeps the note's text after a save that was refused or failed (see [Text That Was Not Saved](#text-that-was-not-saved)). A message says so, and nothing is moved. Move it again once it is saved, or save the text with **Save as a copy** first. Text that another tab keeps, or an offline edit listed in the banner, does not stop a move, unless a reload brought it back in this tab. That text stays in this browser and stays listed in the banner. Kept text, and an offline edit not sent because the note changed or was deleted somewhere else, come back after a reload on the note in its original notebook, not on the moved note.
-
-In the Android app, open the note, open the menu in the top bar, and choose **Move to notebook**. A move there works offline and is sent at the next sync. [Notes on Android](./apps/android.md#move-a-note) says what happens when something gets in the way, such as a change on another device.
 
 A note cannot change notebooks on the server, so a move creates the note again in the other notebook and then deletes the original. Other devices see the note appear in the new notebook and leave the old one, and its revision history starts over.
 
@@ -274,8 +271,6 @@ An edit made offline that conflicts is not sent when you reconnect. It stays in 
 
 The editor does not send discarded text again on its own, also when you switch notes and back. **Discard** also stops a save of that text that is still being prepared, in this tab or another one: the web app checks the kept text again right before it sends it, and before it keeps it to send later. A **Discard** that does not finish does not stop it. A save whose request is already on its way, or goes out at the same moment as a Discard or a **Save as a copy** in another tab, is not called back. If the browser pauses a tab right after that last check, the request can also go out later, when the tab runs again. Nor does **Discard** stop a **Save as a copy** of that text that is already running: the copy can still be saved to its notebook. If a tab misses a **Discard** in another tab and can’t check the draft in this browser, it pauses the save and keeps trying while the note is open. A tab that was told of the Discard, including the one where you selected it, can still save the text when its own read of the kept text failed, also right after it stored that text, for example on two brief storage errors in a row: it does not know that the Discard deleted its text. Where it would save that text while you can edit the notebook, it reads the note from the server instead. If the server already has exactly that text, for example because another tab saved it, the editor shows it as saved. If the note changed on the server since, the editor says so, as for any save. Otherwise it says the text was discarded or replaced, and saves it once you edit it. When this page keeps discarded text in this browser again, as a session end without **Log out** or a **Save as a copy** that fails does, it keeps it as text this browser could not confirm: when it opens again, for example after you sign in again, the editor says it could not confirm that the note is unchanged, the banner says the note changed somewhere else, and the text is saved only once you edit it. Text another tab replaced with newer text stays only in this page, as for two tabs above, until this page stores it again after that tab's text is gone, as a session end does.
 
-The Android app keeps both versions instead: the other version stays, and your text becomes a separate note whose title ends in "(conflicted copy)". See [Notes on Android](./apps/android.md#conflicts-and-unsynced-text).
-
 ### When a Notebook Is Deleted Somewhere Else
 
 The server keeps a deleted notebook and would still accept notes saved into it, out of view. So before each save, the web app reads the note's notebook again. If another device deleted it, or this account can no longer read it (for example after you were removed from a shared notebook), the save is refused: the editor shows **Not saved**, keeps your text, and says the notebook is no longer available to this account.
@@ -324,21 +319,6 @@ Some notes are shown as plain text, with a line saying so, instead of formatted:
 
 Open **Preview** again to try again. When a note is plain text only because formatting it took too long or would produce too many parts, or because web workers are not allowed, a **Format anyway** button under the line formats that note on the page; the browser tab may stop responding while it does. A note nested too deeply or with too many table cells stays plain text. If **Format anyway** cannot format a note, Preview remembers it (the last such note only) and shows it as plain text without trying again until the note is edited, the page is reloaded, or you sign out.
 
-In the [Android app](./apps/android.md#editing):
-
-- A note you can only read opens formatted. The editor has **Preview** in the top bar; tap **Edit** to go back to the text.
-- The link, image and HTML rules are the same as on the web, and so are tables, read-only task lists and strikethrough.
-- A link opens only after you tap it and then **Open** in a question that shows its full address. A link whose address is longer than 8,192 characters is shown as text.
-- A note nested very deeply is not shown as plain text. Past about 128 list levels or 256 quote levels, the deeper part shows as plain paragraphs.
-- A large table shows as text, one line per table row. That is a table with any of these:
-  - more than 400 cells
-  - more than 10,000 characters, link addresses included
-  - a cell of more than 4,000 characters
-  - a row with more than 32 links
-  - more than 1,000 styled or linked pieces of text in all
-- A note whose tables could make more than 100,000 cells shows as plain text, and so does a note that cannot be formatted.
-- A note too large to format on your device shows as plain text, with a line above it that says so.
-
 The [Notes Markdown profile](https://github.com/silentsuite-io/silentsuite/blob/main/docs/contributing/notes-markdown.md) gives the exact rules.
 
 ## Search
@@ -357,8 +337,6 @@ The deletion syncs to your other devices. If the note changed somewhere else aft
 
 If you delete a note while the last save of text you typed in it is still running, for example right after you switched to another note, the note stays in the list until that save ends. If that save fails, its text is kept and the note stays listed with it, so you can open it and use **Save as a copy**. The same happens when a note is deleted on another device while such a save runs. A save that could not reach the server is instead kept to send later, and the note leaves the list at the next sync: once that edit is sent and finds the note deleted, the banner lists it, and it comes back in the note's editor after a reload. Offline, the web app does not delete a note while that save runs or while its text is kept after a save that was refused or failed: a message says so, and nothing is deleted. The same message shows, online too, when you delete a note that is open with such kept text. The server keeps the note's earlier versions, encrypted, but the web app has no way to bring one back; see [What the Server Sees in Notes](./notes-server-sees.md#deleting).
 
-In the Android app, open the note, open the menu in the top bar, and choose **Delete note**. See [Notes on Android](./apps/android.md#delete-a-note) for what happens to text that has not synced.
-
 ## Linked Contacts
 
 In the web app, you can link a note to one or more contacts. The note then lists those contacts, and each contact's card lists its notes under **Linked notes** (see [Contacts](./contacts.md#linked-notes)).
@@ -373,7 +351,7 @@ To link contacts:
 Linked contacts appear under the title, only when the note has some. Select one to open it in Contacts. To remove a link, select the **X** beside the contact. Linking and removing a link change neither the note nor the contact.
 
 - Links are private to your account. They are kept in a separate encrypted collection that the web app never shares, so people you share a notebook or address book with do not see them. You can also link notes and contacts that others shared with you, including read-only ones.
-- Links are in the web app only. The Android app and the [SilentSuite Bridge](./apps/dav-bridge.md) do not show them.
+- The [SilentSuite Bridge](./apps/dav-bridge.md) does not show links.
 - Linking and removing a link need a connection. On the hosted service, they also need an active subscription. While either is missing, **Link contacts…** is turned off in the menu and the **X** buttons are hidden.
 - On the Free plan, the menu item reads **Link contacts** with a **Premium** tag and goes to **Compare plans**. A Free account does not see linked contacts under the title, even for links made during an earlier Premium period; they show again with Premium.
 - A note does not show links to contacts in hidden address books.
@@ -383,7 +361,6 @@ Linked contacts appear under the title, only when the note has some. Select one 
 What happens to a note's links:
 
 - **Moving the note in the web app:** the links move with it, right after the move. If the connection drops during the move, or the server answers the original's delete with an error, they stay with the original note while this browser waits to send that delete, and move to the new note once the server has deleted the original, if the new note is still there. When the move was not confirmed and the note may be in both notebooks, they stay with the original note. They also stay if the tab closes or you sign out before this browser has moved them, for example while the connection is down.
-- **Moving the note in the Android app:** the links stay with the original note. Once it is gone, linked contacts show **Unavailable note** in its place, with an **X** to remove that link.
 - **Deleting the note:** its links stay. Linked contacts show **Unavailable note**, with an **X** to remove that link.
 - **Deleting a linked contact:** the note shows **Unavailable contact**, with an **X** to remove that link.
 - **Deleting a notebook or address book, or losing access to a shared one:** links to its notes or contacts are no longer shown.
@@ -396,13 +373,13 @@ Edits made while offline to a note that is already open are encrypted locally an
 
 While an edit waits, the editor says **Saved on this device. Waiting for a connection.**, or **Saved on this device. Waiting to sync.** once you are back online. On the hosted service with "Keep me signed in on this device" off, it says **Not synced yet. Keep this tab open until you are back online.**, or **Not synced yet. Keep this tab open until this syncs.**, and the pending changes banner adds **keep this tab open**. The offline notice asks the same for edits to an open note. When this browser reads the note from the server with your edit in it, the label says **Saved**. The label clears instead when the edit stops waiting another way: this browser held it (for example after a change somewhere else, which the banner explains), it was discarded, or it was sent while the note was closed or from another tab. If this browser held the edit because the server answered each try with an error, or another tab typed more on the waiting edit, the editor then shows the note as this browser last read it from the server; your text stays in the held edit, or in the other tab's edit that includes it. If the note changed somewhere else, the editor keeps your text until this browser reads the newer version. Only the tab you typed in shows this label, and only until it reloads; the pending count at the top of the page still includes the edit.
 
-When the browser is online but the server cannot be reached, for example during a server outage, a save waits the same way and the label says **Saved on this device. Waiting to sync.** (or **Not synced yet. Keep this tab open until this syncs.**). The open tab sends the edit at its next check for changes after the server answers again, about every 30 seconds, or when you choose **Sync now**. It tries this way automatically up to three times. Each try sends all of your account's waiting changes in this browser, in order, and stops at the first one that cannot reach the server. Each new change in Notes that the tab queues or keeps in this browser while the browser is online allows three tries again: a save, new note, delete or move waiting to be sent. The kept text of a save that was refused or failed is held and sends nothing itself, so it allows tries again only while another note edit waits to be sent. So do **Retry** on any held Notes change in the banner and more typing on a held note edit, which adds to it. More typing on a change already waiting or kept, such as a note whose edit already waits, does not, unless it is saved while a try is sending that edit: the newer text then goes with the next try, and three tries are allowed again. The count belongs to that tab, and so does **Sync now** sending the waiting changes: in that tab it sends them, also after the automatic tries, until no change in Notes is left waiting to be sent. A reload sends the waiting changes once, and so does the browser coming back online. If a change in Notes still waits after that, because the server could not be reached or because you saved more typing on it during the send, three tries are allowed again, and **Sync now** sends it too. The same goes for any other send of the waiting changes in a tab that does not count tries yet, such as **Retry** on a calendar change. With [the offline copy](./apps/web.md#keep-an-offline-copy-experimental) (Experimental) on, this can fail when the browser comes back online before the server can be reached: the change can then wait, also after **Sync now**, until you reload the page or the browser comes back online again. If the server answered each try with an error, the edit is kept on this device instead, and the banner offers **Retry** and **Discard**.
+When the browser is online but the server cannot be reached, for example during a server outage, a save waits the same way and the label says **Saved on this device. Waiting to sync.** (or **Not synced yet. Keep this tab open until this syncs.**). The open tab sends the edit at its next check for changes after the server answers again, about every 30 seconds, or when you choose **Sync now**. It tries this way automatically up to three times. Each try sends all of your account's waiting changes in this browser, in order, and stops at the first one that cannot reach the server. Each new change to an event, task, contact or note that the tab queues or keeps in this browser while the browser is online allows three tries again. The kept text of a save that was refused or failed is held and sends nothing itself, so it allows tries again only while another change waits to be sent. So do **Retry** on any held Notes change in the banner and more typing on a held note edit, which adds to it. More typing on a change already waiting or kept, such as a note whose edit already waits, does not, unless it is saved while a try is sending that edit: the newer text then goes with the next try, and three tries are allowed again. The count belongs to that tab, and so does **Sync now** sending the waiting changes: in that tab it sends them, also after the automatic tries, until no change is left waiting to be sent. A reload sends the waiting changes once, and so does the browser coming back online. If a change still waits after that, because the server could not be reached or because you saved more typing on it during the send, three tries are allowed again, and **Sync now** sends it too. The same goes for any other send of the waiting changes in a tab that does not count tries yet, such as **Retry** on a calendar change. If the server answered each try with an error, the edit is kept on this device instead, and the banner offers **Retry** and **Discard**.
 
 The **Saved offline, will sync when connected** message at the bottom of the page is not shown for changes to the note open in the editor, whose label says what happened to them. It still appears for other changes saved offline, such as a deleted note.
 
 In Safari and other WebKit-based browsers, such as Chrome and Firefox on iPhone, the offline banner adds that the browser can delete edits kept on this device after seven days of browsing without using SilentSuite. See [Text That Was Not Saved](#text-that-was-not-saved).
 
-In the web app, creating a note, moving one to another notebook, saving one as a copy, and deleting a notebook need a connection. While you are offline, **New note**, the **+** on each notebook row and the notebook menu in the editor are turned off, and the page says why. They turn on again when the connection returns. In the Android app, a move works offline and is sent at the next sync.
+With an offline copy ready, you can create a note in an existing notebook you can edit. The note syncs when you reconnect. In the web and Android apps, moving a note, saving it as a copy and deleting a notebook need a connection.
 
 Reloading the web app while offline opens the app ([Offline](./apps/web.md#offline) in the web app guide). It shows your note list only if [the offline copy](./apps/web.md#keep-an-offline-copy-experimental) (Experimental) is on and still within its [time limit](./encryption-explained.md#the-offline-copy-experimental).
 

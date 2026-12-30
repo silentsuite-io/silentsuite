@@ -318,7 +318,7 @@ test('the lane tests are wired into continuous integration without secrets', () 
 // reads as a missing dispatch contract rather than a missing file.
 const manualPath = join(root, '.github', 'workflows', 'zapstore-manual-publish.yml')
 const manualSource = existsSync(manualPath) ? readFileSync(manualPath, 'utf8') : workflow
-const MANUAL_INPUTS = ['release_id', 'expected_source_sha', 'expected_apk_asset_id', 'expected_apk_sha256', 'expected_workflow_sha']
+const MANUAL_INPUTS = ['recovery_event_id', 'release_id', 'expected_source_sha', 'expected_apk_asset_id', 'expected_apk_sha256', 'expected_workflow_sha']
 const MANUAL_BINDING_ENV = {
   MANUAL_RELEASE_ID: expr('needs.admit.outputs.release_id'),
   MANUAL_EXPECTED_SOURCE_SHA: expr('needs.admit.outputs.expected_source_sha'),
@@ -355,13 +355,14 @@ const stepByRun = (jobBody, fragment) => {
 function expectedManualDocument() {
   const expected = strictWorkflow(workflow, 'scheduled workflow')
   expected.name = 'Zapstore Manual Publication'
-  expected.on = { workflow_dispatch: { inputs: Object.fromEntries(MANUAL_INPUTS.map((name) => [name, { description: MANUAL_INPUT_DESCRIPTIONS[name], required: true, type: 'string' }])) } }
+  expected.on = { workflow_dispatch: { inputs: Object.fromEntries(MANUAL_INPUTS.map((name) => [name, { description: MANUAL_INPUT_DESCRIPTIONS[name], required: name !== 'recovery_event_id', type: 'string' }])) } }
   const { admit, enumerate, assess, publish } = expected.jobs
   admit.name = 'Admit the manual publication request'
   for (const name of MANUAL_INPUTS) admit.outputs[name] = expr(`steps.admit.outputs.${name}`)
   const admitStep = stepById(admit, 'admit')
   admitStep.env = {
     ...admitStep.env,
+    MANUAL_RECOVERY_EVENT_ID: expr('inputs.recovery_event_id'),
     MANUAL_RELEASE_ID: expr('inputs.release_id'),
     MANUAL_EXPECTED_SOURCE_SHA: expr('inputs.expected_source_sha'),
     MANUAL_EXPECTED_APK_ASSET_ID: expr('inputs.expected_apk_asset_id'),
@@ -377,6 +378,9 @@ function expectedManualDocument() {
     bind.env = { ...bind.env, ...MANUAL_BINDING_ENV }
     bind.run = bind.run.replace('cli.mjs bind --release-id', 'cli.mjs bind-approved --release-id')
   }
+  for (const step of [stepById(assess, 'reconcile'), stepById(publish, 'reconcile'), stepById(publish, 'sign')]) {
+    step.env = { ...step.env, MANUAL_RELEASE_ID: MANUAL_BINDING_ENV.MANUAL_RELEASE_ID, MANUAL_RECOVERY_EVENT_ID: expr('needs.admit.outputs.recovery_event_id') }
+  }
   const revalidate = stepById(publish, 'revalidate')
   revalidate.env = { ...revalidate.env, ...MANUAL_BINDING_ENV }
   revalidate.run = revalidate.run.replace('cli.mjs revalidate --binding', 'cli.mjs revalidate-manual --binding')
@@ -384,6 +388,7 @@ function expectedManualDocument() {
 }
 
 const MANUAL_INPUT_DESCRIPTIONS = {
+  recovery_event_id: 'Optional stranded app event id for manual 0.6.2 recovery only',
   release_id: 'Exact GitHub release id; must be the single newest eligible release',
   expected_source_sha: 'Owner-approved 40-hex source commit of the release tag',
   expected_apk_asset_id: 'Owner-approved GitHub asset id of the release APK',
@@ -391,14 +396,14 @@ const MANUAL_INPUT_DESCRIPTIONS = {
   expected_workflow_sha: '40-hex protected-main commit this run must be loaded from and execute',
 }
 
-test('manual publication: workflow_dispatch is the only trigger, with exactly the five required string inputs', () => {
+test('manual publication: workflow_dispatch is the only trigger, with five required inputs and optional recovery confirmation', () => {
   const manual = strictWorkflow(manualSource, 'manual workflow')
   assert.deepEqual(Object.keys(manual.on), ['workflow_dispatch'], 'workflow_dispatch is the only trigger; no schedule, release or repository_dispatch')
   const inputs = manual.on.workflow_dispatch.inputs
   assert.deepEqual(Object.keys(inputs), MANUAL_INPUTS)
   for (const name of MANUAL_INPUTS) {
     assert.deepEqual(Object.keys(inputs[name]).sort(), ['description', 'required', 'type'], `${name} has no default and no options`)
-    assert.equal(inputs[name].required, true, name)
+    assert.equal(inputs[name].required, name !== 'recovery_event_id', name)
     assert.equal(inputs[name].type, 'string', name)
   }
 })
@@ -429,7 +434,7 @@ test('manual publication: inputs reach only the admit step environment; later jo
   walk(manual.concurrency, ['concurrency'])
   walk(manual.env, ['env'])
   const admitIndex = manual.jobs.admit.steps.indexOf(admitStep)
-  assert.deepEqual(direct.map((d) => d.path).sort(), ['MANUAL_EXPECTED_APK_ASSET_ID', 'MANUAL_EXPECTED_APK_SHA256', 'MANUAL_EXPECTED_SOURCE_SHA', 'MANUAL_EXPECTED_WORKFLOW_SHA', 'MANUAL_RELEASE_ID'].map((name) => `jobs.admit.steps.${admitIndex}.env.${name}`), 'the only input expressions are the five admit environment entries')
+  assert.deepEqual(direct.map((d) => d.path).sort(), ['MANUAL_EXPECTED_APK_ASSET_ID', 'MANUAL_EXPECTED_APK_SHA256', 'MANUAL_EXPECTED_SOURCE_SHA', 'MANUAL_EXPECTED_WORKFLOW_SHA', 'MANUAL_RECOVERY_EVENT_ID', 'MANUAL_RELEASE_ID'].map((name) => `jobs.admit.steps.${admitIndex}.env.${name}`), 'the only input expressions are the six admit environment entries')
   for (const [name, jobBody] of Object.entries(manual.jobs)) {
     for (const step of jobBody.steps) {
       assert.doesNotMatch(step.run ?? '', /\$\{\{/, `${name}: no expression is interpolated into shell code`)

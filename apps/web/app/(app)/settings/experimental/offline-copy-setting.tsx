@@ -8,6 +8,7 @@ import { useAndroidPresentation } from '@/app/lib/android-presentation'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { getSessionScope, registerScopedStore } from '@/app/lib/session-scope'
 import { canOfferOfflineCopy } from '@/app/lib/offline-admission'
+import { rememberOfflineCopyChoice } from '@/app/lib/offline-default'
 import { offlineGeneration, OFFLINE_GENERATION } from '@/app/lib/offline-generation'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -53,6 +54,12 @@ export function OfflineCopySetting() {
     }
   }, [scope, account])
 
+  // The Android app can start the copy itself while this page is open.
+  useEffect(() => {
+    if (!copy) return
+    try { if (offlineGeneration() === copy.generation) setChanged(null) } catch { /* The check above reports it. */ }
+  }, [copy])
+
   if (!account || scope !== 'device' || verified !== account) return null
 
   const toggle = async () => {
@@ -63,6 +70,8 @@ export function OfflineCopySetting() {
     setError(null)
     let saved = false
     try {
+      const { accountFingerprint } = useEtebaseStore.getState()
+      if (accountFingerprint) rememberOfflineCopyChoice(accountFingerprint, !copy)
       saved = await useEtebaseStore.getState().setOfflineCopy(!copy)
     } catch { /* Report storage refusal without exposing session details. */ }
     finally {

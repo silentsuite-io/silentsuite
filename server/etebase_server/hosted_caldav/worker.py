@@ -64,16 +64,21 @@ def claim(generation=None):
     job = (
         Job.objects.select_for_update(skip_locked=True, of=("self",))
         .filter(Q(lease_until=None) | Q(lease_until__lte=Now()), due_at__lte=Now())
+        .filter(Q(source__owner__is_active=True) | Q(discovery__owner__is_active=True))
         .select_related("source", "discovery")
         .defer("source__ciphertext", "discovery__ciphertext")
         .order_by("due_at", "id").first()
     )
     if not job:
         return None
+    row = job.source or job.discovery
+    # Reservation takes the user lock. Skip a contended claim instead of
+    # waiting for the owner while holding a job the eraser needs to drain.
+    if not get_user_model().objects.select_for_update(skip_locked=True).filter(pk=row.owner_id, is_active=True).exists():
+        return None
     job.lease_id = uuid4()
     job.lease_until = Now() + LEASE
     job.save(update_fields=["lease_id", "lease_until"])
-    row = job.source or job.discovery
     return Claim(job.pk, job.lease_id, generation, row.owner_id, job.source_id, job.discovery_id,
                  job.source.epoch if job.source else None, job.source.revision if job.source else None)
 

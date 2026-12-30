@@ -24,6 +24,16 @@ const mocks = vi.hoisted(() => {
   }
 })
 
+const ownServer = vi.hoisted(() => ({ active: false }))
+const android = vi.hoisted(() => ({ request: vi.fn(async () => ({})), close: vi.fn() }))
+vi.mock('@/app/lib/android-settings-channel', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/android-settings-channel')>(),
+  connectAndroidSettings: () => (ownServer.active ? android : null),
+}))
+vi.mock('@/app/lib/android-server-transport', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/android-server-transport')>(),
+  isAndroidOwnServer: () => ownServer.active,
+}))
 vi.mock('@/app/lib/ios-store', () => mocks.platform)
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: mocks.authStore }))
@@ -69,6 +79,24 @@ describe('SecurityPage two-factor authentication', () => {
     mocks.changePassword.mockReset().mockResolvedValue(undefined)
     localStorage.clear()
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })))
+  })
+
+  it('leaves the password change to Android where it holds the session of the user\'s own server', async () => {
+    ownServer.active = true
+    mocks.fetchMfaStatus.mockResolvedValue({ status: 'unavailable' })
+    try {
+      renderWithIntl(<SecurityPage />)
+      expect(screen.queryByRole('button', { name: 'Update password' })).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+      expect(android.request).toHaveBeenCalledWith({ operation: 'openPasswordChange', args: {} })
+      android.request.mockRejectedValueOnce(new Error('unavailable'))
+      fireEvent.click(screen.getByRole('button', { name: 'Change password' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Something went wrong')
+      expect(android.close).toHaveBeenCalledTimes(2)
+    } finally {
+      ownServer.active = false
+    }
   })
 
   it('skips the status request on iOS', () => {

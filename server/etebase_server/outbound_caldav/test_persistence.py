@@ -38,7 +38,7 @@ BASE = "/api/v1/outbound-caldav"
 ORIGIN = "https://calendar.test"
 EVENT_NAME = "synthetic-pencil.ics"
 EVENT_UID = "synthetic-pencil"
-LATEST = [("hosted_caldav", "0003_renewal"), ("outbound_caldav", "0007_calendar_colors")]
+LATEST = [("hosted_caldav", "0003_renewal"), ("outbound_caldav", "0007_calendar_colors"), ("django_etebase", "0052_hosted_erasure")]
 User = get_typed_user_model()
 
 

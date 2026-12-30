@@ -1,3 +1,4 @@
+import { serverFetch } from '@/app/lib/android-server-transport'
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isSessionIdentity, type SessionIdentity } from '@/app/lib/session-scope'
 
@@ -32,7 +33,7 @@ export async function fetchWhoami(serverUrl: string, token: string, options?: Re
 export async function checkWhoami(serverUrl: string, token: string, options?: RequestInit): Promise<SessionIdentity | 'unavailable' | 'expired' | 'refused' | 'invalid'> {
   let res: Response
   try {
-    res = await fetch(`${serverBase(serverUrl)}/api/v1/authentication/whoami/`, {
+    res = await serverFetch(`${serverBase(serverUrl)}/api/v1/authentication/whoami/`, {
       ...options,
       headers: { Authorization: 'Token ' + token },
     })

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package io.silentsuite.sync.widgets
 
+import android.Manifest
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
@@ -11,11 +12,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.CalendarContract
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.lifecycleScope
 import io.silentsuite.sync.R
-import io.silentsuite.sync.ui.PermissionsActivity
+import io.silentsuite.sync.ui.importlocal.DeviceImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -25,15 +29,35 @@ import java.time.ZoneId
 
 /** A direct widget activity PendingIntent, so launching a calendar is a user action on modern Android. */
 class WidgetActionActivity : ComponentActivity() {
+    private var asking = false
+    private val calendarAccess = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answer ->
+        val outcome = DeviceImport.permissionOutcome(answer.keys.toList(), granted = { answer[it] == true },
+            canAskAgain = { ActivityCompat.shouldShowRequestPermissionRationale(this, it) })
+        // Android no longer asks. Its own page for this app is the only place left.
+        if (outcome == DeviceImport.PermissionOutcome.DENIED_PERMANENTLY)
+            runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+        WidgetRefresh.refresh(this)
+        WidgetRefresh.schedule(this, replaceContentJob = true)
+        finish()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_ASKING, asking)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WidgetRefresh.schedule(this)
+        // Android's question is still open over this window; its answer arrives above.
+        asking = savedInstanceState?.getBoolean(STATE_ASKING) == true
+        if (asking) return
         lifecycleScope.launch {
             try {
                 val access = WidgetSettings.access(this@WidgetActionActivity)
                 if (access.state == WidgetSettings.State.PERMISSION_REQUIRED) {
-                    startActivity(Intent(this@WidgetActionActivity, PermissionsActivity::class.java)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    asking = true
+                    calendarAccess.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
                     return@launch
                 }
                 if (access.state != WidgetSettings.State.READY) {
@@ -85,13 +109,16 @@ class WidgetActionActivity : ComponentActivity() {
             } catch (_: SecurityException) {
                 Toast.makeText(this@WidgetActionActivity, R.string.widget_calendar_unavailable, Toast.LENGTH_LONG).show()
             } finally {
-                WidgetRefresh.refresh(this@WidgetActionActivity)
-                finish()
+                if (!asking) {
+                    WidgetRefresh.refresh(this@WidgetActionActivity)
+                    finish()
+                }
             }
         }
     }
 
     companion object {
+        private const val STATE_ASKING = "asking"
         const val TODAY = "io.silentsuite.sync.widgets.TODAY"
         const val DAY = "io.silentsuite.sync.widgets.DAY"
         const val DATE = "date"

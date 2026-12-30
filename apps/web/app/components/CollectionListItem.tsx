@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useRef, useState, useId } from 'react'
 import { Eye, EyeOff, ListMinus, ListPlus, MoreHorizontal, Palette, Pencil, Plus, Star, Trash2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { isCompositionKey } from '@/app/lib/composition-key'
+import { CollectionDetailsMenuItem } from './collection-details-menu-item'
 
 interface CollectionListItemProps {
   name: string
@@ -59,6 +61,8 @@ interface CollectionListItemProps {
   onSetDefault: () => void
   onColorChange: (color: string) => void
   onDelete: () => void
+  /** Android only: adds the way to the collection's own page (entries, versions, sharing). */
+  uid?: string
 }
 
 /** The longest gap between two clicks that still count as one double-click on a name. */
@@ -93,12 +97,14 @@ export function CollectionListItem({
   onSetDefault,
   onColorChange,
   onDelete,
+  uid,
 }: CollectionListItemProps) {
   const t = useTranslations('SharedCollections')
   const canDelete = canDeleteList && isAdmin && !managed
   const [menuOpen, setMenuOpen] = useState(false)
   const [isRenaming, setIsRenaming] = useState(false)
   const [draftName, setDraftName] = useState(name)
+  const pointerTarget = useRef<EventTarget | null>(null)
   const rowRef = useRef<HTMLDivElement>(null)
   const lastPlainClickAt = useRef(0)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -127,7 +133,12 @@ export function CollectionListItem({
   useEffect(() => {
     if (!menuOpen) return
 
-    function handlePointerDown(event: MouseEvent) {
+    function rememberPointer(event: MouseEvent) {
+      pointerTarget.current = event.target
+    }
+
+    function handleOutside(event: MouseEvent) {
+      pointerTarget.current = null
       const target = event.target as Node
       // The blank space beside the menu on a phone is in the row, but a tap there closes it too.
       if (!rowRef.current?.contains(target) || target === menuRef.current?.parentElement) {
@@ -136,13 +147,18 @@ export function CollectionListItem({
     }
 
     function handleKeyDown(event: KeyboardEvent) {
+      pointerTarget.current = null
       if (event.key === 'Escape') {
         setMenuOpen(false)
         menuButtonRef.current?.focus()
       }
     }
 
-    document.addEventListener('mousedown', handlePointerDown)
+    // Collapsing the menu recenters the popup. Wait for click so the tapped
+    // control doesn't move out from under the pointer before mouseup.
+    const outsideEvent = rowRef.current?.closest('[role="dialog"]') ? 'click' : 'mousedown'
+    if (outsideEvent === 'click') document.addEventListener('mousedown', rememberPointer, true)
+    document.addEventListener(outsideEvent, handleOutside)
     document.addEventListener('keydown', handleKeyDown)
     const focusFirstItem = () => {
       // The sidebar and the phone sheet scroll their lists, so a menu on a low row can open
@@ -157,7 +173,8 @@ export function CollectionListItem({
       : window.setTimeout(focusFirstItem, 0)
 
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('mousedown', rememberPointer, true)
+      document.removeEventListener(outsideEvent, handleOutside)
       document.removeEventListener('keydown', handleKeyDown)
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
       else window.clearTimeout(frame)
@@ -216,6 +233,7 @@ export function CollectionListItem({
       // or the color input would unmount before its change arrives.
       onBlur={(event) => {
         const next = event.relatedTarget
+        if (next instanceof Node && pointerTarget.current instanceof Node && next.contains(pointerTarget.current)) return
         if (menuOpen && next instanceof Node && !rowRef.current?.contains(next)) setMenuOpen(false)
       }}
       // The bar marks a selected row by more than its tint.
@@ -372,7 +390,7 @@ export function CollectionListItem({
             // menu and then pick its first item. Only the first keydown of a press may activate it.
             if (event.key === 'Enter' && event.repeat) event.preventDefault()
           }}
-          className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
+          className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[48px] max-md:min-w-[48px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={t('openActions', { name })}
@@ -383,12 +401,12 @@ export function CollectionListItem({
 
       {menuOpen && (
         // Below md the menu is in the row's flow, on a full line of its own under the controls.
-        <div className="flex basis-full justify-end md:contents">
+        <div className="flex min-w-0 basis-full justify-end md:contents">
           <div
             ref={menuRef}
             role="menu"
             onKeyDown={handleMenuKeyDown}
-            className="z-[120] mt-1 w-44 md:absolute md:right-0 md:top-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
+            className="z-[120] mt-1 w-44 max-md:[overflow-wrap:anywhere] md:absolute md:right-0 md:top-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
           >
             <button
               type="button"
@@ -464,6 +482,8 @@ export function CollectionListItem({
               tabIndex={-1}
               aria-label={t('changeColorNamed', { name })}
             />
+            {/* The placeholder shown before the first load has no collection behind it. */}
+            {isAndroidBundle && kind && uid && uid !== 'default' && <CollectionDetailsMenuItem type={kind} uid={uid} choose={chooseMenuItem} />}
             <button
               type="button"
               role="menuitem"

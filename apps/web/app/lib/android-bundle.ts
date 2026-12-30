@@ -1,4 +1,5 @@
 import appPages from './android-pages.json'
+import { currentAndroidServer, isAndroidOwnServer } from './android-server-transport'
 
 // True only in the static copy bundled into the Android app.
 export const isAndroidBundle = process.env.NEXT_PUBLIC_ANDROID_BUNDLE === 'true'
@@ -38,6 +39,9 @@ function normalize(value: string): string {
  */
 export function androidBoundAccount(): string | null {
   if (!isAndroidBundle || typeof window === 'undefined') return null
+  // On the user's own server the name is the session's, exactly as spelled there. The row's name in
+  // the address may be an alias.
+  if (isAndroidOwnServer()) return currentAndroidServer()?.username ?? null
   try {
     const hash = window.location.hash
     if (hash.startsWith(BOUND_ACCOUNT_HASH)) {
@@ -61,6 +65,8 @@ export type AndroidSessionCheck = 'allowed' | 'unknown' | 'mismatch'
  */
 export function checkAndroidSession(email: string | null | undefined, boundAccount: string | null): AndroidSessionCheck {
   if (!isAndroidBundle) return 'allowed'
+  // Never a mismatch: data that cannot be confirmed stays hidden and is neither ended nor cleared.
+  if (isAndroidOwnServer()) return email && email === boundAccount ? 'allowed' : 'unknown'
   const known = email ? normalize(email) : ''
   if (!known || boundAccount === null) return 'unknown'
   return known === boundAccount ? 'allowed' : 'mismatch'

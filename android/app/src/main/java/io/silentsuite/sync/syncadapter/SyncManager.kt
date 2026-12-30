@@ -10,7 +10,6 @@ package io.silentsuite.sync.syncadapter
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
-import android.content.Intent
 import android.content.SyncResult
 import android.os.Bundle
 import at.bitfire.ical4android.CalendarStorageException
@@ -27,9 +26,9 @@ import io.silentsuite.sync.model.*
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.resource.*
-import io.silentsuite.sync.ui.AccountsActivity
+import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.ui.DebugInfoActivity
-import io.silentsuite.sync.ui.etebase.CollectionActivity
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.settings.AppPreferences
 import java.io.Closeable
@@ -105,7 +104,7 @@ internal class CalendarUploadReport<T>(type: CollectionInfo.Type) {
 @Volatile internal var remoteSyncOverride: ((SyncManager<*>.RemoteSync) -> Int)? = null
 
 abstract class SyncManager<T: LocalResource<*>>
-constructor(protected val context: Context, protected val account: Account, protected val settings: AccountSettings, protected val extras: Bundle, protected val authority: String, protected val syncResult: SyncResult, journalUid: String, protected val serviceType: CollectionInfo.Type, accountName: String): Closeable {
+constructor(protected val context: Context, protected val account: Account, protected val settings: AccountSettings, protected val extras: Bundle, protected val authority: String, protected val syncResult: SyncResult, journalUid: String, protected val serviceType: CollectionInfo.Type, protected val mainAccountName: String): Closeable {
 
     // The session this sync authenticates with; a later 401 counts only while the row still holds it.
     private val sessionUsed: String? = AccountManager.get(context).getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
@@ -132,6 +131,9 @@ constructor(protected val context: Context, protected val account: Account, prot
     private var syncItemsChanged = 0
 
     private var numDiscarded = 0
+
+    /** This run fills an empty copy on the phone. What it adds is not a change to report. */
+    private var firstDownload = false
 
     /**
      * remote CTag. We update it when we fetch/push and save when everything works.
@@ -167,7 +169,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         // create HttpClient with given logger
         httpClient = HttpClient.Builder(context, settings).setForeground(false).build()
 
-        etebaseLocalCache = EtebaseLocalCache.getInstance(context, accountName)
+        etebaseLocalCache = EtebaseLocalCache.getInstance(context, mainAccountName)
         etebase = EtebaseLocalCache.getEtebase(context,
             httpClient.okHttpClient.newBuilder().addInterceptor(sessionToken).build(), settings)
         colMgr = etebase.collectionManager
@@ -177,7 +179,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         itemMgr = colMgr.getItemManager(cachedCollection.col)
 
         // dismiss previous error notifications
-        notificationManager = SyncNotification(context, journalUid, notificationId())
+        notificationManager = SyncNotification(context, journalUid, notificationId(), mainAccountName)
         notificationManager.cancel()
     }
 
@@ -223,6 +225,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             unresolved.clear()
             unresolved.addAll(blocked)
             val rebuild = replayFromStart(sharedToken)
+            firstDownload = sharedToken == null || rebuild
             retryOnly = retryingItems && !rebuild
             replaying = rebuild || retryingItems
             val retry = remoteSyncOverride?.invoke(RemoteSync(sharedToken, rebuild))
@@ -445,15 +448,16 @@ constructor(protected val context: Context, protected val account: Account, prot
     private fun notifyUserOnSync() {
         val changeNotification = AppPreferences(context).showChangeNotification
 
-        if (!changeNotification || (syncItemsTotal == 0)) {
+        if (!changeNotification || firstDownload || (syncItemsTotal == 0)) {
             return
         }
 
         val notificationHelper = SyncNotification(context,
-                System.currentTimeMillis().toString(), notificationId())
+                System.currentTimeMillis().toString(), notificationId(), mainAccountName)
         val resources = context.resources
         val creationId = accountCreationId ?: return
-        val intent = CollectionActivity.newIntent(context, account, creationId, cachedCollection.col.uid)
+        val intent = AppRoutes.collection(context, ExactAccountIdentity(account.type, account.name, creationId),
+                serviceType, cachedCollection.col.uid)
         notificationHelper.notify(syncSuccessfullyTitle,
                 String.format(context.getString(R.string.sync_successfully_modified),
                         resources.getQuantityString(R.plurals.sync_successfully,
@@ -827,10 +831,11 @@ constructor(protected val context: Context, protected val account: Account, prot
     }
 
     private fun notifyDiscardedChange() {
-        val notification = SyncNotification(context, "discarded_${cachedCollection.col.uid}", notificationId())
+        val notification = SyncNotification(context, "discarded_${cachedCollection.col.uid}", notificationId(), mainAccountName)
         val meta = cachedCollection.meta
         val displayName = meta.name ?: cachedCollection.col.uid
-        val intent = Intent(context, AccountsActivity::class.java)
+        val intent = AppRoutes.collection(context, ExactAccountIdentity(account.type, account.name, accountCreationId.orEmpty()),
+                serviceType, cachedCollection.col.uid)
         notification.notify(context.getString(R.string.sync_journal_readonly, displayName), context.getString(R.string.sync_journal_readonly_message, numDiscarded), null, intent, R.drawable.ic_error_light)
     }
 

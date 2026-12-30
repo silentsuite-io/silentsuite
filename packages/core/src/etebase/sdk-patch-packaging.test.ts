@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
+import { createContext, runInContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
 
 // The etebase SDK is consumed through a pnpm patch (patches/etebase@0.43.1.patch).
@@ -71,8 +72,10 @@ describe('etebase SDK patch packaging contract', () => {
       expect(source.match(/"mfa_required"/g)?.length, build).toBe(1);
       expect(source.match(/\.onMfaRequired\(/g)?.length, build).toBe(1);
       expect(source.match(/signMfaAction\(/g)?.length, build).toBe(1);
+      expect(source, build).toContain('signAccountDeletion(');
+      expect(source, build).toContain('"deleteAccount"');
       expect(source.includes("mfaWebauthnRemove") && source.includes("keyId"), build).toBe(true);
-      expect(source.match(/mfaCode: ?\$?m(fa)?\.code/g)?.length, build).toBe(4);
+      expect(source.match(/mfaCode: ?\$?m(fa)?\.code/g)?.length, build).toBe(5);
     }
     for (const build of ['dist/lib/OnlineManagers.js', 'dist/lib-cjs/OnlineManagers.js', 'dist/umd/Etebase.js']) {
       const source = readFileSync(resolve(sdkRoot, build), 'utf8');
@@ -119,6 +122,49 @@ describe('etebase SDK patch packaging contract', () => {
       const source = readFileSync(resolve(sdkRoot, build), 'utf8');
       expect(source.match(/refreshable: ?"true"/g)?.length, build).toBe(1);
       expect(source.match(/constructor\.sessionRenewer/g)?.length, build).toBe(1);
+    }
+  });
+});
+
+/** The web app ships the umd build, which expects a page and gets a bare one of its own here. */
+function loadBuild(build: string) {
+  const load = createRequire(import.meta.url);
+  if (build !== 'umd') return load(`etebase/dist/${build}/Etebase`);
+  const page: Record<string, unknown> = {
+    console, setTimeout, clearTimeout, TextEncoder, TextDecoder, URL, WebAssembly, atob, btoa, crypto, document: {},
+    location: { href: 'https://app.example.invalid/', hostname: 'app.example.invalid' },
+    fetch: () => Promise.reject(new Error('blocked')),
+  };
+  page.self = page.window = page;
+  runInContext(readFileSync(load.resolve('etebase/dist/umd/Etebase'), 'utf8'), createContext(page));
+  return page.Etebase as typeof import('etebase');
+}
+
+describe('the replaceable SDK transport', () => {
+  it('is in every shipped SDK build', () => {
+    const sdkRoot = resolve(dirname(createRequire(import.meta.url).resolve('etebase')), '../..');
+    for (const build of ['dist/lib/Etebase.js', 'dist/lib-cjs/Etebase.js', 'dist/umd/Etebase.js']) {
+      expect(readFileSync(resolve(sdkRoot, build), 'utf8').match(/static setRequestTransport\(/g)?.length, build).toBe(1);
+    }
+    for (const build of ['dist/lib/OnlineManagers.js', 'dist/lib-cjs/OnlineManagers.js', 'dist/umd/Etebase.js']) {
+      expect(readFileSync(resolve(sdkRoot, build), 'utf8').match(/await ?\(\w+\.transport ?\|\| ?/g)?.length, build).toBe(1);
+    }
+  });
+
+  it.each(['lib-cjs', 'umd'])('takes every request of the %s build until it is removed', async (build) => {
+    const { Account, NetworkError } = loadBuild(build);
+    const calls: string[] = [];
+    Account.setRequestTransport(async (url: string, options: RequestInit) => {
+      calls.push(`${options.method ?? 'get'} ${url}`);
+      return { status: 200, ok: true, body: new Uint8Array() };
+    });
+    try {
+      await expect(Account.isEtebaseServer('https://sync.example.invalid/work/')).resolves.toBe(true);
+      expect(calls).toEqual(['get https://sync.example.invalid/work/api/v1/authentication/is_etebase/']);
+      Account.setRequestTransport(async () => { throw new TypeError('Network request failed'); });
+      await expect(Account.isEtebaseServer('https://sync.example.invalid/')).rejects.toBeInstanceOf(NetworkError);
+    } finally {
+      Account.setRequestTransport(null);
     }
   });
 });

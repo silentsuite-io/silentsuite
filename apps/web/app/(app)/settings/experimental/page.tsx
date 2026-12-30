@@ -14,13 +14,13 @@ import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { BrowserExperiments } from '@/app/(app)/settings/experimental/browser-experiments'
 import { AndroidSettingsControls } from '../android/settings-controls'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { OfflineCopySetting } from './offline-copy-setting'
 import { AppearanceSetting } from './appearance-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
 import { NoteImportSetting } from '@/app/components/import/NoteImportSetting'
 import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
+import { CloudBackupSetting } from './cloud-backup-setting'
 
 export default function ExperimentalSettingsPage() {
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
@@ -38,6 +38,7 @@ function ExperimentalSettings() {
         router.replace(connectedCalendarsHref())
       }
       if (hash === '#enable-planning') router.replace(isAndroidBundle ? '/settings/android/#extras' : '/settings/extras#enable-planning')
+      if (isAndroidBundle && hash === '#offline-copy') router.replace('/settings/android/#system-sync')
       if (isAndroidBundle) return
       if (hash === '#appearance-title' || hash === '#increase-contrast' || hash === '#accent-colour-title') router.replace('/settings/appearance' + hash)
       if (hash === '#external-calendar-sharing') router.replace('/settings/external-sharing?mode=dav')
@@ -54,13 +55,13 @@ function ExperimentalSettings() {
       </div>}
       {isAndroidBundle ? <AndroidSettingsControls topic="experimental" /> : <BrowserExperiments />}
       {isAndroidBundle && <SearchAllSetting />}
-      {isAndroidBundle && <OfflineCopySetting />}
       {isIOSStore && <AppLockSetting />}
       {isIOSStore && <IOSRemindersSetting />}
       {isIOSStore && <IOSFileSetting />}
       <SecurityKeysExperiment />
       {isIOSStore && <CalendarViewsSetting />}
       <EventInvitationsSetting />
+      <CloudBackupSetting />
       {!isAndroidBundle && (
         <>
           {isIOSStore && <AppearanceSetting />}

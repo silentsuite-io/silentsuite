@@ -59,6 +59,7 @@ export function OnboardingChecklist() {
   const [progress, setProgress] = useState<{ owner: typeof owner; items: Set<string> }>()
   const completedItems = progress?.owner === owner ? progress?.items : undefined
 
+  const copy = useTranslations('ImportChecklist')
   const t = useTranslations('Onboarding')
   // Imports can't run while the account is read-only, so don't suggest them.
   // Hidden, not dismissed: the checklist comes back once writes work again.
@@ -106,24 +107,24 @@ export function OnboardingChecklist() {
   const items: ChecklistItem[] = [
     {
       id: 'import-calendar',
-      label: 'Import your calendar',
-      description: 'Bring your events from Google, Apple, or Outlook',
+      label: copy('calendar'),
+      description: copy('calendarHint'),
       icon: Calendar,
       href: '/settings/import',
       completed: !!completedItems?.has('import-calendar'),
     },
     {
       id: 'import-contacts',
-      label: 'Import your contacts',
-      description: 'Bring your contacts from other apps',
+      label: copy('contacts'),
+      description: copy('contactsHint'),
       icon: Users,
       href: '/settings/import',
       completed: !!completedItems?.has('import-contacts'),
     },
     {
       id: 'import-tasks',
-      label: 'Import your tasks',
-      description: 'Bring your tasks from Todoist or other apps',
+      label: copy('tasks'),
+      description: copy('tasksHint'),
       icon: CheckSquare,
       href: '/settings/import',
       completed: !!completedItems?.has('import-tasks'),
@@ -147,7 +148,7 @@ export function OnboardingChecklist() {
         >
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium text-[rgb(var(--foreground))]">
-              Get started
+              {copy('start')}
             </span>
             <span className="flex h-5 min-w-[20px] items-center justify-center rounded-full bg-emerald-700 px-1.5 text-[10px] font-semibold text-white">
               {completedCount}/{items.length}
@@ -163,7 +164,7 @@ export function OnboardingChecklist() {
           type="button"
           onClick={dismiss}
           className="rounded p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
-          aria-label="Dismiss checklist"
+          aria-label={copy('dismiss')}
         >
           <X className="h-3 w-3" />
         </button>

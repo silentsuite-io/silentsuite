@@ -7,7 +7,10 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
 vi.mock('next/dynamic', () => ({ default: () => function MockStripePaymentForm() { return null } }))
-vi.mock('@/app/lib/date', () => ({ formatDate: (date: Date) => date.toISOString().slice(0, 10) }))
+vi.mock('@/app/lib/date', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/date')>(),
+  formatDate: (date: Date) => date.toISOString().slice(0, 10),
+}))
 vi.mock('@/app/lib/self-hosted', () => ({ isSelfHosted: false, isCustomServer: () => false }))
 vi.mock('@/app/lib/config', () => ({ BILLING_API_URL: 'https://billing.test', ETEBASE_SERVER_URL: 'https://server.example.test' }))
 vi.mock('@/app/stores/use-preferences-sync-store', () => ({

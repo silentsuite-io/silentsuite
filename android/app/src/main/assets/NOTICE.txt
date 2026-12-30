@@ -1,0 +1,32 @@
+SilentSuite for Android
+Copyright 2026 Silent Suite
+
+Based on EteSync for Android
+Copyright 2013-2024 Ricki Hirner / bitfire web engineering and Tom Hacohen
+Original source: https://github.com/etesync/android
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program incorporates code from the following projects:
+
+- DAVdroid/DAVx5 by Ricki Hirner / bitfire web engineering (GPLv3)
+- cert4android by bitfire web engineering (GPLv3)
+- ical4android by bitfire web engineering (GPLv3)
+- vcard4android by bitfire web engineering (GPLv3)
+- Etebase client library by Tom Hacohen
+
+See LICENSE file for the full GPLv3 license text.
+
+Builds with the bundled web app also include:
+
+- SilentSuite web app, AGPL-3.0-only. Corresponding source is in apps/web
+  and packages at https://github.com/silentsuite-io/silentsuite. See
+  assets/webapp/LICENSE-AGPL-3.0.txt and assets/webapp/THIRD-PARTY-NOTICES.txt.
+  The third-party notices include the CodeMirror editor and the Markdown worker's
+  parser and dependencies.
+- Inter, SIL Open Font License 1.1. Copyright 2020 The Inter Project Authors.
+  Source: https://github.com/rsms/inter. The bundled font inputs are in
+  apps/web/app/fonts/inter in the SilentSuite source. See assets/webapp/OFL.txt.

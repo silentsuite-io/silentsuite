@@ -8,6 +8,7 @@ export function ExternalSharingPublisher() { return null }
 export function ExternalSharingPage() { return null }
 export function AppearanceSetting() { return null }
 export function BirthdaysSetting() { return null }
+export default function NoteImport() { return null }
 export function NoteContactLinks(_props: { noteId: string; disabled: boolean }) { return null }
 export function NoteContactLinkList(_props: { noteId: string; disabled: boolean }) { return null }
 export function NoteContactPicker(_props: { noteId: string; restoreFocusTo: Pick<HTMLElement, 'focus'> | null; onClose: () => void }) { return null }

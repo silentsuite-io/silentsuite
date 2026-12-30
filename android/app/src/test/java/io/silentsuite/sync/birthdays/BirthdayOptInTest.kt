@@ -74,51 +74,15 @@ class BirthdayOptInTest {
         for (removed in listOf("birthdays_enabled_v1", "KEY_BIRTHDAYS_ENABLED", "birthdaysEnabled(", "writeBirthdaysEnabled")) {
             assertEquals("nothing uses $removed", emptyList<String>(), sources.filter { it.readText().contains(removed) }.map { it.name })
         }
-        // The explicit turn and the read-only check are called from the account Settings switch only.
+        // The explicit turn and the read-only check are called for the settings switch only.
         val callers = sources.filter { it.name != "BirthdayMaintenance.kt" }
             .filter { it.readText().let { text -> text.contains("BirthdayMaintenance.turn(") || text.contains("BirthdayMaintenance.check(") } }
             .map { it.name }
-        assertEquals(listOf("AppSettingsActivity.kt"), callers)
+        assertEquals(listOf("NativeSyncSettings.kt"), callers)
         val maintenance = File(main, "java/io/silentsuite/sync/birthdays/BirthdayMaintenance.kt").readText()
         val turn = maintenance.substringAfter("fun turn(").substringBefore("fun check(")
         assertFalse("an explicit turn is not gated by the cached state", turn.contains("optedIn("))
         val runOnce = maintenance.substringAfter("private fun runOnce(").substringBefore("fun turn(")
         assertTrue("every passive pass checks the cached gate first", runOnce.contains("if (!optedIn(context, main))"))
-    }
-
-    @Test fun theSwitchIsATopLevelSyncSettingWithATitleOnly() {
-        val xml = File(main, "res/xml/settings_sync.xml").readText()
-        val row = xml.substringAfter("android:key=\"birthdays_enabled\"").substringBefore("/>")
-        assertTrue("the switch is present", xml.contains("android:key=\"birthdays_enabled\""))
-        assertTrue("the switch stores nothing itself", row.contains("android:persistent=\"false\""))
-        assertFalse("the switch has no summary", row.contains("android:summary"))
-        val experimental = File(main, "res/xml/settings_experimental.xml").readText()
-        assertFalse("the switch is not in the Experimental category", experimental.contains("birthdays_enabled"))
-        val strings = File(main, "res/values/strings.xml").readText()
-        fun text(name: String) = strings.substringAfter("<string name=\"$name\">").substringBefore("</string>")
-        assertEquals("Birthdays calendar", text("settings_birthdays_enabled"))
-        for (gone in listOf("settings_birthdays_enabled_summary", "birthdays_turn_on", "birthdays_turn_off")) {
-            assertFalse("$gone is removed", strings.contains("<string name=\"$gone\">"))
-        }
-    }
-
-    @Test fun theCalendarsMenuOffersNoBirthdaysAction() {
-        val menu = File(main, "res/menu/caldav_actions.xml").readText()
-        assertFalse(menu.contains("birthdays"))
-        val activity = File(main, "java/io/silentsuite/sync/ui/account/AccountActivity.kt").readText()
-        for (gone in listOf("renderBirthdaysActions", "setBirthdaysActionsEnabled", "switchBirthdays", "birthdaysBusy", "BirthdayMaintenance")) {
-            assertFalse("$gone is removed from the dashboard", activity.contains(gone))
-        }
-    }
-
-    @Test fun aFailedChangeShowsOnlyAShortInlineErrorWithNoToastOrSnackbar() {
-        val settings = File(main, "java/io/silentsuite/sync/ui/AppSettingsActivity.kt").readText()
-        val birthdays = settings.substringAfter("private fun runBirthdays(").substringBefore("private fun webCalendarRow(")
-        assertTrue(birthdays.contains("switch.summary = getString(R.string.settings_birthdays_failed)"))
-        assertFalse(birthdays.contains("Toast"))
-        assertFalse(birthdays.contains("Snackbar"))
-        val strings = File(main, "res/values/strings.xml").readText()
-        val error = strings.substringAfter("<string name=\"settings_birthdays_failed\">").substringBefore("</string>")
-        assertTrue("the error is short: $error", error.isNotEmpty() && error.length <= 60)
     }
 }

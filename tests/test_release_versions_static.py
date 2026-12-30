@@ -9,12 +9,12 @@ import json
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT_RELEASE_VERSION = "0.6.1-beta"
-CURRENT_ANDROID_VERSION_CODE = 47
+CURRENT_RELEASE_VERSION = "0.6.2-beta"
+CURRENT_ANDROID_VERSION_CODE = 48
 # The self-hosted web image is built from the release tag, so the tagged commit must
 # name that release. The hosted web app deploys from main and announces the same
 # version: merge the bump right before tagging, and deploy it only after publication.
-WEB_DISPLAY_VERSION = "0.6.1-beta"
+WEB_DISPLAY_VERSION = "0.6.2-beta"
 
 PACKAGE_JSON_PATHS = [
     "package.json",

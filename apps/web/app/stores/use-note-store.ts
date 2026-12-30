@@ -2273,12 +2273,6 @@ export function countNoteTextOnlyInPage(): number {
   return noteTextOnlyInPage().size
 }
 
-/** Local Notes obligations that must stay with this editor. */
-export function hasUnsettledNoteText(): boolean {
-  return editorHasUnsavedWork() || closingNoteSaves.size > 0 || noteCopiesInFlight.size > 0 ||
-    heldNoteDrafts.size > 0 || heldRecordWrites.size > 0
-}
-
 /**
  * Saves what the open note editors hold and waits for the held records to be
  * written, so a count taken afterwards sees them (sign-out Sync now).
@@ -2588,7 +2582,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
       const notebookId = newNote.notebookId ?? defaultNotebookId()
       const notebook = useNotebookStore.getState().lists.find((list) => list.id === notebookId)
       const blocked = notebook && freeNoteBlock(notebook.id)
-      if (!notebook || !canWriteNotebook(notebook) || blocked === 'read-only') throw new Error('No writable notebook is available.')
+      if (!notebook || (!canWriteNotebook(notebook) && !notebook.offlineCreate) || blocked === 'read-only') throw new Error('No writable notebook is available.')
       if (blocked === 'note-limit') throw new Error('Free includes up to 10 notes. Upgrade to Premium to add more.')
 
       const now = new Date()
@@ -3041,7 +3035,7 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         // The kept text of a note deleted elsewhere stays editable: it is none of the notes Free counts.
         if (!unlistedNoteIds.has(note.id) && !currentUsage()?.incomingCollections.includes(note.notebookId ?? '') && !editableNotes(get().notes).includes(note.id)) return false
       }
-      return canWriteNotebook(notebook)
+      return canWriteNotebook(notebook) || (!!notebook?.offlineCreate && !useEtebaseStore.getState().itemCache.has(note.id))
     },
 
     syncFromRemote: (remoteNotes, touched) => {

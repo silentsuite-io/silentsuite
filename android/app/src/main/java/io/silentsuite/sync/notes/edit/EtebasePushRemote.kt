@@ -195,7 +195,7 @@ internal class EtebasePushRemote(
         requireReadBack(name, mtime) { readBack(item.metaRaw) { item.meta.mtime } }
 
     companion object {
-        // Also the name a note editor writes when it saves over another editor's item in a deleted copy (NoteEditorViewModel.build).
+        // Also the name the earlier note editor wrote when it saved over another editor's item in a deleted copy.
         internal const val UNTITLED = "Untitled"
         internal const val CONFLICTED_COPY = "(conflicted copy)"
 
@@ -259,9 +259,8 @@ internal class EtebasePushRemote(
         /**
          * The name and time of a pending change, from its own raw metadata. Metadata that gives no readable
          * name (not one map, or the name missing, repeated, aliased, not a string or not UTF-8) is not
-         * guessed at and not read through the typed decoder: the text is held. The note editor writes such
-         * metadata only by keeping, as it is, metadata another client wrote that it cannot merge into
-         * (NoteEditing.metadataToWrite).
+         * guessed at and not read through the typed decoder: the text is held. The earlier note editor wrote such
+         * metadata only by keeping, as it is, metadata another client wrote that it could not merge into.
          * A time that is missing or unusable becomes [now].
          */
         fun pendingNameAndMtime(raw: ByteArray?, now: () -> Long): Pair<String, Long> {

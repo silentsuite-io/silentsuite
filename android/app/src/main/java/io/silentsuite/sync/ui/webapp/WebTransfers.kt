@@ -15,12 +15,10 @@ import io.silentsuite.sync.birthdays.BirthdayCalendar
 import io.silentsuite.sync.birthdays.BirthdayCollections
 import io.silentsuite.sync.dataexport.AndroidDataExporter
 import io.silentsuite.sync.dataexport.AndroidExportKind
-import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
-import io.silentsuite.sync.ui.importlocal.ImportActivity
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -35,10 +33,10 @@ internal class WebTransfers(private val context: Context, private val row: Exact
         EtebaseLocalCache.getEtebase(context, HttpClient.sharedClient, AccountSettings(context, account)).collectionManager
     }
 
-    private enum class Domain(val collectionType: String, val info: CollectionInfo.Type) {
-        CALENDAR(Constants.ETEBASE_TYPE_CALENDAR, CollectionInfo.Type.CALENDAR),
-        CONTACTS(Constants.ETEBASE_TYPE_ADDRESS_BOOK, CollectionInfo.Type.ADDRESS_BOOK),
-        TASKS(Constants.ETEBASE_TYPE_TASKS, CollectionInfo.Type.TASKS);
+    private enum class Domain(val collectionType: String) {
+        CALENDAR(Constants.ETEBASE_TYPE_CALENDAR),
+        CONTACTS(Constants.ETEBASE_TYPE_ADDRESS_BOOK),
+        TASKS(Constants.ETEBASE_TYPE_TASKS);
 
         val wire get() = name.lowercase()
     }
@@ -98,13 +96,12 @@ internal class WebTransfers(private val context: Context, private val row: Exact
     private fun choice(type: String, uid: String) =
         choices.single { it.domain.wire == type && it.uid == uid }
 
-    fun importIntent(type: String, uid: String): Intent {
+    fun targetName(type: String, uid: String) = choice(type, uid).name
+
+    fun importTarget(type: String, uid: String): CollectionLifecycleIdentity {
         val item = choice(type, uid)
-        check(item.writable)
-        return ImportActivity.newIntent(context, account, row.creationId, CollectionInfo().apply {
-            this.uid = item.uid
-            enumType = item.domain.info
-        }).putExtra(EXTRA_PROFILE, profile)
+        check(item.writable && current())
+        return CollectionLifecycleIdentity.existing(account, row.creationId, uid, item.domain.collectionType)
     }
 
     private fun kind(type: String): AndroidExportKind {

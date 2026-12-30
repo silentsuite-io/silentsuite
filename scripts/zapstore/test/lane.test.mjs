@@ -4,11 +4,12 @@
 // apksigner printout. Nothing here
 // touches the network, a signer, or a secret.
 
+import { confirmedRecovery } from '../lib/manual-publish.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtempSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
@@ -317,6 +318,9 @@ test('asset binding refuses missing assets, ambiguous names and missing digests'
 
 test('APK hash binding requires local bytes, GitHub digest and Android sidecar to agree', () => {
   const binding = { assets: { apk: { sha256: APK_SHA, size: 26916361 } } }
+  const checkSize = size => verifyApkHashes({ binding: { assets: { apk: { sha256: APK_SHA, size } } }, localSha256: APK_SHA, localSize: size, sidecarSha256: APK_SHA })
+  assert.ok(checkSize(500_000_000))
+  assert.throws(() => checkSize(500_000_001), /size limit/)
   assert.ok(verifyApkHashes({ binding, localSha256: APK_SHA, localSize: 26916361, sidecarSha256: APK_SHA }))
   assert.throws(() => verifyApkHashes({ binding, localSha256: 'c'.repeat(64), localSize: 26916361, sidecarSha256: APK_SHA }), /local bytes/)
   assert.throws(() => verifyApkHashes({ binding, localSha256: APK_SHA, localSize: 1, sidecarSha256: APK_SHA }), /size/)
@@ -390,23 +394,43 @@ test('apksigner refusals still hold on real build-tools 36 output', () => {
   assert.throws(() => requireSignedBy(parseApksignerOutput(google36(SIGNER1, twoForeign)), CERT), /signer #1, #2/)
 })
 
-test('template is repository-relative, carries the six approved screenshots and matches zapstore.yaml copy byte for byte', () => {
+test('template is repository-relative, carries the seven approved screenshots and matches zapstore.yaml copy byte for byte', () => {
   const template = loadTemplate(join(here, '..', 'release-template.json'))
   const store = parseZapstoreYaml(readFileSync(join(root, 'zapstore.yaml'), 'utf8'))
   for (const key of ['name', 'summary', 'description', 'license', 'website', 'repository', 'pubkey']) assert.equal(template[key], store[key], key)
   assert.deepEqual(template.tags, store.tags)
   assert.deepEqual(store.images.map((url) => url.split('/').pop()), template.images.map((p) => p.split('/').pop()))
   assert.equal(store.icon.split('/').pop(), template.icon.split('/').pop())
-  assert.equal(template.description, unsigned.app.content, 'description equals the content zsp emitted from the same copy')
+  const listing = JSON.parse(readFileSync(join(here, '..', 'next-listing.json'), 'utf8'))
+  for (const key of ['summary', 'description', 'images']) assert.deepEqual(template[key], listing[key], key)
   assert.equal(template.pubkeyHex, unsigned.app.pubkey)
   const dir = mkdtempSync(join(tmpdir(), 'zapstore-template-'))
   const bad = { ...template, images: template.images.slice(0, 5) }
   writeFileSync(join(dir, 'five.json'), JSON.stringify(bad))
-  assert.throws(() => loadTemplate(join(dir, 'five.json')), /six approved names/)
+  assert.throws(() => loadTemplate(join(dir, 'five.json')), /seven approved names/)
   writeFileSync(join(dir, 'url.json'), JSON.stringify({ ...template, icon: 'https://raw.githubusercontent.com/x/y/main/icon.png' }))
   assert.throws(() => loadTemplate(join(dir, 'url.json')), /repository-relative/)
   writeFileSync(join(dir, 'chan.json'), JSON.stringify({ ...template, channel: 'beta' }))
   assert.throws(() => loadTemplate(join(dir, 'chan.json')), /channel must stay main/)
+})
+
+test('the Zapstore listing matches the English Fastlane text and seven screenshots', () => {
+  const listing = JSON.parse(readFileSync(join(here, '..', 'next-listing.json'), 'utf8'))
+  const en = 'android/fastlane/metadata/android/en-US/'
+  const copy = (name) => readFileSync(join(root, en, name), 'utf8').trim()
+  assert.equal(listing.summary, copy('short_description.txt'))
+  assert.equal(listing.description, copy('full_description.txt').replace(/<\/?b>/g, '') + '\n')
+  const names = ['encrypted', 'everything', 'calendar', 'tasks', 'contacts', 'notes', 'devices']
+  const paths = names.map((name, i) => en + 'images/phoneScreenshots/' + (i + 1) + '-' + name + '.png')
+  // Updating the Fastlane source requires refreshing its lossless Zapstore copy.
+  assert.equal(createHash('sha256').update(readFileSync(join(root, paths[0]))).digest('hex'),
+    '4eb29b82e90d419d9ee6dd5303b49f36e05ad842054d3d9497db174091a996ce')
+  paths[0] = 'scripts/zapstore/published-screenshots/1-encrypted.png'
+  assert.deepEqual(listing.images, paths)
+  for (const path of listing.images) {
+    const { size } = statSync(join(root, path))
+    assert.ok(size > 0 && size <= 500_000, path)
+  }
 })
 
 test('media staged from the checkout hash to the recorded approved hashes; changelog is bound by version code and source commit', () => {
@@ -416,7 +440,16 @@ test('media staged from the checkout hash to the recorded approved hashes; chang
   const media = stageMedia({ template, sourceRoot: root, outDir: join(dir, 'media') })
   const recorded = Object.fromEntries(inputs.map((i) => [i.path, i.sha256]))
   assert.equal(media.icon.sha256, recorded[template.icon])
-  media.images.forEach((image, i) => assert.equal(image.sha256, recorded[template.images[i]], template.images[i]))
+  // Keep the historical publisher fixture intact and bind this gallery in display order.
+  assert.deepEqual(media.images.map(image => image.sha256), [
+    '542583ed80b841806c7a8730e0532c787773a7a3f6d4a768565e0be17d2ff0d7',
+    'b03662546fcaf39d0f8ecfcdb7c6ef9bfe2d5fe0f936c65d92f58adf624e6d71',
+    '4d803d0682e2505cd6f265e05a796bf12f6b551a6ddec2f6ae066f879d6eca40',
+    'ff0580885b7326c8411164d9d19af8c1dc66298bcce30a56eda2ac0cdcaa2c62',
+    'f549040399eb1c28875b764b30f0c0436b8d0a9bfd89bf88c9be7372ca0bab42',
+    '61282b6857ce4e96ea25026591d437030cc4354deb59356c00a807d0d56fe0c7',
+    '1403361d45ad305ac30943be1946b9b74edbbe94c360b06c5f3431cf528ded1f',
+  ])
   const reads = []
   const changelog = resolveChangelog({ template, versionCode: 20, sourceSha: SHA, outDir: dir, readAtSource: (sha, path) => { reads.push([sha, path]); return readFileSync(join(root, path), 'utf8') } })
   assert.deepEqual(reads, [[SHA, 'android/fastlane/metadata/android/en-US/changelogs/20.txt']])
@@ -426,7 +459,7 @@ test('media staged from the checkout hash to the recorded approved hashes; chang
   assert.throws(() => resolveChangelog({ template, versionCode: 0, sourceSha: SHA, outDir: dir, readAtSource: () => 'x' }), /positive integer/)
   const { config, text } = generateConfig({ template, apkPath: join(dir, 'silentsuite-android-v0.5.6-beta.apk'), media, changelog })
   assert.equal(config.release_source, join(dir, 'silentsuite-android-v0.5.6-beta.apk'))
-  assert.equal(config.images.length, 6)
+  assert.equal(config.images.length, 7)
   assert.doesNotMatch(text, /raw\.githubusercontent|releases\/download/)
   assert.equal(config.description, template.description)
 })
@@ -1216,3 +1249,132 @@ test('nsec preflight: derives the account locally, binds only the approved publi
   assert.throws(() => decodeNsec('npub1' + vector.slice(5)), /well-formed nsec1/)
   assert.throws(() => decodeNsec('nsec1' + 'q'.repeat(10)), /well-formed nsec1/)
 })
+
+test('media staging rejects oversized screenshots and icons before publishing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zapstore-limit-'))
+  const template = { icon: 'icon.png', images: ['image.png'] }
+  const stage = () => stageMedia({ template, sourceRoot: dir, outDir: join(dir, 'media') })
+  for (const name of [template.icon, ...template.images]) writeFileSync(join(dir, name), Buffer.alloc(500_000))
+  assert.equal(stage().images[0].size, 500_000)
+  for (const name of [...template.images, template.icon]) {
+    writeFileSync(join(dir, name), Buffer.alloc(500_001))
+    assert.throws(stage, new RegExp('exceeds 500000 bytes: ' + name))
+  }
+})
+
+test('0.6.2 recovery requires the first manual attempt, both exact IDs and the 48-hour window', () => {
+  const env = {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_WORKFLOW_REF: 'silentsuite-io/silentsuite/.github/workflows/zapstore-manual-publish.yml@refs/heads/main',
+    MANUAL_RELEASE_ID: '502599127', MANUAL_RECOVERY_EVENT_ID: JSON.parse(fixture('listing-only-062.json'))[0].id,
+  }
+  const start = Date.parse('2026-12-30T08:45:00Z')
+  const end = start + 48 * 3600000
+  for (const now of [start, end - 1]) assert.equal(confirmedRecovery(env, now), true)
+  for (const now of [start - 1, end, NaN]) assert.throws(() => confirmedRecovery(env, now))
+  for (const event of ['schedule', 'release', 'workflow_run', 'repository_dispatch']) {
+    assert.throws(() => confirmedRecovery({ ...env, GITHUB_EVENT_NAME: event }, start))
+  }
+  for (const change of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_RUN_ATTEMPT: undefined },
+    { GITHUB_WORKFLOW_REF: 'other' }, { MANUAL_RELEASE_ID: '502599128' },
+    { MANUAL_RELEASE_ID: undefined }, { MANUAL_RECOVERY_EVENT_ID: 'a'.repeat(64) }]) {
+    assert.throws(() => confirmedRecovery({ ...env, ...change }, start))
+  }
+  assert.equal(confirmedRecovery({ ...env, MANUAL_RECOVERY_EVENT_ID: '' }, start), false)
+})
+
+test('0.6.2 recovery requires the exact stranded listing and signed 0.6.1 release and APK', () => {
+  const prior = JSON.parse(fixture('predecessor-061.json'))
+  const template = loadTemplate(join(here, '..', 'release-template.json'))
+  const { app, release, apk } = expectedSet(structuredClone(prior))
+  const version = '0.6.2-beta'
+  const digest = '62f35da8cc41fa62bf77f1c872100536ace957c8e3f813811dab2ccae1b6b34a'
+  const replace = (e, k, v) => { e.tags.find(t => t[0] === k)[1] = v }
+  const image = p => 'https://cdn.zapstore.dev/' + createHash('sha256').update(readFileSync(join(root, p))).digest('hex')
+  app.content = template.description
+  replace(app, 'summary', template.summary)
+  app.tags.splice(4, 6, ...template.images.map(p => ['image', image(p)]))
+  replace(apk, 'version', version)
+  replace(apk, 'version_code', '48')
+  replace(apk, 'commit', '73724899c9dac858fdd926edb23b1ffe607d3b0c')
+  replace(apk, 'x', digest)
+  replace(apk, 'url', 'https://cdn.zapstore.dev/' + digest)
+  replace(apk, 'size', '38920662')
+  replace(apk, 'filename', 'silentsuite-android-v0.6.2-beta.apk')
+  replace(release, 'version', version)
+  replace(release, 'd', template.package + '@' + version)
+  release.content = readFileSync(join(root, template.changelogDirectory, '48.txt'), 'utf8')
+  for (const event of [app, apk, release]) {
+    delete event.sig
+    if (event === release) replace(event, 'e', apk.id)
+    event.id = eventId(event)
+  }
+  const expected = { app, release, apk }
+  const stranded = JSON.parse(fixture('listing-only-062.json'))
+  const assess = (candidate = expected, events = stranded, recovery = true) => assessRelayState({ expected: candidate, observed: events, schnorr, recovery })
+  const action = (assessment, publishable = true) => publicationAction({ assessment, publishable }).action
+  assert.equal(action(assess(expected, stranded, false)), 'fail')
+  assert.equal(action(assessRelayState({ expected, observed: stranded, schnorr })), 'fail')
+  assert.equal(action(assess(expected, [...stranded.slice(1), stranded[1]])), 'fail')
+  assert.equal(assess().outcome, 'partial')
+  assert.equal(action(assess()), 'publish')
+  assert.equal(action(assess(), false), 'fail')
+  assert.throws(() => requireReadbackComplete(assess()))
+  assert.equal(action(assess(expected, prior)), 'fail')
+  assert.equal(action(assess(expected, [...stranded, prior[0]])), 'fail')
+  for (const event of stranded) assert.equal(action(assess(expected, stranded.filter(e => e !== event))), 'fail')
+  assert.throws(() => assess(expected, [...stranded, apk]), InvalidRelayEvent)
+  for (const mutate of [
+    c => { c.app.content += ' changed' },
+    c => { c.app.tags.splice(4, 2, c.app.tags[5], c.app.tags[4]) },
+    c => replace(c.apk, 'x', '0'.repeat(64)),
+    c => replace(c.apk, 'commit', '0'.repeat(40)),
+    c => replace(c.apk, 'version_code', '49'),
+    c => replace(c.release, 'c', 'beta'),
+    c => replace(c.release, 'd', 'other'),
+  ]) {
+    const changed = structuredClone(expected)
+    mutate(changed)
+    assert.equal(action(assess(changed)), 'fail')
+  }
+})
+
+test('0.6.2 replacement listing alone permits read-back only', async () => {
+  const action = assessment => publicationAction({ assessment, publishable: true }).action
+  // Only the relay visibility changes between reads. No second write.
+  const next = await signedTransition()
+  const phase = observed => assessRelayState({ expected: next, observed, schnorr })
+  const pending = phase([next.app])
+  assert.equal(pending.outcome, 'partial')
+  assert.equal(pending.recoverable, false)
+  assert.deepEqual(pending.missing, ['release', 'apk'])
+  assert.equal(action(pending), 'fail')
+  const forever = await settleReadback(() => pending, { reads: 3, sleep: async () => {} })
+  assert.equal(forever.reads, 3)
+  assert.throws(() => requireReadbackComplete(forever.assessment))
+  const states = [pending, phase([next.app, next.release]), phase([next.app, next.release, next.apk])]
+  const result = await settleReadback(() => states.shift(), { sleep: async () => {} })
+  assert.equal(result.reads, 3)
+  assert.equal(requireReadbackComplete(result.assessment), true)
+})
+
+test('0.6.2 never repairs arbitrary partial events or signs twice after promotion', async () => {
+  const { app, release, apk } = await signedTransition()
+  const expected = { app, release, apk }
+  const action = observed => publicationAction({ assessment: assessRelayState({ expected, observed, schnorr }), publishable: true })
+  for (const events of [[app], [release], [apk], [app, release], [app, apk], [release, apk]]) {
+    assert.equal(action(events).action, 'fail')
+  }
+  assert.deepEqual(action([app, release, apk]), { action: 'skip', reason: 'complete-match', verifyCdn: true })
+})
+
+function signedTransition() {
+  return signedCopies(event => {
+    for (const tag of event.tags) {
+      if (tag[0] === 'version') tag[1] = '0.6.2-beta'
+      if (tag[0] === 'version_code') tag[1] = '48'
+      if (event.kind === 30063 && tag[0] === 'd') tag[1] = 'io.silentsuite.android@0.6.2-beta'
+    }
+    return event
+  })
+}

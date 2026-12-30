@@ -47,6 +47,7 @@ import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { canWriteCollection, defaultWritableListId } from '@/app/lib/collection-access'
+import { useTakesWrites } from '@/app/hooks/use-takes-writes'
 import { CountrySuggestion } from '@/app/components/CountrySuggestion'
 import { ContactsMap } from '@/app/components/ContactsMap'
 import { getInitials, isEmbeddedPhoto, nameColor } from '@/app/lib/contact-avatar'
@@ -368,8 +369,11 @@ function ContactForm({
   }, [onClose])
   // Escape, a click beside the form and Android Back are easily meant for something else.
   const leave = useCallback(() => {
-    if (typed.current && !submitting.current) setConfirmDiscard(true)
-    else close()
+    if (typed.current && !submitting.current) {
+      setConfirmDiscard(true)
+      return false
+    }
+    close()
   }, [close])
   useAndroidOverlayBack(true, leave, !saving)
   useAndroidOverlayBack(confirmDiscard, () => setConfirmDiscard(false))
@@ -385,8 +389,9 @@ function ContactForm({
   }, [leave, confirmDiscard])
 
   // Only address books the account may write to are offered, and the default is one of them.
-  const writableLists = useMemo(() => contactLists.filter(canWriteCollection), [contactLists])
-  const defaultListId = useMemo(() => defaultWritableListId(contactLists, activeListId), [activeListId, contactLists])
+  const takesWrites = useTakesWrites()
+  const writableLists = useMemo(() => contactLists.filter(takesWrites), [contactLists, takesWrites])
+  const defaultListId = useMemo(() => defaultWritableListId(contactLists, activeListId, takesWrites), [activeListId, contactLists, takesWrites])
 
   const [selectedListId, setSelectedListId] = useState(defaultListId)
   const listWritable = writableLists.some((list) => list.id === selectedListId)
@@ -1175,7 +1180,7 @@ function ContactDetail({
   const deleteConfirmDialog = confirmDelete && typeof document !== 'undefined' ? createPortal(
     <ConfirmDialog
       title={ct('deleteConfirmTitle')}
-      message={ct('deleteConfirmMessage', { name: contact.displayName })}
+      message={ct(isAndroidBundle ? 'deleteConfirmMessageApp' : 'deleteConfirmMessage', { name: contact.displayName })}
       confirmLabel={ct('deleteContact')}
       onConfirm={handleDeleteConfirmed}
       onCancel={() => setConfirmDelete(false)}
@@ -1564,6 +1569,8 @@ export default function ContactsPage() {
 function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   const t = useTranslations('Collections')
   const android = useTranslations('AndroidSettings')
+  const copy = useTranslations('SettingsExperimental.OfflineCopy')
+  const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const navigation = useTranslations('Navigation')
   const contactsText = useTranslations('ContactsWorkspace')
   const linksT = useTranslations('NoteContactLinks')
@@ -1640,7 +1647,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       {!isOnline && (
         <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          {isAndroidBundle ? android('offline') : ct('offline')}
+          {!isAndroidBundle ? ct('offline') : hasOfflineCopy ? copy('offline') : android('offline')}
         </div>
       )}
 

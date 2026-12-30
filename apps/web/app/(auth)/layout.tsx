@@ -1,5 +1,6 @@
 'use client'
 
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
@@ -22,15 +23,16 @@ export default function AuthLayout({
   useEffect(() => setMounted(true), [])
 
   const isDark = mounted ? resolvedTheme === 'dark' : true
+  const androidLogin = isAndroidBundle && pathname.replace(/\/$/, '') === '/login'
   const isSignupFlow = pathname.startsWith('/signup')
-  const verticalAlignment = isSignupFlow
+  const verticalAlignment = androidLogin ? 'items-center pt-14 pb-4' : isSignupFlow
     ? 'items-start py-4 sm:items-center sm:py-8'
     : 'items-center py-4 sm:py-8'
 
   // overflow-hidden on both axes: with only x hidden, the glow below the page edge gives <main> a second scrollbar.
   return (
-    <main className={`relative flex min-h-dvh justify-center overflow-hidden transition-colors duration-300 ${verticalAlignment} ${
-      isDark ? 'bg-gradient-to-br from-navy-950 via-navy-900 to-emerald-950/20' : 'bg-gradient-to-br from-gray-50 via-white to-emerald-50/30'
+    <main data-android-first-run={androidLogin || undefined} className={`relative flex min-h-dvh justify-center overflow-hidden transition-colors duration-300 ${verticalAlignment} ${
+      androidLogin ? '' : isDark ? 'bg-gradient-to-br from-navy-950 via-navy-900 to-emerald-950/20' : 'bg-gradient-to-br from-gray-50 via-white to-emerald-50/30'
     }`}>
       <PublicWebVitals />
       {/* Subtle grid pattern background */}
@@ -81,10 +83,10 @@ export default function AuthLayout({
       <div className="relative z-10 w-full max-w-2xl px-3 sm:px-4 lg:has-[[data-plan-compare]]:max-w-4xl">
         {/* Theme toggle */}
         {mounted && (
-          <div className="absolute top-4 right-4 sm:top-2 sm:right-0">
+          <div className={androidLogin ? 'fixed left-2 top-0 z-10' : 'absolute top-4 right-4 sm:top-2 sm:right-0'}>
             <button
               onClick={() => setTheme(isDark ? 'light' : 'dark')}
-              className={`rounded-full p-2 transition-colors ${
+              className={`rounded-full ${androidLogin ? 'p-4' : 'p-2'} transition-colors ${
                 isDark
                   ? 'text-navy-400 hover:text-white hover:bg-navy-800'
                   : 'text-gray-400 hover:text-gray-700 hover:bg-gray-200'

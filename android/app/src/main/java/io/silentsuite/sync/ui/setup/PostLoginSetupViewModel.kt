@@ -251,6 +251,17 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
     fun launchedPermissionIntegrations(): Set<PostLoginSetupOrchestrator.Integration> =
         launchedPermissionIntegrations
 
+    // A reminders-only request has no launched integration to tell us it is in flight.
+    var webPermissionRequestPending = false
+
+    /** Also after an empty answer, so web setup never asks in a loop. */
+    var permissionsAnswered = false
+        private set
+
+    fun markPermissionsAnswered() {
+        permissionsAnswered = true
+    }
+
     fun clearPermissionLaunchWithoutResult() {
         launchedPermissionIntegrations = emptySet()
     }

@@ -235,6 +235,23 @@ describe('signup-scoped registration token through the real SDK transport', () =
   });
 });
 
+it('derives the deletion signature from the entered password even with a usable session', async () => {
+  const account = await core.signUp(SERVER_URL, 'synthetic@example.invalid', PASSWORD);
+  requests.length = 0;
+  const operationId = 'c73ebd13-6798-40e9-a40d-b0457028d518';
+  const factor = { method: 'totp' as const, code: '123456' };
+  const { LoginCryptoManager } = require('etebase/dist/lib-cjs/Crypto.js');
+  for (const password of [PASSWORD, 'wrong']) {
+    const signed = await core.signAccountDeletion(account, password, operationId, factor);
+    expect(codec.msgpackDecode(signed.response)).toEqual({
+      username: 'synthetic@example.invalid', host: 'umbrel.test.invalid', challenge,
+      action: 'deleteAccount', operationId, mfaMethod: factor.method, mfaCode: factor.code,
+    });
+    expect(LoginCryptoManager.verifyDetached(signed.response, signed.signature, signupBody.loginPubkey)).toBe(password === PASSWORD);
+  }
+  expect(requests.map((r) => new URL(r.url).pathname)).toEqual(Array(2).fill('/api/v1/authentication/login_challenge/'));
+}, 60_000);
+
 describe('login email change signature through the real SDK', () => {
   it('signs changeLoginEmail with the current login key and only fetches a challenge', async () => {
     const account = await core.signUp(SERVER_URL, 'synthetic@example.invalid', PASSWORD);

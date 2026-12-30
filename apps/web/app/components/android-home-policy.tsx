@@ -8,8 +8,11 @@ import { AndroidOfflineAccount } from './protected-route'
 import { AndroidSystemSync } from './system-sync-page'
 import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, publishAndroidNotesOwner, publishAndroidOfflineBinding, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
-import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession } from '@/app/lib/android-bundle'
+import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, publishAndroidNotesOwner, publishAndroidOfflineBinding, publishAndroidPresentation, publishAndroidUnsyncedNotes, setAndroidNotesUnverified, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
+import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession, isAndroidAppPage } from '@/app/lib/android-bundle'
+import { hasOpenEditor } from '@/app/lib/open-editor'
+import { offerNoteTarget } from '@/app/lib/android-note-target'
+import { showWarningToast } from '@/app/stores/use-toast-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -22,6 +25,11 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
   const t = useTranslations('AndroidSettings')
   const router = useRouter()
   const offline = useContext(AndroidOfflineAccount)
+  const path = usePathname()
+  const [openingGuide, setOpeningGuide] = useState(false)
+  useEffect(() => {
+    if (path?.replace(/\/$/, '') === '/settings/android') setOpeningGuide(false)
+  }, [path, openingGuide])
   const [ready, setReady] = useState(false)
   const [retry, setRetry] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -65,6 +73,19 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
     }
     let active = true
     let read = 0
+    // A notification, widget or Android settings asked for a page of exactly this account.
+    const openDestination = async () => {
+      const allowed = () => {
+        readFingerprint()
+        return active && !profileChanged
+      }
+      if (!allowed()) return
+      const { path } = await client.request({ operation: 'takeDestination', args: {} }).catch(() => ({ path: null }))
+      if (!path || !allowed() || !isAndroidAppPage(path.split('#')[0])) return
+      // Leave an open editor and its draft alone.
+      if (hasOpenEditor()) showWarningToast(t('finishEditing'))
+      else router.push(offerNoteTarget(path) ? '/notes/' : path)
+    }
     const refresh = async () => {
       const reading = ++read
       const revision = androidPresentationRevision()
@@ -84,9 +105,11 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
         const restored = !offline && auth.isAuthenticated && boundAccount && androidBoundAccount() === boundAccount &&
           checkAndroidSession(auth.user?.email, boundAccount) === 'allowed'
         const presentation = await client.request({ operation: 'readPresentation', args: restored ? { restored: true } : {} })
+        if (restored && presentation.guidePending) return
         // Focus and startup can read concurrently. The earlier reply may own the one-shot offer.
         if (presentation.guideOffer && restored && active && !profileChanged && androidBoundAccount() === boundAccount &&
             acceptGuideOffer(accountEpoch)) {
+          setOpeningGuide(true)
           router.push('/settings/android/#transfers')
         }
         if (!currentRead()) return
@@ -108,8 +131,10 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
         if (!currentRead()) return
         publishAndroidOfflineBinding(presentation.offlineBinding, readFingerprint)
         publishAndroidPresentation(presentation, revision)
+        publishAndroidUnsyncedNotes(!!presentation.unsyncedNotes)
         setReady(true)
         setFailed(false)
+        if (presentation.destination) await openDestination()
       } catch {
         if (!currentRead()) return
         publishAndroidOfflineBinding(undefined, readFingerprint)
@@ -161,7 +186,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       })
   }, [ready, visible, initialized, notesVisible, fingerprint])
 
-  if (!ready) return (
+  if (!ready || (openingGuide && !failed)) return (
     <div className="p-6 text-sm text-[rgb(var(--foreground))]">
       <p role="status">{failed ? t('settingsLoadFailed') : t('loadingSettings')}</p>
       {failed && <button type="button" className="mt-3 min-h-11 rounded-lg border px-4" onClick={() => setRetry(value => value + 1)}>{t('retry')}</button>}

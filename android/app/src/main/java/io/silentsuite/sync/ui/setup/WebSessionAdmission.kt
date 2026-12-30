@@ -12,7 +12,11 @@ import com.etebase.client.exceptions.UnauthorizedException
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.SessionBlob
+import io.silentsuite.sync.SessionRenewal
+import io.silentsuite.sync.ui.webapp.CustomSyncServer
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,10 +25,12 @@ import java.net.URI
 import java.util.UUID
 
 /**
- * Turns the session the web sign-in handed over into an Android account, or refuses it.
+ * Turns the web sign-in into an Android account, or refuses it.
  *
- * Hosted service only. The session is checked offline and with one authenticated read before
- * anything is written, and every request is held to the hosted server by [SessionDestinationGuard].
+ * [admit] takes a session the page made, for the hosted service only, and checks it offline and with
+ * one authenticated read before anything is written. [signIn] is for the user's own server: Android
+ * signs in itself there, so the page never holds a token for it.
+ * Every request is held to the one server by [SessionDestinationGuard].
  */
 internal class WebSessionAdmission(private val context: Context) {
     sealed class Outcome {
@@ -74,15 +80,56 @@ internal class WebSessionAdmission(private val context: Context) {
             username to account.save(null)
         }
         val (username, session) = checked
+        return create(username, URI(Constants.etebaseServiceUrl).toString(), session, shared = true)
+    }
+
+    /**
+     * Signs in at [server], which Android checked and kept since the user chose it. No renewal is
+     * asked for: the token stays the same, and the server extends it while it is used.
+     * [wanted] is asked once more before anything is written.
+     */
+    fun signIn(
+        server: CustomSyncServer, username: String, password: String, codes: MfaCodeProvider, wanted: () -> Boolean,
+    ): Outcome {
+        if (!App.postLoginBootstrapSucceeded || !PostLoginSetupMigration.isBootstrapped(context))
+            return Outcome.Rejected("failed")
+        val base = server.base.toString()
+        return HttpClient.Builder(context, networkLogging = false).setForeground(true).build().use { http ->
+            val attempt = OwnServerSignIn(server, codes)
+            val client = attempt.client(EtebaseClientCertificates.httpClient(context, http.okHttpClient, base))
+            val session = try {
+                com.etebase.client.Account.login(Client.create(client, base), username, password).save(null)
+            } catch (e: Exception) {
+                return Outcome.Rejected(attempt.reason(e))
+            }
+            // The name, keys and server are the authenticated session's own; the typed name may be an alias.
+            val saved = SessionBlob.identity(session)
+            val outcome = when {
+                !wanted() -> Outcome.Rejected("cancelled")
+                saved == null || saved.renewable || !SessionHandoff.validUsername(saved.username) ||
+                    saved.pubkey.size != 32 || !server.matches(saved.server) -> Outcome.Rejected("failed")
+                else -> create(saved.username, base, session, shared = false)
+            }
+            // Nothing holds this session. Best effort: an unused one expires on the server.
+            if (outcome is Outcome.Rejected) runCatching {
+                SessionBlob.token(session)?.let {
+                    client.newCall(SessionRenewal.logoutRequest(server.api, "Token $it")).execute().close()
+                }
+            }
+            outcome
+        }
+    }
+
+    private fun create(username: String, uri: String, session: String, shared: Boolean): Outcome {
         val account = Account(username, App.accountType)
         if (account in AccountManager.get(context).getAccountsByType(App.accountType)) return Outcome.Rejected("exists")
         val creationId = UUID.randomUUID().toString()
-        val fields = listOf(
-            AccountSettings.KEY_URI to URI(Constants.etebaseServiceUrl).toString(),
+        val fields = listOfNotNull(
+            AccountSettings.KEY_URI to uri,
             AccountSettings.KEY_USERNAME to username,
             AccountSettings.KEY_SETTINGS_VERSION to AccountSettings.CURRENT_VERSION.toString(),
             AccountSettings.KEY_ETEBASE_SESSION to session,
-            AccountSettings.KEY_SESSION_SHARED to SharedSessionRows.MARKER,
+            (AccountSettings.KEY_SESSION_SHARED to SharedSessionRows.MARKER).takeIf { shared },
             AccountSettings.webHomeChoiceField(creationId, enabled = true),
         )
         val result = try {
@@ -95,19 +142,20 @@ internal class WebSessionAdmission(private val context: Context) {
             AccountCreationCoordinator.Result.NOT_ADDED -> Outcome.Rejected("create")
             AccountCreationCoordinator.Result.QUARANTINED, AccountCreationCoordinator.Result.QUARANTINE_FAILED -> Outcome.Unknown
             AccountCreationCoordinator.Result.CREATED, AccountCreationCoordinator.Result.ACCOUNT_CREATED_QUARANTINED -> {
-                if (committed(account, creationId)) Outcome.Committed(account, creationId) else Outcome.Unknown
+                if (committed(account, creationId, shared)) Outcome.Committed(account, creationId) else Outcome.Unknown
             }
         }
     }
 
-    private fun committed(account: Account, creationId: String): Boolean = runCatching {
+    private fun committed(account: Account, creationId: String, shared: Boolean): Boolean = runCatching {
         val manager = AccountManager.get(context)
-        SharedSessionRows.committed(SharedSessionRows.Evidence(
+        val evidence = SharedSessionRows.Evidence(
             manager.getUserData(account, AccountSettings.KEY_CREATION_ID), creationId,
             AccountSettings.setupState(manager, account, PostLoginSetupMigration.isBootstrapped(context)),
             manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
             AccountSettings.webHomeChoice(manager, account, creationId),
-        ))
+        )
+        if (shared) SharedSessionRows.committed(evidence) else SharedSessionRows.committedOwnServer(evidence)
     }.getOrDefault(false)
 
     /** The server's canonical username for [token], the handed-over name where the route is absent, or null. */

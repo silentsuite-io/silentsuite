@@ -7,9 +7,9 @@ import { CollectionListItem } from '../CollectionListItem'
 
 // Class checks record the intended mobile hit area. They are not measured geometry.
 
-function expectMobileSquare(element: HTMLElement) {
-  expect(element.className).toContain('max-md:min-h-[44px]')
-  expect(element.className).toContain('max-md:min-w-[44px]')
+function expectMobileSquare(element: HTMLElement, size = 44) {
+  expect(element.className).toContain(`max-md:min-h-[${size}px]`)
+  expect(element.className).toContain(`max-md:min-w-[${size}px]`)
   expect(element.className).not.toMatch(/(^|\s)min-h-\[44px\](\s|$)/)
 }
 
@@ -36,11 +36,11 @@ function renderItem(onDelete = vi.fn(), isAdmin?: boolean, onColorChange = vi.fn
 }
 
 describe('CollectionListItem mobile targets', () => {
-  it('uses mobile-only 44px classes on the toggle, actions button, and menu items', () => {
+  it('uses a 48px phone target for actions and 44px for the toggle and menu items', () => {
     renderItem()
     expectMobileSquare(screen.getByRole('button', { name: 'Hide Personal' }))
     const actions = screen.getByRole('button', { name: 'Open Personal actions' })
-    expectMobileSquare(actions)
+    expectMobileSquare(actions, 48)
     expect(actions.parentElement?.className).toContain('w-10')
     expect(actions.parentElement?.className).toContain('max-md:w-auto')
 
@@ -617,8 +617,7 @@ describe('CollectionListItem desktop row buttons', () => {
       expect(button.className).toMatch(/(^|\s)md:w-6(\s|$)/)
       // The 2 px of vertical margin on each side keep the row at the height its 20 px swatch gives it.
       expect(button.className).toMatch(/(^|\s)md:-my-0\.5(\s|$)/)
-      // The phone hit area stays 44 px.
-      expectMobileSquare(button)
+      expectMobileSquare(button, button === actions ? 48 : 44)
     }
     expect(actions.parentElement?.className).toMatch(/(^|\s)md:gap-1(\s|$)/)
   })

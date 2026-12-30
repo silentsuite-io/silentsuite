@@ -55,7 +55,7 @@ def select(data: Selection, user: UserType = Depends(get_authenticated_user)):
         if data.revision != marker.revision:
             raise HttpError("stale_selection", "Refresh your collection choices.", status_code=409)
         members = models.CollectionMember.objects.filter(
-            user=user, collection__main_item__revisions__current=True, collection__main_item__revisions__deleted=False
+            user=user, collection__owner__is_active=True, collection__main_item__revisions__current=True, collection__main_item__revisions__deleted=False
         )
         chosen = members.filter(
             collection__uid=data.editableCollection or data.vacateCollection

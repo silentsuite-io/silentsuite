@@ -35,6 +35,7 @@ import type {
 } from '@silentsuite/core'
 import {
   calendarCreateBinding,
+  draftBinding,
   enqueue,
   casStub,
   getAll as getQueuedMutations,
@@ -68,7 +69,8 @@ import { offerPremium, type PremiumFeature } from '@/app/stores/use-premium-stor
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, publishAndroidOfflineBinding, publishAndroidPresentation, runAndroidDomainWrite } from '@/app/lib/android-presentation'
+import { phoneEditsWaiting } from '@/app/lib/android-unsent-changes'
+import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, publishAndroidOfflineBinding, publishAndroidPresentation, runAndroidCollectionWrite, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import type { PageConsumerHost } from '@/app/lib/sync-page-consumer'
 import { logger } from '@/app/lib/logger'
 import { storedItemKey } from '@silentsuite/core/utils/ical-parser'
@@ -2122,6 +2124,11 @@ export async function waitingNoteCustodyText(itemUid: string, draft: { title: st
     const entry = outstanding.find((entry) => entry.status === 'pending' && !entry.held && !isLegacyEntry(entry))
     if (!entry) return 'none'
     if (!entry.sealed) return 'unknown'
+    if (entry.type === 'create') {
+      const saved = await openDraft(entry, guard)
+      if (!saved) return 'unknown'
+      return saved.meta.name === draft.title && saved.content === draft.content ? 'same' : 'other'
+    }
     const opened = await cacheOpenQueuePayload(entry.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
     assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
     if (opened.kind === 'not-ready' || opened.kind === 'unreadable') return 'unknown'
@@ -2430,6 +2437,7 @@ async function createNoteInLiveNotebook(
   meta: ItemMeta | undefined,
   assertGuard: () => void,
   accountEpoch: number,
+  prepared?: PreparedItem,
 ): Promise<any | null> {
   const readNotebook = async (): Promise<any | null> => {
     let read: any = null
@@ -2451,7 +2459,7 @@ async function createNoteInLiveNotebook(
   let asRead = await readNotebook()
   if (!asRead) return null
   const manager = account.getCollectionManager().getItemManager(notebook)
-  const item = await core.prepareItem(manager, content, meta)
+  const item = prepared ?? await core.prepareItem(manager, content, meta)
   for (let sends = 1; ; sends++) {
     assertGuard()
     try {
@@ -2871,6 +2879,39 @@ async function taskEditContent(entry: QueueEntry, guard: OfflineQueueAccountGuar
   return undefined
 }
 
+// Cached access never grants edits, sharing or administration on a cold start.
+const draftTargets = new WeakSet<object>()
+
+// A lost reply leaves two possible server revisions: the last attempted
+// upload or its conditional base. Local edits must not move either marker.
+type DraftUpload = { attempted: string; base?: string }
+
+function sealDraft(item: Uint8Array, upload: DraftUpload, binding: string, epoch: number) {
+  return cacheSealQueuePayload(JSON.stringify({ item: bytesToBase64(item), upload }), binding, epoch)
+}
+
+async function openDraft(entry: QueueEntry, guard: OfflineQueueAccountGuard): Promise<{
+  manager: Parameters<EtebaseCore['prepareItem']>[0]; item: PreparedItem; upload: DraftUpload; binding: string; content: string; meta: ItemMeta
+} | null> {
+  const { account, collections } = useEtebaseStore.getState()
+  const { tempId, collectionUid, collectionType } = entry
+  if (!account || !tempId || !collectionUid || !entry.sealed) return null
+  const target = resolveCollection(collections, collectionType, collectionUid)
+  if (!target) return null
+  const binding = draftBinding(guard.accountFingerprint, collectionType, collectionUid, tempId)
+  const opened = await cacheOpenQueuePayload(entry.sealed, binding, guard.accountEpoch)
+  assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+  if (opened.kind !== 'opened') return null
+  const manager = account.getCollectionManager().getItemManager(target)
+  // An unamended draft stores just the original SDK cache bytes.
+  const saved: { item: string; upload: DraftUpload } | null = opened.plaintext.startsWith('{') ? JSON.parse(opened.plaintext) : null
+  const item = manager.cacheLoad(base64ToBytes(saved?.item ?? opened.plaintext))
+  if (item.uid !== tempId || item.isDeleted) return null
+  const content = new TextDecoder().decode(await item.getContent())
+  assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+  return { manager, item, upload: saved?.upload ?? { attempted: item.etag }, binding, content, meta: item.getMeta() }
+}
+
 async function calendarCreateContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
   if (!entry.sealed) return entry.content
   if (!entry.tempId || !entry.collectionUid) return undefined
@@ -2909,7 +2950,13 @@ async function withQueuedEdits(
     if (!collectionUid || !owners.has(collectionUid)) continue
     let content = entry.content
     let meta: ItemMeta | undefined
-    if (entry.type === 'create' && type === 'calendar') {
+    if (entry.type === 'create' && entry.sealed && (type === 'notes' || type === 'tasks')) {
+      const draft = await openDraft(entry, guard)
+      check()
+      if (!draft) { omit(); continue }
+      content = draft.content
+      meta = draft.meta
+    } else if (entry.type === 'create' && type === 'calendar') {
       content = await calendarCreateContent(entry, guard)
       check()
       // A refresh may already include a create whose upload response was lost.
@@ -3542,6 +3589,7 @@ async function hydrateListStores(
   if (!only || only === 'tasks') taskListStore.useTaskListStore.getState().replaceListsFromRemote(
     collections.tasks.map((collection, index) => ({
       id: collection.uid,
+      ...(draftTargets.has(collection) && { offlineCreate: true }),
       name: getCollectionName(collection, index === 0 ? 'My Tasks' : `Task List ${index + 1}`),
       color: getCollectionColor(collection) || taskListStore.DEFAULT_TASK_LIST_COLORS[index % taskListStore.DEFAULT_TASK_LIST_COLORS.length],
       visible: true,
@@ -3561,6 +3609,7 @@ async function hydrateListStores(
   if (!only || only === 'notes') notebookStore.useNotebookStore.getState().replaceListsFromRemote(
     collections.notes.map((collection, index) => ({
       id: collection.uid,
+      ...(draftTargets.has(collection) && { offlineCreate: true }),
       name: getCollectionName(collection, unnamedNotebookName(index)),
       color: getCollectionColor(collection) || notebookStore.DEFAULT_NOTEBOOK_COLORS[index % notebookStore.DEFAULT_NOTEBOOK_COLORS.length],
       visible: true,
@@ -3728,6 +3777,30 @@ async function removeQueuedMutationsForCollection(
     logger.warn(`[etebase-store] Failed to prune queued mutations for ${type}/${collectionUid}`, err)
     return 0
   }
+}
+
+/**
+ * Deletes a collection whose items only Android shows. Edits made here before the switch may still
+ * wait for upload, so those refuse it; the marker and the access come from the server.
+ */
+async function deleteCollectionKeptByAndroid(
+  type: CollectionTypeKey,
+  collectionUid: string,
+  get: () => EtebaseState,
+): Promise<'unsaved' | 'changed' | 'managed' | null> {
+  const { account, accountFingerprint } = get()
+  const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, type)
+  if (!guard) throw new Error('No account guard for a collection delete')
+  const entries = await getQueuedMutations(guard)
+  if (entries.some(entry => entry.collectionType === type && entry.collectionUid === collectionUid)) return 'unsaved'
+  const core = await import('@silentsuite/core')
+  const fresh = await core.getCollection(account, collectionUid)
+  if (fresh.isDeleted || !canDeleteCollection(fresh)) return 'changed'
+  const content = await fresh.getContent()
+  if (core.parseBirthdayMarker(typeof content === 'string' ? content : new TextDecoder().decode(content))) return 'managed'
+  assertOfflineQueueAccountGuard(guard, get())
+  await core.deleteCollection(account, fresh)
+  return null
 }
 
 /**
@@ -4108,7 +4181,7 @@ interface EtebaseActions {
       suppressErrorToast?: boolean
       /** Called once when the create request or the queue failed, or a note's notebook was found gone. Not called for a missing session or collection, an account change, or a queued create. */
       onRefused?: (reason: CreateItemRefusal) => void
-      /** Called once when the create was queued for replay instead of created now. The call still resolves null. */
+      /** A queued SDK draft already has its permanent UID. Other queued creates resolve null. */
       onQueued?: () => void
       /** New Contact only. Holds the exact prepared item when a send may have committed. */
       contactAttempt?: ContactCreateAttempt
@@ -4204,7 +4277,8 @@ interface EtebaseActions {
   /**
    * List members for a collection.
    */
-  listCollectionMembers: (type: CollectionTypeKey, collectionUid: string) => Promise<any[]>
+  /** Empty when the read failed: a list of an existing collection always holds at least you. `silent` leaves telling it to the caller. */
+  listCollectionMembers: (type: CollectionTypeKey, collectionUid: string, options?: { silent?: boolean }) => Promise<any[]>
 
   /**
    * Remove a member from a collection.
@@ -4383,6 +4457,14 @@ interface EtebaseActions {
   onStatusChange: (handler: (status: string) => void) => (() => void) | null
 }
 
+/** Android keeps its own collection list, so tell it about a change made here. Its next sync finds it anyway. */
+export function refreshAndroidCollections(): void {
+  const client = connectAndroidSettings()
+  void client?.request({ operation: 'refreshAfterInvitation', args: {} })
+    .catch(() => logger.warn('[etebase-store] Android collection refresh unavailable'))
+    .finally(() => client.close())
+}
+
 function withAndroidDomainGuards(state: EtebaseState & EtebaseActions): EtebaseState & EtebaseActions {
   if (!isAndroidBundle) return state
   function guard<Args extends unknown[], Result>(
@@ -4393,11 +4475,23 @@ function withAndroidDomainGuards(state: EtebaseState & EtebaseActions): EtebaseS
       runAndroidDomainWrite(type, refused, () => action(type, ...args))
   }
 
+  function guardCollection<Args extends unknown[], Result>(
+    action: (type: CollectionTypeKey, ...args: Args) => Promise<Result>,
+    refused: Result,
+  ) {
+    return (type: CollectionTypeKey, ...args: Args) =>
+      runAndroidCollectionWrite(type, refused, () => action(type, ...args))
+        .then(result => {
+          if (result && !androidDomainVisible(type)) refreshAndroidCollections()
+          return result
+        })
+  }
+
   return {
     ...state,
-    createCollection: guard(state.createCollection, null),
-    deleteCollection: guard(state.deleteCollection, false),
-    updateCollectionMeta: guard(state.updateCollectionMeta, false),
+    createCollection: guardCollection(state.createCollection, null),
+    deleteCollection: guardCollection(state.deleteCollection, false),
+    updateCollectionMeta: guardCollection(state.updateCollectionMeta, false),
     createItem: guard(state.createItem, null),
     updateItem: guard(state.updateItem, false),
     moveItem: guard(state.moveItem, null),
@@ -4407,12 +4501,13 @@ function withAndroidDomainGuards(state: EtebaseState & EtebaseActions): EtebaseS
       runAndroidDomainWrite(type, items.map(() => null), () => state.createItemsBatch(type, items, ...args)),
     saveScopedCalendarEdit: request =>
       runAndroidDomainWrite('calendar', { kind: 'failed' }, () => state.saveScopedCalendarEdit(request)),
-    prepareCollectionInvite: guard(state.prepareCollectionInvite, null),
+    prepareCollectionInvite: (type, ...args) =>
+      runAndroidCollectionWrite(type, null, () => state.prepareCollectionInvite(type, ...args)),
     confirmCollectionInvite: pending =>
-      runAndroidDomainWrite(pending.type, false, () => state.confirmCollectionInvite(pending)),
-    removeCollectionMember: guard(state.removeCollectionMember, false),
-    leaveCollection: guard(state.leaveCollection, false),
-    modifyCollectionMemberAccess: guard(state.modifyCollectionMemberAccess, false),
+      runAndroidCollectionWrite(pending.type, false, () => state.confirmCollectionInvite(pending)),
+    removeCollectionMember: guardCollection(state.removeCollectionMember, false),
+    leaveCollection: guardCollection(state.leaveCollection, false),
+    modifyCollectionMemberAccess: guardCollection(state.modifyCollectionMemberAccess, false),
     readCollectionUids: guard(state.readCollectionUids, null),
   }
 }
@@ -4646,6 +4741,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             const localCollections = snapshot.collections.map(({ collection, items }) => {
               // The verified SDK snapshot carries the last known access. Allow local event
               // drafts, never administration. Replay waits for fresh permissions.
+              if ((key === 'notes' || key === 'tasks') && canWriteCollection(collection)) draftTargets.add(collection)
               collection.encryptedCollection.accessLevel = key === 'calendar' && canWriteCollection(collection) ? 2 : 0
               if (key === 'notes') markDisplayOnlyNotebook(collection)
               for (const item of items) {
@@ -5002,7 +5098,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       logger.warn(`[etebase-store] Cannot delete ${type} collection ${collectionUid}: missing account or collection`)
       return false
     }
-    if (!isDomainLoadedForBulkMutation(domainLoadState, type) || (get().offlineReplayBlocked !== undefined && !canWriteCollection(collection))) {
+    // Android holds this type's items, so nothing of them is loaded or proved here.
+    const keptByAndroid = isAndroidBundle && type !== 'notes' && !androidDomainVisible(type)
+    if ((!keptByAndroid && !isDomainLoadedForBulkMutation(domainLoadState, type)) || (get().offlineReplayBlocked !== undefined && !canWriteCollection(collection))) {
       showErrorToast(incompleteLoadMessage())
       logger.warn(`[etebase-store] Refusing to delete ${type} collection before domain load completes`)
       return false
@@ -5025,7 +5123,23 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
       assertAndroidNotesAccess(notesAccess)
-      if (type === 'notes' || type === 'contacts') {
+      // A paused collection never sends its edits, so they would refuse its delete for good.
+      if (!collectionPaused(collection.uid) && await phoneEditsWaiting(type, collection.uid)) {
+        assertCurrentAccountEpoch(accountEpoch)
+        if (options?.onRefused) options.onRefused('unsaved')
+        else showErrorToast('Nothing was deleted. Changes are still waiting to upload.')
+        return false
+      }
+      assertCurrentAccountEpoch(accountEpoch)
+      if (keptByAndroid) {
+        const refused = await deleteCollectionKeptByAndroid(type, collection.uid, get)
+        assertCurrentAccountEpoch(accountEpoch)
+        if (refused) {
+          if (refused !== 'managed' && options?.onRefused) options.onRefused(refused)
+          else showErrorToast(refused === 'managed' ? BIRTHDAY_COLLECTION_MESSAGE : `Failed to delete ${collectionDisplayName(type)}. Please try again.`)
+          return false
+        }
+      } else if (type === 'notes' || type === 'contacts') {
         // #744 §9: only a proved, unchanged collection with nothing owed here is tombstoned.
         const deleted = await deleteCollectionIfProved(type, collection.uid, get)
         assertCurrentAccountEpoch(accountEpoch)
@@ -5452,10 +5566,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!isCurrentSharingBoundary(binding, get())) return false
       // The server already accepted the invitation. Neither refresh can undo it.
       if (isAndroidBundle) {
-        const client = connectAndroidSettings()
-        void client?.request({ operation: 'refreshAfterInvitation', args: {} })
-          .catch(() => logger.warn('[etebase-store] Android collection refresh unavailable'))
-          .finally(() => client.close())
+        refreshAndroidCollections()
         await get().reconcileCollections().catch(() => {
           if (isCurrentSharingBoundary(binding, get())) showErrorToast(incompleteLoadMessage())
         })
@@ -5570,7 +5681,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     pendingInviteBindings.delete(pending)
   },
 
-  listCollectionMembers: async (type: CollectionTypeKey, collectionUid: string) => {
+  listCollectionMembers: async (type: CollectionTypeKey, collectionUid: string, options?: { silent?: boolean }) => {
     const accountEpoch = getAccountEpoch()
     const { account, collections, accountFingerprint } = get()
     const collection = resolveCollection(collections, type, collectionUid)
@@ -5584,7 +5695,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return []
       console.error('[etebase-store] Failed to list collection members', getSafeErrorDetails(err))
-      showErrorToast('Failed to load collection members. Please try again.')
+      if (!options?.silent) showErrorToast('Failed to load collection members. Please try again.')
       return []
     }
   },
@@ -5869,6 +5980,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (!account) throw new ReplayNotConfirmedError('Replay requires an active Etebase account')
     if (get().offlineReplayBlocked) throw new ReplayNotConfirmedError('Waiting for collection discovery')
 
+    // A vanished parent never authorizes switching to a different notebook or list.
+    if (entry.type === 'create' && entry.sealed && (entry.collectionType === 'notes' || entry.collectionType === 'tasks')
+      && !canWriteCollection(resolveCollection(collections, entry.collectionType, entry.collectionUid))) {
+      if (get().domainLoadState[entry.collectionType] === 'loaded') await checkpoint({ status: 'failed' })
+      throw new ReplayNotConfirmedError('Draft destination unavailable')
+    }
+
     // Keep an edit that lost its list available for Retry or Discard.
     // Incomplete discovery alone does not establish a loss of access.
     if (entry.type === 'sealed-update' && entry.collectionType === 'tasks' &&
@@ -5908,7 +6026,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
     if (entry.collectionType === 'notes' && useAuthStore.getState().hostedPlan === 'free' && entry.type !== 'delete') {
       if (!currentUsage()) throw new ReplayNotConfirmedError('Waiting for notebook choices.')
-      if (entry.itemUid && !entry.confirmedTargetUid) {
+      if (entry.type !== 'create' && entry.itemUid && !entry.confirmedTargetUid) {
         const { useNoteStore } = await import('./use-note-store')
         assertOfflineQueueAccountGuard(guard, get())
         const notes = useNoteStore.getState()
@@ -6129,6 +6247,64 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
     switch (entry.type) {
       case 'create': {
+        if (entry.sealed && (entry.collectionType === 'notes' || entry.collectionType === 'tasks')) {
+          const check = () => assertOfflineQueueAccountGuard(guard, get())
+          const draft = await openDraft(entry, guard)
+          if (!draft || !entry.collectionUid) throw new ReplayNotConfirmedError('Draft unavailable')
+          const parent = await core.getCollection(account, entry.collectionUid)
+          check()
+          if (parent.uid !== entry.collectionUid || parent.isDeleted || !canWriteCollection(parent)) {
+            throw new ReplayNotConfirmedError('Draft destination unavailable')
+          }
+          // The SDK keeps the same UID and revision through cacheSave. A lost
+          // response is safe to retry even for two notes with identical text.
+          let remote
+          try {
+            remote = await draft.manager.fetch(draft.item.uid)
+          } catch (error) {
+            if (!sdkErrorNamed(error, 'NotFoundError')) throw error
+          }
+          check()
+          const { attempted, base } = draft.upload
+          let rev = entry.rev
+          if (remote?.isDeleted || (!remote && base) ||
+              (remote && remote.etag !== attempted && remote.etag !== base)) {
+            await casStub(entry.id, rev, { status: 'failed', retryCount: entry.retryCount }, guard)
+            throw new ReplayNotConfirmedError('Draft changed elsewhere')
+          }
+          let item = draft.item
+          if (remote && remote.etag === item.etag) {
+            item = remote
+          } else {
+            // Use the fetched SDK item so the transaction checks its exact
+            // revision. Persist the new revision before sending, even on retry.
+            const prior = remote?.etag
+            // cacheSave retains the conditional base. Reuse an unchanged
+            // attempt so a retry does not replace the queue record again.
+            if (remote && prior !== base) {
+              item = remote
+              item.setMeta(draft.meta)
+              await item.setContent(draft.content)
+              check()
+            }
+            if (prior !== base || attempted !== item.etag) {
+              const sealed = await sealDraft(draft.manager.cacheSave(item), { attempted: item.etag, base: prior }, draft.binding, guard.accountEpoch)
+              if (!sealed || rev === undefined || !await casStub(entry.id, rev, { sealed }, guard)) {
+                throw new ReplayNotConfirmedError('Draft replaced before upload')
+              }
+              rev++
+              check()
+            }
+            if (!remote && entry.collectionType === 'notes') {
+              await commitNewNotes(core, draft.manager, parent, [item], check)
+            } else {
+              await draft.manager.transaction([item], [parent.item])
+            }
+          }
+          check()
+          publishConfirmedReplayItem(item, item.uid, parent.uid)
+          return { remoteMutationConfirmed: true, itemUid: draft.item.uid, acknowledgeRev: rev }
+        }
         const content = entry.collectionType === 'calendar' ? await calendarCreateContent(entry, guard) : entry.content
         assertOfflineQueueAccountGuard(guard, get())
         if (typeof content !== 'string') throw new ReplayNotConfirmedError('Replay create content is unavailable')
@@ -6569,23 +6745,47 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return null
     }
     if (paused(collection.uid)) return null
-    if (type === 'notes' && useAuthStore.getState().hostedPlan === 'free'
+    if (type === 'notes' && navigator.onLine && useAuthStore.getState().hostedPlan === 'free'
       && !await canAddFreeNotes(collection.uid, 1, offlineQueueGuard)) {
-      freeLimit('Free includes up to 10 notes. Upgrade to Premium to add more.')
+      const loaded = get().domainLoadState.notes
+      // Notes that could not be read cannot be counted: that is a missing connection, not the limit.
+      if (loaded === 'loaded') freeLimit('Free includes up to 10 notes. Upgrade to Premium to add more.')
+      else if (loaded === 'failed') options?.onRefused?.('queue-refused')
       return null
     }
     if (contactAttempt && !canWriteCollection(collection)) return null
 
+    const copy = get().offlineCopy
+    const localCreate = !!copy && (type === 'notes' || (type === 'tasks' && !!tempId))
+    let prepared: PreparedItem | undefined
     const queueCreate = async () => {
       const queueTempId = tempId ?? `pending-${Date.now()}`
       try {
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-        if (type === 'calendar' && tempId) {
-          if (!canWriteCollection(collection)) return null
+        if (localCreate || (type === 'calendar' && tempId)) {
+          if (!canWriteCollection(collection) && !draftTargets.has(collection)) return null
           await cacheStep(cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false }))
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           if (!await cacheStep(cacheEnsureEncryptedEnvelope(accountEpoch, offlineQueueGuard.accountFingerprint))) throw new Error('Offline encryption unavailable')
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (localCreate) {
+            const core = await import('@silentsuite/core')
+            const manager = account.getCollectionManager().getItemManager(collection)
+            const item = prepared ?? await core.prepareItem(manager, content, meta)
+            const sealed = await cacheSealQueuePayload(bytesToBase64(manager.cacheSave(item)),
+              draftBinding(offlineQueueGuard.accountFingerprint, type, collection.uid, item.uid), accountEpoch)
+            assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+            if (!sealed || !await insertIfNoOutstanding({
+              type: 'create', collectionType: type, collectionUid: collection.uid,
+              itemUid: item.uid, tempId: item.uid, sealed, rev: 1,
+            }, offlineQueueGuard, () => get().offlineCopy?.generation === copy.generation)) {
+              throw new OfflineQueueRefusedError('Cannot keep draft')
+            }
+            assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+            options?.onQueued?.()
+            return item.uid
+          }
+          if (!tempId) return null
           const sealed = await cacheSealQueuePayload(content,
             calendarCreateBinding(offlineQueueGuard.accountFingerprint, collection.uid, tempId), accountEpoch)
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
@@ -6608,8 +6808,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
     let dispatched = retry
     try {
+      if (localCreate && (!navigator.onLine || get().offlineReplayBlocked)) return queueCreate()
       if (type === 'calendar' && tempId && (!navigator.onLine || get().offlineReplayBlocked)) return queueCreate()
       if (contactAttempt && !navigator.onLine) return retry ? null : queueCreate()
+      // Without a copy the queue still refuses plaintext notes.
+      if (type === 'notes' && !navigator.onLine) return queueCreate()
       const core = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       let item: PreparedItem
@@ -6630,9 +6833,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         if (!await withRequestTimeout(transaction, CONTACT_CREATE_TIMEOUT_MS, new Error('Contact create timed out'))) return null
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       } else if (type === 'notes') {
-        // Notes only; other types are created as before.
+        // Keep the exact SDK identity if the network fails after dispatch.
+        if (localCreate) {
+          if (!canWriteCollection(collection)) return null
+          prepared = await core.prepareItem(account.getCollectionManager().getItemManager(collection), content, meta)
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+        }
         const created = await createNoteInLiveNotebook(core, account, collection, content, meta,
-          () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()), accountEpoch)
+          () => assertOfflineQueueAccountGuard(offlineQueueGuard, get()), accountEpoch, prepared)
         if (!created) {
           logger.warn(`[etebase-store] Did not create ${type}: the ${collectionDisplayName(type)} was deleted or is no longer shared`)
           if (!options?.suppressErrorToast) showErrorToast(`No ${itemSaveNoun(type)} was created: this ${collectionDisplayName(type)} is no longer available to this account.`)
@@ -6640,6 +6848,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           return null
         }
         item = created
+      } else if (localCreate) {
+        if (!canWriteCollection(collection)) return null
+        const manager = account.getCollectionManager().getItemManager(collection)
+        prepared = await core.prepareItem(manager, content, meta)
+        assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+        await manager.transaction([prepared])
+        item = prepared
       } else {
         item = await core.createItem(account, collection, content, meta)
       }
@@ -6924,6 +7139,29 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (paused(get().itemCollectionMap.get(itemUid) ?? options?.collectionUid)) {
       options?.onRefused?.()
       return false
+    }
+    // A prepared item has no remote editing base. Amend only the exact
+    // encrypted draft read here. If replay won the race, keep the editor open.
+    if ((type === 'notes' || type === 'tasks') && get().offlineCopy && !get().itemCache.has(itemUid)) {
+      const guard = captureOfflineQueueAccountGuard(get(), type)
+      if (!guard) return false
+      const key = { collectionType: type, itemUid }
+      const [entry] = await readOutstanding(key, guard)
+      if (entry?.type === 'create' && entry.sealed) {
+        const check = () => assertOfflineQueueAccountGuard(guard, get())
+        const draft = await openDraft(entry, guard)
+        if (!draft || entry.held || entry.status !== 'pending' || entry.collectionUid !== options?.collectionUid) return false
+        const core = await import('@silentsuite/core')
+        if (options?.base && !await noteMatchesBase(core, draft.item, itemUid, options.base, check)) return false
+        if (options?.taskBase && !await holdsTaskBase(core, draft.item, options.taskBase)) return false
+        if (options?.meta) draft.item.setMeta({ ...draft.meta, ...options.meta })
+        await draft.item.setContent(content)
+        check()
+        const sealed = await sealDraft(draft.manager.cacheSave(draft.item), draft.upload, draft.binding, guard.accountEpoch)
+        check()
+        return sealed && await replaceStub(key, { id: entry.id, rev: entry.rev }, sealed, guard) ? 'queued' : false
+      }
+      if (type === 'tasks') return false
     }
     // Sealed-intent note saves dispatch only at their captured editing base (#744 §7).
     if (options?.sealIntent === 'note') {

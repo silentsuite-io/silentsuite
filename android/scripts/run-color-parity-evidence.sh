@@ -8,10 +8,12 @@ evidence_nonce="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-${GITHUB_JOB:-c
 remote_evidence_dir="/sdcard/Android/data/io.silentsuite.android/files/color-parity-evidence/$evidence_nonce"
 local_evidence_dir="build/color-parity-evidence"
 evidence_names=(
-  parity-m3-about-light.png
-  parity-m3-about-dark.png
-  parity-legacy-app-settings-light.png
-  parity-legacy-app-settings-dark.png
+  parity-m3-logging-light.png
+  parity-m3-logging-dark.png
+  parity-recovery-light.png
+  parity-recovery-dark.png
+  parity-recovery-actions-light.png
+  parity-recovery-actions-dark.png
 )
 
 rm -rf "$local_evidence_dir"
@@ -43,7 +45,7 @@ output.write_text(json.dumps({
     'commit': os.environ.get('GITHUB_SHA', 'local'),
     'api': 36,
     'themes': ['light', 'dark'],
-    'routes': ['AboutActivity', 'AppSettingsActivity'],
+    'routes': ['LoggingControlsActivity', 'WebRecoveryActivity'],
     'files': [path.name for path in files],
     'sha256': {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in files},
 }, sort_keys=True, indent=2) + '\n', encoding='utf-8')

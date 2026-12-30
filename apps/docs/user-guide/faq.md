@@ -12,6 +12,10 @@ Yes. A hosted **Free** account needs no card and has no time limit. It includes 
 
 Self-hosting is free too, with every feature unlocked. See [Self-Hosting](/self-hosting/) for details.
 
+### What happens to my backups if I delete my account?
+
+Files you exported or backed up to your own cloud storage stay there. Remove those copies yourself if you no longer want them. For hosted backups, see the [privacy policy](https://silentsuite.io/privacy). A deletion request marked **accepted** is still pending. If Settings asks you to type DELETE, that action only closes the billing account. Contact info@silentsuite.io to remove your hosted sync data too.
+
 ### What does Premium cost?
 
 **Premium** costs **€36 a year** at the Early Adopter price. The future Standard price is €48 a year. Premium adds more collections and notes, encrypted sharing with others, [External sharing](./external-sharing.md), [connected calendars](./connected-calendars.md) and the [Birthdays calendar](./calendar.md#birthdays-calendar).
@@ -51,6 +55,12 @@ No. Your encryption keys are derived from your password, and the server never ha
 
 Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so the import and export tools do not send plaintext to the server. Your browser also encrypts [Markdown notes you import](./import-notes.md) and decrypts notes you export.
 
+### Can SilentSuite back up my data automatically?
+
+Automatic backups are experimental and off by default. They are not available yet on the hosted service. When available, they will require Premium. Self-hosted server operators can choose whether to offer them. The server saves encrypted copies to your own Nextcloud or another WebDAV server. You open a copy on your computer with your password, without a SilentSuite server. The server keeps a login to your cloud for this, and anyone who gets a backup file can try to guess your password. See [Automatic backups](./automatic-backups.md) before you turn it on.
+
+You can also save a copy yourself at any time under **Settings → Export**. Those files are not encrypted.
+
 ## Apps & Devices
 
 ### How do I install the Android app?
@@ -67,11 +77,11 @@ It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desk
 
 ### Will offline edits sync when I reconnect?
 
-It depends on the change. The web app queues some edits, such as marking a contact as a favorite, in encrypted storage and retries them when you reconnect. You can create events in your SilentSuite calendars offline, but new contacts, tasks and notes need a connection. If the app reports that the save failed, try again when you are online. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them. On the hosted service with "Keep me signed in on this device" off, closing the tab can lose them too, so the web app asks before you close or reload a tab while changes wait. No question appears in Safari on iPhone and iPad, in a tab you have not clicked or typed in since it loaded, or when the browser crashes or closes the tab itself.
+It depends on the change. The web app queues some edits, such as marking a contact as a favorite, in encrypted storage and retries them when you reconnect. You can create events in your SilentSuite calendars offline, and with an offline copy ready you can also create tasks and notes in existing lists and notebooks you can edit. New contacts need a connection. If the app reports that the save failed, try again when you are online. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them. On the hosted service with "Keep me signed in on this device" off, closing the tab can lose them too, so the web app asks before you close or reload a tab while changes wait. No question appears in Safari on iPhone and iPad, in a tab you have not clicked or typed in since it loaded, or when the browser crashes or closes the tab itself.
 
-For Notes in the web app, edits to a note that is already open queue this way and are sent when you reconnect, unless the note changed somewhere else in the meantime or you can no longer edit its notebook. On the hosted service with "Keep me signed in on this device" off, they can be lost if you close the tab before they are sent. Creating a note, moving one, saving one as a copy and deleting a notebook need a connection. See [Offline](./notes.md#offline) in the Notes guide.
+For Notes in the web app, edits to a note that is already open queue this way and are sent when you reconnect, unless the note changed somewhere else in the meantime or you can no longer edit its notebook. On the hosted service with "Keep me signed in on this device" off, they can be lost if you close the tab before they are sent. Moving a note, saving one as a copy and deleting a notebook need a connection. See [Offline](./notes.md#offline) in the Notes guide.
 
-To read your data after a reload without a connection, turn on the [offline copy](./apps/web.md#keep-an-offline-copy-experimental) (Experimental) first. The copy opens read-only, so you can't add or change anything until the server has answered.
+To read your data after a reload without a connection, turn on the [offline copy](./apps/web.md#keep-an-offline-copy-experimental) (Experimental) first. Wait for the copy to finish saving before going offline.
 
 ### Why do I see a certificate mismatch when switching Android install channels?
 

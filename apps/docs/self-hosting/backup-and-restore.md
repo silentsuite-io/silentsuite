@@ -142,6 +142,10 @@ For other recovery situations:
 
 To stop the stack without deleting any data:
 
+If you use the optional backup worker, use `docker compose --profile cloud-backup down` to stop it with the other services. This preserves the separate key volume. To resume, run `docker compose --profile cloud-backup up -d`.
+
+For the default stack, run:
+
 ```bash
 docker compose down
 ```

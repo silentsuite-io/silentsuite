@@ -7,12 +7,16 @@ import { QRCodeSVG } from 'qrcode.react'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import type { GuideStatus } from '@/app/lib/import-guide'
 import { recordImport } from '@/app/lib/onboarding-import'
+import { GOOGLE_IMPORT_CLIENT_ID, MICROSOFT_IMPORT_CLIENT_ID } from '@/app/lib/config'
+import { useGoogleImportExperiment } from '@/app/lib/google-import/experiment'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { providerImportEnabled } from './import/ProviderImportButton'
 import CalendarImport from './import/CalendarImport'
 import ContactImport from './import/ContactImport'
 import TaskImport from './import/TaskImport'
 
 const android = 'https://docs.silentsuite.io/user-guide/apps/android'
-const sources = ['google', 'apple', 'outlook', 'file'] as const
+const exportsHelp = ['google', 'apple', 'outlook'] as const
 export type GuideStep = 'source' | 'android' | 'calendar' | 'contacts' | 'tasks' | 'apps'
 const next = { calendar: 'contacts', contacts: 'tasks', tasks: 'apps' } as const
 const choice = 'block w-full rounded-lg border border-[rgb(var(--border))] px-4 py-3 text-left hover:bg-[rgb(var(--background))]'
@@ -22,7 +26,12 @@ const link = 'inline-flex min-h-11 items-center text-[rgb(var(--primary-text))] 
 export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (status: GuideStatus) => void }) {
   const t = useTranslations('ImportGuide')
   const [step, setStep] = useState(initial)
-  const [source, setSource] = useState<typeof sources[number]>('file')
+  const google = useGoogleImportExperiment()
+  const tasksEnabled = useGoogleImportExperiment('tasks')
+  const available = !isIOSStore && ((google && providerImportEnabled(GOOGLE_IMPORT_CLIENT_ID))
+    || providerImportEnabled(MICROSOFT_IMPORT_CLIENT_ID))
+  const [source, setSource] = useState<'file' | 'account'>('file')
+  const account = source === 'account' && available && (step !== 'tasks' || (tasksEnabled && providerImportEnabled(GOOGLE_IMPORT_CLIENT_ID)))
   const [saved, setSaved] = useState(false)
   const [epoch] = useState(getAccountEpoch)
   const title = useRef<HTMLHeadingElement>(null)
@@ -42,22 +51,14 @@ export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (
 
   return (
     <section aria-labelledby="guide-title" className="mx-auto max-w-xl space-y-4 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 text-sm text-[rgb(var(--foreground))] md:p-6">
-      <div className="flex items-center justify-between gap-3">
-        <span className="font-medium text-[rgb(var(--primary-text))]">{t('title')}</span>
-        <button type="button" className="min-h-11 underline" onClick={() => onExit('pending')}>{t('later')}</button>
-      </div>
       <h2 id="guide-title" ref={title} tabIndex={-1} className="text-xl font-semibold focus:outline-none">{t(step)}</h2>
       {step === 'source' && <>
-        <p>{t('intro')}</p>
+        <p>{t('copy')}</p>
         <div className="space-y-2">
+          {available && <button type="button" className={choice} onClick={() => { setSource('account'); show('calendar') }}>{t('account')}</button>}
+          <button type="button" className={choice} onClick={() => { setSource('file'); show('calendar') }}>{t('file')}</button>
           <button type="button" className={choice} onClick={() => show('android')}>{t('phone')}</button>
-          {sources.map(value => (
-            <button type="button" key={value} className={choice} onClick={() => { setSource(value); show('calendar') }}>
-              {t(value)}
-            </button>
-          ))}
         </div>
-        <button type="button" className={link} onClick={() => show('apps')}>{t('empty')}</button>
       </>}
       {step === 'android' && <>
         <p>{t('scan')}</p>
@@ -74,11 +75,17 @@ export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (
             {step === 'calendar' && <Link className={link} href="/calendar" onClick={() => onExit('pending')}>{t('view')}</Link>}
           </div>
         ) : <>
-          <p>{step === 'tasks' ? t('taskHelp') : t(`${step}Help.${source}`)}</p>
+          {step === 'tasks' ? !account && <p>{t('taskHelp')}</p> : !account && <>
+            <p>{t(`${step}Help.file`)}</p>
+            <details>
+              <summary className="cursor-pointer py-2">{t('exportHelp')}</summary>
+              {exportsHelp.map(name => <p key={name} className="mt-2"><strong>{t(name)}</strong> {t(`${step}Help.${name}`)}</p>)}
+            </details>
+          </>}
           <p className="text-[rgb(var(--muted))]">{t('copy')}</p>
-          {step === 'calendar' && <CalendarImport guided onImportComplete={complete} />}
-          {step === 'contacts' && <ContactImport guided onImportComplete={complete} />}
-          {step === 'tasks' && <TaskImport guided onImportComplete={complete} />}
+          {step === 'calendar' && <CalendarImport source={account ? 'account' : 'file'} guided onImportComplete={complete} />}
+          {step === 'contacts' && <ContactImport source={account ? 'account' : 'file'} guided onImportComplete={complete} />}
+          {step === 'tasks' && <TaskImport source={account ? 'account' : 'file'} guided onImportComplete={complete} />}
         </>}
         <div className="flex flex-wrap items-center justify-between gap-3">
           {!saved && <button type="button" className={link} onClick={() => show('source')}>{t('back')}</button>}
@@ -96,6 +103,7 @@ export function ImportGuide({ initial, onExit }: { initial: GuideStep; onExit: (
         </a>
         <button type="button" className={action} onClick={() => onExit('closed')}>{t('finish')}</button>
       </>}
+      <div><button type="button" className={link} onClick={() => onExit('pending')}>{t('later')}</button></div>
     </section>
   )
 }

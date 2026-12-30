@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
-import type { DateFormat, DayBoundaryHour, DefaultReminder, FirstDayOfWeek, TimeFormat } from '@silentsuite/core'
+import { SYSTEM_TIMEZONE, type DateFormat, type DayBoundaryHour, type DefaultReminder, type FirstDayOfWeek, type TimeFormat } from '@silentsuite/core'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { useContactsMapMode } from '@/app/hooks/use-contacts-map-mode'
 import { timezoneOptions } from '@/app/lib/tz'
@@ -14,7 +14,8 @@ import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow } from './rows'
 
 const hours = Array.from({ length: 25 }, (_, hour) => hour as DayBoundaryHour)
-const hourLabels = Object.fromEntries(hours.map(hour => [hour, `${String(hour).padStart(2, '0')}:00`])) as Record<DayBoundaryHour, string>
+const hourLabels = (format: TimeFormat) => Object.fromEntries(hours.map(hour => [hour, format === '24h'
+  ? `${String(hour).padStart(2, '0')}:00` : `${hour % 12 || 12}:00 ${hour % 24 < 12 ? 'AM' : 'PM'}`])) as Record<DayBoundaryHour, string>
 const timeFormats: readonly TimeFormat[] = ['12h', '24h']
 const timeLabels: Record<TimeFormat, string> = { '12h': '7:00 PM', '24h': '19:00' }
 const weekStarts: readonly FirstDayOfWeek[] = ['monday', 'sunday']
@@ -36,8 +37,8 @@ export function CalendarSettings() {
   return (
     <Group>
       <ChoiceRow label={t('firstDay')} value={preferences.firstDayOfWeek} options={weekStarts} labels={{ monday: weekday(1), sunday: weekday(7) }} onChange={preferences.setFirstDayOfWeek} />
-      <ChoiceRow label={t('dayStart')} value={dayStartHour} options={hours.filter(hour => hour < dayEndHour)} labels={hourLabels} onChange={hour => preferences.setDayBounds(hour, dayEndHour)} />
-      <ChoiceRow label={t('dayEnd')} value={dayEndHour} options={hours.filter(hour => hour > dayStartHour)} labels={hourLabels} onChange={hour => preferences.setDayBounds(dayStartHour, hour)} />
+      <ChoiceRow label={t('dayStart')} value={dayStartHour} options={hours.filter(hour => hour < dayEndHour)} labels={hourLabels(preferences.timeFormat)} onChange={hour => preferences.setDayBounds(hour, dayEndHour)} />
+      <ChoiceRow label={t('dayEnd')} value={dayEndHour} options={hours.filter(hour => hour > dayStartHour)} labels={hourLabels(preferences.timeFormat)} onChange={hour => preferences.setDayBounds(dayStartHour, hour)} />
       <ChoiceRow label={t('defaultReminder')} value={preferences.defaultReminder} options={reminders} labels={reminderLabels} onChange={preferences.setDefaultReminder} />
     </Group>
   )
@@ -51,8 +52,9 @@ export function DateTimeSettings() {
   const { defaultTimezone } = preferences
   const pushNow = usePreferencesSyncStore(s => s.pushNow)
   const [sync, setSync] = useState<'idle' | 'syncing' | 'synced' | 'failed'>('idle')
-  const zones = useMemo(() => timezoneOptions(defaultTimezone), [defaultTimezone])
-  const zoneLabels = useMemo(() => Object.fromEntries(zones.map(zone => [zone, zone.replace(/_/g, ' ')])), [zones])
+  const zones = useMemo(() => [SYSTEM_TIMEZONE, ...timezoneOptions(defaultTimezone).filter(zone => zone !== SYSTEM_TIMEZONE)], [defaultTimezone])
+  const systemLabel = t('followSystem')
+  const zoneLabels = useMemo(() => Object.fromEntries(zones.map(zone => [zone, zone === SYSTEM_TIMEZONE ? systemLabel : zone.replace(/_/g, ' ')])), [zones, systemLabel])
   const dateLabels = Object.fromEntries(dateFormats.map(format => [format, format === 'system' ? t('followSystem') : format])) as Record<DateFormat, string>
 
   const syncPreferences = async () => {
@@ -82,7 +84,7 @@ export function ContactsMapRows() {
   const fingerprint = useEtebaseStore(s => s.accountFingerprint)
   const hydrated = useExperimentalStore(s => s.hydrated)
   const [failed, setFailed] = useState(false)
-  if (free) return <Group><NoticeRow><PremiumPrompt>The contacts map is available on Premium.</PremiumPrompt></NoticeRow></Group>
+  if (free) return <Group><NoticeRow><PremiumPrompt>{t('mapPremium')}</PremiumPrompt></NoticeRow></Group>
   const save = (next: ContactsMapMode) => {
     if (!fingerprint || !hydrated) return
     try {

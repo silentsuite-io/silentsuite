@@ -1,0 +1,20 @@
+<resources>
+    <string name="post_login_stage_connect">Account</string>
+    <string name="post_login_stage_prepare">App Android</string>
+    <string name="post_login_stage_ready">Pronto</string>
+    <string name="post_login_stepper_description">Configurazione, passaggio %1$d di 3, %2$s</string>
+    <string name="post_login_web_access">Android ti chiederà l’accesso per usare questi dati nelle app del telefono: %1$s.</string>
+    <string name="post_login_web_reminders">Consenti le notifiche per ricevere promemoria e avvisi sulla sincronizzazione.</string>
+    <string name="post_login_web_progress">Configurazione in corso…</string>
+    <string name="post_login_collections_body">Verifica di calendari, contatti e attività…</string>
+    <string name="post_login_permissions_loading_title">Verifica delle app Android…</string>
+    <string name="post_login_initial_sync_title">Avvio della prima sincronizzazione…</string>
+    <string name="post_login_ready_title">SilentSuite è pronto</string>
+    <string name="post_login_permissions_title">Consenti l’accesso</string>
+    <string name="post_login_integration_calendar">Calendario</string>
+    <string name="post_login_integration_contacts">Contatti</string>
+    <string name="post_login_integration_tasks">Attività</string>
+    <string name="post_login_integration_list_two">%1$s e %2$s</string>
+    <string name="post_login_integration_list_three">%1$s, %2$s e %3$s</string>
+    <string name="post_login_setup_continue">Continua</string>
+</resources>

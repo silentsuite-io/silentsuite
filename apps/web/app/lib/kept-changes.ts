@@ -42,6 +42,7 @@ import {
   holdReplayLock,
   REPLAY_LOCK_WAIT_MS,
   calendarCreateBinding,
+  draftBinding,
   putKeptEntries,
   removeKeptEntries,
   type OfflineQueueAccountGuard,
@@ -314,6 +315,9 @@ function randomId(): string {
  * (connected-calendars). Null for a record kind with no known binding.
  */
 export function payloadBinding(record: QueueEntry, accountFingerprint: string, serverUrl: string): string | null {
+  if (record.type === 'create' && (record.collectionType === 'notes' || record.collectionType === 'tasks') && record.collectionUid && record.tempId) {
+    return draftBinding(accountFingerprint, record.collectionType, record.collectionUid, record.tempId)
+  }
   if (record.type === 'create' && record.collectionType === 'calendar' && record.collectionUid && record.tempId) {
     return calendarCreateBinding(accountFingerprint, record.collectionUid, record.tempId)
   }

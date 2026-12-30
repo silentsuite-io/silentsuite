@@ -114,7 +114,10 @@ object ServerSignOutRetry {
     /** True when the server ended the session (2xx) or rejected the credential (401); both leave nothing to send. */
     fun send(context: Context, request: Request): Boolean = runCatching {
         HttpClient.Builder(context.applicationContext, interactiveCertificates = false).build().use { http ->
-            http.okHttpClient.newBuilder().callTimeout(DepartingSession.REVOKE_WAIT_MS, TimeUnit.MILLISECONDS).build()
+            // A server that requires a client certificate refuses this call too without it.
+            val server = EtebaseClientCertificates.origin(request.url)?.toString()
+            EtebaseClientCertificates.httpClient(context, http.okHttpClient, server).newBuilder()
+                .callTimeout(DepartingSession.REVOKE_WAIT_MS, TimeUnit.MILLISECONDS).build()
                 .newCall(request).execute().use { ServerSignOutRecords.terminal(it.code) }
         }
     }.getOrDefault(false)

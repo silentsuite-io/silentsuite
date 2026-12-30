@@ -28,4 +28,14 @@ class DeviceSignOutBindingContractTest {
         assertFalse(write.contains("?: true"))
         assertTrue(write.contains(".getOrDefault(false)"))
     }
+
+    @Test fun anUnreadableLedgerIsNeverARowWithoutWebData() {
+        val target = File("src/main/java/io/silentsuite/sync/ui/webapp/DeviceSignOut.kt").readText()
+            .substringAfter("fun target(").substringBefore("fun ready(")
+        assertTrue(target.contains("calendar.records()?.filter { it.owner == row && it.live } ?: return null"))
+        assertTrue(target.indexOf("?: return null") in 0 until target.indexOf("NO_PROFILE"))
+        val activity = File("src/main/java/io/silentsuite/sync/ui/webapp/DeviceSignOutActivity.kt").readText()
+        assertTrue(activity.contains("DeviceSignOut.NO_PROFILE -> 0L"))
+        assertTrue(activity.contains("val unknown = keys == null || web == null || notes.unreadable"))
+    }
 }

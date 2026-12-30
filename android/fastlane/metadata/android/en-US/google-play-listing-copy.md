@@ -1,6 +1,4 @@
-# Store listing paste copy for SilentSuite v0.6.1-beta
-
-Use with the final 6 screenshots exported from Figma on 2026-08-06.
+# Store listing paste copy for SilentSuite v0.6.2-beta
 
 ## App title
 
@@ -8,49 +6,39 @@ SilentSuite - Secure Data Sync
 
 ## Short description
 
-End-to-end encrypted sync for calendar, contacts, and tasks
+End-to-end encrypted sync for calendar, contacts, tasks and notes
 
 ## Full description
 
-Sync your calendars, contacts and tasks across Android, macOS, Windows, Linux and the web.
+Keep your calendar, contacts, tasks and notes in one app, in sync between your phone and your computer. By default, your device encrypts each entry before it syncs, so our server can't read it.
 
-End-to-end encryption by default
-Your devices encrypt your SilentSuite collections before syncing them. The keys stay on your devices. Invitations to other SilentSuite users keep that protection. External sharing and connected calendars use separate copies that the server can read.
+<b>Everything in one app</b>
+• Calendar: agenda, week and month views, repeating events and reminders
+• Contacts: search and favorites
+• Tasks: due dates, priorities and reminders
+• Notes: Markdown, checklists and search
 
-External sharing
-If your server supports external sharing, open Settings → Sharing in the web app. Hosted accounts need Premium. If you create a share, the server keeps a readable copy so the app, service or AI agent you choose can sign in with its own login. The server also stores the recipient label and time zone you enter. An agent may send what it reads to its AI provider.
+<b>Your devices hold the keys</b>
+Your phone encrypts an entry, our server stores the encrypted copy and your other devices decrypt it. With Premium, you can invite people to a calendar, list or notebook. What you share this way stays end-to-end encrypted.
 
-Read only and Full access both reveal all details in the collections you select. Full access also lets the recipient add, edit and delete items. Scheduling shares show busy times and bookings. The booking service can add bookings without seeing details of your other events.
+<b>Works with the apps you already use</b>
+During setup, choose where to see your calendar, contacts and tasks: in SilentSuite or in compatible apps on your phone. Apps you give permission to can read the copies on your phone. On Windows, macOS and Linux, SilentSuite Bridge connects Thunderbird, Apple Calendar and other calendar and contacts apps. You can also open SilentSuite in your browser. An iPhone app is coming soon.
 
-Signing out leaves existing logins active. Deleting your account does not revoke shares. Before deleting your account, revoke each share to delete its login and readable copy from the server. Recipients can keep copies they already downloaded.
+<b>Open source</b>
+Anyone can read the code and check how the encryption works. Use our hosted service or run your own server. Both work in this app and with compatible apps on your phone.
 
-Connected calendars
-To sync a calendar from another provider, open Settings → Import or use the calendar list in the web app. Your server must support connected calendars. Hosted accounts need Premium. The server uses your CalDAV provider’s address, your username and an app password to find calendars. The list expires after five minutes.
+<b>Free plan</b>
+Our hosted Free plan has no time limit and needs no card. It includes one calendar, one address book, one task list, one notebook with up to 10 notes, limited storage and the Bridge for your computer.
 
-The server stores your login, a copy of the calendars you select and a record of changes. It can read this data, fetch updates and send edits you allow, even while you’re signed out. Routine cleanup can remove the full text of settled edits after 48 hours. Sharing requires a separate step. If you sync a copy to Android, apps with calendar access can read it.
-
-Pausing stops sync and keeps the data. Disconnect each calendar before deleting your account. Deleting your account in Settings is not a substitute for disconnecting. Disconnecting removes the login, events and change history from the active server database. Events stay with your provider. Changes already sent can still go through.
-
-Fits Into Every System You Use
-On Android, SilentSuite works as a native sync adapter for compatible calendar, contacts, and task apps. On macOS, Windows, and Linux it integrates through a lightweight desktop bridge, so your encrypted data can appear in the tools already built into your workflow. The web app gives you browser access when you are away from your own devices. iPhone support is coming soon.
-
-Open Source And Inspectable
-Anyone can read the code, review the encryption, and confirm the privacy claims for themselves. There are no proprietary components to take on trust.
-
-Hosted Or Self-Hosted
-Use the hosted service, or run your own server on hardware you control. Your data stays portable: export it at any time in standard formats, with no lock-in.
-
-Beta Note
-This is a beta release. Calendar, contacts, and task sync are the focus of this version and form its stable core. Feedback and bug reports are welcome through the link in the app.
-
-What You Need
-Requires a SilentSuite account. Self-hosting documentation is available at docs.silentsuite.io.
+<b>Good to know</b>
+SilentSuite is in beta and needs an account, hosted by us or on your own server. A few optional features, such as connecting a calendar from another provider or sharing with people outside SilentSuite, work without end-to-end encryption. They stay off until you set them up. Read more at docs.silentsuite.io.
 
 ## Phone screenshot order
 
-1. End-to-end encrypted sync for calendar, contacts, and tasks
-2. Private cross-platform sync
-3. Calendar, contacts, and tasks stay in sync
-4. Multiple collections you can share privately
-5. Import and export simply
-6. Encryption fingerprint
+- 1-encrypted.png
+- 2-everything.png
+- 3-calendar.png
+- 4-tasks.png
+- 5-contacts.png
+- 6-notes.png
+- 7-devices.png

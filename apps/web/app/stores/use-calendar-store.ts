@@ -1,5 +1,6 @@
 'use client'
 
+import { addMonths } from '@/app/lib/date'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
@@ -148,12 +149,6 @@ interface CalendarActions {
 function addDays(date: Date, days: number): Date {
   const result = new Date(date)
   result.setDate(result.getDate() + days)
-  return result
-}
-
-function addMonths(date: Date, months: number): Date {
-  const result = new Date(date)
-  result.setMonth(result.getMonth() + months)
   return result
 }
 

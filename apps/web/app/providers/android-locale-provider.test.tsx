@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useLocale, useTranslations } from 'next-intl'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AuthLayout from '../(auth)/layout'
@@ -26,6 +26,7 @@ describe('Android bundle language', () => {
   it.each([
     ['de', 'de', 'Abmelden'],
     ['it', 'it', 'Esci'],
+    ['ru', 'ru', 'Выйти'],
     ['en', 'en', 'Sign out'],
     ['fr', 'en', 'Sign out'],
     ['de-DE', 'en', 'Sign out'],
@@ -40,6 +41,20 @@ describe('Android bundle language', () => {
 
     expect(screen.getByRole('heading', { name: title })).toHaveAttribute('lang', locale)
     expect(document.documentElement).toHaveAttribute('lang', locale)
+  })
+
+  it('follows a new language in the open page and keeps the text of a form', () => {
+    marker = document.createComment('android-web-language:en')
+    document.prepend(marker)
+    render(<AndroidLocaleProvider><SettingsTitle /><input aria-label="Title" /></AndroidLocaleProvider>)
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Not saved yet' } })
+
+    marker.data = 'android-web-language:de'
+    act(() => { window.dispatchEvent(new Event('androidlanguagechange')) })
+
+    expect(screen.getByRole('heading', { name: 'Abmelden' })).toHaveAttribute('lang', 'de')
+    expect(document.documentElement).toHaveAttribute('lang', 'de')
+    expect(screen.getByLabelText('Title')).toHaveValue('Not saved yet')
   })
 
   it.each([
