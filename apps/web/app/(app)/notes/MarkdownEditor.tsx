@@ -73,7 +73,7 @@ const editorTheme = EditorView.theme({
     height: '100%',
     fontSize: '0.9375rem',
     color: 'rgb(var(--foreground))',
-    backgroundColor: 'rgb(var(--surface))',
+    backgroundColor: 'transparent',
   },
   '.cm-scroller': {
     // Prose is set in the app's face; code spans switch back to monospace below.
@@ -81,7 +81,7 @@ const editorTheme = EditorView.theme({
     lineHeight: '1.6',
     overflow: 'auto',
   },
-  '.cm-content': { padding: '0.75rem' },
+  '.cm-content': { padding: '0 0 0.75rem' },
   '.cm-line': { padding: '0' },
   '&.cm-focused': { outline: 'none' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'rgb(var(--foreground))' },
@@ -126,7 +126,7 @@ const editorTheme = EditorView.theme({
   // height estimates for off-screen lines from this box. The column is left-aligned
   // like the title above it, and the scroller keeps the full width, so its scrollbar
   // stays at the pane edge. The em is .cm-content's own size, so a touch screen's
-  // 16px text keeps the same count; the 0.75rem padding each side sits inside the box.
+  // 16px text keeps the same count.
   // The area beside the text would belong to the scroller, which CodeMirror does not
   // listen to (Firefox even focuses the scroller there), so an empty ::after carries
   // the content box to the scroller's edge: a click, drag, drop or right click there
@@ -137,7 +137,7 @@ const editorTheme = EditorView.theme({
   // out of view. (A CSS length such as 100cqw does not do: Chromium counts a classic
   // scrollbar in it and WebKit does not.) Before the first measure there is no strip.
   '@media (min-width: 768px)': {
-    '.cm-content': { maxWidth: 'calc(36em + 1.5rem)', position: 'relative' },
+    '.cm-content': { maxWidth: '36em', position: 'relative' },
     '.cm-content::after': {
       content: '""',
       position: 'absolute',

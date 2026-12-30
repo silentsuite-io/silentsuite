@@ -614,9 +614,9 @@ describe('MarkdownEditor', () => {
     const widthBlocks = rules.filter((block) => /max-width/.test(block))
     expect(widthBlocks).toHaveLength(1)
     const block = widthBlocks[0]
-    // 36em of text (about 73 characters of average English text) plus the 0.75rem padding each side, on the
+    // 36em of text (about 73 characters of average English text) on the
     // content box itself: CodeMirror sizes the selection paint and its height estimates from that box.
-    expect(block).toMatch(/\.cm-content \{[^}]*max-width: calc\(36em \+ 1\.5rem\)/)
+    expect(block).toMatch(/\.cm-content \{[^}]*max-width: 36em/)
     // The strip beside the text belongs to the content box, so clicks, drags, drops and right clicks there reach the
     // editor. It is as wide as the room measured beside the column inside the scroller's client box (a classic scrollbar is outside it, an overlay one takes none), so it adds no overflow for a drag to scroll.
     expect(block).toMatch(/\.cm-content \{[^}]*position: relative/)
@@ -624,7 +624,7 @@ describe('MarkdownEditor', () => {
     expect(block).toMatch(/\.cm-content::after \{[^}]*content: ""[^}]*position: absolute[^}]*left: 100%[^}]*width: var\(--cm-strip-width, 0px\)/)
     expect(css).not.toMatch(/\.cm-scroller \{[^}]*overflow-x: hidden/)
     // Nothing outside the md media block limits the width, so below md is as it was.
-    expect(css.replace(/@media \(min-width: 768px\) \{.*?\}\}/g, '')).not.toMatch(/max-width: calc\(36em/)
+    expect(css.replace(/@media \(min-width: 768px\) \{.*?\}\}/g, '')).not.toMatch(/max-width: 36em/)
   })
 
   it('sizes the strip beside the text from the scroller with and without a scrollbar, and measures again on resize', async () => {

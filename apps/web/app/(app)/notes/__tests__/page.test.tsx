@@ -224,6 +224,7 @@ const saveState = () => screen.getByTestId('note-save-state')
 
 /** Chooses a notebook in the open note's picker and presses Move: choosing alone moves nothing. */
 function moveTo(notebookId: string) {
+  if (!screen.queryByRole('combobox', { name: 'Notebook' })) chooseNoteAction('Move')
   fireEvent.change(screen.getByRole('combobox', { name: 'Notebook' }), { target: { value: notebookId } })
   fireEvent.click(screen.getByRole('button', { name: 'Move' }))
 }
@@ -469,7 +470,9 @@ describe('NotesPage', () => {
       fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
       await noteBody()
 
+      chooseNoteAction('Move')
       expect(screen.getByRole('combobox', { name: 'Notebook' })).toBeInTheDocument()
+      expect(screen.getByRole('combobox', { name: 'Notebook' })).toHaveClass(...NOTE_CONTROL_HEIGHT.split(' '), 'rounded-lg')
       expect(screen.getByRole('searchbox', { name: 'Search notes' })).toBeInTheDocument()
       expect(smallFields()).toEqual([])
     })
@@ -497,6 +500,7 @@ describe('NotesPage', () => {
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
       await noteBody()
+      chooseNoteAction('Move')
       const picker = screen.getByRole('combobox', { name: 'Notebook' })
       picker.classList.remove('max-md:text-base')
       expect(smallFields()).toEqual([expect.stringMatching(/^Notebook/)])
@@ -784,7 +788,7 @@ describe('NotesPage', () => {
     const title = screen.getByRole('textbox', { name: 'Note title' })
     expect(title).toHaveClass('block', 'p-1.5', '-left-1.5', '-top-1.5', 'w-[calc(100%+0.75rem)]')
     expect(title).not.toHaveClass('border-b')
-    expect(screen.getByTestId('note-bar')).toHaveClass('border-b', 'pb-2')
+    expect(screen.getByTestId('note-bar')).not.toHaveClass('border-b')
     // The row keeps one line of height, whatever the field does.
     expect(title.parentElement).toHaveClass('relative', 'h-7')
   })
@@ -951,9 +955,9 @@ describe('NotesPage', () => {
     // Preview and the "..." menu sit in the editor toolbar with full-size touch targets; Delete is in the menu.
     expect(screen.getByRole('button', { name: 'Preview' })).toHaveClass(...NOTE_CONTROL.split(' '))
     expect(screen.getByRole('button', { name: 'Note actions' })).toHaveClass(...NOTE_CONTROL.split(' '))
-    // The notebook select beside them is the same height, with the same corners.
-    const notebookSelect = screen.getByRole('combobox', { name: 'Notebook' })
-    expect(notebookSelect).toHaveClass(...NOTE_CONTROL_HEIGHT.split(' '), 'rounded-lg')
+    expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
+
+
     expect(screen.queryByRole('button', { name: 'Delete note' })).not.toBeInTheDocument()
     chooseNoteAction('Delete note…')
     // The confirm dialog is exposed to assistive technology: query it by role.
@@ -986,7 +990,7 @@ describe('NotesPage', () => {
     expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveAttribute('readonly')
     expect(await noteBody()).toHaveAttribute('readonly')
     expect(noteActionNames()).toEqual(['Link contacts…'])
-    expect(screen.getByRole('combobox', { name: 'Notebook' })).toBeDisabled()
+    expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
     expect(screen.getByRole('button', { name: 'New note' })).toBeDisabled()
   })
 
@@ -1132,8 +1136,8 @@ describe('NotesPage', () => {
     // Nothing starred and nothing open: the first notebook by name, not server order.
     namesTarget('Alpha')
     expect(newNote()).toHaveAccessibleDescription('in Alpha')
-    // The words are not also a tooltip on the button.
-    expect(newNote()).not.toHaveAttribute('title')
+    // The tooltip names the destination without a second visible label.
+    expect(newNote()).toHaveAttribute('title', 'in Alpha')
 
     // The open note's notebook beats the alphabetical fallback.
     fireEvent.click(screen.getByRole('button', { name: /In Zulu/ }))
@@ -1186,7 +1190,7 @@ describe('NotesPage', () => {
     const view = renderWithIntl(<><NotebookListPanel /><NotesPage /></>)
     fireEvent.click(screen.getByRole('button', { name: /Soup/ }))
     expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveValue('Soup')
-    expect(screen.getByRole('button', { name: 'All notebooks' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'All notebooks' })).toBeNull()
     namesTarget(name)
 
     await createNotebookBesidePage(view)
@@ -1229,7 +1233,7 @@ describe('NotesPage', () => {
     const LONG = 'Quarterly planning for the regional offices, shared with the finance and legal teams'
     loaded([], [{ id: 'l', name: LONG, color: '#222', visible: true, accessLevel: 2 }])
     renderWithIntl(<NotesPage />)
-    expect(within(notebookPart()).getByText(LONG)).toHaveClass('truncate')
+    expect(notebookPart()).not.toHaveTextContent(LONG)
     expect(notebookPart()).toHaveAttribute('title', LONG)
     namesTarget(LONG)
     expect(screen.getAllByRole('button', { name: 'New note' })[0]).toHaveAccessibleDescription(`in ${LONG}`)
@@ -1272,6 +1276,7 @@ describe('NotesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Mover/ }))
     fireEvent.change(await noteBody(), { target: { value: 'draft' } })
 
+    chooseNoteAction('Move')
     const picker = screen.getByRole('combobox', { name: 'Notebook' })
     expect(picker).toHaveValue('notes-1')
     moveTo('notes-2')
@@ -1304,6 +1309,7 @@ describe('NotesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Mover/ }))
     const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'Note title' })
     const body = await noteBody()
+    chooseNoteAction('Move')
     const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Notebook' })
     expect([title.readOnly, body.readOnly]).toEqual([false, false])
 
@@ -1353,14 +1359,14 @@ describe('NotesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Mover/ }))
     const title = screen.getByRole<HTMLInputElement>('textbox', { name: 'Note title' })
     const body = await noteBody()
-    const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Notebook' })
+    expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
     expect(title).toHaveValue('Mover')
-    expect([title.readOnly, body.readOnly, picker.disabled]).toEqual([true, true, true])
+    expect([title.readOnly, body.readOnly]).toEqual([true, true])
     // The note's "..." button is turned off with them, so Delete and Link contacts cannot start mid-move.
     expect(screen.getByRole('button', { name: 'Note actions' })).toBeDisabled()
 
     await act(async () => { finishMove(null) })
-    expect([title.readOnly, body.readOnly, picker.disabled]).toEqual([false, false, false])
+    expect([title.readOnly, body.readOnly]).toEqual([false, false])
     expect(screen.getByRole('button', { name: 'Note actions' })).toBeEnabled()
   })
 
@@ -1383,6 +1389,7 @@ describe('NotesPage', () => {
       storeMock.noteState.notes = storeMock.noteState.notes.map((n) => (n.id === 'n1' ? { ...n, id: 'n1-moved', uid: 'n1-moved', notebookId: 'notes-2' } : n))
       finishMove('n1-moved')
     })
+    chooseNoteAction('Move')
     expect([
       screen.getByRole<HTMLInputElement>('textbox', { name: 'Note title' }).value,
       screen.getByRole<HTMLSelectElement>('combobox', { name: 'Notebook' }).value,
@@ -1430,7 +1437,7 @@ describe('NotesPage', () => {
       expect(bar).toHaveClass('max-md:sticky', 'max-md:pl-[3.25rem]')
       // The scroll area's 12px of padding above a stuck bar would show the note scrolling through it: the bar sticks that far up and pads itself by as much.
       expect(bar).toHaveClass('max-md:-top-3', 'max-md:-mt-3', 'max-md:pt-3')
-      expect(bar).toHaveClass('border-b', 'pb-2')
+      expect(bar).not.toHaveClass('border-b')
       // Back is centered on the title's line: its slot starts below the bar's top padding (the strip it reaches up into) and ends above its 8px of bottom padding.
       const slot = within(bar).getByRole('button', { name: 'Back to notes' }).parentElement!
       expect(slot).toHaveClass('max-md:top-3', 'bottom-2', 'items-center')
@@ -1466,15 +1473,15 @@ describe('NotesPage', () => {
       expect(preview.parentElement!.parentElement).toHaveClass('absolute', 'right-0', 'max-md:top-3', 'bottom-2', 'md:hidden')
     })
 
-    it('keeps Preview where it was from the breakpoint up: in the editor row, with its label, once', () => {
+    it('keeps Preview where it was from the breakpoint up: in the toolbar, with an accessible label, once', () => {
       onePane(false)
       open()
       const all = screen.getAllByRole('button', { name: 'Preview' })
       expect(all).toHaveLength(1)
       expect(within(screen.getByTestId('note-bar')).queryByRole('button', { name: 'Preview' })).toBeNull()
-      expect(all[0]).toHaveClass('gap-1.5', 'px-3')
-      expect(all[0]).toHaveTextContent('Preview')
-      expect(all[0]!.querySelector('.sm\\:inline, [class*="sm:inline"]')).not.toBeNull()
+      expect(all[0]).toHaveClass('px-2')
+      expect(all[0]).toHaveAccessibleName('Preview')
+      expect(all[0]).not.toHaveTextContent('Preview')
       fireEvent.click(all[0]!)
       expect(all[0]).toHaveAttribute('aria-pressed', 'true')
     })
@@ -1563,6 +1570,7 @@ describe('NotesPage', () => {
       useSidebarStore.setState({ isExpanded: false })
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      chooseNoteAction('Move')
       const menu = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Notebook' })
       const before = menu()
       act(() => before.focus())
@@ -1841,13 +1849,30 @@ describe('NotesPage', () => {
       expect(screen.getAllByRole('button', { name: 'New note' })).toHaveLength(1)
     })
 
-    it('offers one floating button and the editable notebook in an open note', () => {
+    it('offers one floating button without a persistent notebook picker in an open note', () => {
       onePane(true)
       open()
       expect(screen.getByRole('button', { name: 'New note' })).toHaveClass('fixed')
       expect(screen.getByTestId('note-bar').parentElement).toHaveClass('max-md:pb-20', '[[data-note-fit=on]_&]:pb-0')
-      expect(screen.getByRole('combobox', { name: 'Notebook' })).toBeInTheDocument()
+      expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
       expect(screen.queryByRole('button', { name: /^Choose the notebook for a new note/ })).toBeNull()
+    })
+
+    it('uses the phone header for both note actions and notebook management', () => {
+      onePane(true)
+      const slot = document.createElement('div')
+      slot.id = 'phone-note-actions'
+      document.body.append(slot)
+      try {
+        open()
+        expect(within(screen.getByTestId('note-bar')).queryByRole('button', { name: 'Note actions' })).toBeNull()
+        fireEvent.click(within(slot).getByRole('button', { name: 'Note actions' }))
+        expect(within(slot).getByRole('menuitem', { name: 'Delete note…' })).toBeInTheDocument()
+        fireEvent.click(within(slot).getByRole('menuitem', { name: 'Manage notebooks' }))
+        expect(screen.getByTestId('collection-sheet')).toBeInTheDocument()
+      } finally {
+        slot.remove()
+      }
     })
 
     it('draws the "..." menu in the bar beside Preview below the breakpoint, once, and opens it from there', () => {
@@ -1936,6 +1961,7 @@ describe('NotesPage', () => {
       useSidebarStore.setState({ isExpanded: false })
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
+      chooseNoteAction('Move')
       const picker = screen.getByRole('combobox', { name: 'Notebook' })
       expect(picker).toHaveClass('max-md:max-w-[8.5rem]')
       expect(picker.closest('.flex-wrap')).toHaveClass('max-md:flex-nowrap')
@@ -1951,8 +1977,9 @@ describe('NotesPage', () => {
       useSidebarStore.setState({ isExpanded: false })
       renderWithIntl(<NotesPage />)
       fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
-      // The row is the parent of the picker group (.basis-56); the group also gets flex-wrap, so closest('.flex-wrap') is not the row.
-      const rowOf = () => screen.getByRole('combobox', { name: 'Notebook' }).closest('.basis-56')!.parentElement!
+      // The row is the parent of the picker group (.basis-24); the group also gets flex-wrap, so closest('.flex-wrap') is not the row.
+      chooseNoteAction('Move')
+      const rowOf = () => screen.getByRole('combobox', { name: 'Notebook' }).closest('.basis-24')!.parentElement!
       expect(screen.queryByRole('button', { name: 'Move' })).toBeNull()
       expect(rowOf()).toHaveClass('max-md:flex-nowrap')
       // Move is shown once another notebook is chosen.
@@ -1960,7 +1987,7 @@ describe('NotesPage', () => {
       expect(screen.getByRole('button', { name: 'Move' })).toHaveClass(...NOTE_CONTROL.split(' '))
       expect(rowOf()).not.toHaveClass('max-md:flex-nowrap')
       // The group that holds the picker and Move wraps too, so Move drops under the picker and cannot cover it.
-      const groupOf = () => screen.getByRole('combobox', { name: 'Notebook' }).closest('.basis-56')!
+      const groupOf = () => screen.getByRole('combobox', { name: 'Notebook' }).closest('.basis-24')!
       expect(groupOf()).toHaveClass('flex-wrap')
       // Choosing the current notebook again hides Move and the row is as before.
       fireEvent.change(screen.getByRole('combobox', { name: 'Notebook' }), { target: { value: NOTEBOOK.id } })
@@ -2075,6 +2102,7 @@ describe('NotesPage', () => {
     it('puts the notebook row above the title on a computer: notebook, Preview, menu, title, text', async () => {
       stubWidth(false)
       await open()
+      chooseNoteAction('Move')
       const preview = screen.getByRole('button', { name: 'Preview' })
       // Tab from the title goes to the text: Link contacts is in the note's menu, which is in the row above.
       expect(orderOf(body(), title(), actions(), preview, picker())).toEqual([picker(), preview, actions(), title(), body()])
@@ -2085,6 +2113,7 @@ describe('NotesPage', () => {
     it('keeps the phone order: title, Preview, menu, notebook, text', async () => {
       stubWidth(true)
       await open()
+      chooseNoteAction('Move')
       const preview = screen.getByRole('button', { name: 'Preview' })
       expect(orderOf(body(), picker(), actions(), preview, title())).toEqual([title(), preview, actions(), picker(), body()])
       // Nothing is drawn above the bar: the row's host stays empty and takes no space.
@@ -2105,6 +2134,7 @@ describe('NotesPage', () => {
       fireEvent.change(body(), { target: { value: 'Milk and eggs' } })
       const state = screen.getByTestId('note-save-state').textContent
       expect(state).not.toBe('')
+      chooseNoteAction('Move')
       resizeTo(true)
       expect(orderOf(picker(), title())[0]).toBe(title())
       expect(title()).toHaveValue('Weekend plans')
@@ -2119,6 +2149,7 @@ describe('NotesPage', () => {
     it('keeps focus on Move when the window crosses the breakpoint and the row moves', async () => {
       stubWidth(false)
       await open()
+      chooseNoteAction('Move')
       fireEvent.change(picker(), { target: { value: WORK.id } })
       const before = screen.getByRole('button', { name: 'Move' })
       act(() => before.focus())
@@ -2138,6 +2169,7 @@ describe('NotesPage', () => {
     it('does not give a later Move the focus an earlier one had when it went away', async () => {
       stubWidth(false)
       await open()
+      chooseNoteAction('Move')
       fireEvent.change(picker(), { target: { value: WORK.id } })
       act(() => screen.getByRole('button', { name: 'Move' }).focus())
       // Choosing the current notebook again removes Move while it has focus.
@@ -2174,7 +2206,7 @@ describe('NotesPage', () => {
       await open(undefined, undefined, { editor: false })
       expect(screen.queryByRole('combobox', { name: 'Notebook' })).not.toBeInTheDocument()
       const above = screen.getByTestId('note-row-slot').firstElementChild as HTMLElement
-      expect(above.parentElement!.nextElementSibling).toBe(screen.getByTestId('note-bar'))
+      expect(above.compareDocumentPosition(screen.getByTestId('note-bar')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
       // The host is empty, and an empty host is hidden by its class, so it adds no gap.
       expect(above.children).toHaveLength(0)
       expect(above).toHaveClass('empty:hidden')
@@ -2184,7 +2216,7 @@ describe('NotesPage', () => {
     const withRowHeight = (run: (resized: Array<() => void>) => void) => {
       const resized: Array<() => void> = []
       vi.stubGlobal('ResizeObserver', class {
-        constructor(callback: () => void) { resized.push(callback) }
+        constructor(callback: ResizeObserverCallback) { resized.push(() => callback([{ contentRect: { width: 1200 } } as ResizeObserverEntry], this as unknown as ResizeObserver)) }
         observe() {}
         unobserve() {}
         disconnect() {}
@@ -2204,7 +2236,7 @@ describe('NotesPage', () => {
         fireEvent.click(screen.getByRole('button', { name: /Weekend plan/ }), { detail: 1 })
         const host = screen.getByTestId('note-row-slot').firstElementChild as HTMLElement
         host.setAttribute('data-test-row-host', '')
-        expect(picker()).toBeInTheDocument()
+        expect(actions()).toBeInTheDocument()
         act(() => resized.forEach((callback) => callback()))
         storeMock.noteState.closingNoteIds = ['n1']
         view.rerender(<NotesPage />)
@@ -2216,7 +2248,7 @@ describe('NotesPage', () => {
         // When the editor returns, the real row replaces it.
         storeMock.noteState.closingNoteIds = []
         view.rerender(<NotesPage />)
-        expect(picker()).toBeInTheDocument()
+        expect(actions()).toBeInTheDocument()
         expect(within(host).queryByTestId('note-row-spacer')).toBeNull()
       })
     })
@@ -2389,7 +2421,7 @@ describe('NotesPage', () => {
           expect(root.dataset.noteFit).toBe(fit)
           expect(root.style.getPropertyValue('--note-fit-height')).toBe(height)
           const hint = screen.getByText(/^Tab indents/)
-          expect(hint).toHaveClass('[[data-note-fit=on]_&]:!hidden')
+          expect(hint).toHaveClass('sr-only')
           expect(hint.parentElement).toHaveClass('min-h-[16rem]', '[[data-note-fit=on]_&]:min-h-[6rem]')
           cleanup()
           expect(root.dataset.noteFit).toBeUndefined()
@@ -2646,7 +2678,7 @@ describe('NotesPage', () => {
     useSidebarStore.setState({ isExpanded: true })
     renderWithIntl(<NotesPage />)
     fireEvent.click(screen.getByRole('button', { name: /Wide/ }))
-    const listColumn = () => screen.getByRole('searchbox', { name: 'Search notes' }).closest('.flex-col')!
+    const listColumn = () => screen.getByRole('button', { name: /Wide/ }).closest('.relative.flex-col')!
 
     const backSlot = () => screen.getByRole('button', { name: 'Back to notes' }).parentElement!
     expect(backSlot().className).toContain('lg:hidden')
@@ -2776,7 +2808,7 @@ describe('NotesPage', () => {
       expect(screen.queryByText(/You are offline/)).not.toBeInTheDocument()
       const button = screen.getAllByRole('button', { name: 'New note' })[0]!
       expect(button).toBeEnabled()
-      expect(button).not.toHaveAttribute('title')
+      expect(button).toHaveAttribute('title', expect.stringContaining('in '))
       expect(button).toHaveAccessibleDescription('in Personal Notes')
       fireEvent.click(button)
       await vi.waitFor(() => expect(storeMock.noteState.createNote).toHaveBeenCalledTimes(1))
@@ -2798,9 +2830,9 @@ describe('NotesPage', () => {
         const notice = screen.getByText(NOTICE)
         expect(screen.getByRole('textbox', { name: 'Note title' })).toBeInTheDocument()
 
-        expect(picker()).toBeDisabled()
-        expect(picker()).toHaveAttribute('title', MOVE_TITLE)
-        expect(picker()).toHaveAccessibleDescription(notice.textContent!)
+        expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
+        expect(noteActionNames().some((name) => name.includes(MOVE_TITLE))).toBe(true)
+        expect(notice).toBeInTheDocument()
         // Edits queue offline, so only the move is turned off.
         expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Note title' }).readOnly).toBe(false)
         expect((await noteBody()).readOnly).toBe(false)
@@ -2809,6 +2841,7 @@ describe('NotesPage', () => {
       it('is unchanged online, and turns back on when the connection returns', () => {
         storeMock.syncState.isOnline = true
         const view = openMover()
+        chooseNoteAction('Move')
         expect(screen.queryByText(/You are offline/)).not.toBeInTheDocument()
         expect(picker()).toBeEnabled()
         expect(picker()).not.toHaveAttribute('title')
@@ -2830,17 +2863,17 @@ describe('NotesPage', () => {
         openMover([SHARED, WORK], { notebookId: 'shared' })
         expect(screen.getByText(NOTICE)).toBeInTheDocument()
         expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Note title' }).readOnly).toBe(true)
-        expect(picker()).toBeDisabled()
-        expect(picker()).not.toHaveAttribute('title')
-        expect(picker()).not.toHaveAttribute('aria-describedby')
+        expect(noteActionNames()).not.toContain('Move')
+
+
       })
 
       it('keeps the one-notebook state without an offline reason', () => {
         openMover([NOTEBOOK])
         expect(screen.getByText(NOTICE)).toBeInTheDocument()
-        expect(picker()).toBeDisabled()
-        expect(picker()).not.toHaveAttribute('title')
-        expect(picker()).not.toHaveAttribute('aria-describedby')
+        expect(noteActionNames()).not.toContain('Move')
+
+
       })
 
       it('lets a running move keep its own state, then gives the offline reason when it ends', async () => {
@@ -2962,14 +2995,15 @@ describe('NotesPage notebook order: the default first, then by name', () => {
     loaded([note('n', { title: 'Packing list', notebookId: 't10' })], SERVER_ORDER)
     renderWithIntl(<NotesPage />)
     fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+    chooseNoteAction('Move')
     expect(optionNames('Notebook')).toEqual(['Work', 'test2', 'Test10'])
   })
 
-  it('keeps the open note\'s read-only notebook at its place by name in the move picker', () => {
+  it('does not offer a move out of a read-only notebook', () => {
     loaded([note('n', { title: 'Soup', notebookId: 'read' })], SERVER_ORDER)
     renderWithIntl(<NotesPage />)
     fireEvent.click(screen.getByRole('button', { name: /Soup/ }))
-    expect(optionNames('Notebook')).toEqual(['Work', 'Recipes', 'test2', 'Test10'])
+    expect(noteActionNames()).not.toContain('Move')
   })
 
   it('lists the notebooks for a copy in that order', async () => {

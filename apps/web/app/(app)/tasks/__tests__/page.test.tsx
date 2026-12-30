@@ -232,7 +232,7 @@ describe('TasksPage mobile reachability', () => {
     storeMock.taskListState.activeListId = 'work'
     renderWithIntl(<TasksPage />)
     const add = screen.getByRole('button', { name: 'New task' })
-    expect(add).toHaveAttribute('data-floating-add')
+    expect(add).not.toHaveAttribute('data-floating-add')
     fireEvent.click(add)
     const dialog = within(screen.getByRole('dialog', { name: 'New Task' }))
     expect(dialog.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')
@@ -818,7 +818,8 @@ describe('TasksPage search and mobile editor', () => {
     const search = screen.getByLabelText('Search tasks')
     expect(search.className).not.toMatch(/(^|\s)hidden(\s|$)/)
     expect(search.className).not.toContain('md:hidden')
-    expect(screen.getByLabelText('Add a task').compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(search.parentElement).toContainElement(screen.getByRole('button', { name: 'New task' }))
+    expect(search.compareDocumentPosition(screen.getByLabelText('Add a task')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     fireEvent.change(search, { target: { value: 'ALPHA' } })
     expect(screen.getByText('Alpha task')).toBeInTheDocument()

@@ -71,11 +71,12 @@ async function open() {
   await waitFor(() => expect(view().events[0]?.title).toBe('Workshop'))
 }
 
-it('links the calendar list to Import and waits for consent before provider discovery', async () => {
+it('keeps external connections in Settings and waits for consent before provider discovery', async () => {
   send.mockResolvedValueOnce(respond({ enabled: true, sources: [] }))
   const panel = renderWithIntl(<CalendarListPanel />)
-  expect(screen.getByRole('link', { name: 'Connect an external calendar' }))
-    .toHaveAttribute('href', '/settings/import#caldav-connections')
+  expect(screen.queryByRole('link', { name: 'Connect an external calendar' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
+  expect(screen.getByPlaceholderText('Calendar name')).toBeVisible()
   expect(send).not.toHaveBeenCalled()
   panel.unmount()
   renderWithIntl(<ImportPage />)

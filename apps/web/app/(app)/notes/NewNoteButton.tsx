@@ -2,16 +2,15 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { flushSync } from 'react-dom'
-import { ChevronDown, Plus } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import type { Notebook } from '@/app/stores/use-notebook-store'
+import { CreateButton, CREATE_BUTTON_STYLE } from '@/app/components/CreateButton'
 import { MobileAddButton } from '@/app/components/MobileAddButton'
 import { NotebookPicker } from './NotebookPicker'
 
 // Tailwind's `md`: below it the list of notebooks is a bottom sheet, at it and up a popover.
 const POPOVER_QUERY = '(min-width: 768px)'
-
-const PART_CLASS = 'relative flex items-center justify-center gap-1.5 bg-emerald-700 py-1.5 text-sm font-medium text-white transition-colors min-h-10 max-md:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px] max-md:gap-1 focus:outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 enabled:hover:bg-emerald-800'
 
 interface NewNoteButtonProps {
   /** The main part, where focus goes when a row it was on is gone. */
@@ -140,7 +139,7 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
     onFocusLost()
   }, [listOpen, showPart, loading, floating, onFocusLost])
 
-  // The phone editor already has a notebook selector.
+  // Keep the shared floating button on phones. Move is available from the note menu.
   if (floating) {
     return (
       <>
@@ -160,10 +159,12 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
   }
 
   return (
-    <div className="relative flex min-w-0 justify-end">
+    <div className="relative flex shrink-0 justify-end">
       <div role="group" aria-label={t('newNote')} className="flex min-w-0">
-        <button
-          type="button"
+        <CreateButton
+          label={t('newNote')}
+          compact={compact}
+          split={showPart}
           ref={mainRef}
           onClick={() => {
             refocusRef.current = false
@@ -171,13 +172,8 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
           }}
           disabled={!canCreate}
           aria-describedby={describedBy}
-          title={offReason}
-          className={`${PART_CLASS} px-3 max-md:min-w-[44px] max-md:px-2 ${showPart ? 'rounded-l-lg' : 'rounded-lg'}`}
-        >
-          <Plus className="h-4 w-4 shrink-0" />
-          {/* Below 360px the header has room for the "+" only; in the note's row on a phone so does the save state. The name stays. */}
-          <span className={`whitespace-nowrap ${compact ? 'max-md:sr-only' : 'max-[359px]:sr-only'}`}>{t('newNote')}</span>
-        </button>
+          title={offReason ?? targetText ?? undefined}
+        />
         {showPart && (
           <button
             type="button"
@@ -196,19 +192,13 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
             aria-controls={picker ? pickerId : undefined}
             // translate="no": the button carries a notebook's name.
             translate="no"
-            className={`${PART_CLASS} min-w-0 rounded-r-lg border-l border-white/25 px-2 max-md:min-w-[44px] max-md:px-1.5`}
+            className={`${CREATE_BUTTON_STYLE} min-w-0 rounded-r-lg border-l border-white/25 px-2 max-md:min-w-[44px] max-md:px-1.5`}
           >
-            {!loading && target && (
-              <>
-                <span className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-white" style={{ backgroundColor: target.color }} aria-hidden="true" />
-                <span className="max-w-[10rem] truncate max-md:hidden">{target.name}</span>
-              </>
-            )}
             <ChevronDown className="h-4 w-4 shrink-0" />
           </button>
         )}
       </div>
-      {/* The words the main part is described by; the notebook part shows the name. They sit at the
+      {/* The words the main part is described by; the notebook part names the target for screen readers. They sit at the
           left edge: at the right one their 1px box reaches past the header. */}
       {targetText && (
         <span id={targetId} className="sr-only left-0 top-0" translate="no">{targetText}</span>

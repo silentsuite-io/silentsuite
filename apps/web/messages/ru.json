@@ -866,6 +866,7 @@
     "notebookFilterButton": "Показывать заметки из блокнотов: {names}",
     "showAllNotebooksName": "Показать все блокноты",
     "showAllNotebooksShort": "Показать все",
+    "clearNotebookFilter": "Сбросить фильтр блокнотов",
     "showAllNotebooks": "Показать все блокноты",
     "listNarrowedTo": "Показаны заметки из блокнотов: {names}",
     "listShowsAll": "Показаны заметки из всех блокнотов",

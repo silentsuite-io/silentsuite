@@ -140,7 +140,7 @@ const label = () => screen.getByRole('group', { name: 'Show notes from' })
 const noLabel = () => expect(screen.queryByRole('group', { name: 'Show notes from' })).not.toBeInTheDocument()
 const picker = () => screen.getByRole('button', { name: /^Show notes from: / })
 const noPicker = () => expect(screen.queryByRole('button', { name: /^Show notes from: / })).not.toBeInTheDocument()
-const clearButton = () => within(label()).getByRole('button', { name: 'Show all notebooks' })
+const clearButton = () => within(label()).getByRole('button', { name: 'Clear notebook filter' })
 const announcement = () => screen.getByTestId('notebook-filter-status')
 // The desktop split button's primary action.
 const main = () => within(screen.getAllByRole('group', { name: 'New note' })[0]!).getByRole<HTMLButtonElement>('button', { name: 'New note' })
@@ -381,7 +381,7 @@ describe('announcements', () => {
     expect(announcement()).toHaveTextContent('Showing notes in Work')
     await add('Café')
     expect(announcement()).toHaveTextContent('Showing notes in Café and 1 more')
-    fireEvent.click(sidebar().getByRole('button', { name: 'All notebooks' }))
+    fireEvent.click(sidebar().getByRole('button', { name: 'Show all notebooks' }))
     expect(announcement()).toHaveTextContent('Showing notes from all notebooks')
   })
 
@@ -478,7 +478,7 @@ describe('a new note is listed', () => {
     const view = renderApp()
     await select('Work')
     await act(async () => { fireEvent.click(main()) })
-    fireEvent.click(sidebar().getByRole('button', { name: 'All notebooks' }))
+    fireEvent.click(sidebar().getByRole('button', { name: 'Show all notebooks' }))
     await act(async () => { finish() })
     expect(narrowed()).toEqual([])
 

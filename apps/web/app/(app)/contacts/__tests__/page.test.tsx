@@ -277,7 +277,7 @@ describe('ContactsPage mobile reachability', () => {
     }]
     renderWithIntl(<ContactsPage />)
     const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
-    click('New Contact')
+    click('New contact')
     click('+ Add address')
     const city = screen.getByPlaceholderText('City')
     fireEvent.change(city, { target: { value: 'Berlin' } })
@@ -318,7 +318,7 @@ describe('ContactsPage mobile reachability', () => {
     expect(storeMock.contactState.updateContact).toHaveBeenLastCalledWith('custom', expect.objectContaining({ phones: [{ type: 'work', value: '111' }, { type: 'home,voice', value: '222' }] }))
   })
 
-  it('labels every field that only had a placeholder, in the editor and in New Contact', () => {
+  it('labels every field that only had a placeholder, in the editor and in New contact', () => {
     const fields = ['Given name', 'Family name', 'Prefix (e.g. Dr.)', 'Suffix (e.g. Jr.)', 'Phone number', 'Email address', 'Street', 'City', 'State', 'Postal code', 'Country', 'Organization', 'Job title', 'Notes']
     storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
     storeMock.contactState.contacts = [contactWith({})]
@@ -328,8 +328,8 @@ describe('ContactsPage mobile reachability', () => {
     for (const add of ['+ Add phone', '+ Add email', '+ Add address']) fireEvent.click(screen.getByRole('button', { name: add }))
     for (const field of fields) expect(screen.getByLabelText(field)).toHaveAttribute('placeholder', field)
 
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    const form = within(screen.getByRole('dialog', { name: 'New Contact' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    const form = within(screen.getByRole('dialog', { name: 'New contact' }))
     fireEvent.click(form.getByRole('button', { name: '+ Add address' }))
     for (const field of fields) expect(form.getByLabelText(field)).toHaveAttribute('placeholder', field)
   })
@@ -503,9 +503,9 @@ describe('ContactsPage mobile reachability', () => {
 
   it('keeps the desktop create button in the header', () => {
     renderWithIntl(<ContactsPage />)
-    const createButton = screen.getByRole('button', { name: 'New Contact' })
+    const createButton = screen.getByRole('button', { name: 'New contact' })
     expect(createButton).toBeInTheDocument()
-    expect(createButton).toHaveTextContent('New Contact')
+    expect(createButton).toHaveTextContent('New contact')
   })
 
   it('exposes search on mobile', () => {
@@ -531,10 +531,10 @@ describe('ContactsPage mobile reachability', () => {
     ]
     storeMock.contactListState.activeListId = 'work'
     renderWithIntl(<ContactsPage />)
-    const add = screen.getByRole('button', { name: 'New Contact' })
-    expect(add).toHaveAttribute('data-floating-add')
+    const add = screen.getByRole('button', { name: 'New contact' })
+    expect(add).not.toHaveAttribute('data-floating-add')
     fireEvent.click(add)
-    const dialog = within(screen.getByRole('dialog', { name: 'New Contact' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'New contact' }))
     expect(dialog.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(dialog.getByRole('button', { name: 'Home' }))
     expect(dialog.getByRole('button', { name: 'Home' })).toHaveAttribute('aria-pressed', 'true')
@@ -574,9 +574,9 @@ describe('ContactsPage mobile reachability', () => {
     }]
     renderWithIntl(<ContactsPage />)
 
-    expectHeight(screen.getByRole('button', { name: 'New Contact' }))
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    const form = screen.getByRole('dialog', { name: 'New Contact' })
+    expectHeight(screen.getByRole('button', { name: 'New contact' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    const form = screen.getByRole('dialog', { name: 'New contact' })
     expectSquare(within(form).getByRole('button', { name: 'Close' }))
     fireEvent.click(within(form).getByRole('button', { name: '+ Add phone' }))
     fireEvent.click(within(form).getByRole('button', { name: '+ Add email' }))
@@ -659,8 +659,8 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
 
   it.each(['Escape', 'a click beside the form'])('asks before %s discards a typed new contact', (how) => {
     renderWithIntl(<ContactsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    const form = screen.getByRole('dialog', { name: 'New Contact' })
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    const form = screen.getByRole('dialog', { name: 'New contact' })
     const leave = () => how === 'Escape'
       ? fireEvent.keyDown(document, { key: 'Escape' })
       : fireEvent.click(form.previousElementSibling!)
@@ -679,16 +679,16 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
 
     // Nothing typed: closed without a question.
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('portals the New Contact form to <body>, and Close or Cancel dismiss it without creating a contact', () => {
+  it('portals the New contact form to <body>, and Close or Cancel dismiss it without creating a contact', () => {
     const { container } = renderWithIntl(<ContactsPage />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    const form = screen.getByRole('dialog', { name: 'New Contact' })
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    const form = screen.getByRole('dialog', { name: 'New contact' })
     expect(within(form).getByRole('textbox', { name: 'Given name' })).toBeInTheDocument()
     expect(within(form).getByRole('textbox', { name: 'Family name' })).toBeInTheDocument()
     expect(within(form).getByRole('button', { name: 'Save Contact' })).toBeInTheDocument()
@@ -696,18 +696,18 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
     expectPortaledOverlay(form, container)
 
     fireEvent.click(within(form).getByRole('button', { name: 'Close' }))
-    expect(screen.queryByRole('dialog', { name: 'New Contact' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'New contact' })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'New Contact' })).getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByRole('dialog', { name: 'New Contact' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'New contact' })).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'New contact' })).not.toBeInTheDocument()
     expect(storeMock.contactState.createContact).not.toHaveBeenCalled()
   })
 
   it('keeps the name error line in the layout, so showing it on blur does not move "+ Add phone"', () => {
     renderWithIntl(<ContactsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    const form = screen.getByRole('dialog', { name: 'New Contact' })
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    const form = screen.getByRole('dialog', { name: 'New contact' })
     const given = within(form).getByRole('textbox', { name: 'Given name' })
 
     // jsdom has no layout, so check the reserved slot: it exists, empty, before the error.
@@ -732,8 +732,8 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
 
   it('refuses submission when the given name, family name, and organization are blank', () => {
     renderWithIntl(<ContactsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    const form = within(screen.getByRole('dialog', { name: 'New Contact' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    const form = within(screen.getByRole('dialog', { name: 'New contact' }))
     const given = form.getByPlaceholderText('Given name')
     const save = form.getByRole<HTMLButtonElement>('button', { name: 'Save Contact' })
 
@@ -773,14 +773,14 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
     storeMock.contactState.contacts = [{ ...ada, photoUrl }]
     renderWithIntl(<ContactsPage />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    expect(screen.getByRole('dialog', { name: 'New Contact' }).querySelector('input[type=file]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    expect(screen.getByRole('dialog', { name: 'New contact' }).querySelector('input[type=file]')).toBeNull()
     await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
     window.history.back()
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New Contact' })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New contact' })).toBeNull())
 
     // Back asks about a typed contact, and asks again after it was kept.
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Given name' }), { target: { value: 'Grace' } })
     await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
     for (const answer of ['Cancel', 'Discard']) {
@@ -790,7 +790,7 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
       fireEvent.click(within(question).getByRole('button', { name: answer }))
       await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays ?? []).toHaveLength(answer === 'Cancel' ? 1 : 0))
     }
-    expect(screen.queryByRole('dialog', { name: 'New Contact' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'New contact' })).toBeNull()
 
     fireEvent.click(screen.getByText('Ada'))
     expect(document.querySelector(`img[src="${photoUrl}"]`)).toBeInTheDocument()
@@ -864,7 +864,7 @@ describe('ContactsPage address books shared read-only', () => {
   it('adds and removes optional fields in the create form and saves a typed website', async () => {
     storeMock.contactState.createContact.mockResolvedValue({ kind: 'saved', contact: contactIn('new', 'Grace', 'book') })
     renderWithIntl(<ContactsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
     const form = within(screen.getByRole('dialog'))
     const add = (field: string) => {
       fireEvent.click(form.getByRole('button', { name: 'More fields' }))
@@ -906,8 +906,8 @@ describe('ContactsPage address books shared read-only', () => {
     storeMock.contactState.createContact.mockResolvedValue({ kind: 'saved', contact: contactIn('new', 'Grace', 'book') })
     renderWithIntl(<ContactsPage />)
 
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    const form = screen.getByRole('dialog', { name: 'New Contact' })
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    const form = screen.getByRole('dialog', { name: 'New contact' })
     expect(within(form).queryByRole('button', { name: 'Shared' })).toBeNull()
     expect(within(form).getByRole('button', { name: 'Book' })).toBeInTheDocument()
     fireEvent.change(within(form).getByRole('textbox', { name: 'Given name' }), { target: { value: 'Grace' } })
@@ -916,12 +916,12 @@ describe('ContactsPage address books shared read-only', () => {
     expect(storeMock.contactState.createContact).toHaveBeenCalledWith(expect.objectContaining({ displayName: 'Grace', listId: 'book' }))
   })
 
-  it('disables New Contact when every address book is read-only', () => {
+  it('disables New contact when every address book is read-only', () => {
     storeMock.contactListState.lists = [shared]
     storeMock.contactState.contacts = []
     renderWithIntl(<ContactsPage />)
 
-    const create = screen.getByRole('button', { name: 'New Contact' })
+    const create = screen.getByRole('button', { name: 'New contact' })
     expect(create).toBeDisabled()
     expect(create).toHaveAttribute('title', 'This address book is read-only')
     expect(screen.queryByRole('button', { name: 'Add Contact' })).toBeNull()
@@ -968,8 +968,8 @@ describe('ContactsPage birthdays without a year', () => {
   })
 
   function createWithBirthday(date: string, noYear: boolean) {
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    const form = screen.getByRole('dialog', { name: 'New Contact' })
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    const form = screen.getByRole('dialog', { name: 'New contact' })
     fireEvent.change(within(form).getByRole('textbox', { name: 'Given name' }), { target: { value: 'Grace' } })
     if (noYear) fireEvent.click(within(form).getByRole('checkbox', { name: 'No year' }))
     fireEvent.change(within(form).getByLabelText('Birthday'), { target: { value: date } })
@@ -992,8 +992,8 @@ describe('ContactsPage birthdays without a year', () => {
 
   it('saves no birthday when "No year" is turned off again in a new contact', async () => {
     renderWithIntl(<ContactsPage />)
-    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
-    const form = screen.getByRole('dialog', { name: 'New Contact' })
+    fireEvent.click(screen.getByRole('button', { name: 'New contact' }))
+    const form = screen.getByRole('dialog', { name: 'New contact' })
     fireEvent.change(within(form).getByRole('textbox', { name: 'Given name' }), { target: { value: 'Grace' } })
     const noYear = within(form).getByRole('checkbox', { name: 'No year' })
     fireEvent.click(noYear)

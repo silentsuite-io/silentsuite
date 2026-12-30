@@ -288,9 +288,9 @@ describe('settings navigation', () => {
     )
 
     expect(screen.getAllByRole('navigation', { name: 'Settings' })).toHaveLength(1)
-    // The app header holds the page's one h1; the settings title is an h2.
+    // The app header already names the page.
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
-    expect(screen.getByRole('heading', { level: 2, name: 'Settings' })).not.toHaveClass('sr-only')
+    expect(screen.queryByRole('heading', { level: 2, name: 'Settings' })).toBeNull()
     expect(document.querySelector('a[href="/settings"]')).toBeNull()
   })
 

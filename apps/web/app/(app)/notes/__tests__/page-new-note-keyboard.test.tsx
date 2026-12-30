@@ -687,7 +687,7 @@ describe('New note on iOS', () => {
       fireEvent.click(screen.getByRole('button', { name: 'New note' }))
       expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'personal' })
       await expectHandedOver(finish)
-      expect(screen.getByRole('combobox', { name: 'Notebook' })).toHaveValue('personal')
+      expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
     })
 
     it('hands focus to the title after creation from the notebooks sheet', async () => {

@@ -1,9 +1,10 @@
 'use client'
 
+import { CreateButton } from '@/app/components/CreateButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
-import { ChevronDown, ChevronLeft, ChevronRight, Plus, PanelRightOpen, Search as SearchIcon, WifiOff } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, PanelRightOpen, Search as SearchIcon, WifiOff } from 'lucide-react'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { addMonths, formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -651,7 +652,7 @@ function CalendarPageBody() {
           )}
           <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} />
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <CalendarViewSwitcher customActive={!!custom} onSelect={() => setSelectedView('')}>
             {hasCustomViews && (
               <label
@@ -675,7 +676,8 @@ function CalendarPageBody() {
           </CalendarViewSwitcher>
           {/* Read-only accounts can't create events; the read-only banner explains why. */}
           {canWrite && (
-            <button
+            <CreateButton
+              label={calendarText('newEvent')}
               onClick={() => {
                 const now = new Date()
                 const start = snapTo30Min(now)
@@ -683,12 +685,7 @@ function CalendarPageBody() {
                 end.setHours(end.getHours() + 1)
                 setCreateDialog({ startDate: start, endDate: end, allDay: false })
               }}
-              className="flex min-h-10 items-center gap-1.5 rounded-xl bg-[rgb(var(--primary-strong))] px-3.5 py-1.5 text-sm font-medium text-white transition-colors motion-reduce:transition-none hover:bg-[rgb(var(--primary-strong-hover))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
-              aria-label={calendarText('newEvent')}
-            >
-              <Plus className="h-4 w-4" />
-              <span className="hidden lg:inline">{calendarText('newEvent')}</span>
-            </button>
+            />
           )}
         </div>
       </div>

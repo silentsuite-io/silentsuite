@@ -151,7 +151,7 @@ export function NoteActionsMenu({ actions, label, disabled, buttonRef, className
           setOpen((current) => !current)
         }}
         onKeyDown={onButtonKeyDown}
-        className={`${NOTE_CONTROL} rounded-lg border border-[rgb(var(--border))] px-2 text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--primary-text))] disabled:opacity-60 ${open ? 'border-emerald-500/40 bg-emerald-500/10' : ''} ${className}`}
+        className={`${NOTE_CONTROL} rounded-lg px-2 text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--primary-text))] disabled:opacity-60 ${open ? 'border-emerald-500/40 bg-emerald-500/10' : ''} ${className}`}
       >
         <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
       </button>

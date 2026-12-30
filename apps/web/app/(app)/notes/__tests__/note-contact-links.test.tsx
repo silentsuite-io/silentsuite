@@ -387,7 +387,9 @@ describe('private Notes and Contacts links', () => {
     openNote()
     chooseNoteAction('Link contacts…')
     expect(screen.getByRole('dialog', { name: 'Link contacts' })).toBeInTheDocument()
-    // The Move button sits behind the dialog; a move that starts anyway takes the dialog down, as it turns the menu off.
+    // Simulate a move initiated behind the modal. Normal keyboard focus stays inside the dialog.
+    fireEvent.click(screen.getByRole('button', { name: 'Note actions', hidden: true }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move', hidden: true }))
     fireEvent.change(screen.getByRole('combobox', { name: 'Notebook', hidden: true }), { target: { value: 'notes-2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Move', hidden: true }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Link contacts' })).toBeNull())

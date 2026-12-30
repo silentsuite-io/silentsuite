@@ -26,7 +26,7 @@ Already syncing the same calendar through [SilentSuite Bridge](./apps/dav-bridge
 
 Google Calendar requires Google sign-in, which isn’t available here. You can try to find calendars five times per hour. If you reach that limit, the app shows how long to wait when the server provides a retry time.
 
-1. In the web app, open **Settings → Import** or choose **Connect an external calendar** in the calendar list. To give someone access to your calendars instead, use [Settings → Sharing](./external-sharing.md).
+1. In the web app, open **Settings → Import**. To give someone access to your calendars instead, use [Settings → Sharing](./external-sharing.md).
 2. Under **Connected calendars**, select **Connect CalDAV**. Enter the address, username and app password. Review the consent checkbox and select **Find calendars**.
 3. Choose **Read only** or **Allow changes at provider** for each calendar you want. Leave the others on **Don’t connect**. Calendars with the same name are numbered. If you cannot tell them apart, rename them at your provider and start again.
 4. Select **Connect selected calendars**. Open Calendar and wait for the first sync. Under **Connected calendars**, **Refresh** checks the status and last sync time.

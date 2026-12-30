@@ -257,7 +257,7 @@ describe('the two parts of New note', () => {
     expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'personal' })
   })
 
-  it('names the target on the notebook part, cut at md and up with the whole name kept', () => {
+  it('names the target in the tooltip and accessible label only', () => {
     const long = 'Quarterly planning for the regional offices, shared with finance'
     renderApp([{ ...PERSONAL, name: long }])
 
@@ -266,8 +266,7 @@ describe('the two parts of New note', () => {
     expect(opener()).toHaveAttribute('aria-haspopup', 'dialog')
     expect(opener()).toHaveAttribute('aria-expanded', 'false')
     expect(opener()).toHaveAttribute('translate', 'no')
-    const name = within(opener()).getByText(long)
-    expect(name).toHaveClass('truncate', 'max-w-[10rem]', 'max-md:hidden')
+    expect(opener()).not.toHaveTextContent(long)
   })
 
   it('keeps both parts 44px tall on phones and on touch, 40px with a mouse, and both in one group', () => {
@@ -344,7 +343,7 @@ describe('the notebook list of the split button', () => {
     expect(useNotebookStore.getState().activeListId).toBe('personal')
     expect(title()).toHaveValue('Untitled')
     expect(title()).toHaveFocus()
-    expect(screen.getByRole('combobox', { name: 'Notebook' })).toHaveValue('work')
+    expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
   })
 
   // The sidebar keeps the name after a refused create. That is the sidebar's business: a note

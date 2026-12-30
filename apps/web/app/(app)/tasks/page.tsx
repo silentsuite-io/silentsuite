@@ -1,8 +1,9 @@
 'use client'
 
+import { CreateButton } from '@/app/components/CreateButton'
 import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, Plus, AlignLeft, Pencil, List, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
+import { Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, AlignLeft, Pencil, List, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { changedSinceOpened } from '@/app/lib/changed-since-opened'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
@@ -1649,11 +1650,18 @@ export default function TasksPage() {
       )}
 
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          {!isAndroidBundle && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('tasks')}</h2>}
-        </div>
-        {phone ? (
+      <div className="flex items-center justify-end gap-2 empty:hidden">
+        {!isAndroidBundle && !isLoading && !isEmpty && (
+          <input
+            type="search"
+            value={taskQuery}
+            onChange={(e) => setTaskQuery(e.target.value)}
+            aria-label={taskText('search')}
+            placeholder={taskText('search')}
+            className="min-w-0 flex-1 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
+          />
+        )}
+        {phone && isAndroidBundle ? (
           <MobileAddButton
             label={taskText('newTask')}
             onClick={() => setShowDialog(true)}
@@ -1661,31 +1669,17 @@ export default function TasksPage() {
             title={createTitle}
           />
         ) : (
-          <button
+          <CreateButton
+            label={taskText('newTask')}
             onClick={() => setShowDialog(true)}
             disabled={!canWrite}
-            className={`flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 max-md:min-h-[44px] text-sm font-medium text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 ${!canWrite ? 'opacity-50 cursor-not-allowed' : 'hover:bg-emerald-800'}`}
             title={createTitle}
-          >
-            <Plus className="h-4 w-4" />
-            {taskText('newTask')}
-          </button>
+          />
         )}
       </div>
 
       {/* Quick add */}
       <TaskQuickAdd />
-
-      {!isAndroidBundle && !isLoading && !isEmpty && (
-        <input
-          type="search"
-          value={taskQuery}
-          onChange={(e) => setTaskQuery(e.target.value)}
-          aria-label={taskText('search')}
-          placeholder={taskText('search')}
-          className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
-        />
-      )}
 
       {/* Content */}
       {isLoading ? (
