@@ -1290,7 +1290,7 @@ final class CalendarTests: AppTestCase {
         let visit = event("Studio visit", in: app)
         XCTAssertTrue(visit.waitForExistence(timeout: 5))
         visit.click()
-        XCTAssertTrue(text("Connected event · View only", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(connectedHeading(in: app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(titleField(app).isEnabled)
         XCTAssertFalse(app.buttons["Save"].exists)
         XCTAssertFalse(app.buttons["Delete"].exists)

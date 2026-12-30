@@ -5,12 +5,22 @@ import XCTest
 /// walk needs "Keyboard navigation" of System Settings, which native-macos.yml turns on: without it
 /// the Tab key only goes to text fields and lists.
 final class KeyboardTests: AppTestCase {
+    // The audit walks a filtered hierarchy. For a known target, read AppKit's
+    // actual focused element even if a layout group wasn't parsed by the walk.
+    private func responders() -> [String] {
+        XCUIApplication().debugDescription.split(separator: "\n").compactMap { line in
+            guard line.contains(", Keyboard Focused"), !line.contains(", Disabled"),
+                  !line.contains("Window (Main)"), !line.contains("Application, ") else { return nil }
+            return String(line)
+        }
+    }
+
     private func waitForFocus(_ id: String, path: [String] = [], file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(5)
         repeat {
-            if controls().contains(where: { $0.hasFocus && $0.text.contains(id) }) { return }
+            if responders().contains(where: { $0.contains(id) }) { return }
         } while Date() < deadline
-        let actual = controls().filter(\.hasFocus).map(\.text)
+        let actual = responders()
         XCTFail("Expected keyboard focus on \(id), found \(actual). Focus visited \(path)", file: file, line: line)
     }
 
@@ -640,15 +650,13 @@ final class KeyboardTests: AppTestCase {
     }
 
     private func tabToControl(_ id: String, in app: XCUIApplication) {
-        var snapshot = controls()
         var path: [String] = []
-        for _ in 0..<tabLimit(snapshot) {
-            let focused = snapshot.filter(\.hasFocus)
-            if focused.contains(where: { $0.text.contains(id) }) { return }
-            path += focused.map(\.text)
+        for _ in 0..<tabLimit(controls()) {
+            var focused = responders()
+            if focused.isEmpty { focused = responders() }
+            if focused.contains(where: { $0.contains(id) }) { return }
+            path += focused
             app.typeKey(.tab, modifierFlags: [])
-            snapshot = controls()
-            if !snapshot.contains(where: \.hasFocus) { snapshot = controls() }
         }
         waitForFocus(id, path: path)
     }

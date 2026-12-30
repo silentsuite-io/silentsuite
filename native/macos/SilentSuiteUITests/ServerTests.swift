@@ -1010,9 +1010,14 @@ final class ServerTests: AppTestCase {
 
     /// test/run.mjs checks the resulting calendar files, including the exact original UNTIL time.
     func testVerifyStoredPatterns() throws {
-        _ = try setting("PATTERN_USER")
+        let owner = try setting("PATTERN_USER")
         let app = launch()
         try signIn(app, user: "PATTERN_USER")
+        XCTAssertTrue(app.buttons["Settings"].firstMatch.waitForExistence(timeout: 30))
+        isolatedOwner = owner
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(app.buttons["Today"].waitForExistence(timeout: 10))
+        app.buttons["Today"].click()
         let pattern = app.staticTexts["repeat-pattern"]
         let single = app.windows.buttons["Only This Event"].firstMatch
         let all = app.windows.buttons["All Events"].firstMatch

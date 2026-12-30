@@ -55,7 +55,11 @@ struct NoteLinks: View {
     @State private var unsent: [String: String] = [:]
     @State private var failed: Request?
     @State private var rows: [Row] = []
-    @State private var picking = false
+    private struct Selection: Identifiable {
+        let id = UUID()
+        let key: Request
+    }
+    @State private var selection: Selection?
     @State private var query = ""
     @State private var selected: Set<String> = []
     @FocusState private var searching: Bool
@@ -127,7 +131,7 @@ struct NoteLinks: View {
         else { rows.removeAll { !$0.linked } }
         if !sameRecord || displayed?.source != key.source { unsent = [:] }
         displayed = key
-        picking = false
+        selection = nil
         selected = []
         query = ""
         guard !key.offline else { return }
@@ -205,7 +209,7 @@ struct NoteLinks: View {
         if action == .link {
             unsent = Dictionary(uniqueKeysWithValues: choices.map { ($0.id, $0.revision) })
         }
-        picking = false
+        selection = nil
         Task {
             defer {
                 refresh += 1
@@ -256,7 +260,7 @@ struct NoteLinks: View {
         query = ""
         selected = Set(rows.filter { !$0.linked && unsent[$0.id] == $0.revision }.map(\.id))
         unsent = [:]
-        picking = true
+        selection = Selection(key: key)
     }
 
     private func content(_ key: Request) -> some View {
@@ -318,15 +322,15 @@ struct NoteLinks: View {
             rows = []
             query = ""
             selected = []
-            picking = false
+            selection = nil
         }
         .onChange(of: model.sync?.lastSynced) {
             // A private link can change without either endpoint changing.
-            if !picking && !state.changingNoteLinks { refresh += 1 }
+            if selection == nil && !state.changingNoteLinks { refresh += 1 }
         }
-        .sheet(isPresented: $picking) {
-            if key == request, loaded == key, picking {
-                picker(key)
+        .sheet(item: $selection) { choice in
+            if choice.key == request, loaded == choice.key {
+                picker(choice.key)
             }
         }
     }
@@ -405,7 +409,7 @@ struct NoteLinks: View {
             }
             HStack {
                 Spacer()
-                Button { picking = false } label: { Text(language.text("links.cancel")) }
+                Button { selection = nil } label: { Text(language.text("links.cancel")) }
                     .keyboardShortcut(.cancelAction).buttonStyle(WebButton())
                 Button { perform(.link, key, chosen) } label: {
                     Text(language.text(chosen.count == 1 ? "Link 1 contact" : "Link \(chosen.count) contacts"))

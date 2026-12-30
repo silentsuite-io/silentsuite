@@ -316,6 +316,13 @@ class AppTestCase: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", text, text)).firstMatch
     }
 
+    // macOS may report the heading as a group rather than a static text element.
+    func connectedHeading(in app: XCUIApplication) -> XCUIElement {
+        let title = "Connected event · View only"
+        return app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == 'event-heading' AND (value == %@ OR label == %@)", title, title)).firstMatch
+    }
+
     func pick(_ choice: String, from picker: String, in app: XCUIApplication) {
         if picker.hasPrefix("event-reminder") { revealEditorControl(app.popUpButtons[picker], in: app) }
         app.popUpButtons[picker].click()

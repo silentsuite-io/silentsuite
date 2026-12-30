@@ -789,7 +789,7 @@ final class PictureTests: AppTestCase {
             XCTAssertTrue(visit.waitForExistence(timeout: 5))
             take("calendar-connected", width: width)
             visit.click()
-            XCTAssertTrue(text("Connected event · View only", in: app).waitForExistence(timeout: 5))
+            XCTAssertTrue(connectedHeading(in: app).waitForExistence(timeout: 5), app.debugDescription)
             take("calendar-connected-event", width: width)
             app.buttons["Done"].click()
             XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))

@@ -25,7 +25,12 @@ struct IncomingInvitations: View {
         let invitation: ReceivedInvitation
     }
 
-    @State private var review: Review?
+    // The sheet may open before the parent redraws. Its actions need the live review ID.
+    @MainActor @Observable
+    private final class Presentation {
+        var review: Review?
+    }
+    @State private var sheets = Presentation()
     @State private var consumed = false
 
     private var language: AppLanguage { state.language }
@@ -41,6 +46,7 @@ struct IncomingInvitations: View {
     }
 
     var body: some View {
+        @Bindable var presentation = sheets
         VStack(alignment: .leading, spacing: 12) {
             Text(language.text(items.count == 1 ? "sharing.incoming" : "Invitations for you (\(items.count))"))
                 .line(.sm, .semibold).accessibilityAddTraits(.isHeader)
@@ -55,20 +61,20 @@ struct IncomingInvitations: View {
         }
         // A routine sync does not replace the reviewed snapshot. Keep the comparison
         // visible, but require idle sync again both at confirmation and at dispatch.
-        .onChange(of: active) { if !active { review = nil } }
-        .sheet(item: $review) { entry in
+        .onChange(of: active) { if !active { sheets.review = nil } }
+        .sheet(item: $presentation.review) { entry in
             let item = entry.invitation
-            if active, review?.id == entry.id {
+            if active, sheets.review?.id == entry.id {
                 if item.canAccept, let kind = item.kind {
                     SenderReview(invitation: item, language: language,
                                  access: kindName(kind) + " · " + role(item.role), ready: ready,
-                                 close: { review = nil }, accept: {
-                                     guard review?.id == entry.id else { return }
+                                 close: { sheets.review = nil }, accept: {
+                                     guard sheets.review?.id == entry.id else { return }
                                      answer(item, accept: true)
                                  })
                 } else if let warning = declineWarning(item) {
-                    SharingWarning(language: language, warning: warning, cancel: { review = nil }, confirm: {
-                        guard review?.id == entry.id else { return }
+                    SharingWarning(language: language, warning: warning, cancel: { sheets.review = nil }, confirm: {
+                        guard sheets.review?.id == entry.id else { return }
                         answer(item, accept: false)
                     }, canConfirm: ready)
                 }
@@ -116,9 +122,9 @@ struct IncomingInvitations: View {
             Spacer(minLength: 4)
             if item.issue != .ambiguous {
                 Button {
-                    guard ready, review == nil else { return }
+                    guard ready, sheets.review == nil else { return }
                     if item.issue != nil {
-                        review = Review(invitation: item)
+                        sheets.review = Review(invitation: item)
                     } else {
                         answer(item, accept: false)
                     }
@@ -131,8 +137,8 @@ struct IncomingInvitations: View {
             }
             if item.canAccept {
                 Button {
-                    guard ready, review == nil else { return }
-                    review = Review(invitation: item)
+                    guard ready, sheets.review == nil else { return }
+                    sheets.review = Review(invitation: item)
                 } label: {
                     Text(language.text("sharing.review"))
                 }
@@ -147,13 +153,13 @@ struct IncomingInvitations: View {
     private func answer(_ item: ReceivedInvitation, accept: Bool) {
         guard ready, items.contains(item), item.issue != .ambiguous else { return }
         if accept {
-            guard item.canAccept, review?.invitation == item else { return }
+            guard item.canAccept, sheets.review?.invitation == item else { return }
         } else if item.issue != nil {
-            guard declineWarning(item) != nil, review?.invitation == item else { return }
-        } else if review != nil { return }
+            guard declineWarning(item) != nil, sheets.review?.invitation == item else { return }
+        } else if sheets.review != nil { return }
         // Each read replaces the core checks. Retire this snapshot before yielding, even on failure.
         consumed = true
-        review = nil
+        sheets.review = nil
         let owner = model.preferences
         state.sendingInvitation = true
         Task {
