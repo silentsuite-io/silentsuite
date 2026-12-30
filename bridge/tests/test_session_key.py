@@ -26,6 +26,7 @@ ALICE = "alice@example.com"
 BOB = "bob@example.com"
 SERVER = "https://server.test"
 SESSION = "synthetic-alice-session-blob"
+DESKTOP = session_key._desktop  # conftest turns it off for every test
 BOB_SESSION = "synthetic-bob-session-blob"
 
 
@@ -160,6 +161,87 @@ def test_malformed_settings_leave_the_switch_off(data_dir, creds_path, keyring):
     assert session_key.enabled() is False
     assert stored(creds_path) == SESSION
     assert keyring.calls == []
+
+
+# ---------------------------------------------------------------------------
+# New desktop install: the first sign-in turns it on
+# ---------------------------------------------------------------------------
+
+
+def saved_settings(data_dir):
+    path = data_dir / "settings.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+@pytest.fixture()
+def desktop(monkeypatch):
+    monkeypatch.setattr(session_key, "_desktop", lambda: True)
+
+
+def test_first_sign_in_of_a_new_desktop_install_is_sealed_and_stays_on(desktop, data_dir, creds_path, keyring):
+    (data_dir / "settings.json").write_text(json.dumps({"syncInterval": 900}))
+    creds = write_legacy(creds_path, {ALICE: SESSION})
+
+    assert saved_settings(data_dir) == {"syncInterval": 900, session_key.SETTING: True}
+    assert restore_session(stored(creds_path)) == SESSION
+    creds.set_etebase(BOB, BOB_SESSION, SERVER)
+    creds.save()
+    assert session_key.is_sealed(stored(creds_path, BOB))
+    session_key.migrate(Credentials(str(creds_path)))
+    assert_invariant(creds_path, keyring)
+    assert session_key.status() == "on"
+
+
+def test_an_existing_install_keeps_the_older_format_also_at_a_new_sign_in(desktop, data_dir, creds_path, keyring):
+    creds_path.write_text(json.dumps({"users": {ALICE: {"storedSession": SESSION, "serverUrl": SERVER}}}))
+    write_legacy(creds_path, {ALICE: "synthetic-next", BOB: BOB_SESSION})
+    # Signed out of everything: the file stays, so this is no new install either.
+    creds_path.write_text(json.dumps({"users": {}}))
+    write_legacy(creds_path, {ALICE: SESSION})
+
+    assert stored(creds_path) == SESSION
+    assert saved_settings(data_dir) is None
+    assert keyring.calls == []
+
+
+def test_a_saved_choice_and_an_unreadable_one_are_kept(desktop, data_dir, creds_path, keyring):
+    for settings in (json.dumps({session_key.SETTING: False}), "{not json"):
+        (data_dir / "settings.json").write_text(settings)
+        write_legacy(creds_path, {ALICE: SESSION})
+        assert stored(creds_path) == SESSION
+        assert (data_dir / "settings.json").read_text() == settings
+        creds_path.unlink()
+    assert keyring.calls == []
+
+
+@pytest.mark.parametrize("failure", ["locked", "fail_set", "drop_writes"])
+def test_a_store_that_does_not_work_leaves_a_new_install_off(desktop, failure, data_dir, creds_path, keyring):
+    setattr(keyring, failure, True)
+    write_legacy(creds_path, {ALICE: SESSION})
+
+    assert stored(creds_path) == SESSION
+    assert saved_settings(data_dir) is None
+    assert session_key.status() == "off"
+
+
+def test_a_choice_that_cannot_be_saved_leaves_no_key(desktop, data_dir, creds_path, keyring, monkeypatch):
+    def refuse(_settings):
+        raise OSError("synthetic")
+
+    monkeypatch.setattr(config, "save_settings", refuse)
+    write_legacy(creds_path, {ALICE: SESSION})
+
+    assert stored(creds_path) == SESSION
+    assert session_keys(keyring) == {}
+
+
+def test_a_server_without_a_display_is_no_desktop(monkeypatch):
+    for name in ("DISPLAY", "WAYLAND_DISPLAY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(session_key.sys, "platform", "linux")
+    assert DESKTOP() is False
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    assert DESKTOP() is True
 
 
 # ---------------------------------------------------------------------------

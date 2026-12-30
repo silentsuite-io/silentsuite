@@ -197,7 +197,7 @@ Semantics:
 
 ## Sign-in key (Experimental)
 
-Off by default. Turn on **Sign-in key** under Experimental in the dashboard, or set `"sessionKeyProtection": true` in `settings.json`. At the next start the Bridge encrypts each saved sign-in with a random key kept in the operating system credential store (Secret Service, macOS Keychain or Windows Credential Manager), so a copy of the data folder no longer opens the account. New sign-ins use the key right away.
+On for new desktop installs whose credential store works, off for installs that were signed in before. Turn on **Sign-in key** under Experimental in the dashboard, or set `"sessionKeyProtection": true` in `settings.json`. At the next start the Bridge encrypts each saved sign-in with a random key kept in the operating system credential store (Secret Service, macOS Keychain or Windows Credential Manager), so a copy of the data folder no longer opens the account. New sign-ins use the key right away.
 
 - Headless and Docker installs without a credential store: set `SILENTSUITE_SESSION_KEY_FILE` to a file outside the data folder that holds a base64-encoded 32-byte key (for example `openssl rand -base64 32`, mounted as a Docker secret). Setting the variable turns the feature on; after changing or removing it, or setting it while the credential store holds the key, sign in again. `--install-autostart` does not capture it.
 - If the credential store is unavailable, sign-ins stay in the older format and the dashboard and log say so. A locked store pauses that account until it is unlocked; a missing key asks you to sign in again.

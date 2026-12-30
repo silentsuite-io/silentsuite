@@ -37,6 +37,14 @@ def fresh_rendered_uids(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_desktop(monkeypatch):
+    """No test sign-in may reach this computer's credential store. See session_key._desktop."""
+    from silentsuite_bridge import session_key
+
+    monkeypatch.setattr(session_key, "_desktop", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def fresh_registry(monkeypatch):
     """Isolate the global ListenerRegistry per test.
 

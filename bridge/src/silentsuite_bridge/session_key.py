@@ -1,9 +1,10 @@
-"""Opt-in storage key for saved account sessions and their refresh grants.
+"""Storage key for saved account sessions and their refresh grants.
 
 A stored session is sealed under a random key kept outside the data folder: the
 operating system credential store, or an operator-provided key file on headless
 installs. See docs/security/bridge-session-storage-key.md for the migration and
-failure rules. With the switch off nothing here touches the credential store.
+failure rules. A new desktop install starts with the switch on; with it off nothing
+here touches the credential store.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import binascii
 import hashlib
 import logging
 import os
+import sys
 import threading
 
 from cryptography.exceptions import InvalidTag
@@ -83,6 +85,36 @@ def _switch() -> bool | None:
         return config.read_settings_strict().get(SETTING) is True
     except (config.SettingsFileError, OSError):
         return None
+
+
+def _desktop() -> bool:
+    """Whether someone can unlock a credential store here. Servers and containers choose for themselves."""
+    return sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def _seal_first_sign_in(session: str, creds_path: str, username: str) -> str | None:
+    """Turn the switch on with the first sign-in of a new desktop install, or None to leave it off.
+
+    Only without a credentials file, which every earlier sign-in leaves behind, and without a saved
+    choice. The key is saved and read back first, so a store that does not work changes nothing.
+    """
+    if not _desktop() or os.path.exists(creds_path):
+        return None
+    try:
+        if SETTING in config.read_settings_strict():
+            return None
+        sealed = seal(session, creds_path, username)
+    except (SessionKeyError, config.SettingsFileError, OSError):
+        reset_cache()  # The switch stays off, so the store's failure is nothing to report.
+        return None
+    try:
+        config.save_settings({SETTING: True})
+    except config.SettingsDurabilityError:
+        pass  # Saved. If a power loss undoes it, the next start restores the older format.
+    except (config.SettingsFileError, OSError):
+        _delete(sealed.split(".")[1])
+        return None
+    return sealed
 
 
 def enabled() -> bool:
@@ -272,7 +304,7 @@ def unseal(value: str, kind: str = SESSION) -> str:
 
 
 def protect(session: str, creds_path: str, username: str, replaced=None) -> str:
-    """Seal a new session when the switch is on; otherwise keep the older format.
+    """Seal a new session when the switch is on or this is a new desktop install; else keep the older format.
 
     With unreadable settings it takes the form of the session it replaces.
     """
@@ -283,7 +315,8 @@ def protect(session: str, creds_path: str, username: str, replaced=None) -> str:
         logger.warning(_UNREADABLE)
         want = is_sealed(replaced)
     if not want:
-        return session
+        first = None if replaced else _seal_first_sign_in(session, creds_path, username)
+        return first or session
     try:
         return seal(session, creds_path, username)
     except SessionKeyError:

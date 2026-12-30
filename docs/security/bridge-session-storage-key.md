@@ -1,7 +1,7 @@
 # Bridge: keychain-held storage key for the account session
 
 - Date: 2026-12-19
-- Status: Accepted, Experimental and off by default
+- Status: Accepted. On for new desktop installs, off for existing ones, servers and Docker
 - Scope: `bridge/` only. The local cache (`bridge_data.db`) already stores Etebase
   ciphertext; this note covers the session that opens it.
 
@@ -22,7 +22,13 @@ operating system credential store. Bridge already uses that store for external c
 
 ### Switch
 
-New behavior is opt-in and off by default:
+The first sign-in of a new desktop install turns the switch on and saves it in `settings.json`. New
+means that there is no `credentials.json` and no saved choice. Desktop means macOS, Windows, or Linux
+with a display. The key is saved and read back first; if that fails, the switch stays off and nothing
+is written. Existing installs keep what they have, also when it is off without a saved choice, because
+an unattended Bridge could otherwise stop at a locked store after an update.
+
+Everyone else opts in:
 
 - `settings.json`: `"sessionKeyProtection": true`, shown as **Sign-in key** in the dashboard's
   Experimental card, or
