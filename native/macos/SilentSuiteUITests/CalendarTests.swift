@@ -34,6 +34,39 @@ final class CalendarTests: AppTestCase {
         assertFullMonthRow(app)
     }
 
+    func testSixWeekMonthFitsAndOverflowOpensTheWeek() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        // August begins on Saturday. Lisbon, Late train and Stand-up share Friday the 14th.
+        app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-08-14T10:05"
+        app.launchEnvironment["SILENTSUITE_DEMO_ZONE"] = "Europe/Berlin"
+        app.launchArguments = ["--demo", "--narrow-window"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Month"].waitForExistence(timeout: 30))
+        if app.buttons["Collapse sidebar"].exists { app.buttons["Collapse sidebar"].click() }
+        app.buttons["Month"].click()
+        let more = app.buttons["month-more"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        XCTAssertEqual(more.label, "Show week, 1 more event")
+        let today = app.descendants(matching: .any)["month-today"].firstMatch.frame
+        XCTAssertLessThan(today.maxX, more.frame.minX)
+        let train = event("Late train", in: app).frame
+        XCTAssertLessThan(more.frame.maxY, train.minY)
+        XCTAssertLessThanOrEqual(train.minX, more.frame.midX)
+        XCTAssertGreaterThanOrEqual(train.maxX, more.frame.midX)
+        let dates = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier IN %@", ["month-day", "month-today"])).allElementsBoundByIndex
+        XCTAssertEqual(dates.count, 42)
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(dates.allSatisfy { !$0.frame.isEmpty && window.contains($0.frame) })
+        screenshot(app, "month-six-weeks")
+        more.click()
+        XCTAssertTrue(app.descendants(matching: .any)["week-today"].firstMatch.waitForExistence(timeout: 5))
+        for title in ["Lisbon", "Late train", "Stand-up"] {
+            XCTAssertTrue(event(title, in: app).waitForExistence(timeout: 5), title)
+        }
+    }
+
     func testMonthYearPicker() {
         continueAfterFailure = false
         let app = XCUIApplication()

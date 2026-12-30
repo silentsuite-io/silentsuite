@@ -98,7 +98,6 @@ struct GridEventStyle: ButtonStyle {
 
 /// One bar per occurrence per week, even when the core returns it in several days.
 struct EventBar: Identifiable {
-    static let monthPitch: CGFloat = 30
     let event: DayEvent
     let first: Int
     var last: Int
@@ -147,6 +146,10 @@ struct EventBars: View {
     let state: WindowState
     let days: [Date]
     let month: Bool
+    var density: MonthDensity = .regular
+
+    private var compact: Bool { month && density == .compact }
+    private var chipHeight: CGFloat { compact ? 17 : 22 }
 
     var body: some View {
         GeometryReader { proxy in
@@ -168,10 +171,10 @@ struct EventBars: View {
                         }
                         Text(verbatim: event.gridTitle)
                     }
-                    .font(Inter.font(month ? 11.68 : 12, month ? .medium : .semibold))
-                    .padding(.leading, month ? 9 : left ? 4 : 8)
-                    .padding(.trailing, month ? 8 : 4)
-                    .frame(width: max(1, length), height: month ? 22 : 20, alignment: .leading)
+                    .font(Inter.font(month ? (compact ? 10.88 : 11.68) : 12, month ? .medium : .semibold))
+                    .padding(.leading, month ? (compact ? 7 : 9) : left ? 4 : 8)
+                    .padding(.trailing, month ? (compact ? 6 : 8) : 4)
+                    .frame(width: max(1, length), height: month ? chipHeight : 20, alignment: .leading)
                 }
                 .buttonStyle(GridEventStyle(event: event, kind: month ? .month : left ? .continuation : .allDay))
                 .overlay(alignment: .leading) {
@@ -190,10 +193,7 @@ struct EventBars: View {
 
     private func top(of bar: EventBar) -> CGFloat {
         guard month else { return CGFloat(bar.row * 22) }
-        // A continuation in the cell above leaves a 24-point placeholder.
-        // Limit the adjustment to one gap so dense stacks can never overlap.
-        let above = bars.contains { $0.first < bar.first && $0.last >= bar.first && $0.row == bar.row - 1 }
-        return 2 + CGFloat(bar.row) * EventBar.monthPitch - (above ? EventBar.monthPitch - 24 : 0)
+        return CGFloat(bar.row) * density.pitch + (compact ? 0 : 2)
     }
 
     private var tip: some View {
