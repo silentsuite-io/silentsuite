@@ -1634,6 +1634,7 @@
     "collections": "Collections",
     "noCollections": "You don’t have any collections you can share.",
     "selectAll": "Select all",
+    "notebookHistory": "People you invite to a notebook can also read deleted notes and earlier versions of notes.",
     "alreadyShared": "already shared"
   },
   "SettingsNavigation": {

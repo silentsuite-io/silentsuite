@@ -842,6 +842,9 @@ export default function SharingSettingsPage() {
               access: t(pendingShare.accessLevel),
             })}
           </p>
+          {pendingShare.items.some(({ card }) => card.type === 'notes') && (
+            <p>{t('notebookHistory')}</p>
+          )}
           {pendingShare.items.length > 1 && (
             <p className="max-h-24 overflow-y-auto text-[rgb(var(--foreground))]">
               {joinNames(t, Array.from(distinctLabels(t, pendingShare.items.map((item) => item.card)).values()))}

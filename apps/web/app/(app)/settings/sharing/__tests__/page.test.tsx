@@ -344,6 +344,7 @@ describe('SharingSettingsPage invite fingerprint confirmation', () => {
 
     expect(within(dialog).getByText(displayedFingerprint(key))).toBeInTheDocument()
     expect(within(dialog).getByText(`Sharing Team ${type} with friend@example.com as Read/write.`)).toBeInTheDocument()
+    expect(Boolean(within(dialog).queryByText(/deleted notes and earlier versions/))).toBe(type === 'notes')
     expect(within(dialog).getByText(/Settings → Security → Account fingerprint/)).toBeInTheDocument()
     expect(within(dialog).getByText(/username is supplied by the server and is not verified/i)).toBeInTheDocument()
     expect(invitationManager.fetchUserProfile).toHaveBeenCalledWith('friend@example.com')

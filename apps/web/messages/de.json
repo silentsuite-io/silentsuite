@@ -1634,6 +1634,7 @@
     "collections": "Sammlungen",
     "noCollections": "Du hast keine Sammlungen, die du teilen kannst.",
     "selectAll": "Alle auswählen",
+    "notebookHistory": "Wer eine Einladung zu einem Notizbuch erhält und annimmt, kann auch gelöschte Notizen und frühere Fassungen lesen.",
     "alreadyShared": "bereits geteilt"
   },
   "SettingsNavigation": {
