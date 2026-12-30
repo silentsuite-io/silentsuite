@@ -3552,12 +3552,18 @@ Check 'connected calendar visibility is shared with the sidebar and hidden on lo
         -not (Find-Name 'Show Studio') -and -not (Find-Name 'Hide Studio')) 'lock conceals even hidden provider names'
 }
 
-Check 'encrypted calendar freshness and visibility on an own server' {
+function Open-ReplicaCalendar([switch] $Forget) {
     Log-Out
     Invoke-Element (Wait-Id 'AdvancedSettings')
     Set-Text 'ServerField' 'https://sync.example.org'
+    if ($Forget) { Switch-To 'RememberBox' $false }
     Send-Name 'replica'
     Wait-Event 'Stand-up' | Out-Null
+    Wait-For 'replica has synced' { (Get-Sync) -like 'Synced *' } | Out-Null
+}
+
+Check 'encrypted calendar freshness and visibility on an own server' {
+    Open-ReplicaCalendar
     $workshop = Wait-Name 'Workshop' $types::CheckBox
     $archive = Wait-Name 'Archive' $types::CheckBox
     Assert ($workshop.Current.HelpText -like 'Last confirmed exchange *2026*:* · View only') 'active replica shows the exchange date and time'
@@ -3568,16 +3574,103 @@ Check 'encrypted calendar freshness and visibility on an own server' {
     $paused = Wait-Id "$($archiveId)Proposal1"
     Assert ($conflict.Current.Name -like 'Design review · update · Conflict*Location · Proposed Room 2 · Provider Room 1') 'Workshop shows the proposed and confirmed values together'
     Assert ($paused.Current.Name -like 'Design review · update · Paused*Location · Proposed Room 2') 'Archive pause overrides conflict without hiding the proposal'
+    Assert (-not (Find-Id "$($archiveId)Proposal1Keep") -and -not (Find-Id "$($archiveId)Proposal1Apply")) 'paused mirror has no choices'
+    $keep = Wait-Id "$($workshopId)Proposal1Keep"
+    $apply = Wait-Id "$($workshopId)Proposal1Apply"
+    Assert ($keep.Current.Name -eq 'Keep provider version' -and $apply.Current.Name -eq 'Apply my change') 'two choices outside the checkbox'
     $workshop.SetFocus()
     Send ' '
     Wait-Name 'Show Workshop' $types::Button | Out-Null
     Assert (-not (Test-On $workshopId) -and (Test-On $archiveId)) 'keyboard hides only Workshop'
     Invoke-Element (Wait-Name 'Show Workshop' $types::Button)
     Wait-For 'sidebar restores Workshop above search' { Test-On $workshopId } | Out-Null
+    $workshop.SetFocus()
+    Send '{TAB}'
+    Assert ($keep.Current.HasKeyboardFocus) 'Keep follows the checkbox'
+    Invoke-Element (Wait-Name 'Hide Archive' $types::Button)
+    Wait-For 'list refresh keeps proposal focus' { -not (Test-On $archiveId) -and $keep.Current.HasKeyboardFocus } | Out-Null
+    Send '{ENTER}'
+    Wait-Name 'Keep provider version?' | Out-Null
+    Wait-Name 'Discard proposal' $types::Button | Out-Null
+    Send '{ENTER}'
+    Wait-For 'default cancel restores Keep focus' { $keep.Current.HasKeyboardFocus } | Out-Null
+    Send '{TAB}'
+    Assert ($apply.Current.HasKeyboardFocus) 'Apply follows Keep'
+    Send ' '
+    Wait-Name 'Apply my change?' | Out-Null
+    Wait-Name 'Queue change' $types::Button | Out-Null
+    Send '{ESC}'
+    Wait-For 'Escape restores Apply focus without submitting' { $apply.Current.HasKeyboardFocus } | Out-Null
+    Assert ($conflict.Current.Name -like '*Proposed Room 2 · Provider Room 1') 'cancel keeps the proposal'
     Switch-Account 'connected'
     Wait-Event 'Stand-up' | Out-Null
     Wait-Name 'Studio' $types::CheckBox | Out-Null
     Assert (-not (Find-Id "$($workshopId)Proposal1") -and -not (Find-Id "$($archiveId)Proposal1")) 'account change removes both proposals'
+    Assert (-not (Find-Name 'Keep provider version') -and -not (Find-Name 'Apply my change')) 'hosted counts never offer replica choices'
+}
+
+function Wait-ReplicaConfirmation([string] $Effect) {
+    $expected = "$Effect Workshop Design review · update · Conflict Location · Proposed Room 2 · Provider Room 1"
+    Wait-For 'confirmation shows the effect and the exact comparison' {
+        Search ([Windows.Automation.Condition]::TrueCondition) |
+            Where-Object { ($_.Current.Name -replace '\s+', ' ') -eq $expected } | Select-Object -First 1
+    } | Out-Null
+}
+
+Check 'Keep discards just the selected proposal' {
+    Open-ReplicaCalendar
+    $id = (Wait-Name 'Workshop' $types::CheckBox).Current.AutomationId
+    $paused = (Wait-Name 'Archive' $types::CheckBox).Current.AutomationId
+    Invoke-Element (Wait-Id "${id}Proposal1Keep")
+    Wait-ReplicaConfirmation "Only this proposal will be discarded. The provider’s event will stay unchanged."
+    (Wait-Name 'Discard proposal' $types::Button).SetFocus()
+    Send ' '
+    Wait-For 'only the active proposal disappears' {
+        -not (Find-Id "${id}Proposal1") -and (Find-Id "${paused}Proposal1") -and (Find-Id $id).Current.IsEnabled
+    } | Out-Null
+    Assert ((Test-On $id) -and -not (Find-Id "${id}Proposal1Keep") -and -not (Find-Id "${id}Proposal1Apply")) 'Workshop remains visible with no replay'
+}
+
+Check 'Apply queues one change and retires both choices' {
+    Open-ReplicaCalendar
+    $id = (Wait-Name 'Workshop' $types::CheckBox).Current.AutomationId
+    Invoke-Element (Wait-Id "${id}Proposal1Apply")
+    Wait-ReplicaConfirmation "This will queue your changes for the provider and replace this proposal."
+    Invoke-Element (Wait-Name 'Queue change' $types::Button)
+    Wait-For 'only the queued proposal is left' {
+        (Find-Id "${id}Proposal1").Current.Name -eq 'Design review · update · Waiting for provider' -and (Find-Id $id).Current.IsEnabled
+    } | Out-Null
+    Assert ((Test-On $id) -and -not (Find-Id "${id}Proposal1Keep") -and -not (Find-Id "${id}Proposal1Apply") -and
+        -not (Find-Id "${id}Proposal2")) 'one queued change without a second action'
+}
+
+Check 'proposal choices require a stored session and an empty queue' {
+    Open-ReplicaCalendar -Forget
+    $id = (Wait-Name 'Workshop' $types::CheckBox).Current.AutomationId
+    Wait-Id "${id}Proposal1" | Out-Null
+    Assert (-not (Find-Id "${id}Proposal1Keep") -and -not (Find-Id "${id}Proposal1Apply")) 'unstored account can only inspect'
+    Open-ReplicaCalendar
+    $id = (Wait-Name 'Workshop' $types::CheckBox).Current.AutomationId
+    Wait-Id "${id}Proposal1Apply" | Out-Null
+    New-Event 'unconfirmed'
+    Wait-Closed
+    Wait-Id 'WaitingButton' | Out-Null
+    Wait-For 'pending local edit blocks both choices' {
+        (Find-Id "${id}Proposal1") -and -not (Find-Id "${id}Proposal1Keep") -and -not (Find-Id "${id}Proposal1Apply")
+    } | Out-Null
+}
+
+Check 'locking dismisses a proposal confirmation' {
+    Open-ReplicaCalendar
+    $id = (Wait-Name 'Workshop' $types::CheckBox).Current.AutomationId
+    New-Event 'locked later'
+    Wait-Closed
+    Invoke-Element (Wait-Id "${id}Proposal1Apply")
+    Wait-Name 'Queue change' $types::Button | Out-Null
+    Wait-Name 'Connect to the internet to see your data.' | Out-Null
+    Wait-For 'no private comparison or action after lock' {
+        -not (Find-Id $id) -and -not (Find-Name 'Queue change') -and -not (Find-Id "${id}Proposal1")
+    } | Out-Null
 }
 
 Check 'connected calendars use the current account and support keyboard refresh' {

@@ -79,6 +79,7 @@ public sealed partial class MainPage : UserControl
         };
         Unloaded += (_, _) =>
         {
+            CancelPlanningQuestion();
             ClearAccountNotice();
             ClearNoteLinks();
         };
@@ -379,7 +380,9 @@ public sealed partial class MainPage : UserControl
         var status = await core.SyncStatus();
         if (request != syncRequest) return;
         var previous = CopyStatus;
+        var couldReview = PlanningSynced;
         CopyStatus = status;
+        if (couldReview != PlanningSynced && Current is CalendarSection calendar) calendar.ShowProviders();
         if (status.CopyState == OfflineCopy.Locked) checkedConnections = false;
         else if (!checkedConnections && status.Phase == SyncPhase.Idle && status.LastSynced is not null &&
                  session is SessionState.SignedIn { Access: not AccountAccess.Unconfirmed })
@@ -430,7 +433,9 @@ public sealed partial class MainPage : UserControl
         else WelcomePage?.ShowImportAccess();
         var changes = await core.WaitingChanges();
         if (request != syncRequest) return;
+        couldReview = PlanningSynced;
         waiting = changes;
+        if (couldReview != PlanningSynced && Current is CalendarSection currentCalendar) currentCalendar.ShowProviders();
         RefreshNoteLinks(force: ManagedList.SyncFinished(previous, status));
         // The reason can change without a new count or sync phase.
         if (SectionArea.Content is SettingsPage subscription)

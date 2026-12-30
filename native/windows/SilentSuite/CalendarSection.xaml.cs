@@ -37,6 +37,7 @@ public sealed partial class CalendarSection : Section
         };
         DatePickerFlyout.Closed += (_, _) => PickerArrow.Symbol = "chevron-down";
         Results.ItemsSource = results;
+        Loaded += (_, _) => ShowProviders();
         ActualThemeChanged += (_, _) => ShowProviders();
         Month.DayPicked += date =>
         {
@@ -93,6 +94,8 @@ public sealed partial class CalendarSection : Section
     internal bool CanShowProviders => !Page.IsLocked &&
         Page.TaskSession is SessionState.SignedIn { Access: not AccountAccess.Unconfirmed };
 
+    private string? proposalLanguage;
+
     internal void ShowProviders()
     {
         var rows = ProviderRows.Children;
@@ -140,16 +143,16 @@ public sealed partial class CalendarSection : Section
                 {
                     foreach (var proposal in source.Proposals)
                     {
+                        var id = $"ProviderCalendar{index}Proposal{child}";
                         if (child == row.Children.Count)
                         {
-                            var block = new TextBlock
-                            {
-                                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(32, 0, 8, 0)
-                            };
-                            AutomationProperties.SetAutomationId(block, $"ProviderCalendar{index}Proposal{child}");
-                            row.Children.Add(block);
+                            var block = new TextBlock { TextWrapping = TextWrapping.Wrap };
+                            AutomationProperties.SetAutomationId(block, id);
+                            row.Children.Add(new StackPanel { Margin = new Thickness(32, 0, 8, 0), Children = { block } });
                         }
-                        ((TextBlock)row.Children[child++]).Text = ProposalText(proposal);
+                        var group = (StackPanel)row.Children[child++];
+                        ((TextBlock)group.Children[0]).Text = ProposalText(proposal);
+                        ShowChoices(group, box, id, status, proposal);
                     }
                 }
                 while (row.Children.Count > child) row.Children.RemoveAt(row.Children.Count - 1);
@@ -158,8 +161,56 @@ public sealed partial class CalendarSection : Section
             }
         }
         while (rows.Count > index) rows.RemoveAt(rows.Count - 1);
+        proposalLanguage = Page.AppLanguage;
         ProviderArea.MaxHeight = hasProposals ? 208 : 112;
         ProviderArea.Visibility = VisibleIf(index > 0);
+    }
+
+    private void ShowChoices(StackPanel group, CheckBox box, string id, ProviderStatus status, ReplicaProposal proposal)
+    {
+        var eligible = Page.CanReview(status, proposal);
+        // Keep keyboard focus through ordinary refreshes. Never retarget a button to a different review.
+        if (group.Tag is ReplicaReview previous)
+        {
+            if (eligible && proposalLanguage == Page.AppLanguage && ReferenceEquals(previous.Owner, Page.TaskSession)
+                && previous.SameProposal(proposal)) return;
+            group.Children.RemoveAt(1);
+            group.Tag = null;
+        }
+        if (!eligible) return;
+        var review = new ReplicaReview(Page.TaskSession, (string)box.Tag, proposal);
+        group.Tag = review;
+        var choices = new Grid { ColumnSpacing = 8 };
+        choices.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, MaxWidth = 200 });
+        choices.ColumnDefinitions.Add(new ColumnDefinition());
+        group.Children.Add(choices);
+        AddChoice(false);
+        if (proposal.CanApply) AddChoice(true);
+
+        void AddChoice(bool apply)
+        {
+            var label = Page.Translate(apply ? "Apply my change" : "Keep provider version");
+            var button = new Button
+            {
+                Style = (Style)Application.Current.Resources["QuietButton"],
+                HorizontalAlignment = HorizontalAlignment.Left, MinHeight = 28, Padding = new Thickness(2),
+                Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap,
+                    TextDecorations = Windows.UI.Text.TextDecorations.Underline }
+            };
+            AutomationProperties.SetName(button, label);
+            AutomationProperties.SetAutomationId(button, id + (apply ? "Apply" : "Keep"));
+            Grid.SetColumn(button, apply ? 1 : 0);
+            choices.Children.Add(button);
+            button.Click += async (_, _) =>
+            {
+                if (!button.IsLoaded || !ReferenceEquals(group.Tag, review)) return;
+                var details = $"{AutomationProperties.GetName(box)}\n{ProposalText(proposal)}";
+                await Page.ResolveReplica(this, review, details, apply);
+                if (!IsLoaded || !ReferenceEquals(Page.TaskSession, review.Owner) || Page.IsLocked || Page.IsEditing) return;
+                if (button.IsLoaded && ReferenceEquals(group.Tag, review)) button.Focus(FocusState.Keyboard);
+                else if (box.IsLoaded) box.Focus(FocusState.Keyboard);
+            };
+        }
     }
 
     private string ProposalText(ReplicaProposal proposal)

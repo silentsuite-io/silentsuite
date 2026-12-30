@@ -954,7 +954,23 @@ function Take-Replica {
     $archive = Wait-Name 'Archive' $types::CheckBox
     Wait-Id "$($workshop.Current.AutomationId)Proposal1" | Out-Null
     Wait-Id "$($archive.Current.AutomationId)Proposal1" | Out-Null
+    $keep = Wait-Id "$($workshop.Current.AutomationId)Proposal1Keep"
+    $apply = Wait-Id "$($workshop.Current.AutomationId)Proposal1Apply"
+    Wait-For 'both replica choices fit above search' {
+        $left = $keep.Current.BoundingRectangle
+        $right = $apply.Current.BoundingRectangle
+        $search = (Find-Id 'SearchBox').Current.BoundingRectangle
+        $left.Width -gt 0 -and $right.Width -gt 0 -and $left.Right -le $right.Left -and
+            $right.Right -le $search.Right -and $right.Bottom -le $search.Top
+    } | Out-Null
     Take 'calendar-replica'
+    $apply.SetFocus()
+    Send '{ENTER}'
+    Wait-Name 'Apply my change?' | Out-Null
+    Wait-Name 'Queue change' $types::Button | Out-Null
+    Take 'calendar-replica-confirm'
+    Send '{ESC}'
+    Wait-For 'proposal review cancelled' { $apply.Current.HasKeyboardFocus } | Out-Null
     if ($width -eq 768 -and (Find-Name 'Expand sidebar')) { Click-On 'Expand sidebar' }
 }
 
