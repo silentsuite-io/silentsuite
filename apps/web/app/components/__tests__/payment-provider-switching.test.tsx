@@ -1,7 +1,8 @@
 import { checkoutIntentToken } from '@/src/__tests__/fixtures/annual-authority'
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import PaymentChoicePanel from '../payment-choice-panel'
 import { BITCOIN_CANCELLATION_WARNING, PAYMENT_FLOW_CANCELLATION_MESSAGES } from '@/app/lib/payment-flow-cancellation'
 

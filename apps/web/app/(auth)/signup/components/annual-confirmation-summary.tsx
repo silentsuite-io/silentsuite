@@ -1,7 +1,6 @@
-import { upfrontGuarantee } from '@/app/lib/annual-offer-presentation'
-import type { AnnualDisclosure } from '@/app/lib/billing-v2'
+import { useFormatter, useLocale, useTranslations } from 'next-intl'
+import type { AnnualDisclosure, ReferralBenefit } from '@/app/lib/billing-v2'
 
-const money = (minor: number) => `€${(minor / 100).toFixed(2)}`
 /** Server-disclosed instant as a UTC calendar day, DD.MM.YYYY; null when absent or unparsable so no date is invented. */
 const chargeDay = (value: string | null): string | null => {
   if (!value) return null
@@ -11,21 +10,29 @@ const chargeDay = (value: string | null): string | null => {
   return `${pad(date.getUTCDate())}.${pad(date.getUTCMonth() + 1)}.${date.getUTCFullYear()}`
 }
 
-/** Label for retrying a payment start that did not complete for the same claim. */
-export function annualRetryAction(disclosure: AnnualDisclosure): string {
-  return disclosure.kind === 'card_trial' ? 'Retry card setup'
-    : disclosure.kind === 'charge_now' ? 'Retry card payment'
-      : disclosure.kind === 'prepaid' ? 'Retry cryptocurrency payment' : 'Continue to your workspace'
-}
-
-export function annualCardSubmitLabel(disclosure: AnnualDisclosure): string {
-  return disclosure.kind === 'card_trial' ? 'Start free trial — no charge today' : `Pay ${money(disclosure.firstChargeAmountMinor)} now`
-}
-
-/** One line stating what continuing does on the no-card path; it is the only mutation there. */
-export function noCardTrialConsequence(disclosure: AnnualDisclosure): string | null {
-  if (disclosure.kind !== 'no_auto_charge') return null
-  return 'Continuing creates your account and starts your 7-day free trial. No card required. No automatic charge or renewal.'
+/** Payment wording and prices in the reader's language, from the server disclosure only. */
+export function useAnnualPaymentText() {
+  const t = useTranslations('SignupPayment')
+  const format = useFormatter()
+  const locale = useLocale()
+  const money = (minor: number) => format.number(minor / 100, { style: 'currency', currency: 'EUR' })
+  return {
+    money,
+    /** Label for retrying a payment start that did not complete for the same claim. */
+    retryAction: (disclosure: AnnualDisclosure) => t(disclosure.kind === 'card_trial' ? 'retryCardSetup'
+      : disclosure.kind === 'charge_now' ? 'retryCard'
+        : disclosure.kind === 'prepaid' ? 'retryCrypto' : 'toWorkspace'),
+    cardSubmitLabel: (disclosure: AnnualDisclosure) => disclosure.kind === 'card_trial'
+      ? t('startTrial') : t('payNow', { amount: money(disclosure.firstChargeAmountMinor) }),
+    /** One line stating what continuing does on the no-card path; it is the only mutation there. */
+    noCardConsequence: (disclosure: AnnualDisclosure) => disclosure.kind === 'no_auto_charge' ? t('noCard') : null,
+    referral: (benefit?: ReferralBenefit | null) => {
+      if (benefit?.referralDays !== 30) return null
+      if (!benefit.referralEntitlementEndsAt) return t('referral')
+      const date = new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(benefit.referralEntitlementEndsAt))
+      return `${t('referral')} ${t('referralEnds', { date })}`
+    },
+  }
 }
 
 /**
@@ -33,35 +40,32 @@ export function noCardTrialConsequence(disclosure: AnnualDisclosure): string | n
  * disclosure kind determines whether, when and how much the next step charges.
  */
 export function AnnualTermsSummary({ disclosure }: { disclosure: AnnualDisclosure }) {
-  const access = `one year of access${disclosure.bonusDays ? ` plus ${disclosure.bonusDays} bonus days` : ''}`
+  const t = useTranslations('SignupPayment')
+  const { money, noCardConsequence } = useAnnualPaymentText()
   if (disclosure.kind === 'no_auto_charge') {
-    return <p className="text-sm text-[rgb(var(--muted))]">{noCardTrialConsequence(disclosure)}</p>
+    return <p className="text-sm text-[rgb(var(--muted))]">{noCardConsequence(disclosure)}</p>
   }
+  const amount = money(disclosure.firstChargeAmountMinor)
   if (disclosure.kind === 'card_trial') {
-    return (
-      <p className="text-sm text-[rgb(var(--muted))]">
-        Add your card information. After that the 30 days free trial starts and you only get billed
-        {chargeDay(disclosure.firstChargeAt) ? ` on ${chargeDay(disclosure.firstChargeAt)}` : ' once the trial ends'}, if not cancelled before.
-        {' '}{money(disclosure.firstChargeAmountMinor)} per year after the trial, renews yearly until you cancel.
-      </p>
-    )
+    const date = chargeDay(disclosure.firstChargeAt)
+    return <p className="text-sm text-[rgb(var(--muted))]">{t('cardTrial', { hasDate: date ? 'yes' : 'no', date: date ?? '', amount })}</p>
   }
   if (disclosure.kind === 'charge_now') {
     return (
       <div className="space-y-1 text-sm text-[rgb(var(--muted))]">
-        <p>{money(disclosure.firstChargeAmountMinor)} now by card for {access}.</p>
+        <p>{t('cardNow', { amount, bonus: disclosure.bonusDays })}</p>
         <p>
-          {disclosure.autoRenew ? `Auto-renews at ${money(disclosure.renewalAmountMinor ?? disclosure.annualAmountMinor)}/year. Cancel anytime. ` : 'No automatic renewal. '}
-          {disclosure.refundWindowDays === 14 ? upfrontGuarantee : disclosure.refundWindowDays ? `${disclosure.refundWindowDays}-day refund window.` : ''}
+          {disclosure.autoRenew ? t('autoRenews', { amount: money(disclosure.renewalAmountMinor ?? disclosure.annualAmountMinor) }) : t('noRenewal')}
+          {' '}{disclosure.refundWindowDays === 14 ? t('guarantee') : disclosure.refundWindowDays ? t('refundWindow', { days: disclosure.refundWindowDays }) : ''}
         </p>
       </div>
     )
   }
   return (
     <div className="space-y-1 text-sm text-[rgb(var(--muted))]">
-      <p>{money(disclosure.firstChargeAmountMinor)} now for {access}. No automatic renewal.</p>
-      {disclosure.refundWindowDays === 14 && <p>{upfrontGuarantee}</p>}
-      {disclosure.refundWindowDays === 30 && <p>30-day full refund, no questions asked.</p>}
+      <p>{t('cryptoNow', { amount, bonus: disclosure.bonusDays })}</p>
+      {disclosure.refundWindowDays === 14 && <p>{t('guarantee')}</p>}
+      {disclosure.refundWindowDays === 30 && <p>{t('refund30')}</p>}
     </div>
   )
 }

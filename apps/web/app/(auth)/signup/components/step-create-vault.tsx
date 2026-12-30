@@ -32,6 +32,7 @@ export function PasswordKeyAcknowledgement({
   consequence?: React.ReactNode
   children?: React.ReactNode
 }) {
+  const p = useTranslations('SignupPayment')
   const [acknowledged, setAcknowledged] = useState(false)
 
   return (
@@ -41,11 +42,10 @@ export function PasswordKeyAcknowledgement({
           <Shield className="h-8 w-8 text-emerald-500" />
         </div>
         <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">
-          Your password is your only key
+          {p('keyTitle')}
         </h2>
         <p className="text-sm text-[rgb(var(--muted))]">
-          SilentSuite is end-to-end encrypted. Your password unlocks your
-          data on your devices — we never see it.
+          {p('keyIntro')}
         </p>
       </div>
 
@@ -54,15 +54,15 @@ export function PasswordKeyAcknowledgement({
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
           <div className="space-y-2">
             <p className="text-sm font-medium text-[rgb(var(--foreground))]">
-              We can&apos;t reset your password or recover your data
+              {p('keyWarning')}
             </p>
             <ul className="text-xs text-[rgb(var(--muted))] space-y-1 list-disc pl-4">
-              <li>If you forget your password, your encrypted data cannot be recovered.</li>
+              <li>{p('keyForget')}</li>
               <li>
-                Use a password manager. Pick something long and unique.
+                {p('keyManager')}
               </li>
               <li>
-                You can change your password from Settings while signed in.
+                {p('keyChange')}
               </li>
             </ul>
           </div>
@@ -78,8 +78,7 @@ export function PasswordKeyAcknowledgement({
           className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--primary))] cursor-pointer"
         />
         <span className="text-sm text-[rgb(var(--foreground))]">
-          I understand that SilentSuite cannot recover my password or
-          decrypt my data on my behalf.
+          {p('keyAcknowledge')}
         </span>
       </label>
 
@@ -96,7 +95,7 @@ export function PasswordKeyAcknowledgement({
         disabled={!acknowledged || busy}
         className="w-full rounded-lg bg-[rgb(var(--primary-strong))] px-4 py-3 text-sm font-medium text-white hover:bg-[rgb(var(--primary-strong-hover))] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
       >
-        {busy ? 'Creating your account...' : 'Continue to your workspace'}
+        {p(busy ? 'creatingYours' : 'toWorkspace')}
       </button>
 
       {children}

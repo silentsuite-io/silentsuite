@@ -1,7 +1,8 @@
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { describe, expect, it } from 'vitest'
 import type { AnnualDisclosure } from '@/app/lib/billing-v2'
-import { AnnualTermsSummary, annualCardSubmitLabel, annualRetryAction, noCardTrialConsequence } from '../components/annual-confirmation-summary'
+import { AnnualTermsSummary, useAnnualPaymentText } from '../components/annual-confirmation-summary'
 
 const base: AnnualDisclosure = {
   kind: 'charge_now', annualAmountMinor: 3600, firstChargeAmountMinor: 3600, renewalAmountMinor: 3600,
@@ -9,6 +10,14 @@ const base: AnnualDisclosure = {
   cancelBy: null, cancelByInclusive: false, autoRenew: true, prepaid: false, refundWindowDays: 30,
   bonusDays: 0, periodEndRule: 'confirmation_plus_1_utc_calendar_year', renewalAt: null, entitlementEndsAt: null,
 }
+/** Reads the wording hook once, in the given language. */
+function text(locale: 'en' | 'de' | 'it' | 'ru' = 'en') {
+  let value!: ReturnType<typeof useAnnualPaymentText>
+  function Read() { value = useAnnualPaymentText(); return null }
+  render(<Read />, { locale }).unmount()
+  return value
+}
+
 describe('server-disclosed concise terms', () => {
   it('never promises no charge or a trial for immediate Stripe payment', () => {
     render(<AnnualTermsSummary disclosure={base} />)
@@ -16,8 +25,8 @@ describe('server-disclosed concise terms', () => {
     expect(screen.queryByText(/No charge today|30-day trial|Start.*free trial/)).not.toBeInTheDocument()
     expect(screen.queryByText('Not applicable')).not.toBeInTheDocument()
     expect(screen.getByText(/Auto-renews at €36.00\/year/)).toHaveTextContent('30-day refund window')
-    expect(annualCardSubmitLabel(base)).toBe('Pay €36.00 now')
-    expect(annualRetryAction(base)).toBe('Retry card payment')
+    expect(text().cardSubmitLabel(base)).toBe('Pay €36.00 now')
+    expect(text().retryAction(base)).toBe('Retry card payment')
   })
   it('describes Bitcoin as prepaid without renewal or fake dates', () => {
     render(<AnnualTermsSummary disclosure={{ ...base, kind: 'prepaid', prepaid: true, autoRenew: false, renewalAmountMinor: null, bonusDays: 14 }} />)
@@ -25,7 +34,7 @@ describe('server-disclosed concise terms', () => {
     expect(screen.getByText(/plus 14 bonus days/)).toBeInTheDocument()
     expect(screen.getByText(/30-day full refund, no questions asked/)).toBeInTheDocument()
     expect(screen.queryByText(/Cancel before|Not applicable|UTC/)).not.toBeInTheDocument()
-    expect(annualRetryAction({ ...base, kind: 'prepaid' })).toBe('Retry cryptocurrency payment')
+    expect(text().retryAction({ ...base, kind: 'prepaid' })).toBe('Retry cryptocurrency payment')
   })
   it('shows the card-trial sentence with the server first-charge date as DD.MM.YYYY and no time', () => {
     const cardTrial: AnnualDisclosure = { ...base, kind: 'card_trial', firstChargeAt: '2099-09-10T12:00:00Z', cancelBy: '2099-09-10T12:00:00Z' }
@@ -34,8 +43,8 @@ describe('server-disclosed concise terms', () => {
     expect(screen.queryByText(/€0 today|Cancel before then|UTC|12:00/)).not.toBeInTheDocument()
     // The card-trial terms are the single paragraph above; the old auto-renew / cancel-anytime / refund-window line is gone.
     expect(screen.queryByText(/Auto-renews|Cancel anytime|refund window|No automatic renewal/)).not.toBeInTheDocument()
-    expect(annualCardSubmitLabel(cardTrial)).toBe('Start free trial — no charge today')
-    expect(annualRetryAction(cardTrial)).toBe('Retry card setup')
+    expect(text().cardSubmitLabel(cardTrial)).toBe('Start free trial — no charge today')
+    expect(text().retryAction(cardTrial)).toBe('Retry card setup')
   })
   it('zero-pads day and month and keeps the UTC calendar day at a day boundary', () => {
     const { unmount } = render(<AnnualTermsSummary disclosure={{ ...base, kind: 'card_trial', firstChargeAt: '2099-03-05T00:00:00Z' }} />)
@@ -68,12 +77,23 @@ describe('server-disclosed concise terms', () => {
     expect(screen.getByText(/7-day free trial/)).toHaveTextContent('No card required. No automatic charge or renewal.')
     expect(screen.getByText(/creates your account/)).toBeInTheDocument()
     expect(screen.queryByText(/Payment|Free until|UTC|Not applicable/)).not.toBeInTheDocument()
-    expect(noCardTrialConsequence(noCard)).toMatch(/creates your account and starts your 7-day free trial/)
-    expect(noCardTrialConsequence(base)).toBeNull()
+    expect(text().noCardConsequence(noCard)).toMatch(/creates your account and starts your 7-day free trial/)
+    expect(text().noCardConsequence(base)).toBeNull()
   })
 })
 
 it('shows the first-payment guarantee on prepaid retries', () => {
   render(<AnnualTermsSummary disclosure={{ ...base, kind: 'prepaid', prepaid: true, autoRenew: false, renewalAmountMinor: null, refundWindowDays: 14 }} />)
   expect(screen.getByText(/14-day money-back guarantee from your first payment/i)).toBeVisible()
+})
+
+it.each([
+  ['de', '10.09.2099', /36,00\s€ pro Jahr/, /bis du kündigst/, /Jetzt 36,00\s€ zahlen/],
+  ['it', '10.09.2099', /36,00\s€ all’anno/, /finché non disdici/, /Paga 36,00\s€ ora/],
+  ['ru', '10.09.2099', /36,00\s€ в год/, /пока вы не отмените подписку/, /Оплатить 36,00\s€ сейчас/],
+] as const)('states the same card terms in %s', (locale, date, price, renewal, pay) => {
+  const { container, unmount } = render(<AnnualTermsSummary disclosure={{ ...base, kind: 'card_trial', firstChargeAt: '2099-09-10T12:00:00Z' }} />, { locale })
+  for (const part of [date, price, renewal]) expect(container.textContent).toMatch(part)
+  unmount()
+  expect(text(locale).cardSubmitLabel(base)).toMatch(pay)
 })
