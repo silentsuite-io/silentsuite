@@ -59,10 +59,11 @@ describe('collection key pins', () => {
   };
 
   /** A collection with `uid` whose main item verifies under `keyOf`'s key and wrap. */
-  const withKeyOf = async (uid: string, keyOf: Etebase.EncryptedCollection) => {
+  const withKeyOf = async (uid: string, keyOf: Etebase.EncryptedCollection, deleted = false) => {
     const item = await Etebase.EncryptedCollectionItem.create(keyOf.getCryptoManager(accountCrypto), { name: 'copy' }, new Uint8Array());
     item.uid = uid;
     item.setMeta(item.getCryptoManager(keyOf.getCryptoManager(accountCrypto)), { name: 'copy' });
+    if (deleted) item.delete(item.getCryptoManager(keyOf.getCryptoManager(accountCrypto)));
     item.__markSaved();
     const copy = Etebase.EncryptedCollection.deserialize({ ...keyOf.serialize(), item: item.serialize(), accessLevel: 1, stoken: 's' } as any);
     copy.__markSaved();
@@ -151,6 +152,15 @@ describe('collection key pins', () => {
     expect([...(await listCollections(account, [CALENDAR, NOTES], { onUnavailable })).values()].flat()).toEqual([]);
     expect(onUnavailable.mock.lastCall![0]).toHaveLength(2);
     expect(pinsOf(account).size).toBe(0);
+  });
+
+  it('does not believe the deletion of a pinned collection from a copy under another key', async () => {
+    const onUnavailable = vi.fn();
+    await listCollections(server(() => [x]), CALENDAR);
+    const yCollection = Etebase.EncryptedCollection.deserialize(y as any);
+    const deleted = await withKeyOf(x.item.uid, yCollection, true);
+    expect(await listCollections(server(() => [deleted]), CALENDAR, { onUnavailable })).toEqual([]);
+    expect(onUnavailable).toHaveBeenCalledWith([{ uid: x.item.uid, accessLevel: 1 }]);
   });
 
   it('fails the whole listing on a refused request, without a second one', async () => {

@@ -183,6 +183,12 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     useSyncStore.getState().setPartialLoad(failed > 0, failed)
   }
 
+  /** Whether the type shows a copy of a collection that is not read from the server now. */
+  const holdsUnavailable = (domain: Domain) => {
+    const { collections, unavailableCollections } = useEtebaseStore.getState()
+    return collections[domain].some(c => unavailableCollections.some(({ uid }) => uid === c.uid))
+  }
+
   const accept: NonNullable<SyncPageConsumer['accepted']> = (type, pages, group) => {
     const offline = session?.offline
     const domain = domains.get(type)
@@ -190,6 +196,11 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     if (!domain || state.account !== account || !offline?.allowed(type)) return
     const expected = group ? state.collections[domain].map(c => c.uid) : undefined
     const changedAccess = pages.some(({ collection }) => state.collections[domain].find(c => c.uid === collection.uid)?.accessLevel !== collection.accessLevel)
+    // A saved copy covers the whole type, so it stays as it was until every collection can be read again.
+    if (holdsUnavailable(domain)) {
+      if (changedAccess) rediscover(type)
+      return
+    }
     // The host writes nothing for a type whose membership or access changed; the open app reconciles it.
     if (host && (changedAccess || host.stopped(type))) return rediscover(type)
     if (host && !group) {
@@ -228,7 +239,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       // A local create can reach the engine before the next discovery.
       // Its first page needs a new manifest containing the whole group.
       const offline = session?.offline
-      if (!offline?.allowed(type)) return false
+      if (!offline?.allowed(type) || holdsUnavailable(domain)) return false
       const members = offline.members.get(type)
       return !offline.covered.has(type) || !members || state.collections[domain].some(c => !members.has(c.uid))
     },

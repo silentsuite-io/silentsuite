@@ -23,7 +23,7 @@ vi.mock('@/app/stores/use-etebase-store', async () => {
   const { create } = await import('zustand')
   return { useEtebaseStore: create(() => ({
     account: {}, accountFingerprint: 'account-a', isInitialized: true, restoreBlocked: false,
-    domainLoadState: { notes: 'loaded' }, collections: { notes: [] }, createCollection: calls.create,
+    domainLoadState: { notes: 'loaded' }, collections: { notes: [] }, unavailableCollections: [], createCollection: calls.create,
     reconcileCollections: calls.reconcile,
   })) }
 })

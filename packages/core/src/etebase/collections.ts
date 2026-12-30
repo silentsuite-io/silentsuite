@@ -238,7 +238,8 @@ export async function listCollections(
       const collection = byUid.get(uid);
       if (!collection) continue;
       byUid.delete(uid);
-      if (!collection.isDeleted) unavailable.set(uid, { uid, accessLevel: collection.accessLevel });
+      // Also when it says it is deleted: that comes from the copy just refused.
+      unavailable.set(uid, { uid, accessLevel: collection.accessLevel });
     }
     options.onUnavailable([...unavailable.values()]);
   } else {

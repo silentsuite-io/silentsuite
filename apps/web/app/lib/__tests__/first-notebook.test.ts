@@ -32,6 +32,7 @@ vi.mock('@/app/stores/use-etebase-store', async () => {
     account: {}, accountFingerprint: 'account-a', isInitialized: true, restoreBlocked: false,
     domainLoadState: { notes: 'loaded' },
     collections: { notes: [] as { uid: string }[] },
+    unavailableCollections: [] as { uid: string }[],
     reconcileCollections: async () => {
       shared.listings += 1
       await later()
@@ -83,6 +84,18 @@ afterEach(() => {
 })
 
 describe('the first notebook in two tabs of one browser', () => {
+  it.each([false, true])('creates none while a collection cannot be opened, as it may be the notebook (Android %s)', async (android) => {
+    shared.android = android
+    const ensureFirstNotebook = await openTab()
+    const { useEtebaseStore } = await import('@/app/stores/use-etebase-store')
+    useEtebaseStore.setState({ unavailableCollections: [{ uid: 'unknown' }] } as never)
+    expect(await ensureFirstNotebook('account-a', false, 'Notes')).toBe('list-failed')
+    expect(shared.creates).toBe(0)
+    useEtebaseStore.setState({ unavailableCollections: [] } as never)
+    expect(await ensureFirstNotebook('account-a', true, 'Notes')).toBe('ready')
+    expect(shared.creates).toBe(1)
+  })
+
   it('creates one notebook when two tabs open Notes at the same moment', async () => {
     const [first, second] = [await openTab(), await openTab()]
     const results = await Promise.all([

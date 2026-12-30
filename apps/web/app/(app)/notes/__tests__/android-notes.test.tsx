@@ -394,7 +394,7 @@ describe('Notes in the Android bundle', () => {
     sdk.listCollections.mockResolvedValueOnce([notebook])
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(useEtebaseStore.getState().collections.notes).toEqual([notebook]))
-    expect(sdk.listCollections.mock.calls).toEqual([[account, 'etebase.md.note'], [account, 'etebase.md.note']])
+    expect(sdk.listCollections.mock.calls).toEqual(Array(2).fill([account, 'etebase.md.note', { onUnavailable: expect.any(Function) }]))
     expect(sdk.createCollection).toHaveBeenCalledOnce()
   })
 })

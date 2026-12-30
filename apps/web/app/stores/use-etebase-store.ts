@@ -570,6 +570,11 @@ function buildInitialDomainPublish(
 /** The collections each engine tracks here: tracking one again would reset its sync token. */
 const engineTrackedCollections = new WeakMap<object, Set<string>>()
 
+/** Refused by verification at the last listing. A copy opened before stays, but is not read from the server. */
+function isUnavailableCollection(uid: string): boolean {
+  return useEtebaseStore.getState().unavailableCollections.some(collection => collection.uid === uid)
+}
+
 function trackCollectionWithSyncEngine(
   syncEngine: any | null,
   type: CollectionTypeKey,
@@ -578,7 +583,8 @@ function trackCollectionWithSyncEngine(
   accountEpoch?: number,
 ): boolean {
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
-  if (!syncEngine || !androidDomainVisible(type)) return false
+  // Its reads fail on every poll and would hold back the other collections of its type.
+  if (!syncEngine || !androidDomainVisible(type) || isUnavailableCollection(collectionUid)) return false
   const tracked = engineTrackedCollections.get(syncEngine) ?? new Set<string>()
   if (tracked.has(collectionUid)) return true
   tracked.add(collectionUid)
@@ -608,7 +614,7 @@ function trackListedCollections(syncEngine: any, listed: Record<CollectionTypeKe
   try {
     const listedUids = new Set(Object.values(listed).flatMap((collections) => collections.map((collection) => collection.uid)))
     for (const uid of [...(engineTrackedCollections.get(syncEngine) ?? [])]) {
-      if (!listedUids.has(uid)) untrackCollectionWithSyncEngine(syncEngine, uid)
+      if (!listedUids.has(uid) || isUnavailableCollection(uid)) untrackCollectionWithSyncEngine(syncEngine, uid)
     }
     for (const [key, colType] of COLLECTION_DEFINITIONS) {
       for (const collection of listed[key]) trackCollectionWithSyncEngine(syncEngine, key, colType, collection.uid, accountEpoch)
@@ -5264,8 +5270,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         if (!androidDomainVisible(type)) {
           untrackCollectionWithSyncEngine(syncEngine, uid)
         } else if (!tracked?.has(uid)) {
-          trackCollectionWithSyncEngine(syncEngine, type, colType, uid, accountEpoch)
-          if (!restored.includes(type)) restored.push(type)
+          if (trackCollectionWithSyncEngine(syncEngine, type, colType, uid, accountEpoch) && !restored.includes(type)) restored.push(type)
         }
       }
     }
@@ -5327,6 +5332,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // The engine the store holds now, as this listing is applied: one published while it was out
       // tracks only what the store listed then.
       const engineNow = get().syncEngine
+      const wasUnavailable = new Set(get().unavailableCollections.map(({ uid }) => uid))
+      // Set before any tracking below, which reads it. A notes listing says nothing about the other types.
+      set({
+        unavailableCollections: scope ? [
+          ...get().unavailableCollections.filter(({ uid }) => !unavailableUids.has(uid) && !activeCollections.notes.some(c => c.uid === uid)),
+          ...unavailable,
+        ] : unavailable,
+      })
 
       for (const [type, colType] of COLLECTION_DEFINITIONS) {
         if (scope && type !== scope) continue
@@ -5380,7 +5393,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
 
         for (const collection of activeCollections[type]) {
-          if (previousUids.has(collection.uid)) continue
+          if (unavailableUids.has(collection.uid)) {
+            untrackCollectionWithSyncEngine(engineNow, collection.uid)
+            continue
+          }
+          if (wasUnavailable.has(collection.uid)) {
+            // The saved copy stood still meanwhile: replace it from a full read of the type.
+            offline?.covered.delete(colType)
+          } else if (previousUids.has(collection.uid)) continue
           // A kept collection this engine already tracks keeps its sync token: tracking it again
           // resets it.
           if (keptUids.has(collection.uid) && trackedSinceCreate(collection.uid, engineNow)) continue
@@ -5408,11 +5428,6 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
         return {
           collections: scope ? { ...state.collections, notes: activeCollections.notes } : activeCollections,
-          // A notes listing says nothing about the other types.
-          unavailableCollections: scope ? [
-            ...state.unavailableCollections.filter(({ uid }) => !unavailableUids.has(uid) && !activeCollections.notes.some(c => c.uid === uid)),
-            ...unavailable,
-          ] : unavailable,
           itemCache, itemTypeMap, itemCollectionMap,
           domainLoadState: { ...state.domainLoadState, ...incomplete, ...emptyDomainState },
         }
@@ -6030,7 +6045,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const { account, collections, itemCache, itemCollectionMap } = get()
     if (!account) throw new ReplayNotConfirmedError('Replay requires an active Etebase account')
     if (get().offlineReplayBlocked) throw new ReplayNotConfirmedError('Waiting for collection discovery')
-    if (get().unavailableCollections.some(({ uid }) => uid === entry.collectionUid || uid === entry.targetCollectionUid)) {
+    if ([entry.collectionUid, entry.targetCollectionUid, entry.movedCopy?.collectionUid].some(uid => uid && isUnavailableCollection(uid))) {
       throw new ReplayNotConfirmedError('Collection cannot be opened')
     }
 
@@ -7991,7 +8006,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const { account, collections, accountFingerprint } = get()
     const targetCollections = collectionUid
       ? [resolveCollection(collections, type, collectionUid)].filter(Boolean)
-      : collections[type]
+      : collections[type].filter(({ uid }) => !isUnavailableCollection(uid))
     if (!account || targetCollections.length === 0) return []
 
     let incomplete = false

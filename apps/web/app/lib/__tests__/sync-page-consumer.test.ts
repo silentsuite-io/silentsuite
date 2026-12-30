@@ -56,6 +56,30 @@ describe('a sync stage the server refuses (#1267)', () => {
   })
 })
 
+describe('a type that shows a collection which cannot be opened now', () => {
+  it('reads the other collections by their changes and leaves the saved copy as it is', () => {
+    const account = {}
+    const offline = { allowed: () => true, covered: new Set(['etebase.vcard']), members: new Map([['etebase.vcard', new Set(['a', 'b'])]]), accepted: vi.fn() }
+    useEtebaseStore.setState(s => ({
+      account, collections: { ...s.collections, contacts: [{ uid: 'a', accessLevel: 1 }, { uid: 'b', accessLevel: 1 }] },
+      domainLoadState: { ...s.domainLoadState, contacts: 'loaded' }, unavailableCollections: [{ uid: 'b', accessLevel: 1 }],
+    }))
+    onTestFinished(() => useEtebaseStore.setState({ unavailableCollections: [] }))
+    const consumer = createWebPageConsumer(core, account, getAccountEpoch(), () => true, { offline } as never)
+    const page = [{ collection: { uid: 'a', accessLevel: 1 } }] as never
+    offline.covered.clear()
+    expect(consumer.needsDomainSnapshot!('etebase.vcard')).toBe(false)
+    consumer.accepted!('etebase.vcard', page, false)
+    consumer.accepted!('etebase.vcard', page, true)
+    expect(offline.accepted).not.toHaveBeenCalled()
+
+    useEtebaseStore.setState({ unavailableCollections: [] })
+    expect(consumer.needsDomainSnapshot!('etebase.vcard')).toBe(true)
+    consumer.accepted!('etebase.vcard', page, true)
+    expect(offline.accepted).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('contact page application', () => {
   it('reads and parses one changed contact in a thousand and keeps both books', async () => {
     const { spy, begin } = books()

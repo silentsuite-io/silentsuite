@@ -543,14 +543,23 @@ describe('useEtebaseStore collection discovery error state', () => {
     await enqueue({ type: 'update', collectionType: 'tasks', collectionUid: tasksUid, itemUid: 'task-1' }, guard)
 
     served = tasks.otherKey
+    const [engine] = engineControl.instances
     await useEtebaseStore.getState().reconcileCollections()
     const state = useEtebaseStore.getState()
+    // Its reads would fail on every poll and hold back the other lists.
+    expect(engine.untrackCollection.mock.calls).toEqual([[tasksUid]])
     // The copy opened under the pinned key stays; the refused one is never used.
     expect(state.collections.tasks).toEqual([opened])
     expect(state.itemCollectionMap.get('task-1')).toBe(tasksUid)
     expect(state.unavailableCollections).toEqual([{ uid: tasksUid, accessLevel: 1 }])
     const [queued] = await getAll(guard)
     await expect(state.replayQueuedMutation(queued, guard)).rejects.toThrow('Collection cannot be opened')
+
+    served = tasks.honest
+    engine.trackCollection.mockClear()
+    await useEtebaseStore.getState().reconcileCollections()
+    expect(engine.trackCollection.mock.calls).toEqual([[TASKS, tasksUid]])
+    served = tasks.otherKey
 
     // A reload opens everything else, creates no replacement list and keeps the local work.
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
