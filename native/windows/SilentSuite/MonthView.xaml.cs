@@ -135,6 +135,8 @@ public sealed partial class MonthView : UserControl
             var caption = EventButtons.Caption(item);
             if (width == 1 && EventButtons.StartOn(item, date) is { } time) caption = $"{time} {caption}";
             var label = EventButtons.Text(caption, 11.68);
+            // An ellipsis after the time can hide the entire repeat marker in a narrow day.
+            label.TextTrimming = TextTrimming.Clip;
             var button = buttons.Block(item, date, label, 22);
             Grid.SetColumnSpan(button, width);
             Place(button, column);
