@@ -523,20 +523,20 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 listedUnusableIds += local.id!!
         }
 
-        if (contact != null && retrying(item) && local != null && isDirty(local)) {
+        if (retrying(item) && local != null && isDirty(local)) {
             if (discardsLocalChanges()) throw InvalidRemoteItem()
             when {
-                local is LocalContact && !contact.group -> {
-                    if (local.eTag == item.etag) return
+                local is LocalContact && (item.isDeleted || contact?.group == false) -> {
+                    if (!item.isDeleted && local.eTag == item.etag) return
                     local.detachForRepair(item.uid)
                 }
-                local is LocalGroup && contact.group -> {
-                    if (local.eTag == item.etag) return
+                local is LocalGroup && (item.isDeleted || contact?.group == true) -> {
+                    if (!item.isDeleted && local.eTag == item.etag) return
                     if (!local.detachForRepair(item.uid)) throw InvalidRemoteItem()
                 }
                 else -> throw InvalidRemoteItem()
             }
-            processContact(item, contact, null)
+            if (contact != null) processContact(item, contact, null)
             return
         }
 
