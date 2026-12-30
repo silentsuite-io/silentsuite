@@ -352,6 +352,10 @@ function CalendarPageBody() {
   }, [currentDate, currentView, custom, firstDayOfWeek, locale, mobileCalendarMode, useMobileMenu])
 
   const currentDateForNote = currentDate instanceof Date ? currentDate : new Date(currentDate)
+  // A week can run into a year whose holidays are not published yet. A month counts by its own days only.
+  const shownView = useMobileMenu && mobileCalendarMode !== 'agenda' ? mobileCalendarMode : currentView
+  const lastShownDay = shownView === 'month' ? currentDateForNote
+    : addDays(shownView === 'week' ? startOfWeek(currentDateForNote, firstDayOfWeek) : currentDateForNote, shownView === 'threeDay' ? 2 : 6)
 
   // The Place form starts on a day of the week on screen.
   const planWeekStart = useMemo(
@@ -580,9 +584,9 @@ function CalendarPageBody() {
         </div>
       )}
 
-      {!custom && years && currentDateForNote.getFullYear() > years.last && (
+      {!custom && years && lastShownDay.getFullYear() > years.last && (
         <p className="text-xs text-[rgb(var(--muted))]">
-          {navigation('publicHolidaysMissing', { years: String(currentDateForNote.getFullYear()) })}
+          {navigation('publicHolidaysMissing', { years: String(Math.max(years.last + 1, currentDateForNote.getFullYear())) })}
         </p>
       )}
 

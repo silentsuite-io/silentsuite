@@ -36,7 +36,7 @@ const timingMock = vi.hoisted(() => ({
 const storeMock = vi.hoisted(() => ({
   calendarState: {
     events: [] as CalendarEvent[],
-    currentView: 'week' as const,
+    currentView: 'week' as 'week' | 'month',
     currentDate: new Date('2026-06-01T12:00:00Z'),
     navigateForward: vi.fn(),
     navigateBackward: vi.fn(),
@@ -79,6 +79,8 @@ vi.mock('@/app/stores/use-preferences-store', () => ({
   usePreferencesStore: (selector: (state: { dateFormat: 'system'; firstDayOfWeek: 'monday' }) => unknown) => selector({ dateFormat: 'system', firstDayOfWeek: 'monday' }),
 }))
 
+const holidays = vi.hoisted(() => ({ rows: [] as { date: string; name: string }[] }))
+vi.mock('@/app/lib/use-public-holidays', () => ({ usePublicHolidays: () => holidays.rows }))
 vi.mock('@/app/lib/sync-timing', () => timingMock)
 
 vi.mock('@/app/components/PullToRefresh', () => ({
@@ -641,6 +643,23 @@ describe('CalendarPage mobile reachability', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '7 days' }))
     expect(screen.getByText('Dec 31, 2026 – Jan 6, 2027')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['the week that reaches January', 'week', 30, true],
+    ['an earlier week', 'week', 23, false],
+    ['December itself', 'month', 30, false],
+  ] as const)('checks for unpublished holidays in %s', (_, view, day, shown) => {
+    storeMock.calendarState.currentView = view
+    storeMock.calendarState.currentDate = new Date(2026, 11, day, 12)
+    holidays.rows = [{ date: '2026-12-25', name: 'Christmas Day' }]
+    try {
+      renderWithIntl(<CalendarPage />)
+      expect(screen.queryAllByText('Public holidays for 2027 not published here yet')).toHaveLength(shown ? 1 : 0)
+    } finally {
+      holidays.rows = []
+      storeMock.calendarState.currentView = 'week'
+    }
   })
 
   it('passes upcoming mode into the mobile agenda by default', () => {

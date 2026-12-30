@@ -51,4 +51,14 @@ describe('sign-up mobile step label (SIGNUP-18)', () => {
   it('shows the self-host steps from the first screen on a self-hosted server', async () => {
     expect((await firstStepLine('true')).textContent).toBe('Step 1 of 3: Account')
   })
+
+  it.each([
+    ['de', 'Schritt 1 von 3: Konto', 'Selbsthosting', 'Einrichtung'],
+    ['it', 'Passaggio 1 di 3: Account', 'Self-hosting', 'Configurazione'],
+    ['ru', 'Шаг 1 из 3: Аккаунт', 'Свой сервер', 'Настройка'],
+  ] as const)('shows the self-host steps in %s', async (locale, first, second, third) => {
+    expect(await firstStepLine('true', locale)).toHaveTextContent(first)
+    expect(screen.getAllByText(second)).not.toHaveLength(0)
+    expect(screen.getAllByText(third)).not.toHaveLength(0)
+  })
 })
