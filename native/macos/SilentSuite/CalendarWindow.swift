@@ -224,6 +224,9 @@ struct CalendarWindow: View {
             if !model.isLocked {
                 ContactsView(model: model, state: state, owner: model.preferences)
                     .id(ObjectIdentifier(model.preferences))
+            } else {
+                // Keep the retry overlay mounted without retaining the locked contact list or card.
+                Color.clear
             }
         case .notes:
             if !model.isLocked || state.noteInPane != nil {

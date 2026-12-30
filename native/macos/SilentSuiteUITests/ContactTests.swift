@@ -3,9 +3,15 @@ import XCTest
 
 extension AppTestCase {
     func addContactField(_ title: String, key: String, value: String, index: Int = 0, in app: XCUIApplication) {
+        revealEditorControl(app.popUpButtons["contact-add-field"], in: app)
         pick(title, from: "contact-add-field", in: app)
+        fillContactField(key, value: value, index: index, in: app)
+    }
+
+    fileprivate func fillContactField(_ key: String, value: String, index: Int = 0, in app: XCUIApplication) {
         let input = app.textFields.matching(identifier: "contact-value-" + key).element(boundBy: index)
         XCTAssertTrue(input.waitForExistence(timeout: 5))
+        revealEditorControl(input, in: app)
         type(value, into: input)
         XCTAssertEqual(input.value as? String, value)
     }
@@ -192,6 +198,8 @@ final class ContactTests: AppTestCase {
         XCTAssertTrue(mail.isHittable)
         app.buttons["Expand sidebar"].click()
         XCTAssertTrue(back.waitForExistence(timeout: 5))
+        // Search handles Escape itself while it has keyboard focus.
+        app.typeKey(.tab, modifierFlags: [])
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(text("Choir", in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(mail.exists)
@@ -374,10 +382,16 @@ final class ContactTests: AppTestCase {
         create("Alex", in: app)
         let boxes = app.textFields.matching(identifier: "poBox")
         let lines = app.textFields.matching(identifier: "secondLine")
-        app.buttons["Add Address"].click()
+        let addAddress = app.buttons["Add Address"]
+        clickEditorControl(addAddress, in: app)
+        XCTAssertTrue(boxes.firstMatch.waitForExistence(timeout: 5))
+        revealEditorControl(boxes.firstMatch, in: app)
         type("314", into: boxes.firstMatch)
-        app.buttons["Add Address"].click()
-        type("West wing", into: lines.element(boundBy: 1))
+        clickEditorControl(addAddress, in: app)
+        let secondLine = lines.element(boundBy: 1)
+        XCTAssertTrue(secondLine.waitForExistence(timeout: 5))
+        revealEditorControl(secondLine, in: app)
+        type("West wing", into: secondLine)
         save(in: app)
         edit("Alex", in: app)
         XCTAssertEqual(boxes.count, 2)
@@ -410,12 +424,12 @@ final class ContactTests: AppTestCase {
         XCTAssertTrue(kind.waitForExistence(timeout: 5))
         XCTAssertEqual(kind.value as? String, "group")
         let picker = app.popUpButtons["contact-add-field"]
-        picker.click()
-        XCTAssertTrue(picker.menuItems["Group member"].waitForExistence(timeout: 5))
+        clickEditorControl(picker, in: app)
+        let member = picker.menuItems["Group member"]
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
         XCTAssertFalse(picker.menuItems["Contact kind"].exists)
-        app.typeKey(.escape, modifierFlags: [])
-
-        addContactField("Group member", key: "member", value: "mailto:ada@example.org", in: app)
+        member.click()
+        fillContactField("member", value: "mailto:ada@example.org", in: app)
         addContactField("Group member", key: "member", value: "mailto:zoe@example.org", index: 1, in: app)
         save(in: app)
         select("Choir", in: app)
@@ -424,9 +438,10 @@ final class ContactTests: AppTestCase {
         edit("Choir", in: app)
         let members = app.textFields.matching(identifier: "contact-value-member")
         XCTAssertEqual(members.count, 2)
-        app.buttons.matching(identifier: "contact-remove-member").element(boundBy: 0).click()
+        clickEditorControl(app.buttons.matching(identifier: "contact-remove-member").element(boundBy: 0), in: app)
         XCTAssertEqual(members.count, 1)
         XCTAssertEqual(members.firstMatch.value as? String, "mailto:zoe@example.org")
+        revealEditorControl(members.firstMatch, in: app)
         type("mailto:grace@example.org", into: members.firstMatch)
         save(in: app)
         select("Choir", in: app)
@@ -447,7 +462,9 @@ final class ContactTests: AppTestCase {
         addContactField("Social profile", key: "social", value: "orchestra", in: app)
         let saveButton = app.buttons["Save"]
         XCTAssertFalse(saveButton.isEnabled)
-        type("Mastodon", into: app.textFields["contact-label-social"])
+        let network = app.textFields["contact-label-social"]
+        revealEditorControl(network, in: app)
+        type("Mastodon", into: network)
         XCTAssertTrue(saveButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         save(in: app)
         select("Orchestra", in: app)
@@ -460,11 +477,11 @@ final class ContactTests: AppTestCase {
         XCTAssertEqual(app.textFields["contact-label-date"].value as? String, "Founded")
         XCTAssertEqual(app.textFields["contact-label-social"].value as? String, "Mastodon")
         let website = app.textFields["contact-value-website"]
-        website.click()
+        clickEditorControl(website, in: app)
         website.typeKey("a", modifierFlags: .command)
         website.typeKey(.delete, modifierFlags: [])
         XCTAssertFalse(saveButton.isEnabled)
-        app.buttons["contact-remove-website"].click()
+        clickEditorControl(app.buttons["contact-remove-website"], in: app)
         XCTAssertTrue(saveButton.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         save(in: app)
         select("Orchestra", in: app)
