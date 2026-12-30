@@ -45,6 +45,13 @@ impl<'a> Property<'a> {
             .filter(|value| !value.is_empty())
     }
 
+    /// Only unambiguous parameters are safe to edit in place.
+    pub(crate) fn single_parameter(&self, name: &str) -> Option<Option<&'a str>> {
+        let mut values = self.parameters.iter().filter(|(key, _)| key == name);
+        let value = values.next().map(|(_, value)| *value);
+        values.next().is_none().then_some(value)
+    }
+
     pub(crate) fn text(&self) -> String {
         unescape(self.value)
     }
@@ -168,6 +175,15 @@ impl Component {
         is(&self.0[0], &format!("BEGIN:{kind}"))
     }
 
+    /// Logical property lines of a component without nested components.
+    pub(crate) fn flat_lines(&self) -> Option<&[String]> {
+        let lines = self.0.get(1..self.0.len().checked_sub(1)?)?;
+        lines
+            .iter()
+            .all(|line| marker(line) == Marker::None)
+            .then_some(lines)
+    }
+
     /// Where its own properties of this name are.
     fn lines_of(&self, name: &str) -> Vec<usize> {
         let mut depth = 0;
@@ -236,8 +252,8 @@ impl Component {
         });
     }
 
-    /// Leaves out some of the components in it, which are of this kind.
-    pub(crate) fn retain_inner(&mut self, kind: &str, mut keep: impl FnMut(&Self) -> bool) {
+    /// Edits or removes components of this kind without moving their siblings.
+    pub(crate) fn retain_inner(&mut self, kind: &str, mut keep: impl FnMut(&mut Self) -> bool) {
         let mut at = 1;
         while at + 1 < self.0.len() {
             if marker(&self.0[at]) != Marker::Begin {
@@ -257,11 +273,17 @@ impl Component {
                     break;
                 }
             }
-            let inner = Self(self.0[at..end].to_vec());
-            if inner.is_a(kind) && !keep(&inner) {
-                self.0.drain(at..end);
-            } else {
+            let mut inner = Self(self.0[at..end].to_vec());
+            if !inner.is_a(kind) {
                 at = end;
+            } else if keep(&mut inner) {
+                let length = inner.0.len();
+                if self.0[at..end] != inner.0[..] {
+                    self.0.splice(at..end, inner.0);
+                }
+                at += length;
+            } else {
+                self.0.drain(at..end);
             }
         }
     }

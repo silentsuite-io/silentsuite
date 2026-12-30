@@ -5,7 +5,7 @@ use super::waiting::Edit;
 use super::{Content, FakeAccount};
 use crate::days::*;
 use crate::lists::{sort_tasks, task_group, Search};
-use crate::task::{checked, editor_dates};
+use crate::task::{checked, editor_dates, reminder};
 use crate::types::*;
 use crate::Result;
 
@@ -118,6 +118,7 @@ impl FakeAccount {
         if self.is_still_there(replaces.as_deref())? {
             return Ok(SaveResult::Conflict);
         }
+        draft.reminder = reminder::effective(None, &draft)?;
         let id = self.number();
         let task = FakeTask {
             draft,
@@ -148,6 +149,7 @@ impl FakeAccount {
         self.require_writable(&draft.list_id)?;
         let mut draft = checked(draft)?;
         editor_dates(&mut draft, Some(&task.draft), task.repeats)?;
+        draft.reminder = reminder::effective(Some(&task.draft), &draft)?;
         task.draft = draft;
         let item_id = task_id.to_owned();
         Ok(match self.write(edit(id, Some(task_id), task), None)? {
@@ -177,6 +179,7 @@ impl FakeAccount {
             });
         }
         editor_dates(&mut draft, Some(&task.draft), task.repeats)?;
+        draft.reminder = reminder::effective(Some(&task.draft), &draft)?;
         task.draft = draft;
         self.write(edit(id, Some(task_id), task), replaces)
     }

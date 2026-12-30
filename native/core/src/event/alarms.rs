@@ -106,7 +106,7 @@ fn read_utc(text: &str) -> Option<i64> {
 }
 
 /// Of a duration with its sign, in milliseconds. A day has 24 hours here.
-pub(super) fn read_offset(text: &str) -> Option<i64> {
+pub(crate) fn read_offset(text: &str) -> Option<i64> {
     let text = text.to_ascii_uppercase();
     let (sign, text) = match text.strip_prefix('-') {
         Some(text) => (-1, text),

@@ -175,8 +175,9 @@ impl View {
             None => None,
             Some(_) if change.is_waiting() => draft.as_ref().map(|_| change.revision()),
             Some(Ok((now, revision, true))) => {
-                if let Some((typed, base)) = draft.as_mut().zip(change.base().and_then(read)) {
-                    task::fit(typed, &base, &now.draft(list));
+                if let Some(typed) = draft.as_mut() {
+                    let base = change.base().and_then(Task::read);
+                    task::fit_kept(typed, base.as_ref(), now);
                 }
                 Some(revision.to_owned())
             }

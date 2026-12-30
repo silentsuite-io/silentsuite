@@ -425,6 +425,10 @@ fn a_kept_task_takes_over_what_the_other_client_did() {
 #[test]
 fn a_kept_task_that_was_deleted_can_be_made_anew() {
     let lists = lists();
+    let alarm =
+        "BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER;RELATED=END:-PT5M\r\nX-KEEP:yes\r\nEND:VALARM";
+    let original = task(&format!("SUMMARY:Milk\r\nDUE:20260601T090000Z\r\n{alarm}"));
+    lists.device.other.edit(&lists.list, &lists.task, &original);
     lists.device.sync_once();
     let mut account = lists.device.start_offline();
     let id = lists.task_id();
@@ -444,8 +448,11 @@ fn a_kept_task_that_was_deleted_can_be_made_anew() {
         panic!("{:?}", entry.content);
     };
     assert_eq!(task_id, Some(id));
+    assert_eq!(draft.reminder, TaskReminder::Imported);
     let kept = Some(entry.change_id.as_str());
     assert_eq!(account.create_task(draft, kept), SAVED);
+    let saved = lists.device.other.contents(&lists.list);
+    assert!(saved.values().any(|text| text.contains(alarm)));
     assert!(entries(&account).is_empty());
     assert_eq!(tasks(&account, "")[0].progress, TaskProgress::Completed);
 }

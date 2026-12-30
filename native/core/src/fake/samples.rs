@@ -479,6 +479,7 @@ fn task(list_id: &str, title: &str, due: Option<TaskDate>) -> TaskDraft {
         progress: TaskProgress::NeedsAction,
         percent: 0,
         labels: Vec::new(),
+        reminder: TaskReminder::Off,
     }
 }
 
