@@ -380,6 +380,15 @@ async function asQueueWriter<T>(
   }
 }
 
+// Keep the session-end snapshot from racing a link replay and its acknowledgement.
+// The writer already owns the replay lock, so it must not acquire it again on insert.
+export function withLinkQueueWriter<T>(
+  guard: OfflineQueueAccountGuard,
+  work: (insert: typeof insertIfNoOutstanding) => Promise<T>,
+) {
+  return asQueueWriter(guard, () => work(insertIfNoOutstandingNow))
+}
+
 let counter = 0
 export function generateId(): string {
   return `${Date.now()}-${++counter}-${Math.random().toString(36).slice(2, 9)}`

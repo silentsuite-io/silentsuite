@@ -401,6 +401,34 @@ describe('private links experiment', () => {
     expect(await getAll()).toEqual([])
     expect(privateLinkTimeline(event).map(row => row.ref)).toEqual([task])
   })
+  it('blocks newer writes behind unreadable work and holds the replay lock through acknowledgement', async ({ onTestFinished }) => {
+    vi.stubGlobal('crypto', webcrypto)
+    onTestFinished(installLocks())
+    const { holdReplayLock, putKeptEntries } = await import('@/app/lib/offline-queue')
+    const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: 'account-a' }
+    await ensureFingerprint('account-a')
+    await ensureEncryptedEnvelope(getAccountEpoch(), 'account-a')
+    useExperimentalStore.setState({ privateLinksAccounts: ['account-a'] })
+    useSyncStore.setState({ isOnline: false })
+    await start()
+    expect(await setPrivateLink(task, event, true)).toBe('queued')
+    const [entry] = await getAll()
+    await putKeptEntries([{ ...entry!, sealed: { iv: [0], ct: [1] } }], guard)
+    useSyncStore.setState({ isOnline: true })
+    expect(await setPrivateLink(task, event, false)).toBe('failed')
+    expect(transport.setLinked).not.toHaveBeenCalled()
+    await putKeptEntries([entry!], guard)
+    const hold = deferred<NoteContactPair[]>()
+    transport.setLinked.mockReturnValueOnce(hold.promise)
+    const replay = useNoteContactLinkStore.getState().refresh()
+    await waitFor(() => expect(transport.setLinked).toHaveBeenCalledOnce())
+    try {
+      expect(await holdReplayLock('exclusive', 20)).toBeNull()
+    } finally { hold.resolve([]) }
+    await replay
+    expect(await getAll()).toEqual([])
+  })
+
   it('still reads and edits remote links with an unreadable snapshot after account takeover', async ({ onTestFinished }) => {
     vi.stubGlobal('crypto', webcrypto)
     onTestFinished(installLocks())

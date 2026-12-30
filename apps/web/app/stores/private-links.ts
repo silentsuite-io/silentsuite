@@ -5,13 +5,11 @@ import { useEtebaseStore } from './use-etebase-store'
 import { useExperimentalStore } from './use-experimental-store'
 import { useNoteStore } from './use-note-store'
 import { useTaskStore } from './use-task-store'
-import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { isDesktopBundle } from '@/app/lib/desktop-bundle'
-import { isIOSStore } from '@/app/lib/ios-store'
+import { androidDomainVisible } from '@/app/lib/android-presentation'
 
 export function privateLinksEnabled(account: string) {
   const settings = useExperimentalStore.getState()
-  return !isAndroidBundle && !isDesktopBundle && !isIOSStore && settings.hydrated && settings.privateLinksAccounts.includes(account)
+  return settings.hydrated && settings.privateLinksAccounts.includes(account)
 }
 
 export interface LinkTarget {
@@ -30,7 +28,7 @@ export function linkTargets() {
   const state = useEtebaseStore.getState()
   const targets = new Map<string, LinkTarget>()
   function add(kind: LinkTarget['kind'], collectionUid: string | undefined, itemUid: string, title: string, date: Date) {
-    if (!collectionUid || state.domainLoadState[kind] !== 'loaded' || state.itemTypeMap.get(itemUid) !== kind
+    if (!collectionUid || !androidDomainVisible(kind) || state.domainLoadState[kind] !== 'loaded' || state.itemTypeMap.get(itemUid) !== kind
       || state.itemCollectionMap.get(itemUid) !== collectionUid || !state.itemCache.has(itemUid)
       || state.itemCache.get(itemUid)?.isDeleted || !state.collections[kind].some(c =>
         c.uid === collectionUid && !c.isDeleted && [0, 1, 2].includes(c.accessLevel))) return

@@ -67,11 +67,11 @@ function ExperimentalSettings() {
       <EventInvitationsSetting />
       <CloudBackupSetting />
       <PluginsSetting />
+      <PrivateLinksSetting />
       {!isAndroidBundle && (
         <>
           {isIOSStore && <AppearanceSetting />}
           <NoteImportSetting />
-          <PrivateLinksSetting />
           {!isIOSStore && <GoogleImportSetting />}
           {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
           {!isIOSStore && <ReferralSetting />}

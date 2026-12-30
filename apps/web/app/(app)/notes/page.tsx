@@ -1,6 +1,8 @@
 'use client'
 
 import { usePaneResize } from '@/app/components/pane-resizer'
+import { PrivateLinks, usePrivateLinksEnabled } from '@/app/components/PrivateLinks'
+
 import { collectionPaused, editableNotes, FREE_NOTES, ownNotes, unlistedNoteIds, useFreeSelection } from '@/app/lib/hosted-plan'
 import { androidDomainCanWrite, useAndroidUnsyncedNotes } from '@/app/lib/android-presentation'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
@@ -1259,6 +1261,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // The note's one menu of actions. Below the breakpoint it sits in the bar beside Preview, as one button.
   const linksT = useTranslations('NoteContactLinks')
   const actionsDisabled = moving || moveRunning || copy === 'running'
+  const allLinks = usePrivateLinksEnabled()
   const linkAction = useNoteContactLinkAction(note.id, actionsDisabled)
   const [linkOpen, setLinkOpen] = useState(false)
   // A plan that turns Free takes the dialog down for good: it must not open again when Premium returns.
@@ -1290,7 +1293,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
         }
       },
     }] : []),
-    ...(isAndroidBundle ? [] : [{
+    ...(isAndroidBundle || allLinks ? [] : [{
       id: 'link-contacts',
       // The Premium item goes to the plans, or nowhere: the ellipsis is for the item that opens the dialog.
       label: linksT(linkAction.premium ? 'linkContacts' : 'linkContactsItem'),
@@ -1445,8 +1448,10 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       {/* On a computer the row is drawn above the bar, in the page's slot (rowHost); on a phone it follows the bar here.
           Moving it across the breakpoint remounts it and keeps the text. */}
       {rowHost ? createPortal(notebookRow, rowHost) : notebookRow}
-      <NoteContactLinkList noteId={note.id} disabled={actionsDisabled} />
-      {linkOpen && !actionsDisabled && !linkAction.premium && (
+      <PrivateLinks kind="notes" id={note.id} collection={note.notebookId} disabled={actionsDisabled}>
+        <NoteContactLinkList noteId={note.id} disabled={actionsDisabled} />
+      </PrivateLinks>
+      {!allLinks && linkOpen && !actionsDisabled && !linkAction.premium && (
         <NoteContactPicker noteId={note.id} restoreFocusTo={actionsFocus} onClose={() => setLinkOpen(false)} />
       )}
       {/* A state, not a warning: read when the title or text is focused, not announced. */}

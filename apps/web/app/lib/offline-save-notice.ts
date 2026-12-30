@@ -44,6 +44,7 @@ export function quietOfflineToastForDelete(collectionType: EnqueuedEntry['collec
  * an item claimed for its delete. A create or a move is never claimed.
  */
 export function isOfflineToastQuietFor(entry: EnqueuedEntry): boolean {
+  if (entry.type === 'private-links' && navigator.onLine) return true
   if (entry.itemUid === undefined) return false
   const key = itemKey(entry.collectionType, entry.itemUid)
   if (entry.type === 'delete') return quietDeletes.has(key)

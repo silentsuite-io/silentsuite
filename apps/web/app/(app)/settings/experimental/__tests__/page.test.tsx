@@ -390,7 +390,8 @@ it('shows the end of published dates and clears it on a country change', async (
   fireEvent.change(country, { target: { value: '' } })
 })
 
-it('keeps private links off until this account opts in', () => {
+it.each(['web', 'android', 'desktop', 'ios'] as const)('keeps private links off until this account opts in on %s', platform => {
+  if (platform !== 'web') calls[platform] = true
   renderSettings()
   const toggle = () => screen.getByRole('switch', { name: 'Link events, tasks, notes and contacts' })
   expect(toggle()).not.toBeChecked()

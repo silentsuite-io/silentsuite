@@ -151,7 +151,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   }, [etebaseIsInitialized, accountFingerprint])
 
   useEffect(() => {
-    if (!isAndroidBundle && notesEnabled) return startNoteContactLinkSession()
+    if (isAndroidBundle || notesEnabled) return startNoteContactLinkSession()
   }, [notesEnabled])
 
   // 2. Initialize Etebase + load data + wire sync

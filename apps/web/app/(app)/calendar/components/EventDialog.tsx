@@ -1,5 +1,7 @@
 'use client'
 
+import { PrivateLinks } from '@/app/components/PrivateLinks'
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
@@ -1607,6 +1609,8 @@ export function EventDialog({
                   readOnly={!canWrite}
                   className={`w-full ${fieldClass} text-base font-medium ${disabledClass}`}
                 />
+
+                {event && !isConnected && !isManagedEvent && <PrivateLinks kind="calendar" id={event.id} collection={event.calendarId} disabled={saving} beforeOpen={leave} />}
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-start">
                   <div className="flex items-center gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-2.5">

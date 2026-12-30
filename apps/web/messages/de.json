@@ -627,6 +627,8 @@
     "mapTitle": "Kontaktkarte",
     "showCities": "Städte anzeigen",
     "planningTitle": "Planungsansicht",
+    "discardLinks": "Nicht synchronisierte Linkänderungen verwerfen",
+    "confirmDiscardLinks": "Alle ausstehenden Linkänderungen auf diesem Gerät unwiderruflich verwerfen?",
     "privateLinks": "Termine, Aufgaben, Notizen und Kontakte verknüpfen",
     "noteImport": "Markdown-Notizen importieren",
     "googleTasks": "Google Tasks importieren",
@@ -797,6 +799,16 @@
   "CalendarTimezone": {
     "timesIn": "Zeiten in {zone}",
     "timesInWithDevice": "Zeiten in {zone}, dieses Gerät: {device}"
+  },
+  "PrivateLinks": {
+    "link": "Verknüpfen",
+    "links": "Verknüpfungen",
+    "timeline": "Verlauf",
+    "done": "Fertig",
+    "search": "Termine, Aufgaben, Notizen oder Personen suchen",
+    "linked": "Verknüpft",
+    "add": "Verknüpfung hinzufügen",
+    "failed": "Speichern fehlgeschlagen. Versuche es erneut."
   },
   "NoteContactLinks": {
     "linkContacts": "Kontakte verknüpfen",

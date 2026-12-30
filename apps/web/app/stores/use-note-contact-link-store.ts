@@ -79,7 +79,7 @@ function domain(side: Side): 'notes' | 'contacts' {
  */
 function isEnabled(fingerprint: string): boolean {
   const etebase = useEtebaseStore.getState()
-  return !isAndroidBundle && etebase.accountFingerprint === fingerprint && (etebase.collections.notes.length > 0 || privateLinksEnabled(fingerprint))
+  return etebase.accountFingerprint === fingerprint && (privateLinksEnabled(fingerprint) || (!isAndroidBundle && etebase.collections.notes.length > 0))
 }
 
 function isCurrent(origin: LinkSession): boolean {
@@ -230,13 +230,13 @@ function fail(origin: LinkSession): void {
 
 function syncGraph(origin: LinkSession, change?: Change, allowQueue = true): Promise<Result | 'queued'> {
   const current = () => isCurrent(origin) && origin.extended
-  const work = origin.tail.then(() => withLinkCopy<Result | 'queued'>(origin.fingerprint, origin.epoch, current, async (copy, save) => {
+  const work = origin.tail.then(() => withLinkCopy<Result | 'queued'>(origin.fingerprint, origin.epoch, current, !!change || origin.moves.length > 0, async (copy, save) => {
     if (!current()) throw new LinkUnavailable()
     const state = useNoteContactLinkStore.getState()
     const online = useSyncStore.getState().isOnline && !useEtebaseStore.getState().offlineReplayBlocked
     // Save confirmed moves before a network read can fail. Without local encrypted
     // storage the session retains its receipts until the transaction succeeds.
-    const receipts = origin.moves.slice()
+    const receipts = canEditLinks() ? origin.moves.slice() : []
     copy.moves.push(...receipts)
     const persisted = receipts.length > 0 && await save()
     if (persisted) origin.moves.splice(0, receipts.length)
@@ -443,7 +443,7 @@ export const useNoteContactLinkStore = create<LinkState>((_set, get) => ({
 
 /** Bound to the web sync provider. The ordinary sync cycle supplies the cadence. */
 export function startNoteContactLinkSession(): () => void {
-  if (isAndroidBundle) return () => undefined
+  if (isAndroidBundle) useExperimentalStore.getState().hydrate()
   function reconcile() {
     const etebase = useEtebaseStore.getState()
     if (etebase.account && retiredAccounts.has(etebase.account)) return
@@ -477,7 +477,7 @@ export function startNoteContactLinkSession(): () => void {
     allDomains: () => !!currentSession()?.extended,
     moved: (move) => {
       const origin = currentSession()
-      if (origin?.epoch !== move.epoch) return
+      if (origin?.epoch !== move.epoch || (origin.extended && !canEditLinks())) return
       const domain = move.domain ?? 'notes'
       const receipt = { domain, source: move.source, destination: move.destination }
       origin.moves.push(receipt)

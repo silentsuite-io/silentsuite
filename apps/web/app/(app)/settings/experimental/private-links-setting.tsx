@@ -2,17 +2,15 @@
 
 import { useEffect, useState } from 'react'
 import { useTranslations } from 'next-intl'
-import { isDesktopBundle } from '@/app/lib/desktop-bundle'
-import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { isIOSStore } from '@/app/lib/ios-store'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { onCountChange } from '@/app/lib/offline-queue'
+import { discardLinkChanges, pendingLinkChanges } from '@/app/lib/note-contact-links/offline'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 
-const browserOnly = !isDesktopBundle && !isAndroidBundle && !isIOSStore
-
 function usePrivateLinks() {
   const fingerprint = useEtebaseStore(s => s.accountFingerprint)
-  const enabled = useExperimentalStore(s => browserOnly && s.hydrated && !!fingerprint && s.privateLinksAccounts.includes(fingerprint))
+  const enabled = useExperimentalStore(s => s.hydrated && !!fingerprint && s.privateLinksAccounts.includes(fingerprint))
   useEffect(() => { useExperimentalStore.getState().hydrate() }, [])
   return { fingerprint, enabled }
 }
@@ -21,7 +19,19 @@ export function PrivateLinksSetting() {
   const t = useTranslations('Experiments')
   const { enabled, fingerprint } = usePrivateLinks()
   const [failed, setFailed] = useState(false)
-  if (!browserOnly || !fingerprint) return null
+  const [batch, setBatch] = useState<{ account: string; epoch: number; records: { id: string; rev?: number }[] }>()
+  useEffect(() => {
+    if (!fingerprint || !navigator.locks || !globalThis.indexedDB) return
+    const epoch = getAccountEpoch()
+    let active = true
+    const update = () => void pendingLinkChanges(fingerprint, epoch).then(records => {
+      if (active) setBatch({ account: fingerprint, epoch, records })
+    }).catch(() => { if (active) setFailed(true) })
+    update()
+    const unsubscribe = onCountChange(update)
+    return () => { active = false; unsubscribe() }
+  }, [fingerprint])
+  if (!fingerprint) return null
   return (
     <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
       <label className="flex items-center justify-between gap-4 font-medium">
@@ -34,6 +44,17 @@ export function PrivateLinksSetting() {
             } catch { setFailed(true) }
           }} />
       </label>
+      {batch?.account === fingerprint && batch.records.length > 0 && (
+        <button type="button" className="mt-3 text-sm underline" onClick={async () => {
+          if (!window.confirm(t('confirmDiscardLinks'))) return
+          try {
+            await discardLinkChanges(fingerprint, batch.epoch, batch.records)
+            const { useNoteContactLinkStore } = await import('@/app/stores/use-note-contact-link-store')
+            await useNoteContactLinkStore.getState().refresh()
+            setFailed(false)
+          } catch { setFailed(true) }
+        }}>{t('discardLinks')}</button>
+      )}
       {failed && <p role="alert">{t('iosFilesFailed')}</p>}
     </div>
   )
