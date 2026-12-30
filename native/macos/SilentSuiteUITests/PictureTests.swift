@@ -743,6 +743,14 @@ final class PictureTests: AppTestCase {
             XCTAssertTrue(text("Location · Proposed Room 2", in: app).exists)
             XCTAssertTrue(window.frame.contains(paused.frame))
             take("calendar-replica", width: width)
+            app.buttons["replica-apply"].click()
+            let confirm = app.buttons["replica-confirm"]
+            XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+            XCTAssertTrue(confirm.isHittable)
+            take("calendar-replica-confirm", width: width)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["replica-apply"].exists)
         }
         func takeConnections(width: Int) {
             app.typeKey("1", modifierFlags: [.command, .option])

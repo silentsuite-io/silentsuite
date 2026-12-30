@@ -8,6 +8,15 @@ struct ProviderCalendars: View {
     let state: WindowState
     let calendars: [Calendar]
     let choices: ListChoices
+    @State private var question: Decision?
+    @State private var submitted: String?
+
+    private struct Decision: Identifiable {
+        let id: String
+        let owner: SessionState
+        let proposal: ReplicaProposal
+        let apply: Bool
+    }
 
     var body: some View {
         Group {
@@ -15,7 +24,7 @@ struct ProviderCalendars: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 6) { sources }
                 }
-                .frame(height: 164)
+                .frame(height: 208)
             } else if calendars.count > 3 {
                 ScrollView { rows }.frame(height: 100)
             } else {
@@ -25,6 +34,9 @@ struct ProviderCalendars: View {
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(!choices.ready || model.preferences.signingOut)
+        .sheet(item: $question) { choice in
+            confirmation(choice)
+        }
     }
 
     private var rows: some View {
@@ -44,7 +56,7 @@ struct ProviderCalendars: View {
         }
     }
 
-    private func proposal(_ item: ReplicaProposal) -> some View {
+    private func proposal(_ item: ReplicaProposal, actions: Bool = true) -> some View {
         let language = state.language
         let status = item.paused ? "paused" : item.state
         let heading = [item.title, label(item.action), label(status)].joined(separator: " · ")
@@ -67,8 +79,96 @@ struct ProviderCalendars: View {
                 Text(verbatim: language.string("proposal.occurrence \(occurrence)"))
                     .paragraph(.sm).foregroundStyle(Look.muted)
             }
+            if actions, let id = item.reviewId, !item.paused, let owner = model.planningSession {
+                HStack(spacing: 12) {
+                    Button(language.string("proposal.keep")) {
+                        question = Decision(id: id, owner: owner, proposal: item, apply: false)
+                    }
+                    .accessibilityIdentifier("replica-keep")
+                    if item.canApply {
+                        Button(language.string("proposal.apply")) {
+                            question = Decision(id: id, owner: owner, proposal: item, apply: true)
+                        }
+                        .accessibilityIdentifier("replica-apply")
+                    }
+                }
+                .buttonStyle(.link)
+                .disabled(state.contentBlocked || !ready(owner, id))
+            }
         }
         .padding(.leading, 22)
+    }
+
+    private func idle(_ sync: SyncStatus) -> Bool {
+        sync.phase == .idle && sync.waitingChanges == 0 && sync.lastSynced != nil &&
+            (sync.copyState == .kept || sync.copyState == .notKept)
+    }
+
+    private func ready(_ owner: SessionState, _ id: String) -> Bool {
+        guard model.planningSession == owner, model.listChoices === choices, !model.failed,
+              let sync = model.sync, idle(sync), model.waiting.isEmpty, !model.preferences.busy,
+              state.area == .calendar, state.canOpenAccountSettings(model), submitted != id else { return false }
+        return model.calendars.contains { calendar in
+            calendar.provider?.replica?.proposals.contains { $0.reviewId == id } == true
+        }
+    }
+
+    private func confirmation(_ choice: Decision) -> some View {
+        let language = state.language
+        let title = choice.apply ? language.string("proposal.apply") : language.string("proposal.keep")
+        let warning: LocalizedStringResource = !choice.apply ? "proposal.discardWarning" :
+            (choice.proposal.action == "delete" ? "proposal.deleteWarning" : "proposal.applyWarning")
+        return VStack(alignment: .leading, spacing: 16) {
+            Text(verbatim: title).font(.headline)
+            if model.planningSession == choice.owner && model.listChoices === choices {
+                ScrollView { proposal(choice.proposal, actions: false) }
+                    .frame(maxHeight: 160)
+                Text(verbatim: language.string(warning)).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Cancel") { question = nil }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("replica-cancel")
+                Spacer()
+                Button(title) { resolve(choice) }
+                    .disabled(state.contentBlocked || !ready(choice.owner, choice.id))
+                    .accessibilityIdentifier("replica-confirm")
+            }
+        }
+        .padding(24)
+        .frame(width: 448)
+        .onExitCommand { question = nil }
+        .onChange(of: model.planningSession) { _, owner in
+            if owner != choice.owner { question = nil }
+        }
+    }
+
+    private func resolve(_ choice: Decision) {
+        guard question?.id == choice.id, !state.contentBlocked, ready(choice.owner, choice.id) else { return }
+        question = nil
+        // Use the same navigation and quit barrier as placing a task in this calendar.
+        state.planningBusy = true
+        Task {
+            defer { state.planningBusy = false }
+            let client = model.client
+            do {
+                guard idle(try await client.syncStatus()), try await client.sessionState() == choice.owner,
+                      ready(choice.owner, choice.id) else { throw CoreError.AccessUnconfirmed }
+                submitted = choice.id
+                let result: ListStatus
+                if choice.apply {
+                    result = try await client.applyReplica(session: choice.owner, reviewId: choice.id)
+                } else {
+                    result = try await client.keepReplica(session: choice.owner, reviewId: choice.id)
+                }
+                if result == .done { return }
+            } catch {
+                // A missing reply requires a fresh comparison, never a repeated submission.
+            }
+            if model.planningSession == choice.owner && model.listChoices === choices {
+                await NSAlert.say(state.language.string("proposal.resolveError"))
+            }
+        }
     }
 
     private func label(_ key: String) -> String {

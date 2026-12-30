@@ -540,3 +540,9 @@
 "provider.readOnly" = "View only";
 "provider.pending %lld" = "Pending changes (%lld)";
 "provider.event" = "Connected event · View only";
+"proposal.keep" = "Keep provider version";
+"proposal.apply" = "Apply my change";
+"proposal.resolveError" = "Could not confirm this choice. Sync and review the current provider version.";
+"proposal.discardWarning" = "Discard this proposal and keep the provider’s version?";
+"proposal.applyWarning" = "Queue this change for the provider?";
+"proposal.deleteWarning" = "Queue deletion of this event with the provider?";

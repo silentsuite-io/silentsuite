@@ -540,3 +540,9 @@
 "provider.readOnly" = "Nur ansehen";
 "provider.pending %lld" = "Ausstehende Änderungen (%lld)";
 "provider.event" = "Verbundener Termin · Nur ansehen";
+"proposal.keep" = "Version des Anbieters behalten";
+"proposal.apply" = "Meine Änderung übernehmen";
+"proposal.resolveError" = "Diese Auswahl konnte nicht bestätigt werden. Synchronisiere und prüfe die aktuelle Version des Anbieters.";
+"proposal.discardWarning" = "Diesen Vorschlag verwerfen und die Version des Anbieters behalten?";
+"proposal.applyWarning" = "Diese Änderung für den Anbieter vormerken?";
+"proposal.deleteWarning" = "Diesen Termin beim Anbieter zum Löschen vormerken?";

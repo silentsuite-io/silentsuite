@@ -540,3 +540,9 @@
 "provider.readOnly" = "Solo visualizzazione";
 "provider.pending %lld" = "Modifiche in sospeso (%lld)";
 "provider.event" = "Evento collegato · Solo visualizzazione";
+"proposal.keep" = "Mantieni la versione del provider";
+"proposal.apply" = "Applica la mia modifica";
+"proposal.resolveError" = "Impossibile confermare questa scelta. Sincronizza e controlla la versione attuale del provider.";
+"proposal.discardWarning" = "Scartare questa proposta e mantenere la versione del provider?";
+"proposal.applyWarning" = "Mettere in coda questa modifica per il provider?";
+"proposal.deleteWarning" = "Mettere in coda l’eliminazione di questo evento per il provider?";

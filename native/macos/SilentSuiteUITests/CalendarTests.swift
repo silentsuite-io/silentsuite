@@ -1193,6 +1193,45 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
     }
 
+    func testReviewReplicaChange() {
+        let app = launchDemo()
+        changeAccount(to: "replica", server: "https://sync.example.com", in: app)
+        let apply = app.buttons["replica-apply"]
+        let keep = app.buttons["replica-keep"]
+        let confirm = app.buttons["replica-confirm"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "replica-keep").count, 1)
+        XCTAssertEqual(app.buttons.matching(identifier: "replica-apply").count, 1)
+        keep.click()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text("Design review · update · Conflict", in: app).exists)
+        apply.click()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.click()
+        XCTAssertTrue(text("Design review · update · Waiting for provider", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(keep.exists)
+        XCTAssertFalse(apply.exists)
+        XCTAssertTrue(text("Design review · update · Paused", in: app).exists)
+    }
+
+    func testKeepReplicaVersion() {
+        let app = launchDemo()
+        changeAccount(to: "replica", server: "https://sync.example.com", in: app)
+        let keep = app.buttons["replica-keep"]
+        XCTAssertTrue(keep.waitForExistence(timeout: 5))
+        let conflict = text("Design review · update · Conflict", in: app)
+        XCTAssertTrue(conflict.exists)
+        keep.click()
+        let confirm = app.buttons["replica-confirm"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        confirm.click()
+        XCTAssertTrue(conflict.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(text("Design review · update · Paused", in: app).exists)
+        XCTAssertFalse(app.buttons["replica-apply"].exists)
+    }
+
     func testReplicaFreshnessAndVisibility() {
         let app = launchDemo()
         changeAccount(to: "replica", server: "https://sync.example.com", in: app)
