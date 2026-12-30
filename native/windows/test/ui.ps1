@@ -3587,10 +3587,18 @@ Check 'encrypted calendar freshness and visibility on an own server' {
     Assert (-not (Test-On $workshopId) -and (Test-On $archiveId)) 'keyboard hides only Workshop'
     Invoke-Element (Wait-Name 'Show Workshop' $types::Button)
     Wait-For 'sidebar restores Workshop above search' { Test-On $workshopId } | Out-Null
+    # Invoking a sidebar button puts focus on that button. Check the original
+    # proposal survives, then use TogglePattern for an update without moving focus.
+    $keepKey = Get-Key $keep
+    Invoke-Element (Wait-Name 'Hide Archive' $types::Button)
+    Wait-For 'sidebar hides Archive above search' { -not (Test-On $archiveId) } | Out-Null
+    Assert ((Get-Key (Wait-Id "$($workshopId)Proposal1Keep")) -eq $keepKey) 'the same Keep button survives'
     $workshop.SetFocus()
     Send '{TAB}'
     Assert ($keep.Current.HasKeyboardFocus) 'Keep follows the checkbox'
-    Invoke-Element (Wait-Name 'Hide Archive' $types::Button)
+    Toggle-Element $archive
+    Wait-For 'list refresh restores Archive and keeps proposal focus' { (Test-On $archiveId) -and $keep.Current.HasKeyboardFocus } | Out-Null
+    Toggle-Element $archive
     Wait-For 'list refresh keeps proposal focus' { -not (Test-On $archiveId) -and $keep.Current.HasKeyboardFocus } | Out-Null
     Send '{ENTER}'
     Wait-Name 'Keep provider version?' | Out-Null
