@@ -381,6 +381,10 @@ fn update_all(
     stamp: &Stamp,
 ) -> Result<Edited> {
     let host = stamp.host;
+    // The editors show the rule but cannot show or replace individual extra dates.
+    if event.has_more_dates && draft.repeat != before.repeat {
+        return Err(unsupported("a new repeat rule would remove extra dates"));
+    }
     if draft.repeat == RepeatRule::Custom && before.repeat != RepeatRule::Custom {
         return Err(invalid("only a stored rule can be custom"));
     }
@@ -464,9 +468,6 @@ fn update_all(
     if written.as_ref() != Some(&repeat) || (ends_on_a_day && form != old_form) {
         check_end(&repeat, day_of(series_start))?;
         let main = document.main_mut();
-        if before.repeat == RepeatRule::Custom {
-            main.remove("RDATE");
-        }
         match rule_line(&repeat, &form)? {
             Some(rule) => main.set("RRULE", rule),
             None => {
@@ -901,6 +902,18 @@ mod tests {
         }
 
         let mixed = item(&format!("{DAILY}\n{dates}"));
+        let renamed = change_all(&mixed, 1, |draft| draft.title = "Renamed".to_owned());
+        assert!(renamed.contains(dates));
+        let changed = change(&mixed, 1, EditScope::AllOccurrences, |draft| {
+            draft.repeat = RepeatRule::Every {
+                frequency: RepeatFrequency::Weekly,
+                interval: 1,
+                weekdays: vec![],
+                ends: RepeatEnd::Forever,
+            };
+        });
+        assert!(matches!(changed, Err(CoreError::Unsupported { .. })));
+
         let (series, _) = separate_one(&mixed, 1);
         assert!(series.contains(dates));
     }
