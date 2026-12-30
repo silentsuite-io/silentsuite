@@ -336,6 +336,16 @@ class LocalAddressBook(
                 findDirtyContacts(limit)
 
     fun findDirtyContacts(limit: Int? = null) = queryContacts("${pendingUpload(RawContacts.DIRTY, LocalContact.COLUMN_UPLOAD)} AND ${RawContacts.DELETED}=0", arrayOf(UPLOAD_MARKER_PATTERN), if (limit != null) "${RawContacts._ID} ASC LIMIT $limit" else null)
+
+    internal fun hasPendingLabelEdits() = changedLabelGroups().use { it.moveToFirst() }
+
+    private fun changedLabelGroups() =
+        requireProvider().query(syncAdapterURI(Groups.CONTENT_URI), arrayOf(Groups._ID, Groups.DELETED),
+                "${Groups.ACCOUNT_NAME}=? AND ${Groups.ACCOUNT_TYPE}=? AND $CATEGORY_GROUP_COLUMN=? AND " +
+                        "(${Groups.DELETED}!=0 OR ${Groups.DIRTY}!=0)",
+                arrayOf(account.name, account.type, CATEGORY_GROUP_MARKER), null)
+            ?: throw ContactsStorageException("Couldn't read changed label groups")
+
     fun findDirtyGroups(limit: Int? = null) = queryGroups("${Groups.DIRTY}!=0 AND ${Groups.DELETED}==0 AND $NOT_CATEGORY_GROUP", null, if (limit != null) "${Groups._ID} ASC LIMIT $limit" else null)
 
     /**
@@ -524,13 +534,10 @@ class LocalAddressBook(
         val renamed = ArrayList<Long>()
         val deleted = ArrayList<Long>()
         // Unknown is not unchanged: without this list a rename or deletion would be dropped silently.
-        provider.query(syncAdapterURI(Groups.CONTENT_URI), arrayOf(Groups._ID, Groups.DELETED),
-                "${Groups.ACCOUNT_NAME}=? AND ${Groups.ACCOUNT_TYPE}=? AND $CATEGORY_GROUP_COLUMN=? AND " +
-                        "(${Groups.DELETED}!=0 OR ${Groups.DIRTY}!=0)",
-                arrayOf(account.name, account.type, CATEGORY_GROUP_MARKER), null)?.use {
+        changedLabelGroups().use {
             while (it.moveToNext())
                 if (it.getInt(1) != 0) deleted += it.getLong(0) else renamed += it.getLong(0)
-        } ?: throw ContactsStorageException("Couldn't read changed label groups")
+        }
         if (renamed.isEmpty() && deleted.isEmpty())
             return 0
 

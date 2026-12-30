@@ -132,6 +132,7 @@ internal object DeviceImporter {
     }
 
     suspend fun copyContacts(
+        installation: Lazy<String>,
         source: LocalAddressBook,
         destination: LocalAddressBook,
         stillCurrent: () -> Boolean,
@@ -145,7 +146,7 @@ internal object DeviceImporter {
         result.total = contacts.size.toLong()
         importBatch(contacts, result, {
             // SYNC1 belongs to the source sync adapter.
-            DeviceImport.contactImportUid(source.account.type, source.account.name, it.fileName, it.id)
+            DeviceImport.contactImportUid(source.account.type, source.account.name, it.fileName, it.id, installation)
         }, destination::importMatches, choose, stillCurrent, progress, beforeWrite = beforeWrite) { row, uid, existing ->
             val contact = requireNotNull(row.contact)
             contact.uid = uid

@@ -26,7 +26,7 @@
     <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <!-- Lets the bundled web app use navigator.vibrate for haptic feedback.
+    <!-- Allows the explicit native haptic override when phone touch feedback is off.
          Normal permission, no runtime prompt. -->
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>

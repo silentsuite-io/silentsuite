@@ -21,7 +21,11 @@ object Haptics {
     fun phoneEnabled(context: Context): Boolean {
         val resolver = context.contentResolver
         val enabled = Settings.System.getInt(resolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
-        val intensity = Settings.System.getInt(resolver, "haptic_feedback_intensity", -1)
+        val intensity = try {
+            Settings.System.getInt(resolver, "haptic_feedback_intensity", -1)
+        } catch (_: SecurityException) {
+            -1 // Some devices restrict this optional setting.
+        }
         return enabled && intensity != 0
     }
 

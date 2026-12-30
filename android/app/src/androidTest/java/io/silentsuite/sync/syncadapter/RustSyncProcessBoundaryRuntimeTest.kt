@@ -135,15 +135,18 @@ class RustSyncProcessBoundaryRuntimeTest {
                 for ((case, result) in results) assertEquals("$case", if (case.uploading) upload else download, result)
             }
         } finally {
-            fixture.close { account ->
-                withCalendars {
-                    it.delete(asSyncAdapter(account), "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.ACCOUNT_TYPE}=?",
-                        arrayOf(account.name, account.type))
+            try {
+                fixture.close { account ->
+                    withCalendars {
+                        it.delete(asSyncAdapter(account), "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.ACCOUNT_TYPE}=?",
+                            arrayOf(account.name, account.type))
+                    }
                 }
+            } finally {
+                ContentResolver.setMasterSyncAutomatically(state.getBoolean("master", true))
+                serverFile.delete()
+                state.edit().clear().commit()
             }
-            ContentResolver.setMasterSyncAutomatically(state.getBoolean("master", true))
-            serverFile.delete()
-            state.edit().clear().commit()
         }
     }
 

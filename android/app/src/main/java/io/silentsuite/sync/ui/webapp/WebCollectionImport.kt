@@ -98,7 +98,7 @@ internal class WebCollectionImport(
                         check(ready is DeviceImporter.Destination.Ready)
                         val book = ready.collection
                         val generation = book.importGeneration(app)
-                        DeviceImporter.copyContacts(LocalAddressBook(app, source.account, provider), book, ::valid, {
+                        DeviceImporter.copyContacts(GuideEvent.installation(app), LocalAddressBook(app, source.account, provider), book, ::valid, {
                             val answer = batch.choose()
                             val fresh = destination()
                             check(valid() && fresh is DeviceImporter.Destination.Ready && fresh.collection.account == book.account &&

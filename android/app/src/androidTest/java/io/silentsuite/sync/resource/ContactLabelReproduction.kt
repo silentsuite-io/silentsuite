@@ -282,6 +282,7 @@ internal object ContactLabelReproduction {
             ContentValues().apply { put(Groups.TITLE, "Relatives") }, null, null) == 1) { "contacts-app rename" }
         // Provider behaviour the fix relies on (#936): only the group row is marked dirty, the member keeps its row.
         c.expect(1, groupString(ab, group, Groups.DIRTY)?.toInt(), "provider marks the renamed group dirty")
+        c.expect(true, ab.hasPendingLabelEdits(), "keep the address book until label edits reach its contacts")
         c.expect(0, rawInt(ab, id, RawContacts.DIRTY), "provider leaves the member clean")
         c.expect(listOf("Relatives"), unfiledTitles(ab, id), "the member stays in the renamed group")
 
@@ -305,6 +306,7 @@ internal object ContactLabelReproduction {
         // without marking the former member dirty.
         c.expect(1, groupRows(ab, family), "provider keeps the deleted group row")
         c.expect("1", groupString(ab, family, Groups.DELETED), "provider marks the group row deleted")
+        c.expect(true, ab.hasPendingLabelEdits(), "keep the address book until label edits reach its contacts")
         c.expect(listOf("Work"), unfiledTitles(ab, member), "provider removes the memberships")
         c.expect(0, rawInt(ab, member, RawContacts.DIRTY), "provider leaves the former member clean")
 

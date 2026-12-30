@@ -846,6 +846,8 @@ jobs:
           path: |
             android/app/build/test-results/testDebugUnitTest/
             android/app/build/reports/tests/testDebugUnitTest/
+            android/cert4android/build/test-results/testDebugUnitTest/
+            android/cert4android/build/reports/tests/testDebugUnitTest/
           if-no-files-found: warn
           retention-days: 14
 

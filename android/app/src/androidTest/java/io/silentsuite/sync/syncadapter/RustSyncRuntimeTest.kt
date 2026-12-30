@@ -511,6 +511,13 @@ class RustSyncRuntimeTest {
         assertNull("the fourth run is not started", run("b"))
         assertEquals(NewSync.State.PAUSED, NewSync.state(manager, account))
         assertNull(run("a"))
+        val paused = checkNotNull(manager.getUserData(account, NewSync.KEY_PAUSED))
+        manager.setUserData(account, NewSync.KEY_UNFINISHED, """{"b":3}""")
+        assertTrue(NewSync.set(manager, account, false))
+        assertEquals(NewSync.State.OFF, NewSync.state(manager, account))
+        assertNull(run("b"))
+        assertEquals(paused, manager.getUserData(account, NewSync.KEY_PAUSED))
+        assertEquals("""{"b":3}""", manager.getUserData(account, NewSync.KEY_UNFINISHED))
         assertTrue(NewSync.set(manager, account, true))
         assertNotNull("turning it on again starts afresh", run("b"))
 
