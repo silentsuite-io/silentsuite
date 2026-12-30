@@ -49,6 +49,7 @@ pub(crate) struct FakeAccount {
     device: BTreeMap<String, String>,
     free_revision: u64,
     note_choice: Option<(String, Vec<String>)>,
+    workshop: Option<ReplicaProposal>,
     calendars: Vec<Calendar>,
     task_lists: Vec<ItemList>,
     address_books: Vec<ItemList>,
@@ -108,6 +109,7 @@ impl FakeAccount {
             device: BTreeMap::new(),
             free_revision: 0,
             note_choice: None,
+            workshop: None,
             calendars: Vec::new(),
             task_lists: Vec::new(),
             address_books: Vec::new(),
@@ -298,6 +300,7 @@ impl FakeAccount {
     }
 
     fn forget(&mut self) {
+        self.workshop = None;
         self.note_choice = None;
         self.keep_copy = false;
         self.device.clear();
@@ -561,6 +564,58 @@ impl FakeAccount {
         Ok(index.suggest(query, chosen))
     }
 
+    fn proposal(review_id: Option<String>) -> ReplicaProposal {
+        let paused = review_id.is_none();
+        ReplicaProposal {
+            review_id,
+            can_apply: !paused,
+            title: "Design review".into(),
+            action: "update".into(),
+            state: "conflict".into(),
+            paused,
+            occurrence: None,
+            changes: vec![ReplicaField {
+                field: "LOCATION".into(),
+                proposed: Some("Room 2".into()),
+                provider: (!paused).then(|| ReplicaValue {
+                    value: Some("Room 1".into()),
+                }),
+            }],
+        }
+    }
+
+    pub(crate) fn resolve_replica(
+        &mut self,
+        owner: &SessionState,
+        id: &str,
+        apply: bool,
+    ) -> Result<ListStatus> {
+        self.require_access()?;
+        if owner != &self.session
+            || self.is_locked()
+            || !self.is_online
+            || self.phase != SyncPhase::Idle
+            || !self.changes.is_empty()
+        {
+            return Err(CoreError::AccessUnconfirmed);
+        }
+        let proposal = self
+            .workshop
+            .as_mut()
+            .filter(|p| p.review_id.as_deref() == Some(id))
+            .ok_or(CoreError::AccessUnconfirmed)?;
+        if apply {
+            proposal.review_id = None;
+            proposal.can_apply = false;
+            proposal.state = "queued".into();
+            proposal.changes[0].provider = None;
+        } else {
+            self.workshop = None;
+        }
+        self.changed = &[CoreChange::Calendars];
+        Ok(ListStatus::Done)
+    }
+
     pub(crate) fn calendars(&self) -> Result<Vec<Calendar>> {
         self.require_account()?;
         if self.is_locked() {
@@ -597,22 +652,11 @@ impl FakeAccount {
                         replica: Some(ReplicaStatus {
                             state: state.into(),
                             last_confirmed_exchange: exchange.map(str::to_owned),
-                            proposals: vec![ReplicaProposal {
-                                review_id: None,
-                                can_apply: false,
-                                title: "Design review".into(),
-                                action: "update".into(),
-                                state: "conflict".into(),
-                                paused: state != "active",
-                                occurrence: None,
-                                changes: vec![ReplicaField {
-                                    field: "LOCATION".into(),
-                                    proposed: Some("Room 2".into()),
-                                    provider: (state == "active").then(|| ReplicaValue {
-                                        value: Some("Room 1".into()),
-                                    }),
-                                }],
-                            }],
+                            proposals: if state == "active" {
+                                self.workshop.clone().into_iter().collect()
+                            } else {
+                                vec![Self::proposal(None)]
+                            },
                         }),
                         stale: false,
                         pending: 0,
@@ -747,6 +791,10 @@ impl FakeAccount {
         }
         self.forget();
         self.fill()?;
+        if matches!(&self.session, SessionState::SignedIn { hosted: false, username, .. } if username == "replica")
+        {
+            self.workshop = Some(Self::proposal(Some(self.number().to_string())));
+        }
         if kind == "free" {
             self.free_revision = 1;
             for calendar in &mut self.calendars {
