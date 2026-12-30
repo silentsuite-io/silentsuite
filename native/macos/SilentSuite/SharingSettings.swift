@@ -48,7 +48,7 @@ struct SharingSettings: View {
     let model: AppModel
     let state: WindowState
 
-    private struct Request: Equatable {
+    fileprivate struct Request: Equatable {
         let session: SessionState
         let owner: ObjectIdentifier
         let refresh: Int
@@ -59,7 +59,7 @@ struct SharingSettings: View {
         let generation: Int
     }
 
-    private struct Presentation: Identifiable {
+    fileprivate struct Presentation: Identifiable {
         let id = UUID()
         let key: Request
         let targets: [InviteTarget]
@@ -76,7 +76,7 @@ struct SharingSettings: View {
     // The sheet can open without another render of Settings. Its callbacks must read the
     // live presentation ID, not the value captured when the Share button was drawn.
     @MainActor @Observable
-    private final class InvitePresentation {
+    fileprivate final class InvitePresentation {
         var item: Presentation?
     }
 
