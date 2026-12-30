@@ -89,8 +89,15 @@ public sealed partial class TaskSection : Section
             var at = 0;
             foreach (var group in now)
             {
-                if (at == headings.Count || headings[at].Group != group.Key) headings.Insert(at, new TaskHeading(group.Key));
-                Lines.Update(headings[at++], [.. group.Select(task => TaskLine.For(task, shown[task.ListId], ActualTheme == ElementTheme.Dark, Page))]);
+                var rows = group.Select(task => TaskLine.For(task, shown[task.ListId], ActualTheme == ElementTheme.Dark, Page)).ToArray();
+                if (at == headings.Count || headings[at].Group != group.Key)
+                {
+                    // Inserting an empty group ahead of visible rows can leave blank slots
+                    // when WinUI receives the individual additions before its next layout.
+                    headings.Insert(at, new TaskHeading(group.Key, rows));
+                }
+                else Lines.Update(headings[at], rows);
+                at++;
             }
         });
         EmptyText.Text = string.IsNullOrWhiteSpace(search) ? "No tasks" : "No tasks match your search";
@@ -438,7 +445,7 @@ public sealed partial class TaskSection : Section
     }
 }
 
-internal sealed partial class TaskHeading(TaskGroup group) : ObservableCollection<TaskLine>
+internal sealed partial class TaskHeading(TaskGroup group, TaskLine[] rows) : ObservableCollection<TaskLine>(rows)
 {
     public TaskGroup Group => group;
     public string Name => group switch

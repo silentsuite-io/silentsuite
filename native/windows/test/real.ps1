@@ -858,6 +858,7 @@ Check 'task clocks and reminders round trip through the other client' {
         Wait-For 'all three clock fixtures to reach Tasks' {
             (Get-Lines 'Plain dates') -and (Get-Lines 'Custom alarm') -and (Get-Lines 'Foreign alarm')
         } 70 | Out-Null
+        Save-Screenshot 'real-clock-rows'
         Open-Line 'Plain dates' 'DueTimeBox'
         Set-Text 'DueTimeBox' '4:30 PM'
         Wait-Id 'TaskReminderBox' | Out-Null
