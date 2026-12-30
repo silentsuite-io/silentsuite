@@ -120,7 +120,7 @@
           for (const row of batch) {
             const before = previous.get(row.id)
             // A routine schedule refresh must not cancel a snooze the user just chose.
-            if (!clear && before?.snoozeUntil && before.triggerAt === row.triggerAt
+            if (!clear && before?.fired && before.triggerAt === row.triggerAt
               && before.generation === row.generation) {
               store.put({ ...row, fired: true, snoozeUntil: before.snoozeUntil })
             } else store.put(row)
@@ -139,7 +139,7 @@
     }
   }
 
-  async function markFired(id, delivered) {
+  async function markFired(id, delivered, fromPage = false) {
     if (!uuid.test(id)) return
     const generation = cleared
     await alarms('readwrite', store => {
@@ -147,6 +147,7 @@
       req.onsuccess = () => {
         if (generation !== cleared || !req.result) return
         // A click can snooze the notification before showNotification resolves.
+        if (fromPage && req.result.snoozeUntil !== undefined) return
         if (delivered && (req.result.triggerAt !== delivered.triggerAt
           || req.result.generation !== delivered.generation || req.result.snoozeUntil !== delivered.snoozeUntil)) return
         const { snoozeUntil, ...shown } = req.result
@@ -276,7 +277,7 @@
       const done = clearAll()
       event.waitUntil?.(done)
     } else if (event.data?.type === 'MARK_ALARM_FIRED' && uuid.test(event.data.alarmId)) {
-      const done = markFired(event.data.alarmId)
+      const done = markFired(event.data.alarmId, undefined, true)
       event.waitUntil?.(done)
     } else if (event.data?.type === 'CHECK_ALARMS') {
       const done = check().catch(() => {})

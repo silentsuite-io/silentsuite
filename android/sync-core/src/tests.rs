@@ -233,6 +233,15 @@ fn failed_certification_or_save_retains_retry_obligation() {
 }
 
 #[test]
+fn retry_deleted_address_book_item_only_delegates_pending_edits_when_writable() {
+    for writable in [false, true] {
+        let run = listing(Collection::AddressBook { writable }, false, &["a"]);
+        let expected = if writable { APPLY } else { None };
+        assert_eq!(run.action(&DELETED, pending()), expected);
+    }
+}
+
+#[test]
 fn missing_or_dirty_blocked_item_stays_unresolved() {
     for dirty in [false, true] {
         let mut dest = Fake {

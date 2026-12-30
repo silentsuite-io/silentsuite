@@ -196,11 +196,11 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     /** Whether the change of [local] must not be uploaded in this run. It keeps its dirty flag. */
     internal fun waitsForServer(local: LocalAddress): Boolean = when (local) {
         // A replay withholds groups the server may already know until their server members are merged,
-        // so an incomplete local member list is never uploaded; groups without a filename upload as usual.
+        // so an incomplete local member list is never uploaded; a detached copy can still have staged members.
         // A filename, not an eTag, marks them: an upload whose dirty flag could not be cleared afterwards
         // leaves the filename without an eTag. A filename assigned before a failed upload only defers
         // that group's creation to the next ordinary run.
-        is LocalGroup -> keepsLocalEditsOfThisRun && local.fileName != null
+        is LocalGroup -> keepsLocalEditsOfThisRun && (local.fileName != null || local.hasStagedMembers())
         // Until its labels have a safe basis.
         is LocalContact -> local.id?.let { it in heldIds } == true
         else -> false
@@ -523,20 +523,20 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 listedUnusableIds += local.id!!
         }
 
-        if (contact != null && retrying(item) && local != null && isDirty(local)) {
+        if (retrying(item) && local != null && isDirty(local)) {
             if (discardsLocalChanges()) throw InvalidRemoteItem()
             when {
-                local is LocalContact && !contact.group -> {
-                    if (local.eTag == item.etag) return
+                local is LocalContact && (item.isDeleted || contact?.group == false) -> {
+                    if (!item.isDeleted && local.eTag == item.etag) return
                     local.detachForRepair(item.uid)
                 }
-                local is LocalGroup && contact.group -> {
-                    if (local.eTag == item.etag) return
-                    if (!local.detachForRepair(item.uid)) throw InvalidRemoteItem()
+                local is LocalGroup && (item.isDeleted || contact?.group == true) -> {
+                    if (!item.isDeleted && local.eTag == item.etag) return
+                    if (!local.detachForRepair(item.uid, remoteDeleted = item.isDeleted)) throw InvalidRemoteItem()
                 }
                 else -> throw InvalidRemoteItem()
             }
-            processContact(item, contact, null)
+            if (contact != null) processContact(item, contact, null)
             return
         }
 

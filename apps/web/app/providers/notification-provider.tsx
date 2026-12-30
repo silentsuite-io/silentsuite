@@ -226,7 +226,10 @@ export function NotificationProvider({ children, disabled = false }: { children:
             // Fall back to the basic browser notification.
           }
         }
-        if (canDeliver()) new Notification(title, options)
+        if (canDeliver()) {
+          new Notification(title, options)
+          navigator.serviceWorker?.controller?.postMessage({ type: 'MARK_ALARM_FIRED', alarmId: tag })
+        }
       }, Math.max(0, reminder.triggerAt - now))
       timers.set(id, { reminder, handle })
     }

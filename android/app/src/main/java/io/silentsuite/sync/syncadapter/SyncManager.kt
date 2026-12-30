@@ -542,8 +542,11 @@ constructor(protected val context: Context, protected val account: Account, prot
             if (uploads.keepPending(item.uid, item.etag))
                 continue
 
-            if (item.isDeleted && item.uid in blocked && hasLocalChange(item)) continue
-            if (keepsLocalChange(item)) {
+            if (item.isDeleted && item.uid in blocked) {
+                // Only writable address books can detach the phone edit before applying a deletion.
+                if ((serviceType != CollectionInfo.Type.ADDRESS_BOOK || discardsLocalChanges()) &&
+                    hasLocalChange(item)) continue
+            } else if (keepsLocalChange(item)) {
                 // Neither applied nor cached: the cached copy stays the base of the local change's upload.
                 Logger.log.info("Keeping a local change over a server deletion for the next upload")
                 continue

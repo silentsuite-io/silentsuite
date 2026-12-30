@@ -10,12 +10,15 @@ export async function sha256Hex(text: string): Promise<string> {
 }
 
 // Overrides retain nested components such as alarms with their own UIDs.
-function mapOverride(block: string[], property: RegExp, replacement: string | null): string[] {
+function mapOverride(block: string[], mapLine: (line: string) => string | null): string[] {
   let depth = 0
   return block.flatMap(line => {
     if (/^BEGIN:/i.test(line)) depth++
     else if (/^END:/i.test(line)) depth--
-    else if (depth === 1 && property.test(line)) return replacement === null ? [] : [replacement]
+    else if (depth === 1) {
+      const replacement = mapLine(line)
+      return replacement === null ? [] : [replacement]
+    }
     return [line]
   })
 }
@@ -30,7 +33,7 @@ export function calendarImportIdentity(event: VEvent): string {
   return JSON.stringify({
     ...event,
     unknownProperties: properties?.length ? properties : undefined,
-    overrides: event.overrides?.map(block => mapOverride(block, stamp, null)),
+    overrides: event.overrides?.map(block => mapOverride(block, line => stamp.test(line) ? null : line)),
   })
 }
 
@@ -39,7 +42,23 @@ export function calendarImportIdentity(event: VEvent): string {
 export function withSeriesUid<T extends Identified>(event: T, uid: string): T {
   if (event.uid === uid) return { ...event }
   return { ...event, uid, overrides: event.overrides?.map(block =>
-    mapOverride(block, /^UID[;:]/i, 'UID:' + uid)) }
+    mapOverride(block, line => /^UID[;:]/i.test(line) ? 'UID:' + uid : line)) }
+}
+
+// Resolve references against the full selection before any batch can be saved.
+export function copyTask<T extends Identified>(task: T, copies: Map<string, string>): T {
+  const copy = withSeriesUid(task, copies.get(itemKey(task)) ?? task.uid)
+  const remap = (line: string) => {
+    const relation = /^(RELATED-TO(?:;(?:"[^"]*"|[^":])*)?:)(.*)$/i.exec(line)
+    if (!relation) return line
+    const target = copies.get(relation[2]!)
+    return target ? relation[1] + target : line
+  }
+  return {
+    ...copy,
+    unknownProperties: copy.unknownProperties?.map(remap),
+    overrides: copy.overrides?.map(block => mapOverride(block, remap)),
+  }
 }
 
 /**
