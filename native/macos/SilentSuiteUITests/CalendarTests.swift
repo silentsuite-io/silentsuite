@@ -1204,6 +1204,8 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(app.buttons.matching(identifier: "replica-apply").count, 1)
         keep.click()
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        let source = app.staticTexts["replica-source"]
+        XCTAssertTrue(source.value as? String == "Workshop" || source.label == "Workshop")
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
         XCTAssertTrue(text("Design review · update · Conflict", in: app).exists)

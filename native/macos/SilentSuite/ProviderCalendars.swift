@@ -111,8 +111,14 @@ struct ProviderCalendars: View {
         guard model.planningSession == owner, model.listChoices === choices, !model.failed,
               let sync = model.sync, idle(sync), model.waiting.isEmpty, !model.preferences.busy,
               state.area == .calendar, state.canOpenAccountSettings(model), submitted != id else { return false }
-        return model.calendars.contains { calendar in
-            calendar.provider?.replica?.proposals.contains { $0.reviewId == id } == true
+        return source(for: id) != nil
+    }
+
+    private func source(for id: String) -> Calendar? {
+        model.calendars.first { calendar in
+            guard let provider = calendar.provider, !provider.stale,
+                  let replica = provider.replica, replica.state == "active" else { return false }
+            return replica.proposals.contains { $0.reviewId == id && !$0.paused }
         }
     }
 
@@ -123,7 +129,10 @@ struct ProviderCalendars: View {
             (choice.proposal.action == "delete" ? "proposal.deleteWarning" : "proposal.applyWarning")
         return VStack(alignment: .leading, spacing: 16) {
             Text(verbatim: title).font(.headline)
-            if model.planningSession == choice.owner && model.listChoices === choices {
+            if model.planningSession == choice.owner, model.listChoices === choices,
+               let source = source(for: choice.id) {
+                Text(verbatim: source.name)
+                    .accessibilityIdentifier("replica-source")
                 ScrollView { proposal(choice.proposal, actions: false) }
                     .frame(maxHeight: 160)
                 Text(verbatim: language.string(warning)).fixedSize(horizontal: false, vertical: true)
