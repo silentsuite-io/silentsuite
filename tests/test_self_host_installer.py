@@ -566,7 +566,8 @@ def test_an_unpublished_explicit_version_is_rejected(workspace):
     )
 
     assert result.returncode != 0
-    assert "is not published" in result.stderr
+    assert "could not look up release 'v1.2.3-beta' on GitHub" in result.stderr
+    assert "is not published" not in result.stderr
 
 
 def test_a_non_release_version_reference_is_rejected(workspace):
