@@ -69,6 +69,14 @@ pub struct ReplicaProposal {
 pub struct ReplicaField {
     pub field: String,
     pub proposed: Option<String>,
+    /// Omitted if the current component cannot be compared safely.
+    pub provider: Option<ReplicaValue>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReplicaValue {
+    /// None means this property is absent in the confirmed event.
+    pub value: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
