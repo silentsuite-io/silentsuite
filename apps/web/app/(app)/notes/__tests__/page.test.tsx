@@ -1480,11 +1480,11 @@ describe('NotesPage', () => {
     })
 
     /** A screen that starts below the breakpoint; the returned function crosses it. */
-    const resizable = (tablet = false) => {
+    const resizable = (tablet = false, stayOnePane = false) => {
       let phone = true
       const listeners = new Set<() => void>()
       vi.stubGlobal('matchMedia', (query: string) => ({
-        get matches() { return query.includes('max-width') ? phone && (!tablet || query.includes('1023')) : !phone },
+        get matches() { return query.includes('max-width') ? (phone && !tablet) || ((phone || stayOnePane) && query.includes('1023')) : !phone },
         media: query,
         addEventListener: (_name: string, listener: () => void) => listeners.add(listener),
         removeEventListener: (_name: string, listener: () => void) => listeners.delete(listener),
@@ -1617,6 +1617,21 @@ describe('NotesPage', () => {
     // The header's New note and the one in the note's row; only the row's is drawn one pane at a time.
     const headerNewNote = () => screen.getAllByRole('button', { name: 'New note' }).find((button) => !button.closest('.md\\:hidden'))!
     const phoneNewNote = () => screen.getAllByRole('button', { name: 'New note' }).find((button) => button.closest('.md\\:hidden'))!
+
+    it('keeps focus on New note across the phone breakpoint within one pane', () => {
+      const resize = resizable(false, true)
+      open(true)
+      const inRow = () => screen.getAllByRole('button', { name: 'New note' }).find((button) => button.closest('.lg\\:hidden'))!
+      act(() => inRow().focus())
+      expect(inRow()).toHaveClass('md:focus:flex')
+      resize(false)
+      expect(inRow()).toHaveFocus()
+      resize(true)
+      expect(inRow()).toHaveFocus()
+      act(() => inRow().blur())
+      resize(false)
+      expect(inRow()).not.toHaveFocus()
+    })
 
     it('moves focus to the header New note when the screen leaves one pane while the row\'s New note holds it', () => {
       const resize = resizable()

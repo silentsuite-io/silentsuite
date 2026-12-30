@@ -156,6 +156,32 @@ afterEach(() => {
 })
 
 describe('a notebook row "+" on the Notes page', () => {
+  it('skips a paused Free default in the toolbar, sidebar and picker as choices change', async () => {
+    Object.assign(storeMock.authState, { hostedPlan: 'free' })
+    const view = renderApp([PERSONAL, WORK])
+    try {
+      expect(newNoteButton()).toHaveAccessibleDescription('in Personal')
+      act(() => useFreeSelection.setState({
+        epoch: getAccountEpoch(), usage: {
+          revision: 1, storagePercent: 32, ownedCollections: [PERSONAL.id],
+          incomingCollections: [WORK.id], editableCollections: [WORK.id],
+        },
+      }))
+      expect(newNoteButton()).toHaveAccessibleDescription('in Work')
+      expect(sidebar().queryByRole('button', { name: 'New note in Personal' })).toBeNull()
+      expect(rowButton('Work')).toBeEnabled()
+      fireEvent.click(screen.getByRole('button', { name: /^Choose the notebook for a new note/ }))
+      expect(screen.queryByRole('option', { name: /Personal/ })).toBeNull()
+      await act(async () => { fireEvent.click(screen.getByRole('option', { name: /Work/ })) })
+      expect(storeMock.noteState.createNote).toHaveBeenCalledExactlyOnceWith({ notebookId: WORK.id })
+      expect(useNotebookStore.getState().activeListId).toBe(PERSONAL.id)
+    } finally {
+      view.unmount()
+      Object.assign(storeMock.authState, { hostedPlan: null })
+      useFreeSelection.setState(useFreeSelection.getInitialState())
+    }
+  })
+
   it.each([
     ['personal', 'row'], ['work', 'row'], ['personal', 'picker'], ['work', 'picker'],
   ] as const)('checks the Free limit with %s selected via the %s', async (activeId, entry) => {

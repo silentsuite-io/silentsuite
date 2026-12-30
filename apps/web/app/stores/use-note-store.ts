@@ -2555,7 +2555,8 @@ interface NoteActions {
 /** The starred notebook when it is shown and writable, else the first such notebook by name. */
 function defaultNotebookId(): string | undefined {
   const { lists, activeListId } = useNotebookStore.getState()
-  return newNoteNotebook(lists, activeListId)?.id
+  const usage = useAuthStore.getState().hostedPlan === 'free' ? currentUsage() : null
+  return newNoteNotebook(lists.filter(list => !collectionPaused(list.id, usage)), activeListId)?.id
 }
 
 function freeNoteBlock(notebookId: string): 'read-only' | 'note-limit' | null {

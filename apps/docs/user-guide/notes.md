@@ -47,7 +47,7 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 2. Select **New note**. The new note is titled "Untitled", with the title selected, so you can type a title over it.
 3. Write the body in Markdown or plain text.
 
-The note saves automatically (see [Saving](#saving)). Creating a note needs a connection.
+The note saves automatically (see [Saving](#saving)). With an [offline copy](#offline) ready on this device, you can create notes in existing notebooks you can edit. They sync when you reconnect.
 
 On a phone, tap **+** at the bottom right. If you have a note open, its notebook takes priority over the default within your selection. To change the destination, choose another notebook under the title and select **Move**. If the original notebook is shared, its members may already have seen the note. To start in a specific notebook, use the **+** on that notebook’s row.
 
@@ -65,7 +65,7 @@ To choose the notebook yourself, select the **+** on its row in the sidebar (**N
 
 - A hidden notebook is shown again.
 - The default notebook stays as it is. If notebooks are selected and this one is not among them, it joins the selection, so the new note is listed.
-- The button is turned off while you are offline, without an active subscription on the hosted service, while notes are still loading and while another note is being created.
+- The **+** button is unavailable while notes load, while another note is being created or if your account can’t add notes. If you’re offline, you need an offline copy ready on this device.
 
 On a computer, **New note** has two parts. The left one creates a note in the notebook the right one names, for example "Personal Notes". The name changes when you select notebooks or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All notebooks** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it while you are online shows the whole name, and a screen reader reads the whole name. If that notebook is shared, other members can read the new note.
 
@@ -74,7 +74,7 @@ The right part opens a list of the notebooks you can write to (**New note in**),
 - The default notebook stays as it is. If notebooks are selected and this one is not among them, it joins the selection, so the new note is listed.
 - Hidden and read-only notebooks are not listed.
 - The right part is not shown when no notebook you can write to is shown, or without an active subscription on the hosted service.
-- Both parts are turned off while you are offline, while notes are still loading and while a note is being created. If the connection drops while the list is open, its notebooks are turned off and the list says why.
+- Both parts are unavailable while notes load or a note is being created. If you lose your connection without an offline copy ready, both parts become unavailable. If the list is open, it explains why you can’t choose a notebook.
 
 ## Edit a Note
 

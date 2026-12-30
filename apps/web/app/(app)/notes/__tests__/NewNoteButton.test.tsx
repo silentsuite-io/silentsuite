@@ -221,6 +221,7 @@ describe('Free with ten owned notes', () => {
     expect(option(/Personal/)).toHaveAttribute('aria-disabled', 'true')
     expect(option(/Personal/)).toHaveTextContent('10-note limit reached')
     expect(main()).toHaveAttribute('title', '10-note limit reached')
+    expect(main()).toHaveAccessibleDescription('in Personal 10-note limit reached')
 
     fireEvent.change(field(), { target: { value: '' } })
     key(field(), 'ArrowDown')

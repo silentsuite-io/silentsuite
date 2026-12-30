@@ -103,6 +103,28 @@ describe('useNoteStore', () => {
   })
 
   describe('createNote', () => {
+    it('falls back from a paused Free default only for an implicit destination', async () => {
+      etebase({ createItem: vi.fn(async () => 'remote-note') })
+      const personal = useNotebookStore.getState().lists[0]!
+      useNotebookStore.setState({
+        lists: [personal, { ...personal, id: 'work', name: 'Work' }], activeListId: personal.id,
+      })
+      useAuthStore.setState({ hostedPlan: 'free' })
+      useFreeSelection.setState({
+        epoch: getAccountEpoch(), usage: {
+          revision: 1, storagePercent: 32, ownedCollections: [personal.id, 'work'],
+          incomingCollections: [], editableCollections: ['work'],
+        },
+      })
+      onTestFinished(() => {
+        useAuthStore.setState({ hostedPlan: null })
+        useFreeSelection.setState(useFreeSelection.getInitialState())
+      })
+      const { createNote } = useNoteStore.getState()
+      await expect(createNote({ notebookId: personal.id })).rejects.toThrow('No writable notebook')
+      await expect(createNote()).resolves.toMatchObject({ notebookId: 'work' })
+    })
+
     it('keeps excess notes readable, permits a local edit choice and restores access on Premium', async () => {
       const createItem = vi.fn()
       etebase({ createItem })

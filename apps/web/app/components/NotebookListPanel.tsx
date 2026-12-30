@@ -3,6 +3,9 @@
 import { createContext, useState, useCallback, useContext, useEffect, useRef } from 'react'
 import { Layers, Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { collectionPaused, useFreeSelection } from '@/app/lib/hosted-plan'
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { canWriteNotebook, useNotebookStore, type Notebook } from '@/app/stores/use-notebook-store'
 import { useNotebookNewNoteStore } from '@/app/stores/use-notebook-new-note-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
@@ -36,6 +39,8 @@ export function NotebookListPanel() {
     narrowedListIds, narrowTo, toggleNarrowed, clearNarrowing,
   } = useNotebookStore()
   const closeSheet = useContext(NotebookSheetCloseContext)
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  const usage = useFreeSelection(s => free && s.epoch === getAccountEpoch() ? s.usage : null)
   const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const createCollection = useEtebaseStore((s) => s.createCollection)
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
@@ -194,7 +199,7 @@ export function NotebookListPanel() {
             // 16px below md and on touch screens: iOS Safari zooms in on a focused field under 16px.
             renameInputClassName="max-md:text-base [@media(pointer:coarse)]:text-base"
             renameWritingAidsOff
-            newItem={canWriteNotebook(list) || (hasOfflineCopy && list.offlineCreate)
+            newItem={!collectionPaused(list.id, usage) && (canWriteNotebook(list) || (hasOfflineCopy && list.offlineCreate))
               ? { label: t('newNoteInNotebook', { name: list.name }), disabled: !createInNotebook || !!atLimitFor?.(list.id), onClick: () => createInNotebook?.(list.id) }
               : null}
             selection={{

@@ -81,11 +81,14 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
   const openedRef = useRef(0)
 
   // A note cannot be created without a subscription, so no target is promised then.
-  const targetText = canWrite && target ? t('newNoteTarget', { name: target.name }) : null
+  const limitText = canWrite && target && atLimitFor(target.id) ? t('noteLimitReached') : null
+  const targetText = canWrite && target
+    ? [t('newNoteTarget', { name: target.name }), limitText].filter(Boolean).join(' ')
+    : null
   const describedBy = [targetText ? targetId : null, canWrite && needsConnection ? offlineNoticeId : null].filter(Boolean).join(' ') || undefined
   const offReason = !canWrite ? t('subscriptionRequired')
     : needsConnection ? t('newNoteOffline')
-      : target && atLimitFor(target.id) ? t('noteLimitReached')
+      : limitText ? limitText
         : !target && !loading ? t('noWritableNotebook')
           : undefined
 
@@ -142,6 +145,8 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, needsConn
     return (
       <>
         <MobileAddButton
+          // Keep the focused button visible until React transfers focus to its replacement.
+          className="md:focus:flex"
           ref={mainRef}
           label={t('newNote')}
           disabled={!canCreate}
