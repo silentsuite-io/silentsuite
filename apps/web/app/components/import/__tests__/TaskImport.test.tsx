@@ -228,6 +228,41 @@ describe('TaskImport says what it cannot keep', () => {
   })
 })
 
+describe('TaskImport says what a Todoist file loses', () => {
+  const HEADER = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT,DEADLINE,DEADLINE_LANG'
+  const NOTICE = "1 task has a repeat rule, reminder or other detail that can't be kept."
+
+  async function preview(date: string, duration = '', deadline = '') {
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const csv = [HEADER, `task,Water plants,,4,1,me,,"${date}",en,,${duration},,${deadline},`, 'task,Plain task,,4,1,me,,,,,None,None,,'].join('\n')
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File([csv], 'todoist.csv', { type: 'text/csv' })] } })
+    await screen.findByRole('button', { name: 'Import 2 tasks' })
+  }
+
+  it.each([
+    ['a repeating date', 'every monday'],
+    ['a repeating date that names a year', 'every January 31 2027'],
+    ['a repeating date in another language', 'jeden Montag'],
+    ['a repeating date with a first day', 'daily from Jan 5 2027'],
+    ['a date it cannot read', 'Dec 5'],
+    ['a duration', '2026-12-05 14:30', '45'],
+    ['a deadline', '2026-12-05', '', '2026-12-24'],
+  ])('warns about %s', async (_label, date, duration, deadline) => {
+    await preview(date, duration, deadline)
+    expect(screen.getByText(NOTICE)).toBeInTheDocument()
+  })
+
+  it('shows a due time as a readable date', async () => {
+    await preview('2027-01-12 09:30')
+    expect(screen.getByText('Due: 2027-01-12 09:30')).toBeInTheDocument()
+  })
+
+  it.each(['', '2026-12-05', '2026-12-05 14:30', 'Oct 15 2026', '15 Oct 2026', 'October 15, 2026'])('stays quiet when the date "%s" is kept', async date => {
+    await preview(date)
+    expect(screen.queryByText(/can't be kept/)).not.toBeInTheDocument()
+  })
+})
+
 describe('TaskImport CSV quoted fields across line breaks', () => {
   const HEADER = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT'
   const SECTION = 'section,Section name,,,,,,,,,,'
