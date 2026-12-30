@@ -49,6 +49,9 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { canWriteCollection, defaultWritableListId } from '@/app/lib/collection-access'
 import { useTakesWrites } from '@/app/hooks/use-takes-writes'
 import { CountrySuggestion } from '@/app/components/CountrySuggestion'
+import { useMapPlugin } from '@/app/hooks/use-map-plugin'
+import { SelectedCities } from '@/app/components/SelectedCities'
+import type { AddressPlace } from '@/app/lib/contacts-map/resolve'
 import { ContactsMap } from '@/app/components/ContactsMap'
 import { getInitials, isEmbeddedPhoto, nameColor } from '@/app/lib/contact-avatar'
 import { useContactsMapMode } from '@/app/hooks/use-contacts-map-mode'
@@ -245,12 +248,14 @@ function addRow(event: React.MouseEvent<HTMLButtonElement>, add: () => void) {
 function ContactListItem({
   contact,
   isSelected,
+  selecting,
   onSelect,
   onToggleFavorite,
   canFavorite,
 }: {
   contact: Contact
   isSelected: boolean
+  selecting: boolean
   onSelect: () => void
   onToggleFavorite: () => void
   canFavorite: boolean
@@ -270,7 +275,9 @@ function ContactListItem({
           : 'border border-transparent hover:bg-[rgb(var(--surface))]'
       }`}
     >
-      <button type="button" onClick={onSelect} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left">
+      <button type="button" role={selecting ? 'checkbox' : undefined} aria-checked={selecting ? isSelected : undefined}
+        onClick={onSelect} className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left">
+        {selecting && <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded border border-current text-center text-sm">{isSelected && '✓'}</span>}
         <ContactAvatar contact={contact} size="sm" />
         <div className="min-w-0 flex-1">
         <div className="line-clamp-2 break-words text-sm font-medium text-[rgb(var(--foreground))]">
@@ -285,7 +292,7 @@ function ContactListItem({
         )}
         </div>
       </button>
-      <button
+      {!selecting && <button
         type="button"
         onClick={onToggleFavorite}
         disabled={!canFavorite}
@@ -293,7 +300,7 @@ function ContactListItem({
         className="touch-target shrink-0 rounded-md text-amber-800 dark:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
       >
         <Star className={`h-5 w-5 ${contact.favorite ? 'fill-current' : ''}`} />
-      </button>
+      </button>}
     </div>
   )
 }
@@ -1634,6 +1641,43 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
     [contacts, selectedId],
   )
 
+  const plugin = useMapPlugin()
+  const labels = useTranslations('MapPlugin')
+  const [checked, setChecked] = useState<Set<string> | null>(null)
+  const [selection, setSelection] = useState<{ addresses: AddressPlace[] }[] | null>(null)
+  const selectButton = useRef<HTMLButtonElement>(null)
+  const allowed = plugin.state === 'enabled' && !showMap && !selectedContact
+  const selecting = allowed && checked !== null
+  const chosen = selecting ? filtered.filter(c => checked.has(c.id)) : []
+  const closeSelection = useCallback(() => {
+    setSelection(null)
+    setChecked(null)
+    selectButton.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    if (!checked) return
+    if (!allowed) {
+      closeSelection()
+      return
+    }
+    // A locked browser can hide the page without signing the account out.
+    const hide = () => { if (document.hidden) closeSelection() }
+    document.addEventListener('visibilitychange', hide)
+    window.addEventListener('pagehide', closeSelection)
+    return () => {
+      document.removeEventListener('visibilitychange', hide)
+      window.removeEventListener('pagehide', closeSelection)
+    }
+  }, [checked, allowed, closeSelection])
+
+  function toggleContact(id: string) {
+    const next = new Set(checked)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    setChecked(next)
+  }
+
   useAndroidOverlayBack(selectedContact != null, () => setSelectedId(null))
 
   // An empty list never replaces the selected detail: its draft and save state stay visible (#744).
@@ -1685,7 +1729,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
       {/* Search */}
       {!isAndroidBundle && <SearchBar />}
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex w-fit rounded-lg bg-[rgb(var(--surface))] p-1" role="group" aria-label={contactsText('view')}>
           {(['all', 'favorites'] as const).map((view) => (
             <button
@@ -1699,7 +1743,25 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
             </button>
           ))}
         </div>
-        {mapMode !== 'off' && (
+        {allowed && (
+          <button type="button" ref={selectButton} className="min-h-11 rounded-lg border border-[rgb(var(--border))] px-3 text-sm"
+            onClick={() => selecting ? closeSelection() : setChecked(new Set())}>
+            {labels(selecting ? 'cancel' : 'select')}
+          </button>
+        )}
+        {selecting && (
+          <button type="button" disabled={!chosen.length}
+            className="min-h-11 rounded-lg bg-emerald-700 px-3 text-sm text-white disabled:opacity-50"
+            onClick={() => setSelection(chosen.map(c => ({
+              addresses: c.addresses.map(({ city, country }) => ({ city, country })),
+            })))}>
+            {labels('show')} ({chosen.length})
+          </button>
+        )}
+        {selecting && selection && createPortal(
+          <SelectedCities selection={selection} onClose={closeSelection} />, document.body,
+        )}
+        {!selecting && mapMode !== 'off' && (
           // One button that switches to the other display: "Map" on the list, "List" on the map.
           <button
             type="button"
@@ -1764,8 +1826,9 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
               <ContactListItem
                 key={contact.id}
                 contact={contact}
-                isSelected={contact.id === selectedId}
-                onSelect={() => setSelectedId(contact.id)}
+                selecting={selecting}
+                isSelected={selecting ? checked.has(contact.id) : contact.id === selectedId}
+                onSelect={() => selecting ? toggleContact(contact.id) : setSelectedId(contact.id)}
                 onToggleFavorite={() => setContactFavorite(contact.id, !contact.favorite)}
                 canFavorite={canWriteContact(contact)}
               />

@@ -2042,6 +2042,20 @@
     "otherFields": "Other fields",
     "offline": "You are offline. New contacts and edits need a connection. Favorites and deletions sync later."
   },
+  "MapPlugin": {
+    "plugins": "Plugins",
+    "title": "Map selected contacts",
+    "permission": "Show city totals for the contacts I select.",
+    "add": "Add",
+    "enable": "Enable",
+    "disable": "Disable",
+    "remove": "Remove",
+    "select": "Select",
+    "cancel": "Cancel",
+    "show": "Show on map",
+    "totals": "Contacts by city",
+    "unplaced": "Unplaced"
+  },
   "ContactsMap": {
     "loadFailed": "Could not load the map data. Reload the page and try again.",
     "unavailable": "This browser can't show the map. Turning on hardware acceleration in its settings may help.",

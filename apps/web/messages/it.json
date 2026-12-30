@@ -2042,6 +2042,20 @@
     "otherFields": "Altri campi",
     "offline": "Sei offline. Per i nuovi contatti e le modifiche serve una connessione. Preferiti ed eliminazioni si sincronizzano più tardi."
   },
+  "MapPlugin": {
+    "plugins": "Plugin",
+    "title": "Contatti selezionati sulla mappa",
+    "permission": "Mostra il numero di contatti che seleziono per città.",
+    "add": "Aggiungi",
+    "enable": "Attiva",
+    "disable": "Disattiva",
+    "remove": "Rimuovi",
+    "select": "Seleziona",
+    "cancel": "Annulla",
+    "show": "Mostra sulla mappa",
+    "totals": "Contatti per città",
+    "unplaced": "Senza posizione"
+  },
   "ContactsMap": {
     "loadFailed": "Impossibile caricare i dati della mappa. Ricarica la pagina e riprova.",
     "unavailable": "Questo browser non riesce a mostrare la mappa. Può aiutare attivare l'accelerazione hardware nelle sue impostazioni.",

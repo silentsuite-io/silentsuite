@@ -22,7 +22,7 @@ import { loadCityData } from '@/app/lib/contacts-map/cities'
 
 type Load<T> = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; data: T }
 
-function useBundledData<T>(load: (() => Promise<T>) | null): Load<T> {
+export function useBundledData<T>(load: (() => Promise<T>) | null): Load<T> {
   const [result, setResult] = useState<Load<T>>({ state: 'loading' })
   useEffect(() => {
     if (!load) return
@@ -39,8 +39,8 @@ function useBundledData<T>(load: (() => Promise<T>) | null): Load<T> {
 
 // Named chunks: the service worker leaves them out of its install-time cache and keeps them after first use
 // (CONTACTS_MAP_DATA_CHUNK in pwa-runtime-caching.js).
-const loadCountries = () => import(/* webpackChunkName: "contacts-map-countries" */ '@/app/lib/contacts-map/data/countries.json').then((m) => m.default as unknown as CountryData)
-const loadOutlines = () => import(/* webpackChunkName: "contacts-map-outlines" */ '@/app/lib/contacts-map/data/outlines.json').then((m) => outlinePolygons(m.default as unknown as OutlineData))
+export const loadCountries = () => import(/* webpackChunkName: "contacts-map-countries" */ '@/app/lib/contacts-map/data/countries.json').then((m) => m.default as unknown as CountryData)
+export const loadOutlines = () => import(/* webpackChunkName: "contacts-map-outlines" */ '@/app/lib/contacts-map/data/outlines.json').then((m) => outlinePolygons(m.default as unknown as OutlineData))
 const loadEngine = () => import(/* webpackChunkName: "contacts-map-engine" */ '@/app/components/contacts-map-engine')
 
 export function ContactsMap({
