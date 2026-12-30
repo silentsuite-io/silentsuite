@@ -1,5 +1,7 @@
 'use client'
 
+import { usePublicHolidays } from '@/app/lib/use-public-holidays'
+import { localDate } from '@/app/lib/public-holidays'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
@@ -13,6 +15,26 @@ import { AndroidSettingsError, connectAndroidSettings, type AndroidSettingsResul
 
 type Snapshot = AndroidSettingsResult<'readSystemSync'>
 type Action = 'openSystemApp' | 'openIntegrationPermissions'
+
+// Android-only mode must never mount the web calendar or access its events.
+function UpcomingHolidays() {
+  const holidays = usePublicHolidays()
+  const locale = useLocale()
+  const t = useTranslations('Navigation')
+  const today = localDate(new Date())
+  const upcoming = holidays.filter(row => row.date >= today).slice(0, 3)
+  if (!upcoming.length) return null
+  return (
+    <div className="space-y-2 px-1">
+      <h3 className="font-semibold">{t('publicHolidays')}</h3>
+      {upcoming.map(({ date, name }) => (
+        <p key={date + name} className="text-sm break-words">
+          <time dateTime={date}>{new Date(date + 'T12:00:00').toLocaleDateString(locale)}</time> · {name}
+        </p>
+      ))}
+    </div>
+  )
+}
 
 export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   const t = useTranslations('SystemSync')
@@ -179,6 +201,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
         {repair && <button type="button" className={secondary} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
         {error && <p role="alert" className="text-sm">{error}</p>}
       </div>
+      {data.type === 'calendar' && <UpcomingHolidays />}
       <div className="px-1">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h3 className="font-semibold">{t(`collections.${data.type}`)}{data.total !== null && <span className={muted}> · {data.total}</span>}</h3>

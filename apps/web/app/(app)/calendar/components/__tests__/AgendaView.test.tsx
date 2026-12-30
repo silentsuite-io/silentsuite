@@ -14,7 +14,7 @@ vi.mock('@/app/stores/use-auth-store', () => ({
 
 vi.mock('@/app/stores/use-preferences-store', () => ({
   usePreferencesStore: (selector: (state: { defaultTimezone: string; holidayCountry: string | null }) => unknown) =>
-    selector({ defaultTimezone: prefs.defaultTimezone, holidayCountry: prefs.holidayCountry }),
+    selector({ ...prefs, holidayRegion: 'BE' } as typeof prefs),
 }))
 
 function makeEvent(
@@ -300,7 +300,7 @@ it('orders a named agenda by displayed date, then puts all-day events first with
 
 
 describe('AgendaView public holidays', () => {
-  it('shows a holiday as read-only content beside user events, never instead of them', () => {
+  it('shows a holiday as read-only content beside user events, never instead of them', async () => {
     prefs.holidayCountry = 'DE'
     try {
       const events = Array.from({ length: 8 }, (_, index) => makeEvent(
@@ -312,7 +312,7 @@ describe('AgendaView public holidays', () => {
       renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-10-01T12:00:00Z')} events={events} />)
       // German Unity Day 3 October joins the list, all six user events stay,
       // and the holiday is not a button that would open an editor.
-      expect(screen.getByText('German Unity Day')).toBeInTheDocument()
+      expect(await screen.findByText('German Unity Day')).toBeInTheDocument()
       expect(screen.getByText('Public holidays')).toBeInTheDocument()
       expect(screen.getByText('Event 4').closest('button')).not.toHaveClass('max-[389px]:hidden')
       expect(screen.getByText('Event 5').closest('button')).toHaveClass('max-[389px]:hidden')
@@ -323,14 +323,26 @@ describe('AgendaView public holidays', () => {
     }
   })
 
-  it('shows the next holidays alone when there are no user events', () => {
+  it('shows the next holidays alone when there are no user events', async () => {
     prefs.holidayCountry = 'DE'
     try {
       renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date('2026-10-01T12:00:00Z')} events={[]} />)
-      expect(screen.getByText('German Unity Day')).toBeInTheDocument()
+      expect(await screen.findByText('German Unity Day')).toBeInTheDocument()
       expect(screen.getByText('Christmas Day')).toBeInTheDocument()
     } finally {
       prefs.holidayCountry = null
     }
   })
+})
+
+it('keeps today’s holiday when the only appointment started yesterday', async () => {
+  prefs.holidayCountry = 'DE'
+  try {
+    const trip = makeEvent('trip', 'Trip', new Date(2026, 11, 31), new Date(2027, 0, 2), { allDay: true })
+    renderWithIntl(<AgendaView mode="upcoming" currentDate={new Date(2027, 0, 1)} events={[trip]} />)
+    expect(await screen.findByText('New Year’s Day')).toBeVisible()
+    expect(screen.getByText('Trip')).toBeVisible()
+  } finally {
+    prefs.holidayCountry = null
+  }
 })

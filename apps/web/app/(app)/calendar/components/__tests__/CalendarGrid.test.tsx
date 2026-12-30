@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => {
     events: [] as Array<{ id: string; unknownProperties?: string[] }>,
   }
   const preferencesState = {
+    holidayCountry: null as string | null,
+    holidayRegion: null as string | null,
     timeFormat: '24h' as const,
     defaultTimezone: 'UTC',
     firstDayOfWeek: 'monday' as const,
@@ -1042,5 +1044,22 @@ describe('CalendarGrid external drop (planning view)', () => {
     const { wrapper: month } = dropHarness({ externalDragType: 'application/x-test-task', onExternalDrop })
     drag('drop', month, 280, transfer(['application/x-test-task']))
     expect(onExternalDrop).not.toHaveBeenCalled()
+  })
+})
+
+it('keeps New Year on the first visible date across the international date line', async () => {
+  mocks.preferencesState.holidayCountry = 'DE'
+  mocks.preferencesState.holidayRegion = 'BE'
+  onTestFinished(() => {
+    mocks.preferencesState.holidayCountry = null
+    mocks.preferencesState.holidayRegion = null
+  })
+  mocks.preferencesState.defaultTimezone = 'Pacific/Pago_Pago'
+  mocks.calendarState.currentDate = new Date(2027, 0, 1)
+  render(<CalendarGrid events={[]} displayView="threeDay" />)
+  await waitFor(() => {
+    expect(mocks.setEvents).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ title: 'New Year’s Day', start: Temporal.PlainDate.from('2027-01-01') }),
+    ]))
   })
 })

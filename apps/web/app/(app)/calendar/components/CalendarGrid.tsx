@@ -28,6 +28,7 @@ import { bindMonthScroll } from '../lib/month-scroll'
 import { addMonths, startOfWeek, endOfWeek } from '@/app/lib/date'
 import { haptic } from '@/app/lib/haptics'
 import { holidayGridEvents, isPublicHolidayCalendar, PUBLIC_HOLIDAY_CALENDAR_ID } from '@/app/lib/public-holidays'
+import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 import {
   expandGridEventsForRange,
   floatingFromDisplay,
@@ -268,7 +269,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   const use12h = timeFormat !== '24h'
   const userTz = useUserTimezone()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
-  const holidayCountry = usePreferencesStore((s) => s.holidayCountry)
+  const holidayRows = usePublicHolidays()
   const dayStartHour = usePreferencesStore((s) => s.dayStartHour ?? DEFAULT_DAY_START_HOUR)
   const dayEndHour = usePreferencesStore((s) => s.dayEndHour ?? DEFAULT_DAY_END_HOUR)
   // Schedule-X WeekDay enum: MONDAY = 1 … SUNDAY = 7 (not 0-indexed).
@@ -334,19 +335,21 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     () => visibleDateRangeToInstantRange(visibleDates, userTz),
     [visibleDates, userTz],
   )
-  // Public holidays are a local read-only layer beside the user's events.
-  // They are computed here, never stored or synced, and edit paths ignore them.
-  const holidayEvents = useMemo(
-    () => holidayCountry
-      ? holidayGridEvents(holidayCountry, visibleDates.start.year, visibleDates.end.year)
-      : [],
-    [holidayCountry, visibleDates],
-  )
   const expansion = useMemo(
-    () => expandGridEventsForRange(holidayEvents.length ? [...events, ...holidayEvents] : events, instantViewRange, userTz),
-    [events, holidayEvents, instantViewRange, userTz],
+    () => expandGridEventsForRange(events, instantViewRange, userTz),
+    [events, instantViewRange, userTz],
   )
-  const displayEvents = expansion.events
+  const displayEvents = useMemo(() => {
+    if (!holidayRows.length) return expansion.events
+    // Holidays follow the printed date. Across the date line, display-zone
+    // instants can exclude an entire browser-local day at either edge.
+    const holidays = holidayGridEvents(holidayRows, visibleDates.start.year, visibleDates.end.year)
+    const range = {
+      start: plainDateToDate(visibleDates.start),
+      end: plainDateToDate(visibleDates.end.add({ days: 1 })),
+    }
+    return [...expansion.events, ...expandGridEventsForRange(holidays, range).events]
+  }, [expansion.events, holidayRows, visibleDates])
   const projectionView = effectiveView === 'month' ? 'month' : 'week'
   const projection = useMemo(
     () => toScheduleXProjection(
@@ -898,7 +901,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     const root = rootRef.current
     if (!root) return
 
-    const selector = '.sx__time-grid-event, .sx__month-grid-event, .sx__day-grid-event'
+    const selector = '.sx__time-grid-event, .sx__month-grid-event, .sx__day-grid-event, .sx__date-grid-event.sx-cal-color-public-holidays'
     let raf = 0
     let resizeObserver: ResizeObserver | null = null
 

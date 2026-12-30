@@ -14,7 +14,8 @@ import { shortTimezoneLabel } from '@/app/lib/tz'
 import { formatLocale } from '@/app/lib/date'
 import { dateToPlainDate } from '../lib/all-day'
 import { expandEventsForRange, expandGridEventsForRange, floatingFromDisplay, floatingToDisplay, visibleDateRangeToInstantRange, type DisplayEvent } from '../lib/calendar-grid-events'
-import { holidayGridEvents, isHolidayCountry, isPublicHolidayCalendar, PUBLIC_HOLIDAY_CALENDAR_ID } from '@/app/lib/public-holidays'
+import { holidayGridEvents, isPublicHolidayCalendar, PUBLIC_HOLIDAY_CALENDAR_ID } from '@/app/lib/public-holidays'
+import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 
 interface AgendaViewProps {
   events: CalendarEvent[]
@@ -97,7 +98,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
   const customText = useTranslations('CustomCalendarViews')
   const locale = useLocale()
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
-  const holidayCountry = usePreferencesStore((s) => s.holidayCountry)
+  const holidayRows = usePublicHolidays()
   const canWrite = useAuthStore((s) => s.canWrite())
   const userTz = useUserTimezone()
   const use12h = timeFormat !== '24h'
@@ -120,8 +121,8 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
         visibleDateRangeToInstantRange(dates, userTz), userTz).events
       const localStart = new Date(start.year, start.month - 1, start.day)
       const localEnd = new Date(start.year, start.month - 1, start.day + mode)
-      const holidays = showHolidays && isHolidayCountry(holidayCountry)
-        ? holidayGridEvents(holidayCountry, start.year, dates.end.year)
+      const holidays = showHolidays
+        ? holidayGridEvents(holidayRows, start.year, dates.end.year)
         : []
       const allDay = expandGridEventsForRange([...events.filter(event => event.allDay), ...holidays],
         { start: localStart, end: localEnd }).events
@@ -138,8 +139,8 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
     // day is the display-zone day it names, so it is expanded and compared before the projection
     // (as the grid converts its range for floating events). Projecting first would move a 00:15
     // event out of its own day when the display and browser zones differ.
-    const holidays = showHolidays && isHolidayCountry(holidayCountry)
-      ? holidayGridEvents(holidayCountry, range.start.getFullYear(), range.end.getFullYear())
+    const holidays = showHolidays
+      ? holidayGridEvents(holidayRows, range.start.getFullYear(), range.end.getFullYear())
       : []
     const expanded = expandEventsForRange([...events, ...holidays], range)
       .filter((event) => {
@@ -156,12 +157,14 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
     // shown user events stay six, and holidays up to the last one's day
     // join the list. With no user events, the next holidays show alone.
     const userEvents = expanded.filter((event) => !isPublicHolidayCalendar(event.calendarId)).slice(0, 6)
-    const horizon = userEvents.length ? userEvents[userEvents.length - 1].startDate : range.end
+    // An appointment in progress may have started before the first visible day.
+    const lastStart = userEvents.at(-1)?.startDate ?? range.end
+    const horizon = lastStart < range.start ? range.start : lastStart
     const shownHolidays = expanded
       .filter((event) => isPublicHolidayCalendar(event.calendarId) && event.startDate <= horizon)
       .slice(0, userEvents.length ? undefined : 6)
     return [...userEvents, ...shownHolidays].sort(compareEvents)
-  }, [events, currentDate, mode, userTz, holidayCountry, showHolidays])
+  }, [events, currentDate, mode, userTz, holidayRows, showHolidays])
 
   // A holiday before an appointment must not push it out of the five phone slots.
   const sixthAppointment = mode === 'upcoming'
@@ -187,7 +190,17 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
         // A public holiday is read-only information, not an action: it
         // renders as plain content so keyboard and screen reader users are
         // not offered a button that does nothing.
-        const isHoliday = isPublicHolidayCalendar(calendarId)
+        if (isPublicHolidayCalendar(calendarId)) {
+          return (
+            <p key={event.id} className="flex min-w-0 items-center gap-2 px-2 text-xs text-[rgb(var(--muted))]">
+              <span className="sr-only">{navigation('publicHolidays')}</span>
+              <span className="truncate" title={event.title}>{event.title}</span>
+              {mode !== 'day' && <span className="ml-auto shrink-0">
+                {formatAgendaDate(event.startDate, currentDate, userTz, true, locale, { today: t('today'), tomorrow: t('tomorrow') })}
+              </span>}
+            </p>
+          )
+        }
         const rowClassName = `w-full min-h-[48px] text-left rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3.5 ${
           event === sixthAppointment ? 'max-[389px]:hidden' : ''
         }`
@@ -273,11 +286,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
             </div>
           </>
         )
-        return isHoliday ? (
-          <div key={event.id} className={rowClassName}>
-            {rowContent}
-          </div>
-        ) : (
+        return (
           <button
             key={event.id}
             type="button"

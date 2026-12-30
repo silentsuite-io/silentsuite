@@ -46,7 +46,8 @@ import { useReminderTarget } from '@/app/lib/android-reminder-target'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { toSearchResults } from './lib/search-results'
-import { isHolidayCountry, publicHolidays } from '@/app/lib/public-holidays'
+import { localDate } from '@/app/lib/public-holidays'
+import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 
 const PLANNING_SIDEBAR_KEY = 'silentsuite-planning-sidebar-open-v1'
 
@@ -213,7 +214,7 @@ function CalendarPageBody() {
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
-  const holidayCountry = usePreferencesStore((s) => s.holidayCountry)
+  const holidayRows = usePublicHolidays()
   const userTz = useUserTimezone()
 
   const [createDialog, setCreateDialog] = useState<CreateDialogState | null>(null)
@@ -449,22 +450,19 @@ function CalendarPageBody() {
   // its next occurrence from today; choosing one only navigates to that
   // date, because a holiday has no editor and nothing stored to open.
   const holidaySearchResults = useMemo(() => {
-    if (!searching || !isHolidayCountry(holidayCountry)) return []
+    if (!searching || !holidayRows.length) return []
     const query = foldForSearch(searchQuery.trim())
-    const now = new Date()
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    const today = localDate(new Date())
     const byName = new Map<string, string>()
-    for (const year of [now.getFullYear(), now.getFullYear() + 1]) {
-      for (const holiday of publicHolidays(holidayCountry, year)) {
-        if (holiday.date < today || byName.has(holiday.name)) continue
-        if (foldForSearch(holiday.name).includes(query)) byName.set(holiday.name, holiday.date)
-      }
+    for (const holiday of holidayRows) {
+      if (holiday.date < today || byName.has(holiday.name)) continue
+      if (foldForSearch(holiday.name).includes(query)) byName.set(holiday.name, holiday.date)
     }
     return [...byName.entries()]
       .map(([name, date]) => ({ name, date }))
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(0, 5)
-  }, [searching, holidayCountry, searchQuery])
+  }, [searching, holidayRows, searchQuery])
 
   const handleSlotClick = useCallback((slot: SlotClickEvent) => {
     if (!canWrite) return

@@ -1,0 +1,19 @@
+# Public holidays, 2026–2028
+
+The web build runs `node scripts/build-holidays.mjs` from apps/web. The script pins calendar facts, including one-off and substitute dates, with no external library or network input. Regenerate and commit the JSON when the source changes so direct static builds and tests have the same tables. Each country is a separate asynchronous import. Standard offline app caching can store the chunks before use. Only the chosen calendar is evaluated.
+
+The scope is named full-day public holidays in the listed jurisdictions. Exclude municipal, part-day, optional, school and bank-employee-only closures. State calendars in the US and bank holidays in the UK use officially observed dates. Dates outside the three years are deliberately empty. Check new proclamations before extending the window. Where annual lists stop earlier, the last year uses the standing rules and the Gregorian Easter dates (5 April 2026, 28 March 2027, 16 April 2028).
+
+## Sources
+
+- Germany, all 16 states. [Deutsche Bundesbank annual lists](https://www.bundesbank.de/en/tasks/payment-systems/target/public-holidays-in-germany-2027-764518) and [Brandenburg holiday law](https://bravors.brandenburg.de/gesetze/ftg_2015). Includes Easter and Pentecost Sundays in Brandenburg. Assumption applies across Saarland, only locally in Bavaria. Corpus Christi is local in Saxony and Thuringia. Exclude bank-only closures.
+- Austria, 13 statutory days under [Arbeitsruhegesetz §7](https://www.ris.bka.gv.at/GeltendeFassung.wxe?Abfrage=Bundesnormen&Gesetzesnummer=10008541). Provincial patron days are not general public holidays.
+- Italy, [national holidays](https://presidenza.governo.it/ufficio_cerimoniale/cerimoniale/giornate.html) including St Francis from 2026 under [Law 151/2025](https://www.gazzettaufficiale.it/eli/id/2025/10/10/25G00153/sg). Exclude local patron days.
+- France, [Service Public](https://www.service-public.gouv.fr/particuliers/vosdroits/F24496). Metropolitan France only. Alsace-Moselle adds 26 December. Good Friday applies only in qualifying communes.
+- Switzerland, [Geneva](https://www.ge.ch/vacances-scolaires-jours-feries/jours-feries-officiels) and [Zürich](https://www.zh.ch/de/wirtschaft-arbeit/arbeitsbedingungen/arbeitsssicherheit-gesundheitsschutz/arbeits-ruhezeiten/feiertage.html). Zürich uses the nine statutory days, excluding Berchtoldstag.
+- UK, all three [GOV.UK bank holiday calendars](https://www.gov.uk/bank-holidays.json), including the special Scottish holiday on 15 June 2026. Contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/).
+- US, state holidays in [Washington](https://app.leg.wa.gov/RCW/default.aspx?cite=1.16.050) and Hawaiʻi ([2026–27](https://dhrd.hawaii.gov/wp-content/uploads/2026/06/State-Holidays-2026-2027.pdf), [2027–28](https://dhrd.hawaii.gov/wp-content/uploads/2026/01/State-Holidays-2027-2028-1.pdf)). New Year 2028 is observed on 31 December 2027. Keep both names for the coincidence on 26 March 2027.
+- Canada, [Alberta](https://www.alberta.ca/alberta-general-holidays) and [British Columbia](https://www2.gov.bc.ca/gov/content/employment-business/employment-standards-advice/employment-standards/statutory-holidays). Exclude optional days and employer-specific replacements.
+- Australia, [Queensland](https://www.qld.gov.au/recreation/travel/holidays/public). Include additional Christmas, Boxing Day and New Year dates. Exclude the Brisbane show day and the evening of 24 December.
+
+Spain is omitted. [2026](https://www.boe.es/buscar/doc.php?id=BOE-A-2025-21667) and [2027](https://www.boe.es/eli/es/res/2026/10/08/%281%29) vary by community and substitution, with no verified 2028 schedule. Other unlisted regions have no fallback.

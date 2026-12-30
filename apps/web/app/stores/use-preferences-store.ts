@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { isHolidayCountry, type HolidayCountry } from '@/app/lib/public-holidays'
+import { isHolidayCountry, validRegion, type HolidayCountry } from '@/app/lib/public-holidays'
 import { persist } from 'zustand/middleware'
 import {
   DEFAULT_SYNCED_PREFERENCES,
@@ -42,6 +42,7 @@ function normalizeValues(values: Partial<SyncedPreferenceValues>): SyncedPrefere
 
 interface PersistedPreferencesState extends Partial<SyncedPreferenceValues> {
   holidayCountry?: unknown
+  holidayRegion?: unknown
   syncedPreferenceUpdatedAt?: Partial<SyncedPreferenceTimestamps>
 }
 
@@ -81,6 +82,7 @@ interface PreferencesState {
   hapticFeedback: boolean | null
   /** Local to this device, never synced: the country whose public holidays the calendar shows, or none. */
   holidayCountry: HolidayCountry | null
+  holidayRegion: string | null
   defaultTimezone: string // SYSTEM_TIMEZONE or an IANA timezone, e.g. 'Europe/Amsterdam'
   dateFormat: import('@silentsuite/core').DateFormat
   feedbackPromptFirstSeenAt: number
@@ -103,7 +105,7 @@ interface PreferencesState {
   setNotificationSound: (enabled: boolean) => void
   setNotificationSnoozeMinutes: (minutes: 5 | 10 | 60) => void
   setHapticFeedback: (enabled: boolean) => void
-  setHolidayCountry: (country: HolidayCountry | null) => void
+  setHolidayCountry: (country: HolidayCountry | null, region?: string) => void
   setDefaultTimezone: (tz: string) => void
   updateFeedbackPrompt: (values: Partial<Pick<SyncedPreferenceValues, FeedbackPromptKey>>) => void
   setTaskSectionExpanded: (section: 'completed' | 'cancelled', expanded: boolean) => void
@@ -120,6 +122,7 @@ export const usePreferencesStore = create<PreferencesState>()(
       notificationSnoozeMinutes: 5,
       hapticFeedback: null,
       holidayCountry: null,
+      holidayRegion: null,
       syncedPreferenceUpdatedAt: zeroTimestamps(),
       markReleaseNotesSeen: (version) => set((state) => ({
         lastSeenReleaseNotes: version,
@@ -169,7 +172,10 @@ export const usePreferencesStore = create<PreferencesState>()(
         notificationSnoozeMinutes: minutes === 10 || minutes === 60 ? minutes : 5,
       }),
       setHapticFeedback: (hapticFeedback) => set({ hapticFeedback }),
-      setHolidayCountry: (country) => set({ holidayCountry: isHolidayCountry(country) ? country : null }),
+      setHolidayCountry: (country, region) => set({
+        holidayCountry: isHolidayCountry(country) ? country : null,
+        holidayRegion: isHolidayCountry(country) && validRegion(country, region) ? region : null,
+      }),
       setDefaultTimezone: (value) => set((state) => ({
         defaultTimezone: value.trim() ? value : SYSTEM_TIMEZONE,
         syncedPreferenceUpdatedAt: { ...state.syncedPreferenceUpdatedAt, defaultTimezone: Date.now() },

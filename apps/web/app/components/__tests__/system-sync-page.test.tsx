@@ -1,3 +1,4 @@
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
@@ -215,4 +216,18 @@ it('keeps the last success available for deliberate manual sync', async () => {
   renderWithIntl(<AndroidSystemSync type="calendar" />)
   expect(await screen.findByText(/Last synced/)).toBeInTheDocument()
   expect(screen.queryByText('Device auto-sync is off')).not.toBeInTheDocument()
+})
+
+it('shows local state holidays on the Android-only calendar without writing to Android', async () => {
+  vi.setSystemTime(new Date(2027, 2, 7))
+  const commands = install(() => sample)
+  try {
+    usePreferencesStore.getState().setHolidayCountry('DE', 'BE')
+    renderWithIntl(<AndroidSystemSync type="calendar" />)
+    expect(await screen.findByText(/International Women/)).toBeVisible()
+    expect(commands.map(command => command.operation)).toEqual(['readSystemSync'])
+  } finally {
+    usePreferencesStore.getState().setHolidayCountry(null)
+    vi.useRealTimers()
+  }
 })
