@@ -572,6 +572,26 @@ describe('TaskImport importing the same file again', () => {
     expect(sent()[1]!.uid).toBe('b')
   })
 
+  it('keeps the copied parent across files and a partial save, even when the child comes first', async () => {
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set(['a', 'b'])).mockResolvedValueOnce(new Set())
+    mocks.importTasks.mockRejectedValueOnce(new ImportIncompleteError(1, [0], false))
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const files = [
+      new File(['BEGIN:VTODO\nUID:b\nSUMMARY:Child\nRELATED-TO;RELTYPE=PARENT:a\nRELATED-TO:external\nEND:VTODO'], 'child.ics'),
+      new File(['BEGIN:VTODO\nUID:a\nSUMMARY:Parent\nEND:VTODO'], 'parent.ics'),
+    ]
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 tasks' }))
+    fireEvent.click(await screen.findByRole('radio', { name: /^Add copies/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 tasks' }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(2))
+    const [child, parent] = mocks.importTasks.mock.calls[0]![0]
+    expect(parent.uid).not.toBe('a')
+    expect(sent()).toEqual([child])
+    expect(child.unknownProperties).toEqual(expect.arrayContaining([`RELATED-TO;RELTYPE=PARENT:${parent.uid}`, 'RELATED-TO:external']))
+  })
+
   it('binds Update to the matched position and server revision, keeping only failed tasks for retry', async () => {
     mocks.readCollectionUids.mockImplementationOnce(async (_, __, ___, match) => {
       match('b', 'server-id', 'rev')

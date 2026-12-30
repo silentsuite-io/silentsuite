@@ -18,7 +18,7 @@ import ImportPreview from './ImportPreview'
 import { GuidedList, type Destination } from './GuidedList'
 import ImportListSelector from './ImportListSelector'
 import { readImportText } from './read-import-text'
-import { assignImportUids, withSeriesUid } from './import-identity'
+import { assignImportUids, copyTask } from './import-identity'
 import { useImportChoice } from './use-import-choice'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { taskToImportTask } from './import-mappers'
@@ -359,11 +359,15 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
         return
       }
       const updates = new Map<number, TaskImportMatch>()
+      const copies = new Map<string, string>()
+      if (choice === 'add') {
+        for (const task of matches) copies.set(itemKey(task), crypto.randomUUID())
+      }
       pending = []
       for (const task of unique) {
         const key = itemKey(task)
-        if (!stored.has(key)) pending.push(task)
-        else if (choice === 'add') pending.push(withSeriesUid(task, crypto.randomUUID()))
+        if (choice === 'add') pending.push(copyTask(task, copies))
+        else if (!stored.has(key)) pending.push(task)
         else if (choice === 'update') {
           updates.set(pending.length, targets.get(key)!)
           pending.push(task)
