@@ -341,6 +341,23 @@ class RustContactSyncRuntimeTest {
         assertTrue(sent.card("Ada").containsAll(listOf("CATEGORIES:Home", "NOTE:Edited")))
         assertEquals(listOf("MEMBER:Ada", "MEMBER:Grace"), sent.members("Renamed"))
         assertTrue(sent.rows.none { it.pending })
+
+        // A phone rename during a failed listing must survive repair of the group card.
+        val sides = listOf(kotlin, rust)
+        for (side in sides) side.changeOnServer("Renamed") { "not a vCard" }
+        assertEquals(1, both(kotlin, rust).failed)
+        for (side in sides) {
+            side.renameGroup("Renamed", "Phone")
+            side.changeOnServer(null) { group("Team", "Grace") }
+        }
+        val repaired = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+        val copy = "Phone (conflict copy)"
+        assertEquals(copy, name(repaired.rows.single { it.pending }.text))
+        val uploaded = both(kotlin, rust)
+        assertEquals(listOf("MEMBER:Grace"), uploaded.members("Team"))
+        assertEquals(listOf("MEMBER:Ada", "MEMBER:Grace"), uploaded.members(copy))
+        assertTrue(both(kotlin, rust).sent.isEmpty())
     }
 
     @Test fun anUnreadableContactIsRetriedUntilItsFixArrives() {
