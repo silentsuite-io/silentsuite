@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
 import { ChevronDown, ChevronLeft, ChevronRight, Plus, PanelRightOpen, Search as SearchIcon, WifiOff } from 'lucide-react'
@@ -41,6 +41,7 @@ import { RightSidebarPortal } from '@/app/components/right-sidebar'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { planTask, planTaskMessage, plannableCalendars, resultHidesTask, TASK_DRAG_TYPE } from './lib/plan-task'
 import { floatingFromDisplay } from './lib/calendar-grid-events'
+import { LoadedPage } from '@/app/components/android-add-intent'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useReminderTarget } from '@/app/lib/android-reminder-target'
 import { foldForSearch } from '@/app/lib/note-search-fold'
@@ -953,7 +954,10 @@ export default function CalendarPage() {
   const accountKey = useAuthStore((state) => state.user?.email ?? 'no-account')
   const preferencesTerminal = preferenceStatus === 'ready' || preferenceStatus === 'unavailable' || preferenceStatus === 'failed'
 
-  if (!preferencesTerminal) {
+  // The Android shell only supplies this path after this account's calendar
+  // is applied. Remote display preferences can arrive after the offline agenda.
+  const loadedPage = useContext(LoadedPage)
+  if (!preferencesTerminal && !(isAndroidBundle && loadedPage === '/calendar/')) {
     return <div className="flex h-full flex-col"><CalendarSkeleton /></div>
   }
 
