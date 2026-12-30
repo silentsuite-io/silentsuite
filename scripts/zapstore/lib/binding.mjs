@@ -62,6 +62,7 @@ export function verifyApkHashes({ binding, localSha256, localSize, sidecarSha256
   const expected = binding.assets.apk.sha256
   const problems = []
   if (localSha256 !== expected) problems.push('local bytes do not match the GitHub asset digest')
+  if (localSize > 500_000_000) problems.push('APK exceeds the Zapstore size limit of 500000000 bytes')
   if (localSize !== binding.assets.apk.size) problems.push('local size does not match the GitHub asset size')
   if (sidecarSha256 !== expected) problems.push('-installer.sha256 sidecar disagrees with the asset digest')
   if (problems.length) throw new Error(`APK hash binding failed: ${problems.join('; ')}`)

@@ -4,6 +4,7 @@
 // apksigner printout. Nothing here
 // touches the network, a signer, or a secret.
 
+import { confirmedRecovery } from '../lib/manual-publish.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtempSync, readFileSync, statSync, existsSync, writeFileSync } from 'node:fs'
@@ -317,6 +318,9 @@ test('asset binding refuses missing assets, ambiguous names and missing digests'
 
 test('APK hash binding requires local bytes, GitHub digest and Android sidecar to agree', () => {
   const binding = { assets: { apk: { sha256: APK_SHA, size: 26916361 } } }
+  const checkSize = size => verifyApkHashes({ binding: { assets: { apk: { sha256: APK_SHA, size } } }, localSha256: APK_SHA, localSize: size, sidecarSha256: APK_SHA })
+  assert.ok(checkSize(500_000_000))
+  assert.throws(() => checkSize(500_000_001), /size limit/)
   assert.ok(verifyApkHashes({ binding, localSha256: APK_SHA, localSize: 26916361, sidecarSha256: APK_SHA }))
   assert.throws(() => verifyApkHashes({ binding, localSha256: 'c'.repeat(64), localSize: 26916361, sidecarSha256: APK_SHA }), /local bytes/)
   assert.throws(() => verifyApkHashes({ binding, localSha256: APK_SHA, localSize: 1, sidecarSha256: APK_SHA }), /size/)
@@ -417,8 +421,16 @@ test('the Zapstore listing matches the English Fastlane text and seven screensho
   assert.equal(listing.summary, copy('short_description.txt'))
   assert.equal(listing.description, copy('full_description.txt').replace(/<\/?b>/g, '') + '\n')
   const names = ['encrypted', 'everything', 'calendar', 'tasks', 'contacts', 'notes', 'devices']
-  assert.deepEqual(listing.images, names.map((name, i) => en + 'images/phoneScreenshots/' + (i + 1) + '-' + name + '.png'))
-  for (const path of listing.images) assert.ok(statSync(join(root, path)).size > 0, path)
+  const paths = names.map((name, i) => en + 'images/phoneScreenshots/' + (i + 1) + '-' + name + '.png')
+  // Updating the Fastlane source requires refreshing its lossless Zapstore copy.
+  assert.equal(createHash('sha256').update(readFileSync(join(root, paths[0]))).digest('hex'),
+    '4eb29b82e90d419d9ee6dd5303b49f36e05ad842054d3d9497db174091a996ce')
+  paths[0] = 'scripts/zapstore/published-screenshots/1-encrypted.png'
+  assert.deepEqual(listing.images, paths)
+  for (const path of listing.images) {
+    const { size } = statSync(join(root, path))
+    assert.ok(size > 0 && size <= 500_000, path)
+  }
 })
 
 test('media staged from the checkout hash to the recorded approved hashes; changelog is bound by version code and source commit', () => {
@@ -430,7 +442,7 @@ test('media staged from the checkout hash to the recorded approved hashes; chang
   assert.equal(media.icon.sha256, recorded[template.icon])
   // Keep the historical publisher fixture intact and bind this gallery in display order.
   assert.deepEqual(media.images.map(image => image.sha256), [
-    '4eb29b82e90d419d9ee6dd5303b49f36e05ad842054d3d9497db174091a996ce',
+    '542583ed80b841806c7a8730e0532c787773a7a3f6d4a768565e0be17d2ff0d7',
     'b03662546fcaf39d0f8ecfcdb7c6ef9bfe2d5fe0f936c65d92f58adf624e6d71',
     '4d803d0682e2505cd6f265e05a796bf12f6b551a6ddec2f6ae066f879d6eca40',
     'ff0580885b7326c8411164d9d19af8c1dc66298bcce30a56eda2ac0cdcaa2c62',
@@ -1238,7 +1250,40 @@ test('nsec preflight: derives the account locally, binds only the approved publi
   assert.throws(() => decodeNsec('nsec1' + 'q'.repeat(10)), /well-formed nsec1/)
 })
 
-test('0.6.2 carries the reviewed listing only with its first release over the signed 0.6.1 set', async () => {
+test('media staging rejects oversized screenshots and icons before publishing', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'zapstore-limit-'))
+  const template = { icon: 'icon.png', images: ['image.png'] }
+  const stage = () => stageMedia({ template, sourceRoot: dir, outDir: join(dir, 'media') })
+  for (const name of [template.icon, ...template.images]) writeFileSync(join(dir, name), Buffer.alloc(500_000))
+  assert.equal(stage().images[0].size, 500_000)
+  for (const name of [...template.images, template.icon]) {
+    writeFileSync(join(dir, name), Buffer.alloc(500_001))
+    assert.throws(stage, new RegExp('exceeds 500000 bytes: ' + name))
+  }
+})
+
+test('0.6.2 recovery requires the first manual attempt, both exact IDs and the 48-hour window', () => {
+  const env = {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_WORKFLOW_REF: 'silentsuite-io/silentsuite/.github/workflows/zapstore-manual-publish.yml@refs/heads/main',
+    MANUAL_RELEASE_ID: '502599127', MANUAL_RECOVERY_EVENT_ID: JSON.parse(fixture('listing-only-062.json'))[0].id,
+  }
+  const start = Date.parse('2026-12-30T08:45:00Z')
+  const end = start + 48 * 3600000
+  for (const now of [start, end - 1]) assert.equal(confirmedRecovery(env, now), true)
+  for (const now of [start - 1, end, NaN]) assert.throws(() => confirmedRecovery(env, now))
+  for (const event of ['schedule', 'release', 'workflow_run', 'repository_dispatch']) {
+    assert.throws(() => confirmedRecovery({ ...env, GITHUB_EVENT_NAME: event }, start))
+  }
+  for (const change of [{ GITHUB_RUN_ATTEMPT: '2' }, { GITHUB_RUN_ATTEMPT: undefined },
+    { GITHUB_WORKFLOW_REF: 'other' }, { MANUAL_RELEASE_ID: '502599128' },
+    { MANUAL_RELEASE_ID: undefined }, { MANUAL_RECOVERY_EVENT_ID: 'a'.repeat(64) }]) {
+    assert.throws(() => confirmedRecovery({ ...env, ...change }, start))
+  }
+  assert.equal(confirmedRecovery({ ...env, MANUAL_RECOVERY_EVENT_ID: '' }, start), false)
+})
+
+test('0.6.2 recovery requires the exact stranded listing and signed 0.6.1 release and APK', () => {
   const prior = JSON.parse(fixture('predecessor-061.json'))
   const template = loadTemplate(join(here, '..', 'release-template.json'))
   const { app, release, apk } = expectedSet(structuredClone(prior))
@@ -1265,29 +1310,20 @@ test('0.6.2 carries the reviewed listing only with its first release over the si
     event.id = eventId(event)
   }
   const expected = { app, release, apk }
-  const assess = (candidate = expected, events = prior) => assessRelayState({ expected: candidate, observed: events, schnorr })
+  const stranded = JSON.parse(fixture('listing-only-062.json'))
+  const assess = (candidate = expected, events = stranded, recovery = true) => assessRelayState({ expected: candidate, observed: events, schnorr, recovery })
   const action = (assessment, publishable = true) => publicationAction({ assessment, publishable }).action
+  assert.equal(action(assess(expected, stranded, false)), 'fail')
+  assert.equal(action(assessRelayState({ expected, observed: stranded, schnorr })), 'fail')
+  assert.equal(action(assess(expected, [...stranded.slice(1), stranded[1]])), 'fail')
+  assert.equal(assess().outcome, 'partial')
   assert.equal(action(assess()), 'publish')
-  // Only the relay visibility changes between reads. No second write.
-  const next = await signedTransition()
-  const phase = observed => assessRelayState({ expected: next, observed, schnorr })
-  const pending = phase([next.app])
-  assert.equal(pending.outcome, 'partial')
-  assert.equal(pending.recoverable, false)
-  assert.deepEqual(pending.missing, ['release', 'apk'])
-  assert.equal(action(pending), 'fail')
-  const forever = await settleReadback(() => pending, { reads: 3, sleep: async () => {} })
-  assert.equal(forever.reads, 3)
-  assert.throws(() => requireReadbackComplete(forever.assessment))
-  const states = [assess(), pending, phase([next.app, next.release]), phase([next.app, next.release, next.apk])]
-  const result = await settleReadback(() => states.shift(), { sleep: async () => {} })
-  assert.equal(result.reads, 4)
-  assert.equal(requireReadbackComplete(result.assessment), true)
-  assert.equal(action(assess(), false), 'skip')
-  assert.throws(() => requireReadbackComplete(assess()), 'old metadata is never successful readback')
-  assert.equal(action(assess(expected, [...prior, prior[0]])), 'fail')
-  for (const event of prior) assert.equal(action(assess(expected, prior.filter(e => e !== event))), 'fail')
-  assert.throws(() => assess(expected, [...prior, apk]), InvalidRelayEvent)
+  assert.equal(action(assess(), false), 'fail')
+  assert.throws(() => requireReadbackComplete(assess()))
+  assert.equal(action(assess(expected, prior)), 'fail')
+  assert.equal(action(assess(expected, [...stranded, prior[0]])), 'fail')
+  for (const event of stranded) assert.equal(action(assess(expected, stranded.filter(e => e !== event))), 'fail')
+  assert.throws(() => assess(expected, [...stranded, apk]), InvalidRelayEvent)
   for (const mutate of [
     c => { c.app.content += ' changed' },
     c => { c.app.tags.splice(4, 2, c.app.tags[5], c.app.tags[4]) },
@@ -1303,7 +1339,26 @@ test('0.6.2 carries the reviewed listing only with its first release over the si
   }
 })
 
-test('0.6.2 never repairs partial events or signs twice after promotion', async () => {
+test('0.6.2 replacement listing alone permits read-back only', async () => {
+  const action = assessment => publicationAction({ assessment, publishable: true }).action
+  // Only the relay visibility changes between reads. No second write.
+  const next = await signedTransition()
+  const phase = observed => assessRelayState({ expected: next, observed, schnorr })
+  const pending = phase([next.app])
+  assert.equal(pending.outcome, 'partial')
+  assert.equal(pending.recoverable, false)
+  assert.deepEqual(pending.missing, ['release', 'apk'])
+  assert.equal(action(pending), 'fail')
+  const forever = await settleReadback(() => pending, { reads: 3, sleep: async () => {} })
+  assert.equal(forever.reads, 3)
+  assert.throws(() => requireReadbackComplete(forever.assessment))
+  const states = [pending, phase([next.app, next.release]), phase([next.app, next.release, next.apk])]
+  const result = await settleReadback(() => states.shift(), { sleep: async () => {} })
+  assert.equal(result.reads, 3)
+  assert.equal(requireReadbackComplete(result.assessment), true)
+})
+
+test('0.6.2 never repairs arbitrary partial events or signs twice after promotion', async () => {
   const { app, release, apk } = await signedTransition()
   const expected = { app, release, apk }
   const action = observed => publicationAction({ assessment: assessRelayState({ expected, observed, schnorr }), publishable: true })

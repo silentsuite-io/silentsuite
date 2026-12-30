@@ -14,7 +14,7 @@
   "website": "https://silentsuite.io",
   "icon": "android/fastlane/metadata/android/en-US/images/icon.png",
   "images": [
-    "android/fastlane/metadata/android/en-US/images/phoneScreenshots/1-encrypted.png",
+    "scripts/zapstore/published-screenshots/1-encrypted.png",
     "android/fastlane/metadata/android/en-US/images/phoneScreenshots/2-everything.png",
     "android/fastlane/metadata/android/en-US/images/phoneScreenshots/3-calendar.png",
     "android/fastlane/metadata/android/en-US/images/phoneScreenshots/4-tasks.png",
