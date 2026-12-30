@@ -177,6 +177,77 @@ describe('MarkdownEditor', () => {
     expect(onChange).not.toHaveBeenCalled()
   })
 
+  it('applies an edit request itself, as its own undo step, and reports it through onChange', () => {
+    const onChange = vi.fn()
+    const { container, rerender } = render(
+      <MarkdownEditor value={'- [ ] milk'} onChange={onChange} ariaLabel="Note body" />,
+    )
+    const view = viewOf(container)
+    select(view, 10)
+    type(view, ' and eggs')
+    expect(onChange).toHaveBeenLastCalledWith('- [ ] milk and eggs')
+
+    // A task ticked in the preview, straight after typing: it must not join
+    // the typing step, and the typing history before it must survive.
+    const request = { id: 1, value: '- [x] milk and eggs' }
+    rerender(<MarkdownEditor value={'- [ ] milk and eggs'} onChange={onChange} ariaLabel="Note body" editRequest={request} />)
+    expect(view.state.doc.toString()).toBe('- [x] milk and eggs')
+    expect(onChange).toHaveBeenLastCalledWith('- [x] milk and eggs')
+    const edits = onChange.mock.calls.length
+
+    // The value prop catches up through onChange; the same request, still
+    // handed over, is not applied a second time.
+    rerender(<MarkdownEditor value={'- [x] milk and eggs'} onChange={onChange} ariaLabel="Note body" editRequest={request} />)
+    expect(view.state.doc.toString()).toBe('- [x] milk and eggs')
+    expect(onChange).toHaveBeenCalledTimes(edits)
+
+    pressCtrl(view, 'z')
+    expect(view.state.doc.toString()).toBe('- [ ] milk and eggs')
+    pressCtrl(view, 'z')
+    expect(view.state.doc.toString()).toBe('- [ ] milk')
+    pressCtrl(view, 'y')
+    expect(view.state.doc.toString()).toBe('- [ ] milk and eggs')
+    pressCtrl(view, 'y')
+    expect(view.state.doc.toString()).toBe('- [x] milk and eggs')
+  })
+
+  it('applies an edit request that was waiting when the editor mounted, without the older value replacing it', () => {
+    const onChange = vi.fn()
+    // The editor's code loads after the page, so a tick in the preview can
+    // come first: the request is present at mount, with the value prop still
+    // holding the body from before the tick.
+    const { container, rerender } = render(
+      <MarkdownEditor value={'- [ ] milk'} onChange={onChange} ariaLabel="Note body" editRequest={{ id: 1, value: '- [x] milk' }} />,
+    )
+    const view = viewOf(container)
+    expect(view.state.doc.toString()).toBe('- [x] milk')
+    expect(onChange).toHaveBeenCalledTimes(1)
+    expect(onChange).toHaveBeenCalledWith('- [x] milk')
+    expect(undoDepth(view.state)).toBeGreaterThan(0)
+
+    rerender(<MarkdownEditor value={'- [x] milk'} onChange={onChange} ariaLabel="Note body" />)
+    expect(view.state.doc.toString()).toBe('- [x] milk')
+    pressCtrl(view, 'z')
+    expect(view.state.doc.toString()).toBe('- [ ] milk')
+  })
+
+  it('drops an edit request that arrives while the editor is read-only', () => {
+    const onChange = vi.fn()
+    const { container, rerender } = render(
+      <MarkdownEditor value={'- [ ] milk'} onChange={onChange} ariaLabel="Note body" readOnly />,
+    )
+    const view = viewOf(container)
+    const request = { id: 1, value: '- [x] milk' }
+    rerender(<MarkdownEditor value={'- [ ] milk'} onChange={onChange} ariaLabel="Note body" readOnly editRequest={request} />)
+    expect(view.state.doc.toString()).toBe('- [ ] milk')
+    expect(onChange).not.toHaveBeenCalled()
+
+    // Writable again, the dropped request does not land late.
+    rerender(<MarkdownEditor value={'- [ ] milk'} onChange={onChange} ariaLabel="Note body" editRequest={request} />)
+    expect(view.state.doc.toString()).toBe('- [ ] milk')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
   it('keeps an adopted value out of undo: Ctrl-z cannot bring back the text it replaced', () => {
     const onChange = vi.fn()
     const { container, rerender } = render(<MarkdownEditor value="local" onChange={onChange} ariaLabel="Note body" />)

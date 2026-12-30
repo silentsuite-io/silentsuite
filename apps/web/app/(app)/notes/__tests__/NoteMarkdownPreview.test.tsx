@@ -167,6 +167,9 @@ describe('NoteMarkdownPreview', () => {
 
     const boxes = screen.getAllByRole('checkbox', { name: 'Toggle task' })
     expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([false, true, false, false, false])
+    // The invisible touch target stays within the row spacing above and
+    // below, so a tap just below one box cannot tick the next task.
+    expect(boxes[0].className).toContain('before:-inset-y-[5px] before:-left-[13px] before:-right-[6px]')
 
     fireEvent.click(boxes[0])
     expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('- [ ] todo', '- [x] todo'))
@@ -199,20 +202,25 @@ describe('NoteMarkdownPreview', () => {
 
     const boxes = screen.getAllByRole('checkbox', { name: 'Toggle task' })
     expect(boxes).toHaveLength(3)
+    // The body handed back has LF line endings, the form the editor holds
+    // and returns, so the preview does not reload when it comes back.
+    const lf = content.replace(/\r\n/g, '\n')
     fireEvent.click(boxes[0])
-    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('-\t[ ]', '-\t[x]'))
+    expect(onToggleTask).toHaveBeenLastCalledWith(lf.replace('-\t[ ]', '-\t[x]'))
     fireEvent.click(boxes[1])
-    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('- [X]', '- [ ]'))
+    expect(onToggleTask).toHaveBeenLastCalledWith(lf.replace('- [X]', '- [ ]'))
     fireEvent.click(boxes[2])
-    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('- [ ] loose', '- [x] loose'))
+    expect(onToggleTask).toHaveBeenLastCalledWith(lf.replace('- [ ] loose', '- [x] loose'))
   })
 
   it('keeps focus and flips back when the caller feeds the toggled body straight back', () => {
     // Mirrors the page: the toggle sets the body state and the preview
     // re-renders with it. The checkbox must not remount or blank to the
     // pending box, or a keyboard reader loses their place on every toggle.
+    // The body starts with CRLF endings: the toggled body comes back with
+    // LF, and that form must already be remembered as checked.
     function Harness() {
-      const [content, setContent] = useState('- [ ] one\n- [x] two')
+      const [content, setContent] = useState('- [ ] one\r\n- [x] two')
       return (
         <>
           <NoteMarkdownPreview content={content} onToggleTask={setContent} />

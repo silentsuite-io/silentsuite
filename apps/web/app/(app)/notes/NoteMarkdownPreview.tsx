@@ -238,11 +238,17 @@ export function NoteMarkdownPreview({
   // its pending box, and the checkbox that had focus is unmounted.
   const handleToggleTask = onToggleTask
     ? (next: string) => {
-        if (notePreviewWasOk(content)) rememberNotePreviewOk(next, getAccountEpoch())
+        // The editor holds the body with LF line endings and hands that form
+        // back when it applies the toggle, so remember and hand over the LF
+        // form here too. Remembering the CRLF form would leave the body that
+        // comes back unknown to the probe: the preview would blank to its
+        // pending box and the checkbox that had focus would be unmounted.
+        const lf = next.replace(/\r\n?/g, '\n')
+        if (notePreviewWasOk(content)) rememberNotePreviewOk(lf, getAccountEpoch())
         else if (notePreviewFormatAnyway(content) === 'chosen') {
-          rememberNotePreviewFormatAnyway(next, getAccountEpoch())
+          rememberNotePreviewFormatAnyway(lf, getAccountEpoch())
         }
-        onToggleTask(next)
+        onToggleTask(lf)
       }
     : undefined
   // The component map must keep its identity across bodies: a new map is a
@@ -320,7 +326,10 @@ export function NoteMarkdownPreview({
 // real checkbox: changing it flips the character inside the brackets and
 // hands the caller the new body to save. The drawn box keeps the read-only
 // picture's size; an invisible margin around it makes the touch target
-// bigger without moving the item's text. Without a handler, or if the offset
+// bigger without moving the item's text. The margin stays short above and
+// below (about 22 px tall in all) so it fits the row spacing: a taller one
+// would reach into the neighbouring rows, and a tap just below one box
+// would tick the next task instead. Without a handler, or if the offset
 // cannot be found in the source, it stays the picture: its state is visually
 // hidden text read just before the item's own text ("Not checked, buy milk"),
 // so each item is told apart without putting note text into an attribute.
@@ -355,7 +364,7 @@ function TaskCheckbox({
       aria-label={t('taskToggle')}
       data-task={checked ? 'checked' : 'unchecked'}
       onChange={() => onToggleTask(`${content.slice(0, offset)}${checked ? ' ' : 'x'}${content.slice(offset + 1)}`)}
-      className={`${checked ? TASK_BOX_CHECKED_CLASS : TASK_BOX_CLASS} appearance-none cursor-pointer before:absolute before:-inset-[13px] before:content-[''] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-1`}
+      className={`${checked ? TASK_BOX_CHECKED_CLASS : TASK_BOX_CLASS} appearance-none cursor-pointer before:absolute before:-inset-y-[5px] before:-left-[13px] before:-right-[6px] before:content-[''] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-1`}
     />
   )
 }

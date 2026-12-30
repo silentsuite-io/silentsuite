@@ -481,6 +481,12 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   const titleRef = useRef<HTMLTextAreaElement>(null)
   // Enter in the title: each request asks the text to take focus (it may still be loading).
   const [bodyFocusRequest, setBodyFocusRequest] = useState(0)
+  // A task ticked in the preview, waiting for the editor to apply it: the
+  // editor makes the change itself, so it lands in its undo history and comes
+  // back through onChange to be saved like a typed edit. The id grows with
+  // every tick, so a request is never applied twice.
+  const [previewEdit, setPreviewEdit] = useState<{ id: number; value: string } | null>(null)
+  const previewEditId = useRef(0)
   // Text an earlier editor of this note could not save, on the base it was typed on (#1113 D1).
   const [held] = useState(() => getHeldNoteDraft(note.id))
   const [title, setTitle] = useState(held?.draft.title ?? note.title)
@@ -1503,8 +1509,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
             <PreviewBody
               content={content}
               onToggleTask={editorReadOnly ? undefined : (next) => {
-                setContent(next)
-                schedule({ content: next })
+                previewEditId.current += 1
+                setPreviewEdit({ id: previewEditId.current, value: next })
               }}
             />
           </div>
@@ -1516,8 +1522,12 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       <div className={preview ? 'hidden' : 'group flex min-h-[16rem] flex-1 flex-col gap-1 [[data-note-fit=on]_&]:min-h-[6rem]'}>
         <MarkdownEditor
           value={content}
+          editRequest={previewEdit}
           onChange={(next) => {
             setRefusedInput(null)
+            // The editor has applied the tick (or the person typed past it):
+            // no preview edit is waiting any more.
+            setPreviewEdit(null)
             setContent(next)
             schedule({ content: next })
           }}
