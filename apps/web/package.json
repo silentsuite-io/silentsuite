@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "pnpm run build:restore-tool && next build",
+    "build": "node scripts/build-holidays.mjs && pnpm run build:restore-tool && next build",
     "build:restore-tool": "node scripts/build-restore-tool.mjs",
     "start": "next start",
     "lint": "next lint",

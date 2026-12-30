@@ -1397,3 +1397,19 @@ html[data-note-fit="on"]:not(:has([aria-modal="true"])) .cm-content {
     animation: android-sync-turn 800ms ease-in-out infinite;
   }
 }
+
+/* Schedule-X sizes multi-day events wider than a cell. Holidays always occupy one day. */
+.sx-silentsuite-calendar .sx__event.sx-cal-color-public-holidays {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  cursor: default;
+}
+
+.sx-silentsuite-calendar .sx-cal-color-public-holidays .sx__date-grid-event-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

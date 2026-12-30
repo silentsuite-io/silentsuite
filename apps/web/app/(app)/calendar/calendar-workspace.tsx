@@ -46,6 +46,8 @@ import { useReminderTarget } from '@/app/lib/android-reminder-target'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { toSearchResults } from './lib/search-results'
+import { holidayYears, localDate } from '@/app/lib/public-holidays'
+import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 
 const PLANNING_SIDEBAR_KEY = 'silentsuite-planning-sidebar-open-v1'
 
@@ -212,6 +214,8 @@ function CalendarPageBody() {
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
+  const holidayRows = usePublicHolidays()
+  const years = holidayYears(holidayRows)
   const userTz = useUserTimezone()
 
   const [createDialog, setCreateDialog] = useState<CreateDialogState | null>(null)
@@ -443,6 +447,23 @@ function CalendarPageBody() {
       : [],
     [searching, filteredEvents, visibleCalendarIds, userTz],
   )
+  // Public holidays are searchable by name too. Each matching holiday shows
+  // its next occurrence from today; choosing one only navigates to that
+  // date, because a holiday has no editor and nothing stored to open.
+  const holidaySearchResults = useMemo(() => {
+    if (!searching || !holidayRows.length) return []
+    const query = foldForSearch(searchQuery.trim())
+    const today = localDate(new Date())
+    const byName = new Map<string, string>()
+    for (const holiday of holidayRows) {
+      if (holiday.date < today || byName.has(holiday.name)) continue
+      if (foldForSearch(holiday.name).includes(query)) byName.set(holiday.name, holiday.date)
+    }
+    return [...byName.entries()]
+      .map(([name, date]) => ({ name, date }))
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 5)
+  }, [searching, holidayRows, searchQuery])
 
   const handleSlotClick = useCallback((slot: SlotClickEvent) => {
     if (!canWrite) return
@@ -548,7 +569,27 @@ function CalendarPageBody() {
           </button>
         )
       })}
-      {visibleSearchResults.length === 0 && (
+      {holidaySearchResults.map(({ name, date }) => {
+        const [y, m, d] = date.split('-').map(Number)
+        const startDate = new Date(y, m - 1, d)
+        return (
+          <button
+            key={`holiday:${date}:${name}`}
+            type="button"
+            onClick={() => useCalendarStore.getState().setCurrentDate(startDate)}
+            className="w-full text-left rounded-md px-3 py-2 hover:bg-[rgb(var(--surface))]"
+          >
+            <div className="flex items-center gap-2">
+              <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: '#64748b' }} />
+              <span className="text-sm font-medium text-[rgb(var(--foreground))] truncate">{name}</span>
+            </div>
+            <div className="ml-4 text-xs text-[rgb(var(--muted))] truncate">
+              {navigation('publicHolidays')} · {formatSearchResultDate(startDate, dateFormat, timeFormat, userTz, true, locale)}
+            </div>
+          </button>
+        )
+      })}
+      {visibleSearchResults.length === 0 && holidaySearchResults.length === 0 && (
         <div className="text-xs text-[rgb(var(--muted))]">{calendarText('noResults')}</div>
       )}
     </div>
@@ -562,6 +603,12 @@ function CalendarPageBody() {
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
           {calendarText(notLoaded ? 'offlineNotLoaded' : 'offline')}
         </div>
+      )}
+
+      {!custom && years && currentDateForNote.getFullYear() > years.last && (
+        <p className="text-xs text-[rgb(var(--muted))]">
+          {navigation('publicHolidaysMissing', { years: String(currentDateForNote.getFullYear()) })}
+        </p>
       )}
 
       {/* Desktop toolbar */}
@@ -837,6 +884,7 @@ function CalendarPageBody() {
                     currentDate={currentDate}
                     calendars={calendars}
                     mode={custom?.days ?? 'upcoming'}
+                    showHolidays={!custom}
                     onEventClick={(id, instanceDate) => {
                       setSelectedEvent(id)
                       setEventInstanceDate(instanceDate)

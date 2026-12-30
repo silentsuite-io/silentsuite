@@ -15,6 +15,7 @@ import { BrowserExperiments } from '@/app/(app)/settings/experimental/browser-ex
 import { AndroidSettingsControls } from '../android/settings-controls'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { AppearanceSetting } from './appearance-setting'
+import { PublicHolidaysSetting } from './public-holidays-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
 import { NoteImportSetting } from '@/app/components/import/NoteImportSetting'
 import { GoogleImportSetting } from './google-import-setting'
@@ -61,6 +62,7 @@ function ExperimentalSettings() {
       {isIOSStore && <IOSFileSetting />}
       <SecurityKeysExperiment />
       {isIOSStore && <CalendarViewsSetting />}
+      <PublicHolidaysSetting />
       <EventInvitationsSetting />
       <CloudBackupSetting />
       <PluginsSetting />

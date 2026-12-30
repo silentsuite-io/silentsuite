@@ -27,6 +27,8 @@ import { instantFromWallClock } from '@/app/lib/tz'
 import { bindMonthScroll } from '../lib/month-scroll'
 import { addMonths, startOfWeek, endOfWeek } from '@/app/lib/date'
 import { haptic } from '@/app/lib/haptics'
+import { holidayGridEvents, isPublicHolidayCalendar, PUBLIC_HOLIDAY_CALENDAR_ID } from '@/app/lib/public-holidays'
+import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 import {
   expandGridEventsForRange,
   floatingFromDisplay,
@@ -252,6 +254,7 @@ interface CalendarGridProps {
 export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onEventClick, externalDragType, onExternalDrop, externalDropMinutes = 30 }: CalendarGridProps) {
   const { resolvedTheme } = useTheme()
   const t = useTranslations('CalendarViewsGrid')
+  const navigation = useTranslations('Navigation')
   const locale = useLocale()
   const canWrite = useAuthStore((s) => s.canWrite())
   const currentView = useCalendarStore((s) => s.currentView)
@@ -266,6 +269,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   const use12h = timeFormat !== '24h'
   const userTz = useUserTimezone()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
+  const holidayRows = usePublicHolidays()
   const dayStartHour = usePreferencesStore((s) => s.dayStartHour ?? DEFAULT_DAY_START_HOUR)
   const dayEndHour = usePreferencesStore((s) => s.dayEndHour ?? DEFAULT_DAY_END_HOUR)
   // Schedule-X WeekDay enum: MONDAY = 1 … SUNDAY = 7 (not 0-indexed).
@@ -303,6 +307,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   const calendarColors = useMemo(() => {
     const map = new Map<string, string>()
     for (const cal of [...calendars, ...connectedCalendars, ...hostedCalendars]) map.set(cal.id, cal.color)
+    map.set(PUBLIC_HOLIDAY_CALENDAR_ID, '#64748b')
     return map
   }, [calendars, connectedCalendars, hostedCalendars])
 
@@ -334,7 +339,17 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     () => expandGridEventsForRange(events, instantViewRange, userTz),
     [events, instantViewRange, userTz],
   )
-  const displayEvents = expansion.events
+  const displayEvents = useMemo(() => {
+    if (!holidayRows.length) return expansion.events
+    // Holidays follow the printed date. Across the date line, display-zone
+    // instants can exclude an entire browser-local day at either edge.
+    const holidays = holidayGridEvents(holidayRows, visibleDates.start.year, visibleDates.end.year)
+    const range = {
+      start: plainDateToDate(visibleDates.start),
+      end: plainDateToDate(visibleDates.end.add({ days: 1 })),
+    }
+    return [...expansion.events, ...expandGridEventsForRange(holidays, range).events]
+  }, [expansion.events, holidayRows, visibleDates])
   const projectionView = effectiveView === 'month' ? 'month' : 'week'
   const projection = useMemo(
     () => toScheduleXProjection(
@@ -532,6 +547,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     (event: CalendarEventExternal) => {
       const sxId = String(event.id)
       const de = displayEventMapRef.current.get(sxId)
+      if (de && isPublicHolidayCalendar(de.calendarId)) return
       if (de) {
         setSelectedEvent(de.masterId)
         onEventClick?.({
@@ -885,7 +901,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     const root = rootRef.current
     if (!root) return
 
-    const selector = '.sx__time-grid-event, .sx__month-grid-event, .sx__day-grid-event'
+    const selector = '.sx__time-grid-event, .sx__month-grid-event, .sx__day-grid-event, .sx__date-grid-event.sx-cal-color-public-holidays'
     let raf = 0
     let resizeObserver: ResizeObserver | null = null
 
@@ -897,8 +913,25 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
       root.querySelectorAll(selector).forEach((el) => {
         const text = (el.textContent || '').replace(/\s+/g, ' ').trim()
-        if (text && el.getAttribute('title') !== text) {
-          el.setAttribute('title', text)
+        // A holiday chip differs from a user event by color alone, which a
+        // screen reader cannot see. Name the layer in its label and title.
+        const source = displayEventMapRef.current.get((el as HTMLElement).dataset.eventId ?? '')
+        const isHoliday = Boolean(source && isPublicHolidayCalendar(source.calendarId))
+        const label = isHoliday && text ? `${text}, ${navigation('publicHolidays')}` : text
+        if (label && el.getAttribute('title') !== label) {
+          el.setAttribute('title', label)
+        }
+        // Only holiday chips get their aria-label touched, and the layer
+        // name is appended to whatever Schedule-X already announced, never
+        // replacing its date and time.
+        if (isHoliday && text) {
+          const existing = el.getAttribute('aria-label')
+          const suffix = navigation('publicHolidays')
+          if (!existing) {
+            el.setAttribute('aria-label', label)
+          } else if (!existing.includes(suffix)) {
+            el.setAttribute('aria-label', `${existing}, ${suffix}`)
+          }
         }
 
         if (el.classList.contains('sx__time-grid-event')) {
@@ -930,7 +963,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       resizeObserver.disconnect()
       observer.disconnect()
     }
-  }, [sxEvents, effectiveView])
+  }, [sxEvents, effectiveView, navigation])
 
   /** Find the time grid scrollable container and calculate time from Y */
   const getTimeFromY = useCallback(
@@ -1135,7 +1168,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         if (!event) return
         // A generated birthday is read-only: no move or resize gesture starts. An invited event
         // changes only in its editor, which offers to tell the guests.
-        if (isManagedBirthdayCalendar(event.calendarId) || isConnectedId(event.calendarId) || isInvitedMaster(event.masterId)) return
+        if (isManagedBirthdayCalendar(event.calendarId) || isPublicHolidayCalendar(event.calendarId) || isConnectedId(event.calendarId) || isInvitedMaster(event.masterId)) return
 
         if (isNearBottom) {
           // Phase 3: Start potential resize
@@ -1592,7 +1625,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
       const event = displayEventMapRef.current.get(eventEl.dataset.eventId ?? '')
       if (!event) return
-      if (isManagedBirthdayCalendar(event.calendarId) || isConnectedId(event.calendarId) || isInvitedMaster(event.masterId)) return
+      if (isManagedBirthdayCalendar(event.calendarId) || isPublicHolidayCalendar(event.calendarId) || isConnectedId(event.calendarId) || isInvitedMaster(event.masterId)) return
 
       const startX = touch.clientX
       const startY = touch.clientY
