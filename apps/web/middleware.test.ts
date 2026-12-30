@@ -10,9 +10,13 @@ function visit(path: string, headers: Record<string, string> = {}) {
   }))
 }
 
-describe('signup language', () => {
+it('ignores language hints outside signup and login', () => {
+  expect(visit('/calendar?lang=de').cookies.getAll()).toEqual([])
+})
+
+describe.each(['/signup', '/login'])('%s language', route => {
   it.each(['de', 'it', 'ru'])('sets %s for the first visit without redirecting', lang => {
-    const response = visit('/signup?via=abcdefgh&lang=' + lang)
+    const response = visit(route + '?via=abcdefgh&lang=' + lang)
     expect(response.cookies.get(LOCALE_COOKIE)).toMatchObject({
       value: lang, path: '/', secure: true, sameSite: 'lax',
     })
@@ -20,28 +24,28 @@ describe('signup language', () => {
   })
 
   it.each(['en', 'ru'])('respects a saved %s preference', lang => {
-    expect(visit('/signup?lang=de', { cookie: LOCALE_COOKIE + '=' + lang }).cookies.getAll()).toEqual([])
+    expect(visit(route + '?lang=de', { cookie: LOCALE_COOKIE + '=' + lang }).cookies.getAll()).toEqual([])
   })
 
-  it.each(['/signup', '/signup?lang=fr', '/signup?lang=de&lang=ru', '/signup?lang=en', '/login?lang=de'])(
-    'ignores %s', path => expect(visit(path).cookies.getAll()).toEqual([]),
+  it.each(['', '?lang=fr', '?lang=de&lang=ru', '?lang=en'])(
+    'ignores %s', query => expect(visit(route + query).cookies.getAll()).toEqual([]),
   )
 
   it('recognizes an HTML navigation fetched by the active service worker', () => {
     const headers = { 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'same-origin' }
-    expect(visit('/signup?lang=de', headers).cookies.get(LOCALE_COOKIE)?.value).toBe('de')
-    expect(visit('/signup?lang=de', { ...headers, accept: '*/*' }).cookies.getAll()).toEqual([])
+    expect(visit(route + '?lang=de', headers).cookies.get(LOCALE_COOKIE)?.value).toBe('de')
+    expect(visit(route + '?lang=de', { ...headers, accept: '*/*' }).cookies.getAll()).toEqual([])
   })
 
   it('ignores background requests and prefetches', () => {
-    expect(visit('/signup?lang=de', { 'sec-fetch-dest': 'image' }).cookies.getAll()).toEqual([])
-    expect(visit('/signup?lang=de', { 'sec-purpose': 'prefetch' }).cookies.getAll()).toEqual([])
+    expect(visit(route + '?lang=de', { 'sec-fetch-dest': 'image' }).cookies.getAll()).toEqual([])
+    expect(visit(route + '?lang=de', { 'sec-purpose': 'prefetch' }).cookies.getAll()).toEqual([])
   })
 
-  it('leaves self-hosted signup alone', () => {
+  it('leaves self-hosted pages alone', () => {
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
     try {
-      expect(visit('/signup?lang=it').cookies.getAll()).toEqual([])
+      expect(visit(route + '?lang=it').cookies.getAll()).toEqual([])
     } finally {
       vi.unstubAllEnvs()
     }

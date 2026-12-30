@@ -350,6 +350,30 @@ describe('send after an acknowledged save', () => {
 })
 
 describe('Premium ends while the send step is open', () => {
+  it('blocks stale compose and failed-share downloads when access ends', async () => {
+    env.hosted = false
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const share = vi.fn(async () => {
+      localStorage.removeItem('silentsuite-experimental-event-invitations-v1')
+      throw new Error('share failed')
+    })
+    vi.stubGlobal('navigator', { language: navigator.language, canShare: () => true, share })
+    try {
+      mocks.updateEvent.mockResolvedValue('saved')
+      renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+      addGuest('guest@example.com')
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      const panel = await screen.findByTestId('invitation-send')
+      fireEvent.click(within(panel).getByRole('button', { name: /Share/ }))
+      await waitFor(() => expect(share).toHaveBeenCalledOnce())
+      expect(download).not.toHaveBeenCalled()
+      expect(fireEvent.click(within(panel).getByRole('link'))).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+      download.mockRestore()
+    }
+  })
+
   it('drops the controls and sends nothing more, also on a click that came first', async () => {
     fakeBilling(() => 'accepted')
     mocks.updateEvent.mockResolvedValue('saved')
