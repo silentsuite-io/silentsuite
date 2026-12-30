@@ -160,6 +160,7 @@ class ColorParityRuntimeTest {
     }
 
     /** Android can put the resources back on the system's setting without telling the activity. */
+    @Suppress("DEPRECATION")
     @Test fun aQuestionStaysReadableWhenTheResourcesFallBackToTheOtherTheme() {
         val prior = AppCompatDelegate.getDefaultNightMode()
         try {
@@ -170,11 +171,10 @@ class ColorParityRuntimeTest {
                 setNightModeOnMainThread(mode)
                 screen { scenario ->
                     waitForActionBar(scenario)
-                    fun titleContrast(builder: (BaseActivity) -> MaterialAlertDialogBuilder): Pair<Int, Double> {
+                    fun textContrast(fallBack: Boolean, builder: (BaseActivity) -> MaterialAlertDialogBuilder): Pair<Int, Double> {
                         lateinit var measured: Pair<Int, Double>
                         scenario.onActivity { activity ->
-                            @Suppress("DEPRECATION")
-                            activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
+                            if (fallBack) activity.resources.updateConfiguration(Configuration(activity.resources.configuration).apply {
                                 uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or other
                             }, activity.resources.displayMetrics)
                             val dialog = builder(activity).setTitle("Title").setMessage("Message")
@@ -189,10 +189,10 @@ class ColorParityRuntimeTest {
                         }
                         return measured
                     }
-                    assertTrue("the fallback must split a plain dialog", titleContrast(::MaterialAlertDialogBuilder).second < 3)
-                    val (background, contrast) = titleContrast(::appDialog)
-                    assertTrue("contrast $contrast", contrast >= 4.5)
-                    assertEquals(surface, Color.parseColor(surface), background)
+                    val undisturbed = textContrast(fallBack = false, ::MaterialAlertDialogBuilder)
+                    assertEquals(surface, Color.parseColor(surface), undisturbed.first)
+                    assertTrue("the fallback must split a plain dialog", textContrast(fallBack = true, ::MaterialAlertDialogBuilder).second < 3)
+                    assertEquals("a question looks as if nothing had happened", undisturbed, textContrast(fallBack = true, ::appDialog))
                 }
             }
         } finally {
