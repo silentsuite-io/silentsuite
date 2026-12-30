@@ -179,8 +179,7 @@ function parseUntil(value: string, zone: Zone): number {
   const day = parseInt(clean.slice(6, 8), 10);
 
   if (clean.length <= 8) {
-    // A date-only limit includes the whole local day, even for an imported timed series.
-    return zone.fromCivil(Date.UTC(year, month, day, 23, 59, 59));
+    return zone.fromCivil(Date.UTC(year, month, day));
   }
 
   const hour = parseInt(clean.slice(9, 11), 10);
@@ -224,7 +223,7 @@ export function untilLastDay(rrule: string, from: number, timeZone: string | und
   return Number.isFinite(day) ? new Date(day * DAY_MS).toISOString().slice(0, 10) : undefined;
 }
 
-/** UNTIL moved by whole `days`, in its own form. `before` is the zone of the series before the move. */
+/** UNTIL moved by whole `days`. `before` is the zone of the series before the move. */
 function moveUntil(value: string, days: number, from: number, to: number, zone: Zone, before = zone): string {
   const utc = /Z$/i.test(value);
   const end = parseUntil(value, before);
@@ -236,8 +235,13 @@ function moveUntil(value: string, days: number, from: number, to: number, zone: 
   civil = lastDay(value, from, before) + days === dayOf(civil)
     ? Math.max(civil, dayStart + timeOfDay(to))
     : Math.min(civil, dayStart + timeOfDay(to) - 1000);
-  const text = new Date(utc ? zone.fromCivil(civil) : civil).toISOString().replace(/[-:]|\.\d{3}Z$/g, '');
-  return !/T/i.test(value) ? text.slice(0, 8) : utc ? `${text}Z` : text;
+  // A DATE means midnight. Dropping the adjusted clock would lose the final occurrence
+  // when a series moves from midnight to later that day.
+  const dateOnly = !/T/i.test(value);
+  if (dateOnly && (timeOfDay(to) === 0 || civil <= dayStart)) return new Date(civil).toISOString().slice(0, 10).replace(/-/g, '');
+  const absolute = utc || (dateOnly && zone !== HOST_ZONE);
+  const text = new Date(absolute ? zone.fromCivil(civil) : civil).toISOString().replace(/[-:]|\.\d{3}Z$/g, '');
+  return absolute ? `${text}Z` : text;
 }
 
 const dayOf = (civil: number): number => Math.floor(civil / DAY_MS);
