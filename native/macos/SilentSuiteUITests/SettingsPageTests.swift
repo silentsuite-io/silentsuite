@@ -36,6 +36,15 @@ final class SettingsPageTests: AppTestCase {
         XCTFail("Could not reach \(id) with Tab")
     }
 
+    private func openNarrowSettingsIndex(_ app: XCUIApplication) {
+        // Command-comma opens Profile, even when the section list is a separate page.
+        app.typeKey(",", modifierFlags: .command)
+        let back = app.buttons["settings-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        back.click()
+        XCTAssertTrue(app.buttons["settings-account"].waitForExistence(timeout: 5))
+    }
+
     func testTwoFactorStatusFollowsTheLoginAndRefreshesByKeyboard() {
         let app = launchDemo(arguments: ["--narrow-window"])
         let count = app.staticTexts["two-factor-count"]
@@ -50,13 +59,13 @@ final class SettingsPageTests: AppTestCase {
             XCTAssertFalse(app.buttons["two-factor-disable"].exists)
         }
 
-        app.typeKey(",", modifierFlags: .command)
+        openNarrowSettingsIndex(app)
         app.buttons["settings-security"].click()
         XCTAssertTrue(off.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Turn on"].exists)
         noManagement()
         signInToTwoFactorDemo(app)
-        app.typeKey(",", modifierFlags: .command)
+        openNarrowSettingsIndex(app)
         XCTAssertTrue(app.buttons["settings-security"].waitForExistence(timeout: 5))
         activate("settings-security", in: app)
         XCTAssertTrue(on.waitForExistence(timeout: 5))
@@ -76,7 +85,7 @@ final class SettingsPageTests: AppTestCase {
         func open(_ name: String) {
             app.typeKey("1", modifierFlags: [.command, .option])
             changeAccount(to: name, in: app)
-            app.typeKey(",", modifierFlags: .command)
+            openNarrowSettingsIndex(app)
             app.buttons["settings-security"].click()
         }
         open("offline")
@@ -112,7 +121,7 @@ final class SettingsPageTests: AppTestCase {
 
     func testBirthdaysNeedsConfirmationAndFollowsTheLogin() {
         let app = launchDemo(arguments: ["--narrow-window"])
-        app.typeKey(",", modifierFlags: .command)
+        openNarrowSettingsIndex(app)
         XCTAssertTrue(app.buttons["settings-extras"].waitForExistence(timeout: 5))
         activate("settings-extras", in: app)
         let toggle = app.checkBoxes["birthdays-calendar"]
@@ -785,7 +794,7 @@ final class SettingsPageTests: AppTestCase {
         app.buttons["Add calendar"].click()
         let field = app.textFields["list-name"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeText("Draft")
+        type("Draft", into: field)
         XCTAssertTrue(subscription.wait(for: \.isEnabled, toEqual: false, timeout: 5))
         XCTAssertFalse(export.isEnabled)
         XCTAssertEqual(field.value as? String, "Draft")
@@ -883,6 +892,7 @@ final class SettingsPageTests: AppTestCase {
         for id in ["holidays", "team", "shared-tasks"] {
             XCTAssertFalse(app.checkBoxes["invite-list-" + id].exists)
         }
+        XCTAssertTrue(field.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         type("DEMO@example.com", into: field)
         activate("invite-list-personal")
         XCTAssertEqual(app.checkBoxes["invite-list-personal"].value as? Int, 1)

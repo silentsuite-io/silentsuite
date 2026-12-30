@@ -1678,6 +1678,7 @@ final class ServerTests: AppTestCase {
 
         // Nobody asks for this sync. The core looks for changes every 30 seconds.
         XCTAssertTrue(event("Second", in: app).waitForExistence(timeout: 90), app.debugDescription)
+        isolatedOwner = user
         try signal("connections-read", expecting: "1")
 
         create("Third", in: app)
@@ -1747,7 +1748,10 @@ final class ServerTests: AppTestCase {
         // Stop at the explanation. Never initiate enrollment in a UI test or its attachments.
         let cancelSetup = app.buttons["two-factor-cancel"]
         for keyboard in [true, false] {
+            XCTAssertTrue(turnOn.wait(for: \.isHittable, toEqual: true, timeout: 10))
+            XCTAssertTrue(turnOn.isEnabled)
             turnOn.click()
+            XCTAssertTrue(app.sheets.firstMatch.waitForExistence(timeout: 5), "Setup explanation did not open, keyboard cancel = \(keyboard)")
             XCTAssertTrue(cancelSetup.waitForExistence(timeout: 5))
             XCTAssertTrue(app.staticTexts["two-factor-sessions"].exists)
             XCTAssertTrue(text("This change signs you out of all other sessions. You’ll also need to sign in again on this Mac when the current session expires.",
@@ -1758,6 +1762,7 @@ final class ServerTests: AppTestCase {
             XCTAssertFalse(app.sheets.secureTextFields.firstMatch.exists)
             if keyboard { app.typeKey(.escape, modifierFlags: []) } else { cancelSetup.click() }
             XCTAssertTrue(cancelSetup.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(app.sheets.firstMatch.waitForNonExistence(timeout: 5))
             XCTAssertTrue(off.exists)
             XCTAssertFalse(app.staticTexts["two-factor-notice"].exists)
         }
