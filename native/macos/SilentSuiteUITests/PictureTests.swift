@@ -407,20 +407,20 @@ final class PictureTests: AppTestCase {
                 let train = event("Late train", in: app).frame
                 let appointment = event("Zahnarzt Müller", in: app).frame
                 let column = (window.frame.width - (window.frame.width < 900 ? 56 : 240) - 34) / 7
-                XCTAssertEqual(appointment.height, 17, accuracy: 1)
+                XCTAssertEqual(appointment.height, 18, accuracy: 1)
                 XCTAssertEqual(appointment.width, column - 23, accuracy: 2)
                 // Five equal rows between the grid border and the bottom content padding.
                 let rowHeight = (800 - gridTop - 16 - 2) / 5
                 let thirdWeek = gridTop + 1 + 2 * rowHeight
-                XCTAssertEqual(trip[0].minY - (window.frame.maxY - 800), thirdWeek + 25, accuracy: 2)
+                XCTAssertEqual(trip[0].minY - (window.frame.maxY - 800), thirdWeek + 20, accuracy: 2)
                 XCTAssertEqual(trip[1].minY - trip[0].minY, rowHeight, accuracy: 2)
                 XCTAssertEqual(trip[0].width, 3 * column - 49, accuracy: 2)
                 XCTAssertEqual(trip[1].width, 2 * column - 36, accuracy: 2)
                 XCTAssertEqual(train.minX, trip[0].minX, accuracy: 1)
-                XCTAssertEqual(train.minY - trip[0].minY, 19, accuracy: 1)
+                XCTAssertEqual(train.minY - trip[0].minY, 20, accuracy: 1)
                 let planning = buttons("Planning", in: app).allElementsBoundByIndex.map { $0.frame }
                 guard let last = planning.max(by: { $0.minY < $1.minY }) else { return XCTFail("Missing Planning") }
-                XCTAssertEqual(last.minY - trip[1].minY, 19, accuracy: 1)
+                XCTAssertEqual(last.minY - trip[1].minY, 20, accuracy: 1)
             }
         }
         func menu(_ name: String, _ button: String, _ item: String) {

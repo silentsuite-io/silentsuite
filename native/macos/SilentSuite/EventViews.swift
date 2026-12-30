@@ -149,7 +149,7 @@ struct EventBars: View {
     var density: MonthDensity = .regular
 
     private var compact: Bool { month && density == .compact }
-    private var chipHeight: CGFloat { compact ? 17 : 22 }
+    private var chipHeight: CGFloat { compact ? 18 : 22 }
 
     var body: some View {
         GeometryReader { proxy in

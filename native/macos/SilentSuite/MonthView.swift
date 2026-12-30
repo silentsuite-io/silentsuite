@@ -51,15 +51,17 @@ enum MonthDensity {
         self = rowHeight < 61 + 4 * Self.regular.pitch + 8 ? .compact : .regular
     }
 
-    var pitch: CGFloat { self == .compact ? 19 : 26 }
+    var pitch: CGFloat { self == .compact ? 20 : 26 }
 
     func capacity(rowHeight: CGFloat) -> Int {
         let base: CGFloat = self == .compact ? 31 : 61
-        return min(4, max(1, Int((rowHeight - base - 8) / pitch)))
+        // The web capacity formula budgets 19, but the rendered chip plus gap uses 20.
+        let budget: CGFloat = self == .compact ? 19 : pitch
+        return min(4, max(1, Int((rowHeight - base - 8) / budget)))
     }
 
     func header(first: Bool) -> CGFloat {
-        self == .compact ? (first ? 35 : 25) : (first ? 55 : 38)
+        self == .compact ? (first ? 30 : 20) : (first ? 55 : 38)
     }
 }
 
@@ -94,7 +96,7 @@ private struct MonthCell: View {
     var body: some View {
         let today = state.isToday(day)
         let compact = density == .compact
-        let size: CGFloat = compact ? 22 : 28
+        let size: CGFloat = compact ? 16 : 28
         VStack(spacing: 0) {
             if first {
                 Text(day.formatted(.dateTime.weekday(.abbreviated).locale(state.language.locale)).uppercased())
@@ -136,7 +138,7 @@ private struct MonthCell: View {
                 .accessibilityLabel(hidden == 1 ? Text("Show week, 1 more event") : Text("Show week, \(hidden) more events"))
                 .padding(.leading, size + 8)
                 .padding(.trailing, 4)
-                .padding(.top, 3)
+                .padding(.top, compact ? 2 : 3)
             }
         }
         .background(hovered ? Look.surface.opacity(scheme == .dark ? 1 : 0.5) : .clear)
