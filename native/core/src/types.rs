@@ -51,12 +51,14 @@ pub enum EventSpan {
 pub struct ReplicaStatus {
     pub state: String,
     pub last_confirmed_exchange: Option<String>,
-    /// Open changes reported by the mirror. No mutation handles cross this boundary.
+    /// Open changes reported by the mirror.
     pub proposals: Vec<ReplicaProposal>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ReplicaProposal {
+    /// Single-use reference to this exact private snapshot, absent for paused or queued changes.
+    pub review_id: Option<String>,
     pub title: String,
     pub action: String,
     pub state: String,

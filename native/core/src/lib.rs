@@ -437,6 +437,19 @@ impl CoreClient {
         .await
     }
 
+    /// Discard the reviewed proposal in the private mirror. Never edit the provider event.
+    pub async fn keep_replica(
+        &self,
+        session: SessionState,
+        review_id: String,
+    ) -> Result<ListStatus> {
+        self.save(move |account| match account {
+            Account::Real(a) => a.keep_replica(&session, &review_id),
+            Account::Fake(_) => Err(CoreError::AccessUnconfirmed),
+        })
+        .await
+    }
+
     pub async fn check_server(&self) -> Result<bool> {
         self.save(|account| match account {
             Account::Real(account) => account.check_server(),

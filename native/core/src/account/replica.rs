@@ -4,19 +4,23 @@
 use super::*;
 use connections::Connected;
 
+mod resolution;
 mod wire;
+use resolution::Review;
 
 const TYPE: &str = "silentsuite.external.vevent.v1";
 const CHANGES: &[CoreChange] = &[CoreChange::Calendars, CoreChange::Events];
 
 #[derive(Default)]
 pub(super) struct Watch {
+    reviews: BTreeMap<String, Review>,
     read: Option<Read>,
     next: Option<Instant>,
 }
 
 #[derive(Default)]
 struct Read {
+    reviews: BTreeMap<String, Review>,
     roots: BTreeMap<String, Collection>,
     listed: bool,
     token: Option<String>,
@@ -44,6 +48,7 @@ impl Watch {
     }
 
     pub(super) fn stop(&mut self) {
+        self.reviews.clear();
         if self.read.take().is_some() || self.next.is_some() {
             self.next = Some(Instant::now());
         }
@@ -88,7 +93,9 @@ impl RealAccount {
         // Never publish a partial read or keep showing a revoked collection.
         if result.is_err() {
             read.ready.clear();
+            read.reviews.clear();
         }
+        open.replicas.reviews = read.reviews;
         let delay = if result.is_ok() && read.ready.is_empty() {
             900
         } else {
@@ -217,7 +224,7 @@ impl Read {
 
     fn project(&mut self, root: &Collection) -> Option<(String, Connected)> {
         let header = wire::Header::read(&root.content().ok()?)?;
-        let control_frame = &self.items.get(&header.control_uid)?.1;
+        let (control_revision, control_frame) = self.items.get(&header.control_uid)?;
         let control = header.control(control_frame)?;
         let mut list = CollectionView {
             kind: Kind::Event,
@@ -253,7 +260,7 @@ impl Read {
         // Resolve names against this generation only. Several proposals can
         // refer to the same large event, so bound the repeated display title.
         let mut proposals = Vec::new();
-        for (uid, (_, bytes)) in &self.items {
+        for (uid, (revision, bytes)) in &self.items {
             let Some(op) = header.proposal(uid, bytes) else {
                 continue;
             };
@@ -281,6 +288,14 @@ impl Read {
                 .filter(|values| values.len() == op.changes.len())
                 .into_iter()
                 .flatten();
+            let review_id = if current && control.state == "active" && op.decidable() {
+                let key = with_stamp(|stamp| stamp.uid.to_owned());
+                let review = Review::new(root, control_revision, uid, revision)?;
+                self.reviews.insert(key.clone(), review);
+                Some(key)
+            } else {
+                None
+            };
             let changes = op
                 .changes
                 .into_iter()
@@ -291,6 +306,7 @@ impl Read {
                 })
                 .collect();
             proposals.push(ReplicaProposal {
+                review_id,
                 title,
                 action: op.action,
                 state: op.state,
