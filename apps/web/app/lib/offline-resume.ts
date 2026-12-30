@@ -127,7 +127,8 @@ export class OfflineResume {
   // The server accepted a queued change. Before dropping its overlay, retire
   // any older base, including a fill racing us in another tab. An expired
   // admission may still erase its own generation, never read or refill it.
-  async replayed(domain: string, current: () => boolean) {
+  // `keep` names collections the server returns unreadable: their saved copy stays.
+  async replayed(domain: string, current: () => boolean, keep?: ReadonlySet<string>) {
     const { generation } = this.access
     if (offlineGeneration() !== generation) return
     this.retire(domain)
@@ -135,7 +136,7 @@ export class OfflineResume {
     const fence = crypto.randomUUID()
     const erase = async () => {
       const access = { ...this.access, current: () => current() && offlineGeneration() === generation }
-      await discardOfflineSnapshot(access, domain, fence)
+      await discardOfflineSnapshot(access, domain, fence, keep)
       if (chain) chain.revision = fence
     }
     if (!chain) return erase()
@@ -144,14 +145,13 @@ export class OfflineResume {
     await purged
   }
 
-  async invalidate(domain: string) {
+  async invalidate(domain: string, keep?: ReadonlySet<string>) {
     this.retire(domain)
     const chain = this.chains.get(domain)
     // Even a tab that couldn't read the head can learn about a revocation.
-    if (!chain) return discardOfflineSnapshot(this.access, domain).catch(() => {})
+    if (!chain) return discardOfflineSnapshot(this.access, domain, undefined, keep).then(() => {}, () => {})
     chain.pending = chain.pending.then(async () => {
-      await discardOfflineSnapshot(this.access, domain)
-      chain.revision = null
+      chain.revision = await discardOfflineSnapshot(this.access, domain, undefined, keep)
     }).catch(() => { chain.stopped = true })
     await chain.pending
   }

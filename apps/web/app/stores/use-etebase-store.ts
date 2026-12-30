@@ -543,7 +543,7 @@ function buildInitialDomainPublish(
   // made against the live store with an older local snapshot.
   if (status === 'loaded') {
     for (const [uid, type] of itemTypeMap.entries()) {
-      if (type !== key) continue
+      if (type !== key || isUnavailableCollection(itemCollectionMap.get(uid) ?? '')) continue
       itemCache.delete(uid)
       itemTypeMap.delete(uid)
       itemCollectionMap.delete(uid)
@@ -573,6 +573,15 @@ const engineTrackedCollections = new WeakMap<object, Set<string>>()
 /** Refused by verification at the last listing. A copy opened before stays, but is not read from the server. */
 function isUnavailableCollection(uid: string): boolean {
   return useEtebaseStore.getState().unavailableCollections.some(collection => collection.uid === uid)
+}
+
+/**
+ * Whether the type still shows a collection opened before that the server now returns unreadable. Its
+ * saved offline copy may be the last readable one, and a write covers the whole type, so nothing is
+ * saved for the type until the collection can be read again or is left.
+ */
+export function holdsUnavailableCopy(type: CollectionTypeKey): boolean {
+  return useEtebaseStore.getState().collections[type].some(({ uid }) => isUnavailableCollection(uid))
 }
 
 function trackCollectionWithSyncEngine(
@@ -4912,11 +4921,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       for (const [key, domain] of loadOrder) {
         if (!androidDomainVisible(key) || offline?.covered.has(domain)) continue
         const coverageEpoch = offline?.coverageEpoch(domain)
-        const capture: AcceptedCollection[] | undefined = offline?.allowed(domain) ? [] : undefined
+        const capture: AcceptedCollection[] | undefined = offline?.allowed(domain) && !holdsUnavailableCopy(key) ? [] : undefined
         const notesAccess = captureAndroidNotesAccess(key)
         const phase = `listItems:${key}` as const
         diagnostics.startPhase(phase)
-        const typedCollections = collections[key]
+        const typedCollections = collections[key].filter(({ uid }) => !isUnavailableCollection(uid))
         const downloadStartedAt = Date.now()
         let itemCount = 0
         let pageCount = 0
@@ -5372,7 +5381,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           for (const uid of previousUids) syncSession?.seeds.delete(uid)
           if (activeUids.size) incomplete[type] = 'unknown'
           if (revoked) {
-            cleanupPromises.push(offline.invalidate(colType))
+            cleanupPromises.push(offline.invalidate(colType, unavailableUids))
             if (type === 'calendar') {
               // The calendar store change reschedules surviving reminders.
               // Finish the old clear before triggering that change.
@@ -6033,7 +6042,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (session?.epoch === guard.accountEpoch && !session.offline && !offlineGeneration()) return
     if (session?.epoch !== guard.accountEpoch || !session.offline) throw new AccountBoundaryChangedError()
     await session.offline.replayed(keyToCollectionType(type), () => syncSession === session &&
-      isCurrentAccountEpoch(guard.accountEpoch) && get().accountFingerprint === guard.accountFingerprint)
+      isCurrentAccountEpoch(guard.accountEpoch) && get().accountFingerprint === guard.accountFingerprint,
+      new Set(get().unavailableCollections.map(({ uid }) => uid)))
   },
 
   replayQueuedMutation: async (entry, accountGuard, checkpoint = async () => {}) => {

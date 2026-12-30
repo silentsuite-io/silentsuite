@@ -304,14 +304,58 @@ async function persist(
   return next
 }
 
+/** The saved rows of `keep`, sealed again as a snapshot of their own, or null when there are none. */
+async function retained(access: OfflineAccess, domain: string, slot: string, revision: string, keep: ReadonlySet<string>) {
+  const head = await headFor(access, slot)
+  if (!head?.sealed) return null
+  try {
+    const saved = await decode(access, domain, head)
+    const collections = saved.collections.filter(c => keep.has(c.uid))
+    if (!collections.length) return null
+    const bytes = new TextEncoder().encode(JSON.stringify({ ...saved, collections }))
+    return {
+      from: head.revision,
+      sealed: await access.seal('manifest/' + revision, bytes),
+      removed: saved.collections.filter(c => !keep.has(c.uid)).flatMap(c => [c.row, ...c.items.map(i => i.row)]),
+    }
+  } catch {
+    // An unreadable copy has nothing worth keeping.
+    active(access)
+    return null
+  }
+}
+
 // Revocation supersedes even a newer revision written by another tab.
 // The transaction still checks the account and generation before deleting.
-export async function discardOfflineSnapshot(access: OfflineAccess, domain: string, fence?: string) {
+// Collections in `keep` stay saved: the server copy cannot be opened, so theirs may be the last one.
+export async function discardOfflineSnapshot(
+  access: OfflineAccess, domain: string, fence?: string, keep?: ReadonlySet<string>,
+): Promise<string | null> {
   const slot = await slotFor(access, domain)
-  await transaction(access, 'readwrite', store => {
-    store.delete(IDBKeyRange.bound([slot], [slot, []]))
-    // After replay, fence a competing initial fill that started with no head.
-    if (fence) store.put({ revision: fence, sealed: null }, slot)
-    else store.delete(slot)
-  })
+  for (let attempt = 0; ; attempt++) {
+    const revision = fence ?? crypto.randomUUID()
+    const rest = keep?.size ? await retained(access, domain, slot, revision, keep) : null
+    let superseded = false
+    await transaction(access, 'readwrite', store => {
+      const current = store.get(slot)
+      current.onsuccess = () => {
+        if (rest && current.result?.revision !== rest.from) {
+          superseded = true
+          return
+        }
+        if (rest) {
+          for (const row of rest.removed) store.delete([slot, row])
+          store.put({ revision, sealed: rest.sealed }, slot)
+          return
+        }
+        store.delete(IDBKeyRange.bound([slot], [slot, []]))
+        // After replay, fence a competing initial fill that started with no head.
+        if (fence) store.put({ revision: fence, sealed: null }, slot)
+        else store.delete(slot)
+      }
+    })
+    if (!superseded) return rest ? revision : fence ?? null
+    // Another tab keeps writing. Fail like a lost transaction instead of erasing what it saved.
+    check(attempt < 4)
+  }
 }
