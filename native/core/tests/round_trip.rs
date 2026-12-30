@@ -278,6 +278,7 @@ fn encrypted_calendar_follows_its_control_and_private_audience() {
             let change = &proposal.changes[0];
             assert_eq!(change.field, "SUMMARY");
             assert_eq!(change.proposed.as_deref(), Some("Revised workshop"));
+            assert_eq!(proposal.review_id.is_some(), !paused && state == "conflict");
             if !paused && state == "conflict" {
                 let provider = change.provider.as_ref().unwrap();
                 assert_eq!(provider.value.as_deref(), Some(TITLE));
@@ -351,6 +352,120 @@ fn encrypted_calendar_follows_its_control_and_private_audience() {
     });
     assert!(visits().is_empty());
     assert_eq!(week(&client), ordinary);
+    block_on(client.sign_out(false)).unwrap();
+}
+
+// Compare by SDK UID. Only the selected operation's state, its revision and the
+// collection cursor can change. This also compares the exact control and ICS bytes.
+fn assert_discarded(mut before: Value, after: &Value, state: &str) {
+    assert_ne!(before["stoken"], after["stoken"]);
+    before["stoken"] = after["stoken"].clone();
+    let (uid, row) = before["rows"]
+        .as_object_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|(_, row)| row["op"]["state"] == state)
+        .unwrap();
+    let revision = &after["rows"][uid.as_str()]["etag"];
+    assert_ne!(row["etag"], *revision);
+    row["etag"] = revision.clone();
+    row["op"]["state"] = "discarded".into();
+    assert_eq!(&before, after);
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn keep_provider_discards_only_the_reviewed_replica_operation() {
+    const OWNER: &str = "internal-qa-replica-keep@example.test";
+    other_client(OWNER, &["signup"], "");
+    other_client(OWNER, &["replica", "review"], "");
+    let snapshot = || -> Value {
+        let text = other_client(OWNER, &["replica", "snapshot"], "");
+        serde_json::from_str(&text).unwrap()
+    };
+    let mut before = snapshot();
+    let client = open(&data_folder(OWNER), &Arc::default());
+    let login = sign_in(&client, OWNER, setting("SS_FIXTURE_PASSWORD"));
+    assert_eq!(login, Ok(SignInStep::Done));
+    wait_until("initial sync", || phase(&client) == SyncPhase::Idle);
+    let owner = block_on(client.session_state()).unwrap();
+    let keep = |id: &str| block_on(client.keep_replica(owner.clone(), id.to_owned()));
+    let proposals = || {
+        block_on(client.calendars())
+            .unwrap()
+            .into_iter()
+            .find_map(|c| Some(c.provider?.replica?.proposals))
+            .unwrap_or_default()
+    };
+    let selection = |state: &str| {
+        proposals()
+            .into_iter()
+            .find(|p| p.state == state)
+            .and_then(|p| p.review_id)
+    };
+    // Only the first discovery is explicit. Each Keep must schedule its own fresh read.
+    let _ = block_on(client.calendar_connections()).unwrap();
+    wait_until("four proposals", || proposals().len() == 4);
+    assert!(selection("queued").is_none());
+    for state in ["conflict", "denied", "unsupported"] {
+        assert!(selection(state).is_some());
+    }
+
+    // Cancelling the confirmation just closes it without submitting the handle.
+    drop(selection("conflict").unwrap());
+    assert_eq!(snapshot(), before);
+
+    // Change the selected item, its control, then an unrelated item that only
+    // invalidates the collection cursor. None may silently rebase the selection.
+    for target in ["conflict", "control", "queued"] {
+        let stale = selection("conflict").unwrap();
+        other_client(OWNER, &["replica", "touch", target], "");
+        let changed = snapshot();
+        assert_ne!(before["stoken"], changed["stoken"]);
+        assert_eq!(keep(&stale), Ok(ListStatus::Conflict));
+        wait_until("new review after stale selection", || {
+            selection("conflict").is_some_and(|id| id != stale)
+        });
+        assert_eq!(keep(&stale), Err(CoreError::AccessUnconfirmed));
+        assert_eq!(snapshot(), changed);
+        before = changed;
+    }
+
+    let id = selection("conflict").unwrap();
+    assert_eq!(keep(&id), Ok(ListStatus::Done));
+    wait_until("confirmed discard", || {
+        proposals().len() == 3 && selection("conflict").is_none()
+    });
+    let saved = snapshot();
+    assert_discarded(before, &saved, "conflict");
+    assert_eq!(keep(&id), Err(CoreError::AccessUnconfirmed));
+    assert_eq!(snapshot(), saved);
+
+    // The proxy forwards the transaction but closes the connection before its answer.
+    let denied = selection("denied").unwrap();
+    let lost = Lost::answers();
+    let result = keep(&denied);
+    drop(lost);
+    assert_eq!(result, Ok(ListStatus::Unconfirmed));
+    wait_until("unanswered discard reconciled", || {
+        proposals().len() == 2 && selection("denied").is_none()
+    });
+    let reconciled = snapshot();
+    assert_discarded(saved, &reconciled, "denied");
+    assert_eq!(keep(&denied), Err(CoreError::AccessUnconfirmed));
+    assert_eq!(snapshot(), reconciled);
+
+    wait_until("current unsupported selection", || {
+        selection("unsupported").is_some()
+    });
+    let mut wrong = owner.clone();
+    let SessionState::SignedIn { username, .. } = &mut wrong else {
+        panic!("expected signed-in owner");
+    };
+    *username = "internal-qa-other@example.test".into();
+    let request = client.keep_replica(wrong, selection("unsupported").unwrap());
+    assert_eq!(block_on(request), Err(CoreError::AccessUnconfirmed));
+    assert_eq!(snapshot(), reconciled);
     block_on(client.sign_out(false)).unwrap();
 }
 
