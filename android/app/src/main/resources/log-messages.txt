@@ -5,6 +5,7 @@ A Notes delete notice could not be saved
 A WiFi network name is saved and cannot be checked, stopping
 A cached notebook could not be read: {c}
 A notebook could not be synced; continuing with the others
+A saved sign-in was not protected: {c}
 A server sign-out retry failed: {c}
 A stored note was too large to read
 Account creation failed: {c}
