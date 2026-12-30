@@ -5,13 +5,13 @@ import XCTest
 /// walk needs "Keyboard navigation" of System Settings, which native-macos.yml turns on: without it
 /// the Tab key only goes to text fields and lists.
 final class KeyboardTests: AppTestCase {
-    private func waitForFocus(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+    private func waitForFocus(_ id: String, path: [String] = [], file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(5)
         repeat {
             if controls().contains(where: { $0.hasFocus && $0.text.contains(id) }) { return }
         } while Date() < deadline
         let actual = controls().filter(\.hasFocus).map(\.text)
-        XCTFail("Expected keyboard focus on \(id), found \(actual)", file: file, line: line)
+        XCTFail("Expected keyboard focus on \(id), found \(actual). Focus visited \(path)", file: file, line: line)
     }
 
     func testPlaceOnWeekByKeyboard() {
@@ -72,14 +72,10 @@ final class KeyboardTests: AppTestCase {
         XCTAssertTrue(trial.waitForExistence(timeout: 5))
         XCTAssertTrue(trial.wait(for: \.isEnabled, toEqual: true, timeout: 5))
         XCTAssertEqual(trial.label, "Free trial, 3 days left. Subscription details")
-        // Start on the tools side of the month grid, independent of the last click.
+        // Walk forward through the sidebar in its normal Tab order.
         app.typeKey("f", modifierFlags: .command)
         waitForFocus("search")
-        for _ in 0..<(controls().count + 10) {
-            if controls().contains(where: { $0.hasFocus && $0.text.contains("trial-status") }) { break }
-            app.typeKey(.tab, modifierFlags: .shift)
-        }
-        waitForFocus("trial-status")
+        tabToControl("trial-status", in: app)
         app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(app.buttons["settings-back"].waitForExistence(timeout: 5))
         XCTAssertTrue(text("Account access", in: app).waitForExistence(timeout: 5))
@@ -565,11 +561,7 @@ final class KeyboardTests: AppTestCase {
             // The Tab walk can finish just as suggestions are disappearing on blur.
             // Exercise Escape with the label field focused in every editor.
             let label = "identifier: 'label'"
-            for _ in 0..<controls().count + 10 {
-                if controls().contains(where: { $0.hasFocus && $0.text.contains(label) }) { break }
-                app.typeKey(.tab, modifierFlags: [])
-            }
-            waitForFocus(label)
+            tabToControl(label, in: app)
             let suggestions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'label-suggestion-'")).firstMatch
             XCTAssertTrue(suggestions.waitForExistence(timeout: 5), place)
             app.typeKey(.escape, modifierFlags: [])
@@ -642,13 +634,32 @@ final class KeyboardTests: AppTestCase {
         var identity: String { text.replacingOccurrences(of: ", Keyboard Focused", with: "") }
     }
 
+    // A date and time can take six Tabs while exposing one DatePicker in the tree.
+    private func tabLimit(_ controls: [Control]) -> Int {
+        controls.count + 5 * controls.filter { $0.kind == "DatePicker" }.count + 10
+    }
+
+    private func tabToControl(_ id: String, in app: XCUIApplication) {
+        var snapshot = controls()
+        var path: [String] = []
+        for _ in 0..<tabLimit(snapshot) {
+            let focused = snapshot.filter(\.hasFocus)
+            if focused.contains(where: { $0.text.contains(id) }) { return }
+            path += focused.map(\.text)
+            app.typeKey(.tab, modifierFlags: [])
+            snapshot = controls()
+            if !snapshot.contains(where: \.hasFocus) { snapshot = controls() }
+        }
+        waitForFocus(id, path: path)
+    }
+
     private func missedByTab(in place: String, of app: XCUIApplication) -> [String] {
         let all = controls()
         XCTAssertFalse(all.isEmpty, app.debugDescription)
         var reached: Set<[Int]> = []
         var way: [String] = []
         var first: Set<[Int]>?
-        for _ in 0..<all.count + 10 {
+        for _ in 0..<tabLimit(all) {
             app.typeKey(.tab, modifierFlags: [])
             var snapshot = controls()
             // AppKit sometimes reports the transition between two responders.

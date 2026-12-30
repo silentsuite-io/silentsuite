@@ -76,10 +76,13 @@ struct FreePlanChoices: View {
         .onChange(of: account.readFailed && !account.loading) { _, failed in
             if failed { restoreFocus = nil }
         }
-        .task(id: readyID) {
+        .task(id: readyID) { [target = restoreFocus] in
             // The window is disabled during a write. Wait for the refreshed controls
             // and follow the same note even if sync has reordered the list.
-            guard let target = restoreFocus, let snapshot = account.choices, snapshot.id == readyID else { return }
+            guard !Task.isCancelled, let target, let snapshot = account.choices, snapshot.id == readyID else { return }
+            // The menu can restore the old binding when it closes, even though
+            // AppKit resigned the disabled control. Request a fresh transition.
+            if focused == target { focused = nil }
             await KeyUse.afterViewUpdate()
             guard !Task.isCancelled, restoreFocus == target else { return }
             guard snapshot.id == readyID else { return }

@@ -170,9 +170,12 @@ struct SignInView: View {
         .disabled(state.registering)
         .onChange(of: server) { _, _ in signupNotice = nil }
         .onChange(of: username) { _, _ in signupNotice = nil }
-        .onAppear {
+        .task {
+            guard isOwnServer, model.session == .signedOut else { return }
+            await KeyUse.afterViewUpdate()
+            guard !Task.isCancelled else { return }
             if signupNotice != nil { focus = .password }
-            else if isOwnServer { focus = .signup }
+            else { focus = .signup }
         }
     }
 

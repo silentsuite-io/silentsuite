@@ -130,7 +130,12 @@ struct SignUpView: View {
             }
         }
         .disabled(state.navigationBlocked || state.isAskingToQuit || model.session != .signedOut || model.isLocked)
-        .onAppear { focus = server.isEmpty ? .server : .email }
+        .task {
+            // The outgoing login form still owns the responder during the page swap.
+            await KeyUse.afterViewUpdate()
+            guard !Task.isCancelled, focus == nil else { return }
+            focus = server.isEmpty ? .server : .email
+        }
         .onDisappear { clearPasswords() }
     }
 

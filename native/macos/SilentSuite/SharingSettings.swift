@@ -66,7 +66,7 @@ struct SharingSettings: View {
         let single: Bool
     }
 
-    private struct Review: Identifiable {
+    fileprivate struct Review: Identifiable {
         let id = UUID()
         let row: SharingRow
         let change: SharingChange
@@ -74,14 +74,14 @@ struct SharingSettings: View {
     }
 
     // The sheet can open without another render of Settings. Its callbacks must read the
-    // live presentation ID, not the value captured when the Share button was drawn.
+    // live presentation ID, not the value captured when the action was drawn.
     @MainActor @Observable
-    fileprivate final class InvitePresentation {
-        var item: Presentation?
+    fileprivate final class SheetPresentation {
+        var invite: Presentation?
+        var review: Review?
     }
 
-    @State private var review: Review?
-    @State private var invite = InvitePresentation()
+    @State private var sheets = SheetPresentation()
     @State private var refresh = 0
     @State private var displayed: Request?
     @State private var receivedFor: Request?
@@ -141,9 +141,9 @@ struct SharingSettings: View {
     }
 
     private func propose(_ change: SharingChange, on row: SharingRow) {
-        guard !state.navigationBlocked, review == nil, invite.item == nil, allowed(change, on: row) else { return }
+        guard !state.navigationBlocked, sheets.review == nil, sheets.invite == nil, allowed(change, on: row) else { return }
         if let warning = change.warning(row.name) {
-            review = Review(row: row, change: change, warning: warning)
+            sheets.review = Review(row: row, change: change, warning: warning)
         } else {
             apply(change, on: row)
         }
@@ -198,7 +198,7 @@ struct SharingSettings: View {
     }
 
     private func startInvite(only selected: SharingRow? = nil) {
-        guard let key = request, writable, invite.item == nil, !state.navigationBlocked else { return }
+        guard let key = request, writable, sheets.invite == nil, !state.navigationBlocked else { return }
         var targets: [InviteTarget] = []
         for row in rows where row.canInvite {
             let kind = row.list.kind
@@ -210,7 +210,7 @@ struct SharingSettings: View {
                                         existing: Set(existing.map { $0.lowercased() })))
         }
         guard !targets.isEmpty else { return }
-        invite.item = Presentation(key: key, targets: targets, single: selected != nil)
+        sheets.invite = Presentation(key: key, targets: targets, single: selected != nil)
     }
 
     private func load(_ read: InventoryRead) async {
@@ -222,8 +222,8 @@ struct SharingSettings: View {
             receivedFor = nil
             inbox = .loading
             displayed = nil
-            invite.item = nil
-            review = nil
+            sheets.invite = nil
+            sheets.review = nil
             rows = []
             return
         }
@@ -236,8 +236,8 @@ struct SharingSettings: View {
            inventory.sorted(by: { $0.listId < $1.listId }) == rows.map(\.list).sorted(by: { $0.listId < $1.listId }) {
             return
         }
-        invite.item = nil
-        review = nil
+        sheets.invite = nil
+        sheets.review = nil
         expanded = nil
         showAll = false
         rows = []
@@ -282,7 +282,7 @@ struct SharingSettings: View {
     }
 
     var body: some View {
-        @Bindable var presentation = invite
+        @Bindable var presentation = sheets
         let key = request
         let read = InventoryRead(request: key, generation: model.listGeneration)
         let inboxRequest = canShare ? key : nil
@@ -312,7 +312,7 @@ struct SharingSettings: View {
                         }
                     }
                     .buttonStyle(WebButton(kind: .main, isSmall: true))
-                    .disabled(invite.item != nil)
+                    .disabled(sheets.invite != nil)
                     .accessibilityIdentifier("sharing-new")
                 }
                 if !model.preferences.invitationResults.isEmpty {
@@ -399,29 +399,29 @@ struct SharingSettings: View {
         }
         .disabled(state.sendingInvitation)
         .onChange(of: canManage) { _, ready in
-            if !ready { review = nil }
+            if !ready { sheets.review = nil }
         }
-        .sheet(item: $review) { item in
-            if review?.id == item.id && allowed(item.change, on: item.row) {
+        .sheet(item: $presentation.review) { item in
+            if sheets.review?.id == item.id && allowed(item.change, on: item.row) {
                 SharingWarning(language: language, warning: item.warning, cancel: {
-                    if review?.id == item.id { review = nil }
+                    if sheets.review?.id == item.id { sheets.review = nil }
                 }, confirm: {
-                    guard review?.id == item.id else { return }
-                    review = nil
+                    guard sheets.review?.id == item.id else { return }
+                    sheets.review = nil
                     apply(item.change, on: item.row)
                 })
             }
         }
         .task(id: read) { await load(read) }
         .task(id: inboxRequest) { await readInbox(inboxRequest) }
-        .sheet(item: $presentation.item) { item in
+        .sheet(item: $presentation.invite) { item in
             InviteSheet(model: model, state: state, session: item.key.session,
                         targets: item.targets, single: item.single,
-                        current: { invite.item?.id == item.id && request == item.key && displayed == item.key },
+                        current: { sheets.invite?.id == item.id && request == item.key && displayed == item.key },
                         ready: { writable },
                         finish: { reload in
-                            guard invite.item?.id == item.id else { return }
-                            invite.item = nil
+                            guard sheets.invite?.id == item.id else { return }
+                            sheets.invite = nil
                             if reload { refresh += 1 }
                         })
         }
@@ -525,7 +525,7 @@ struct SharingSettings: View {
                 } label: { Text(language.text("Access for \(member.username)")) }
                 .labelsHidden().pickerStyle(.menu).fixedSize()
                 // Recreate the popup from the confirmed role when an admin warning closes.
-                .id(review?.id)
+                .id(sheets.review?.id)
                 .accessibilityIdentifier("sharing-role")
                 Button { propose(.member(member, nil), on: row) } label: { Text(language.text("sharing.remove")) }
                     .buttonStyle(WebButton(isSmall: true))
