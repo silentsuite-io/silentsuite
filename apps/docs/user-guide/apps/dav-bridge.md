@@ -78,7 +78,15 @@ Download the current Windows bridge binary directly:
 - [Download SilentSuite Bridge for Windows x86_64](https://github.com/silentsuite-io/silentsuite/releases/latest/download/silentsuite-bridge-windows-x86_64.exe)
 - [Windows SHA256 checksum](https://github.com/silentsuite-io/silentsuite/releases/latest/download/silentsuite-bridge-windows-x86_64.exe.sha256)
 
-Save the file in Downloads. You can either keep the release file name or rename it to `silentsuite-bridge.exe`, then run it from an already-open PowerShell or Windows Terminal window so any first-run errors stay visible:
+Save both files in Downloads, then compare the checksum in PowerShell:
+
+```powershell
+cd $env:USERPROFILE\Downloads
+$expected = (Get-Content silentsuite-bridge-windows-x86_64.exe.sha256).Split()[0]
+(Get-FileHash silentsuite-bridge-windows-x86_64.exe).Hash -eq $expected
+```
+
+If this prints `False`, delete the file and download it again. You can either keep the release file name or rename it to `silentsuite-bridge.exe`, then run it from an already-open PowerShell or Windows Terminal window so any first-run errors stay visible:
 
 ```powershell
 cd $env:USERPROFILE\Downloads
@@ -516,6 +524,8 @@ If you want to remove local Bridge account data before deleting the executable, 
 & "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe" --list-accounts
 & "$env:LOCALAPPDATA\SilentSuite\silentsuite-bridge.exe" --remove-account your@email.com
 ```
+
+If it says server sign-out will retry, keep the Bridge running and online before you uninstall it. It tries again every hour, so an hour or two is usually enough.
 
 Uninstalling the local Bridge only removes the desktop sync helper from this computer. It does not cancel a hosted SilentSuite subscription. To stop the renewal, open **Settings → Subscription** in the web app.
 

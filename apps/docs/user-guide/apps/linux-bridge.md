@@ -118,7 +118,7 @@ Before deleting the binary, you can remove one account's local bridge data:
 silentsuite-bridge --remove-account your@email.com
 ```
 
-`--logout your@email.com` removes local credentials but keeps that account's local cache. `--remove-account your@email.com` removes both its local credentials and decrypted local cache.
+`--logout your@email.com` removes local credentials but keeps that account's local cache. `--remove-account your@email.com` removes both its local credentials and decrypted local cache. If it says server sign-out will retry, keep the Bridge running and online before you uninstall it. It tries again every hour, so an hour or two is usually enough.
 
 ### Remove the Service and Binary
 
