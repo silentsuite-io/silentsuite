@@ -278,6 +278,12 @@ fn encrypted_calendar_follows_its_control_and_private_audience() {
             let change = &proposal.changes[0];
             assert_eq!(change.field, "SUMMARY");
             assert_eq!(change.proposed.as_deref(), Some("Revised workshop"));
+            if !paused && state == "conflict" {
+                let provider = change.provider.as_ref().unwrap();
+                assert_eq!(provider.value.as_deref(), Some(TITLE));
+            } else {
+                assert!(change.provider.is_none());
+            }
         }
     };
     let calendar = replica().unwrap();

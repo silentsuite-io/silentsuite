@@ -23,6 +23,7 @@ struct Read {
     seen: HashSet<String>,
     items: BTreeMap<String, (String, Vec<u8>)>,
     bytes: usize,
+    compared_bytes: usize,
     ready: BTreeMap<String, Connected>,
 }
 
@@ -214,9 +215,10 @@ impl Read {
         Ok(self.roots.is_empty())
     }
 
-    fn project(&self, root: &Collection) -> Option<(String, Connected)> {
+    fn project(&mut self, root: &Collection) -> Option<(String, Connected)> {
         let header = wire::Header::read(&root.content().ok()?)?;
-        let control = header.control(&self.items.get(&header.control_uid)?.1)?;
+        let control_frame = &self.items.get(&header.control_uid)?.1;
+        let control = header.control(control_frame)?;
         let mut list = CollectionView {
             kind: Kind::Event,
             ..CollectionView::default()
@@ -263,10 +265,30 @@ impl Read {
                 .chars()
                 .take(1024)
                 .collect();
+            // Repeated proposals can refer to the same large event. Limit the
+            // additional parsing across the entire refresh, including failed reviews.
+            let mut values = name
+                .filter(|_| op.state == "conflict" && control.state == "active")
+                .and_then(|_| self.items.get(&op.event_uid))
+                .and_then(|(_, event)| {
+                    let total = self.compared_bytes.checked_add(event.len())?;
+                    if total > 32 * 1024 * 1024 {
+                        return None;
+                    }
+                    self.compared_bytes = total;
+                    header.review(control_frame, event, bytes)
+                })
+                .filter(|values| values.len() == op.changes.len())
+                .into_iter()
+                .flatten();
             let changes = op
                 .changes
                 .into_iter()
-                .map(|(field, proposed)| ReplicaField { field, proposed })
+                .map(|(field, proposed)| ReplicaField {
+                    field,
+                    proposed,
+                    provider: values.next().map(|value| ReplicaValue { value }),
+                })
                 .collect();
             proposals.push(ReplicaProposal {
                 title,

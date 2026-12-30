@@ -7,6 +7,7 @@ use serde::Deserialize;
 use std::collections::HashSet;
 
 mod operation;
+mod review;
 
 const MAX_HEADER: usize = 2048;
 const MAX_EVENT: usize = 1024 * 1024;
@@ -61,10 +62,8 @@ struct Capabilities {
     read: bool,
     #[serde(rename = "create")]
     _create: bool,
-    #[serde(rename = "update")]
-    _update: bool,
-    #[serde(rename = "delete")]
-    _delete: bool,
+    update: bool,
+    delete: bool,
 }
 
 fn json<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
@@ -129,6 +128,15 @@ impl Header {
     }
 
     pub(super) fn control(&self, frame: &[u8]) -> Option<Control> {
+        let data = self.control_body(frame)?;
+        Some(Control {
+            epoch: data.epoch,
+            state: data.state,
+            last_confirmed_exchange: data.last_confirmed_exchange,
+        })
+    }
+
+    fn control_body(&self, frame: &[u8]) -> Option<ControlBody> {
         let (epoch, body) = self.decode(frame, Kind::Control)?;
         let data: ControlBody = json(body)?;
         if data.v != 1
@@ -152,18 +160,14 @@ impl Header {
         {
             return None;
         }
-        Some(Control {
-            epoch,
-            state: data.state,
-            last_confirmed_exchange: data.last_confirmed_exchange,
-        })
+        Some(data)
     }
 
     pub(super) fn event(&self, uid: &str, frame: &[u8], epoch: i32) -> Option<String> {
         if !sdk_uid(uid) || uid == self.control_uid {
             return None;
         }
-        let (generation, body) = self.decode(frame, Kind::Event)?;
+        let (generation, body) = self.decode(frame, Kind::Event(None))?;
         if generation != epoch {
             return None;
         }
@@ -175,10 +179,39 @@ impl Header {
             return None;
         }
         let (epoch, body) = self.decode(frame, Kind::Operation)?;
-        operation::read(self, uid, epoch, body)
+        operation::read(self, Some(uid), epoch, body)
     }
 
-    fn decode<'a>(&self, frame: &'a [u8], kind: Kind) -> Option<(i32, &'a [u8])> {
+    /// The caller pins the records and validates their SDK IDs with proposal/event.
+    /// Keep a slot for every change, even if the provider already has that value.
+    pub(super) fn review(
+        &self,
+        control_frame: &[u8],
+        event_frame: &[u8],
+        operation_frame: &[u8],
+    ) -> Option<Vec<Option<String>>> {
+        let control = self.control_body(control_frame)?;
+        let (epoch, body) = self.decode(operation_frame, Kind::Operation)?;
+        if control.state != "active" || control.epoch != epoch {
+            return None;
+        }
+        let op = operation::read(self, None, epoch, body)?;
+        let allowed = match op.action.as_str() {
+            "update" => control.capabilities.update,
+            "delete" if op.occurrence.is_none() => control.capabilities.delete,
+            _ => false,
+        };
+        if !allowed || op.state != "conflict" {
+            return None;
+        }
+        let (generation, event) = self.decode(event_frame, Kind::Event(Some(&op.action)))?;
+        if generation != epoch {
+            return None;
+        }
+        review::compare(&calendar(event, None)?, &op)
+    }
+
+    fn decode<'a>(&self, frame: &'a [u8], kind: Kind<'_>) -> Option<(i32, &'a [u8])> {
         let (prefix, rest) = frame.split_at_checked(4)?;
         let size = u32::from_be_bytes(prefix.try_into().ok()?) as usize;
         if !(1..=MAX_HEADER).contains(&size) {
@@ -187,13 +220,14 @@ impl Header {
         let (mut meta, body) = rest.split_at_checked(size)?;
         let (name, count, limit) = match kind {
             Kind::Control => ("control", 4, MAX_HEADER),
-            Kind::Event => ("event", 7, MAX_EVENT),
+            Kind::Event(_) => ("event", 7, MAX_EVENT),
             Kind::Operation => ("operation", 4, 96 * 1024),
         };
         if body.len() > limit || decode::read_map_len(&mut meta).ok()? != count {
             return None;
         }
         // Exact size plus unique, known string keys makes every field mandatory.
+        let event = matches!(kind, Kind::Event(_));
         let mut keys = HashSet::new();
         let mut epoch = 0;
         for _ in 0..count {
@@ -206,9 +240,14 @@ impl Header {
                 "v" if integer(&mut meta)? == 1 => {}
                 "connectionId" if string(&mut meta)? == self.connection_id => {}
                 "epoch" => epoch = integer(&mut meta)?,
-                "visibility" if kind == Kind::Event && string(&mut meta)? == "live" => {}
-                "providerVersion" if kind == Kind::Event && uuid(string(&mut meta)?) => {}
-                "capabilities" if kind == Kind::Event => readable(&mut meta)?,
+                "visibility" if event && string(&mut meta)? == "live" => {}
+                "providerVersion" if event && uuid(string(&mut meta)?) => {}
+                "capabilities" => {
+                    let Kind::Event(action) = kind else {
+                        return None;
+                    };
+                    readable(&mut meta, action)?;
+                }
                 _ => return None,
             }
         }
@@ -217,9 +256,9 @@ impl Header {
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
-enum Kind {
+enum Kind<'a> {
     Control,
-    Event,
+    Event(Option<&'a str>),
     Operation,
 }
 
@@ -234,7 +273,7 @@ fn integer(input: &mut &[u8]) -> Option<i32> {
     decode::read_int(input).ok()
 }
 
-fn readable(input: &mut &[u8]) -> Option<()> {
+fn readable(input: &mut &[u8], action: Option<&str>) -> Option<()> {
     if decode::read_map_len(input).ok()? != 4 {
         return None;
     }
@@ -245,7 +284,7 @@ fn readable(input: &mut &[u8]) -> Option<()> {
             return None;
         }
         let allowed = decode::read_bool(input).ok()?;
-        if key == "read" && !allowed {
+        if (key == "read" || Some(key) == action) && !allowed {
             return None;
         }
     }
@@ -366,6 +405,8 @@ pub(super) fn one_series(text: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    mod review;
 
     #[test]
     fn only_project_one_unambiguous_series() {
