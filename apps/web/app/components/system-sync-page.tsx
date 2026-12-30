@@ -151,6 +151,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
   const [adding, setAdding] = useState(false)
   const add = useRef<HTMLButtonElement>(null)
   const openApp = useRef<HTMLButtonElement>(null)
+  const [requested, setRequested] = useState(false)
   const intent = useContext(Opening)
   useEffect(() => {
     // A device-only page has no item editor. Point to the system app without
@@ -158,7 +159,9 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
     const tap = intent?.current
     if (!tap || tap.path !== '/' + data.type + '/') return
     intent.current = null
-    if (tap.current()) openApp.current?.focus()
+    if (!tap.current()) return
+    setRequested(true)
+    openApp.current?.focus()
   }, [intent, data.type])
   const active = ['CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED'].includes(data.label)
   const repair = data.permissionRequired || data.label === 'PERMISSION_NEEDED'
@@ -214,6 +217,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
           </Link>
         </div>
         {repair && <button type="button" className={secondary} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
+        {requested && !data.provider && !error && <p role="status" className="text-sm">{t('noApp')}</p>}
         {error && <p role="alert" className="text-sm">{error}</p>}
       </div>
       {data.type === 'calendar' && <UpcomingHolidays />}
