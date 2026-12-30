@@ -9,7 +9,7 @@ export function middleware(request: NextRequest) {
   // The service worker re-fetches navigations with destination "empty".
   // The HTML Accept header survives that fetch in all supported browsers.
   const destination = request.headers.get('sec-fetch-dest')
-  if (!isSelfHostedBuild && pathname === '/signup' && request.method === 'GET'
+  if (!isSelfHostedBuild && (pathname === '/signup' || pathname === '/login') && request.method === 'GET'
     && (!destination || destination === 'document' || destination === 'empty')
     && request.headers.get('accept')?.includes('text/html')
     && !request.headers.get('sec-purpose')?.includes('prefetch')
@@ -41,5 +41,5 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/admin', '/admin/:path*', '/signup'],
+  matcher: ['/admin', '/admin/:path*', '/signup', '/login'],
 }

@@ -120,7 +120,11 @@ export function InvitationSendPanel({ plan, hosted: hostedAvailable, device: dev
     const file = invitationFile(buildInvitationIcs(input), input.method)
     if (share) {
       const result = await shareInvitation(file)
-      if (result === 'failed') downloadInvitation(file)
+      if (result === 'failed') {
+        // Access can change while the system share sheet is open.
+        if (!mayUse('device')) return
+        downloadInvitation(file)
+      }
       if (result === 'cancelled') return
     } else {
       downloadInvitation(file)
@@ -214,6 +218,7 @@ export function InvitationSendPanel({ plan, hosted: hostedAvailable, device: dev
                   </button>
                   <a
                     className={smallButton}
+                    onClick={(event) => { if (!mayUse('device')) event.preventDefault() }}
                     href={composeHref(delivery.guest, t(delivery.method === 'CANCEL' ? 'subjectCancel' : 'subjectRequest'))}
                   >
                     <Mail className="h-3.5 w-3.5" />
