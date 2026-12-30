@@ -154,7 +154,6 @@ export function Header() {
         <h1 className={`truncate text-sm text-[rgb(var(--foreground))] ${isAndroidBundle ? 'font-medium' : 'font-semibold'}`}>
           {title}
         </h1>
-        {isAndroidBundle && <span className="workspace-shell-status"><OpeningStatus /></span>}
         <span
           role="img"
           aria-label={chrome('e2eEncrypted')}
@@ -163,6 +162,7 @@ export function Header() {
         >
           <Lock aria-hidden="true" className="h-4 w-4" />
         </span>
+        {isAndroidBundle && <span className="workspace-shell-status"><OpeningStatus /></span>}
       </div>
 
       {isAndroidBundle && menuOpen && <AndroidDrawer email={user?.email} close={() => setMenuOpen(false)} signOut={handleLogout} />}
