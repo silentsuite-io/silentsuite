@@ -63,6 +63,23 @@ const PLATFORM_INSTRUCTIONS = [
   },
 ]
 
+// A plain date can name one weekday and one month. Scan each word once,
+// even for a long field with no separators.
+function hasTodoistRepeat(date: string): boolean {
+  let weekday = false
+  let month = false
+  for (const [word] of date.matchAll(/\p{L}{2,}/gu)) {
+    if (!weekday && /^(mon(day)?|tue(sday)?|wed(nesday)?|thu(rsday)?|fri(day)?|sat(urday)?|sun(day)?)$/i.test(word)) {
+      weekday = true
+    } else if (!month && /^(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|jun(e)?|jul(y)?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?)$/i.test(word)) {
+      month = true
+    } else {
+      return true
+    }
+  }
+  return false
+}
+
 /** Simple Todoist CSV parser (fallback — the core csv-parser is being built separately) */
 function parseTodoistCsv(csv: string): { todo: VTodo; incomplete: boolean }[] {
   const lines = splitCSVRecords(csv)
@@ -140,9 +157,8 @@ function parseTodoistCsv(csv: string): { todo: VTodo; incomplete: boolean }[] {
     }
 
     // Repeats, unreadable dates, durations and deadlines are not imported. An empty duration can read "None".
-    // A plain date has at most one word, its month. More words mean a repeat, such as "daily from Jan 5 2027".
     const date = cols[dateIdx]?.trim() ?? ''
-    const incomplete = (date !== '' && (!todo.due || /^every\b|\p{L}{2,}.*[^\p{L}]\p{L}{2,}/iu.test(date)))
+    const incomplete = (date !== '' && (!todo.due || hasTodoistRepeat(date) || (date.includes(':') && !todo.due.includes('T'))))
       || [durationIdx, deadlineIdx].some((idx) => /\d/.test(cols[idx] ?? ''))
     todos.push({ todo, incomplete })
     commented = todo

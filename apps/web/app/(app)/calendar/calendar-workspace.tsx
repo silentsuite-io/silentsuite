@@ -695,9 +695,13 @@ function CalendarPageBody() {
             </button>
           </div>
         </div>
-        <div className={useMobileMenu ? 'flex min-w-0 grow basis-32 items-center gap-1' : 'flex items-center gap-2 px-1'}>
+        <div className={useMobileMenu ? 'max-w-full grow basis-[max-content]' : 'flex items-center gap-2 px-1'}>
           {useMobileMenu ? (
-            <div className="relative min-w-0 flex-1">
+            <div className="relative">
+              {/* Size the row for the selected label, not the longest option in the menu. */}
+              <span aria-hidden="true" className="invisible block h-11 min-w-28 truncate border pl-3 pr-8 text-base font-medium">
+                {custom?.name ?? mobileViews.find(([view]) => view === mobileCalendarMode)?.[1]}
+              </span>
               <select
                 aria-label={calendarText('mobileView')}
                 onPointerDown={event => { event.currentTarget.dataset.touch = String(event.pointerType === 'touch') }}
@@ -714,7 +718,7 @@ function CalendarPageBody() {
                     setSelectedView(value.slice('custom:'.length))
                   }
                 }}
-                className="min-h-11 w-full appearance-none rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-3 pr-8 text-sm font-medium text-[rgb(var(--foreground))]"
+                className="absolute inset-0 min-h-11 w-full appearance-none rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-3 pr-8 text-sm font-medium text-[rgb(var(--foreground))]"
               >
                 {mobileViews.map(([view, label]) => <option key={view} value={view}>{label}</option>)}
                 {hasCustomViews && (

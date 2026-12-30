@@ -243,6 +243,11 @@ describe('TaskImport says what a Todoist file loses', () => {
     ['a repeating date', 'every monday'],
     ['a repeating date that names a year', 'every January 31 2027'],
     ['a repeating date in another language', 'jeden Montag'],
+    ['a daily repeat with a numeric date', 'daily 2027-01-05'],
+    ['a weekly repeat with a numeric date', 'weekly 2027-01-05'],
+    ['several weekdays with a numeric date', 'Mon, Fri 2027-01-05'],
+    ['a repeat naming a weekday and date', 'each Monday 2027-01-05'],
+    ['a weekday date that loses its time', 'Thu Oct 15 2026 14:30'],
     ['a repeating date with a first day', 'daily from Jan 5 2027'],
     ['a date it cannot read', 'Dec 5'],
     ['a duration', '2026-12-05 14:30', '45'],
@@ -257,7 +262,7 @@ describe('TaskImport says what a Todoist file loses', () => {
     expect(screen.getByText('Due: 2027-01-12 09:30')).toBeInTheDocument()
   })
 
-  it.each(['', '2026-12-05', '2026-12-05 14:30', 'Oct 15 2026', '15 Oct 2026', 'October 15, 2026'])('stays quiet when the date "%s" is kept', async date => {
+  it.each(['', '2026-12-05', '2026-12-05 14:30', 'Oct 15 2026', '15 Oct 2026', 'October 15, 2026', 'Thursday, October 15, 2026', 'Thu Oct 15 2026'])('stays quiet when the date "%s" is kept', async date => {
     await preview(date)
     expect(screen.queryByText(/can't be kept/)).not.toBeInTheDocument()
   })
