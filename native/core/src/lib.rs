@@ -250,7 +250,8 @@ impl CoreClient {
     /// With `ThisOccurrence`, the repeat rule cannot change, and the occurrence becomes an event of
     /// its own. `Unsupported` for one occurrence of an event with guests, and for moving an event to
     /// another calendar. Events with RDATE but no RRULE return `Unsupported` in both scopes
-    /// because only their first date is shown.
+    /// because only their first date is shown. With both RDATE and RRULE, changing the repeat
+    /// rule returns `Unsupported` to protect the extra dates.
     pub async fn update_event(
         &self,
         occurrence_id: String,

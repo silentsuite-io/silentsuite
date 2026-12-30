@@ -168,14 +168,24 @@ await Check("a timed event ending at midnight stays on its last occupied day", (
     Equal(midnight.AddSeconds(1), Toggle(start, midnight.AddSeconds(1), true));
     Equal(midnight.AddSeconds(1), Toggle(start, midnight.AddSeconds(1), false));
 
-    // Moving the start date drops imported seconds from the picker.
+    // A point at midnight gains a second day while All day is checked.
+    Equal(midnight, Toggle(midnight, midnight, true));
+    var extended = Toggle(midnight, midnight.AddDays(1), false);
+    Equal(midnight.AddDays(2), extended);
+    Equal(midnight.AddDays(1), Toggle(midnight, extended, true));
+    Equal(extended, Toggle(midnight, midnight.AddDays(1), false));
+
+    // A date change keeps the seconds that the picker does not show.
     var imported = start.AddSeconds(30);
-    var moved = start.AddDays(1);
+    var picked = SilentSuite.Dates.PickedTime(DateOnly.FromDateTime(start.AddDays(1)),
+        start.TimeOfDay, imported.Second);
+    var moved = SilentSuite.Dates.ToDateTime(picked);
+    Equal(imported.AddDays(1), moved);
     var inclusive = Toggle(imported, midnight, true);
     var movedEnd = inclusive + SilentSuite.Dates.StartDelta(imported, moved, true);
     Equal(moved.Date, movedEnd);
     Equal(midnight.AddDays(1), Toggle(moved, movedEnd, false));
-    Equal(TimeSpan.FromDays(1) - TimeSpan.FromSeconds(30), SilentSuite.Dates.StartDelta(imported, moved, false));
+    Equal(TimeSpan.FromDays(1), SilentSuite.Dates.StartDelta(imported, moved, false));
 
     // The user can change the inclusive end date while All day is checked.
     Equal(lastDay, Toggle(start, midnight, true));

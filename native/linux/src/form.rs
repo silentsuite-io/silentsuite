@@ -189,8 +189,13 @@ impl EventForm {
         let second = self.end.rem_euclid(DAY);
         if all_day && !self.all_day && second == 0 && self.end > self.start {
             self.end -= 1;
-        } else if !all_day && self.all_day && second == DAY - 1 {
-            self.end += 1;
+        } else if !all_day && self.all_day {
+            if second == DAY - 1 {
+                self.end += 1;
+            } else if second == 0 && self.end > self.start {
+                // A zero-length midnight event was extended to another inclusive day.
+                self.end += DAY;
+            }
         }
         self.all_day = all_day;
     }
@@ -355,6 +360,18 @@ mod tests {
         assert_eq!(form.draft().span, day);
         form.set_all_day(false);
         assert_eq!(form.end, end);
+    }
+
+    #[test]
+    fn extending_a_midnight_point_keeps_the_last_day() {
+        let mut form = EventForm::new(DAY_ONE, 0, "work".to_owned(), "Etc/UTC".to_owned());
+        form.move_end(form.start);
+        form.set_all_day(true);
+        form.move_end(form.start + DAY);
+        form.set_all_day(false);
+        assert_eq!(form.end, form.start + 2 * DAY);
+        form.set_all_day(true);
+        assert_eq!(form.end.div_euclid(DAY), form.start.div_euclid(DAY) + 1);
     }
 
     #[test]
