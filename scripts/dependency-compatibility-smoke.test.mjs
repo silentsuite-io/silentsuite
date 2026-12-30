@@ -362,7 +362,7 @@ test('js-yaml 4 parses representative ESLint configuration data', () => {
 })
 
 test('js-yaml counts empty merge mappings against the CPU budget', () => {
-  assert.equal(yamlRequire('js-yaml/package.json').version, '4.3.2')
+  assert.equal(yamlRequire('js-yaml/package.json').version, '4.3.3')
   assert.throws(() => yaml.load('arr: &arr [{}, {}, {}]\ntarget: { <<: *arr }\n', {
     maxTotalMergeKeys: 2,
   }), /merge/i)
@@ -450,7 +450,7 @@ test('browserslist 4 resolves representative production targets', () => {
 })
 
 test('security overrides remain scoped to compatible vulnerable major lines', () => {
-  assert.equal(manifest.pnpm.overrides['js-yaml@>=4.0.0 <4.3.2'], '4.3.2')
+  assert.equal(manifest.pnpm.overrides['js-yaml@>=4.0.0 <4.3.3'], '4.3.3')
   assert.equal(manifest.pnpm.overrides['js-yaml@>=3.0.0 <3.15.2'], '3.15.2')
   assert.equal(manifest.pnpm.overrides['nanoid@>=3.0.0 <3.3.18'], '3.3.18')
   assert.equal(manifest.pnpm.overrides['browserslist@>=4.0.0 <4.28.8'], '4.28.8')
