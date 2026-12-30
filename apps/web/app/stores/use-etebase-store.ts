@@ -17,7 +17,7 @@ import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { canDeleteCollection, canWriteCollection } from '@/app/lib/collection-access'
 import { requestBirthdayReconcile } from '@/app/lib/birthday-calendar/trigger'
-import { noteContactLinkMoveCommitted, requestNoteContactLinkRefresh, resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
+import { tracksLinkMoves, noteContactLinkMoveCommitted, requestNoteContactLinkRefresh, resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
 import {
   isBirthdayProjectionReady,
   projectBirthdayMarkers,
@@ -5998,6 +5998,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       throw new ReplayNotConfirmedError('Task list is unavailable')
     }
 
+    if (entry.type === 'private-links') throw new ReplayNotConfirmedError('Waiting for private link sync')
     if (entry.type === 'replica-intent') {
       const { replayConnectedIntent } = await import('./connected-calendars')
       assertOfflineQueueAccountGuard(guard, get())
@@ -6582,6 +6583,21 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         throw new ReplayNotConfirmedError('Sealed custody target kept changing')
       }
       case 'delete': {
+        const survivingMoveCopy = async () => !!entry.movedCopy && tracksLinkMoves(entry.collectionType)
+          && await movedCopyLive().catch(err => {
+            if (err instanceof AccountBoundaryChangedError || isOfflineError(err)) throw err
+            return false
+          })
+        // A moved item's private links follow it to its copy once the original is deleted.
+        const moveLinksToCopy = (copyLive: boolean) => {
+          if (!copyLive || !entry.movedCopy || !entry.collectionUid || !entry.itemUid) return
+          noteContactLinkMoveCommitted({
+            ...(entry.collectionType !== 'notes' && { domain: entry.collectionType }),
+            epoch: guard.accountEpoch,
+            source: { collectionUid: entry.collectionUid, itemUid: entry.itemUid },
+            destination: { collectionUid: entry.movedCopy.collectionUid, itemUid: entry.movedCopy.itemUid },
+          })
+        }
         if (entry.expectedEtag !== undefined) {
           // #744 §9: a conditional delete removes the item only at the revision it was authorized at.
           if (!entry.itemUid || !entry.collectionUid) throw new ReplayNotConfirmedError('Replay delete requires an item UID')
@@ -6617,24 +6633,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           // Loaded before the delete, so nothing can fail between the delete and its record.
           const noteStore = entry.collectionType === 'notes' ? await import('@/app/stores/use-note-store') : null
           assertOfflineQueueAccountGuard(guard, get())
-          // A moved note's contact links follow it to its copy once the original is deleted.
-          const moveLinksToCopy = (copyLive: boolean) => {
-            if (!copyLive || entry.collectionType !== 'notes' || !entry.movedCopy || !entry.collectionUid || !entry.itemUid) return
-            noteContactLinkMoveCommitted({
-              epoch: guard.accountEpoch,
-              source: { collectionUid: entry.collectionUid, itemUid: entry.itemUid },
-              destination: { collectionUid: entry.movedCopy.collectionUid, itemUid: entry.movedCopy.itemUid },
-            })
-          }
           if (child.isDeleted) {
             // Already deleted on the server (an earlier try's delete whose response was lost, or
             // another device's): recorded as this delete would be.
             // The server already holds the end state: a copy read that fails leaves only the links
             // where they are. A lost connection waits for the next replay, which reads it again.
-            const copyLive = noteStore !== null && entry.movedCopy !== undefined && await movedCopyLive().catch((err) => {
-              if (err instanceof AccountBoundaryChangedError || isOfflineError(err)) throw err
-              return false
-            })
+            const copyLive = await survivingMoveCopy()
             assertOfflineQueueAccountGuard(guard, get())
             noteStore?.noteReplayAccepted(entry.itemUid, null, [entry.expectedEtag])
             moveLinksToCopy(copyLive)
@@ -6688,12 +6692,16 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         assertOfflineQueueAccountGuard(guard, get())
         // Already gone on the server (deleted elsewhere, or an earlier delete
         // whose response was lost): the wanted end state holds.
-        if (!item) return { remoteMutationConfirmed: true }
+        if (!item) {
+          moveLinksToCopy(await survivingMoveCopy())
+          return { remoteMutationConfirmed: true }
+        }
         // An offline move at an unknown revision: sent, as above, only while its copy is live.
         if (entry.movedCopy !== undefined && !(await movedCopyLive())) return { remoteMutationConfirmed: true }
         assertOfflineQueueAccountGuard(guard, get())
         await drop(collection, item)
         assertOfflineQueueAccountGuard(guard, get())
+        moveLinksToCopy(true)
         return { remoteMutationConfirmed: true }
       }
       case 'move': {
@@ -6730,6 +6738,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           assertOfflineQueueAccountGuard(guard, get())
         }
         publishConfirmedReplayItem(targetItem, targetItemUid, targetCollection.uid, entry.itemUid)
+        noteContactLinkMoveCommitted({
+          domain: entry.collectionType, epoch: guard.accountEpoch,
+          source: { collectionUid: sourceCollection.uid, itemUid: entry.itemUid },
+          destination: { collectionUid: targetCollection.uid, itemUid: targetItemUid },
+        })
         return { remoteMutationConfirmed: true, itemUid: targetItemUid }
       }
     }
@@ -7684,8 +7697,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       assertCurrentAccountEpoch(accountEpoch)
       set({ itemCache: newCache, itemTypeMap: newTypeMap, itemCollectionMap: newCollectionMap })
       assertCurrentAccountEpoch(accountEpoch)
-      if (type === 'notes' && !keepSourceUntilQueuedDelete) {
+      if (!keepSourceUntilQueuedDelete) {
         noteContactLinkMoveCommitted({
+          ...(type !== 'notes' && { domain: type }),
           epoch: accountEpoch,
           source: { collectionUid: sourceCollection.uid, itemUid },
           destination: { collectionUid: targetCollection.uid, itemUid: created.uid },

@@ -2,6 +2,8 @@
 
 import { usePaneResize } from '@/app/components/pane-resizer'
 import { CreateButton } from '@/app/components/CreateButton'
+import { PrivateLinks } from '@/app/components/PrivateLinks'
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useLocale, useTranslations } from 'next-intl'
@@ -1346,7 +1348,9 @@ function ContactDetail({
               )}
             </DetailSection>
           )}
-          {notesEnabled && !free && <ContactLinkedNotes contactId={contact.id} />}
+          <PrivateLinks kind="contacts" id={contact.id} collection={contact.listId}>
+            {notesEnabled && !free && <ContactLinkedNotes contactId={contact.id} />}
+          </PrivateLinks>
           {contact.categories && contact.categories.length > 0 && (
             <DetailSection icon={<Tag className="h-4 w-4" />} title={t('sectionTitle')}>
               <LabelChips labels={contact.categories} />

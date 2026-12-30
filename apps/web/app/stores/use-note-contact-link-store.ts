@@ -1,5 +1,8 @@
 'use client'
 
+import { edge, linkTargets, neighbours, privateLinksEnabled, refKey } from './private-links'
+import { useExperimentalStore } from './use-experimental-store'
+import { cachePairs, withLinkCopy, type Change, type Move } from '@/app/lib/note-contact-links/offline'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import type { NoteContactPair, NoteContactRef, createNoteContactLinkTransport } from '@silentsuite/core'
@@ -31,6 +34,8 @@ type LinkedEndpoint<T> =
 type MissingPair = { pair: NoteContactPair; side: Side }
 
 interface LinkState {
+  extra: readonly NoteContactPair[]
+  offline: readonly NoteContactPair[] | null
   status: LinkStatus
   links: readonly NoteContactLink[]
   pairs: readonly NoteContactPair[]
@@ -47,7 +52,9 @@ interface LinkSession {
   tail: Promise<unknown>
   refresh?: Promise<void>
   transport?: Transport
-  moves: { source: NoteContactRef; destination: NoteContactRef }[]
+  extended: boolean
+  graph?: Transport
+  moves: Move[]
 }
 
 class LinkUnavailable extends Error {}
@@ -72,14 +79,14 @@ function domain(side: Side): 'notes' | 'contacts' {
  */
 function isEnabled(fingerprint: string): boolean {
   const etebase = useEtebaseStore.getState()
-  return !isAndroidBundle && etebase.accountFingerprint === fingerprint && etebase.collections.notes.length > 0
+  return etebase.accountFingerprint === fingerprint && (privateLinksEnabled(fingerprint) || (!isAndroidBundle && etebase.collections.notes.length > 0))
 }
 
 function isCurrent(origin: LinkSession): boolean {
   const etebase = useEtebaseStore.getState()
   return session === origin && isCurrentAccountEpoch(origin.epoch)
     && etebase.isInitialized && etebase.account === origin.account && etebase.accountFingerprint === origin.fingerprint
-    && isEnabled(origin.fingerprint)
+    && isEnabled(origin.fingerprint) && origin.extended === privateLinksEnabled(origin.fingerprint)
 }
 
 function assertCurrent(origin: LinkSession): void {
@@ -197,7 +204,7 @@ function reset(): void {
   if (!session) return
   session.moves.length = 0
   session = undefined
-  useNoteContactLinkStore.setState({ status: 'idle', pairs: emptyPairs, links: emptyLinks, missing: emptyMissing })
+  useNoteContactLinkStore.setState({ status: 'idle', extra: [], offline: null, pairs: emptyPairs, links: emptyLinks, missing: emptyMissing })
 }
 
 function enqueue<T>(origin: LinkSession, work: (transport: Transport) => Promise<T>): Promise<T> {
@@ -221,11 +228,140 @@ function fail(origin: LinkSession): void {
   if (isCurrent(origin)) useNoteContactLinkStore.setState({ status: 'error', missing: emptyMissing })
 }
 
+function syncGraph(origin: LinkSession, change?: Change, allowQueue = true): Promise<Result | 'queued'> {
+  const current = () => isCurrent(origin) && origin.extended
+  const work = origin.tail.then(() => withLinkCopy<Result | 'queued'>(origin.fingerprint, origin.epoch, current, !!change || origin.moves.length > 0, async (copy, save) => {
+    if (!current()) throw new LinkUnavailable()
+    const state = useNoteContactLinkStore.getState()
+    const online = useSyncStore.getState().isOnline && !useEtebaseStore.getState().offlineReplayBlocked
+    // Save confirmed moves before a network read can fail. Without local encrypted
+    // storage the session retains its receipts until the transaction succeeds.
+    const receipts = canEditLinks() ? origin.moves.slice() : []
+    copy.moves.push(...receipts)
+    const persisted = receipts.length > 0 && await save()
+    if (persisted) origin.moves.splice(0, receipts.length)
+    if (change && (!canEditLinks() || !edge(change.pair.note, change.pair.contact))) throw new LinkUnavailable()
+    if (!online) {
+      if (!allowQueue) throw new LinkUnavailable()
+      if (change) {
+        copy.pending = copy.pending.filter(c => pairKey(c.pair) !== pairKey(change.pair))
+        copy.pending.push(change)
+        if (!await save()) throw new LinkUnavailable()
+      }
+      if (!current()) throw new LinkUnavailable()
+      const pairs = new Map((state.status === 'ready' ? [...state.pairs, ...state.extra] : copy.pairs).map(p => [pairKey(p), p]))
+      for (const c of copy.pending) {
+        if (c.active) pairs.set(pairKey(c.pair), c.pair)
+        else pairs.delete(pairKey(c.pair))
+      }
+      useNoteContactLinkStore.setState({ offline: [...pairs.values()] })
+      return 'queued'
+    }
+
+    assertCurrent(origin)
+    const core = await import('@silentsuite/core')
+    assertCurrent(origin)
+    const gates = { assertCurrent: () => assertCurrent(origin), assertWritable: () => assertWritable(origin) }
+    const legacy = origin.transport ??= core.createNoteContactLinkTransport(origin.account, gates)
+    const graph = origin.graph ??= core.createNoteContactLinkTransport(origin.account, gates, 'all')
+    let pairs = await legacy.read()
+    let extra = await graph.read()
+    while (copy.moves.length && canEditLinks()) {
+      const receipt = copy.moves[0]!
+      const { source, destination, domain } = receipt
+      if (domain === 'notes') pairs = await legacy.remapNote(source, destination)
+      if (domain === 'contacts') pairs = await legacy.remapContact(source, destination)
+      extra = await graph.remapNote(source, destination)
+      for (const c of copy.pending) {
+        for (const side of ['note', 'contact'] as const) {
+          if (refKey(c.pair[side]) === refKey(source)) c.pair[side] = destination
+        }
+      }
+      copy.moves.shift()
+      if (!persisted && origin.moves[0] === receipt) origin.moves.shift()
+      if (!await save() && (persisted || copy.pending.length)) throw new LinkUnavailable()
+    }
+    for (const c of [...copy.pending, ...(change ? [change] : [])]) {
+      const check = () => {
+        assertWritable(origin)
+        if (useEtebaseStore.getState().offlineReplayBlocked) throw new LinkUnavailable()
+        if (edge(c.pair.note, c.pair.contact)?.legacy !== c.legacy) throw new LinkUnavailable()
+      }
+      if (c !== change && (!canEditLinks() || !edge(c.pair.note, c.pair.contact))) continue
+      check()
+      if (c.legacy) pairs = await legacy.setLinked(c.pair, c.active, check)
+      else extra = await graph.setLinked(c.pair, c.active, check)
+      if (c !== change) {
+        copy.pending.splice(copy.pending.indexOf(c), 1)
+        if (!await save()) throw new LinkUnavailable()
+      }
+    }
+    await publish(origin, pairs)
+    assertCurrent(origin)
+    useNoteContactLinkStore.setState({ extra, offline: null })
+    await cachePairs(origin.fingerprint, origin.epoch, current, [...pairs, ...extra]).catch(() => undefined)
+    return 'saved'
+  }))
+  origin.tail = work.catch(() => undefined)
+  return work.catch((error): Result => {
+    if (error instanceof LinkUnavailable || !current()) return 'unavailable'
+    fail(origin)
+    return 'failed'
+  })
+}
+
+export function setPrivateLink(a: NoteContactRef, b: NoteContactRef, active: boolean) {
+  const origin = currentSession()
+  const target = origin?.extended && edge(a, b)
+  if (!origin || !target || typeof active !== 'boolean') return Promise.resolve('unavailable' as const)
+  return syncGraph(origin, { ...target, active })
+}
+
+export function privateLinkTimeline(anchor: NoteContactRef, query = '') {
+  if (!currentSession()?.extended) return []
+  const { pairs, extra, offline } = useNoteContactLinkStore.getState()
+  return neighbours(anchor, offline ?? [...pairs, ...extra], query)
+}
+
+export function searchPrivateLinkTargets(anchor: NoteContactRef, query: string) {
+  if (!currentSession()?.extended) return []
+  const targets = linkTargets()
+  const linked = new Set(privateLinkTimeline(anchor).map(row => refKey(row.ref)))
+  const filter = query.trim().toLowerCase()
+  return [...targets.values()].filter(row => edge(anchor, row.ref, targets)
+    && !linked.has(refKey(row.ref)) && row.title.toLowerCase().includes(filter))
+}
+
+export async function exportPrivateLinkArchive() {
+  const origin = currentSession()
+  if (!origin?.extended) throw new LinkUnavailable()
+  const core = await import('@silentsuite/core')
+  assertCurrent(origin)
+  const { status, pairs, extra, offline } = useNoteContactLinkStore.getState()
+  if (status !== 'ready' || offline) throw new LinkUnavailable()
+  const targets = linkTargets()
+  return core.exportPrivateLinks(origin.account, [...pairs, ...extra].filter(p => edge(p.note, p.contact, targets)))
+}
+
+export async function restorePrivateLinkArchive(bytes: Uint8Array, resolve: (old: NoteContactRef) => NoteContactRef | undefined) {
+  const origin = currentSession()
+  if (!origin?.extended) throw new LinkUnavailable()
+  const core = await import('@silentsuite/core')
+  assertWritable(origin)
+  const pairs = core.importPrivateLinks(origin.account, bytes, resolve)
+  for (const { note, contact } of pairs) {
+    assertWritable(origin)
+    const target = edge(note, contact)
+    if (!target || await syncGraph(origin, { ...target, active: true }, false) !== 'saved') throw new LinkUnavailable()
+  }
+  return pairs.length
+}
+
 function refresh(origin: LinkSession): Promise<void> {
   if (origin.refresh) return origin.refresh
-  if (!isCurrent(origin) || !useSyncStore.getState().isOnline) return Promise.resolve()
+  if (!isCurrent(origin) || (!origin.extended && !useSyncStore.getState().isOnline)) return Promise.resolve()
   if (useNoteContactLinkStore.getState().status === 'idle') useNoteContactLinkStore.setState({ status: 'loading' })
-  const work = enqueue(origin, async (transport) => {
+  const work = origin.extended ? syncGraph(origin).then(() => undefined) : enqueue(origin, async (transport) => {
     let pairs = await transport.read()
     while (origin.moves.length > 0 && canEditLinks()) {
       assertWritable(origin)
@@ -266,6 +402,8 @@ function mutation(
 
 export const useNoteContactLinkStore = create<LinkState>((_set, get) => ({
   status: 'idle',
+  extra: [],
+  offline: null,
   pairs: emptyPairs,
   links: emptyLinks,
   missing: emptyMissing,
@@ -305,7 +443,7 @@ export const useNoteContactLinkStore = create<LinkState>((_set, get) => ({
 
 /** Bound to the web sync provider. The ordinary sync cycle supplies the cadence. */
 export function startNoteContactLinkSession(): () => void {
-  if (isAndroidBundle) return () => undefined
+  if (isAndroidBundle) useExperimentalStore.getState().hydrate()
   function reconcile() {
     const etebase = useEtebaseStore.getState()
     if (etebase.account && retiredAccounts.has(etebase.account)) return
@@ -321,6 +459,7 @@ export function startNoteContactLinkSession(): () => void {
       fingerprint: etebase.accountFingerprint,
       epoch: getAccountEpoch(),
       tail: Promise.resolve(),
+      extended: privateLinksEnabled(etebase.accountFingerprint),
       moves: [],
     }
     void refresh(session)
@@ -335,10 +474,12 @@ export function startNoteContactLinkSession(): () => void {
       if (account) retiredAccounts.add(account)
       reset()
     },
+    allDomains: () => !!currentSession()?.extended,
     moved: (move) => {
       const origin = currentSession()
-      if (origin?.epoch !== move.epoch) return
-      const receipt = { source: move.source, destination: move.destination }
+      if (origin?.epoch !== move.epoch || (origin.extended && !canEditLinks())) return
+      const domain = move.domain ?? 'notes'
+      const receipt = { domain, source: move.source, destination: move.destination }
       origin.moves.push(receipt)
       if (!origin.refresh) {
         void refresh(origin)
@@ -352,6 +493,7 @@ export function startNoteContactLinkSession(): () => void {
       })
     },
   })
+  const observeSettings = useExperimentalStore.subscribe(reconcile)
   const observeEtebase = useEtebaseStore.subscribe((next, previous) => {
     reconcile()
     const origin = currentSession()
@@ -365,6 +507,7 @@ export function startNoteContactLinkSession(): () => void {
   })
   reconcile()
   return () => {
+    observeSettings()
     observeEtebase()
     unbind()
     reset()

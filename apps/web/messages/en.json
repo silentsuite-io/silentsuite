@@ -627,6 +627,9 @@
     "mapTitle": "Contacts map",
     "showCities": "Show cities",
     "planningTitle": "Planning view",
+    "discardLinks": "Discard unsynced link changes",
+    "confirmDiscardLinks": "Discard all pending link changes on this device? This cannot be undone.",
+    "privateLinks": "Link events, tasks, notes and contacts",
     "noteImport": "Import Markdown notes",
     "googleTasks": "Import Google Tasks",
     "googleImport": "Import from Google",
@@ -796,6 +799,16 @@
   "CalendarTimezone": {
     "timesIn": "Times in {zone}",
     "timesInWithDevice": "Times in {zone}, this device: {device}"
+  },
+  "PrivateLinks": {
+    "link": "Link",
+    "links": "Links",
+    "timeline": "Timeline",
+    "done": "Done",
+    "search": "Search events, tasks, notes or people",
+    "linked": "Linked",
+    "add": "Add a link",
+    "failed": "Couldn’t save this link. Try again."
   },
   "NoteContactLinks": {
     "linkContacts": "Link contacts",

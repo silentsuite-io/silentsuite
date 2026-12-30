@@ -1,6 +1,8 @@
 'use client'
 
 import { CreateButton } from '@/app/components/CreateButton'
+import { PrivateLinks } from '@/app/components/PrivateLinks'
+
 import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, AlignLeft, Pencil, List, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
@@ -873,6 +875,8 @@ function TaskDialog({
               placeholder={tp('taskTitle')}
               className="w-full text-base font-medium bg-transparent text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none border-b border-[rgb(var(--border))] pb-2"
             />
+
+            {task && <PrivateLinks kind="tasks" id={task.id} collection={task.listId} disabled={saving} beforeOpen={leave} />}
 
             {/* Dates */}
             <div className="grid gap-3">

@@ -389,3 +389,18 @@ it('shows the end of published dates and clears it on a country change', async (
   expect(await screen.findByText(/^2026–2028 ·/)).toBeVisible()
   fireEvent.change(country, { target: { value: '' } })
 })
+
+it.each(['web', 'android', 'desktop', 'ios'] as const)('keeps private links off until this account opts in on %s', platform => {
+  if (platform !== 'web') calls[platform] = true
+  renderSettings()
+  const toggle = () => screen.getByRole('switch', { name: 'Link events, tasks, notes and contacts' })
+  expect(toggle()).not.toBeChecked()
+  fireEvent.click(toggle())
+  expect(toggle()).toBeChecked()
+  act(() => useEtebaseStore.setState({ accountFingerprint: 'account-b' }))
+  expect(toggle()).not.toBeChecked()
+  act(() => useEtebaseStore.setState({ accountFingerprint: 'account-a' }))
+  expect(toggle()).toBeChecked()
+  fireEvent.click(toggle())
+  expect(toggle()).not.toBeChecked()
+})

@@ -14,7 +14,7 @@ import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 
 type CollectionTypeKey = 'calendar' | 'tasks' | 'contacts' | 'notes' | 'preferences'
-type MutationType = 'create' | 'update' | 'delete' | 'move' | 'sealed-update' | 'replica-intent'
+type MutationType = 'create' | 'update' | 'delete' | 'move' | 'sealed-update' | 'replica-intent' | 'private-links'
 
 export interface QueueEntry {
   id: string
@@ -378,6 +378,15 @@ async function asQueueWriter<T>(
   } finally {
     release()
   }
+}
+
+// Keep the session-end snapshot from racing a link replay and its acknowledgement.
+// The writer already owns the replay lock, so it must not acquire it again on insert.
+export function withLinkQueueWriter<T>(
+  guard: OfflineQueueAccountGuard,
+  work: (insert: typeof insertIfNoOutstanding) => Promise<T>,
+) {
+  return asQueueWriter(guard, () => work(insertIfNoOutstandingNow))
 }
 
 let counter = 0
@@ -1530,7 +1539,8 @@ export async function replay(
   const entries = await getAll(guard)
   assertGuard(guard)
   // Held sealed custody and legacy entries (#744) wait for an explicit user action.
-  const pending = entries.filter(isReplayEligible)
+  // The link session drains its sealed batch after both endpoint stores have loaded.
+  const pending = entries.filter(entry => entry.type !== 'private-links' && isReplayEligible(entry))
   const results: ReplayResult[] = []
 
   for (const entry of pending) {

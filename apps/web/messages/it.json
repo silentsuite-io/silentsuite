@@ -627,6 +627,9 @@
     "mapTitle": "Mappa dei contatti",
     "showCities": "Mostra città",
     "planningTitle": "Vista pianificazione",
+    "discardLinks": "Elimina le modifiche ai collegamenti non sincronizzate",
+    "confirmDiscardLinks": "Eliminare definitivamente tutte le modifiche ai collegamenti in sospeso su questo dispositivo?",
+    "privateLinks": "Collega eventi, attività, note e contatti",
     "noteImport": "Importa note Markdown",
     "googleTasks": "Importa da Google Tasks",
     "googleImport": "Importa da Google",
@@ -796,6 +799,16 @@
   "CalendarTimezone": {
     "timesIn": "Orari in {zone}",
     "timesInWithDevice": "Orari in {zone}, questo dispositivo: {device}"
+  },
+  "PrivateLinks": {
+    "link": "Collega",
+    "links": "Collegamenti",
+    "timeline": "Cronologia",
+    "done": "Fine",
+    "search": "Cerca eventi, attività, note o persone",
+    "linked": "Collegati",
+    "add": "Aggiungi un collegamento",
+    "failed": "Salvataggio non riuscito. Riprova."
   },
   "NoteContactLinks": {
     "linkContacts": "Collega contatti",

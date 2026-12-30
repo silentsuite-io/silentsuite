@@ -310,6 +310,7 @@ function deleteReplica(store: IDBObjectStore, rebuild = false) {
   if (!rebuild) store.delete(REPLICA_OPT_IN)
   store.delete(REPLICA_KEY)
   store.delete('replica:' + ANDROID_REPLICA_ACCOUNT)
+  store.delete('replica:private-link-snapshot')
   for (const name of NAME_STORE_KEYS) store.delete('replica:' + name)
 }
 

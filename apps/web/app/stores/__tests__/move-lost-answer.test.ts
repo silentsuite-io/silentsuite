@@ -990,7 +990,8 @@ describe('a move whose answer is lost keeps the copy', () => {
       expect(linkMoves).not.toHaveBeenCalled()
     })
 
-    it('a calendar move\'s queued delete moves no links', async () => {
+    it.each([false, true])('reports a committed calendar move only to an opted-in listener (%s)', async (enabled) => {
+      onTestFinished(bindNoteContactLinkSync({ refresh: vi.fn(), reset: vi.fn(), moved: linkMoves, allDomains: () => enabled }))
       const { account, source, target, item } = await shownEvent()
       answerFirstWrite(source, 503, false)
 
@@ -999,7 +1000,12 @@ describe('a move whose answer is lost keeps the copy', () => {
       answerNormally()
 
       expect(await serverState(account, source, item.uid)).toBe('deleted')
-      expect(linkMoves).not.toHaveBeenCalled()
+      if (!enabled) expect(linkMoves).not.toHaveBeenCalled()
+      else expect(linkMoves).toHaveBeenCalledExactlyOnceWith({
+        epoch: getAccountEpoch(), domain: 'calendar',
+        source: { collectionUid: source.uid, itemUid: item.uid },
+        destination: { collectionUid: target.uid, itemUid: expect.any(String) },
+      })
     })
   })
 
