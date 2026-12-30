@@ -20,14 +20,14 @@ struct IncomingInvitations: View {
     let current: () -> Bool
     let reload: () -> Void
 
-    private struct Review: Identifiable {
+    fileprivate struct Review: Identifiable {
         let id = UUID()
         let invitation: ReceivedInvitation
     }
 
     // The sheet may open before the parent redraws. Its actions need the live review ID.
     @MainActor @Observable
-    private final class Presentation {
+    fileprivate final class Presentation {
         var review: Review?
     }
     @State private var sheets = Presentation()
