@@ -51,7 +51,7 @@ class ProblemReportFlowTest {
         )) {
             server.enqueue(MockResponse().setResponseCode(code).setBody(answer))
             val transport = ProblemReportTransport(server.url("/api/report"), ProblemReportTransport.newClient(5_000))
-            transport.post(body())
+            transport.post(body().toByteArray())
             assertEquals(expected, transport.reference)
         }
     }
