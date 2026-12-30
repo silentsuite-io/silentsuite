@@ -374,3 +374,18 @@ it('offers public holidays in Experimental and starts with no country selected',
   fireEvent.change(country, { target: { value: '' } })
   expect(screen.queryByText(/^Ближайший праздник:/)).toBeNull()
 })
+
+it('shows the end of published dates and clears it on a country change', async () => {
+  renderSettings('en')
+  const country = screen.getByRole('combobox', { name: 'Public holidays' })
+  fireEvent.change(country, { target: { value: 'ES' } })
+  expect(screen.queryByText(/not published here yet/)).toBeNull()
+  fireEvent.change(screen.getByRole('combobox', { name: 'State or region' }), { target: { value: 'MD' } })
+  expect(await screen.findByText('Public holidays for 2028 not published here yet')).toBeVisible()
+  expect(screen.getByText(/^2026–2027 ·/)).toBeVisible()
+  fireEvent.change(country, { target: { value: 'US' } })
+  expect(screen.queryByText(/not published here yet/)).toBeNull()
+  fireEvent.change(screen.getByRole('combobox', { name: 'State or region' }), { target: { value: 'WA' } })
+  expect(await screen.findByText(/^2026–2028 ·/)).toBeVisible()
+  fireEvent.change(country, { target: { value: '' } })
+})

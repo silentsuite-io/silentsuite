@@ -1,7 +1,7 @@
 'use client'
 
 import { usePublicHolidays } from '@/app/lib/use-public-holidays'
-import { localDate } from '@/app/lib/public-holidays'
+import { holidayYears, localDate } from '@/app/lib/public-holidays'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
@@ -23,10 +23,14 @@ function UpcomingHolidays() {
   const t = useTranslations('Navigation')
   const today = localDate(new Date())
   const upcoming = holidays.filter(row => row.date >= today).slice(0, 3)
-  if (!upcoming.length) return null
+  const years = holidayYears(holidays)
+  if (!years) return null
   return (
     <div className="space-y-2 px-1">
       <h3 className="font-semibold">{t('publicHolidays')}</h3>
+      {!upcoming.length && (
+        <p className="text-sm">{t('publicHolidaysMissing', { years: String(Math.max(years.last + 1, new Date().getFullYear())) })}</p>
+      )}
       {upcoming.map(({ date, name }) => (
         <p key={date + name} className="text-sm break-words">
           <time dateTime={date}>{new Date(date + 'T12:00:00').toLocaleDateString(locale)}</time> · {name}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { holidayGridEvents, isHolidayCountry, isPublicHolidayCalendar, regions, selectHolidays, tables, type HolidayCountry } from '../public-holidays'
+import { holidayGridEvents, holidayYears, isHolidayCountry, isPublicHolidayCalendar, regions, selectHolidays, tables, type HolidayCountry } from '../public-holidays'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import en from '@/messages/en.json'
 
@@ -9,7 +9,7 @@ async function dates(country: HolidayCountry, region: string | null = null) {
 
 describe('local holidays', () => {
   it('rejects unknown and incomplete selections, including older national preferences', async () => {
-    expect(isHolidayCountry('ES')).toBe(false)
+    expect(isHolidayCountry('IN')).toBe(false)
     expect(isHolidayCountry('constructor')).toBe(false)
     for (const country of Object.keys(tables) as HolidayCountry[]) {
       if (!Object.keys(regions[country]).length) continue
@@ -75,5 +75,71 @@ describe('local holidays', () => {
         expect(event.endDate).toEqual(tomorrow)
       }
     }
+  })
+})
+
+describe('official regional schedules', () => {
+  it('requires a region throughout each regional calendar, even before an import completes', async () => {
+    expect(Object.keys(tables)).toHaveLength(24)
+    expect(Object.keys(regions.US).sort()).toEqual(
+      'AK AL AR AZ CA CO CT DC DE FL GA HI IA ID IL IN KS KY LA MA MD ME MI MN MO MS MT NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX UT VA VT WA WI WV WY'.split(' '),
+    )
+    for (const [country, count] of Object.entries({ CA: 13, AU: 8, CH: 26, ES: 26, NZ: 12 })) {
+      expect(Object.keys(regions[country])).toHaveLength(count)
+    }
+    for (const code of Object.keys(tables) as HolidayCountry[]) {
+      const rows = (await tables[code]()).default
+      for (const row of rows) {
+        for (const region of row.regions.split(' ').filter(Boolean)) expect(Object.keys(regions[code])).toContain(region)
+      }
+      const choices = Object.keys(regions[code])
+      for (const region of choices.length ? choices : [null]) {
+        const selected = selectHolidays(rows, code, region)
+        const years = holidayYears(selected)
+        expect(years?.first).toBe(2026)
+        for (let year = 2026; year <= years!.last; year++) {
+          const annual = selected.filter(row => row.date.startsWith(String(year)))
+          expect(annual.length).toBeGreaterThanOrEqual(5)
+          if (code === 'ES') expect(annual).toHaveLength(12)
+        }
+      }
+    }
+  })
+
+  it('uses the published Spanish replacements including island and Aran exceptions', async () => {
+    const andalusia = await dates('ES', 'AN')
+    expect(andalusia).toEqual(expect.arrayContaining(['2026-11-02', '2026-12-07', '2027-08-16']))
+    expect(andalusia.some(day => day.startsWith('2028'))).toBe(false)
+    expect(await dates('ES', 'ARA')).toContain('2027-06-17')
+    expect(await dates('ES', 'ARA')).not.toContain('2027-03-29')
+    expect(await dates('ES', 'CT')).toContain('2027-03-29')
+    expect(await dates('ES', 'TF')).toContain('2026-02-02')
+    expect(await dates('ES', 'GC')).not.toContain('2026-02-02')
+  })
+
+  it('preserves local exceptions and never extrapolates annual decisions', async () => {
+    expect(await dates('US', 'UT')).toContain('2026-06-15')
+    expect(await dates('US', 'UT')).toContain('2027-06-18')
+    expect(await dates('US', 'UT')).not.toContain('2027-06-21')
+    expect(await dates('US', 'WV')).toEqual(expect.arrayContaining(['2026-12-24', '2026-12-31']))
+    expect(await dates('US', 'MS')).not.toContain('2027-01-01')
+    expect(await dates('US', 'WY')).toContain('2026-07-03')
+    expect(await dates('US', 'TN')).toContain('2027-12-27')
+    expect(await dates('US', 'MT')).not.toContain('2026-11-03')
+    expect(await dates('US', 'RI')).toContain('2026-07-06')
+    expect(await dates('US', 'CA')).toContain('2026-07-04')
+    expect(await dates('US', 'DC')).toContain('2026-04-16')
+    expect(await dates('US', 'NY')).toContain('2027-11-02')
+    expect(await dates('CH', 'GL')).toContain('2026-04-09')
+    expect(await dates('CH', 'AI')).not.toContain('2026-12-26')
+    expect(await dates('CA', 'ON')).toContain('2026-12-26')
+    expect(await dates('AU', 'VIC')).not.toContain('2027-01-01')
+    expect(await dates('AU', 'WA')).not.toContain('2028-01-01')
+    expect(await dates('JP')).toEqual(expect.arrayContaining(['2026-09-22', '2027-03-22']))
+    expect(await dates('JP')).not.toContain('2028-01-01')
+    expect(await dates('HU')).toContain('2026-12-24')
+    expect(await dates('NZ', 'AKL')).toContain('2027-02-01')
+    expect(await dates('IE')).not.toContain('2026-04-03')
+    expect(await dates('GR')).not.toContain('2027-05-01')
   })
 })

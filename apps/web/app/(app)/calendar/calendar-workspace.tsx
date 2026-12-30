@@ -46,7 +46,7 @@ import { useReminderTarget } from '@/app/lib/android-reminder-target'
 import { foldForSearch } from '@/app/lib/note-search-fold'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { toSearchResults } from './lib/search-results'
-import { localDate } from '@/app/lib/public-holidays'
+import { holidayYears, localDate } from '@/app/lib/public-holidays'
 import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 
 const PLANNING_SIDEBAR_KEY = 'silentsuite-planning-sidebar-open-v1'
@@ -215,6 +215,7 @@ function CalendarPageBody() {
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
   const holidayRows = usePublicHolidays()
+  const years = holidayYears(holidayRows)
   const userTz = useUserTimezone()
 
   const [createDialog, setCreateDialog] = useState<CreateDialogState | null>(null)
@@ -602,6 +603,12 @@ function CalendarPageBody() {
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
           {calendarText(notLoaded ? 'offlineNotLoaded' : 'offline')}
         </div>
+      )}
+
+      {!custom && years && currentDateForNote.getFullYear() > years.last && (
+        <p className="text-xs text-[rgb(var(--muted))]">
+          {navigation('publicHolidaysMissing', { years: String(currentDateForNote.getFullYear()) })}
+        </p>
       )}
 
       {/* Desktop toolbar */}
