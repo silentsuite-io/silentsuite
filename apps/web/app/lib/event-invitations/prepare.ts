@@ -54,6 +54,7 @@ export interface PreparedDelivery {
 }
 
 export interface PreparedInvitations {
+  current: InvitationSubject
   organizer: string
   deliveries: PreparedDelivery[]
   /** Whether "Include description" means anything for these messages. */
@@ -103,6 +104,7 @@ export function prepareDeliveries(spec: DeliverySpec): PreparedInvitations {
   })
   return {
     organizer: spec.organizer,
+    current: spec.current,
     deliveries,
     hasDescription: !!spec.current.event.description && deliveries.some((d) => d.method === 'REQUEST'),
   }

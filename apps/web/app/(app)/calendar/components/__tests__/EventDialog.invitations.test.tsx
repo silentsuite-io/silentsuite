@@ -284,6 +284,39 @@ describe('send after an acknowledged save', () => {
     expect(mocks.warning).not.toHaveBeenCalled()
   })
 
+  it('previews the saved series on resend even with unsaved title and time edits', async () => {
+    fakeBilling(() => 'accepted')
+    const event = makeEvent({
+      timezone: 'Europe/Berlin',
+      recurrenceRule: 'FREQ=WEEKLY',
+      unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 1, stamp: STAMP }),
+    })
+    renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByLabelText('Event title'), { target: { value: 'Draft' } })
+    fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '08:00' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send again' }))
+    const panel = await screen.findByTestId('invitation-send')
+    for (const text of ['Planning', ORGANIZER, 'Whole series', '10:00', '11:00', 'Europe/Berlin']) {
+      expect(panel).toHaveTextContent(text)
+    }
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/Draft|08:00/)
+    expect(mocks.updateEvent).not.toHaveBeenCalled()
+  })
+
+  it('shows the inclusive dates without a zone for an all-day invitation', async () => {
+    fakeBilling(() => 'accepted')
+    const event = makeEvent({
+      allDay: true, timezone: 'Europe/Berlin',
+      startDate: new Date(2027, 0, 12), endDate: new Date(2027, 0, 14),
+      unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 1, stamp: STAMP }),
+    })
+    renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Send again' }))
+    const panel = await screen.findByTestId('invitation-send')
+    expect(panel).toHaveTextContent(/12.*13/)
+    expect(panel).not.toHaveTextContent(/14|Berlin/)
+  })
+
   it('shows each outcome and retries with the same request ID', async () => {
     let first = true
     fakeBilling((address) => address.startsWith('b') && first ? (first = false, 'unknown') : 'accepted')
@@ -294,6 +327,8 @@ describe('send after an acknowledged save', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     const panel = await screen.findByTestId('invitation-send')
     fireEvent.click(within(panel).getByRole('button', { name: /Send invitation \(2\)/ }))
+    expect(panel).toHaveTextContent('One date')
+    expect(panel).not.toHaveTextContent('UTC')
     expect(await within(panel).findByText('Delivery unknown')).toBeVisible()
     expect(within(panel).getByText('Sent')).toBeVisible()
     fireEvent.click(within(panel).getByRole('button', { name: 'Retry' }))
@@ -530,6 +565,9 @@ describe('recurring events', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete event' }))
     fireEvent.click(within(await screen.findByRole('dialog', { name: /Delete recurring event/ })).getByRole('button', { name: /All events/ }))
     const panel = await screen.findByTestId('invitation-send')
+    expect(panel).toHaveTextContent('Whole series')
+    expect(panel).toHaveTextContent(series.title)
+    expect(panel).toHaveTextContent(ORGANIZER)
     fireEvent.click(within(panel).getByRole('button', { name: /Send \(3\)/ }))
     await waitFor(() => expect(within(panel).getAllByText('Sent')).toHaveLength(3))
     expect(posts().every((body) => body.method === 'CANCEL' && body.event.sequence === 5)).toBe(true)

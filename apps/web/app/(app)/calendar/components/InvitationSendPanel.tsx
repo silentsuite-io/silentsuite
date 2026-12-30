@@ -3,7 +3,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Check, Download, Mail, Share2 } from 'lucide-react'
-import { assertInvitationSendable, buildInvitationIcs, MAX_INVITATION_GUESTS, type InvitationIcsInput } from '@silentsuite/core'
+import { assertInvitationSendable, buildInvitationIcs, resolveTimeZone, MAX_INVITATION_GUESTS, type InvitationIcsInput } from '@silentsuite/core'
+import { useUserTimezone } from '@/app/hooks/use-user-timezone'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { inclusiveAllDayEndDate } from '../lib/all-day'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
 import { currentInvitationAccess, readEventInvitationExperiment, useInvitationAccess } from '@/app/lib/event-invitations/access'
@@ -27,6 +30,33 @@ interface InvitationSendPanelProps {
   /** The dialog's account binding: nothing is sent once the account or session changed. */
   epoch: number
   onDone: () => void
+}
+
+// Send again uses the saved event, even when the editor contains unsaved changes.
+function InvitationSummary({ plan }: { plan: PreparedInvitations }) {
+  const t = useTranslations('EventInvitations')
+  const locale = useLocale()
+  const userZone = useUserTimezone()
+  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const { event, recurrenceId } = plan.current
+  const series = !recurrenceId && !!event.recurrenceRule
+  const zone = event.allDay ? undefined : resolveTimeZone(event.timezone ?? 'UTC') ?? 'UTC'
+  const formatter = new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium',
+    ...(zone && { timeZone: zone, timeStyle: 'short', hour12: timeFormat !== '24h' }),
+  })
+  // Compare canonical names so UTC and Etc/UTC don't appear as different zones.
+  const showZone = zone && formatter.resolvedOptions().timeZone !== new Intl.DateTimeFormat(locale, { timeZone: userZone }).resolvedOptions().timeZone
+  const end = event.allDay ? inclusiveAllDayEndDate(event.endDate) : event.endDate
+  const when = end > event.startDate ? formatter.formatRange(event.startDate, end) : formatter.format(event.startDate)
+
+  return (
+    <div className="space-y-1 text-sm [overflow-wrap:anywhere]">
+      <h3 id="invitation-send-title" className="text-base font-semibold"><bdi>{event.title}</bdi></h3>
+      <p>{t(series ? 'wholeSeries' : 'oneDate')} · {when}{showZone && ` · ${zone}`}</p>
+      <p className="text-[rgb(var(--muted))]">{t('organizer')} <bdi>{plan.organizer}</bdi></p>
+    </div>
+  )
 }
 
 /** Shown only after the change was acknowledged by the server: who gets what, and how. */
@@ -160,7 +190,7 @@ export function InvitationSendPanel({ plan, hosted: hostedAvailable, device: dev
 
   return (
     <section className="space-y-4" aria-labelledby="invitation-send-title" data-testid="invitation-send">
-      <h3 id="invitation-send-title" className="text-base font-semibold">{t('sendTitle')}</h3>
+      <InvitationSummary plan={plan} />
 
       {hosted && device && (
         <fieldset className="space-y-2">

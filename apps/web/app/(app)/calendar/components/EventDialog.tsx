@@ -1458,7 +1458,8 @@ export function EventDialog({
     return tr('minutesBefore', { count: Number(value) })
   }
 
-  const subtitle = (() => {
+  const dialogTitle = sendPlan ? ti('sendTitle') : isManagedEvent ? te('birthday') : isEdit ? te('editEvent') : te('newEvent')
+  const subtitle = sendPlan ? null : (() => {
     if (allDay) {
       const sd = formatDateForDisplay(buildStartDate(), undefined, locale)
       // buildEndDate returns iCal-exclusive next-day midnight; subtract a day for human display.
@@ -1507,7 +1508,7 @@ export function EventDialog({
         <div
           ref={dialogRef}
           role="dialog"
-          aria-label={isManagedEvent ? te('birthday') : isEdit ? te('editEvent') : te('newEvent')}
+          aria-label={dialogTitle}
           aria-modal="true"
           tabIndex={-1}
           className="flex h-full w-full flex-col overflow-hidden focus:outline-none bg-[rgb(var(--background))] text-[rgb(var(--foreground))] shadow-2xl shadow-black/25 pb-[var(--android-bottom,env(safe-area-inset-bottom))] sm:h-auto sm:max-h-[88vh] sm:w-full sm:max-w-2xl sm:rounded-3xl sm:border sm:border-[rgb(var(--border))] dark:shadow-black/60"
@@ -1528,12 +1529,14 @@ export function EventDialog({
               </button>
 
               <div className="flex min-w-0 flex-1 flex-col items-center px-1 text-center">
-                <span className="text-base font-semibold tracking-tight text-[rgb(var(--foreground))]">
-                  {isManagedEvent ? te('birthday') : isEdit ? te('editEvent') : te('newEvent')}
+                <span className="max-w-full text-base font-semibold tracking-tight text-[rgb(var(--foreground))] [overflow-wrap:anywhere]">
+                  {dialogTitle}
                 </span>
-                <span className="mt-0.5 max-w-full truncate text-xs text-[rgb(var(--muted))] sm:text-sm">
-                  {subtitle}
-                </span>
+                {subtitle && (
+                  <span className="mt-0.5 max-w-full text-xs text-[rgb(var(--muted))] sm:text-sm">
+                    {subtitle}
+                  </span>
+                )}
               </div>
 
               {isManagedEvent || sendPlan ? (

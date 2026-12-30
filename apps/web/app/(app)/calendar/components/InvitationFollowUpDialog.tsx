@@ -27,7 +27,7 @@ export function InvitationFollowUpDialog() {
           aria-modal="true"
           aria-label={t('sendTitle')}
           tabIndex={-1}
-          className="w-full bg-[rgb(var(--background))] px-4 py-5 pb-[max(1.25rem,var(--android-bottom,env(safe-area-inset-bottom)))] text-[rgb(var(--foreground))] shadow-2xl shadow-black/25 focus:outline-none sm:max-w-2xl sm:rounded-3xl sm:border sm:border-[rgb(var(--border))] sm:px-6 sm:py-6"
+          className="max-h-[90dvh] w-full overflow-y-auto bg-[rgb(var(--background))] px-4 py-5 pb-[max(1.25rem,var(--android-bottom,env(safe-area-inset-bottom)))] text-[rgb(var(--foreground))] shadow-2xl shadow-black/25 focus:outline-none sm:max-w-2xl sm:rounded-3xl sm:border sm:border-[rgb(var(--border))] sm:px-6 sm:py-6"
         >
           <InvitationSendPanel
             key={followUp.plan.deliveries[0]?.id}
