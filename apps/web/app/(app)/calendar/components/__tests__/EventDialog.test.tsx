@@ -415,6 +415,8 @@ describe('EventDialog edit calendar selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.getByRole('alert')).toHaveTextContent('The end is before the start.')
     expect(screen.getByLabelText(field)).toHaveAccessibleDescription('The end is before the start.')
+    // Focus brings the message into view when the form was scrolled past it.
+    expect(screen.getByLabelText('End date')).toHaveFocus()
     expect(mocks.createEvent).not.toHaveBeenCalled()
     expect(mocks.updateEvent).not.toHaveBeenCalled()
 

@@ -681,6 +681,7 @@ export function EventDialog({
   // Refs
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
+  const endDateRef = useRef<HTMLInputElement>(null)
 
   // Focus trap
   useFocusTrap(dialogRef)
@@ -836,6 +837,7 @@ export function EventDialog({
     if (startDateError || endDateError) return
     if (endBeforeStart) {
       setEndChecked(true)
+      endDateRef.current?.focus()
       return
     }
 
@@ -1795,6 +1797,7 @@ export function EventDialog({
                           type="text"
                           inputMode="text"
                           placeholder={datePlaceholder}
+                          ref={endDateRef}
                           value={endDateInput}
                           onChange={handleEndDateChange}
                           onBlur={handleEndDateBlur}
