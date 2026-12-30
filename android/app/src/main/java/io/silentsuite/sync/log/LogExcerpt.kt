@@ -31,7 +31,7 @@ internal object LogExcerpt {
     // {n}: a count, {b}: true or false, {c}: a name from code, such as an exception type. Only the code that wrote
     // the listed text can have filled them, because an entry never spans two lines.
     private val placeholders = mapOf(
-        "{n}" to "[0-9]{1,7}", "{b}" to "(?:true|false)", "{c}" to "[A-Za-z][A-Za-z0-9_.$-]{0,120}",
+        "{n}" to "[0-9]{1,7}", "{b}" to "(?:true|false)", "{c}" to "[A-Za-z][A-Za-z0-9_.$-]{0,96}",
     )
     private val placeholder = Regex("\\{[nbc]\\}")
     private val listed: Pair<Set<String>, List<Regex>> by lazy {
