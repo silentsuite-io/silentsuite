@@ -571,12 +571,23 @@ fn an_edit_is_about_the_whole_series() {
     assert_eq!(left(&renamed), [true; 3]);
     assert!(has(&renamed, "TZID:Europe/Berlin") && has(&renamed, "X-EXTRA:test"));
 
-    let without = edit(&series(), |draft| draft.start = None);
+    // This imported alarm depends on DTSTART. Removing its anchor is the
+    // only edit here that should also remove the alarm.
+    assert!(has(&renamed, "TRIGGER:-PT15M"));
+    let mut expected = draft(&series());
+    assert_eq!(expected.reminder, TaskReminder::Imported);
+    expected.start = None;
+    let saved = save_reminder(&series(), expected.clone()).unwrap();
+    expected.reminder = TaskReminder::Off;
+    assert_eq!(draft(&saved), expected);
+    let without = lines(&saved);
+    assert!(!has(&without, "BEGIN:VALARM"));
     assert_eq!(left(&without), [false; 3]);
     let timed = edit(&series(), |draft| {
         draft.start = Some(at(2026, 3, 15, 10, None));
     });
     assert_eq!(left(&timed), [false, true, false]);
+    assert!(has(&timed, "TRIGGER:-PT15M"));
     assert!(has(&timed, "RRULE:FREQ=DAILY;COUNT=5"));
 }
 
@@ -708,7 +719,10 @@ fn editing_only_replaces_the_trigger_value_in_place() {
         "X-DATA:value",
         "END:X-OTHER",
     ]);
-    assert_eq!(draft(&content).reminder, TaskReminder::Before { minutes: 15 });
+    assert_eq!(
+        draft(&content).reminder,
+        TaskReminder::Before { minutes: 15 }
+    );
     let same = edit(&content, |task| task.title = "Renamed".into());
     assert!(has(&same, trigger));
     let saved = edit(&content, |task| {
@@ -716,7 +730,9 @@ fn editing_only_replaces_the_trigger_value_in_place() {
     });
     let original = lines(&content).join("\n");
     let (_, tail) = original.split_once("BEGIN:VALARM").unwrap();
-    assert!(saved.join("\n").ends_with(&tail.replace("-PT900S", "-PT1H")));
+    assert!(saved
+        .join("\n")
+        .ends_with(&tail.replace("-PT900S", "-PT1H")));
 }
 
 #[test]
