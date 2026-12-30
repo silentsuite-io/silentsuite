@@ -673,6 +673,7 @@ impl Editor {
         for _ in 0..40 {
             match self.client.event_details(occurrence_id.clone()).await {
                 Ok(details) if outdated.as_ref() != Some(&details.revision) => {
+                    self.keep(None).await;
                     self.open_event(details);
                     break;
                 }

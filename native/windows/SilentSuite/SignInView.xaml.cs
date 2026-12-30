@@ -93,7 +93,23 @@ public sealed partial class SignInView : UserControl
 
     private bool IsOtherAccount => ended is not null
         && (!IsSame(NameField.Text, ended.Username)
-            || (OwnServer.IsChecked == true ? ended.Hosted || !IsSame(ServerField.Text, ended.ServerUrl) : !ended.Hosted));
+            || (OwnServer.IsChecked == true ? ended.Hosted || !SameServer(ServerField.Text, ended.ServerUrl) : !ended.Hosted));
+
+    private static bool SameServer(string typed, string known)
+    {
+        // Hosts ignore case. Compare the original paths exactly, including percent escapes.
+        static (string Origin, string Path) Parts(string url)
+        {
+            var start = url.IndexOf("://", StringComparison.Ordinal);
+            var path = start < 0 ? 0 : url.IndexOf('/', start + 3);
+            return path < 0 ? (url, "") : (url[..path], url[path..]);
+        }
+
+        var left = Parts(typed.Trim().TrimEnd('/'));
+        var right = Parts(known.TrimEnd('/'));
+        return string.Equals(left.Origin, right.Origin, StringComparison.OrdinalIgnoreCase)
+            && left.Path == right.Path;
+    }
 
     private static bool IsSame(string typed, string known) =>
         string.Equals(typed.Trim().TrimEnd('/'), known.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);

@@ -312,6 +312,44 @@ def test_no_conflict_uploads_with_one_transaction(tmp_path, monkeypatch):
     assert not original.dirty
 
 
+def test_oversized_update_read_splits_before_upload(tmp_path, monkeypatch):
+    _app, user, remote, service, server, direct = _world(tmp_path, monkeypatch)
+    _edit_locally(direct, remote, user, "Local Edit", etag="etag-a-local")
+    direct.delete("contact-b.vcf")
+    _row, other = _cached(remote, user, "remote-b")
+    other.etag = "etag-b-local"
+    sizes = []
+
+    def limited(items, options):
+        sizes.append(len(items))
+        if len(items) > 1:
+            raise local_cache_module._etebase_sdk.Error("Request fewer items or use medium prefetch.")
+        return server.fetch_updates(items, options)
+
+    remote.item_mgr.fetch_updates.side_effect = limited
+    assert _sync(service) == "success"
+    assert sizes == [2, 1, 1]
+    assert sorted(server.uploads) == ["remote-a", "remote-b"]
+    assert remote.item_mgr.transaction.call_count == 1
+    assert not _cached(remote, user, "remote-a")[0].dirty
+
+
+def test_single_oversized_update_stays_pending_and_allows_pull(tmp_path, monkeypatch, caplog):
+    _app, user, remote, service, server, direct = _world(tmp_path, monkeypatch)
+    _edit_locally(direct, remote, user, "Local Edit", etag="etag-a-local")
+    remote.item_mgr.fetch_updates.side_effect = local_cache_module._etebase_sdk.Error(
+        "Request fewer items or use medium prefetch."
+    )
+    pulled = []
+    monkeypatch.setattr(service, "pull_collection", pulled.append)
+    with pytest.raises(local_cache_module.StorageException, match="still pending"):
+        service.sync_collection(COLLECTION_UID)
+    assert pulled == [COLLECTION_UID]
+    assert "One remote item exceeds the server response limit. The edit is still pending." in caplog.messages
+    assert _cached(remote, user, "remote-a")[0].dirty
+    assert not server.uploads
+
+
 def test_lost_acknowledgement_is_acknowledged_without_copy(tmp_path, monkeypatch):
     app, user, remote, service, server, direct = _world(tmp_path, monkeypatch)
     local = _edit_locally(direct, remote, user, "Local Edit", etag="etag-a-local")

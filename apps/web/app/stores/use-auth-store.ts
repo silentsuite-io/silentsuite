@@ -2792,7 +2792,7 @@ function restoreDesktopSession(set: AuthSet) {
           if (!op.current()) return false
         }
         // No answer for a session admitted here before is not a sign-out.
-        const unanswered = principal === null && marker && !isIOSStore
+        const unanswered = principal === null && marker && (restoreStored || pending?.restored) && !isIOSStore
         set({ isLoading: false, desktopAuthIssue: mismatch ? 'accountMismatch' : unanswered ? 'offline' : 'serverUnreachable' })
         return false
       }

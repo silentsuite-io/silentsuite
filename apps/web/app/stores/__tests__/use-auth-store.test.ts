@@ -4072,6 +4072,21 @@ describe('desktop account admission', () => {
     expect(calls).toEqual([whoami, proof, summary])
   })
 
+  it('keeps a fresh desktop login unconfirmed when the proof and retry are unanswered', async () => {
+    storeAdmission()
+    const online = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (new URL(String(input)).pathname === proof) throw new TypeError('Failed to fetch')
+      return online(input, init)
+    })
+    await auth().login(email, 'test password')
+    expect(auth().desktopAuthIssue).toBe('serverUnreachable')
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'))
+    expect(await auth().checkDesktopAccount()).toBe(false)
+    expect(auth().desktopAuthIssue).toBe('serverUnreachable')
+    expectNoAdmission()
+  })
+
   it('reports an unanswered restore as offline, not signed out, and opens on a later check', async () => {
     storeAdmission()
     const online = vi.mocked(fetch).getMockImplementation()!

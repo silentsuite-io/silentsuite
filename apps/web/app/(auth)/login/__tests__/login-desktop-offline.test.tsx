@@ -60,3 +60,13 @@ it('lets the user log out of the offline screen while an automatic check is stil
   fireEvent.click(logOut)
   expect(logout).toHaveBeenCalledOnce()
 })
+
+it('checks when the connection returns and stops retrying after leaving the screen', () => {
+  const view = renderWithIntl(<LoginPage />)
+  fireEvent(window, new Event('online'))
+  expect(checkDesktopAccount).toHaveBeenCalledOnce()
+  view.unmount()
+  fireEvent(window, new Event('online'))
+  act(() => { vi.advanceTimersByTime(15_000) })
+  expect(checkDesktopAccount).toHaveBeenCalledOnce()
+})

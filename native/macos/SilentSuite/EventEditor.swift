@@ -209,7 +209,10 @@ struct EventEditor: View {
         for _ in 0..<40 {
             do {
                 let details = try await model.client.eventDetails(occurrenceId: occurrenceID)
-                if details.revision != outdated { return show(details) }
+                if details.revision != outdated {
+                    await keep(nil)
+                    return show(details)
+                }
             } catch CoreError.NotFound {
                 problem = .other(message(for: CoreError.NotFound))
                 return
