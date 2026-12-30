@@ -997,7 +997,10 @@ Check 'an ended temporary session explains which changes will be lost on quit' {
     Wait-Closed
     Wait-Name 'Your session ended. Sign in to sync and make changes.' | Out-Null
     Invoke-Element (Wait-Id 'SignInButton')
-    Wait-For 'temporary loss warning' { (Find-Id 'KeptSummary').Current.Name.Contains('1 change will be lost if you quit before signing in.') } | Out-Null
+    Wait-For 'temporary loss warning' {
+        $summary = (Find-Id 'KeptSummary').Current.Name
+        $summary -and $summary.Contains('1 change will be lost if you quit before signing in.')
+    } | Out-Null
     Invoke-Element (Wait-Id 'CancelButton')
     Wait-For 'back to the ended account' { -not (Find-Id 'NameField') } | Out-Null
     Close-Losing '1 change is not confirmed by the server.'

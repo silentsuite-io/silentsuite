@@ -9,6 +9,7 @@ public sealed partial class TaskForm
     private readonly List<TaskReminder> reminders = [new TaskReminder.Off(), new TaskReminder.Before(0),
         new TaskReminder.Before(15), new TaskReminder.Before(60), new TaskReminder.Before(1440)];
     private bool reminderChosen;
+    private string? lastValidTime;
     private readonly string timeFormat = Dates.Uses24Hours ? "HH:mm" : "h:mm tt";
     private bool Repeating => opened?.Repeats == true;
     private bool NeedsTime => StartField.Value is TaskDate.Timed start &&
@@ -39,8 +40,8 @@ public sealed partial class TaskForm
         DueTimeBox.TextChanged += (_, _) => ShowTime();
         DueTimeBox.LostFocus += (_, _) =>
         {
-            if (DueField.Value is TaskDate.Timed previous && (Repeating || NeedsTime) && EmptyTime)
-                DueTimeBox.Text = FormatTime(previous);
+            if (DueField.Value is not null && (Repeating || NeedsTime) && EmptyTime && lastValidTime is not null)
+                DueTimeBox.Text = lastValidTime;
         };
         ShowTime();
     }
@@ -48,8 +49,7 @@ public sealed partial class TaskForm
     // Use the same clock throughout an edit, even if a preference syncs while the form is open.
     private string FormatTime(TaskDate.Timed date) => date.At.ToDateTime().ToString(timeFormat, CultureInfo.CurrentCulture);
     private bool EmptyTime => string.IsNullOrWhiteSpace(DueTimeBox.Text);
-    private bool TryTime(out TimeOnly time) => TimeOnly.TryParseExact(DueTimeBox.Text.Trim(),
-        timeFormat, CultureInfo.CurrentCulture, DateTimeStyles.AllowWhiteSpaces, out time);
+    private bool TryTime(out TimeOnly time) => Dates.TryTaskTime(DueTimeBox.Text, timeFormat == "HH:mm", out time);
 
     // A null zone on a timed date means floating time. Only a new clock uses the device zone.
     private string? DueZone => shown.Due is TaskDate.Timed due ? due.Zone
@@ -61,10 +61,14 @@ public sealed partial class TaskForm
         if (!dated && !EmptyTime && !TryTime(out _)) DueTimeBox.Text = "";
         var visible = dated && (!Repeating || NeedsTime || shown.Due is TaskDate.Timed || !EmptyTime);
         DueTimeBox.Visibility = VisibleIf(visible);
-        if (visible && !reminderChosen && TryTime(out _))
+        if (visible && TryTime(out var time))
         {
-            reminderChosen = true;
-            if (shown.Reminder is TaskReminder.Off) TaskReminderBox.SelectedIndex = 1;
+            lastValidTime = time.ToString(timeFormat, CultureInfo.CurrentCulture);
+            if (!reminderChosen)
+            {
+                reminderChosen = true;
+                if (shown.Reminder is TaskReminder.Off) TaskReminderBox.SelectedIndex = 1;
+            }
         }
         var showReminder = visible && !EmptyTime && reminderChosen;
         ReminderRow.Visibility = VisibleIf(showReminder);

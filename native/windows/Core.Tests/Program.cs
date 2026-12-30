@@ -36,6 +36,19 @@ await Check("preferences affect calendar dates and task groups and can be sent",
     finally { SilentSuite.Dates.Settings = null; }
 });
 
+await Check("task clocks accept explicit afternoon times and reject ambiguous input", () =>
+{
+    foreach (var text in new[] { "4 PM", "4:00 p.m.", "16:00" })
+    {
+        Equal(true, SilentSuite.Dates.TryTaskTime(text, false, out var time));
+        Equal(new TimeOnly(16, 0), time);
+    }
+    Equal(false, SilentSuite.Dates.TryTaskTime("4:30", false, out _));
+    Equal(true, SilentSuite.Dates.TryTaskTime("4:30", true, out _));
+    Equal(false, SilentSuite.Dates.TryTaskTime("25:10", true, out _));
+    return Task.CompletedTask;
+});
+
 await Check("native note layout preserves structure and never exposes image targets", () =>
 {
     var document = NoteDocument.Read("""

@@ -3,7 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:SilentSuite">
-  <StackPanel Margin="16" Spacing="12">
+  <StackPanel Margin="16" Spacing="8">
     <Grid ColumnSpacing="8">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="Auto" MinWidth="48" />
@@ -19,7 +19,7 @@
         <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
       <local:DayField x:Name="DueField" />
-      <TextBox Grid.Column="1" x:Name="DueTimeBox" Width="108" PlaceholderText="Time"
+      <TextBox Grid.Column="1" x:Name="DueTimeBox" Width="96" PlaceholderText="Time"
           AutomationProperties.Name="Due time" Visibility="Collapsed" />
     </Grid>
     <Grid x:Name="ReminderRow" ColumnSpacing="8" Visibility="Collapsed">

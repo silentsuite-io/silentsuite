@@ -94,6 +94,21 @@ internal static class Dates
 
     public static string Time(DateTime value) => value.ToString(Uses24Hours ? "HH:mm" : "h:mm tt", CultureInfo.CurrentCulture);
 
+    public static bool TryTaskTime(string input, bool uses24Hours, out TimeOnly time)
+    {
+        var text = input.Trim();
+        const DateTimeStyles spaces = DateTimeStyles.AllowWhiteSpaces;
+        string[] formats = ["h:mm tt", "h tt"];
+        if (TimeOnly.TryParseExact(text, formats, CultureInfo.CurrentCulture, spaces, out time)) return true;
+        var english = text.Replace("a.m.", "AM", StringComparison.OrdinalIgnoreCase)
+            .Replace("p.m.", "PM", StringComparison.OrdinalIgnoreCase);
+        if (TimeOnly.TryParseExact(english, formats, CultureInfo.InvariantCulture, spaces, out time)) return true;
+        // A bare 1 through 12 is ambiguous when the user expects AM or PM.
+        return (TimeOnly.TryParseExact(text, "H:mm", CultureInfo.InvariantCulture, spaces, out time)
+            || TimeOnly.TryParseExact(text, "H:mm", CultureInfo.CurrentCulture, spaces, out time))
+            && (uses24Hours || time.Hour is 0 or > 12);
+    }
+
     public static string Date(DateOnly day, string fallback) => Settings?.DateFormat switch
     {
         "DD/MM/YYYY" => day.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture),

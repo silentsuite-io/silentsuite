@@ -878,6 +878,10 @@ Check 'task clocks and reminders round trip through the other client' {
         Assert-Whole 'tasks' $ids['Custom alarm'] (@($start, $due) + $custom)
         Open-Line 'Custom alarm' 'DueTimeBox'
         Set-Text 'DueTimeBox' '6:10 PM'
+        (Wait-Id 'DueTimeBox').SetFocus()
+        Set-Text 'DueTimeBox' ''
+        (Wait-Id 'TitleBox').SetFocus()
+        Wait-For 'required time retains the latest edit' { (Get-Text 'DueTimeBox') -eq '6:10 PM' } | Out-Null
         Select-Item 'TaskReminderBox' '15 minutes before'
         Save-Editor
         Wait-Stored 'TRIGGER;RELATED=END:-PT15M' 'tasks'

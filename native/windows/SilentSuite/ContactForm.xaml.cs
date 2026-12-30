@@ -129,7 +129,7 @@ public sealed partial class ContactForm : EditorForm
         line.Children.Add(kind);
         line.Children.Add(box);
         Add(panel, rows, line, line, () => row with { Kind = readKind(), Value = value.Value }, what);
-        line.ColumnDefinitions[0].MaxWidth = what == "phone" ? 144 : 96;
+        line.ColumnDefinitions[0].MaxWidth = 96;
         kind.FontSize = 12;
         kind.Padding = new Thickness(8, 4, 0, 4);
         return box;
