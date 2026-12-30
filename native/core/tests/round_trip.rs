@@ -469,6 +469,128 @@ fn keep_provider_discards_only_the_reviewed_replica_operation() {
     block_on(client.sign_out(false)).unwrap();
 }
 
+fn conflict_row(snapshot: &Value) -> &Value {
+    snapshot["rows"]
+        .as_object()
+        .unwrap()
+        .values()
+        .find(|row| row["op"]["state"] == "conflict")
+        .unwrap()
+}
+
+// Remove exactly one new SDK UID, then compare every remaining record as for Keep.
+fn assert_replaced(before: Value, mut after: Value) {
+    const OLD: &str = "44444444-4444-4444-8444-444444444444";
+    const CURRENT: &str = "33333333-3333-4333-8333-333333333333";
+    let conflict = conflict_row(&before);
+    let old = before["rows"].as_object().unwrap();
+    let rows = after["rows"].as_object_mut().unwrap();
+    let uid = rows.keys().find(|id| !old.contains_key(*id)).unwrap();
+    let uid = uid.clone();
+    let added = rows.remove(&uid).unwrap();
+    assert_eq!(added["header"], conflict["header"]);
+
+    let mut expected = conflict["op"].clone();
+    assert!(expected["predecessorOpUid"].is_string());
+    assert_eq!(expected["baseProviderVersion"], OLD);
+    assert_eq!(expected["changes"][0]["before"], "Old agenda");
+    expected["state"] = "queued".into();
+    expected["predecessorOpUid"] = Value::Null;
+    expected["baseProviderVersion"] = CURRENT.into();
+    // The provider already has the requested LOCATION. Only SUMMARY needs a write.
+    expected["changes"] = serde_json::json!([{
+        "field": "SUMMARY", "before": "Review the workshop agenda", "after": "My workshop"
+    }]);
+    assert_eq!(added["op"], expected);
+    assert_discarded(before, &after, "conflict");
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn apply_mine_replaces_the_reviewed_replica_operation_once() {
+    const APPLY: &str = "internal-qa-replica-apply@example.test";
+    const LOST: &str = "internal-qa-replica-lost@example.test";
+    for (user, expected) in [(APPLY, ListStatus::Done), (LOST, ListStatus::Unconfirmed)] {
+        other_client(user, &["signup"], "");
+        other_client(user, &["replica", "review", "apply"], "");
+        let snapshot = |replaced: bool| -> Value {
+            let args: &[&str] = if replaced {
+                &["replica", "snapshot", "replaced"]
+            } else {
+                &["replica", "snapshot"]
+            };
+            serde_json::from_str(&other_client(user, args, "")).unwrap()
+        };
+        let client = open(&data_folder(user), &Arc::default());
+        let login = sign_in(&client, user, setting("SS_FIXTURE_PASSWORD"));
+        assert_eq!(login, Ok(SignInStep::Done));
+        wait_until("initial sync", || phase(&client) == SyncPhase::Idle);
+        let owner = block_on(client.session_state()).unwrap();
+        let apply = |id: &str| block_on(client.apply_replica(owner.clone(), id.to_owned()));
+        let proposals = || {
+            block_on(client.calendars())
+                .unwrap()
+                .into_iter()
+                .find_map(|c| Some(c.provider?.replica?.proposals))
+                .unwrap_or_default()
+        };
+        let selection = || {
+            proposals()
+                .into_iter()
+                .find(|p| p.state == "conflict" && p.can_apply)
+                .and_then(|p| p.review_id)
+        };
+        let _ = block_on(client.calendar_connections()).unwrap();
+        wait_until("reviewable conflict", || selection().is_some());
+        let shown = proposals();
+        assert_eq!(shown.len(), 4);
+        for proposal in &shown {
+            assert_eq!(proposal.can_apply, proposal.state == "conflict");
+        }
+
+        // Even an event revision with identical ICS and provider version invalidates the review.
+        let stale = selection().unwrap();
+        let mut original = snapshot(false);
+        other_client(user, &["replica", "touch", "event"], "");
+        let before = snapshot(false);
+        let event = conflict_row(&before)["op"]["eventUid"].as_str().unwrap();
+        let revision = &before["rows"][event]["etag"];
+        assert_ne!(original["rows"][event]["etag"], *revision);
+        assert_ne!(original["stoken"], before["stoken"]);
+        original["rows"][event]["etag"] = revision.clone();
+        original["stoken"] = before["stoken"].clone();
+        assert_eq!(original, before);
+        assert_eq!(apply(&stale), Ok(ListStatus::Conflict));
+        wait_until("review the changed event", || {
+            selection().is_some_and(|id| id != stale)
+        });
+        assert_eq!(apply(&stale), Err(CoreError::AccessUnconfirmed));
+        assert_eq!(snapshot(false), before);
+
+        // A split write would lose the answer to its first transaction. Both
+        // changes must already be visible when the client reconciles that loss.
+        let id = selection().unwrap();
+        let lost = (expected == ListStatus::Unconfirmed).then(Lost::answers);
+        let result = apply(&id);
+        drop(lost);
+        assert_eq!(result, Ok(expected));
+        wait_until("replacement discovered without replay", || {
+            let current = proposals();
+            current.len() == 4
+                && current.iter().filter(|p| p.state == "queued").count() == 2
+                && current.iter().all(|p| !p.can_apply && p.state != "conflict")
+        });
+        let saved = snapshot(true);
+        assert_replaced(before, saved.clone());
+        assert_eq!(apply(&id), Err(CoreError::AccessUnconfirmed));
+        assert!(block_on(client.waiting_changes()).unwrap().is_empty());
+        block_on(client.sync_now()).unwrap();
+        wait_until("sync after apply", || phase(&client) == SyncPhase::Idle);
+        assert_eq!(snapshot(true), saved);
+        block_on(client.sign_out(false)).unwrap();
+    }
+}
+
 /// The app of a second user, who makes changes.
 struct Writer {
     client: Arc<CoreClient>,
