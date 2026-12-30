@@ -208,8 +208,12 @@ final class PictureTests: AppTestCase {
         }
         func takeTwoFactor(width: Int) {
             signInToTwoFactorDemo(app)
-            app.typeKey(",", modifierFlags: .command)
-            app.buttons["settings-security"].click()
+            // Command-comma opens Account directly, hiding the topic list on narrow windows.
+            app.buttons["Settings"].firstMatch.click()
+            let security = app.buttons["settings-security"]
+            XCTAssertTrue(security.waitForExistence(timeout: 5))
+            XCTAssertTrue(security.isHittable)
+            security.click()
             let count = app.staticTexts["two-factor-count"]
             XCTAssertTrue(count.waitForExistence(timeout: 5))
             XCTAssertTrue(text("Recovery codes left: 10", in: app).exists)
