@@ -832,6 +832,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
     lineageRef.current = { base: { title: note.title, content: note.content, revision: note.revision } }
     periodGenRef.current += 1
     setTitle(note.title)
+    // A tick waiting for the editor belongs to the old body, not the synced one.
+    if (base.content !== note.content) setPreviewEdit(null)
     setContent(note.content)
     draftRef.current = { title: note.title, content: note.content }
     savedRef.current = draftRef.current
@@ -1097,6 +1099,17 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
 
   const pickerDisabled = !canWrite || moving || moveRunning || copy === 'running' || notebooks.length < 2 || !isOnline
   const editorReadOnly = !canWrite || moving || moveRunning || copy === 'running'
+  // A tick transfers the parse verdict to the next body. Keep the current preview
+  // mounted while the editor applies it, or the loading box resets scroll and focus.
+  const previewBody = useMemo(() => (
+    <PreviewBody
+      content={content}
+      onToggleTask={editorReadOnly ? undefined : (next) => {
+        previewEditId.current += 1
+        setPreviewEdit({ id: previewEditId.current, value: next })
+      }}
+    />
+  ), [PreviewBody, content, editorReadOnly])
   // A move that did not happen keeps this editor, so focus goes back to the picker once the
   // move has ended, unless the user has put it somewhere else meanwhile. A picker that cannot
   // take focus (offline) hands it to the title.
@@ -1506,13 +1519,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
           {/* From md up the text keeps to about 73 characters a line, left-aligned like the title; the
               scrolling box stays full width. Tables and code blocks scroll inside this column. */}
           <div className="md:max-w-[36em] break-words">
-            <PreviewBody
-              content={content}
-              onToggleTask={editorReadOnly ? undefined : (next) => {
-                previewEditId.current += 1
-                setPreviewEdit({ id: previewEditId.current, value: next })
-              }}
-            />
+            {previewBody}
           </div>
         </div>
       )}

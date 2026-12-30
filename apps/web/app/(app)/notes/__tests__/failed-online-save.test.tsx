@@ -1,7 +1,8 @@
 // @vitest-environment node
 import { act, fireEvent, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
+import { OkWorker } from './probe-test-workers'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import messages from '@/messages/en.json'
 
@@ -69,13 +70,15 @@ vi.mock('@/app/components/PullToRefresh', () => ({
 vi.mock('@/app/components/MobileCollectionSheet', () => ({
   MobileCollectionSheet: () => null,
 }))
-vi.mock('react-markdown', () => ({
-  default: ({ children }: { children: string }) => <div>{children}</div>,
-}))
+type EditorModule = typeof import('../MarkdownEditor')
+let delayedEditor: ReturnType<typeof lazy<EditorModule['MarkdownEditor']>> | null = null
 vi.mock('../MarkdownEditor', () => ({
-  MarkdownEditor: ({ value, onChange, ariaLabel, readOnly }: { value: string; onChange: (value: string) => void; ariaLabel: string; readOnly?: boolean }) => (
-    <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={(event) => onChange(event.target.value)} />
-  ),
+  MarkdownEditor: (props: Parameters<EditorModule['MarkdownEditor']>[0]) => {
+    const Editor = delayedEditor
+    if (Editor) return <Suspense fallback={null}><Editor {...props} /></Suspense>
+    const { ariaLabel, value, readOnly, onChange } = props
+    return <textarea aria-label={ariaLabel} value={value} readOnly={readOnly} onChange={(event) => onChange(event.target.value)} />
+  },
 }))
 
 import NotesPage from '../page'
@@ -242,8 +245,8 @@ describe('a note save that fails while the browser stays online', () => {
     harness.restore()
   })
 
-  async function openSavedNote({ withBanner = false, revisionKnown = true, secondNote = false } = {}) {
-    const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
+  async function openSavedNote({ withBanner = false, revisionKnown = true, secondNote = false, body = BASE_BODY } = {}) {
+    const { account, collection, item } = await makeSavedNote(BASE_TITLE, body)
     // A second saved note in the same notebook, listed but not opened.
     let other: any = null
     if (secondNote) {
@@ -266,7 +269,7 @@ describe('a note save that fails while the browser stays online', () => {
     const at = new Date(1000)
     useNoteStore.setState({
       notes: [
-        { id: item.uid, uid: item.uid, title: BASE_TITLE, content: BASE_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: revisionKnown ? item.etag : null },
+        { id: item.uid, uid: item.uid, title: BASE_TITLE, content: body, notebookId: collection.uid, created_at: at, updated_at: at, revision: revisionKnown ? item.etag : null },
         ...(other ? [{ id: other.uid, uid: other.uid, title: OTHER_TITLE, content: OTHER_BODY, notebookId: collection.uid, created_at: at, updated_at: at, revision: other.etag }] : []),
       ],
     } as any)
@@ -274,9 +277,43 @@ describe('a note save that fails while the browser stays online', () => {
     fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
     await settle()
     // The note is open before a case starts, also on a busy machine.
-    await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(BASE_BODY), { timeout: 10_000 }))
+    if (!delayedEditor) await act(() => vi.waitFor(() => expect(bodyBox().value).toBe(body), { timeout: 10_000 }))
     return { account, collection, item, other }
   }
+
+  it('discards a preview tick if sync replaces the body before the editor loads', async () => {
+    vi.stubGlobal('Worker', OkWorker)
+    const range = harness.window.Range.prototype
+    range.getClientRects = () => Object.assign([], { item: () => null })
+    range.getBoundingClientRect = () => new harness.window.DOMRect()
+    const chunk = Promise.withResolvers<EditorModule>()
+    delayedEditor = lazy(async () => ({ default: (await chunk.promise).MarkdownEditor }))
+    onTestFinished(() => {
+      delayedEditor = null
+      vi.unstubAllGlobals()
+      Reflect.deleteProperty(range, 'getClientRects')
+      Reflect.deleteProperty(range, 'getBoundingClientRect')
+    })
+
+    const { account, collection, item } = await openSavedNote({ body: '- [ ] milk' })
+    fireEvent.click(ui().getByRole('button', { name: 'Preview' }))
+    const box = await ui().findByRole('checkbox', { name: 'Toggle task' }, { timeout: 5000 })
+    fireEvent.click(box)
+    const peer = item._clone()
+    await peer.setContent(PEER_BODY)
+    await account.getCollectionManager().getItemManager(collection).transaction([peer])
+    await syncNotes(collection)
+    expect(storedNote(item.uid).content).toBe(PEER_BODY)
+    expect(document.querySelector('.cm-content')).toBeNull()
+
+    const editor = await vi.importActual<EditorModule>('../MarkdownEditor')
+    await act(async () => { chunk.resolve(editor) })
+    await act(() => vi.waitFor(() => expect(document.querySelector('.cm-content')).not.toBeNull(), { timeout: 10_000 }))
+    hideTab()
+    await settle()
+    await replayWholeQueue()
+    expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
+  }, 25_000)
 
   /** As the sync handler does: lists the notebook from the server and hands the rows to the note store. */
   async function syncNotes(collection: any) {
