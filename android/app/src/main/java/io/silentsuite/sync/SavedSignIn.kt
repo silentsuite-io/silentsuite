@@ -4,6 +4,7 @@ package io.silentsuite.sync
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
@@ -31,7 +32,7 @@ internal sealed class SavedValue {
     class Value(val text: String) : SavedValue()
     /** Android's key store does not answer right now. The value is kept and read again later. */
     object Unavailable : SavedValue()
-    /** The key is gone or the value was changed. The value is kept until a new sign-in replaces it. */
+    /** The key is gone or no longer usable, or the value was changed. The value is kept until a new sign-in replaces it. */
     object Lost : SavedValue()
 }
 
@@ -46,19 +47,31 @@ internal interface SignInVault {
     class KeyGone : Exception()
     class Sealed(val keyId: String, val bytes: ByteArray)
 
-    fun seal(aad: ByteArray, plain: ByteArray): Sealed
+    /** With any key it has except [avoid], or a new one. */
+    fun seal(aad: ByteArray, plain: ByteArray, avoid: (keyId: String) -> Boolean = { false }): Sealed
     /** Throws [KeyGone] without the key and [AEADBadTagException] for a value this key did not seal. */
     fun open(keyId: String, aad: ByteArray, sealed: ByteArray): ByteArray
 }
 
+/** Notes about keys that fail, kept across restarts because the failures that count are an hour apart. */
+internal interface KeyFailures {
+    fun get(keyId: String): String?
+    fun put(keyId: String, note: String?)
+}
+
 /** The stored form `ks1.<key>.<iv and ciphertext>` and its failure rules, without Android types. */
-internal class SealedText(private val vault: SignInVault, private val pause: (Long) -> Unit = { Thread.sleep(it) }) {
+internal class SealedText(
+    private val vault: SignInVault,
+    private val failures: KeyFailures,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val pause: (Long) -> Unit = { Thread.sleep(it) },
+) {
     /** [text] sealed for [binding] and proven to open again, or null when this phone can't do that now. */
     fun seal(binding: String, text: String): String? {
         repeat(ATTEMPTS) { attempt ->
             if (attempt > 0) pause(PAUSE_MS)
             val sealed = try {
-                vault.seal(binding.toByteArray(), text.toByteArray())
+                vault.seal(binding.toByteArray(), text.toByteArray(), ::unusable)
             } catch (_: Exception) {
                 return@repeat
             }
@@ -78,7 +91,9 @@ internal class SealedText(private val vault: SignInVault, private val pause: (Lo
         repeat(ATTEMPTS) { attempt ->
             if (attempt > 0) pause(PAUSE_MS)
             try {
-                return SavedValue.Value(String(vault.open(keyId, binding.toByteArray(), bytes)))
+                return SavedValue.Value(String(vault.open(keyId, binding.toByteArray(), bytes))).also {
+                    if (failures.get(keyId) != null) failures.put(keyId, null)
+                }
             } catch (_: SignInVault.KeyGone) {
                 lost++
             } catch (_: AEADBadTagException) {
@@ -87,7 +102,35 @@ internal class SealedText(private val vault: SignInVault, private val pause: (Lo
                 // Anything else can pass by itself, so it never counts as a loss.
             }
         }
-        return if (lost == ATTEMPTS) SavedValue.Lost else SavedValue.Unavailable
+        return if (lost == ATTEMPTS || failedForGood(keyId)) SavedValue.Lost else SavedValue.Unavailable
+    }
+
+    /** How often [keyId] failed while the key store worked, and when it last did. */
+    private fun noted(keyId: String): Pair<Int, Long> {
+        val note = failures.get(keyId)?.split(' ')
+        return (note?.getOrNull(0)?.toIntOrNull() ?: 0) to (note?.getOrNull(1)?.toLongOrNull() ?: 0)
+    }
+
+    private fun unusable(keyId: String) = noted(keyId).first >= FAILURES
+
+    /**
+     * Android has no certain answer for a key that is there but broken. So this one has to fail several times, at
+     * least an hour apart, each time while another key works: a key store that is down as a whole says nothing about
+     * a key, and signing in again could not be stored either. Counted steps, so a wrong clock can't add up to a loss.
+     */
+    private fun failedForGood(keyId: String): Boolean {
+        val (count, last) = noted(keyId)
+        if (count >= FAILURES) return true
+        val time = now()
+        if (count > 0 && time < last) failures.put(keyId, "$count $time") // The clock went back: the hour starts again.
+        if (count > 0 && time - last < FAILURE_PAUSE_MS) return false
+        val othersWork = runCatching {
+            val probe = vault.seal(PROBE, PROBE) { it == keyId || unusable(it) }
+            probe.keyId != keyId && vault.open(probe.keyId, PROBE, probe.bytes).contentEquals(PROBE)
+        }.getOrDefault(false)
+        if (!othersWork) return false
+        failures.put(keyId, "${count + 1} $time")
+        return count + 1 >= FAILURES
     }
 
     companion object {
@@ -95,6 +138,9 @@ internal class SealedText(private val vault: SignInVault, private val pause: (Lo
         private const val PREFIX = "ks1."
         private const val ATTEMPTS = 3
         private const val PAUSE_MS = 100L
+        private const val FAILURES = 3
+        private const val FAILURE_PAUSE_MS = 60 * 60 * 1000L
+        private val PROBE = "probe".toByteArray()
 
         fun isSealed(stored: String?) = stored?.startsWith(PREFIX) == true
     }
@@ -119,10 +165,10 @@ internal object KeystoreVault : SignInVault {
         }
 
     @Synchronized
-    override fun seal(aad: ByteArray, plain: ByteArray): SignInVault.Sealed {
+    override fun seal(aad: ByteArray, plain: ByteArray, avoid: (String) -> Boolean): SignInVault.Sealed {
         val store = store()
         val known = store.aliases().toList().filter { it.startsWith(ALIAS) }.map { it.removePrefix(ALIAS) }.sorted()
-        for (id in known) {
+        for (id in known.filterNot(avoid)) {
             val sealed = runCatching { encrypt(key(store, id), aad, plain) }.getOrNull() ?: continue
             return SignInVault.Sealed(id, sealed)
         }
@@ -173,13 +219,23 @@ internal object SavedSignIn {
     /** The web home's part of the key that wraps its own copy of the session. See [webSecret]. */
     private const val WEB_SECRET = "saved_sign_in_web_secret_v1"
 
-    private var sealer = SealedText(KeystoreVault)
+    private var failureNotes: SharedPreferences? = null
+    private val failures = object : KeyFailures {
+        override fun get(keyId: String) = failureNotes?.getString(keyId, null)
+        override fun put(keyId: String, note: String?) { failureNotes?.edit()?.putString(keyId, note)?.apply() }
+    }
+    private var sealer = SealedText(KeystoreVault, failures)
+
+    /** At process start, before anything reads a saved sign-in. */
+    fun start(context: Context) {
+        failureNotes = context.getSharedPreferences("saved_sign_in_key_failures", Context.MODE_PRIVATE)
+    }
 
     /** Tests replace the vault, or with null get the real one back; either way nothing stays opened. */
     @VisibleForTesting
-    internal fun restartForTesting(vault: SignInVault? = null) {
+    internal fun restartForTesting(vault: SignInVault? = null, now: () -> Long = System::currentTimeMillis) {
         check(BuildConfig.DEBUG)
-        sealer = SealedText(vault ?: KeystoreVault)
+        sealer = SealedText(vault ?: KeystoreVault, failures, now)
         synchronized(opened) { opened.clear() }
     }
 

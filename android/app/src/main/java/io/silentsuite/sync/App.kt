@@ -50,6 +50,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         StrictMode.enableDefaults()
+        SavedSignIn.start(this)
         initPrefVersion()
 
         // Below Android 13, background strings read directly from the service context use the device language.
