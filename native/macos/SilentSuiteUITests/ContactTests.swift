@@ -17,13 +17,27 @@ extension AppTestCase {
     }
 
     func fillStructuredContact(_ app: XCUIApplication) {
-        type("Augusta", into: app.textFields["middleName"])
+        let viewport = app.sheets.firstMatch.scrollViews.firstMatch.frame
+        let middle = app.textFields["middleName"]
+        let family = app.textFields["familyName"]
+        let phone = app.textFields.matching(identifier: "phone").element(boundBy: 0)
+        for field in [titleField(app), middle, family, phone] {
+            XCTAssertTrue(viewport.contains(field.frame), "\(field.frame) outside \(viewport)")
+            XCTAssertTrue(field.isHittable)
+        }
+        XCTAssertLessThan(titleField(app).frame.maxY, middle.frame.minY)
+        XCTAssertLessThan(middle.frame.maxX, family.frame.minX)
+        XCTAssertEqual(middle.frame.midY, family.frame.midY, accuracy: 1)
+        type("Augusta", into: middle)
+        revealEditorControl(app.textFields["poBox"], in: app)
         type("412", into: app.textFields["poBox"])
+        revealEditorControl(app.textFields["secondLine"], in: app)
         type("Building B", into: app.textFields["secondLine"])
         for (index, value) in ["Design; Research", "Engines, East"].enumerated() {
-            app.buttons["Add department"].click()
+            clickEditorControl(app.buttons["Add department"], in: app)
             let field = app.textFields.matching(identifier: "department").element(boundBy: index)
             XCTAssertTrue(field.waitForExistence(timeout: 5))
+            revealEditorControl(field, in: app)
             type(value, into: field)
         }
     }
@@ -280,10 +294,11 @@ final class ContactTests: AppTestCase {
 
         edit("Emmy Noether", in: app)
         replaceTitle("Amalie", in: app)
-        app.buttons["Add Address"].click()
+        clickEditorControl(app.buttons["Add Address"], in: app)
+        revealEditorControl(app.textFields["city"], in: app)
         type("Erlangen", into: app.textFields["city"])
-        app.descendants(matching: .any)["birthday"].firstMatch.click()
-        app.descendants(matching: .any)["no-year"].firstMatch.click()
+        clickEditorControl(app.descendants(matching: .any)["birthday"].firstMatch, in: app)
+        clickEditorControl(app.descendants(matching: .any)["no-year"].firstMatch, in: app)
         screenshot(app, "contact-address-and-birthday")
         save(in: app)
         select("Amalie Noether", in: app)
@@ -307,7 +322,7 @@ final class ContactTests: AppTestCase {
         app.typeKey("3", modifierFlags: [.command, .option])
         XCTAssertTrue(text("Ada Lovelace", in: app).waitForExistence(timeout: 5))
         edit("Ada Lovelace", in: app)
-        field.click()
+        clickEditorControl(field, in: app)
         let supper = app.buttons["label-suggestion-Supper club"]
         XCTAssertTrue(supper.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["label-suggestion-Friends"].exists)
@@ -330,7 +345,8 @@ final class ContactTests: AppTestCase {
         let app = launchContacts()
         edit("Dr. Grace Hopper", in: app)
         XCTAssertTrue(text("in winter", in: app).exists, app.debugDescription)
-        app.buttons["Add Email"].click()
+        clickEditorControl(app.buttons["Add Email"], in: app)
+        revealEditorControl(app.textFields["email"], in: app)
         type("grace@example.org", into: app.textFields["email"])
         save(in: app)
         // Also its name, which has a title in front.
@@ -348,9 +364,10 @@ final class ContactTests: AppTestCase {
         fillStructuredContact(app)
         // Duplicate values are distinct components. Adding an unused field must not add another.
         let departments = app.textFields.matching(identifier: "department")
-        app.buttons["Add department"].click()
+        clickEditorControl(app.buttons["Add department"], in: app)
+        revealEditorControl(departments.element(boundBy: 2), in: app)
         type("Engines, East", into: departments.element(boundBy: 2))
-        app.buttons["Add department"].click()
+        clickEditorControl(app.buttons["Add department"], in: app)
         save(in: app)
         select("Ada Lovelace", in: app)
         for value in ["Augusta", "412", "Building B", "Design; Research", "Engines, East"] {
@@ -366,7 +383,7 @@ final class ContactTests: AppTestCase {
         XCTAssertEqual(departments.count, 3)
         XCTAssertEqual(departments.element(boundBy: 0).value as? String, "Design; Research")
         XCTAssertEqual(departments.element(boundBy: 1).value as? String, "Engines, East")
-        app.buttons.matching(identifier: "removeDepartment").element(boundBy: 0).click()
+        clickEditorControl(app.buttons.matching(identifier: "removeDepartment").element(boundBy: 0), in: app)
         XCTAssertEqual(departments.count, 2)
         XCTAssertEqual(departments.element(boundBy: 0).value as? String, "Engines, East")
         XCTAssertEqual(departments.element(boundBy: 1).value as? String, "Engines, East")
@@ -458,6 +475,7 @@ final class ContactTests: AppTestCase {
         addContactField("Website", key: "website", value: "https://example.org/music", in: app)
         pick("Work", from: "contact-label-website", in: app)
         addContactField("Custom date", key: "date", value: "2026-10-12", in: app)
+        revealEditorControl(app.textFields["contact-label-date"], in: app)
         type("Founded", into: app.textFields["contact-label-date"])
         addContactField("Social profile", key: "social", value: "orchestra", in: app)
         let saveButton = app.buttons["Save"]
@@ -492,11 +510,13 @@ final class ContactTests: AppTestCase {
     func testRowsAreRemoved() {
         let app = launchContacts()
         edit("Ada Lovelace", in: app)
-        app.buttons["Add Phone"].click()
-        type("+49 30 23125 103", into: app.textFields.matching(identifier: "phone").element(boundBy: 2))
+        clickEditorControl(app.buttons["Add Phone"], in: app)
+        let third = app.textFields.matching(identifier: "phone").element(boundBy: 2)
+        revealEditorControl(third, in: app)
+        type("+49 30 23125 103", into: third)
         // The last one while the cursor is in it, and then the first one.
-        app.buttons.matching(identifier: "removePhone").element(boundBy: 2).click()
-        app.buttons.matching(identifier: "removePhone").element(boundBy: 0).click()
+        clickEditorControl(app.buttons.matching(identifier: "removePhone").element(boundBy: 2), in: app)
+        clickEditorControl(app.buttons.matching(identifier: "removePhone").element(boundBy: 0), in: app)
         XCTAssertEqual(app.textFields.matching(identifier: "phone").count, 1)
         save(in: app)
         select("Ada Lovelace", in: app)

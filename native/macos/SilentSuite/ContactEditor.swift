@@ -25,6 +25,7 @@ struct ContactEditor: View {
     @State private var isPhotoLost = false
     @FocusState private var isNameFocused: Bool
     @FocusState private var focusedDepartment: UUID?
+    @FocusState private var labelFocused: Bool
 
     init(model: AppModel, state: WindowState, target: EditorTarget) {
         self.target = target
@@ -76,134 +77,219 @@ struct ContactEditor: View {
         }
     }
 
-    /// The rows of phones, emails and addresses have no labels, so their fields say what they are for.
     private func fields(_ form: Binding<ContactForm>) -> some View {
-        Form {
-            Section {
-                HStack {
-                    ContactAvatar(name: form.wrappedValue.given + " " + form.wrappedValue.family,
-                                  photo: shownPhoto, size: 48, isGroup: form.wrappedValue.isGroup)
-                    if form.wrappedValue.isGroup, form.wrappedValue.given.isEmpty,
-                       form.wrappedValue.family.isEmpty, !form.wrappedValue.shownName.isEmpty {
-                        Text(form.wrappedValue.shownName).lineLimit(1)
+        ScrollViewReader { reader in
+            ScrollView {
+                // Keep every field mounted for the sheet's Tab loop, including offscreen rows.
+                VStack(alignment: .leading, spacing: 20) {
+                    photoFields(form.wrappedValue)
+                    nameFields(form)
+                    section(.phone, "Phone") {
+                        rows(form.phones, RowKind.phone, "removePhone") { row in
+                            TextField("Phone", text: row.value, prompt: Text("Phone"))
+                                .accessibilityIdentifier("phone")
+                                .contactInput()
+                        }
+                        add("Add Phone") { form.wrappedValue.addPhone() }
                     }
-                    Spacer()
-                    Button("Choose Photo…") { isChoosingPhoto = true }
-                    if shownPhoto != nil {
-                        Button("Remove Photo") { photo = storedPhoto == nil ? .keep : .remove }
+                    section(.mail, "Email") {
+                        rows(form.emails, RowKind.place, "removeEmail") { row in
+                            TextField("Email", text: row.value, prompt: Text("Email"))
+                                .accessibilityIdentifier("email")
+                                .contactInput()
+                        }
+                        add("Add Email") { form.wrappedValue.addEmail() }
+                    }
+                    addressFields(form)
+                    workFields(form)
+                    bookField(form)
+                    section(.cake, "Personal") {
+                        BirthdayFields(form: form.birthday)
+                        TextField("Notes", text: form.notes, axis: .vertical)
+                            .lineLimit(3...8)
+                            .contactInput()
+                    }
+                    MoreContactFields(form: form)
+                    section(.tag, "Labels") {
+                        if !form.wrappedValue.labels.labels.isEmpty {
+                            EditableLabels(model: editor.model, form: form.labels)
+                        }
+                        LabelInput(model: editor.model, form: form.labels, focused: $labelFocused)
+                            .contactInput()
+                            .id("contact-labels")
+                            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+                                if labelFocused && height > 38 { reader.scrollTo("contact-labels", anchor: .bottom) }
+                            }
                     }
                 }
-                if isPhotoLost && photo == .keep {
-                    Text("The old photo cannot be kept.").foregroundStyle(.secondary)
+                .inter(.sm)
+                .foregroundStyle(Look.foreground)
+                .padding(16)
+            }
+        }
+    }
+
+    private func photoFields(_ form: ContactForm) -> some View {
+        VStack(spacing: 6) {
+            ContactAvatar(name: form.given + " " + form.family, photo: shownPhoto, size: 64,
+                          isGroup: form.isGroup, stored: details != nil)
+            if form.isGroup, form.given.isEmpty, form.family.isEmpty, !form.shownName.isEmpty {
+                Text(form.shownName).lineLimit(1)
+            }
+            HStack(spacing: 16) {
+                Button("Choose Photo…") { isChoosingPhoto = true }
+                if shownPhoto != nil {
+                    Button("Remove Photo") { photo = storedPhoto == nil ? .keep : .remove }
                 }
             }
-            Section {
-                TextField("Given Name", text: form.given)
-                    .focused($isNameFocused)
-                    .accessibilityIdentifier("title")
+            .buttonStyle(.borderless)
+            .inter(.xs, .medium)
+            .foregroundStyle(Look.primaryText)
+            if isPhotoLost && photo == .keep {
+                Text("The old photo cannot be kept.").foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func nameFields(_ form: Binding<ContactForm>) -> some View {
+        section(.user, "Name") {
+            TextField("Given Name", text: form.given)
+                .focused($isNameFocused)
+                .accessibilityIdentifier("title")
+                .contactInput()
+            HStack(spacing: 8) {
                 TextField("Middle name", text: form.middle)
                     .accessibilityIdentifier("middleName")
+                    .contactInput()
                 TextField("Family Name", text: form.family)
                     .accessibilityIdentifier("familyName")
-                TextField("Prefix", text: form.prefix)
-                TextField("Suffix", text: form.suffix)
+                    .contactInput()
             }
-            Section {
-                rows(form.phones, RowKind.phone, "removePhone") { row in
-                    TextField("Phone", text: row.value, prompt: Text("Phone")).accessibilityIdentifier("phone")
-                }
-                Button("Add Phone") { form.wrappedValue.addPhone() }
+            HStack(spacing: 8) {
+                TextField("Prefix", text: form.prefix).contactInput()
+                TextField("Suffix", text: form.suffix).contactInput()
             }
-            Section {
-                rows(form.emails, RowKind.place, "removeEmail") { row in
-                    TextField("Email", text: row.value, prompt: Text("Email")).accessibilityIdentifier("email")
-                }
-                Button("Add Email") { form.wrappedValue.addEmail() }
-            }
-            Section {
-                rows(form.addresses, RowKind.place, "removeAddress") { row in
-                    VStack {
-                        TextField("PO box", text: row.poBox, prompt: Text("PO box"))
-                            .accessibilityLabel("PO box")
-                            .accessibilityIdentifier("poBox")
-                        TextField("Street", text: row.street, prompt: Text("Street"), axis: .vertical)
-                        TextField("Address line 2", text: row.secondLine, prompt: Text("Address line 2"))
-                            .accessibilityLabel("Address line 2")
-                            .accessibilityIdentifier("secondLine")
-                        TextField("Postal Code", text: row.postalCode, prompt: Text("Postal Code"))
-                        TextField("City", text: row.city, prompt: Text("City"))
-                            .accessibilityIdentifier("city")
-                        TextField("State", text: row.region, prompt: Text("State"))
-                        TextField("Country", text: row.country, prompt: Text("Country"))
-                    }
-                }
-                Button("Add Address") { form.wrappedValue.addAddress() }
-            }
-            Section {
-                TextField("Company", text: form.company)
-                TextField("Job Title", text: form.jobTitle)
-                ForEach(form.departments) { department in
-                    HStack {
-                        TextField("Department", text: department.name, prompt: Text("Department"))
-                            .focused($focusedDepartment, equals: department.id)
-                            .accessibilityIdentifier("department")
-                        Button("Remove department", systemImage: "minus.circle") {
-                            form.departments.wrappedValue.removeAll { $0.id == department.id }
-                        }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
-                        .accessibilityIdentifier("removeDepartment")
-                    }
-                }
-                Button("Add department") {
-                    let department = ContactForm.Department()
-                    form.departments.wrappedValue.append(department)
-                    focusedDepartment = department.id
-                }
-            }
-            Section {
-                // The core cannot move a contact to another address book yet.
-                if let details {
-                    LabeledContent(
-                        "Address Book",
-                        value: editor.model.addressBooks.first { $0.id == details.draft.bookId }?.name ?? "")
-                } else {
-                    Picker("Address Book", selection: form.bookID) {
-                        ForEach(books, id: \.id) { Text($0.name).tag($0.id) }
-                    }
-                }
-            }
-            Section {
-                BirthdayFields(form: form.birthday)
-                TextField("Notes", text: form.notes, axis: .vertical)
-                    .lineLimit(3...8)
-            }
-            MoreContactFields(form: form)
-            Section { LabelsFields(model: editor.model, form: form.labels) }
         }
-        .formStyle(.grouped)
+    }
+
+    private func addressFields(_ form: Binding<ContactForm>) -> some View {
+        section(.mapPin, "Address") {
+            rows(form.addresses, RowKind.place, "removeAddress") { row in
+                VStack(spacing: 6) {
+                    TextField("PO box", text: row.poBox, prompt: Text("PO box"))
+                        .accessibilityLabel("PO box")
+                        .accessibilityIdentifier("poBox")
+                        .contactInput()
+                    TextField("Street", text: row.street, prompt: Text("Street"), axis: .vertical)
+                        .contactInput()
+                    TextField("Address line 2", text: row.secondLine, prompt: Text("Address line 2"))
+                        .accessibilityLabel("Address line 2")
+                        .accessibilityIdentifier("secondLine")
+                        .contactInput()
+                    HStack(spacing: 8) {
+                        TextField("Postal Code", text: row.postalCode).contactInput()
+                        TextField("City", text: row.city).accessibilityIdentifier("city").contactInput()
+                    }
+                    HStack(spacing: 8) {
+                        TextField("State", text: row.region).contactInput()
+                        TextField("Country", text: row.country).contactInput()
+                    }
+                }
+            }
+            add("Add Address") { form.wrappedValue.addAddress() }
+        }
+    }
+
+    private func workFields(_ form: Binding<ContactForm>) -> some View {
+        section(.building2, "Work") {
+            TextField("Company", text: form.company).contactInput()
+            TextField("Job Title", text: form.jobTitle).contactInput()
+            ForEach(form.departments) { department in
+                HStack(spacing: 8) {
+                    TextField("Department", text: department.name, prompt: Text("Department"))
+                        .focused($focusedDepartment, equals: department.id)
+                        .accessibilityIdentifier("department")
+                        .contactInput()
+                    IconButton(icon: .x, name: "Remove department", kind: .quiet, box: 24) {
+                        form.departments.wrappedValue.removeAll { $0.id == department.id }
+                    }
+                    .accessibilityIdentifier("removeDepartment")
+                }
+            }
+            add("Add department") {
+                let department = ContactForm.Department()
+                form.departments.wrappedValue.append(department)
+                focusedDepartment = department.id
+            }
+        }
+    }
+
+    @ViewBuilder private func bookField(_ form: Binding<ContactForm>) -> some View {
+        // The core cannot move a contact to another address book yet.
+        if let details {
+            LabeledContent("Address Book",
+                           value: editor.model.addressBooks.first { $0.id == details.draft.bookId }?.name ?? "")
+        } else {
+            Picker("Address Book", selection: form.bookID) {
+                ForEach(books, id: \.id) { Text($0.name).tag($0.id) }
+            }
+        }
+    }
+
+    private func section<Content: View>(_ icon: Lucide, _ title: LocalizedStringResource,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Icon(icon, 16)
+                Text(editor.window.language.text(title)).textCase(.uppercase).line(.xs, .medium)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .foregroundStyle(Look.muted)
+            .padding(.bottom, 2)
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 17)
+        .padding(.vertical, 13)
+        .panel(Look.surface, radius: 8)
+    }
+
+    private func add(_ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Icon(.plus, 12)
+                Text(title).line(.xs)
+            }
+            .foregroundStyle(Look.primaryText)
+            .frame(minHeight: 24)
+            .contentShape(.rect)
+            .focusMark()
+        }
+        .buttonStyle(Bare())
+        .accessibilityLabel(Text(title))
     }
 
     private func rows<Value>(_ rows: Binding<[ContactForm.Row<Value>]>, _ kinds: [String], _ remove: String,
                              @ViewBuilder field: @escaping (Binding<Value>) -> some View) -> some View {
         ForEach(rows) { row in
-            HStack(alignment: .firstTextBaseline) {
+            HStack(alignment: .top, spacing: 8) {
                 let kind = row.wrappedValue.value.kind
                 Picker("Kind", selection: row.value.kind) {
                     ForEach(kinds.contains(kind) ? kinds : [kind] + kinds, id: \.self) { kind in
-                        Text(RowKind.name(kind)).tag(kind)
+                        Text(kind == "cell" ? editor.window.language.string("Cell") : RowKind.name(kind)).tag(kind)
                     }
                 }
-                .fixedSize()
+                .labelsHidden()
+                .accessibilityLabel("Kind")
+                .frame(width: kinds == RowKind.phone ? 124 : 90, height: 34)
                 field(row.value)
-                Button("Remove", systemImage: "minus.circle") {
+                IconButton(icon: .x, name: "Remove", kind: .quiet, box: 24) {
                     rows.wrappedValue.removeAll { $0.id == row.id }
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
                 .accessibilityIdentifier(remove)
+                .frame(height: 34)
             }
-            .labelsHidden()
         }
     }
 
@@ -349,5 +435,16 @@ private struct BirthdayFields: View {
             }
         }
         .fixedSize()
+    }
+}
+
+extension View {
+    func contactInput() -> some View {
+        textFieldStyle(.plain)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .panel(Look.surface, radius: 6)
+            .focusMark(gap: 1, color: Look.focusRing)
     }
 }

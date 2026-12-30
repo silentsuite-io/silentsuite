@@ -58,7 +58,7 @@ struct MoreContactFields: View {
     }
 
     var body: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 20) {
             ForEach($form.more) { row in
                 field(row.value, id: row.id)
             }
@@ -87,11 +87,9 @@ struct MoreContactFields: View {
             HStack {
                 Text(title)
                 Spacer()
-                Button("Remove \(title)", systemImage: "minus.circle") {
+                IconButton(icon: .x, name: "Remove \(title)", kind: .quiet, box: 24) {
                     form.more.removeAll { $0.id == id }
                 }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
                 .accessibilityIdentifier("contact-remove-" + row.field)
             }
             if let choices = row.choices {
@@ -109,6 +107,7 @@ struct MoreContactFields: View {
             } else if row.field == "date" || row.field == "social" {
                 let label: LocalizedStringKey = row.field == "date" ? "Label" : "Social network"
                 TextField(label, text: binding.kind, prompt: Text(label))
+                    .contactInput()
                     .accessibilityIdentifier("contact-label-" + row.field)
             } else if !row.kind.isEmpty {
                 Text(row.kind).foregroundStyle(.secondary)
@@ -118,6 +117,7 @@ struct MoreContactFields: View {
                 .accessibilityLabel(Text(title))
                 .accessibilityIdentifier("contact-value-" + row.field)
                 .focused($focused, equals: id)
+                .contactInput()
             if row.field == "kind" && row.value.isEmpty {
                 Text("Enter “group” for a group contact.").font(.caption).foregroundStyle(.secondary)
             }
@@ -125,6 +125,5 @@ struct MoreContactFields: View {
                 Text(issue).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .textFieldStyle(.roundedBorder)
     }
 }
