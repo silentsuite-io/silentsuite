@@ -375,6 +375,9 @@ struct SignInView: View {
             }
             Button {
                 guard !isBusy, !reviewing, !showsSignup, !state.registering, !state.isAskingToQuit else { return }
+                // End field editing before a fast sign-in can replace the entire form
+                // and leave the system suggestion window over the next page.
+                focus = nil
                 isBusy = true
                 Task { await submit() }
             } label: {
@@ -483,7 +486,6 @@ struct SignInView: View {
         problem = nil
         do {
             if needsCode {
-                focus = nil
                 try await client.confirmTwoFactor(method: method, code: code)
                 await finish()
             } else {
