@@ -13,6 +13,8 @@ use crate::types::*;
 use crate::zones::{resolve_time_zone, wall_time_in_zone};
 use crate::Result;
 
+pub(crate) mod reminder;
+
 const TODO: &str = "VTODO";
 
 /// The editor has one clock, on the due date. Match DTSTART to its form
@@ -77,6 +79,7 @@ pub(crate) struct Task {
     /// False if a change could lose something.
     pub(crate) can_change: bool,
     pub(crate) alarms: Vec<Alarm>,
+    editable_alarm: Option<Component>,
     /// The task as an event, if it has alarms and a date.
     pub(crate) as_event: Option<Box<Event>>,
 }
@@ -107,6 +110,7 @@ impl Task {
     }
 
     fn of(component: &Component) -> Self {
+        let (reminder, editable_alarm) = reminder::read(component);
         let mut draft = TaskDraft {
             list_id: String::new(),
             title: String::new(),
@@ -119,6 +123,7 @@ impl Task {
             progress: TaskProgress::NeedsAction,
             percent: 0,
             labels: Vec::new(),
+            reminder,
         };
         let (mut start, mut due) = (None, None);
         let mut status = None;
@@ -173,6 +178,7 @@ impl Task {
             related,
             can_change: true,
             alarms: Vec::new(),
+            editable_alarm,
             as_event: None,
         }
     }
@@ -283,6 +289,7 @@ pub(crate) fn checked(mut draft: TaskDraft) -> Result<TaskDraft> {
             }
         }
     }
+    reminder::check(draft.reminder)?;
     if !(0..=100).contains(&draft.percent) {
         return Err(invalid("the percentage must be 0 to 100"));
     }
@@ -294,12 +301,29 @@ pub(crate) fn checked(mut draft: TaskDraft) -> Result<TaskDraft> {
 
 /// The content of a new task. `typed` is [`checked`].
 pub(crate) fn create(typed: &TaskDraft, stamp: &Stamp) -> Result<String> {
+    create_with_alarms(typed, stamp, None)
+}
+
+pub(crate) fn create_with_alarms(
+    typed: &TaskDraft,
+    stamp: &Stamp,
+    kept: Option<&str>,
+) -> Result<String> {
     let mut task = Component::new(TODO);
     task.add(format!("UID:{}", stamp.uid));
     for name in ["DTSTAMP", "CREATED"] {
         set_stamp(&mut task, name, stamp.now);
     }
     task.add("STATUS:NEEDS-ACTION".to_owned());
+    if let Some(text) = kept {
+        let original = Document::read(text, TODO)
+            .ok_or_else(|| unsupported("cannot recover the kept task alarms"))?;
+        // Copy the anchor with the alarms so removing a retained due time
+        // has the same effect as editing the original task.
+        if !original.main().inner("VALARM").is_empty() {
+            task.copy_from(original.main(), &["DUE"], "VALARM");
+        }
+    }
     write(Document::new(task), typed, stamp)
 }
 
@@ -361,9 +385,10 @@ fn write(mut document: Document, typed: &TaskDraft, stamp: &Stamp) -> Result<Str
     }
     let new_start = set_date(task, "DTSTART", before.start.as_ref(), typed.start.as_ref())?;
     let new_due = set_date(task, "DUE", before.due.as_ref(), typed.due.as_ref())?;
+    reminder::apply(task, &before, typed)?;
     set_stamp(task, "LAST-MODIFIED", stamp.now);
     if new_start || new_due {
-        drop_what_does_not_fit(&mut document, new_start);
+        drop_what_does_not_fit(&mut document, new_start, new_due);
     }
 
     let content = document.write();
@@ -461,7 +486,7 @@ impl DateForm {
 
 /// Leaves out what the new dates do not allow any more, as the web app does. A rule is about the
 /// start, so it stays when only the due date changes.
-fn drop_what_does_not_fit(document: &mut Document, new_start: bool) {
+fn drop_what_does_not_fit(document: &mut Document, new_start: bool, new_due: bool) {
     let task = document.main_mut();
     let start = task.property("DTSTART");
     let start = start.map(|start| DateForm::of(start.value, &start));
@@ -480,6 +505,11 @@ fn drop_what_does_not_fit(document: &mut Document, new_start: bool) {
     });
     let has_end = has_due || task.property("DURATION").is_some();
     task.retain_inner("VALARM", |alarm| {
+        // Due edits already handled the one editable reminder. Keep foreign
+        // alarms intact even when their due time was removed.
+        if new_due {
+            return true;
+        }
         let Some(trigger) = alarm.property("TRIGGER") else {
             return true;
         };
@@ -506,6 +536,23 @@ fn drop_what_does_not_fit(document: &mut Document, new_start: bool) {
     }
 }
 
+/// Another client may change just a description or a vendor field while
+/// keeping the same alarm offset. Its entire alarm takes precedence.
+pub(crate) fn fit_kept(typed: &mut TaskDraft, base: Option<&Task>, now: &Task) {
+    if let Some(base) = base {
+        fit(typed, &base.draft, &now.draft);
+        if base.draft.reminder == now.draft.reminder && base.editable_alarm == now.editable_alarm {
+            return;
+        }
+    }
+    typed.reminder = match now.draft.reminder {
+        TaskReminder::Before { .. } if !matches!(typed.due, Some(TaskDate::Timed { .. })) => {
+            TaskReminder::Imported
+        }
+        reminder => reminder,
+    };
+}
+
 /// Makes a kept draft fit the task as it is now. `base` is what the user had opened.
 pub(crate) fn fit(typed: &mut TaskDraft, base: &TaskDraft, now: &TaskDraft) {
     keep_change(&mut typed.title, &base.title, &now.title);
@@ -514,6 +561,14 @@ pub(crate) fn fit(typed: &mut TaskDraft, base: &TaskDraft, now: &TaskDraft) {
     keep_change(&mut typed.link, &base.link, &now.link);
     keep_change(&mut typed.start, &base.start, &now.start);
     keep_change(&mut typed.due, &base.due, &now.due);
+    if base.reminder != now.reminder {
+        typed.reminder = now.reminder;
+    } else if matches!(base.due, Some(TaskDate::Timed { .. }))
+        && !matches!(typed.due, Some(TaskDate::Timed { .. }))
+        && typed.reminder != TaskReminder::Imported
+    {
+        typed.reminder = TaskReminder::Off;
+    }
     keep_change(&mut typed.priority, &base.priority, &now.priority);
     keep_change(&mut typed.labels, &base.labels, &now.labels);
     // These two are one.

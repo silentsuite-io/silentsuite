@@ -529,6 +529,15 @@ pub struct TaskEntry {
     pub waiting: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TaskReminder {
+    Off,
+    /// Whole minutes before the due time. Zero means at the due time.
+    Before { minutes: i32 },
+    /// Keep the stored alarms unchanged.
+    Imported,
+}
+
 /// What the task editor shows and saves.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct TaskDraft {
@@ -544,6 +553,7 @@ pub struct TaskDraft {
     /// 0 to 100. The core makes it 100 for `Completed`, and at most 99 for everything else.
     pub percent: i32,
     pub labels: Vec<String>,
+    pub reminder: TaskReminder,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]

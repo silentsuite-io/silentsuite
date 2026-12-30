@@ -30,7 +30,12 @@ impl RealAccount {
         if !self.may_create(replaces)? {
             return Ok(self.conflict());
         }
-        let content = with_stamp(|stamp| task::create(&typed, stamp))?;
+        let open = self.opened()?;
+        let kept = replaces
+            .and_then(|id| open.queue.get(id))
+            .filter(|change| change.kind == Kind::Task)
+            .and_then(Change::left);
+        let content = with_stamp(|stamp| task::create_with_alarms(&typed, stamp, kept))?;
         self.save_new(Kind::Task, &typed.list_id, &typed.title, content, replaces)
     }
 
