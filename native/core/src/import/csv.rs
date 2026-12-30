@@ -96,28 +96,52 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
     let mut entries = Vec::new();
     let mut skipped = 0;
     let mut output = 0;
-    while input.peek().is_some() {
-        let Some(row) = record(&mut input) else {
+    let mut rows = std::iter::from_fn(|| {
+        input.peek()?;
+        Some(record(&mut input))
+    })
+    .filter(|row| {
+        row.as_ref()
+            .is_none_or(|r| r.iter().any(|s| !s.trim().is_empty()))
+    })
+    .map(|row| row.filter(|r| r.len() == header.len()))
+    .peekable();
+    while let Some(row) = rows.next() {
+        let Some(row) = row else {
             skipped += 1;
             continue;
         };
-        if row.iter().all(|field| field.trim().is_empty()) {
-            continue;
-        }
-        if row.len() != header.len() {
-            skipped += 1;
-            continue;
-        }
         let [title, kind, notes, priority, date, zone] =
             indices.map(|index| index.map_or("", |i| row[i].as_str()));
-        if kind.trim().eq_ignore_ascii_case("section") {
+        if ["section", "meta", "note"]
+            .iter()
+            .any(|value| kind.trim().eq_ignore_ascii_case(value))
+        {
             continue;
+        }
+        // Consume only adjacent comments before deriving the task's import identity.
+        // A malformed row also ends the group, so comments cannot cross a skipped task.
+        let mut description = indices[2].map(|_| notes.to_owned());
+        if let (Some(kind), Some(content)) = (indices[1], indices[0]) {
+            while let Some(Some(comment)) = rows.next_if(|next| {
+                next.as_ref()
+                    .is_some_and(|r| r[kind].trim().eq_ignore_ascii_case("note"))
+            }) {
+                if comment[content].is_empty() {
+                    continue;
+                }
+                let text = description.get_or_insert_with(String::new);
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&comment[content]);
+            }
         }
         let done = kind.trim().eq_ignore_ascii_case("completed");
         let Some(item) = task(
             title,
             done,
-            indices[2].map(|_| notes),
+            description.as_deref(),
             priority.trim(),
             date.trim(),
             zone.trim(),
@@ -321,6 +345,36 @@ mod tests {
     }
 
     #[test]
+    fn comments_are_part_of_the_web_import_identity() {
+        let csv = "TYPE,CONTENT\nnote,Orphan\ntask,Milk\nnote,First\n\nNOTE,Second\n";
+        let (items, skipped) = tasks(csv.as_bytes());
+        assert_eq!((items.len(), skipped), (1, 0));
+        let saved = copy_calendar(&items[0].content, true, "assigned").unwrap();
+        assert_eq!(Task::read(&saved).unwrap().draft.notes, "First\n\nSecond");
+        assert_eq!(
+            items[0].csv_hash.as_deref(),
+            Some("c345dfd3e2bf7c9dc6d166f45c80a4aba3abcb52fb7ee86c675e4375ffdd46b3")
+        );
+    }
+
+    #[test]
+    fn comments_do_not_cross_sections_metadata_or_invalid_tasks() {
+        let csv = concat!(
+            "TYPE,CONTENT,DESCRIPTION\n",
+            "completed,Order,Two\nnote,\"Call, then buy\",\n",
+            "section,Later,\nnote,Orphan,\n",
+            "task,Next,\nmeta,Layout,\nnote,Orphan,\n",
+            "task,Last,\ntask,Incomplete\nnote,Orphan,\n",
+        );
+        let (items, skipped) = tasks(csv.as_bytes());
+        assert_eq!((items.len(), skipped), (3, 1));
+        for (item, expected) in items.iter().zip(["Two\n\nCall, then buy", "", ""]) {
+            let saved = copy_calendar(&item.content, true, "assigned").unwrap();
+            assert_eq!(Task::read(&saved).unwrap().draft.notes, expected);
+        }
+    }
+
+    #[test]
     fn multiline_todoist_export_round_trips_as_one_task_per_row() {
         let csv = concat!(
             "TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT\n",
@@ -380,7 +434,13 @@ mod tests {
 
     #[test]
     fn recurring_phrases_keep_the_task_without_a_guessed_due_date() {
-        for phrase in ["every! 3 days", "daily", "after 3 days", "jeden Tag"] {
+        for phrase in [
+            "every! 3 days",
+            "daily",
+            "after 3 days",
+            "jeden Tag",
+            "every january 31",
+        ] {
             let csv = format!("CONTENT,DATE\nMilk,{phrase}");
             let (items, skipped) = tasks(csv.as_bytes());
             assert_eq!((items.len(), skipped), (1, 0));
