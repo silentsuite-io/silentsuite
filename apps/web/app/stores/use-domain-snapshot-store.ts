@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 
 /** Domains whose server snapshot is written into a UI store that exports read. */
-export type SnapshotDomain = 'calendar' | 'tasks' | 'contacts'
+export type SnapshotDomain = 'calendar' | 'tasks' | 'contacts' | 'notes'
 
 interface DomainSnapshotState {
   /** Account epoch in which each domain's loaded server snapshot last reached its UI store. */
@@ -13,7 +13,7 @@ interface DomainSnapshotState {
 
 /**
  * Records that a domain's loaded server snapshot has been written into its UI
- * store (tasks, contacts or calendar). `domainLoadState` turns 'loaded' when the
+ * store (tasks, contacts, notes or calendar). `domainLoadState` turns 'loaded' when the
  * server read finishes, before the decrypted items reach those stores, so code
  * that serializes the store arrays needs both. Cache hydration never marks a
  * domain. Marks are tied to the account epoch, so an account switch voids them.

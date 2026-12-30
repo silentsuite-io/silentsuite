@@ -1,11 +1,15 @@
 'use client'
 
 import dynamic from 'next/dynamic'
+import { OpeningRoute } from '@/app/components/android-opening'
 import { ProtectedRoute } from '@/app/components/protected-route'
-import { AndroidDomainRoute, AndroidHomePolicy } from '@/app/components/android-home-policy'
+import { AndroidDomainRoute, AndroidHomePolicy, AndroidPageReady } from '@/app/components/android-home-policy'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 
-const AuthenticatedShell = dynamic(() => import('./authenticated-shell'), { ssr: false })
+const AuthenticatedShell = dynamic(() => import('./authenticated-shell'), {
+  ssr: false,
+  loading: () => isAndroidBundle ? <OpeningRoute /> : null,
+})
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -13,7 +17,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       {isAndroidBundle
         ? (
           <AndroidHomePolicy>
-            <AuthenticatedShell><AndroidDomainRoute>{children}</AndroidDomainRoute></AuthenticatedShell>
+            <AuthenticatedShell>
+              <AndroidDomainRoute>
+                <AndroidPageReady>{children}</AndroidPageReady>
+              </AndroidDomainRoute>
+            </AuthenticatedShell>
           </AndroidHomePolicy>
         )
         : <AuthenticatedShell>{children}</AuthenticatedShell>}

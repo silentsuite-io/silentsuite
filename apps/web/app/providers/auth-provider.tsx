@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { AndroidOpening } from '@/app/components/android-opening'
 import { BrandName } from '@/app/components/brand-name'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
@@ -40,7 +42,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     restoreSession()
       // iOS restore already checked access. Don't delay offline launch with a second network timeout.
-      .then(() => isIOSStore ? undefined : fetchSubscription())
+      .then(() => {
+        if (isIOSStore) return
+        if (isAndroidBundle) {
+          const state = useAuthStore.getState()
+          // No plan to check after sign-out. Offline admission already has
+          // its own proof and expiry, so don't wait out a second timeout.
+          if (!state.isAuthenticated) return
+          if (state.isDegraded()) { void fetchSubscription(); return }
+        }
+        // An unknown plan allows writes. Keep editors behind this first read.
+        return fetchSubscription()
+      })
       .finally(() => setIsInitialized(true))
   }, [restoreSession, fetchSubscription])
 
@@ -80,6 +93,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [retryUser, isInitialized, retryBillingConnection])
 
+  if (isAndroidBundle) return <AndroidOpening pending={!isInitialized}>{children}</AndroidOpening>
   if (!isInitialized) {
     return <LoadingSpinner />
   }

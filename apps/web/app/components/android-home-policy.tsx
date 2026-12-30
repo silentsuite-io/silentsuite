@@ -5,6 +5,9 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { acceptGuideOffer } from '@/app/lib/android-guide-offer'
 import { usePathname, useRouter } from 'next/navigation'
 import { AndroidOfflineAccount } from './protected-route'
+import { LoadedPage, Opening } from './android-add-intent'
+import { OpeningContent, OpeningFrame } from './android-opening'
+import { isSnapshotApplied, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { AndroidSystemSync } from './system-sync-page'
 import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
@@ -24,6 +27,7 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 export function AndroidHomePolicy({ children }: { children: ReactNode }) {
   const t = useTranslations('AndroidSettings')
   const router = useRouter()
+  const opening = useContext(Opening)
   const offline = useContext(AndroidOfflineAccount)
   const path = usePathname()
   const [openingGuide, setOpeningGuide] = useState(false)
@@ -186,6 +190,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       })
   }, [ready, visible, initialized, notesVisible, fingerprint])
 
+  if (opening && !ready && !failed && !openingGuide) return <OpeningFrame path={path} navigate={href => router.push(href)} />
   if (!ready || (openingGuide && !failed)) return (
     <div className="p-6 text-sm text-[rgb(var(--foreground))]">
       <p role="status">{failed ? t('settingsLoadFailed') : t('loadingSettings')}</p>
@@ -197,9 +202,21 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
 
 export function AndroidDomainRoute({ children }: { children: ReactNode }) {
   const visible = useAndroidPresentation()
-  const domain = androidPageDomain(usePathname())
+  const path = usePathname()
+  const domain = androidPageDomain(path)
   // Keep the tab, but never mount the web editor or grant its data store access in system mode.
-  return domain && !visible[domain]
-    ? <AndroidSystemSync key={`${getAccountEpoch()}-${domain}`} type={domain} />
-    : children
+  if (domain && !visible[domain]) return <AndroidSystemSync key={`${getAccountEpoch()}-${domain}`} type={domain} />
+  return children
+}
+
+export function AndroidPageReady({ children }: { children: ReactNode }) {
+  const path = usePathname()
+  const domain = androidPageDomain(path)
+  const page = path.replace(/\/$/, '') === '/notes' ? 'notes' : domain
+  const applied = useDomainSnapshotStore(s => !!page && isSnapshotApplied(s.appliedEpoch, page))
+  const loading = useEtebaseStore(s => page && !s.isInitialized && !s.restoreBlocked && s.domainLoadState[page] !== 'failed')
+  const loaded = useEtebaseStore(s => page && s.domainLoadState[page] === 'loaded')
+
+  if (loading && !applied) return <OpeningContent key={path} path={path} />
+  return <LoadedPage.Provider value={loaded && applied ? path : null}>{children}</LoadedPage.Provider>
 }
