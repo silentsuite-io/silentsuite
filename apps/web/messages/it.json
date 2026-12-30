@@ -493,7 +493,7 @@
   "SignupPayment": {
     "planName": "{plan, select, early {piano Early Adopter} other {piano Standard}}",
     "guarantee": "Garanzia di rimborso di 14 giorni dal tuo primo pagamento. Scrivi a info@silentsuite.io per ricevere il rimborso completo.",
-    "refund30": "Rimborso completo entro 30 giorni, senza domande.",
+    "refund30": "Rimborso completo possibile entro 30 giorni, senza domande.",
     "refundWindow": "{days, plural, one {Rimborso possibile entro # giorno.} other {Rimborso possibile entro # giorni.}}",
     "noRenewal": "Nessun rinnovo automatico.",
     "autoRenews": "Si rinnova automaticamente a {amount} all’anno. Puoi disdire quando vuoi.",

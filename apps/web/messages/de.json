@@ -590,7 +590,7 @@
     "cancelTooLate": "Diese Zahlung ist schon bestätigt und kann hier nicht mehr storniert werden. Bleib hier, um mit ihr fortzufahren.",
     "cancelWait": "Zu viele Versuche. Warte {minutes, plural, one {# Minute} other {# Minuten}} und storniere dann erneut. Diese Zahlung ist noch aktiv. Starte keine weitere Zahlung.",
     "titleSettled": "Zahlung abgeschlossen",
-    "titleUnknown": "Freigabe der Zahlung nicht bestätigt",
+    "titleUnknown": "Nicht bestätigt, ob die Zahlung aufgehoben ist",
     "titleNoDetails": "Keine Daten zum Fortsetzen der Zahlung",
     "titleTimeout": "Zahlungsstatus noch nicht bestätigt",
     "titleContinue": "Setze deine bestehende Zahlung fort",
