@@ -161,13 +161,22 @@ internal class CustomServerTransport(
 
     private fun bind(id: String, reply: JavaScriptReplyProxy) {
         val load = documentLoad()
-        val admission = if (load != null && currentRow()) CustomServerHome.admit(context, row, bundle) else null
-        if (load == null || admission == null) return post(reply, id, "error") { put("code", REFUSED) }
-        bound = Bound(load, admission)
-        post(reply, id, "bound") {
-            put("server", admission.server.base.toString())
-            put("username", admission.username)
-            put("pubkey", CustomServerProtocol.encodeChunk(admission.pubkey))
+        if (load == null || !currentRow()) return post(reply, id, "error") { put("code", REFUSED) }
+        scope.launch {
+            val admission = try {
+                withContext(Dispatchers.IO) { CustomServerHome.admit(context, row, bundle) }
+            } catch (_: IOException) {
+                // The session can't be opened right now. The page asks again every second for a while.
+                return@launch
+            }
+            if (closed || documentLoad() != load) return@launch
+            if (admission == null || !currentRow()) return@launch post(reply, id, "error") { put("code", REFUSED) }
+            bound = Bound(load, admission)
+            post(reply, id, "bound") {
+                put("server", admission.server.base.toString())
+                put("username", admission.username)
+                put("pubkey", CustomServerProtocol.encodeChunk(admission.pubkey))
+            }
         }
     }
 
@@ -176,15 +185,20 @@ internal class CustomServerTransport(
 
     private fun adopt(id: String, reply: JavaScriptReplyProxy) {
         val bound = current()
-        val seed = if (bound != null && resumed && seededLoad != bound.load && onStartPage() && vacant(id))
-            CustomServerHome.admit(context, row, bundle)?.takeIf { it.sameAccount(bound.admission) }
-                ?.let { CustomServerHome.seed(it) }?.toByteArray(Charsets.US_ASCII)
-        else null
-        if (bound == null || seed == null) return post(reply, id, "error") { put("code", REFUSED) }
+        if (bound == null || !resumed || seededLoad == bound.load || !onStartPage() || !vacant(id))
+            return post(reply, id, "error") { put("code", REFUSED) }
         seededLoad = bound.load
         val exchange = Exchange(id, bound, reply)
         calls[id] = exchange
         exchange.job = start(exchange) {
+            val seed = runCatching { CustomServerHome.admit(context, row, bundle) }.getOrNull()
+                ?.takeIf { it.sameAccount(bound.admission) }
+                ?.let { CustomServerHome.seed(it) }?.toByteArray(Charsets.US_ASCII)
+            if (seed == null) {
+                // Nothing was handed over, so this document may ask again.
+                withContext(Dispatchers.Main) { if (seededLoad == bound.load) seededLoad = -1 }
+                return@start end(exchange, REFUSED)
+            }
             answer(exchange, 200, null, null, Buffer().write(seed))
         }
     }

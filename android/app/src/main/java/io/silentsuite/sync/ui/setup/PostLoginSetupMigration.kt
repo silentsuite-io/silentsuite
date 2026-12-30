@@ -10,6 +10,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.SealedText
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginStartupOutcome.Phase
@@ -87,7 +88,8 @@ object PostLoginSetupMigration {
             if (uri == null || !uri.isAbsolute || uri.host.isNullOrBlank() || uri.scheme !in setOf("http", "https"))
                 return PostLoginSetupState.RECOVERY_REQUIRED
         }
-        return if (sessionParses(row.session, row.uri)) PostLoginSetupState.COMPLETE else PostLoginSetupState.RECOVERY_REQUIRED
+        // Only a session that parsed is ever sealed.
+        return if (SealedText.isSealed(row.session) || sessionParses(row.session, row.uri)) PostLoginSetupState.COMPLETE else PostLoginSetupState.RECOVERY_REQUIRED
     }
 
     /** Returns false unless every row is durably classified (or durably recovery-recorded). */

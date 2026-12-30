@@ -69,6 +69,8 @@ class SessionRenewalTest {
     private class Store(var session: String?, var grant: String?) : SessionStore {
         @Volatile var pending = false
         override val lockKey = "test-" + UUID.randomUUID()
+        var storable = true
+        override fun ready() = storable
         override fun read() = if (pending) null else session?.let { s -> SessionBlob.token(s)?.let { SessionPair(s, it, grant) } }
         override fun writeGrant(value: String?) = true.also { grant = value }
         var afterSessionWrite: () -> Unit = {}
@@ -192,6 +194,16 @@ class SessionRenewalTest {
         }
         assertNull(store.grant)
         assertEquals(t1, SessionBlob.token(store.session!!))
+    }
+
+    @Test
+    fun aRenewalThatCouldNotBeStoredIsNeverAskedFor() {
+        val store = Store(blob(t1), SessionGrant.encode(t1, g1)).apply { storable = false }
+        val server = rotating()
+        assertTrue(runCatching { call(client(store, server), t1).close() }.exceptionOrNull() is IOException)
+        assertEquals("the server keeps the stored session", 0, server.refreshes.get())
+        assertEquals(t1, SessionBlob.token(store.session!!))
+        assertEquals(SessionGrant.encode(t1, g1), store.grant)
     }
 
     @Test

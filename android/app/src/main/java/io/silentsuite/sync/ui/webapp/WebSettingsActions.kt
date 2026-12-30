@@ -96,7 +96,11 @@ internal class WebSettingsActions(
     private val reminders = ReminderBridge(activity, profile)
     fun invalidateReminders() = reminders.invalidate()
     /** The account's session for its own empty web home, or null. Shared rows only. */
+    /** Off the main thread, like [sharedRowSession]. */
     fun adoptSession(row: ExactAccountIdentity): String? = sharedRowSession(activity, row)
+
+    /** The empty home can't get the row's session because this phone lost it: sign in again for that row. */
+    fun recoverSession(row: ExactAccountIdentity) = SignInAgain.recoverShared(activity, row)
 
     fun revokeReminders(row: ExactAccountIdentity) {
         reminders.invalidate()
@@ -1192,7 +1196,7 @@ internal class WebSettingsActions(
 /** Fits the Settings channel's reply limit with room for the envelope. */
 /**
  * The shared session a web sign-in row holds, for a view whose profile is already bound to that exact
- * row (the web home's channel, or the probe host), or null. Shared rows only.
+ * row (the web home's channel, or the probe host), or null. Shared rows only. Asks the key store: off the main thread.
  */
 internal fun sharedRowSession(context: android.content.Context, row: ExactAccountIdentity): String? = runCatching {
     val manager = AccountManager.get(context)
@@ -1207,7 +1211,7 @@ internal fun sharedRowSession(context: android.content.Context, row: ExactAccoun
     // The caller has already bound its view's profile to the exact row.
     if (!io.silentsuite.sync.ui.setup.SharedSessionRows.allowsAdopt(evidence, profileBoundToRow = true, pageHasSession = false))
         return@runCatching null
-    manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)?.takeIf { it.length <= ADOPT_SESSION_CHARS }
+    io.silentsuite.sync.SavedSignIn.peek(manager, account, AccountSettings.KEY_ETEBASE_SESSION)?.takeIf { it.length <= ADOPT_SESSION_CHARS }
 }.getOrNull()
 
 private const val ADOPT_SESSION_CHARS = 7000

@@ -231,8 +231,8 @@ internal object RefreshHost {
             if (replies != null || !TOKEN.matches(token)) return refuse()
             val lease = admission.redeem(token, binding()) { current() } ?: return refuse()
             replies = reply
-            val session = sharedRowSession(context, row) ?: return refuse()
             scope.launch {
+                val session = withContext(Dispatchers.IO) { sharedRowSession(context, row) } ?: return@launch refuse()
                 val (binding, reminders) = withContext(ReminderDelivery.writer) {
                     runCatching { WebOfflineBinding.read(context, profile) }.getOrNull() to reminderRevisions()
                 }

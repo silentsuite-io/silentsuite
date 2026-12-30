@@ -311,7 +311,7 @@ class OwnServerWebAppTest {
         requireNotNull(manager.getUserData(account, AccountSettings.KEY_CREATION_ID)))
 
     private fun session(account: Account): String =
-        requireNotNull(manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION))
+        requireNotNull(AccountSettings(context, account).etebaseSession)
 
     /** Android's client with the certificate chosen now. */
     private fun <T> online(block: (OkHttpClient) -> T): T =

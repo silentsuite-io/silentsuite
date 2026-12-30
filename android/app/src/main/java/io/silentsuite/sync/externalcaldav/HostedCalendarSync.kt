@@ -21,6 +21,7 @@ import io.silentsuite.sync.SessionRenewal
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.SavedSignIn
 import io.silentsuite.sync.clearPendingUploads
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.resource.LocalEvent
@@ -141,7 +142,7 @@ internal object HostedCalendarSync {
         val binding = binding(manager, account, generation, origin.toString(), username)
         val current = SyncRunGuard(context, account, generation) {
             // A renewal keeps the row and generation; a sign-in replacement still stops the run.
-            guard.mayWrite() && SessionRenewal.sameSession(session, settings.etebaseSession) && settings.uri?.toString()?.toHttpUrlOrNull() == principal &&
+            guard.mayWrite() && SessionRenewal.sameSession(session, SavedSignIn.peek(manager, account, AccountSettings.KEY_ETEBASE_SESSION)) && settings.uri?.toString()?.toHttpUrlOrNull() == principal &&
                 settings.username() == username
         }
         HttpClient.Builder(context, settings, interactiveCertificates = false, networkLogging = false).build().use { http ->

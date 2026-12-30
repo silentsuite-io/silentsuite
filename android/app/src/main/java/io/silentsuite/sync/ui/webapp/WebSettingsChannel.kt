@@ -15,9 +15,11 @@ import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
 import io.silentsuite.sync.ui.importlocal.ImportGuide
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.InputStream
 import java.io.SequenceInputStream
@@ -60,6 +62,7 @@ internal class WebSettingsChannel(
     private var closed = false
     private var contactsWriterObserver: Job? = null
     private var adoptedLoad = -1L
+    private var recoveredLoad = -1L
 
     private lateinit var scope: CoroutineScope
     @Volatile private var guideRevision = 0L
@@ -272,17 +275,24 @@ internal class WebSettingsChannel(
         // See SharedSessionRows.allowsAdopt; this never replaces a session the page holds.
         if (request?.operation == Operation.adoptSession) {
             val load = document?.load
-            val session = if (load != null && resumed && loads.get() == load && adoptedLoad != load &&
-                path(view.url) == bundle.startPath && isShippedPage(view.url, documentPaths) && currentRow())
-                if (upgradeSession != null) {
-                    // Login only asks after startup restore found no remembered session.
-                    upgradeSession.invoke(false)
-                    null
-                } else actions.adoptSession(row)
-            else null
-            if (session == null || load == null) return send(reply, id, error = Error.UNAVAILABLE)
+            fun admitted() = !closed && resumed && loads.get() == load && path(view.url) == bundle.startPath &&
+                isShippedPage(view.url, documentPaths) && currentRow()
+            if (load == null || adoptedLoad == load || !admitted()) return send(reply, id, error = Error.UNAVAILABLE)
+            if (upgradeSession != null) {
+                // Login only asks after startup restore found no remembered session.
+                upgradeSession.invoke(false)
+                return send(reply, id, error = Error.UNAVAILABLE)
+            }
             adoptedLoad = load
-            send(reply, id, JSONObject().put("session", session))
+            scope.launch {
+                val session = withContext(Dispatchers.IO) { actions.adoptSession(row) }
+                if (session != null && admitted()) return@launch send(reply, id, JSONObject().put("session", session))
+                // Nothing was handed over, so this document may ask again.
+                if (adoptedLoad == load) adoptedLoad = -1
+                send(reply, id, error = Error.UNAVAILABLE)
+                // Once per document: leaving that screen must not open it again.
+                if (session == null && admitted() && recoveredLoad != load && actions.recoverSession(row)) recoveredLoad = load
+            }
             return
         }
         val route = path(view.url)
