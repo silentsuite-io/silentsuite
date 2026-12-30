@@ -51,7 +51,7 @@ export function copyTask<T extends Identified>(task: T, copies: Map<string, stri
   const remap = (line: string) => {
     const relation = /^(RELATED-TO(?:;(?:"[^"]*"|[^":])*)?:)(.*)$/i.exec(line)
     if (!relation) return line
-    const target = copies.get(relation[2]!.replace(/\\([\\;,])/g, '$1'))
+    const target = copies.get(relation[2]!)
     return target ? relation[1] + target : line
   }
   return {
