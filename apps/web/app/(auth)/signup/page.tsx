@@ -342,6 +342,11 @@ function isHostedSignupRefusal(err: unknown): boolean {
   return err instanceof Error && err.name === 'HostedSignupRefusedError'
 }
 
+/** Billing refused the email proof, which lasts 15 minutes. Only a new email link can continue. */
+function isEmailProofRefusal(err: unknown): boolean {
+  return isBillingProblem(err, 400, 'invalid-request')
+}
+
 /** The store's ExistingAccountPasswordError: the earlier account's password is needed. */
 function isExistingAccountPasswordError(err: unknown): err is Error {
   return err instanceof Error && err.name === 'ExistingAccountPasswordError'
@@ -352,6 +357,8 @@ type UnfinishedCheckoutPanel = {
   result: Exclude<UnfinishedSignupCheckout, { state: 'none' }>
   /** Where the person returns when the panel closes. */
   returnView: PlanView
+  /** A release reply was lost, so this predecessor may already be released. */
+  releaseUnconfirmed?: true
 }
 const UNFINISHED_NEEDS_SUPPORT = { contractVersion: 2, state: 'needs-support' } as const
 
@@ -2339,6 +2346,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         const quote = offerQuoteRef.current
         if (!(quote && await quote) && !await loadAnnualOffer(email)) return
       } catch (err) {
+        if (isEmailProofRefusal(err)) { setSignupNeedsVerification(true); return }
         if (mountedRef.current) setProvisionError(err instanceof Error ? err.message : 'Premium is unavailable right now. Try again or continue for free.')
         return
       } finally {
@@ -2422,6 +2430,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         return
       }
       setUnfinishedCheckout(null)
+      if (isEmailProofRefusal(err)) { setSignupNeedsVerification(true); return }
       setProvisionError('The earlier payment could not be checked. Try again in a moment.')
       setPlanView(returnView)
     }
@@ -2455,12 +2464,17 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       } else if (isBillingProblem(err, 409, 'unfinished-checkout-needs-support')
         || (err instanceof BillingResponseError && err.billingStatus === 404)) {
         setUnfinishedCheckout({ result: UNFINISHED_NEEDS_SUPPORT, returnView: current.returnView })
+      } else if (isEmailProofRefusal(err)) {
+        setUnfinishedCheckout(null)
+        setSignupNeedsVerification(true)
       } else {
         // Only a typed Billing refusal proves nothing was released. A lost or
         // unreadable reply may hide a release: keep the predecessor so a retry
-        // replays the same idempotent release.
-        const refused = err instanceof BillingResponseError && err.billingProblemType !== null
+        // replays the same idempotent release. A later refusal covers only its
+        // own request, so the outcome stays unconfirmed.
+        const refused = !current.releaseUnconfirmed && err instanceof BillingResponseError && err.billingProblemType !== null
           && (err.billingStatus < 500 || isBillingProblem(err, 503, 'provider-unavailable'))
+        if (!refused) setUnfinishedCheckout({ ...current, releaseUnconfirmed: true })
         setUnfinishedError(refused
           ? 'The earlier payment was not cancelled. Try again in a moment.'
           : "Couldn't confirm whether the earlier payment was cancelled. Try again.")
@@ -2579,6 +2593,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         await showUnfinishedCheckout('cards')
         return
       }
+      if (isEmailProofRefusal(err)) { setSignupNeedsVerification(true); return }
       const message = err instanceof Error ? err.message : 'Failed to set up your account'
       setProvisionError(message)
     } finally {
@@ -2705,7 +2720,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         await showUnfinishedCheckout('method')
         return
       }
-      if (isHostedSignupRefusal(err)) { setSignupNeedsVerification(true); return }
+      if (isHostedSignupRefusal(err) || (!claim && isEmailProofRefusal(err))) { setSignupNeedsVerification(true); return }
       if (isExistingAccountPasswordError(err)) { returnToPasswordStep(err.message); return }
       setProvisionError(claim ? describePaymentStartError(err) : err instanceof Error ? err.message : 'Failed to set up your account')
       // A reserved claim keeps its retry surface; a failed reservation returns to the methods.
@@ -2768,7 +2783,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         await showUnfinishedCheckout('method')
         return
       }
-      if (isHostedSignupRefusal(err)) { setSignupNeedsVerification(true); return }
+      if (isHostedSignupRefusal(err) || (!claim && isEmailProofRefusal(err))) { setSignupNeedsVerification(true); return }
       if (isExistingAccountPasswordError(err)) { returnToPasswordStep(err.message); return }
       setProvisionError(claim ? describePaymentStartError(err) : err instanceof Error ? err.message : 'Failed to start crypto checkout')
       if (claim) setPlanView('confirm')
