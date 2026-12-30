@@ -125,7 +125,7 @@ def snapshot(grantId):
         # Published busy time plus booked slots from any of the owner's shares.
         busy = served_busy(grant, [source_uid for source_uid, _ in tokens], now) if is_fresh else []
         return {
-            "mode": grant.mode,
+            "ownerId": grant.owner_id, "mode": grant.mode,
             "accessLevel": grant.access_level,
             "fresh": is_fresh,
             "zone": grant.zone,
@@ -159,7 +159,7 @@ def full_snapshot(grant):
     if not live_sources(grant.owner_id).filter(pk=grant.source_id).exists():
         return None
     return {
-        "mode": grant.mode,
+        "ownerId": grant.owner_id, "mode": grant.mode,
         "fresh": is_fresh,
         "zone": grant.zone,
         "kinds": [kind for _, kind in source_specs(grant)],

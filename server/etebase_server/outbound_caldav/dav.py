@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
-from threading import BoundedSemaphore
+from threading import Lock
 from unicodedata import normalize
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -67,7 +67,29 @@ DISPLAY = {"busy": "Busy", "bookings": "Bookings"}
 WAIT_SECONDS = 10
 POLL_SECONDS = 0.2
 BODY_TIMEOUT_SECONDS = 5
-WAITERS = BoundedSemaphore(8)
+
+
+class WriteSlots:
+    """Bound waiting requests per process, leaving room for other owners and shares."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.active = []
+
+    def acquire(self, owner, grant):
+        with self.lock:
+            if (len(self.active) >= 8 or self.active.count((owner, grant)) >= 2
+                    or sum(key == owner for key, _ in self.active) >= 3):
+                return False
+            self.active.append((owner, grant))
+            return True
+
+    def release(self, owner, grant):
+        with self.lock:
+            self.active.remove((owner, grant))
+
+
+WAITERS = WriteSlots()
 
 _ETAG = re.compile(r'"([!#-~]+)"')
 _BASIC_PART = re.compile(r"[!-~]{1,128}")
@@ -281,7 +303,8 @@ async def _write(request: Request, scope: Scope, target: Target) -> Response:
         uid = await run_in_threadpool(representation.uid, target.name, content, booking=target.collection == "bookings")
         if not uid:
             raise DavError(403, valid_object)
-    if not WAITERS.acquire(blocking=False):
+    owner = scope.snapshot.get("ownerId", scope.grant_id)
+    if not WAITERS.acquire(owner, scope.grant_id):
         return Response(status_code=503, headers=RETRY)
     try:
         wall_deadline = datetime.now(UTC) + timedelta(seconds=WAIT_SECONDS)
@@ -312,7 +335,7 @@ async def _write(request: Request, scope: Scope, target: Target) -> Response:
         result = await run_in_threadpool(scope.store.result, scope.grant_id, intent_id, expire=True)
         return _http_write_result(result)
     finally:
-        WAITERS.release()
+        WAITERS.release(owner, scope.grant_id)
 
 
 def _busy_resource(identifier: str, first: datetime, last: datetime) -> Resource:

@@ -679,3 +679,18 @@ def test_unknown_write_blocks_alias_after_row_disappears(auth, monkeypatch):
     assert "token" not in keys.unseal(source) and "intentHrefs" not in keys.unseal(source)
     assert Operation.objects.get().phase == "unknown"
     assert Resource.objects.get().removed_at is not None
+
+
+def test_slow_provider_stops_before_supervisor_and_reschedules(auth, monkeypatch):
+    test_control.active(auth)
+    ticket = worker.claim()
+
+    def slow(*args, guard, **kwargs):
+        monkeypatch.setattr(worker.time, "monotonic", lambda: ticket.start_before + 1)
+        guard()
+        pytest.fail("Started another exchange after the job budget")
+
+    monkeypatch.setattr(provider, "snapshot", slow)
+    worker.process(ticket)
+    job = Job.objects.get(pk=ticket.job_id)
+    assert job.lease_id is None and job.due_at > timezone.now() + timedelta(seconds=20)

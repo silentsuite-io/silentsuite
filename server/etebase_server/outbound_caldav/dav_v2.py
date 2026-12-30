@@ -177,7 +177,7 @@ def _windows(ics, zone, start, end, budget):
     if master is None or "EXRULE" in master.properties:
         raise ValueError
     if not _free(master):
-        excluded = replaced | dav_ical._date_list(master, "EXDATE", zone, parsed.zones)
+        excluded = replaced | dav_ical._date_list(master, "EXDATE", zone, parsed.zones, budget)
         for first, last in dav_ical._recurrences(master, zone, parsed.zones, start, end, budget):
             if first not in excluded:
                 yield first, last

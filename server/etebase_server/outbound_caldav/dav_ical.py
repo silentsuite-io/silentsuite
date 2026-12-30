@@ -436,11 +436,13 @@ def _zone_transitions(component: Component, year: int) -> list[tuple[datetime, t
 
 
 def _embedded_utc(component: Component, local: datetime) -> datetime:
-    if local.year not in component.offset_years:
+    # Without a yearly rule the full list of transitions is independent of the requested year.
+    year = local.year if any("RRULE" in child.properties for child in component.children) else 0
+    if year not in component.offset_years:
         if len(component.offset_years) >= 8:
             component.offset_years.pop(next(iter(component.offset_years)))
-        component.offset_years[local.year] = _zone_transitions(component, local.year)
-    ordered = component.offset_years[local.year]
+        component.offset_years[year] = _zone_transitions(component, local.year)
+    ordered = component.offset_years[year]
     offset = ordered[0][1][0]
     for instant, (before, after) in ordered:
         # In a fold use the first occurrence; in a gap use the offset before it.
@@ -556,10 +558,11 @@ def overlaps(first: datetime, last: datetime, start: datetime | None, end: datet
     return (start is None or start < last) and (end is None or first < end)
 
 
-def _date_list(event: Component, name: str, zone: tzinfo, zones: dict[str, Component]) -> set[datetime]:
+def _date_list(event: Component, name: str, zone: tzinfo, zones: dict[str, Component], budget: list[int]) -> set[datetime]:
     dates = set()
     for prop in event.properties.get(name, []):
         for value in prop.value.split(","):
+            _recurrence_limit(budget)
             candidate = Property(value, prop.params)
             dates.add(_resolved_utc(_date_value(candidate), candidate, zone, zones))
     return dates
@@ -736,7 +739,7 @@ def matches_time(
             return matched
         if "EXRULE" in master.properties:
             raise UnsupportedTimeFilter
-        excluded = replaced | _date_list(master, "EXDATE", zone, parsed.zones)
+        excluded = replaced | _date_list(master, "EXDATE", zone, parsed.zones, budget)
         for first, last in _recurrences(master, zone, parsed.zones, start, end, budget):
             if first not in excluded and overlaps(first, last, start, end):
                 return True
