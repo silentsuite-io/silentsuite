@@ -6,7 +6,7 @@ SilentSuite has its own Android app for end-to-end encrypted sync of your calend
 
 You can read and change everything in the app itself. It can also sync with Android's own calendar, contacts and task apps. Calendar apps that use Android's system calendar, such as Etar, Fossify Calendar, and KashCal, can display and edit your SilentSuite events.
 
-## Install
+## Android installation {#install}
 
 Since v0.5.16-beta the app requires **Android 10 (API 29) or newer**. Devices
 running Android 9 or older can stay on **v0.5.15-beta**, the last release that
