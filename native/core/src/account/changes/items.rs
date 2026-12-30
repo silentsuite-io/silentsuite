@@ -23,7 +23,8 @@ impl RealAccount {
         draft: TaskDraft,
         change_id: Option<&str>,
     ) -> Result<SaveResult> {
-        let typed = task::checked(draft)?;
+        let mut typed = task::checked(draft)?;
+        task::editor_dates(&mut typed, None, false)?;
         lock(&self.view).require_writable(Kind::Task, &typed.list_id)?;
         let replaces = self.replaced(change_id)?;
         if !self.may_create(replaces)? {
@@ -40,11 +41,13 @@ impl RealAccount {
         draft: TaskDraft,
         change_id: Option<&str>,
     ) -> Result<SaveResult> {
-        let typed = task::checked(draft)?;
+        let mut typed = task::checked(draft)?;
         let Some(target) = self.target(Kind::Task, task_id, revision, change_id)? else {
             return Ok(self.conflict());
         };
         self.require_same(&target, &typed.list_id)?;
+        let old = Task::read(&target.opened.text).ok_or(CoreError::NotFound)?;
+        task::editor_dates(&mut typed, Some(&old.draft), old.repeats)?;
         self.save_task(target, &typed)
     }
 
