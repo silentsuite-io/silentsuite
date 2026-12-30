@@ -1,5 +1,6 @@
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { StrictMode } from 'react'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import SignupPage from '../page'
 import PendingPaymentPage from '../pending-payment/page'

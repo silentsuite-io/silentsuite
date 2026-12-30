@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import SignupPage from '../page'
 import PendingPaymentPage from '../pending-payment/page'
 import AuthLayout from '../../layout'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 vi.mock('@/app/lib/hosted-referrals', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/hosted-referrals')>(),
@@ -83,7 +83,7 @@ it.each(['provider', 'request', 'changed-owner'] as const)('does not retire sign
 
 it.each(['Escape', 'Stay'] as const)('contains Tab and Shift+Tab across auth-layout siblings and restores invoking focus on %s', async dismissal => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(open))))
-  renderWithIntl(<AuthLayout><PendingPaymentPage /></AuthLayout>)
+  render(<AuthLayout><PendingPaymentPage /></AuthLayout>)
   const terms = await screen.findByRole('link', { name: 'Terms and Conditions' })
   const back = await screen.findByRole('button', { name: 'Back' })
   back.focus(); fireEvent.click(back)

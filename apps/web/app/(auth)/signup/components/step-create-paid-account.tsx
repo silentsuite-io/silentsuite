@@ -1,6 +1,7 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useTranslations } from 'next-intl'
+import { useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -8,14 +9,16 @@ import { Check, Eye, EyeOff } from 'lucide-react'
 import { Button, Input } from '@silentsuite/ui'
 import { isMfaLoginCancelled } from '@/app/lib/mfa'
 
-const paidAccountSchema = z
+type SignupTranslator = ReturnType<typeof useTranslations<'SignupSteps'>>
+
+const accountSchema = (t: SignupTranslator) => z
   .object({
     password: z
       .string()
-      .min(8, 'Password must be at least 8 characters')
-      .regex(/[A-Z]/, 'Must contain an uppercase letter')
-      .regex(/[a-z]/, 'Must contain a lowercase letter')
-      .regex(/[0-9]/, 'Must contain a number'),
+      .min(8, t('passwordLength'))
+      .regex(/[A-Z]/, t('passwordUpper'))
+      .regex(/[a-z]/, t('passwordLower'))
+      .regex(/[0-9]/, t('passwordNumber')),
     confirmPassword: z.string(),
   })
   .refine((data) => data.password === data.confirmPassword, {
@@ -23,14 +26,14 @@ const paidAccountSchema = z
     path: ['confirmPassword'],
   })
 
-export type PaidAccountFormData = z.infer<typeof paidAccountSchema>
+export type PaidAccountFormData = z.infer<ReturnType<typeof accountSchema>>
 
-function PasswordStrength({ password }: { password: string }) {
+function PasswordStrength({ password, t }: { password: string; t: SignupTranslator }) {
   const checks = [
-    { label: 'At least 8 characters', met: password.length >= 8 },
-    { label: 'Uppercase letter', met: /[A-Z]/.test(password) },
-    { label: 'Lowercase letter', met: /[a-z]/.test(password) },
-    { label: 'Number', met: /[0-9]/.test(password) },
+    { label: t('length'), met: password.length >= 8 },
+    { label: t('upper'), met: /[A-Z]/.test(password) },
+    { label: t('lower'), met: /[a-z]/.test(password) },
+    { label: t('number'), met: /[0-9]/.test(password) },
   ]
   const metCount = checks.filter((c) => c.met).length
 
@@ -95,6 +98,8 @@ export function StepCreatePaidAccount({
   /** The plan is chosen on its own screen after this one; nothing is created here. */
   planNext?: boolean
 }) {
+  const t = useTranslations('SignupSteps')
+  const paidAccountSchema = useMemo(() => accountSchema(t), [t])
   const passwordOnly = continuation === 'verified-no-card' || accountReady
   const [acknowledged, setAcknowledged] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(initialError ?? null)
@@ -115,15 +120,26 @@ export function StepCreatePaidAccount({
   })
   const password = watch('password', '')
 
+  function submitLabel() {
+    if (continuation === 'verified-no-card') {
+      if (isSubmitting) return t('loading')
+      if (planNext) return t('continue')
+      if (free) return t('create')
+      return premiumUpfront ? 'Continue to payment methods' : 'Continue to trial options'
+    }
+    if (accountReady) return isSubmitting ? 'Signing in...' : 'Sign in and continue'
+    return isSubmitting ? 'Creating account...' : 'Create account and continue'
+  }
+
   return (
     <div className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300 motion-reduce:animate-none">
       <div className="space-y-2 text-center">
         <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">
-          {continuation === 'verified-no-card' ? 'Choose your password' : accountReady ? 'Enter your password' : 'Create your account'}
+          {continuation === 'verified-no-card' ? t('choosePassword') : accountReady ? 'Enter your password' : 'Create your account'}
         </h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {continuation === 'verified-no-card'
-            ? free !== false || premiumUpfront ? <>Your email is verified. Choose a password for {email}.</>
+            ? free !== false || premiumUpfront ? t('verified', { email })
               : <>Your email is verified. Choose a password, then select a trial or payment option for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span>.</>
             : accountReady
             ? <>Your account is already created. Enter the password you chose for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span> to continue.</>
@@ -142,7 +158,7 @@ export function StepCreatePaidAccount({
           const values = passwordOnly ? { ...data, confirmPassword: data.password } : data
           await onNext(values)
         } catch (err) {
-          if (!isMfaLoginCancelled(err)) setSubmitError(err instanceof Error ? err.message : 'Could not create account. Please try again.')
+          if (!isMfaLoginCancelled(err)) setSubmitError(err instanceof Error ? err.message : t('failed'))
         } finally {
           submittingRef.current = false
           setIsSubmitting(false)
@@ -155,7 +171,7 @@ export function StepCreatePaidAccount({
 
         <div className="space-y-2">
           <label htmlFor="paid-signup-password" className="block text-sm font-medium text-[rgb(var(--foreground))]/80">
-            Password
+            {t('password')}
           </label>
           <div className="relative">
             <Input
@@ -169,7 +185,7 @@ export function StepCreatePaidAccount({
             />
             <button
               type="button"
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-label={showPassword ? t('hide') : t('show')}
               aria-pressed={showPassword}
               aria-controls="paid-signup-password"
               onClick={() => setShowPassword(!showPassword)}
@@ -179,10 +195,10 @@ export function StepCreatePaidAccount({
             </button>
           </div>
           <p id="paid-signup-password-hint" className="text-xs text-[rgb(var(--muted))]">
-            {free ? 'Store your password in a password manager.' : <>We can&apos;t reset this password. If you lose it, your data can&apos;t be recovered. Store it in a password manager.</>}
+            {free ? t('store') : <>We can&apos;t reset this password. If you lose it, your data can&apos;t be recovered. Store it in a password manager.</>}
           </p>
           {errors.password && <p id="paid-signup-password-error" role="alert" className="text-xs text-red-400">{errors.password.message}</p>}
-          <PasswordStrength password={password} />
+          <PasswordStrength password={password} t={t} />
         </div>
 
         {!passwordOnly && <div className="space-y-2">
@@ -209,7 +225,7 @@ export function StepCreatePaidAccount({
         {free && <label className="flex items-start gap-3 text-sm">
           <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600" checked={acknowledged}
             onChange={event => setAcknowledged(event.target.checked)} />
-          I understand that SilentSuite cannot recover my password. If I lose it, I lose access to my encrypted data.
+          {t('acknowledge')}
         </label>}
         {free === null && <div role="alert" className="space-y-2 text-sm">
           <p>We couldn’t check whether Free signup is available. Try again.</p>
@@ -221,7 +237,7 @@ export function StepCreatePaidAccount({
           }}>Retry Free availability</Button>
         </div>}
         {free !== null && <Button type="submit" disabled={!isValid || isSubmitting || (free && !acknowledged)} className="w-full">
-          {isSubmitting ? (continuation === 'verified-no-card' ? 'Loading…' : accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? (planNext ? 'Continue' : free ? 'Create account' : premiumUpfront ? 'Continue to payment methods' : 'Continue to trial options') : accountReady ? 'Sign in and continue' : 'Create account and continue'}
+          {submitLabel()}
         </Button>}
       </form>
     </div>
