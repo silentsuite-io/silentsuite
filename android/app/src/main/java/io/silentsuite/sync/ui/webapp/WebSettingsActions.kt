@@ -217,6 +217,7 @@ internal class WebSettingsActions(
         androidSettings: Boolean,
         allowed: () -> Boolean,
         syncReport: Boolean = false,
+        opening: Boolean = false,
         complete: (JSONObject?, WebSettingsProtocol.Error?) -> Unit,
     ) {
         fun done(success: Boolean = true) = complete(null, if (success) null else WebSettingsProtocol.Error.FAILED)
@@ -386,8 +387,8 @@ internal class WebSettingsActions(
                     if (home == null) respond(null)
                     else activity.lifecycleScope.launch {
                         val binding = withContext(Dispatchers.IO) { WebOfflineBinding.read(activity, home) }
-                        startNotesInWebHome(row) { canSwitchNotes() && WebHome.canOpen(activity, row) }
-                        val unsynced = withContext(Dispatchers.IO) { hasUnsyncedNotes(row) }
+                        if (!opening) startNotesInWebHome(row) { canSwitchNotes() && WebHome.canOpen(activity, row) }
+                        val unsynced = !opening && withContext(Dispatchers.IO) { hasUnsyncedNotes(row) }
                         respond(binding?.takeIf {
                             WebHome.canOpen(activity, row) && WebCalendar.get().enabledProfile(row) == home
                         }, unsynced)

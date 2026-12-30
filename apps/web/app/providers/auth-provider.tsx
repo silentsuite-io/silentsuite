@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { AndroidOpening } from '@/app/components/android-opening'
-import { WorkspaceOpening } from '@/app/components/workspace-opening'
+import { OpeningOwner, WorkspaceOpening } from '@/app/components/workspace-opening'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { useAuthStore, watchSignedOutElsewhere } from '@/app/stores/use-auth-store'
@@ -17,11 +17,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // A subscription read can succeed while the restored user still lacks a confirmed identity.
   const retryUser = useAuthStore((s) => s.isAuthenticated && (s.isDegraded() || (s.user?.planId === 'unknown' && !s.user.email)) ? s.user : null)
   const desktopCheckAt = useAuthStore((s) => s.desktopCheckAt)
+  const [openingOwner, setOpeningOwner] = useState<string | null>(null)
   const [isInitialized, setIsInitialized] = useState(false)
   const retryTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
-    restoreSession()
+    restoreSession(setOpeningOwner)
       // iOS restore already checked access. Don't delay offline launch with a second network timeout.
       .then(() => {
         if (isIOSStore) return
@@ -74,10 +75,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [retryUser, isInitialized, retryBillingConnection])
 
-  if (isAndroidBundle) return <AndroidOpening pending={!isInitialized}>{children}</AndroidOpening>
-  if (!isInitialized) {
-    return <WorkspaceOpening />
-  }
-
-  return <>{children}</>
+  return <OpeningOwner.Provider value={isInitialized ? null : openingOwner}>
+    {isAndroidBundle ? <AndroidOpening pending={!isInitialized}>{children}</AndroidOpening>
+      : isInitialized ? children : <WorkspaceOpening />}
+  </OpeningOwner.Provider>
 }

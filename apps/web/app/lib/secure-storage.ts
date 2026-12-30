@@ -51,6 +51,7 @@ interface StoredSessionSnapshot {
   key: unknown
   owner: unknown
   identity: unknown
+  consent?: ReplicaOptIn
   replica?: PurposeKey
 }
 
@@ -214,8 +215,9 @@ async function readStoredSnapshotNow(includeReplica = false): Promise<StoredSess
     const key = store.get(SESSION_WRAP_KEY)
     const owner = store.get(SESSION_OWNER_KEY)
     const identity = store.get(SESSION_IDENTITY_KEY)
+    const consent = includeReplica ? store.get(REPLICA_OPT_IN) : null
     const replica = includeReplica ? store.get(REPLICA_KEY) : null
-    tx.oncomplete = () => resolve({ record: record.result, key: key.result, owner: owner.result, identity: identity.result, replica: replica?.result })
+    tx.oncomplete = () => resolve({ record: record.result, key: key.result, owner: owner.result, identity: identity.result, replica: replica?.result, consent: consent?.result })
     tx.onerror = () => reject(tx.error)
     tx.onabort = () => reject(tx.error)
   })
@@ -259,6 +261,30 @@ type ReplicaOptIn = Omit<PurposeKey, 'key' | 'expires'>
 function samePrincipal(entry: ReplicaOptIn, owner: string | null, identity: SessionIdentity | null) {
   return entry.v === 1 && entry.owner === owner && !!identity && entry.identity?.id === identity.id
     && entry.identity.loginVersion === identity.loginVersion && entry.identity.username === identity.username
+}
+
+async function usableReplica(entry: PurposeKey, androidBinding?: string): Promise<PurposeKey> {
+  if (!androidBinding) return entry
+  const encoder = new TextEncoder()
+  const key = await crypto.subtle.deriveKey({
+    name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(androidBinding),
+    info: encoder.encode('android-replica-v1/' + entry.generation),
+  }, entry.key, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  return { ...entry, key }
+}
+
+// The opening agenda has no authenticated store yet. Read the device record
+// and opt-in together without changing session scope or renewing either key.
+export async function openingReplica(owner: string, generation: string, profile: string, binding?: string) {
+  await durableQueue
+  const { record, key, identity, replica, consent, owner: storedOwner } = await readStoredSnapshotNow(true)
+  if (owner !== storedOwner || !isWrappedSession(record) || isReplacedSession(record) || !isSessionIdentity(identity)
+    || !replica || !consent || !samePrincipal(replica, owner, identity) || !samePrincipal(consent, owner, identity)
+    || replica.generation !== generation || consent.generation !== generation || offlineGeneration() !== generation
+    || replica.profile !== profile || consent.profile !== profile || consent.server !== replica.server
+    || replica.key?.extractable !== false || replica.key.algorithm.name !== (binding ? 'HKDF' : 'AES-GCM')) return null
+  const session = await storedPlaintext(record, key)
+  return session ? { session, entry: await usableReplica(replica, binding) } : null
 }
 
 // An offline launch has no live account yet. Check the wrapped session and
@@ -379,22 +405,13 @@ export async function devicePurposeKey(
   // A non-extractable WebCrypto key alone can travel with a copied profile.
   // Persist only HKDF material on Android. The other input comes from the
   // current native account row and an installation nonce outside WebView.
-  async function usable(entry: PurposeKey): Promise<PurposeKey> {
-    if (!androidBinding) return entry
-    const encoder = new TextEncoder()
-    const key = await crypto.subtle.deriveKey({
-      name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(androidBinding),
-      info: encoder.encode('android-replica-v1/' + entry.generation),
-    }, entry.key, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
-    return { ...entry, key }
-  }
   const key = purpose === REPLICA_KEY && !create ? null
     : androidBinding ? await crypto.subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), 'HKDF', false, ['deriveKey'])
     : await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
   const fresh: PurposeKey | null = key && {
     v: 1, generation: create?.generation ?? crypto.randomUUID(), owner, server, profile, identity, expires, key,
   }
-  const names = create && fresh ? await create.prepare(androidBinding ? await usable(fresh) : fresh) : null
+  const names = create && fresh ? await create.prepare(androidBinding ? await usableReplica(fresh, androidBinding) : fresh) : null
   let stale: string | null = null
   let rebuild = true
   let entry: PurposeKey | null = null
@@ -480,7 +497,7 @@ export async function devicePurposeKey(
   }
   if (!entry || !valid()) return null
   if (!androidBinding) return entry
-  const result = await usable(entry)
+  const result = await usableReplica(entry, androidBinding)
   return valid() ? result : null
 }
 

@@ -3,7 +3,7 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { OpeningRows, OpeningStatus } from './workspace-opening'
+import { OpeningBody, OpeningStatus } from './workspace-opening'
 import { Menu } from 'lucide-react'
 import { createIntent, Opening, type Intent } from './android-add-intent'
 import { androidBoundAccount } from '@/app/lib/android-bundle'
@@ -92,7 +92,7 @@ export function OpeningContent({ path }: { path: string }) {
     '/contacts/': t('ContactsWorkspace.newContact'), '/notes/': t('Notes.newNote'),
   }[path]
   return <>
-    <OpeningRows />
+    <OpeningBody calendar={path === '/calendar/'} />
     {label && intent && <MobileAddButton label={label} disabled={queued} onClick={() => {
       intent.current = createIntent(path)
       setQueued(!!intent.current)

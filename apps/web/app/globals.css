@@ -1430,3 +1430,5 @@ div:has(> main[data-android-shell] [data-opening]) > header .workspace-actions {
   16%, 32% { opacity: .76; }
   24% { opacity: .96; }
 }
+
+div:has(> [data-opening-agenda]) > header .workspace-status { visibility: hidden; }

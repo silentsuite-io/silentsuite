@@ -263,7 +263,7 @@ interface AuthState {
   logout: () => Promise<void>
   invalidateAndroidSession: () => Promise<void>
   refreshSession: () => Promise<boolean>
-  restoreSession: () => Promise<void>
+  restoreSession: (onOpening?: (owner: string | null) => void) => Promise<void>
   fetchSubscription: () => Promise<void>
   /** Starts the shared refresh once the trial-end instant passes; false if already claimed. */
   claimTrialExpiryRefresh: (trialEndsAt: string) => boolean
@@ -3908,7 +3908,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  restoreSession: async () => {
+  restoreSession: async (onOpening) => {
     if (isDesktopBundle) { await restoreDesktopSession(set); return }
     // Changes kept at a session end are deleted 30 days later, at the next start, with the record
     // that the session ended (#1267).
@@ -3975,7 +3975,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Each request below, and the body read that follows it, has its own deadline.
     let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
-      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal)
+      // Only a cold, remembered hosted restore may read the saved agenda.
+      // Sign-in, retries and tab-only sessions never acquire this capability.
+      const marker = onOpening && !originalUser && getSessionScope() === null ? readHostedValidationMarker() : null
+      const opening = marker?.rememberDevice && reminderDeadline(marker.userId) && offlineGeneration() ? onOpening : undefined
+      if (opening && marker) opening(marker.userId)
+      const close = opening ? () => opening(null) : undefined
+      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal, close).finally(() => close?.())
 
       // Three total requests; only this exact transient problem retries.
       for (let attempt = 1; ; attempt += 1) {

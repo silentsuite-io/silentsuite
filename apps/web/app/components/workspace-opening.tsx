@@ -1,8 +1,18 @@
 'use client'
 
+import { createContext, useContext, lazy, Suspense } from 'react'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { browserDataNavItems, settingsNavItem } from './navigation-items'
+
+export const OpeningOwner = createContext<string | null>(null)
+const Agenda = lazy(() => import('./opening-agenda').then(module => ({ default: module.OpeningAgenda })))
+
+export function OpeningBody({ calendar }: { calendar: boolean }) {
+  const owner = useContext(OpeningOwner)
+  if (!owner || !calendar) return <OpeningRows />
+  return <Suspense fallback={<OpeningRows />}><Agenda key={owner} owner={owner} /></Suspense>
+}
 
 export function OpeningStatus() {
   const t = useTranslations('SharedChrome')
@@ -33,6 +43,6 @@ export function WorkspaceOpening() {
       <h1 className="shrink-0 text-sm font-semibold">{page ? t(page.labelKey) : 'SilentSuite'}</h1>
       <OpeningStatus />
     </header>
-    <OpeningRows />
+    <OpeningBody calendar={page?.href === '/calendar'} />
   </div>
 }

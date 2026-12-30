@@ -12,7 +12,7 @@ async function revoked(response: Response) {
   return problem?.type === 'https://api.silentsuite.io/errors/session-revoked' && problem.status === 401
 }
 
-export function refreshHostedSession(current: () => boolean, signal?: AbortSignal) {
+export function refreshHostedSession(current: () => boolean, signal?: AbortSignal, onDenied?: () => void) {
   return withSessionLock(async () => {
     const refresh = () => {
       if (!current()) throw new Error('Session changed')
@@ -27,6 +27,7 @@ export function refreshHostedSession(current: () => boolean, signal?: AbortSigna
       })
     }
     const first = await refresh()
+    if (!first.ok) onDenied?.()
     if (!await revoked(first)) return { response: first, revoked: false }
     // A delayed rejection can belong to the cookie before a password change.
     const response = await refresh()
