@@ -1,6 +1,6 @@
 'use client'
 
-import { Component, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react'
+import { Component, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import { useTranslations } from 'next-intl'
 import { NotePreviewPending } from './NotePreviewPending'
@@ -120,6 +120,20 @@ const TASK_BOX ='relative mr-1.5 inline-block h-3.5 w-3.5 rounded-sm border alig
 const TASK_BOX_CLASS = `${TASK_BOX} border-[rgb(var(--muted))]`
 const TASK_BOX_CHECKED_CLASS = `${TASK_BOX} border-emerald-600 bg-emerald-600 after:absolute after:left-[4px] after:top-[1px] after:h-2 after:w-1 after:rotate-45 after:border-b-2 after:border-r-2 after:border-white after:content-['']`
 
+// The source offset of a task item's checkbox character (the space or x inside
+// the brackets), handed from the list item, whose node carries a source
+// position, to the checkbox inside it, whose node does not. Null outside a
+// task item, and for a nested item the inner item's offset wins.
+const TaskCheckboxOffset = createContext<number | null>(null)
+
+const TASK_MARKER = /^(?:[-*+]|\d{1,9}[.)])[ \t]+\[([ xX])\]/
+
+function taskCheckboxOffset(content: string, itemStart: number | undefined): number | null {
+  if (itemStart === undefined) return null
+  const marker = TASK_MARKER.exec(content.slice(itemStart, itemStart + 32))
+  return marker ? itemStart + marker[0].length - 2 : null
+}
+
 // The Markdown parser takes time quadratic in how deeply a body nests lists and
 // quotes: measured in Node 22, 15 s for 10,000 `- ` markers on one line (20 KB)
 // and 92 s for 20,000 (40 KB), and the same again for a body that nests by
@@ -186,24 +200,63 @@ function nestsTooDeep(content: string): boolean {
  * renders as its text, so no `href=""` link back into the app remains. The only
  * plugins are remark-gfm and `remarkNotesProfile`, which narrows it to the profile.
  *
- * A task list checkbox is a picture (a `span`, hidden from assistive technology)
- * plus visually hidden state text, not an `<input>`: the preview holds no form
- * control, so nothing in it can toggle or write the note.
+ * A task list checkbox is a real checkbox only when the caller hands over
+ * `onToggleTask`, which the page does only for a note this account may write:
+ * toggling flips the one character inside the brackets in the source and the
+ * caller saves the result through the same path as a typed edit. Without it
+ * (a read-only note) the box is a picture (a `span`, hidden from assistive
+ * technology) plus visually hidden state text, so nothing in the preview can
+ * toggle or write the note. The checkbox's name is one fixed string, since
+ * the profile allows no note text in an attribute.
  *
  * Images are never rendered as elements. A note body is private, so an
  * `![](https://tracker/pixel.png)` in one must not tell a remote host that the
  * note was opened — no `<img>` reaches the DOM at all, in hosted and
  * self-hosted builds alike, and there is no click-to-load path around it.
  */
+export interface NoteMarkdownPreviewProps {
+  content: string
+  /**
+   * Called with the whole body after a task checkbox is toggled in the
+   * preview. Omit for a read-only note: the boxes then stay pictures.
+   */
+  onToggleTask?: (nextContent: string) => void
+}
+
 export function NoteMarkdownPreview({
   content,
+  onToggleTask,
   createWorker = createNoteMarkdownWorker,
-}: {
-  content: string
+}: NoteMarkdownPreviewProps & {
   /** Makes the time-budget worker; tests pass a stand-in, since jsdom has no Worker. */
   createWorker?: ProbeWorkerFactory
 }) {
   const t = useTranslations('Notes')
+  // A toggled body differs from the one on screen in one task-mark character,
+  // so it parses exactly as fast and the verdict carries over. Without this
+  // the new body goes back through the worker probe, the preview blanks to
+  // its pending box, and the checkbox that had focus is unmounted.
+  const handleToggleTask = onToggleTask
+    ? (next: string) => {
+        // The editor holds the body with LF line endings and hands that form
+        // back when it applies the toggle, so remember and hand over the LF
+        // form here too. Remembering the CRLF form would leave the body that
+        // comes back unknown to the probe: the preview would blank to its
+        // pending box and the checkbox that had focus would be unmounted.
+        const lf = next.replace(/\r\n?/g, '\n')
+        if (notePreviewWasOk(content)) rememberNotePreviewOk(lf, getAccountEpoch())
+        else if (notePreviewFormatAnyway(content) === 'chosen') {
+          rememberNotePreviewFormatAnyway(lf, getAccountEpoch())
+        }
+        onToggleTask(lf)
+      }
+    : undefined
+  // The component map must keep its identity across bodies: a new map is a
+  // new component type to React, which remounts the whole preview and drops
+  // focus from the checkbox just toggled. The map reads the current body and
+  // handler through this ref instead of closing over them.
+  const latest = useRef({ content, handleToggleTask })
+  latest.current = { content, handleToggleTask }
   const components = useMemo<Components>(
     () => ({
       // Links open in a new tab so a note can never navigate the app away.
@@ -226,18 +279,8 @@ export function NoteMarkdownPreview({
         )
       },
       // Only a task list item produces an input: raw HTML never becomes an element.
-      // The box is a picture. Its state is visually hidden text read just before
-      // the item's own text ("Not checked, buy milk"), so each item is told apart
-      // without putting note text into an attribute.
       input: ({ checked }) => (
-        <>
-          <span
-            aria-hidden="true"
-            data-task={checked === true ? 'checked' : 'unchecked'}
-            className={checked === true ? TASK_BOX_CHECKED_CLASS : TASK_BOX_CLASS}
-          />
-          <span className="sr-only select-none">{`${checked === true ? t('taskChecked') : t('taskNotChecked')},`}</span>
-        </>
+        <TaskCheckbox checked={checked === true} content={latest.current.content} onToggleTask={latest.current.handleToggleTask} />
       ),
       // A list whose items show no marker is not announced as a list by WebKit
       // unless it says so, so a task list says it.
@@ -247,9 +290,20 @@ export function NoteMarkdownPreview({
           {children}
         </ol>
       ),
-      li: ({ className, children }) => (
-        <li className={className?.split(' ').includes('task-list-item') ? 'list-none' : undefined}>{children}</li>
-      ),
+      li: ({ node, className, children }) => {
+        const task = className?.split(' ').includes('task-list-item') ?? false
+        return (
+          <li className={task ? 'list-none' : undefined}>
+            {task ? (
+              <TaskCheckboxOffset.Provider value={taskCheckboxOffset(latest.current.content, node?.position?.start.offset)}>
+                {children}
+              </TaskCheckboxOffset.Provider>
+            ) : (
+              children
+            )}
+          </li>
+        )
+      },
       table: ({ node: _node, children }) => <TableBox>{children}</TableBox>,
       pre: ({ node: _node, children }) => <CodeBlock>{children}</CodeBlock>,
       th: ({ style, children }) => (
@@ -266,6 +320,53 @@ export function NoteMarkdownPreview({
   }
   if (nestsTooDeep(content)) return <PlainText content={content} />
   return <TimedMarkdown content={content} components={components} createWorker={createWorker} />
+}
+
+// One task list box. With a toggle handler and a known source offset it is a
+// real checkbox: changing it flips the character inside the brackets and
+// hands the caller the new body to save. The drawn box keeps the read-only
+// picture's size; an invisible margin around it makes the touch target
+// bigger without moving the item's text. The margin stays short above and
+// below (about 22 px tall in all) so it fits the row spacing: a taller one
+// would reach into the neighbouring rows, and a tap just below one box
+// would tick the next task instead. Without a handler, or if the offset
+// cannot be found in the source, it stays the picture: its state is visually
+// hidden text read just before the item's own text ("Not checked, buy milk"),
+// so each item is told apart without putting note text into an attribute.
+function TaskCheckbox({
+  checked,
+  content,
+  onToggleTask,
+}: {
+  checked: boolean
+  content: string
+  onToggleTask?: (nextContent: string) => void
+}) {
+  const t = useTranslations('Notes')
+  const offset = useContext(TaskCheckboxOffset)
+  const mark = offset === null ? undefined : content[offset]
+  if (!onToggleTask || offset === null || (mark !== ' ' && mark !== 'x' && mark !== 'X')) {
+    return (
+      <>
+        <span
+          aria-hidden="true"
+          data-task={checked ? 'checked' : 'unchecked'}
+          className={checked ? TASK_BOX_CHECKED_CLASS : TASK_BOX_CLASS}
+        />
+        <span className="sr-only select-none">{`${checked ? t('taskChecked') : t('taskNotChecked')},`}</span>
+      </>
+    )
+  }
+  return (
+    <input
+      type="checkbox"
+      checked={checked}
+      aria-label={t('taskToggle')}
+      data-task={checked ? 'checked' : 'unchecked'}
+      onChange={() => onToggleTask(`${content.slice(0, offset)}${checked ? ' ' : 'x'}${content.slice(offset + 1)}`)}
+      className={`${checked ? TASK_BOX_CHECKED_CLASS : TASK_BOX_CLASS} appearance-none cursor-pointer before:absolute before:-inset-y-[5px] before:-left-[13px] before:-right-[6px] before:content-[''] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-1`}
+    />
+  )
 }
 
 // The page's one Web Worker. It runs the same parse as the page (see

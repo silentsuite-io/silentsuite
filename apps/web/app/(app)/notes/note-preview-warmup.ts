@@ -2,9 +2,10 @@
 // after a note has opened, so the first Preview finds both already fetched. No note text is involved.
 
 import type { ComponentType } from 'react'
+import type { NoteMarkdownPreviewProps } from './NoteMarkdownPreview'
 
 let started = false
-let loaded: ComponentType<{ content: string }> | null = null
+let loaded: ComponentType<NoteMarkdownPreviewProps> | null = null
 
 // Browsers without requestIdleCallback (Safari) wait this long after the note opens instead.
 const FALLBACK_DELAY_MS = 500
@@ -43,7 +44,7 @@ export function scheduleNotePreviewWarmup(): () => void {
  * which a `next/dynamic` component does on its first render even when its code is already here: React then
  * shows the loading placeholder for at least 300 ms before it reveals the answer.
  */
-export function loadedNotePreview(): ComponentType<{ content: string }> | null {
+export function loadedNotePreview(): ComponentType<NoteMarkdownPreviewProps> | null {
   return loaded
 }
 

@@ -55,6 +55,18 @@ interface MarkdownEditorProps {
    * the start of the text.
    */
   focusRequest?: number
+  /**
+   * A change made on this device outside the editor, such as a task ticked in
+   * the preview. The editor applies it itself with a normal dispatch, so it
+   * lands in the undo history as its own step and is reported through
+   * onChange like a typed edit. Handing it over through `value` instead would
+   * read as text from outside and start the undo history afresh. The id grows
+   * with each request, and each request is applied once: a request present
+   * when the editor mounts (its code loads after the page, so a tick can come
+   * first) is applied then. A request that arrives while the editor is
+   * read-only is dropped.
+   */
+  editRequest?: { id: number; value: string } | null
 }
 
 /**
@@ -1154,6 +1166,7 @@ export function MarkdownEditor({
   ariaDescribedBy,
   onRefusedInput,
   focusRequest = 0,
+  editRequest = null,
 }: MarkdownEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
@@ -1258,6 +1271,41 @@ export function MarkdownEditor({
     view.dispatch({ selection: { anchor: 0 }, scrollIntoView: true })
   }, [focusRequest])
 
+  // A change made on this device outside the editor (a task ticked in the
+  // preview) is applied here, as a normal dispatch without the externalChange
+  // annotation: it lands in the undo history and reaches the parent through
+  // onChange, which saves it like a typed edit. Its own userEvent and an
+  // isolated history keep it a separate undo step from the typing around it.
+  // Only the part that differs is replaced, as with an adopted value, and the
+  // selection is carried over the same way. Kept per request id, not per view,
+  // so a view built again does not apply a request twice; the id is marked
+  // handled even when the request is dropped, so it cannot land later on text
+  // it was not made against.
+  const handledEditRequest = useRef(0)
+  // The text of the request most recently applied, until the value prop
+  // catches up with it through onChange. On the mount where a waiting request
+  // is applied, the adoption effect below still holds the older value; this
+  // tells it the document is ahead of the prop, not behind text from outside.
+  const appliedEditValue = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!editRequest || editRequest.id <= handledEditRequest.current) return
+    handledEditRequest.current = editRequest.id
+    const view = viewRef.current
+    if (!view || readOnly) return
+    const current = view.state.doc.toString()
+    const adopted = view.state.toText(editRequest.value).toString()
+    if (current === adopted) return
+    const selected = view.state.selection.main
+    const change = changedPart(current, adopted, selected)
+    appliedEditValue.current = adopted
+    view.dispatch({
+      changes: change,
+      selection: selectionAfter(current, adopted, selected, change),
+      userEvent: 'input.taskToggle',
+      annotations: isolateHistory.of('full'),
+    })
+  }, [editRequest, readOnly])
+
   // A value that differs from the document came from outside (a sync refresh
   // the parent adopted); take it into the document without reporting it as an edit.
   // Only the part that differs is replaced, and the selection is set with it: a
@@ -1275,10 +1323,17 @@ export function MarkdownEditor({
     const view = viewRef.current
     if (!view) return
     const current = view.state.doc.toString()
-    if (current === value) return
     // Compared as the document holds it: its lines end in LF, where the value may have CR LF.
-    const selected = view.state.selection.main
     const adopted = view.state.toText(value).toString()
+    if (appliedEditValue.current !== null && current === appliedEditValue.current) {
+      // The document holds a change this editor just applied for the parent;
+      // the value prop catches up through onChange. Until it does, the older
+      // value is not text from outside and must not replace the change.
+      if (adopted === current) appliedEditValue.current = null
+      return
+    }
+    if (current === value) return
+    const selected = view.state.selection.main
     const change = changedPart(current, adopted, selected)
     // Chrome on Android gives CodeMirror its text through an EditContext. After a small change below
     // the word being composed there, CodeMirror can repeat the letters of that word; after a change

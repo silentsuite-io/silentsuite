@@ -769,6 +769,7 @@
     "imageBlockedWithAlt": "Image not shown: {alt}",
     "taskChecked": "Checked",
     "taskNotChecked": "Not checked",
+    "taskToggle": "Toggle task",
     "tableScroll": "Table, scrolls sideways",
     "codeScroll": "Code, scrolls sideways",
     "plainTextNotice": "Shown as plain text: this note is too complex to format.",

@@ -486,6 +486,12 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   const titleRef = useRef<HTMLTextAreaElement>(null)
   // Enter in the title: each request asks the text to take focus (it may still be loading).
   const [bodyFocusRequest, setBodyFocusRequest] = useState(0)
+  // A task ticked in the preview, waiting for the editor to apply it: the
+  // editor makes the change itself, so it lands in its undo history and comes
+  // back through onChange to be saved like a typed edit. The id grows with
+  // every tick, so a request is never applied twice.
+  const [previewEdit, setPreviewEdit] = useState<{ id: number; value: string } | null>(null)
+  const previewEditId = useRef(0)
   // Text an earlier editor of this note could not save, on the base it was typed on (#1113 D1).
   const [held] = useState(() => getHeldNoteDraft(note.id))
   const [title, setTitle] = useState(held?.draft.title ?? note.title)
@@ -831,6 +837,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
     lineageRef.current = { base: { title: note.title, content: note.content, revision: note.revision } }
     periodGenRef.current += 1
     setTitle(note.title)
+    // A tick waiting for the editor belongs to the old body, not the synced one.
+    if (base.content !== note.content) setPreviewEdit(null)
     setContent(note.content)
     draftRef.current = { title: note.title, content: note.content }
     savedRef.current = draftRef.current
@@ -1096,6 +1104,17 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
 
   const pickerDisabled = !canWrite || moving || moveRunning || copy === 'running' || notebooks.length < 2 || !isOnline
   const editorReadOnly = !canWrite || moving || moveRunning || copy === 'running'
+  // A tick transfers the parse verdict to the next body. Keep the current preview
+  // mounted while the editor applies it, or the loading box resets scroll and focus.
+  const previewBody = useMemo(() => (
+    <PreviewBody
+      content={content}
+      onToggleTask={editorReadOnly ? undefined : (next) => {
+        previewEditId.current += 1
+        setPreviewEdit({ id: previewEditId.current, value: next })
+      }}
+    />
+  ), [PreviewBody, content, editorReadOnly])
   // A move that did not happen keeps this editor, so focus goes back to the picker once the
   // move has ended, unless the user has put it somewhere else meanwhile. A picker that cannot
   // take focus (offline) hands it to the title.
@@ -1505,7 +1524,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
           {/* From md up the text keeps to about 73 characters a line, left-aligned like the title; the
               scrolling box stays full width. Tables and code blocks scroll inside this column. */}
           <div className="md:max-w-[36em] break-words">
-            <PreviewBody content={content} />
+            {previewBody}
           </div>
         </div>
       )}
@@ -1515,8 +1534,12 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       <div className={preview ? 'hidden' : 'group flex min-h-[16rem] flex-1 flex-col gap-1 [[data-note-fit=on]_&]:min-h-[6rem]'}>
         <MarkdownEditor
           value={content}
+          editRequest={previewEdit}
           onChange={(next) => {
             setRefusedInput(null)
+            // The editor has applied the tick (or the person typed past it):
+            // no preview edit is waiting any more.
+            setPreviewEdit(null)
             setContent(next)
             schedule({ content: next })
           }}
