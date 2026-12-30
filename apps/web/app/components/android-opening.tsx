@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Menu } from 'lucide-react'
 import { createIntent, Opening, type Intent } from './android-add-intent'
+import { androidBoundAccount } from '@/app/lib/android-bundle'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { androidNavItems } from './navigation-items'
@@ -27,10 +28,18 @@ export function AndroidOpening({ pending, children }: { pending: boolean; childr
   const redirect = launch && login && signedIn && typeof window !== 'undefined' && !window.location.search
 
   useEffect(() => {
-    if (redirect) router.replace(choice)
+    if (redirect) {
+      // The native launch fragment is lost on navigation, even without an Add tap.
+      androidBoundAccount()
+      router.replace(choice)
+    } else if (launch && login && !pending && !signedIn && !window.location.search && choice !== '/calendar/') {
+      // Native session adoption runs on LoginPage after an empty restore.
+      androidBoundAccount()
+      router.replace('/login/?returnTo=' + encodeURIComponent(choice))
+    }
     if (!pending && !redirect) setLaunch(false)
     if (!pending && (!signedIn || (!login && path !== intent.current?.path))) intent.current = null
-  }, [pending, redirect, router, choice, signedIn, login, path])
+  }, [pending, redirect, router, choice, signedIn, login, path, launch])
 
   useEffect(() => {
     if (signedIn) return () => { intent.current = null }

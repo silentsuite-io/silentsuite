@@ -32,7 +32,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it.each(['same', 'changed', 'logout'])('keeps the first add behind both checks and the loaded page (%s)', async mode => {
+it.each(['same', 'changed', 'logout', 'dialog'])('keeps the first add behind both checks and the loaded page (%s)', async mode => {
   let restore!: () => void
   let subscribe!: () => void
   app.restore.mockReturnValue(new Promise<void>(resolve => { restore = resolve }))
@@ -58,7 +58,26 @@ it.each(['same', 'changed', 'logout'])('keeps the first add behind both checks a
   expect(app.add).not.toHaveBeenCalled()
   if (mode === 'changed') app.account = 'other@example.invalid'
   if (mode === 'logout') act(() => useAuthStore.setState({ isAuthenticated: false, user: null }))
+  if (mode === 'dialog') {
+    const modal = document.createElement('div')
+    modal.setAttribute('role', 'dialog')
+    document.body.append(modal)
+    view.rerender(tree(true))
+    expect(app.add).not.toHaveBeenCalled()
+    await act(async () => modal.remove())
+  }
   view.rerender(tree(true))
   view.rerender(tree(true))
-  expect(app.add).toHaveBeenCalledTimes(mode === 'same' ? 1 : 0)
+  expect(app.add).toHaveBeenCalledTimes(mode === 'same' || mode === 'dialog' ? 1 : 0)
+})
+
+it('keeps the selected destination through native adoption after an empty restore', async () => {
+  let finish!: () => void
+  app.restore.mockReturnValue(new Promise<void>(resolve => { finish = resolve }))
+  renderWithIntl(<AuthProvider>Sign in</AuthProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+  fireEvent.click(screen.getByText('Contacts'))
+  await act(async () => finish())
+  expect(app.replace).toHaveBeenCalledWith('/login/?returnTo=%2Fcontacts%2F')
+  expect(app.subscription).not.toHaveBeenCalled()
 })
