@@ -263,7 +263,7 @@ interface AuthState {
   logout: () => Promise<void>
   invalidateAndroidSession: () => Promise<void>
   refreshSession: () => Promise<boolean>
-  restoreSession: () => Promise<void>
+  restoreSession: (onOpening?: (owner: string | null) => void) => Promise<void>
   fetchSubscription: () => Promise<void>
   /** Starts the shared refresh once the trial-end instant passes; false if already claimed. */
   claimTrialExpiryRefresh: (trialEndsAt: string) => boolean
@@ -3908,7 +3908,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  restoreSession: async () => {
+  restoreSession: async (onOpening) => {
     if (isDesktopBundle) { await restoreDesktopSession(set); return }
     // Changes kept at a session end are deleted 30 days later, at the next start, with the record
     // that the session ended (#1267).
@@ -3975,7 +3975,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Each request below, and the body read that follows it, has its own deadline.
     let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
-      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal)
+      // Only a cold, remembered hosted restore may read the saved agenda.
+      // Sign-in, retries and tab-only sessions never acquire this capability.
+      let openingOwner: string | undefined
+      if (onOpening && !originalUser && getSessionScope() === null) {
+        try {
+          const marker = offlineGeneration() && readHostedValidationMarker()
+          if (marker && marker.rememberDevice && reminderDeadline(marker.userId)) openingOwner = marker.userId
+        } catch { /* Optional local display must never prevent the refresh. */ }
+      }
+      if (openingOwner) onOpening?.(openingOwner)
+      const close = openingOwner ? () => onOpening?.(null) : undefined
+      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal, close)
 
       // Three total requests; only this exact transient problem retries.
       for (let attempt = 1; ; attempt += 1) {
@@ -4029,6 +4040,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (res.ok) {
         if (!current()) return
         confirmedRefreshRetrySequence = false
+        if (openingOwner && (data.id !== openingOwner || data.rememberDevice !== true ||
+          (isAndroidBundle && checkAndroidSession(data.email, androidBoundAccount()) !== 'allowed'))) close?.()
         const rememberDevice = data.rememberDevice === true
         let restoreUnmarked = false
         if (!rememberDevice) {

@@ -257,6 +257,17 @@ internal class WebSettingsChannel(
             send(reply, id)
             return
         }
+        // The opening agenda needs the current row binding before restore finishes.
+        // Never accept a restored claim or other settings actions on the start page.
+        if (request?.operation == Operation.readPresentation && request.args.isEmpty() &&
+            document != null && path(view.url) == bundle.startPath) {
+            fun sameStart() = !closed && resumed && committed === document && loads.get() == document.load &&
+                path(view.url) == bundle.startPath && isShippedPage(view.url, documentPaths) && currentRow()
+            actions.run(row, request, false, { sameStart() }, opening = true) { result, error ->
+                if (sameStart()) send(reply, id, result, error) else send(reply, id, error = Error.UNAVAILABLE)
+            }
+            return
+        }
         // An empty web home asks once per verified sign-in document for the account's own session.
         // See SharedSessionRows.allowsAdopt; this never replaces a session the page holds.
         if (request?.operation == Operation.adoptSession) {

@@ -7,6 +7,7 @@ import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useTranslations } from 'next-intl'
 import { collectionLabels, openCollectionMenu, useCollectionType } from './collection-menu'
+import { OpeningStatus } from './workspace-opening'
 import { AndroidDrawer } from './android-drawer'
 import { AndroidSearch } from './android-search'
 import { PremiumButton } from './premium-offer'
@@ -161,16 +162,18 @@ export function Header() {
         >
           <Lock aria-hidden="true" className="h-4 w-4" />
         </span>
+        {isAndroidBundle && <span className="workspace-shell-status"><OpeningStatus /></span>}
       </div>
 
-      <div className={`ml-auto flex items-center gap-1 max-md:gap-0 ${wrapHeader ? 'max-md:flex-wrap max-md:justify-end' : ''}`}>
+      {isAndroidBundle && menuOpen && <AndroidDrawer email={user?.email} close={() => setMenuOpen(false)} signOut={handleLogout} />}
+      <div className={`workspace-actions ml-auto flex items-center gap-1 max-md:gap-0 ${wrapHeader ? 'max-md:flex-wrap max-md:justify-end' : ''}`}>
         <PremiumButton />
         {isAndroidBundle && titleKey && <AndroidSearch key={pathname} page={titleKey} />}
         <SyncIndicator />
         {!isAndroidBundle && <ThemeToggle />}
 
         {/* User menu */}
-        {isAndroidBundle ? (menuOpen && <AndroidDrawer email={user?.email} close={() => setMenuOpen(false)} signOut={handleLogout} />) : <div ref={menuRef} className="md:relative">
+        {!isAndroidBundle && <div ref={menuRef} className="md:relative">
           <button
             ref={triggerRef}
             // Keep a pointer click on the trigger from closing on blur and reopening on click.

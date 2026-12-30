@@ -687,10 +687,16 @@ class WebAppActivityRuntimeTest {
 
             launchWebHome(account).use { scenario ->
                 awaitPage(scenario, START_TITLE)
+                val opening = await("the verified home start page can read its binding") {
+                    settingsCommand(scenario, "readPresentation").takeIf { it.optBoolean("ok") }
+                }
+                assertEquals("unavailable", settingsCommand(scenario, "readPresentation", """{"restored":true}""").getString("error"))
+                assertEquals("unavailable", settingsCommand(scenario, "readDeviceSettings").getString("error"))
                 loadSettings(scenario)
                 fun binding() = settingsCommand(scenario, "readPresentation").getJSONObject("result")
                     .getString("offlineBinding")
                 val first = binding()
+                assertEquals(first, opening.getJSONObject("result").getString("offlineBinding"))
                 assertTrue(first.matches(Regex("[0-9a-f]{64}")))
                 assertTrue(first == binding() && first == WebOfflineBinding.read(context, profile))
                 // A place asked for from outside is offered until the page takes it, exactly once.

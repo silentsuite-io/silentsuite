@@ -83,7 +83,9 @@ afterEach(cleanup)
 
 it('defers shell imports through real restoration and never mounts a late chunk after logout', async () => {
   render(<AuthProvider><AppLayout><span>Protected workspace child</span></AppLayout></AuthProvider>)
-  expect(screen.getByText('Decrypting your workspace...')).toBeInTheDocument()
+  expect(screen.getByRole('status')).toHaveTextContent('decryptingWorkspace')
+  expect(screen.getByRole('heading')).toHaveTextContent('calendar')
+  expect(document.querySelector('[data-opening]')).toBeInTheDocument()
   expect(fixture.shellImports).toBe(0)
   expect(fixture.dynamicRequests).toBe(0)
 

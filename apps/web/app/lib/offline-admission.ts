@@ -8,7 +8,7 @@ import { readMeta, sealedPayloadDigest } from './data-cache'
 import { isDesktopBundle } from './desktop-bundle'
 import { isIOSStore } from './ios-store'
 import { iosOfflinePrefix, offlineGeneration, wipeOfflineGeneration } from './offline-generation'
-import { ANDROID_REPLICA_ACCOUNT, devicePurposeKey, secureGetSessionWithIdentity, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
+import { ANDROID_REPLICA_ACCOUNT, openingReplica, devicePurposeKey, secureGetSessionWithIdentity, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
 import { isUserSelfHosted } from './self-hosted'
 import { normalizeServerUrl } from './server-url'
 import { admittedPreference, ownedPreference, getDeviceOwner, getSessionScope, NAME_STORE_KEYS, publishPrivateNames, sessionScopeVersion } from './session-scope'
@@ -285,4 +285,74 @@ export async function admitOfflineCopy(enable = false, verifyOnly = false) {
     // Replica failures cannot change the normal sign-in or renewal result.
     return null
   }
+}
+
+// A cold opening can display the remembered agenda, but it never publishes
+// a session, hydrates writable stores or starts sync. Normal restore owns those.
+export async function openingCalendar(owner: string, active: () => boolean, binding?: string) {
+  const generation = offlineGeneration()
+  const expires = reminderDeadline(owner)
+  const email = androidBoundAccount()
+  if (!generation || !expires || isDesktopBundle || (isAndroidBundle && (!binding || !email))) return null
+  const epoch = getAccountEpoch()
+  const boundary = captureSessionBoundary()
+  const scope = sessionScopeVersion()
+  const server = () => serverBase(normalizeServerUrl(localStorage.getItem('silentsuite-server-url') ?? ''))
+  const base = server()
+  const current = () => {
+    try {
+      return active() && boundary() && isCurrentAccountEpoch(epoch) && scope === sessionScopeVersion()
+        && !useAuthStore.getState().user && offlineGeneration() === generation && server() === base
+        && reminderDeadline(owner) === expires && Date.now() < expires && androidBoundAccount() === email
+    } catch { return false }
+  }
+  if (!current() || isUserSelfHosted(base)) return null
+  const fingerprint = (await readMeta())?.accountFingerprint
+  if (!fingerprint || !current()) return null
+  const profile = binding ? await sealedPayloadDigest(['android-replica-v1', fingerprint, binding]) : fingerprint
+  const stored = await openingReplica(owner, generation, profile, binding)
+  if (!stored || !current() || serverBase(stored.entry.server) !== base) return null
+  const access = records(stored.entry, current, fingerprint)
+  const read = async (id: string, key = id) => {
+    const sealed = await readReplicaName(key)
+    return sealed ? new TextDecoder().decode(await access.open(id, sealed)) : null
+  }
+  if (isAndroidBundle && checkAndroidSession(await read(ANDROID_REPLICA_ACCOUNT), email) !== 'allowed') return null
+  const name = 'silentsuite-calendar-lists'
+  const lists = JSON.parse(await read(nameId(name), name) ?? 'null')
+  if (lists?.version !== 1 || (lists.owner != null && lists.owner !== owner) || !current()) return null
+  const calendars: import('@/app/stores/use-calendar-list-store').CalendarList[] = lists.state.calendars
+  const visible = new Set(calendars.filter(c => c.visible && c.birthdayMarker === 'none').map(c => c.id))
+  const [core, { readOfflineSnapshot }, queue] = await Promise.all([
+    import('@silentsuite/core'), import('./offline-copy'), import('./offline-queue'),
+  ])
+  const account = await core.restoreSession(base, stored.session)
+  if (!current() || !account.authToken || account.serverUrl !== stored.entry.server
+    || account.user?.username !== stored.entry.identity.username || core.getAccountFingerprint(account) !== fingerprint) return null
+  const { snapshot } = await readOfflineSnapshot(access, account, 'etebase.vevent', true)
+  if (!snapshot?.verified || !current() || await queue.hasSessionEnded(fingerprint)) return null
+  // Leave calendar drafts and deletions to the regular queue projection.
+  const pending = await queue.readQueueProjection({ accountEpoch: epoch, accountFingerprint: fingerprint })
+  if (!current() || pending.some(row => row.collectionType === 'calendar')) return null
+  const events = snapshot.collections.flatMap(({ collection, items }) => visible.has(collection.uid)
+    ? items.map(item => {
+      const content = snapshot.verified!.get(item)!.content
+      const event = core.deserializeCalendarEvent(typeof content === 'string' ? content : new TextDecoder().decode(content))
+      return { ...event, id: item.uid, calendarId: collection.uid }
+    }) : [])
+  if (!events.length || !current()) return null
+  // Successful restore resets the in-memory stores and advances their epoch.
+  // Keep the already verified display through the plan read only for that same identity.
+  const displayCurrent = () => {
+    if (current()) return true
+    try {
+      const { user, isAuthenticated } = useAuthStore.getState()
+      return active() && boundary() && isAuthenticated && user?.id === owner && user.rememberDevice
+        && getDeviceOwner() === owner && server() === base && offlineGeneration() === generation
+        && (!user.etebasePrincipal || user.etebasePrincipal === String(stored.entry.identity.id))
+        && androidBoundAccount() === email && checkAndroidSession(user.email, email) === 'allowed'
+        && Date.now() < expires && !!reminderDeadline(owner)
+    } catch { return false }
+  }
+  return { calendars, events, current: displayCurrent, expires }
 }

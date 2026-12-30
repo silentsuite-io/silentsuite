@@ -5,7 +5,8 @@
 // Server answers within the limit keep their branches. Real auth store and
 // real secure-storage on fake-indexeddb; Billing is stubbed. All data is synthetic.
 import 'fake-indexeddb/auto'
-import { render, screen } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
+import { screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/app/lib/self-hosted', () => ({
@@ -27,7 +28,7 @@ const REFRESH_MS = 15_000
 const KEY = 'etebase_session'
 const SESSION = 'SYNTHETIC-SESSION-REMEMBERED'
 const REMEMBERED_MARKER = 'silentsuite-hosted-validation-remembered'
-const SPINNER = 'Decrypting your workspace...'
+const SPINNER = 'Decrypting your workspace'
 const REFRESH_UNCONFIRMED = { type: 'https://api.silentsuite.io/errors/refresh-unconfirmed', status: 503 }
 const account = { id: 'synthetic-user-A', email: 'a@synthetic.invalid', planId: 'pro', isAdmin: false }
 
@@ -170,6 +171,20 @@ afterEach(() => {
 })
 
 describe('hosted restore when the refresh never answers', () => {
+  it('withdraws the saved agenda on 401 headers even when the response body stalls', async () => {
+    await seedRememberedDevice()
+    localStorage.setItem('silentsuite-offline-generation', 'synthetic')
+    const opening = vi.fn()
+    replies.refresh.push(stalledBody(401))
+    const restore = useAuthStore.getState().restoreSession(opening)
+    await until(() => opening.mock.calls.length >= 2)
+    expect(opening).toHaveBeenNthCalledWith(1, account.id)
+    expect(opening).toHaveBeenLastCalledWith(null)
+    expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    await restore
+  })
+
   it.each([
     ['the response never arrives', hang],
     ['the headers arrive and the body never does', bodyHang],

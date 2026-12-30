@@ -217,6 +217,7 @@ internal class WebSettingsActions(
         androidSettings: Boolean,
         allowed: () -> Boolean,
         syncReport: Boolean = false,
+        opening: Boolean = false,
         complete: (JSONObject?, WebSettingsProtocol.Error?) -> Unit,
     ) {
         fun done(success: Boolean = true) = complete(null, if (success) null else WebSettingsProtocol.Error.FAILED)
@@ -367,6 +368,8 @@ internal class WebSettingsActions(
                 WebSettingsProtocol.Operation.readPresentation -> {
                     fun respond(binding: String?, unsyncedNotes: Boolean = false) {
                         if (!allowed()) return
+                        // Only the active web home can preview its bound offline copy at launch.
+                        if (opening && binding == null) return unavailable()
                         // Read the current modes after any disk work, never before it.
                         val result = runCatching {
                             val state = sync()
@@ -386,8 +389,8 @@ internal class WebSettingsActions(
                     if (home == null) respond(null)
                     else activity.lifecycleScope.launch {
                         val binding = withContext(Dispatchers.IO) { WebOfflineBinding.read(activity, home) }
-                        startNotesInWebHome(row) { canSwitchNotes() && WebHome.canOpen(activity, row) }
-                        val unsynced = withContext(Dispatchers.IO) { hasUnsyncedNotes(row) }
+                        if (!opening) startNotesInWebHome(row) { canSwitchNotes() && WebHome.canOpen(activity, row) }
+                        val unsynced = !opening && withContext(Dispatchers.IO) { hasUnsyncedNotes(row) }
                         respond(binding?.takeIf {
                             WebHome.canOpen(activity, row) && WebCalendar.get().enabledProfile(row) == home
                         }, unsynced)

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { openCollectionMenu } from '@/app/components/collection-menu'
+import { LoadedPage } from '@/app/components/android-add-intent'
 import CalendarPage from '../calendar-workspace'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import messages from '@/messages/en.json'
@@ -162,6 +163,21 @@ describe('CalendarPage calendar visibility', () => {
       { id: 'visible-cal', name: 'Visible', color: '#10b981', visible: true },
       { id: 'hidden-cal', name: 'Hidden', color: '#ef4444', visible: false },
     ]
+  })
+
+  it('shows only visible events from the applied Android calendar while preferences are pending', () => {
+    build.android = true
+    try {
+      storeMock.preferencesSyncState.status = 'idle'
+      const view = renderWithIntl(<LoadedPage.Provider value={null}><CalendarPage /></LoadedPage.Provider>)
+      expect(screen.queryByTestId('mobile-agenda')).not.toBeInTheDocument()
+      view.rerender(<LoadedPage.Provider value="/calendar/"><CalendarPage /></LoadedPage.Provider>)
+      const agenda = within(screen.getByTestId('mobile-agenda'))
+      expect(agenda.getByText('Visible event')).toBeInTheDocument()
+      expect(agenda.queryByText('Hidden event')).not.toBeInTheDocument()
+    } finally {
+      build.android = false
+    }
   })
 
   it('mounts only the calendar skeleton while preference hydration is pending', () => {
