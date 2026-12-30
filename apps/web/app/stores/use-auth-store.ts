@@ -3694,7 +3694,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       let identity: import('@/app/lib/session-scope').SessionIdentity | null = null
       if (principal !== null) {
         const { verifySessionPrincipal } = await import('@/app/lib/login-email-change')
-        const verified = await verifySessionPrincipal(savedSession, principal)
+        const verified = await verifySessionPrincipal(savedSession, principal, !!adopted)
         if (!verified.ok) {
           set({
             isLoading: false,

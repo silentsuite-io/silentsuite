@@ -1,4 +1,5 @@
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import type { AndroidSettingsClient } from '@/app/lib/android-settings-channel'
 
 /**
  * The second half of the key that wraps this web home's saved session on Android. The other half, a
@@ -28,17 +29,17 @@ export function mayProtectSavedSession(): boolean {
 }
 
 async function ask(): Promise<string | null> {
-  const { AndroidSettingsError, connectAndroidSettings } = await import('@/app/lib/android-settings-channel')
   for (let tries = 0; ; tries++) {
-    const client = connectAndroidSettings()
-    if (!client) return null
+    let client: AndroidSettingsClient | null = null
     try {
+      client = (await import('@/app/lib/android-settings-channel')).connectAndroidSettings()
+      if (!client) return null
       return (await client.request({ operation: 'readSessionSecret', args: {} })).secret
     } catch (error) {
       // Android refuses until it has verified this document, and while its key store does not answer.
-      if (!(error instanceof AndroidSettingsError) || error.code === 'invalid') return null
+      if ((error as { code?: unknown } | null)?.code === 'invalid') return null
     } finally {
-      client.close()
+      client?.close()
     }
     await new Promise(resolve => setTimeout(resolve, tries < FAST_TRIES ? FAST_MS : SLOW_MS))
   }

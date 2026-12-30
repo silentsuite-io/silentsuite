@@ -262,7 +262,10 @@ function withAndroidSecret(key: CryptoKey, secret: string): Promise<CryptoKey> {
     key, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
 }
 
-/** Changes to the durable session wait their turn, so none may hold up a sign-out for longer than this. */
+/**
+ * Changes to the durable session wait their turn, so none may hold up a sign-out for longer than this.
+ * A save that gets no secret in time is a v1 copy until the next read protects it.
+ */
 const SECRET_WAIT_MS = 2_000
 
 /**

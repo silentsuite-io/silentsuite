@@ -97,8 +97,7 @@ internal class WebSettingsActions(
     private val licenses = WebLicenses(activity)
     private val reminders = ReminderBridge(activity, profile)
     fun invalidateReminders() = reminders.invalidate()
-    /** The account's session for its own empty web home, or null. Shared rows only. */
-    /** Off the main thread, like [sharedRowSession]. */
+    /** The account's session for its own empty web home, or null. Shared rows only. Off the main thread. */
     fun adoptSession(row: ExactAccountIdentity): String? = sharedRowSession(activity, row)
 
     /** See [SavedSignIn.webSecret]. Off the main thread. */

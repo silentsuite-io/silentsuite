@@ -55,6 +55,7 @@ internal class WebSessionAdmission(private val context: Context) {
      */
     fun recover(message: SessionHandoff.Message, row: ExactAccountIdentity): Outcome = checked(message) { username, session ->
         val account = Account(row.name, row.type)
+        if (!SavedSignIn.canStore(AccountManager.get(context), account)) return@checked Outcome.Rejected(NOT_PROTECTED)
         val replaced = runCatching {
             val target = CredentialReplacement(context, account, row.creationId)
             target.lost && target.Verified(BaseConfigurationFinder.Configuration(target.uri, username, session, null))
