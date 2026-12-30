@@ -7,9 +7,7 @@ import android.content.Context
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.wake.CalendarWake
 import io.silentsuite.sync.wake.CalendarWakeHttp
-import io.silentsuite.sync.wake.CalendarWakeJob
 import io.silentsuite.sync.wake.WakeDiscovery
-import io.silentsuite.sync.wake.WakePhase
 import io.silentsuite.sync.wake.WakeStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,8 +22,8 @@ internal class WebCalendarWake(context: Context, private val row: ExactAccountId
     class Answer(val origin: String?, val refusal: String?)
 
     suspend fun snapshot(refusal: String? = null): JSONObject = withContext(Dispatchers.IO) {
-        // Look for an answer the phone may have missed.
-        if (CalendarWake.store(app).get(row.creationId)?.phase == WakePhase.ENROLLING) CalendarWakeJob.schedule(app)
+        // Settings polls every three seconds. Replacing the registration job here would
+        // interrupt a running request or reset its backoff. The job retries missed answers.
         val view = CalendarWake.view(app, account, row.creationId)
         JSONObject().put("visible", view.visible).apply {
             if (!view.visible) return@apply

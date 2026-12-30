@@ -4,6 +4,9 @@ package io.silentsuite.sync.wake
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
@@ -142,7 +145,13 @@ class CalendarWakeRuntimeTest {
             assertTrue(CalendarWake.turnOn(context, account, generation, WAKE_ORIGIN))
             fixture.settle()
             assertTrue(fixture.connectorEnabled())
+            // Stand in for a retry in backoff. Reading the switch must not restart it.
+            val jobs = context.getSystemService(JobScheduler::class.java)
+            val retry = JobInfo.Builder(CalendarWakeJob.JOB_ID, ComponentName(context, CalendarWakeJobService::class.java))
+                .setMinimumLatency(60_000L).build()
+            assertEquals(JobScheduler.RESULT_SUCCESS, jobs.schedule(retry))
             awaitSystemSync("the enrolling switch") { fixture.switch() == Triple(true, true, true) }
+            assertEquals(retry.minLatencyMillis, requireNotNull(jobs.getPendingJob(retry.id)).minLatencyMillis)
             fixture.turnOff()
             assertFalse("the switch turns off", fixture.switch().first)
             fixture.endpoint("$WAKE_ORIGIN/upAAAAbbbb1234?up=1")
