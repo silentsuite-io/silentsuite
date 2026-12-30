@@ -7,6 +7,7 @@ import {
 import { installOwnServer, ownServerNative } from '@/app/lib/__tests__/own-server-native'
 
 const bridge = vi.hoisted(() => ({ present: false }))
+const route = vi.hoisted(() => ({ replace: vi.fn(), query: new URLSearchParams() }))
 const authState = {
   login: vi.fn(async () => {}),
   unlockEtebaseSession: vi.fn(async () => {}),
@@ -21,7 +22,7 @@ const authState = {
   isAuthenticated: false,
 }
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
+vi.mock('next/navigation', () => ({ useRouter: () => route, useSearchParams: () => route.query }))
 vi.mock('@/app/stores/use-auth-store', () => ({
   AUTH_REFRESH_RETRY_MESSAGE: 'restore-retry',
   useAuthStore: Object.assign((selector?: (s: typeof authState) => unknown) =>
@@ -235,6 +236,23 @@ describe('Android web home adoption', () => {
     await act(async () => { window.dispatchEvent(new Event('focus')) })
     await waitFor(() => expect(authState.login).toHaveBeenCalledWith('user@example.com', '', undefined, true, adopted))
     expect(authState.login).toHaveBeenCalledTimes(1)
+  })
+
+  it('unlocks a signed-in page whose saved session is gone with the account\'s own session', async () => {
+    bound.account = 'user@example.com'
+    authState.isAuthenticated = true
+    route.query = new URLSearchParams('reason=unlock')
+    try {
+      const adopted = { savedSession: 'shared', accountFingerprint: 'fp' }
+      vi.mocked(adoptAndroidSession).mockResolvedValue(adopted)
+      renderWithIntl(<LoginPage />)
+      await waitFor(() => expect(route.replace).toHaveBeenCalledWith('/calendar/'))
+      expect(authState.unlockEtebaseSession).toHaveBeenCalledExactlyOnceWith('user@example.com', '', undefined, adopted)
+      expect(authState.login).not.toHaveBeenCalled()
+    } finally {
+      authState.isAuthenticated = false
+      route.query = new URLSearchParams()
+    }
   })
 
   it('stops the timed retries after a few refusals', async () => {

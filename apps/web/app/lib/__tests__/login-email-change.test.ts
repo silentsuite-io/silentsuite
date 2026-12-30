@@ -323,5 +323,10 @@ describe('verifySessionPrincipal (unlock)', () => {
     expect(await verifySessionPrincipal(session('x@example.test', 'tok-fresh'), '7')).toEqual({ ok: false, reason })
     expect(core.logout).toHaveBeenCalledTimes(1)
     expect((core.logout.mock.calls[0] as any[])[0]).toMatchObject({ authToken: 'tok-fresh' })
+    // The Android account's own session is refused the same way, but never ended.
+    core.logout.mockClear()
+    arrange()
+    expect(await verifySessionPrincipal(session('x@example.test', 'tok-fresh'), '7', true)).toEqual({ ok: false, reason })
+    expect(core.logout).not.toHaveBeenCalled()
   })
 })

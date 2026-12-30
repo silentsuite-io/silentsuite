@@ -81,6 +81,8 @@ internal object SessionRenewal {
         // Same row and generation: another holder renewed, or the same user signed in again.
         if (seen.token != failed) return seen.token to null
         val grant = seen.grant ?: return null to null
+        // The server's answer ends the session stored now, so it is only asked while a new one can be stored.
+        if (!store.ready()) throw IOException("The renewed session can't be stored right now")
         return when (val result = refresh(grant)) {
             is Refresh.Refused -> {
                 synchronized(pairLock(store.lockKey)) {
@@ -188,8 +190,14 @@ internal interface SessionStore {
     /** The account name; renewal and pair locks are keyed by it. */
     val lockKey: String
 
-    /** The exact generation's pair, or null when its row or generation is gone or sign-out is pending. */
+    /**
+     * The exact generation's pair, or null when its row or generation is gone, sign-out is pending or the
+     * session can't be opened any more. An [IOException] says that it can't be opened right now.
+     */
     fun read(): SessionPair?
+
+    /** Whether a renewed session could be stored now. */
+    fun ready(): Boolean = true
     fun writeGrant(value: String?): Boolean
     fun writeSession(value: String): Boolean
 }
@@ -205,16 +213,24 @@ internal class AccountSessionStore(
     override fun read(): SessionPair? {
         if (SessionRenewal.signOutPending(account.name, creationId)) return null
         if (ExactAccountRouting.validate(account, creationId, App.accountType, manager) == null) return null
-        val session = manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION) ?: return null
+        val session = opened(AccountSettings.KEY_ETEBASE_SESSION) ?: return null
         val token = SessionBlob.token(session) ?: return null
-        return SessionPair(session, token, manager.getUserData(account, AccountSettings.KEY_ETEBASE_REFRESH))
+        return SessionPair(session, token, opened(AccountSettings.KEY_ETEBASE_REFRESH))
     }
 
+    private fun opened(key: String): String? = when (val saved = SavedSignIn.read(manager, account, key)) {
+        is SavedValue.Value -> saved.text
+        SavedValue.Unavailable -> throw IOException("The saved sign-in can't be opened right now")
+        SavedValue.None, SavedValue.Lost -> null
+    }
+
+    override fun ready() = SavedSignIn.canStore(manager, account)
+
     override fun writeGrant(value: String?) =
-        AccountSettings.writeVerified(manager, account, AccountSettings.KEY_ETEBASE_REFRESH, value)
+        SavedSignIn.write(manager, account, AccountSettings.KEY_ETEBASE_REFRESH, value)
 
     override fun writeSession(value: String) =
-        AccountSettings.writeVerified(manager, account, AccountSettings.KEY_ETEBASE_SESSION, value)
+        SavedSignIn.write(manager, account, AccountSettings.KEY_ETEBASE_SESSION, value)
 }
 
 /**

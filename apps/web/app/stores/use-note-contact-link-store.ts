@@ -477,10 +477,12 @@ export function startNoteContactLinkSession(): () => void {
     allDomains: () => !!currentSession()?.extended,
     moved: (move) => {
       const origin = currentSession()
-      if (origin?.epoch !== move.epoch || (origin.extended && !canEditLinks())) return
+      if (origin?.epoch !== move.epoch) return
       const domain = move.domain ?? 'notes'
       const receipt = { domain, source: move.source, destination: move.destination }
       origin.moves.push(receipt)
+      // Keep the receipt in this session until a writable refresh can save it.
+      if (origin.extended && !canEditLinks()) return
       if (!origin.refresh) {
         void refresh(origin)
         return

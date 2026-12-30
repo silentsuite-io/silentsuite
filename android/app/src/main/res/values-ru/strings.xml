@@ -96,6 +96,7 @@
     <string name="sign_in_again_progress">Проверка учётной записи…</string>
     <string name="sign_in_again_success">Повторный вход выполнен.</string>
     <string name="sign_in_again_failed">Не удалось повторно подключить учётную запись. Убедитесь, что вы вошли в ту же учётную запись.</string>
+    <string name="sign_in_not_protected">Телефон сейчас не может защитить данные для входа. Перезагрузите его и попробуйте снова.</string>
     <string name="dashboard_status_paused">Синхронизация Android приостановлена</string>
     <string name="dashboard_status_permission_needed">Требуется разрешение</string>
     <string name="dashboard_status_task_app_needed">Нужно приложение для задач</string>

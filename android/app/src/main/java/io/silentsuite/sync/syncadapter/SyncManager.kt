@@ -25,6 +25,7 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.*
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
+import io.silentsuite.sync.SavedSignIn
 import io.silentsuite.sync.resource.*
 import io.silentsuite.sync.ui.AppRoutes
 import io.silentsuite.sync.ui.DebugInfoActivity
@@ -107,7 +108,7 @@ abstract class SyncManager<T: LocalResource<*>>
 constructor(protected val context: Context, protected val account: Account, protected val settings: AccountSettings, protected val extras: Bundle, protected val authority: String, protected val syncResult: SyncResult, journalUid: String, protected val serviceType: CollectionInfo.Type, protected val mainAccountName: String): Closeable {
 
     // The session this sync authenticates with; a later 401 counts only while the row still holds it.
-    private val sessionUsed: String? = AccountManager.get(context).getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
+    private val sessionUsed: String? = SavedSignIn.peek(AccountManager.get(context), account, AccountSettings.KEY_ETEBASE_SESSION)
     protected val accountCreationId = AccountManager.get(context)
         .getUserData(account, AccountSettings.KEY_CREATION_ID)
         ?.takeIf { it.isNotBlank() }
@@ -542,8 +543,11 @@ constructor(protected val context: Context, protected val account: Account, prot
             if (uploads.keepPending(item.uid, item.etag))
                 continue
 
-            if (item.isDeleted && item.uid in blocked && hasLocalChange(item)) continue
-            if (keepsLocalChange(item)) {
+            if (item.isDeleted && item.uid in blocked) {
+                // Only writable address books can detach the phone edit before applying a deletion.
+                if ((serviceType != CollectionInfo.Type.ADDRESS_BOOK || discardsLocalChanges()) &&
+                    hasLocalChange(item)) continue
+            } else if (keepsLocalChange(item)) {
                 // Neither applied nor cached: the cached copy stays the base of the local change's upload.
                 Logger.log.info("Keeping a local change over a server deletion for the next upload")
                 continue

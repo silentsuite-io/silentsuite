@@ -228,13 +228,13 @@ export function StepCreatePaidAccount({
           {t('acknowledge')}
         </label>}
         {free === null && <div role="alert" className="space-y-2 text-sm">
-          <p>We couldn’t check whether Free signup is available. Try again.</p>
+          <p>{t('freeCheckFailed')}</p>
           <Button type="button" className="w-full" disabled={isSubmitting} onClick={async () => {
             if (submittingRef.current) return
             submittingRef.current = true
             setIsSubmitting(true)
             try { await retryFree?.() } finally { submittingRef.current = false; setIsSubmitting(false) }
-          }}>Retry Free availability</Button>
+          }}>{t('freeCheckRetry')}</Button>
         </div>}
         {free !== null && <Button type="submit" disabled={!isValid || isSubmitting || (free && !acknowledged)} className="w-full">
           {submitLabel()}

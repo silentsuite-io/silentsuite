@@ -376,6 +376,31 @@ class RustContactSyncRuntimeTest {
         assertEquals(listOf("MEMBER:Ada"), restored.rows.single { name(it.text) == "Team" }.text.lines()
             .filter { it.startsWith("MEMBER:") })
         assertTrue(both(kotlin, rust).sent.isEmpty())
+        aPhoneRenameSurvivesDeletionOfAnUnreadableServerGroup()
+    }
+
+    private fun aPhoneRenameSurvivesDeletionOfAnUnreadableServerGroup() {
+        // The group arrives before its member is readable. Its server list stays staged.
+        val (kotlin, rust) = pair("not a vCard", group("Team", "Ada"))
+        val sides = listOf(kotlin, rust)
+        assertEquals(1, both(kotlin, rust).failed)
+        for (side in sides) {
+            side.changeOnServer(null) { card("Ada") }
+            side.changeOnServer("Team") { "not a vCard" }
+        }
+        assertEquals(1, both(kotlin, rust).failed)
+        for (side in sides) {
+            side.renameGroup("Team", "Phone")
+            side.changeOnServer(null) { null }
+        }
+        val repaired = both(kotlin, rust)
+        assertEquals(0, repaired.failed)
+        val copy = "Phone (conflict copy)"
+        assertEquals(copy, name(repaired.rows.single { it.pending }.text))
+        val uploaded = both(kotlin, rust)
+        assertEquals(listOf("MEMBER:Ada"), uploaded.members(copy))
+        assertTrue(uploaded.rows.none { it.pending })
+        assertTrue(both(kotlin, rust).sent.isEmpty())
     }
 
     @Test fun anUnreadableContactIsRetriedUntilItsFixArrives() {
@@ -681,13 +706,14 @@ class RustContactSyncRuntimeTest {
         }
 
         /** Rewrites the item of [name], or the only one that is no vCard. */
-        fun changeOnServer(name: String?, change: (String) -> String) {
+        fun changeOnServer(name: String?, change: (String) -> String?) {
             val itemMgr = fixture.items(remote)
             val item = fake.itemUids(remote.uid).map { itemMgr.fetch(it) }.filterNot { it.isDeleted }.single {
                 val text = String(it.content, Charsets.UTF_8)
                 if (name == null) FN !in text else FN in text && name(text) == name
             }
-            item.setContent(change(String(item.content, Charsets.UTF_8)))
+            val updated = change(String(item.content, Charsets.UTF_8))
+            if (updated == null) item.delete() else item.setContent(updated)
             itemMgr.batch(arrayOf(item))
         }
 

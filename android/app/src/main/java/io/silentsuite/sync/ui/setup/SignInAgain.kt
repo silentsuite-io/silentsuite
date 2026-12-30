@@ -10,6 +10,7 @@ package io.silentsuite.sync.ui.setup
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.Activity
 import android.content.Context
 import android.content.DialogInterface
 import android.view.LayoutInflater
@@ -22,8 +23,13 @@ import androidx.lifecycle.Lifecycle
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
+import io.silentsuite.sync.SavedSignIn
+import io.silentsuite.sync.SavedSignInUnavailable
+import io.silentsuite.sync.SavedValue
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.appDialog
+import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
+import io.silentsuite.sync.ui.webapp.WebSignInActivity
 
 /** One process-only form per host. Only the existing native sign-in fragment receives the credentials. */
 internal class SignInAgain {
@@ -51,12 +57,19 @@ internal class SignInAgain {
             return false
         }
         if (dialog != null || !ready()) return false
+        if (recoverShared(host, row)) return false
         if (!available(host, row)) {
             Toast.makeText(host, R.string.shared_session_sign_in_again, Toast.LENGTH_LONG).show()
             return false
         }
-        val target = runCatching { CredentialReplacement(host, account, row.creationId) }.getOrNull()
-            ?: return failed()
+        val target = try {
+            CredentialReplacement(host, account, row.creationId)
+        } catch (_: SavedSignInUnavailable) {
+            Toast.makeText(host, R.string.sign_in_not_protected, Toast.LENGTH_LONG).show()
+            return false
+        } catch (_: Exception) {
+            return failed()
+        }
         if (!runCatching { target.current() && available(host, row) }.getOrDefault(false)) return failed()
         val builder = appDialog(host)
         val form = LayoutInflater.from(builder.context).inflate(R.layout.sign_in_again, null)
@@ -103,5 +116,23 @@ internal class SignInAgain {
             ExactAccountRouting.validate(account, row.creationId, App.accountType, manager) != null &&
                 SharedSessionRows.allowsNativeCredentialChange(manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED))
         }.getOrDefault(false)
+
+        /** Whether this phone can't open the row's saved session any more. Asks the key store. */
+        fun lost(context: Context, row: ExactAccountIdentity): Boolean = runCatching {
+            val manager = AccountManager.get(context)
+            val account = Account(row.name, row.type)
+            ExactAccountRouting.validate(account, row.creationId, App.accountType, manager) != null &&
+                SavedSignIn.read(manager, account, AccountSettings.KEY_ETEBASE_SESSION) == SavedValue.Lost
+        }.getOrDefault(false)
+
+        /**
+         * A shared session has no native form. Once lost it comes back through the web sign-in, into the same row.
+         * True when that screen was opened.
+         */
+        fun recoverShared(host: Activity, row: ExactAccountIdentity): Boolean {
+            if (available(host, row) || !lost(host, row) || !WebSignInActivity.entryAllowed()) return false
+            host.startActivity(WebSignInActivity.recoveryIntent(host, row))
+            return true
+        }
     }
 }

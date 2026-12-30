@@ -91,7 +91,9 @@ public final class RustSyncPolicy {
         expect("retry blocked live among others", retrying, ITEM_BLOCKED | OTHER_BLOCKED, APPLY);
         expect("retry blocked deleted", retrying, ITEM_BLOCKED | DELETED, APPLY);
         expect("retry blocked live, pending", retrying, ITEM_BLOCKED | PENDING, APPLY);
-        expect("retry blocked deleted, pending", retrying, ITEM_BLOCKED | DELETED | PENDING, SKIP);
+        expect("retry blocked deleted, pending", new int[]{CALENDAR, READ_ONLY_ADDRESS_BOOK},
+                ITEM_BLOCKED | DELETED | PENDING, SKIP);
+        expect("retry deleted contact with edits", ADDRESS_BOOK, ITEM_BLOCKED | DELETED | PENDING, APPLY);
         expect("rebuild blocked, pending", retrying, REBUILD | ITEM_BLOCKED | PENDING, APPLY);
 
         // canReuse: other live items during a retry that is not also a rebuild.

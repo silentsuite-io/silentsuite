@@ -66,9 +66,13 @@ object DepartingSession {
         val row = manager.getAccountsByType(account.type).firstOrNull { it.name == account.name } ?: return null
         val creationId = manager.getUserData(row, AccountSettings.KEY_CREATION_ID)?.takeIf(String::isNotBlank) ?: return null
         if (expectedCreationId != null && creationId != expectedCreationId) return null
-        val session = manager.getUserData(row, AccountSettings.KEY_ETEBASE_SESSION) ?: return null
+        val saved = SavedSignIn.read(manager, row, AccountSettings.KEY_ETEBASE_SESSION)
+        if (saved == SavedValue.None) return null
+        // A phone that can't open its saved session must still be able to remove the account. Nothing can end
+        // that session on the server then, and the outcome says so.
+        val session = (saved as? SavedValue.Value)?.text.orEmpty()
         val server = manager.getUserData(row, AccountSettings.KEY_URI)
-        val grant = manager.getUserData(row, AccountSettings.KEY_ETEBASE_REFRESH)
+        val grant = SavedSignIn.peek(manager, row, AccountSettings.KEY_ETEBASE_REFRESH)
         val authorization = SessionRenewal.logoutAuthorization(grant, SessionBlob.token(session))
         val api = SessionRenewal.apiBase(server)
         val logout = if (api != null && authorization != null) SessionRenewal.logoutRequest(api, authorization) else null

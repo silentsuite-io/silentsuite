@@ -15,6 +15,7 @@ import io.silentsuite.sync.SessionRenewal
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import java.io.IOException
 
 /** The bundled web home for accounts on the user's own server. */
 internal object CustomServerHome {
@@ -47,7 +48,7 @@ internal object CustomServerHome {
 
     /**
      * The row's server, session user and current session, when the user chose the web home for this
-     * exact row and no sign-out has begun. The name comes from the authenticated session: the stored
+     * exact row and no sign-out has begun. An [IOException] says that the session can't be opened right now. The name comes from the authenticated session: the stored
      * login name of an older row may be an alias or use another case. Off the main thread is fine.
      */
     fun admit(context: Context, row: ExactAccountIdentity, bundle: WebAppBundle): Admission? = runCatching {
@@ -67,7 +68,7 @@ internal object CustomServerHome {
         // The page must never hold a renewal grant: only Android renews this session.
         if (saved.renewable || saved.username.isBlank() || saved.pubkey.size != 32 || !server.matches(saved.server)) return null
         Admission(server, saved.username, saved.pubkey, session)
-    }.getOrNull()
+    }.getOrElse { if (it is IOException) throw it else null }
 
     /**
      * The session copy that seeds an empty web profile: the account's keys, without its access token.

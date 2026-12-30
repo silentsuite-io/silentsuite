@@ -120,6 +120,7 @@ export interface AndroidSettingsArgs {
   removePhoneCopies: { type: 'calendar' | 'tasks' }
   reviewRemoveAccount: NoArgs
   adoptSession: NoArgs
+  readSessionSecret: NoArgs
   readSignOutCount: NoArgs | { type: Integration; uid: string; item?: string }
   reviewDeviceSignOut: { webCount: number; webToken?: string }
   awaitDeviceSync: NoArgs
@@ -338,6 +339,8 @@ const androidSettingsResults = {
   beginReminders: z.object({ lease: z.string().uuid() }).strict(),
   // The account's own session for an empty web home of an account made by the web sign-in.
   adoptSession: z.object({ session: z.string().max(7000).regex(/^[A-Za-z0-9_\-+/=]+$/) }).strict(),
+  // See android-session-secret.ts. Null when this phone can't keep one.
+  readSessionSecret: z.object({ secret: z.string().regex(/^[0-9a-f]{64}$/).nullable() }).strict(),
   // Web → native returns the token that the bound view must settle.
 }
 type OperationWithResult = keyof typeof androidSettingsResults

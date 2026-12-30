@@ -65,6 +65,35 @@ final class SignIn: XCTestCase {
         XCTAssertEqual(marker.label, "Storage verified")
     }
 
+    // WebKit can expose aria-haspopup as a pop-up control instead of a button.
+    private var userMenu: XCUIElement {
+        web.descendants(matching: .any).matching(identifier: "User menu").firstMatch
+    }
+
+    private var closeMenu: XCUIElement { web.buttons["Close menu"] }
+
+    private func openMenu() {
+        let menu = userMenu
+        ready(menu)
+        menu.tap()
+        ready(closeMenu)
+    }
+
+    private func navigate(_ name: String) {
+        openMenu()
+        follow(name)
+        XCTAssertTrue(closeMenu.waitForNonExistence(timeout: 10))
+    }
+
+    private func checkMenuLink(_ name: String) {
+        openMenu()
+        ready(web.links.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch)
+        // The modal hides the workspace from accessibility. Close it before checking disabled controls.
+        closeMenu.tap()
+        XCTAssertTrue(closeMenu.waitForNonExistence(timeout: 10))
+        ready(userMenu)
+    }
+
     private func follow(_ name: String) {
         let link = web.links.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
         XCTAssertTrue(link.waitForExistence(timeout: 45), "Expected link " + name)
@@ -141,7 +170,7 @@ final class SignIn: XCTestCase {
         recoveryStage = "calendar"
         calendar()
         recoveryStage = "settings"
-        follow("Settings")
+        navigate("Settings")
         recoveryStage = "experimental"
         follow("Experimental")
         recoveryStage = "offlineSwitch"
@@ -152,7 +181,7 @@ final class SignIn: XCTestCase {
         app.launchArguments = ["-offline"]
         app.launch()
         recoveryStage = "offlineLaunch"
-        ready(web.links["Settings"])
+        checkMenuLink("Settings")
         let create = web.buttons.matching(identifier: "New event").firstMatch
         recoveryStage = "offlineReadOnly"
         XCTAssertFalse(create.exists && create.isEnabled)
@@ -162,7 +191,7 @@ final class SignIn: XCTestCase {
         recoveryStage = "onlineLaunch"
         calendar()
         recoveryStage = "contactsNavigation"
-        follow("Contacts")
+        navigate("Contacts")
         ready(web.staticTexts.matching(identifier: "Contacts").firstMatch)
         recoveryStage = "resume"
         XCUIDevice.shared.press(.home)
@@ -176,13 +205,13 @@ final class SignIn: XCTestCase {
         try login("hosted")
         calendar()
         for name in ["Contacts", "Tasks", "Settings"] {
-            follow(name)
+            navigate(name)
             ready(web.staticTexts.matching(identifier: name).firstMatch)
             shot(name)
         }
         XCTAssertFalse(web.links.matching(NSPredicate(format: "label BEGINSWITH 'Subscription'")).firstMatch.exists)
         // Notes is in the navigation for every signed-in account, with no switch to turn on first.
-        ready(web.links["Notes"])
+        checkMenuLink("Notes")
         follow("Experimental")
         follow("App lock")
         ready(app.buttons["Turn on app lock"])
@@ -191,10 +220,10 @@ final class SignIn: XCTestCase {
         web.swipeDown()
         XCTAssertFalse(web.switches.matching(identifier: "Enable Notes").firstMatch.exists)
         shot("Experimental")
-        follow("Notes")
+        navigate("Notes")
         ready(web.staticTexts.matching(identifier: "Notes").firstMatch)
         shot("Notes")
-        follow("Settings")
+        navigate("Settings")
         follow("Security")
         follow("Delete my account")
         ready(web.staticTexts["Security handoff verified"])
@@ -252,12 +281,12 @@ final class SignIn: XCTestCase {
     func testReadOnly() throws {
         try login("hosted")
         ready(web.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Your data is safe and read-only.'")).firstMatch)
-        ready(web.links["Settings"])
+        checkMenuLink("Settings")
         let create = web.buttons.matching(identifier: "New event").firstMatch
         XCTAssertFalse(create.exists && create.isEnabled)
         XCTAssertFalse(web.links["Reactivate"].exists)
         XCTAssertFalse(web.links["Subscribe"].exists)
-        follow("Settings")
+        navigate("Settings")
         follow("Security")
         ready(web.links["Delete my account"])
     }
@@ -268,12 +297,12 @@ final class SignIn: XCTestCase {
         app.terminate()
         app.launch()
         calendar()
-        follow("Settings")
+        navigate("Settings")
         follow("Security")
         ready(web.descendants(matching: .any).matching(identifier: "Sign out of this device").firstMatch)
         XCTAssertFalse(web.links["Delete my account"].exists)
-        web.descendants(matching: .any).matching(identifier: "User menu").firstMatch.tap()
-        let logout = web.descendants(matching: .any).matching(identifier: "Log out").firstMatch
+        openMenu()
+        let logout = web.descendants(matching: .any).matching(identifier: "Sign out").firstMatch
         ready(logout)
         logout.tap()
         expectLogin()

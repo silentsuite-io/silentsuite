@@ -118,6 +118,7 @@
     <string name="sign_in_again_progress">Checking your account…</string>
     <string name="sign_in_again_success">Signed in again.</string>
     <string name="sign_in_again_failed">Couldn’t reconnect this account. Check that you used the same account.</string>
+    <string name="sign_in_not_protected">This phone can’t protect your sign-in right now. Restart it, then try again.</string>
     <string name="dashboard_status_paused">Android sync is paused</string>
     <!-- The Notes row while Notes do not sync by themselves on this network, the same rule as the Notes screen's line. -->
     <string name="dashboard_status_permission_needed">Permission needed</string>

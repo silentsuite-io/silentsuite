@@ -55,8 +55,9 @@ constructor(internal val context: Context, internal val account: Account) {
         set(ssid) = accountManager.setUserData(account, KEY_WIFI_ONLY_SSID, ssid)
 
     var etebaseSession: String?
-        get() = accountManager.getUserData(account, KEY_ETEBASE_SESSION)
-        set(value) = accountManager.setUserData(account, KEY_ETEBASE_SESSION, value)
+        /** Throws [SavedSignInUnavailable] or [SavedSignInLost] for a session that is there but can't be opened. */
+        get() = SavedSignIn.get(accountManager, account, KEY_ETEBASE_SESSION)
+        set(value) = check(SavedSignIn.write(accountManager, account, KEY_ETEBASE_SESSION, value)) { "Session not stored" }
 
     // CalDAV settings
 
@@ -201,6 +202,7 @@ constructor(internal val context: Context, internal val account: Account) {
         const val KEY_URI = "uri"
         const val KEY_USERNAME = "user_name"
         private val KEY_WIFI_ONLY = "wifi_only"
+        /** Sealed, like the grant: read and written only through [SavedSignIn]. */
         const val KEY_ETEBASE_SESSION = "etebase_session"
         /** Session renewal grant bound to [KEY_ETEBASE_SESSION]'s token ([SessionGrant]). */
         const val KEY_ETEBASE_REFRESH = "etebase_refresh_token"

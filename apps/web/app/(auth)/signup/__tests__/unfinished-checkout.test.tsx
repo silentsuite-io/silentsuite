@@ -414,6 +414,61 @@ describe('restart journeys through replacement checkout, finalize and login', ()
     expect(api.to('/auth/signup/payment-session/v2')).toHaveLength(0)
   })
 
+  it('a rate limit after a lost reply keeps the outcome unconfirmed', async () => {
+    seedSameTabPredecessor()
+    const api = billing({
+      activate: [inUse], inspect: [restartable],
+      release: [() => new TypeError('Failed to fetch'), () => problem(429, 'rate-limited'), released],
+    })
+    openEmailLink()
+    await choosePassword(PASSWORD)
+    await openMethods()
+    await payByCard()
+    await cancelEarlierPayment()
+    const unconfirmed = "Couldn't confirm whether the earlier payment was cancelled. Try again."
+    await screen.findByText(unconfirmed)
+    const cancel = () => screen.getByRole('button', { name: 'Cancel it and start again' })
+    fireEvent.click(cancel())
+    await waitFor(() => expect(api.to('/auth/signup/unfinished-checkout/v2/release')).toHaveLength(2))
+    await waitFor(() => expect(cancel()).toBeEnabled())
+    // The refusal covers only the second request; the first may have released it.
+    expect(screen.getByRole('alert')).toHaveTextContent(unconfirmed)
+    expect(identities().map(identity => identity.requestKey)).toContain(predecessor.requestKey)
+
+    fireEvent.click(cancel())
+    expect(await screen.findByText('The earlier payment is cancelled. Choose how to pay.')).toBeVisible()
+    const releases = api.to('/auth/signup/unfinished-checkout/v2/release')
+    expect(releases[2].body).toEqual(releases[0].body)
+    expect(api.to('/auth/signup/payment-session/v2')).toHaveLength(0)
+  })
+
+  const expiredProof = () => problem(400, 'invalid-request')
+  it.each([
+    ['choosing a payment method', { activate: [expiredProof, activated] }],
+    ['checking the earlier payment', { activate: [inUse, activated], inspect: [expiredProof] }],
+    ['cancelling the earlier payment', { activate: [inUse, activated], inspect: [restartable], release: [expiredProof] }],
+  ] as const)('an email proof that expired while %s leads to a new link, and that link can pay', async (_label, script) => {
+    const api = billing(Object.fromEntries(Object.entries(script).map(([key, steps]) => [key, [...steps]])))
+    const first = openEmailLink()
+    await choosePassword(PASSWORD)
+    await openMethods()
+    await payByCard()
+    if ('release' in script) await cancelEarlierPayment()
+    await screen.findByRole('heading', { name: 'Verify your email again' })
+    fireEvent.click(screen.getByRole('button', { name: 'Verify email again' }))
+    await screen.findByRole('heading', { name: 'Create your account' })
+    expect(screen.queryByRole('region', { name: 'Earlier payment' })).not.toBeInTheDocument()
+    expect(api.to('/auth/signup/payment-session/v2')).toHaveLength(0)
+
+    first.unmount()
+    openEmailLink(reloadRequestId)
+    await choosePassword(PASSWORD)
+    await openMethods()
+    await payByCard()
+    await screen.findByRole('button', { name: /start free trial/i })
+    expect(api.to('/auth/signup/payment-session/v2')).toHaveLength(1)
+  })
+
   it('fresh browser: restart through a new checkout', async () => {
     const api = billing({ activate: [inUse], inspect: [restartable], release: [released] })
     openEmailLink()

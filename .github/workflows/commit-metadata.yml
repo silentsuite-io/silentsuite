@@ -46,6 +46,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Test the commit metadata guard
+        run: node --test scripts/commit-metadata/guard.test.mjs
+
       - name: Check every newly introduced commit (fail closed)
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}

@@ -217,16 +217,23 @@ class LocalGroup : AndroidGroup, LocalAddress {
         batch.commit()
     }
 
+    internal fun hasStagedMembers(): Boolean =
+        addressBook.requireProvider().query(groupSyncUri(), arrayOf(Groups._ID),
+            "$COLUMN_PENDING_MEMBERS IS NOT NULL", null, null)?.use { it.moveToFirst() }
+            ?: throw ContactsStorageException("Could not check staged group members")
+
     /** Keep edits with their membership links. A deleted row needs no conflict copy. */
-    internal fun detachForRepair(itemUid: String): Boolean {
+    internal fun detachForRepair(itemUid: String, remoteDeleted: Boolean = false): Boolean {
         val book = addressBook as LocalAddressBook
         val provider = book.requireProvider()
         val uri = book.groupsSyncUri()
         val where = "${Groups._ID}=? AND ${AndroidGroup.COLUMN_FILENAME}=?"
         val args = arrayOf(requireNotNull(id).toString(), itemUid)
         val changed = ContactsStorageException("The group changed during repair")
-        // A partial listing can leave memberships unresolved. Defer just this group until they settle.
-        val ready = "$where AND (${Groups.DELETED}!=0 OR (${Groups.DIRTY}!=0 AND $COLUMN_PENDING_MEMBERS IS NULL))"
+        // A deletion leaves no replacement group. Keep its staged members on the detached
+        // row until postProcess has the full listing. A live repair still needs a clean split.
+        val settled = if (remoteDeleted) "" else " AND $COLUMN_PENDING_MEMBERS IS NULL"
+        val ready = "$where AND (${Groups.DELETED}!=0 OR (${Groups.DIRTY}!=0$settled))"
         val columns = arrayOf(Groups.TITLE, Groups.VERSION, Groups.DELETED)
         val (title, version, deleted) = provider.query(uri, columns, ready, args, null)?.use {
             if (!it.moveToFirst()) return false

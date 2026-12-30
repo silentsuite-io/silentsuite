@@ -23,6 +23,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.Toolbar
@@ -40,7 +41,9 @@ import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.R
+import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.BaseActivity
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.UnsyncedNotesEntry
 import io.silentsuite.sync.ui.WebViewActivity
 import io.silentsuite.sync.ui.appDialog
@@ -92,6 +95,12 @@ class WebSignInActivity : BaseActivity() {
             stayWhileAdmitting.isEnabled = value
         }
     private var pageLost = false
+    /** The existing row to sign in again for, instead of adding one. */
+    private val recovering: ExactAccountIdentity? by lazy {
+        val name = intent.getStringExtra(EXTRA_ACCOUNT)
+        val creationId = intent.getStringExtra(EXTRA_CREATION_ID)
+        if (name == null || creationId == null) null else ExactAccountIdentity(App.accountType, name, creationId)
+    }
 
     // When Android cannot start the page's process, the view reports nothing and stays empty.
     private var pageShown = false
@@ -303,13 +312,18 @@ class WebSignInActivity : BaseActivity() {
             val json = JSONObject(raw)
             json.keys().asSequence().associateWith { json.get(it) }
         }.getOrNull() ?: return send(reply, error = "invalid")
+        // Only a session of the row's own server can bring that row back.
+        if (recovering != null && fields["op"] !in setOf("begin", "session")) return send(reply, error = "unavailable")
         when (fields["op"]) {
             "begin" -> if (fields.keys == setOf("v", "op") && fields["v"] == 1 && !admitting)
                 send(reply, JSONObject().put("attempt", handoff.begin()))
             else send(reply, error = "invalid")
             "session" -> {
                 val message = SessionHandoff.parse(fields)?.let(handoff::claim) ?: return send(reply, error = "invalid")
-                finishWith(reply) { WebSessionAdmission(applicationContext).admit(message) }
+                val row = recovering
+                finishWith(reply) {
+                    WebSessionAdmission(applicationContext).run { if (row != null) recover(message, row) else admit(message) }
+                }
             }
             "signIn" -> {
                 val server = ownServer
@@ -402,17 +416,28 @@ class WebSignInActivity : BaseActivity() {
             when (outcome) {
                 is WebSessionAdmission.Outcome.Committed -> {
                     // Consent for the home profile; opening the home repairs an interrupted one.
-                    runCatching { WebCalendar.get().enable(io.silentsuite.sync.ui.ExactAccountIdentity(
+                    if (recovering == null) runCatching { WebCalendar.get().enable(ExactAccountIdentity(
                         outcome.account.type, outcome.account.name, outcome.creationId)) }
+                    else {
+                        Toast.makeText(this@WebSignInActivity, R.string.sign_in_again_success, Toast.LENGTH_LONG).show()
+                        requestSync(applicationContext, outcome.account, userInitiated = false, expectedCreationId = outcome.creationId)
+                    }
                     send(reply, JSONObject().put("outcome", "committed"))
                     setResult(RESULT_OK, Intent()
                         .putExtra(EXTRA_ACCOUNT, outcome.account.name)
                         .putExtra(EXTRA_CREATION_ID, outcome.creationId))
                     finish()
                 }
-                is WebSessionAdmission.Outcome.Rejected ->
+                is WebSessionAdmission.Outcome.Rejected -> {
+                    // The page only knows that Android refused; these two need another step than trying again.
+                    when {
+                        outcome.reason == WebSessionAdmission.NOT_PROTECTED -> R.string.sign_in_not_protected
+                        recovering != null -> R.string.sign_in_again_failed
+                        else -> null
+                    }?.let { Toast.makeText(this@WebSignInActivity, it, Toast.LENGTH_LONG).show() }
                     if (pageLost) failed()
                     else send(reply, JSONObject().put("outcome", "rejected").put("reason", outcome.reason))
+                }
                 WebSessionAdmission.Outcome.Unknown -> {
                     send(reply, JSONObject().put("outcome", "unknown"))
                     setResult(RESULT_UNKNOWN)
@@ -496,5 +521,9 @@ class WebSignInActivity : BaseActivity() {
         }.getOrDefault(false)
 
         fun newIntent(context: Context) = Intent(context, WebSignInActivity::class.java)
+
+        /** Signs in again for this exact shared row; see [WebSessionAdmission.recover]. */
+        fun recoveryIntent(context: Context, row: ExactAccountIdentity) = newIntent(context)
+            .putExtra(EXTRA_ACCOUNT, row.name).putExtra(EXTRA_CREATION_ID, row.creationId)
     }
 }

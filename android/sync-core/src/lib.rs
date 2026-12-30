@@ -159,7 +159,11 @@ impl Listing {
         // Only the provider can validate a repair and preserve a conflicting edit
         // before restoring the original. KeepEdit alone would cache unreadable data.
         if blocked {
-            if local.pending && item.deleted {
+            // Writable address books detach the phone edit before caching the deletion.
+            if local.pending
+                && item.deleted
+                && !matches!(self.collection, Collection::AddressBook { writable: true })
+            {
                 return None;
             }
             return Some(Action::Apply { may_reuse: false });

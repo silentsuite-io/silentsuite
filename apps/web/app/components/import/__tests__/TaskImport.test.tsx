@@ -228,6 +228,41 @@ describe('TaskImport says what it cannot keep', () => {
   })
 })
 
+describe('TaskImport says what a Todoist file loses', () => {
+  const HEADER = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT,DEADLINE,DEADLINE_LANG'
+  const NOTICE = "1 task has a repeat rule, reminder or other detail that can't be kept."
+
+  async function preview(date: string, duration = '', deadline = '') {
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const csv = [HEADER, `task,Water plants,,4,1,me,,"${date}",en,,${duration},,${deadline},`, 'task,Plain task,,4,1,me,,,,,None,None,,'].join('\n')
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File([csv], 'todoist.csv', { type: 'text/csv' })] } })
+    await screen.findByRole('button', { name: 'Import 2 tasks' })
+  }
+
+  it.each([
+    ['a repeating date', 'every monday'],
+    ['a repeating date that names a year', 'every January 31 2027'],
+    ['a repeating date in another language', 'jeden Montag'],
+    ['a repeating date with a first day', 'daily from Jan 5 2027'],
+    ['a date it cannot read', 'Dec 5'],
+    ['a duration', '2026-12-05 14:30', '45'],
+    ['a deadline', '2026-12-05', '', '2026-12-24'],
+  ])('warns about %s', async (_label, date, duration, deadline) => {
+    await preview(date, duration, deadline)
+    expect(screen.getByText(NOTICE)).toBeInTheDocument()
+  })
+
+  it('shows a due time as a readable date', async () => {
+    await preview('2027-01-12 09:30')
+    expect(screen.getByText('Due: 2027-01-12 09:30')).toBeInTheDocument()
+  })
+
+  it.each(['', '2026-12-05', '2026-12-05 14:30', 'Oct 15 2026', '15 Oct 2026', 'October 15, 2026'])('stays quiet when the date "%s" is kept', async date => {
+    await preview(date)
+    expect(screen.queryByText(/can't be kept/)).not.toBeInTheDocument()
+  })
+})
+
 describe('TaskImport CSV quoted fields across line breaks', () => {
   const HEADER = 'TYPE,CONTENT,DESCRIPTION,PRIORITY,INDENT,AUTHOR,RESPONSIBLE,DATE,DATE_LANG,TIMEZONE,DURATION,DURATION_UNIT'
   const SECTION = 'section,Section name,,,,,,,,,,'
@@ -570,6 +605,26 @@ describe('TaskImport importing the same file again', () => {
     expect(sent()[0]!.uid).toBeTruthy()
     expect(sent()[0]!.uid).not.toBe('a')
     expect(sent()[1]!.uid).toBe('b')
+  })
+
+  it.each(['a', 'a\\,b'])('keeps the copied parent %s across files and a partial save, even when the child comes first', async uid => {
+    mocks.readCollectionUids.mockResolvedValueOnce(new Set([uid, 'b'])).mockResolvedValueOnce(new Set())
+    mocks.importTasks.mockRejectedValueOnce(new ImportIncompleteError(1, [0], false))
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const files = [
+      new File([`BEGIN:VTODO\nUID:b\nSUMMARY:Child\nRELATED-TO;RELTYPE=PARENT:${uid}\nRELATED-TO:external\nEND:VTODO`], 'child.ics'),
+      new File([`BEGIN:VTODO\nUID:${uid}\nSUMMARY:Parent\nEND:VTODO`], 'parent.ics'),
+    ]
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 tasks' }))
+    fireEvent.click(await screen.findByRole('radio', { name: /^Add copies/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 tasks' }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(2))
+    const [child, parent] = mocks.importTasks.mock.calls[0]![0]
+    expect(parent.uid).not.toBe(uid)
+    expect(sent()).toEqual([child])
+    expect(child.unknownProperties).toEqual(expect.arrayContaining([`RELATED-TO;RELTYPE=PARENT:${parent.uid}`, 'RELATED-TO:external']))
   })
 
   it('binds Update to the matched position and server revision, keeping only failed tasks for retry', async () => {

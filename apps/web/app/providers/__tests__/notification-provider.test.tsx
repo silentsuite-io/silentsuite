@@ -476,6 +476,18 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     view.unmount()
   })
 
+  it('records a browser fallback so the worker does not repeat it on wake', async () => {
+    vi.setSystemTime(new Date('2026-03-09T17:44:00Z'))
+    showNotification.mockRejectedValueOnce(new Error('unavailable'))
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    const alarmId = scheduleMessages().at(-1)![0]!.id
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000) })
+    expect(notificationConstructed).toHaveBeenCalledTimes(1)
+    expect(postMessage).toHaveBeenCalledWith({ type: 'MARK_ALARM_FIRED', alarmId })
+    view.unmount()
+  })
+
   it('posts MARK_ALARM_FIRED when showing a notification and schedules a page timer on ALARM_SNOOZED', async () => {
     vi.setSystemTime(new Date('2026-03-09T17:44:00Z'))
     let swMessageHandler: ((event: MessageEvent) => void) | undefined

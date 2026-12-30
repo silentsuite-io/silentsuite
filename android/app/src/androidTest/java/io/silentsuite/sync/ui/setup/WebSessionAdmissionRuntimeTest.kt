@@ -13,8 +13,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.SavedSignIn
+import io.silentsuite.sync.loseSavedSignInKeys
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.notes.TestMsgPack
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -102,7 +105,8 @@ class WebSessionAdmissionRuntimeTest {
         assertEquals(creationId, manager.getUserData(account, AccountSettings.KEY_CREATION_ID))
         assertEquals(PostLoginSetupState.ACCOUNT_CREATED,
             AccountSettings.setupState(manager, account, PostLoginSetupMigration.isBootstrapped(context)))
-        assertTrue("session stored", !manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION).isNullOrEmpty())
+        assertTrue("session stored", !AccountSettings(context, account).etebaseSession.isNullOrEmpty())
+        assertTrue("and sealed", SavedSignIn.isSealed(manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)))
         assertTrue("committed row", SharedSessionRows.committed(SharedSessionRows.Evidence(
             creationId, creationId,
             AccountSettings.setupState(manager, account, PostLoginSetupMigration.isBootstrapped(context)),
@@ -121,6 +125,24 @@ class WebSessionAdmissionRuntimeTest {
         val again = com.etebase.client.Account.restore(Client.create(seed, server.baseUrl), saved, null)
         assertEquals(first.getString("fingerprint"), Utils.prettyFingerprint(again.invitationManager.pubkey))
         saved.chunked(1000).forEachIndexed { index, part -> Log.i("NativeSessionVector", "$index ${saved.length} $part") }
+    }
+
+    /** A shared row has no native form: once its key is lost, the web sign-in brings back the same row. */
+    @Test
+    fun aLostSharedSessionComesBackIntoTheSameRowAndNeverAddsOne() {
+        val creationId = (admit() as WebSessionAdmission.Outcome.Committed).creationId
+        val row = ExactAccountIdentity(account.type, account.name, creationId)
+        val message = SessionHandoff.Message("A".repeat(43), username, first.getString("fingerprint"), first.getString("saved"))
+        fun recover(row: ExactAccountIdentity) = WebSessionAdmission(context).recover(message, row)
+        val sealed = manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
+        assertEquals("a session that opens is kept", WebSessionAdmission.Outcome.Rejected("identity"), recover(row))
+        loseSavedSignInKeys()
+        assertEquals("another generation", WebSessionAdmission.Outcome.Rejected("identity"), recover(row.copy(creationId = "other")))
+        assertEquals(sealed, manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION))
+        assertEquals(WebSessionAdmission.Outcome.Committed(account, creationId), recover(row))
+        assertTrue(!AccountSettings(context, account).etebaseSession.isNullOrEmpty())
+        assertEquals(SharedSessionRows.MARKER, manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED))
+        assertEquals(1, manager.getAccountsByType(App.accountType).count { it.name == username })
     }
 
     @Test

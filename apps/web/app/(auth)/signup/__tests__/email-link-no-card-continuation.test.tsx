@@ -343,6 +343,33 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.getByText(/Email confirmed/)).toBeVisible()
   })
 
+  it.each([
+    ['de', 'Dieser Link ist abgelaufen', 'Neuen Link an new@example.test senden'],
+    ['it', 'Questo link è scaduto', 'Invia un nuovo link a new@example.test'],
+    ['ru', 'Срок действия ссылки истёк', 'Отправить новую ссылку на new@example.test'],
+  ] as const)('explains an expired link in %s', async (locale, title, resend) => {
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email: 'new@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 400 })))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<SignupPage />, { locale })
+    expect(await screen.findByRole('heading', { name: title })).toBeVisible()
+    expect(screen.getByRole('button', { name: resend })).toBeVisible()
+  })
+
+  it('offers another Free check in German when the first one fails', async () => {
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email: 'new@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async input => String(input).endsWith('/consume?partnerBonus=1')
+      ? Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      : new Response('{}', { status: 503 })))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<SignupPage />, { locale: 'de' })
+    expect(await screen.findByRole('button', { name: 'Erneut prüfen' })).toBeVisible()
+  })
+
   it('continues to the existing trial options when older Billing returns 404 for Free discovery', async () => {
     localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
       [requestId]: { email: 'legacy@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
@@ -628,6 +655,14 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.getByRole('heading', { name: 'Choose your plan' })).toBeVisible()
     expect(screen.queryByRole('heading', { name: 'Choose how to pay' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Continue for free' })).toBeEnabled()
+    expect(activations()).toHaveLength(0)
+  })
+
+  it('asks for a new email link when the email proof expired before Get Premium now', async () => {
+    fireEvent.click(await reachChoice(true, false, () => Response.json({
+      type: 'https://api.silentsuite.io/errors/invalid-request', detail: 'The email verification is invalid or expired.',
+    }, { status: 400 }), 'Example'))
+    expect(await screen.findByRole('heading', { name: 'Verify your email again' })).toBeVisible()
     expect(activations()).toHaveLength(0)
   })
 

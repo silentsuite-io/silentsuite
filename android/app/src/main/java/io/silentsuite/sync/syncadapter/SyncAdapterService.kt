@@ -141,7 +141,7 @@ abstract class SyncAdapterService : Service() {
                 .getUserData(account, AccountSettings.KEY_CREATION_ID)
                 ?.takeIf { it.isNotBlank() }
             // The session this sync authenticates with; a later 401 counts only while the row still holds it.
-            val sessionUsed = AccountManager.get(context).getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
+            val sessionUsed = SavedSignIn.peek(AccountManager.get(context), account, AccountSettings.KEY_ETEBASE_SESSION)
 
             // required for dav4android (ServiceLoader)
             Thread.currentThread().contextClassLoader = context.classLoader

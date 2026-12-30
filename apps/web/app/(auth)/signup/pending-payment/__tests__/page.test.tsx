@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import PendingPaymentPage from '../page'
 // The route wrapper takes no props; the signup funnel mounts this component
 // directly with `onReleased`, so the release callback is proven on it.

@@ -142,6 +142,9 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         if (ExactAccountRouting.validate(account, accountCreationId, io.silentsuite.sync.App.accountType,
                                 AccountManager.get(applicationContext)) == null || !allowsNativeChange())
                             return@withContext false
+                        // The change ends the stored session, so the new one must be storable first.
+                        if (!io.silentsuite.sync.SavedSignIn.canStore(AccountManager.get(applicationContext), account))
+                            throw IllegalStateException(getString(R.string.sign_in_not_protected))
                         etebase.changePassword(new_password)
 
                         val saved = etebase.save(null)
