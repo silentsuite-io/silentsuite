@@ -272,6 +272,11 @@ public sealed partial class MainWindow : Window
             e.Cancel = true;
             Quit();
         }
+        else if (!e.Cancel)
+        {
+            // A normal close skips Quit. Stop title bar updates before Closed fires here too.
+            mayClose = true;
+        }
     }
 
     // Why there can be no reminders, as the window shows it.

@@ -19,6 +19,10 @@
           <x:Double x:Key="EventTintOpacity">0.20</x:Double>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
+      <!-- Let XAML adjust the hint without rebuilding proposal controls during a theme change or teardown. -->
+      <DataTemplate x:Key="ProviderLabel">
+        <TextBlock TextWrapping="Wrap"><Run /><Run Foreground="{ThemeResource muted}" /></TextBlock>
+      </DataTemplate>
       <Style x:Key="EventButton" TargetType="Button">
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="VerticalAlignment" Value="Top" />

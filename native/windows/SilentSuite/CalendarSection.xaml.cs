@@ -38,7 +38,6 @@ public sealed partial class CalendarSection : Section
         DatePickerFlyout.Closed += (_, _) => PickerArrow.Symbol = "chevron-down";
         Results.ItemsSource = results;
         Loaded += (_, _) => ShowProviders();
-        ActualThemeChanged += (_, _) => ShowProviders();
         Month.DayPicked += date =>
         {
             if (Page.IsEditing) return;
@@ -123,16 +122,16 @@ public sealed partial class CalendarSection : Section
                     if (row is not null) rows.RemoveAt(index);
                     row = new StackPanel { Spacing = 4 };
                     box = new CheckBox { Tag = list.Id, HorizontalAlignment = HorizontalAlignment.Stretch };
+                    box.Content = ((DataTemplate)Resources["ProviderLabel"]).LoadContent();
                     AutomationProperties.SetAutomationId(box, $"ProviderCalendar{index}");
                     box.Checked += OnProviderChanged;
                     box.Unchecked += OnProviderChanged;
                     row.Children.Add(box);
                     rows.Insert(index, row);
                 }
-                var text = new TextBlock { TextWrapping = TextWrapping.Wrap };
-                text.Inlines.Add(new Run { Text = label });
-                text.Inlines.Add(new Run { Text = "  " + hint, Foreground = MainWindow.ThemeBrush(ActualTheme, "muted") });
-                box.Content = text;
+                var text = (TextBlock)box.Content;
+                ((Run)text.Inlines[0]).Text = label;
+                ((Run)text.Inlines[1]).Text = "  " + hint;
                 box.IsChecked = list.IsShown;
                 AutomationProperties.SetName(box, label);
                 AutomationProperties.SetHelpText(box, hint);
