@@ -13,7 +13,7 @@ namespace SilentSuite;
 public sealed partial class TaskSection : Section
 {
     internal const string DraftWarning = "Save or discard your task changes first.";
-    private readonly ObservableCollection<TaskHeading> headings = [];
+    private List<TaskHeading> headings = [];
     private TaskEntry[]? tasks;
     private string search = ""; // What `tasks` was found with.
     private string? lastOpened;
@@ -82,22 +82,20 @@ public sealed partial class TaskSection : Section
             && (showsCancelled || group.Key != TaskGroup.Cancelled)).ToArray();
         Lines.KeepFocus(List, () =>
         {
-            for (var i = headings.Count - 1; i >= 0; i--)
+            TaskLine[] Rows(IGrouping<TaskGroup, TaskEntry> group) =>
+                [.. group.Select(task => TaskLine.For(task, shown[task.ListId], ActualTheme == ElementTheme.Dark, Page))];
+
+            // WinUI can leave blank slots when an earlier group appears during sync.
+            // Replace the grouped view together, but retain row containers for normal edits.
+            if (!headings.Select(h => h.Group).SequenceEqual(now.Select(group => group.Key)))
             {
-                if (!now.Any(group => group.Key == headings[i].Group)) headings.RemoveAt(i);
+                headings = [.. now.Select(group => new TaskHeading(group.Key, Rows(group)))];
+                Grouped.Source = headings;
+                List.ItemsSource = Grouped.View;
             }
-            var at = 0;
-            foreach (var group in now)
+            else
             {
-                var rows = group.Select(task => TaskLine.For(task, shown[task.ListId], ActualTheme == ElementTheme.Dark, Page)).ToArray();
-                if (at == headings.Count || headings[at].Group != group.Key)
-                {
-                    // Inserting an empty group ahead of visible rows can leave blank slots
-                    // when WinUI receives the individual additions before its next layout.
-                    headings.Insert(at, new TaskHeading(group.Key, rows));
-                }
-                else Lines.Update(headings[at], rows);
-                at++;
+                for (var i = 0; i < now.Length; i++) Lines.Update(headings[i], Rows(now[i]));
             }
         });
         EmptyText.Text = string.IsNullOrWhiteSpace(search) ? "No tasks" : "No tasks match your search";
