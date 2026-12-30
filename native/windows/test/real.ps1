@@ -848,7 +848,16 @@ Check 'task clocks and reminders round trip through the other client' {
             $text = (New-TaskText $title).Replace('END:VTODO', ($fixtures[$title] + "`r`nEND:VTODO"))
             $ids[$title] = $text | node $otherClient tasks add
         }
+        $stored = @(Get-Stored 'BEGIN:VTODO' 'tasks')
+        foreach ($title in $fixtures.Keys) {
+            $matching = @($stored | Where-Object { $_.uid -eq $ids[$title] -and $_.content.Contains("SUMMARY:$title") })
+            Assert ($matching.Count -eq 1) "the other client stored $title once"
+        }
         Invoke-Element (Wait-Id 'SyncButton')
+        # Allow the same sync window as the other peer checks, including a sync already in flight.
+        Wait-For 'all three clock fixtures to reach Tasks' {
+            (Get-Lines 'Plain dates') -and (Get-Lines 'Custom alarm') -and (Get-Lines 'Foreign alarm')
+        } 70 | Out-Null
         Open-Line 'Plain dates' 'DueTimeBox'
         Set-Text 'DueTimeBox' '4:30 PM'
         Wait-Id 'TaskReminderBox' | Out-Null
@@ -903,6 +912,13 @@ Check 'task clocks and reminders round trip through the other client' {
         Save-Editor
         Wait-Stored 'DUE;TZID=Europe/Berlin:20300602T172000' 'tasks'
         Assert-Whole 'tasks' $ids['Foreign alarm'] (@('RRULE:FREQ=WEEKLY;COUNT=3') + $foreign)
+    } catch {
+        # Check's failure screenshot runs after finally removes the fixtures.
+        if (-not $script:privateView -and $script:window -and -not $script:process.HasExited) {
+            try { Save-Screenshot 'real-clock-before-cleanup' }
+            catch { "  (no clock screenshot: $_)" }
+        }
+        throw
     } finally {
         foreach ($id in $ids.Values) { node $otherClient tasks delete $id | Out-Null }
         Invoke-Element (Wait-Id 'SyncButton')
