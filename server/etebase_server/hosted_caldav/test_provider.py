@@ -218,6 +218,27 @@ def test_update_and_readback(wire):
     assert len(wire.writes) == 1
 
 
+def test_unbind_on_calendar_allows_deleting_a_writable_member(wire):
+    wire.cal = CAL.replace("<write/>", "<unbind/></privilege><privilege><write-content/>")
+    wire.props = PROPS.replace("<write/>", "<write-content/>")
+    wire.listing = multi(row(URL, wire.cal), row(MEMBER, wire.props))
+    wire.profile["candidate"] = p.discover(CREDENTIALS)[0]
+    stage = p.snapshot(wire.profile, [])
+    resource, = p.snapshot(wire.profile, [], stage)["resources"]
+    assert resource["rights"] == ["read", "update", "delete"]
+    intent = p.prepare(wire.profile, DELETE, resource)
+    p.dispatch(wire.profile, intent)
+    assert wire.writes == [("DELETE", MEMBER, {"If-Match": '"one"'}, None)]
+
+
+def test_member_write_content_does_not_grant_calendar_unbind(wire):
+    wire.cal = CAL.replace("<write/>", "<write-content/>")
+    wire.profile["candidate"] = p.discover(CREDENTIALS)[0]
+    with pytest.raises(p.ProviderError, match="denied"):
+        p.prepare(wire.profile, DELETE, BASE)
+    assert not wire.writes
+
+
 def test_delete_and_precondition_failure(wire):
     intent = p.prepare(wire.profile, DELETE, BASE)
     wire.status = 412

@@ -33,10 +33,13 @@ User deletion is a Django admin action:
 3. Open **Users**, select the account, and delete it. App accounts are the users people created by signing up in the app; leave the `SUPER_USER` row alone.
 4. Set `ETEBASE_DISABLE_DJANGO_ADMIN=true` in `.env` again and recreate the server container to hide the panel.
 
-Deleting an app account removes the user and its collections from the server
-database. Encrypted attachment files can stay in the server's media volume
-until you remove the volumes; see [Uninstalling](./uninstalling.md) if you are
-taking the server down.
+Deleting an app account removes the user and the collections they own from
+the database. With the default storage layout, the server then removes the
+encrypted files for those collections. Files can remain after an interrupted
+or failed cleanup, or if you deleted the account on an older version.
+If you set a custom `CHUNK_PATH_FUNC`, you manage file cleanup yourself.
+
+See [Uninstalling](./uninstalling.md) if you are taking the server down.
 
 ## Feature Access
 

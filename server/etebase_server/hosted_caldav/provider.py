@@ -342,7 +342,15 @@ def _ordinary(body):
 def _member_rights(candidate, info):
     if info["scheduled"] or not info["etag"]:
         return []
-    return [name for name in ("update", "delete") if info["rights"][name] and name in candidate["rights"]]
+    # DAV unbind belongs to the parent calendar. A writable event may
+    # advertise only write-content, while a read-only event stays protected.
+    rights = info["rights"]
+    allowed = []
+    if rights["update"] and "update" in candidate["rights"]:
+        allowed.append("update")
+    if "delete" in candidate["rights"] and (rights["delete"] or rights["update"]):
+        allowed.append("delete")
+    return allowed
 
 
 def _read(client, candidate, href, info=None):
