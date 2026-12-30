@@ -21,7 +21,8 @@ final class KeyboardTests: AppTestCase {
             if responders().contains(where: { $0.contains(id) }) { return }
         } while Date() < deadline
         let actual = responders()
-        XCTFail("Expected keyboard focus on \(id), found \(actual). Focus visited \(path)", file: file, line: line)
+        let target = XCUIApplication().debugDescription.split(separator: "\n").filter { $0.contains(id) }
+        XCTFail("Expected keyboard focus on \(id), found \(actual). Target \(target). Focus visited \(path)", file: file, line: line)
     }
 
     func testPlaceOnWeekByKeyboard() {
@@ -571,6 +572,7 @@ final class KeyboardTests: AppTestCase {
             // The Tab walk can finish just as suggestions are disappearing on blur.
             // Exercise Escape with the label field focused in every editor.
             let label = "identifier: 'label'"
+            revealEditorControl(app.textFields["label"], in: app)
             tabToControl(label, in: app)
             let suggestions = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'label-suggestion-'")).firstMatch
             XCTAssertTrue(suggestions.waitForExistence(timeout: 5), place)

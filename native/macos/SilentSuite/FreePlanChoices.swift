@@ -86,7 +86,9 @@ struct FreePlanChoices: View {
             await KeyUse.afterViewUpdate()
             guard !Task.isCancelled, restoreFocus == target else { return }
             guard snapshot.id == readyID else { return }
-            restoreFocus = nil
+            defer {
+                if !Task.isCancelled, restoreFocus == target { restoreFocus = nil }
+            }
             switch target {
             case .list(let id):
                 guard groups(snapshot.lists.lists).contains(where: {
@@ -98,13 +100,17 @@ struct FreePlanChoices: View {
                       row.selected || rows.count(where: \.selected) < 10 else { return }
             }
             focused = target
+            // AppKit may still be resigning the previous, disabled menu control.
+            await KeyUse.afterViewUpdate()
+            guard !Task.isCancelled, snapshot.id == readyID, restoreFocus == target else { return }
+            if focused == nil { focused = target }
         }
     }
 
     private func choose(_ change: SettingsAccount.Change, from snapshot: SettingsAccount.Choices, control: Control) {
-        let returnFocus = focused == control || KeyUse.shared.isOn
         guard account.choose(change, from: snapshot, model: model, state: state) else { return }
-        restoreFocus = returnFocus ? control : nil
+        // A menu takes keyboard focus away from its picker before calling the setter.
+        restoreFocus = control
         focused = nil
     }
 

@@ -353,6 +353,8 @@ struct NoteLinks: View {
                     }
                 }
                 .padding(.vertical, 4)
+                // The center of a two-line link can fall between its two text views.
+                .contentShape(.rect)
                 .focusMark()
             }
             .buttonStyle(Bare())

@@ -69,6 +69,13 @@ struct EventEditor: View {
             }
         }
         .disabled(question != nil)
+        .onKeyPress(keys: [.tab], phases: .down) { key in
+            // The scroll view can skip the text fields above the visible schedule.
+            guard key.modifiers.isEmpty, isCancelFocused, details == nil,
+                  let form, !form.canSave, editor.canEdit, question == nil else { return .ignored }
+            isTitleFocused = true
+            return .handled
+        }
         .onChange(of: lostConnection) { _, lost in if lost { editor.close() } }
         .confirmationDialog("Delete this event?", isPresented: $isAskingToDelete) {
             Button("Delete Event", role: .destructive) { delete(.allOccurrences) }
@@ -494,7 +501,10 @@ private struct EventFields: View {
                     .padding(12)
             }
             ScrollViewReader { reader in
-                fields.onChange(of: zoneFocused) {
+                fields.onChange(of: isTitleFocused) {
+                    if isTitleFocused { reader.scrollTo("event-details", anchor: .top) }
+                }
+                .onChange(of: zoneFocused) {
                     // A keyboard-activated popover needs its anchor inside the visible sheet.
                     if zoneFocused && KeyUse.shared.isOn { reader.scrollTo("event-zone", anchor: .center) }
                 }
@@ -505,7 +515,7 @@ private struct EventFields: View {
     private var fields: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                details
+                details.id("event-details")
                 schedule
                 if !connected {
                     EventReminders(rows: $form.reminders, allDay: form.isAllDay, display: model.display)

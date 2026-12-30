@@ -5,6 +5,7 @@ import SwiftUI
 struct Sidebar: View {
     let model: AppModel
     let state: WindowState
+    let entry: Int
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,7 +77,8 @@ struct Sidebar: View {
     }
 
     private func link(_ area: WindowArea) -> some View {
-        SidebarRow(icon: area.icon, title: state.language.text(area.title), isActive: state.area == area, isCollapsed: state.isCollapsed) {
+        SidebarRow(icon: area.icon, title: state.language.text(area.title), isActive: state.area == area,
+                   isCollapsed: state.isCollapsed, entry: area == .calendar ? entry : 0) {
             state.area = area
             if area == .settings { state.settingsTopic = nil }
         }
@@ -110,6 +112,7 @@ private struct SidebarRow: View {
     let isCollapsed: Bool
     var hasHint = true
     var trialLabel: LocalizedStringResource?
+    var entry = 0
     let action: () -> Void
     @Environment(Layers.self) private var layers
     @State private var frame = CGRect.zero
@@ -130,6 +133,7 @@ private struct SidebarRow: View {
         .accessibilityLabel(Text(trialLabel ?? title))
         .place($frame)
         .focused($isFocused)
+        .onChange(of: entry) { isFocused = true }
         .onKeyPress(.return) {
             action()
             return .handled

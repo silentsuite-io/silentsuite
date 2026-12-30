@@ -398,18 +398,20 @@ struct SharingSettings: View {
             }
         }
         .disabled(state.sendingInvitation)
-        .onChange(of: canManage) { _, ready in
+        // A routine sync temporarily disables confirmation. A changed inventory
+        // dismisses the review in load(), even if the owner stays the same.
+        .onChange(of: canReview && displayed == request) { _, ready in
             if !ready { sheets.review = nil }
         }
         .sheet(item: $presentation.review) { item in
-            if sheets.review?.id == item.id && allowed(item.change, on: item.row) {
+            if sheets.review?.id == item.id && canReview && displayed == request {
                 SharingWarning(language: language, warning: item.warning, cancel: {
                     if sheets.review?.id == item.id { sheets.review = nil }
                 }, confirm: {
-                    guard sheets.review?.id == item.id else { return }
+                    guard sheets.review?.id == item.id, allowed(item.change, on: item.row) else { return }
                     sheets.review = nil
                     apply(item.change, on: item.row)
-                })
+                }, canConfirm: allowed(item.change, on: item.row))
             }
         }
         .task(id: read) { await load(read) }
