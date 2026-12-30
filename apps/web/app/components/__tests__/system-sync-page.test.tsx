@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { ANDROID_SETTINGS_BRIDGE, type AndroidSettingsRequest, type AndroidSettingsResult } from '@/app/lib/android-settings-channel'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { Opening } from '../android-add-intent'
 import { AndroidSystemSync } from '../system-sync-page'
 
 vi.mock('@/app/lib/android-bundle', () => ({ isAndroidBundle: true }))
@@ -230,4 +231,14 @@ it('shows local state holidays on the Android-only calendar without writing to A
     usePreferencesStore.getState().setHolidayCountry(null)
     vi.useRealTimers()
   }
+})
+
+it.each([true, false])('directs a queued add to the system app only when available (%s)', async provider => {
+  const commands = install(() => ({ ...sample, provider }))
+  const intent = { current: { path: '/calendar/', current: () => true } }
+  renderWithIntl(<Opening.Provider value={intent}><AndroidSystemSync type="calendar" /></Opening.Provider>)
+  if (provider) expect(await screen.findByRole('button', { name: 'Open calendar app' })).toHaveFocus()
+  else expect(await screen.findByText('Couldn’t open a compatible app.')).toBeVisible()
+  expect(intent.current).toBeNull()
+  expect(commands.map(command => command.operation)).toEqual(['readSystemSync'])
 })

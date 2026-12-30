@@ -1413,3 +1413,20 @@ html[data-note-fit="on"]:not(:has([aria-modal="true"])) .cm-content {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Keep the title in place while the Android shell takes over from the launch frame. */
+.workspace-shell-status { display: none; }
+/* The loading frame has only a menu and title. Keep that width until the
+   page can supply its search and sync controls, even on narrow screens. */
+div:has(> main[data-android-shell] [data-opening]) > header .workspace-shell-status { display: contents; }
+div:has(> main[data-android-shell] [data-opening]) > header h1 { flex-shrink: 0; }
+div:has(> main[data-android-shell] [data-opening]) > header > div > [role="img"],
+div:has(> main[data-android-shell] [data-opening]) > header .workspace-actions { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-status { animation: workspace-pulse 2s ease-in-out infinite; }
+}
+@keyframes workspace-pulse {
+  0%, 45%, 100% { opacity: 1; }
+  16%, 32% { opacity: .76; }
+  24% { opacity: .96; }
+}

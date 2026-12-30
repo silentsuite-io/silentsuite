@@ -2011,6 +2011,7 @@
     "adminOnlyDelete": "{kind, select, calendar {Solo un amministratore di questo calendario condiviso può eliminarlo.} tasks {Solo un amministratore di questo elenco attività condiviso può eliminarlo.} contacts {Solo un amministratore di questa rubrica condivisa può eliminarla.} notes {Solo un amministratore di questo blocco appunti condiviso può eliminarlo.} other {Solo un amministratore di questa raccolta condivisa di tipo «{type}» può eliminarla.}}"
   },
   "SharedChrome": {
+    "decryptingWorkspace": "Decifro il tuo spazio di lavoro",
     "cancel": "Annulla",
     "delete": "Elimina",
     "discardTitle": "Scartare le modifiche?",

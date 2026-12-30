@@ -369,6 +369,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             const notes = items.map((item) => ({ ...core.noteFromEtebaseItem(item.uid, item.content, item.meta, item.collectionUid), revision: item.revision }))
             domainItemCount = notes.length
             useNoteStore.getState().syncFromRemote(notes)
+            if (isAndroidBundle) useDomainSnapshotStore.getState().markApplied('notes', accountEpoch, !!current || partial)
             logger.log(`[sync-provider] Loaded ${notes.length} notes`)
           } else {
             const events = parseRemoteItems('calendar', items, (item) => {

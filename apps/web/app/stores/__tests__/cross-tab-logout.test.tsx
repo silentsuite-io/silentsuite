@@ -5,7 +5,8 @@
 // module are stubbed. All data is synthetic.
 import 'fake-indexeddb/auto'
 import { StrictMode } from 'react'
-import { render, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
+import { waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const coreMock = vi.hoisted(() => ({

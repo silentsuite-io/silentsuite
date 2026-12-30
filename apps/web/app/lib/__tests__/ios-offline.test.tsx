@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import ExperimentalSettingsPage from '@/app/(app)/settings/experimental/page'
 import * as core from '@silentsuite/core'
@@ -83,7 +83,7 @@ it('covers fetch TypeError (offline, blocked redirect or CORS) and verifies acce
   const sealed = await copy.seal('record', new Uint8Array([33]))
   setSessionScope(null)
   useAuthStore.setState({ user: null, isAuthenticated: false })
-  const view = render(<AuthProvider>Ready</AuthProvider>)
+  const view = renderWithIntl(<AuthProvider>Ready</AuthProvider>)
   await screen.findByText('Ready')
   expect(fetch).toHaveBeenCalledTimes(1)
   expect(auth().isAuthenticated).toBe(true)

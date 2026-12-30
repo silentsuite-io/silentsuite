@@ -4,7 +4,8 @@ import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 import { holidayYears, localDate } from '@/app/lib/public-holidays'
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
-import { useEffect, useRef, useState } from 'react'
+import { Opening } from './android-add-intent'
+import { useContext, useEffect, useRef, useState } from 'react'
 import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, ListChecks, Plus, RefreshCw, Users } from 'lucide-react'
 import { PRESET_COLORS } from '@/app/components/CollectionColorPicker'
 import { NewCollectionForm } from '@/app/components/NewCollectionForm'
@@ -149,6 +150,19 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
   const createCollection = useEtebaseStore(state => state.createCollection)
   const [adding, setAdding] = useState(false)
   const add = useRef<HTMLButtonElement>(null)
+  const openApp = useRef<HTMLButtonElement>(null)
+  const [requested, setRequested] = useState(false)
+  const intent = useContext(Opening)
+  useEffect(() => {
+    // A device-only page has no item editor. Point to the system app without
+    // opening another application or creating a collection on the user's behalf.
+    const tap = intent?.current
+    if (!tap || tap.path !== '/' + data.type + '/') return
+    intent.current = null
+    if (!tap.current()) return
+    setRequested(true)
+    openApp.current?.focus()
+  }, [intent, data.type])
   const active = ['CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED'].includes(data.label)
   const repair = data.permissionRequired || data.label === 'PERMISSION_NEEDED'
   const last = data.lastSuccessAt ? new Date(data.lastSuccessAt) : null
@@ -191,7 +205,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
           {data.master && !data.automatic && data.interval > 0 && <p className={muted}>{settings('automaticSyncOff')}</p>}
         </div>
         <div className="flex items-center justify-between gap-2 [overflow-wrap:anywhere]">
-          {data.provider && <button type="button" className={button + ' text-balance bg-[rgb(var(--primary-strong))] text-white hover:bg-[rgb(var(--primary-strong-hover))]'}
+          {data.provider && <button ref={openApp} type="button" className={button + ' text-balance bg-[rgb(var(--primary-strong))] text-white hover:bg-[rgb(var(--primary-strong-hover))]'}
             disabled={busy} onClick={onOpen}>{t(`open.${data.type}`)}<ExternalLink aria-hidden size={16} className="shrink-0" /></button>}
           <Link href={settingsHref} aria-label={`${settings('syncInterval')} ${interval} ${t('allTypes')}`}
             className="flex min-h-11 max-w-[46%] shrink-0 items-center gap-1 text-sm">
@@ -203,6 +217,7 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
           </Link>
         </div>
         {repair && <button type="button" className={secondary} disabled={busy} onClick={onRepair}>{t('permissions')}</button>}
+        {requested && !data.provider && !error && <p role="status" className="text-sm">{t('noApp')}</p>}
         {error && <p role="alert" className="text-sm">{error}</p>}
       </div>
       {data.type === 'calendar' && <UpcomingHolidays />}

@@ -2011,6 +2011,7 @@
     "adminOnlyDelete": "{kind, select, calendar {Only an admin of this shared calendar can delete it.} tasks {Only an admin of this shared task list can delete it.} contacts {Only an admin of this shared address book can delete it.} notes {Only an admin of this shared notebook can delete it.} other {Only an admin of this shared {type} can delete it.}}"
   },
   "SharedChrome": {
+    "decryptingWorkspace": "Decrypting your workspace",
     "cancel": "Cancel",
     "delete": "Delete",
     "discardTitle": "Discard changes?",
