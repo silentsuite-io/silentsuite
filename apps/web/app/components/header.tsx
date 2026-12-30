@@ -140,7 +140,7 @@ export function Header() {
   // The sidebars can leave a tablet header narrower than a phone. Size the extra
   // labels against the header so the menu always fits in the remaining space.
   return (
-    <header className={`relative z-40 [container-type:inline-size] flex shrink-0 items-center justify-between gap-2 ${wrapHeader ? 'max-md:flex-wrap max-md:h-auto max-md:min-h-11 max-md:gap-0 max-md:px-1' : ''} ${isAndroidBundle ? 'h-11 px-1' : 'h-12 px-4 border-b'} border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm`}>
+    <header className={`relative z-40 [container-type:inline-size] flex shrink-0 items-center justify-between gap-2 ${wrapHeader ? 'max-md:flex-wrap max-md:h-auto max-md:min-h-11 max-md:gap-0 max-md:px-1' : ''} ${isAndroidBundle ? 'h-11 px-1' : 'h-12 px-4'} bg-[rgb(var(--background))]/95 backdrop-blur-sm`}>
 
       <div className="flex min-w-0 items-center gap-2 max-md:gap-1">
         {isAndroidBundle && <button type="button" className="grid h-11 w-11 shrink-0 place-items-center rounded-lg hover:bg-[rgb(var(--surface))]"
@@ -232,6 +232,8 @@ export function Header() {
             </div>
           )}
         </div>}
+        {/* The open note supplies a single menu including notebook management. */}
+        <div id="phone-note-actions" className="empty:hidden md:hidden [&:not(:empty)+button]:hidden" />
         {collection && (
           <button type="button" className="grid h-[44px] w-[44px] shrink-0 place-items-center rounded-lg md:hidden"
             aria-label={collections(collectionLabels[collection])} aria-haspopup="dialog" onClick={() => openCollectionMenu(collection)}>

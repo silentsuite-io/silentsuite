@@ -20,13 +20,13 @@ Notes are grouped into notebooks. Each notebook is its own encrypted collection,
 
 - In the sidebar, select a notebook's name to list only its notes. The row is marked, and a label above the list names the notebook.
 - To list several notebooks at once, Ctrl+click their names (Cmd+click on a Mac), press Ctrl+Enter (Cmd+Enter) on a name, or choose **Add to selection** in a notebook's actions menu. **Remove from selection** takes one out again.
-- To list everything again, select **All notebooks** at the top of the sidebar's list, the **X** (**Show all notebooks**) on the label, or the name of the only selected notebook.
+- To clear the selection, use the **X** (**Clear notebook filter**) above the list or select the name of the only selected notebook again. To include hidden notebooks too, choose **Show all notebooks** in the sidebar. This button appears when you select or hide a notebook.
 - On a phone, the button above the list says what the list shows, such as **All notebooks** or **Household and 2 more**. It opens a list of your shown notebooks where you select one or several, then **Done**. **Show all**, next to **Done**, clears the selection; it is off while nothing is selected.
 - While the list mixes notes from several notebooks, each row names its notebook.
 - The selection lasts until you leave Notes or reload the page. It is not saved anywhere.
 - The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's color square, or **Hide notebook** and **Show notebook** in its actions menu, to hide or show it. The menu also has **Rename**, **Add to selection** or **Remove from selection**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. Choose **Set as default** on another notebook to change it.
 - A hidden notebook's notes are not listed or searched, and it is not offered for a new note or a move. It also leaves the selection. Selecting its name shows it again.
-- On a computer, the folder button next to **New note** opens the collapsed sidebar. On a phone, tap **⋯** at the top right. Selecting a name or **All notebooks** closes the panel unless you are entering or creating a notebook name.
+- On a computer, the folder button next to **New note** opens the collapsed sidebar. On a phone, tap **⋯** at the top right. If a note is open, choose **Manage notebooks**. Selecting a name or **Show all notebooks** closes the panel unless you are entering or creating a notebook name.
 - Each notebook you can write to also has a **+** button on its row, which creates a note in that notebook (see [Create a Note](#create-a-note)). Read-only notebooks have none.
 - A notebook's name and color sync to your other devices. Which notebooks are hidden, and which one is the default, is kept in this browser only: until you log out if you chose "Keep me signed in on this device" or use a self-hosted server, and otherwise only in the current tab.
 - A note whose title and details this browser cannot decrypt is left out of the list, and the other notes still load, also when another device changes it later. The list does not say that a note was left out; an export does count it. A notebook that holds such a note cannot be deleted from the web app or the Android app; see [Delete a Notebook](#delete-a-notebook).
@@ -49,7 +49,7 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 
 The note saves automatically (see [Saving](#saving)). With an [offline copy](#offline) ready on this device, you can create notes in existing notebooks you can edit. They sync when you reconnect.
 
-On a phone, tap **+** at the bottom right. If you have a note open, its notebook takes priority over the default within your selection. To change the destination, choose another notebook under the title and select **Move**. If the original notebook is shared, its members may already have seen the note. To start in a specific notebook, use the **+** on that notebook’s row.
+In the phone browser, tap **New note** beside the search field. With a note open, tap **+** at the bottom right. The open note’s notebook takes priority over the default within your selection. To pick a specific notebook before you start, use the **+** on that notebook’s row. If you move a note later, members of the original shared notebook may already have seen it.
 
 On a computer, a new note goes to one of the selected notebooks in this order:
 
@@ -67,7 +67,7 @@ To choose the notebook yourself, select the **+** on its row in the sidebar (**N
 - The default notebook stays as it is. If notebooks are selected and this one is not among them, it joins the selection, so the new note is listed.
 - The **+** button is unavailable while notes load, while another note is being created or if your account can’t add notes. If you’re offline, you need an offline copy ready on this device.
 
-On a computer, **New note** has two parts. The left one creates a note in the notebook the right one names, for example "Personal Notes". The name changes when you select notebooks or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All notebooks** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it while you are online shows the whole name, and a screen reader reads the whole name. If that notebook is shared, other members can read the new note.
+On a computer, **New note** has two parts. The left one creates a note. Point at the arrow to check which notebook it will go into. A screen reader also reads the destination. If that notebook is shared, other members can read the new note.
 
 The right part opens a list of the notebooks you can write to (**New note in**), with a **Find a notebook** field. Choose one to create a single note there.
 
@@ -80,17 +80,19 @@ The right part opens a list of the notebooks you can write to (**New note in**),
 
 Select a note in the list to open it. The list shows the most recently edited notes first, and each row shows when its note was last edited.
 
+To resize the sidebar or the note list on a computer, drag its right edge. You can also focus the edge and use the left and right arrow keys. Double-click the edge or press Enter to reset its width. The browser remembers the widths on this device.
+
 On a phone, an open note takes the whole screen, with these parts:
 
-- **Back, the title, Preview and the note's menu share one bar** at the top, with **Preview** as an eye icon and **Note actions** ("...") at the right. The bar stays there while you scroll the note, also with the on-screen keyboard open, so you can switch to the preview or open the menu from any line.
+- **Back**, the title and **Preview** (the eye icon) share a bar that stays in view as you scroll. **Note actions** (⋯) is at the top right of the screen and includes **Manage notebooks**.
 - **New note** is the **+** at the bottom right. If the keyboard covers that area, dismiss it to see the button again.
 
 The title shows one line, ending in "..." when it is longer. Select it to show the whole title over the rows below it. Select anywhere else, or press Escape, to close it again; typing in it opens it again. This also works for a read-only note and on a computer. A title never contains a line break: Enter, also with Shift, closes it and moves to the start of the text, and a line break you paste becomes a space. Enter that ends an input method composition, as with Japanese on Android, only ends the composition. On a read-only note, and while the preview is shown, Enter only closes the title.
 
-Where the row with the notebook menu sits decides what Tab does after the title:
+When you press Tab from the note title, the next control depends on the window width.
 
-- **On a computer**, with the list and the note side by side, the row with the notebook menu, **Move** (when you have chosen another notebook), the save state, **Preview** and **Note actions** ("...") is above the title. Tab from the title goes to the text. In between it stops at any buttons that follow the title, such as those of each linked contact the note has or of a notice about an unsaved edit.
-- **On a phone**, or in a window too narrow for the list and the note side by side, the bar holds the title, **Preview** and **Note actions** ("..."), and the row with the notebook menu is under it. Tab from the title goes to **Preview**.
+- **With the note list beside the editor**, Tab takes you to the text. If there are buttons for linked contacts or an unsaved edit below the title, Tab reaches those first.
+- **With just the note open**, Tab takes you to **Preview**.
 
 The editor highlights Markdown as you type and continues lists and quotes when you press Enter. Tab and Shift+Tab indent and outdent the current line or the selected lines. The undo history survives switching to the preview and back. It starts again when the editor takes in a newer version of the note's text saved somewhere else, so undo cannot bring back the text that version replaced. Press Ctrl+F (Cmd+F on macOS) to find or replace text inside the note.
 
@@ -124,7 +126,7 @@ A notebook shared with you that is read-only shows the first line even while you
 
 ## Move a Note
 
-In the web app, the notebook menu in the row above the title on a computer, and under the title on a phone, shows which notebook the note is in. Choose another notebook there, then select **Move** to move the note. Choosing a notebook alone moves nothing, so you can go through the menu with the arrow keys first; Escape puts the menu back to the note's notebook. The menu lists the notebooks you can write to that are not hidden, and it is turned off for a read-only note or when there is no other such notebook. The note keeps its text and its last-edited time. Moving needs a connection.
+In the web app, select **Note actions** (⋯) → **Move**. Choose a notebook, then select **Move** to confirm. Escape closes the picker. You need a connection, permission to edit the note and another visible notebook you can write to. The note keeps its text and last-edited time.
 
 The web app does not move a note while this browser tab has not saved its latest text: while the last save of a note you just switched away from is still running, or while the tab keeps the note's text after a save that was refused or failed (see [Text That Was Not Saved](#text-that-was-not-saved)). A message says so, and nothing is moved. Move it again once it is saved, or save the text with **Save as a copy** first. Text that another tab keeps, or an offline edit listed in the banner, does not stop a move, unless a reload brought it back in this tab. That text stays in this browser and stays listed in the banner. Kept text, and an offline edit not sent because the note changed or was deleted somewhere else, come back after a reload on the note in its original notebook, not on the moved note.
 
@@ -136,7 +138,7 @@ In the web app, if the server cannot confirm the original's delete, for example 
 
 Changes save automatically 1.5 seconds after you stop typing, when you switch to another note or leave Notes, and when the browser tab is hidden, for example when you switch tabs. Each save is encrypted on your device before it is sent.
 
-A label in the row with the notebook menu (above the title on a computer, under it on a phone) shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** (or **Not synced yet**) for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)), or you can no longer edit its notebook (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
+A label near the title (above the title on a computer, under it on a phone) shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** (or **Not synced yet**) for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)), or you can no longer edit its notebook (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
 
 If you close or reload the tab while the label says **Unsaved changes** or **Saving…**, your latest typing can be lost. Browsers on a computer ask first; Safari on iPhone and iPad does not.
 
@@ -302,7 +304,7 @@ The owner of a shared notebook can make it read-only for you while you edit one 
 
 ## Preview Markdown
 
-Select **Preview** to show the note rendered, and select it again to return to editing. On a narrow screen, such as a phone's, **Preview** shows as an icon only. On a phone with a note open, **Preview** sits in the bar at the top, to the right of the title, and **Note actions** ("...") sits beside it. On a computer, both are in the row with the notebook menu.
+Select **Preview** (the eye icon) to show the rendered note. Select it again to return to editing. On a phone the eye sits beside the title. On a computer it sits beside **Note actions**.
 
 The preview sets headings 1 to 6 apart from body text, and it keeps lines to the same width as the editor. A table or a code block wider than that scrolls sideways inside its own box, so it stays within the preview. On the web, Tab reaches scrollable boxes and skips tables and code blocks that fit. The web preview also wraps a word longer than the line, such as a long address, at the edge of the line.
 
@@ -330,7 +332,7 @@ Search ignores case and accents: "cafe" finds "Café", and "strasse" finds "Stra
 ## Delete a Note
 
 1. Open the note.
-2. Select **Note actions** ("..."), then **Delete note…**. The menu is at the right of the bar at the top on a phone and in the row with the notebook menu on a computer.
+2. Select **Note actions** (⋯) at the top right, then **Delete note…**.
 3. Confirm with **Delete note**.
 
 The deletion syncs to your other devices. If the note changed somewhere else after this browser loaded it, nothing is deleted and the note stays in the list. A message says so, or that the note's latest text is not saved yet when text you typed in it is kept after a save that was refused or failed.
@@ -419,8 +421,8 @@ In the web app:
 - We checked the note list, writing, working offline and save errors with NVDA in Chrome and in a test build of Firefox; we have not yet checked what TalkBack or VoiceOver read aloud.
 - The note list is one Tab stop. Up Arrow and Down Arrow move between notes, Home and End go to the first and last note, and Enter or Space opens the note that has focus. With NVDA, the arrow keys read the list in browse mode; to move between notes with them, switch to focus mode with NVDA+Space.
 - On a narrow screen, where the open note takes the place of the list, opening a note with the keyboard moves focus to its title. **Back** returns focus to that note in the list.
-- Tab indents in the editor. To leave it with the keyboard, see [Edit a Note](#edit-a-note); while the editor has focus, a line below it says how (not on an iPhone or iPad while its on-screen keyboard is open and the note is not beside the list, except where the keyboard leaves very little room, as on a small iPhone held sideways). With NVDA, press Escape twice before Tab, or use Ctrl+M: NVDA takes the first Escape.
-- To move a note, choose the notebook in the notebook menu, press Tab to reach **Move**, and press Enter. Focus then sits on the notebook menu of the moved note.
+- The editor’s screen reader description explains how to [leave the editor](#edit-a-note). With NVDA, press Escape twice before Tab or use Ctrl+M. NVDA takes the first Escape.
+- To move a note, open **Note actions**, select **Move** and choose the notebook. Press Tab to reach **Move**, then press Enter to confirm.
 - After you delete a note, focus goes to the next note in the list, or to the one before it when the deleted note was last. If you moved focus somewhere else while the delete ran, it stays there.
 - After Enter adds a notebook in the sidebar, or Escape closes the new notebook's name field, focus returns to the **Add notebook** button.
 - Screen readers announce **Not saved**, **Could not move note** and **Saved as a copy**, and **Saved** or **Saved on this device** (or **Not synced yet**) only when it follows **Not saved** (again with its new reason when the connection returns). **Unsaved changes**, **Saving…** and any other **Saved** or **Saved on this device** are shown but not announced, so typing is not interrupted. Going offline is announced once.

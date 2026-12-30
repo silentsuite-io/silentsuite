@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NotebookListPanel, NotebookSheetCloseContext } from '../NotebookListPanel'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
@@ -24,7 +24,7 @@ const IDEAS: Notebook = { id: 'ideas', name: 'Ideas', color: '#8b5cf6', visible:
 const narrowed = () => useNotebookStore.getState().narrowedListIds
 const visible = (id: string) => useNotebookStore.getState().lists.find((list) => list.id === id)!.visible
 const name = (text: string) => screen.getByRole('button', { name: text })
-const all = () => name('All notebooks')
+const all = () => name('Show all notebooks')
 const pressed = (text: string) => name(text).getAttribute('aria-pressed')
 const menu = (notebook: string, item: string) => {
   fireEvent.click(screen.getByRole('button', { name: `Open ${notebook} actions` }))
@@ -36,16 +36,17 @@ beforeEach(() => {
   useNotebookStore.setState({ lists: [WORK, IDEAS, PERSONAL], activeListId: 'personal', narrowedListIds: [] })
 })
 
-describe('All notebooks', () => {
-  it('is the first row, pressed while nothing is selected, with no "+" and no menu', () => {
-    const { container } = renderWithIntl(<NotebookListPanel />)
-    const rows = within(container).getAllByRole('button').map((button) => button.textContent || button.getAttribute('aria-label'))
-    expect(rows.indexOf('All notebooks')).toBe(1) // after "Add notebook" in the header
-    expect(pressed('All notebooks')).toBe('true')
-    expect(screen.queryByRole('button', { name: 'Open All notebooks actions' })).not.toBeInTheDocument()
-
+describe('Show all notebooks', () => {
+  it('offers a reset only while notebooks are hidden or selected', () => {
+    renderWithIntl(<NotebookListPanel />)
+    expect(screen.queryByRole('button', { name: 'All notebooks' })).toBeNull()
+    all().focus()
+    fireEvent.click(all())
+    expect(name('Add notebook')).toHaveFocus()
+    expect(visible('ideas')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Show all notebooks' })).toBeNull()
     fireEvent.click(name('Work'))
-    expect(pressed('All notebooks')).toBe('false')
+    expect(all()).toBeEnabled()
   })
 
   it('clears the selection', () => {
@@ -54,7 +55,7 @@ describe('All notebooks', () => {
     fireEvent.click(name('Personal'), { ctrlKey: true })
     fireEvent.click(all())
     expect(narrowed()).toEqual([])
-    expect(pressed('All notebooks')).toBe('true')
+    expect(screen.queryByRole('button', { name: 'Show all notebooks' })).toBeNull()
   })
 })
 
@@ -190,9 +191,10 @@ describe('in the phone notebooks sheet', () => {
     expect(field).toHaveValue('Travel')
   })
 
-  it('marks All notebooks with the bar a selected row has', () => {
+  it('restores hidden notebooks from the sheet', () => {
     renderInSheet()
-    expect(all().className).toContain('border-l-[3px] border-[rgb(var(--primary-text))]')
+    fireEvent.click(all())
+    expect(visible('ideas')).toBe(true)
   })
 
   it('stays open for adding, hiding and showing', () => {

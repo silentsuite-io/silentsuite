@@ -25,7 +25,7 @@ describe('NotebookFilterLabel cross', () => {
         onClear={onClear}
       />,
     )
-    const cross = screen.getByRole('button', { name: 'showAllNotebooks' })
+    const cross = screen.getByRole('button', { name: 'clearNotebookFilter' })
 
     fireEvent.click(cross)
     expect(vibrate).toHaveBeenCalledTimes(1)

@@ -206,7 +206,8 @@ describe('Notes focus indicators', () => {
       expect(element.style.backgroundColor).toBe('')
     }
     expect(within(selected).getByText(WORK.name).className).toContain('text-[rgb(var(--primary-text))]')
-    expect(screen.getByRole('button', { name: 'All notebooks' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Show all notebooks' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Clear notebook filter' })).toBeInTheDocument()
   })
 })
 
@@ -220,6 +221,7 @@ describe('Notes notebook picker moves only on Move', () => {
   it('moves nothing when a notebook is chosen, and keeps the note editable', () => {
     openMover()
     expect(screen.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument()
+    chooseNoteAction('Move')
     fireEvent.change(picker(), { target: { value: 'notes-2' } })
     expect(storeMock.noteState.moveNote).not.toHaveBeenCalled()
     expect(picker()).toHaveValue('notes-2')
@@ -229,6 +231,7 @@ describe('Notes notebook picker moves only on Move', () => {
 
   it('moves once to the chosen notebook when Move is pressed', async () => {
     openMover()
+    chooseNoteAction('Move')
     fireEvent.change(picker(), { target: { value: 'notes-2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Move' }))
     await vi.waitFor(() => expect(storeMock.noteState.moveNote).toHaveBeenCalledTimes(1))
@@ -237,15 +240,17 @@ describe('Notes notebook picker moves only on Move', () => {
 
   it('restores the note\'s notebook and hides Move on Escape', () => {
     openMover()
+    chooseNoteAction('Move')
     fireEvent.change(picker(), { target: { value: 'notes-2' } })
     expect(screen.getByRole('button', { name: 'Move' })).toBeInTheDocument()
     fireEvent.keyDown(picker(), { key: 'Escape' })
-    expect(picker()).toHaveValue('notes-1')
+    expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument()
   })
 
   it('keeps the choice while focus goes from the picker to Move, and drops it when focus leaves both', () => {
     openMover()
+    chooseNoteAction('Move')
     fireEvent.change(picker(), { target: { value: 'notes-2' } })
     const move = screen.getByRole('button', { name: 'Move' })
     fireEvent.blur(picker(), { relatedTarget: move })
@@ -255,7 +260,7 @@ describe('Notes notebook picker moves only on Move', () => {
     expect(screen.getByRole('button', { name: 'Move' })).toBeInTheDocument()
     fireEvent.blur(move, { relatedTarget: title() })
     expect(screen.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument()
-    expect(picker()).toHaveValue('notes-1')
+    expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
     expect(storeMock.noteState.moveNote).not.toHaveBeenCalled()
   })
 
@@ -265,10 +270,13 @@ describe('Notes notebook picker moves only on Move', () => {
       return 'n1-moved'
     })
     openMover()
+    chooseNoteAction('Move')
     fireEvent.change(picker(), { target: { value: 'notes-2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Move' }))
-    await vi.waitFor(() => expect(picker()).toHaveValue('notes-2'))
-    expect(picker()).toHaveFocus()
+    // The old picker already has the destination value before the move finishes.
+    await vi.waitFor(() => expect(row(/Mover/)).toHaveAttribute('data-note-id', 'n1-moved'))
+    expect(picker()).toHaveValue('notes-2')
+    await vi.waitFor(() => expect(picker()).toHaveFocus())
   })
 
   it('leaves focus where the user put it while a move ran', async () => {
@@ -280,6 +288,7 @@ describe('Notes notebook picker moves only on Move', () => {
       }
     }))
     openMover()
+    chooseNoteAction('Move')
     fireEvent.change(picker(), { target: { value: 'notes-2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Move' }))
     await vi.waitFor(() => expect(storeMock.noteState.moveNote).toHaveBeenCalledWith('n1', 'notes-2'))
@@ -299,6 +308,7 @@ describe('Notes notebook picker moves only on Move', () => {
     let resolve: (id: string | null) => void = () => {}
     storeMock.noteState.moveNote.mockImplementation(() => new Promise<string | null>((done) => { resolve = done }))
     openMover()
+    chooseNoteAction('Move')
     fireEvent.change(picker(), { target: { value: 'notes-2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Move' }))
     expect(picker()).toBeDisabled()
@@ -335,6 +345,7 @@ describe('Notes notebook picker moves only on Move', () => {
     loaded(notes, [PERSONAL, WORK])
     const view = renderWithIntl(<NotesPage />)
     fireEvent.click(row(/Alpha/), { detail: 1 })
+    chooseNoteAction('Move')
     fireEvent.change(picker(), { target: { value: 'notes-2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Move' }))
     await vi.waitFor(() => expect(storeMock.noteState.moveNote).toHaveBeenCalledWith('n1', 'notes-2'))
@@ -351,8 +362,7 @@ describe('Notes notebook picker moves only on Move', () => {
     storeMock.noteState.notes = [...storeMock.noteState.notes]
     view.rerender(<NotesPage />)
     expect(title()).toHaveValue('Alpha')
-    expect(picker()).toBeEnabled()
-    expect(picker()).not.toHaveFocus()
+    expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
   })
 })
 
@@ -365,16 +375,11 @@ describe('Notes editor keyboard hint', () => {
     const hintId = body.getAttribute('aria-describedby')
     expect(hintId).toBeTruthy()
     const hint = document.getElementById(hintId!)!
-    const visible = 'Tab indents. To leave the editor, press Escape and then Tab within two seconds, or press Ctrl+M (Shift+Alt+M on macOS) so that Tab moves focus.'
+    const keyboard = 'Tab indents. To leave the editor, press Escape and then Tab within two seconds, or press Ctrl+M (Shift+Alt+M on macOS) so that Tab moves focus.'
     const nvda = 'With NVDA, press Escape twice before Tab, or use Ctrl+M: NVDA takes the first Escape.'
-    // Shown only while the editor has focus.
-    expect(hint.className).toContain('group-focus-within:block')
-    // The NVDA advice is for screen reader users only: in the description, not on screen.
-    const shown = hint.cloneNode(true) as HTMLElement
-    shown.querySelectorAll('.sr-only').forEach((element) => element.remove())
-    expect(shown.textContent!.trim()).toBe(visible)
-    expect(within(hint).getByText(nvda)).toHaveClass('sr-only')
-    expect(body).toHaveAccessibleDescription(`${visible} ${nvda}`)
+    body.focus()
+    expect(hint.className).toBe('sr-only')
+    expect(body).toHaveAccessibleDescription(`${keyboard} ${nvda}`)
   })
 
   it('offers no hint for a read-only note, where Tab does not indent', async () => {
@@ -385,7 +390,7 @@ describe('Notes editor keyboard hint', () => {
     expect(body.readOnly).toBe(true)
     // It points at the line that says why it is read-only, never at the keyboard hint.
     expect(body).toHaveAccessibleDescription('Shared with you · Read-only')
-    expect(document.querySelector('[class*="group-focus-within:block"]')).toBeNull()
+    expect(screen.queryByText(/Tab indents\./)).toBeNull()
   })
 })
 
@@ -526,6 +531,7 @@ describe('Notes announcements', () => {
     renderWithIntl(<NotesPage />)
     fireEvent.click(row(/Stay/), { detail: 1 })
     expect(announcement()).toHaveTextContent('')
+    chooseNoteAction('Move')
     fireEvent.change(picker(), { target: { value: 'notes-2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Move' }))
     await vi.waitFor(() => expect(announcement()).toHaveTextContent('Could not move note'))

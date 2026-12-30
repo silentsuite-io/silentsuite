@@ -951,6 +951,7 @@
     "notebookFilterButton": "Notizen anzeigen aus: {names}",
     "showAllNotebooksName": "Alle Notizbücher anzeigen",
     "showAllNotebooksShort": "Alle",
+    "clearNotebookFilter": "Notizbuchfilter löschen",
     "showAllNotebooks": "Alle Notizbücher anzeigen",
     "listNarrowedTo": "Notizen in {names} werden angezeigt",
     "listShowsAll": "Notizen aus allen Notizbüchern werden angezeigt",

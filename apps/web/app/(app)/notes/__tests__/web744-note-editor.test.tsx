@@ -327,6 +327,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
   const notebookPicker = () => ui().getByRole('combobox', { name: 'Notebook' }) as HTMLSelectElement
   /** Chooses the notebook and presses Move: choosing alone moves nothing. */
   const moveTo = (notebookId: string) => {
+    chooseNoteAction('Move', ui())
     fireEvent.change(notebookPicker(), { target: { value: notebookId } })
     fireEvent.click(ui().getByRole('button', { name: 'Move' }))
   }
@@ -948,7 +949,8 @@ describe('#744 the rendered note editor saves only through its captured base', (
     fireEvent.click(ui().getByRole('button', { name: new RegExp(BASE_TITLE) }))
     await settle()
     expect(titleBox().value).toBe(BASE_TITLE)
-    expect([titleBox().readOnly, bodyBox().readOnly, notebookPicker().disabled]).toEqual([true, true, true])
+    expect([titleBox().readOnly, bodyBox().readOnly]).toEqual([true, true])
+    expect(ui().getByRole('button', { name: 'Note actions' })).toBeDisabled()
 
     sourceDelete.release(false)
     await settle()

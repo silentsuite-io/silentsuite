@@ -138,7 +138,7 @@ export function NotebookListPanel() {
     closeSheetUnlessNaming()
   }, [clearNarrowing, closeSheetUnlessNaming, narrowTo, narrowedListIds, toggleNarrowed, toggleVisibility])
 
-  const showsAll = narrowedListIds.length === 0
+  const showsAll = narrowedListIds.length === 0 && lists.every((list) => list.visible)
 
   return (
     <div ref={panelRef} className="px-3 py-2" data-notebook-panel>
@@ -162,25 +162,22 @@ export function NotebookListPanel() {
       </div>
 
       <div className="space-y-0.5">
-        <button
-          type="button"
-          aria-pressed={showsAll}
-          onClick={() => {
-            clearNarrowing()
-            closeSheetUnlessNaming()
-          }}
-          // Marked like a selected notebook row.
-          className={`relative flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
-            showsAll
-              ? "bg-[rgb(var(--primary))]/10 font-medium text-[rgb(var(--primary-text))] border-l-[3px] border-[rgb(var(--primary-text))] pl-px"
-              : 'text-[rgb(var(--foreground))] hover:bg-[rgb(var(--background))]'
-          }`}
-        >
-          <span className="flex h-5 w-5 shrink-0 items-center justify-center max-md:min-h-[44px] max-md:min-w-[44px]">
+        {!showsAll && (
+          <button
+            type="button"
+            onClick={() => {
+              for (const list of lists) if (!list.visible) toggleVisibility(list.id)
+              clearNarrowing()
+              // The reset disappears. The phone sheet restores focus on close.
+              if (!closeSheet) addButtonRef.current?.focus()
+              closeSheetUnlessNaming()
+            }}
+            className="flex min-h-8 w-full items-center gap-2 rounded px-2 text-xs text-[rgb(var(--primary-text))] hover:bg-[rgb(var(--background))] max-md:min-h-11"
+          >
             <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-          </span>
-          <span className="min-w-0 truncate">{t('allNotebooks')}</span>
-        </button>
+            {t('showAllNotebooks')}
+          </button>
+        )}
         {sortNotebooksForDisplay(lists, activeListId).map((list) => (
           <CollectionListItem
             kind="notes"

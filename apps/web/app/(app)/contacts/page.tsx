@@ -1,11 +1,13 @@
 'use client'
 
+import { usePaneResize } from '@/app/components/pane-resizer'
+import { CreateButton } from '@/app/components/CreateButton'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { useLocale, useTranslations } from 'next-intl'
 import {
   Search, ArrowLeft, Phone, Mail, MapPin, Building2, Cake,
-  StickyNote, User, WifiOff, Plus, Trash2, X, Pencil, Camera, BookUser, List, Tag, Star, Map as MapIcon,
+  StickyNote, User, WifiOff, Trash2, X, Pencil, Camera, BookUser, List, Tag, Star, Map as MapIcon,
 } from 'lucide-react'
 import { NoteContactLinkRow, UnavailableNoteContactLinkRow } from '@/app/components/NoteContactLinkRow'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
@@ -1578,7 +1580,6 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   const android = useTranslations('AndroidSettings')
   const copy = useTranslations('SettingsExperimental.OfflineCopy')
   const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
-  const navigation = useTranslations('Navigation')
   const contactsText = useTranslations('ContactsWorkspace')
   const linksT = useTranslations('NoteContactLinks')
   const ct = useTranslations('ContactsPage')
@@ -1604,6 +1605,10 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   useCollectionMenu('contacts', () => setCollectionSheetOpen(true))
   const phone = usePhoneLayout()
+  const navigation = useTranslations('Navigation')
+  const listPane = usePaneResize({
+    pane: 'contacts', label: navigation('contacts'), defaultWidth: 320, minWidth: 192, maxWidth: 480, reserve: 304,
+  })
   const createTitle = !canWriteAccount ? ct('subscriptionRequired') : !hasWritableList ? ct('bookReadOnly') : undefined
   const [contactView, setContactView] = useState<'all' | 'favorites'>('all')
   // Experimental map (#50). An open map belongs to the account and setting it was opened under:
@@ -1695,41 +1700,10 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          {!isAndroidBundle && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('contacts')}</h2>}
-          {contactCountKnown && (
-            <span className="text-sm tabular-nums text-[rgb(var(--muted))]" data-testid="contact-total">
-              {t('contactCount', { count: contacts.length })}
-            </span>
-          )}
-        </div>
-        {phone ? (
-          <MobileAddButton
-            label={contactsText('newContact')}
-            onClick={openNewForm}
-            disabled={!canWrite}
-            title={createTitle}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={openNewForm}
-            disabled={!canWrite}
-            className={`flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 max-md:min-h-[44px] text-sm font-medium text-white transition-colors ${!canWrite ? 'opacity-50 cursor-not-allowed' : 'hover:bg-emerald-800'}`}
-            title={createTitle}
-          >
-            <Plus className="h-4 w-4" />
-            {contactsText('newContact')}
-          </button>
-        )}
-      </div>
-
       {/* Search */}
       {!isAndroidBundle && <SearchBar />}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex w-fit rounded-lg bg-[rgb(var(--surface))] p-1" role="group" aria-label={contactsText('view')}>
           {(['all', 'favorites'] as const).map((view) => (
             <button
@@ -1743,6 +1717,12 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
             </button>
           ))}
         </div>
+        {contactCountKnown && (
+          <span className="text-sm tabular-nums text-[rgb(var(--muted))]" data-testid="contact-total">
+            {t('contactCount', { count: contacts.length })}
+          </span>
+        )}
+        <div className="ml-auto" />
         {allowed && (
           <button type="button" ref={selectButton} className="min-h-11 rounded-lg border border-[rgb(var(--border))] px-3 text-sm"
             onClick={() => selecting ? closeSelection() : setChecked(new Set())}>
@@ -1771,6 +1751,21 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
             {showMap ? <List className="h-4 w-4" aria-hidden="true" /> : <MapIcon className="h-4 w-4" aria-hidden="true" />}
             {contactsText(showMap ? 'list' : 'map')}
           </button>
+        )}
+        {phone && isAndroidBundle ? (
+          <MobileAddButton
+            label={contactsText('newContact')}
+            onClick={openNewForm}
+            disabled={!canWrite}
+            title={createTitle}
+          />
+        ) : (
+          <CreateButton
+            label={contactsText('newContact')}
+            onClick={openNewForm}
+            disabled={!canWrite}
+            title={createTitle}
+          />
         )}
       </div>
 
@@ -1818,27 +1813,29 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
           /* Contact list */
           <div
             key="list"
-            className={`android-scroll-tail flex-1 overflow-y-auto space-y-0.5 max-md:after:block max-md:after:h-20 md:max-w-xs xl:max-w-sm md:flex-none md:border-r md:border-[rgb(var(--border))] md:pr-4 ${
-              selectedContact ? 'hidden md:block' : ''
-            }`}
+            style={phone ? undefined : { width: listPane.width }}
+            className={`relative min-w-0 flex-1 md:flex-none md:pr-2 ${selectedContact ? 'hidden md:block' : ''}`}
           >
-            {filtered.map((contact) => (
-              <ContactListItem
-                key={contact.id}
-                contact={contact}
-                selecting={selecting}
-                isSelected={selecting ? checked.has(contact.id) : contact.id === selectedId}
-                onSelect={() => selecting ? toggleContact(contact.id) : setSelectedId(contact.id)}
-                onToggleFavorite={() => setContactFavorite(contact.id, !contact.favorite)}
-                canFavorite={canWriteContact(contact)}
-              />
-            ))}
+            {!phone && listPane.handle}
+            <div className="android-scroll-tail h-full space-y-0.5 overflow-y-auto max-md:after:block max-md:after:h-20">
+              {filtered.map((contact) => (
+                <ContactListItem
+                  key={contact.id}
+                  contact={contact}
+                  selecting={selecting}
+                  isSelected={selecting ? checked.has(contact.id) : contact.id === selectedId}
+                  onSelect={() => selecting ? toggleContact(contact.id) : setSelectedId(contact.id)}
+                  onToggleFavorite={() => setContactFavorite(contact.id, !contact.favorite)}
+                  canFavorite={canWriteContact(contact)}
+                />
+              ))}
+            </div>
           </div>
           )}
 
           {/* Detail panel */}
           {selectedContact ? (
-            <div className="flex-1 overflow-y-auto max-md:pb-20 md:pl-2">
+            <div className="min-w-0 flex-1 overflow-y-auto max-md:pb-20 md:pl-2">
               <ContactDetail
                 key={selectedContact.id}
                 contact={selectedContact}

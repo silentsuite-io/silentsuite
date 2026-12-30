@@ -951,6 +951,7 @@
     "notebookFilterButton": "Mostra le note da: {names}",
     "showAllNotebooksName": "Tutti i blocchi appunti",
     "showAllNotebooksShort": "Tutti",
+    "clearNotebookFilter": "Rimuovi filtro dei taccuini",
     "showAllNotebooks": "Mostra tutti i blocchi appunti",
     "listNarrowedTo": "Note in {names}",
     "listShowsAll": "Note di tutti i blocchi appunti",

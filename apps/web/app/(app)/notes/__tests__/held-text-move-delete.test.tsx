@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { chooseNoteAction } from './note-actions'
 import { act, fireEvent, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import type { ReactNode } from 'react'
@@ -164,6 +165,7 @@ const storedNote = (uid: string): any => useNoteStore.getState().notes.find((not
 
 /** Chooses the notebook and presses Move: choosing alone moves nothing. */
 function moveTo(notebookId: string) {
+  chooseNoteAction('Move', ui())
   fireEvent.change(notebookPicker(), { target: { value: notebookId } })
   fireEvent.click(ui().getByRole('button', { name: 'Move' }))
 }

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Sidebar } from '../sidebar'
 import { publishAndroidPresentation } from '@/app/lib/android-presentation'
@@ -50,15 +50,62 @@ describe('Sidebar preference readiness', () => {
     localStorage.clear()
   })
 
+  it('keeps the saved width across temporary layout limits and resets it on double click', () => {
+    let resize!: (width: number) => void
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: (entries: { contentRect: { width: number } }[]) => void) {
+        resize = (width) => callback([{ contentRect: { width } }])
+      }
+      observe() {}
+      disconnect() {}
+    })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const view = render(<Sidebar />)
+    const handle = screen.getByRole('separator')
+    fireEvent.keyDown(handle, { key: 'ArrowRight' })
+    expect(handle).toHaveAttribute('aria-valuenow', '248')
+    act(() => resize(768))
+    expect(handle).toHaveAttribute('aria-valuemax', '240')
+    fireEvent.keyDown(handle, { key: 'ArrowRight' })
+    expect(screen.getByRole('navigation')).toHaveStyle({ width: '240px' })
+    view.unmount()
+    render(<Sidebar />)
+    const restored = screen.getByRole('separator')
+    expect(restored).toHaveAttribute('aria-valuenow', '248')
+    fireEvent.keyDown(restored, { key: 'ArrowLeft' })
+    fireEvent.keyDown(restored, { key: 'ArrowLeft' })
+    expect(restored).toHaveAttribute('aria-valuenow', '232')
+    fireEvent.doubleClick(restored)
+    expect(restored).toHaveAttribute('aria-valuenow', '240')
+    expect(localStorage.getItem('silentsuite-pane-width-navigation')).toBeNull()
+  })
+
+  it('bounds a drag and persists only on release', () => {
+    render(<Sidebar />)
+    const handle = screen.getByRole('separator')
+    handle.setPointerCapture = vi.fn()
+    const pointer = (type: string, clientX: number) =>
+      fireEvent(handle, Object.assign(new MouseEvent(type, { bubbles: true, clientX }), { pointerId: 1 }))
+    pointer('pointerdown', 240)
+    pointer('pointermove', 10)
+    expect(handle).toHaveAttribute('aria-valuenow', '208')
+    expect(localStorage.getItem('silentsuite-pane-width-navigation')).toBeNull()
+    pointer('pointerup', 800)
+    expect(localStorage.getItem('silentsuite-pane-width-navigation')).toBe('400')
+    fireEvent.keyDown(handle, { key: 'Enter' })
+    expect(handle).toHaveAttribute('aria-valuenow', '240')
+  })
+
   // Class checks record the intended layout. They are not measured geometry.
   it('scrolls only the middle, so the logo row and the bottom section stay in the window', () => {
     state.preferenceStatus = 'ready'
     render(<Sidebar />)
-    const [logo, middle, bottom, ...rest] = Array.from(screen.getByRole('navigation').children)
+    const [logo, middle, bottom, handle, ...rest] = Array.from(screen.getByRole('navigation').children)
 
     expect(rest).toHaveLength(0)
+    expect(handle).toBe(screen.getByRole('separator', { name: 'mainNavigation' }))
     expect(logo).toHaveClass('h-12', 'shrink-0')
-    expect(middle).toHaveClass('flex-1', 'min-h-0', 'overflow-y-auto', 'overflow-x-hidden')
+    expect(middle).toHaveClass('flex-1', 'min-h-0', 'overflow-y-auto', 'overflow-x-hidden', 'mr-2')
     for (const inside of [
       screen.getByText('mini calendar'),
       screen.getByText('calendar lists'),
@@ -73,6 +120,7 @@ describe('Sidebar preference readiness', () => {
   it('leaves the collapsed sidebar with no scroll area that would clip its tooltips', () => {
     state.expanded = false
     render(<Sidebar />)
+    expect(screen.queryByRole('separator')).toBeNull()
     const nav = screen.getByRole('navigation')
 
     // In a very short window the logo row gives way, so the bottom section stays put.

@@ -951,6 +951,7 @@
     "notebookFilterButton": "Show notes from: {names}",
     "showAllNotebooksName": "Show all notebooks",
     "showAllNotebooksShort": "Show all",
+    "clearNotebookFilter": "Clear notebook filter",
     "showAllNotebooks": "Show all notebooks",
     "listNarrowedTo": "Showing notes in {names}",
     "listShowsAll": "Showing notes from all notebooks",
@@ -1604,7 +1605,7 @@
     "emptyDescription": "Stay on top of things. Add a task using the input above to get started."
   },
   "ContactsWorkspace": {
-    "newContact": "New Contact",
+    "newContact": "New contact",
     "search": "Search contacts",
     "searchPlaceholder": "Search contacts...",
     "view": "Contact view",

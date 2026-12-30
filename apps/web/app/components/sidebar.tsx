@@ -4,6 +4,7 @@ import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, type FocusEvent } from 'react'
 import Link from 'next/link'
 import { BrandName } from '@/app/components/brand-name'
+import { usePaneResize } from './pane-resizer'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -45,6 +46,9 @@ export function Sidebar() {
   const notesEnabled = useNotesEnabled()
   const t = useTranslations('Navigation')
   const { isExpanded, toggle } = useSidebarStore()
+  const { width, handle } = usePaneResize({
+    pane: 'navigation', label: t('mainNavigation'), defaultWidth: 240, minWidth: 208, maxWidth: 400, reserve: 528,
+  })
   const pathname = usePathname()
   // The hosted app's admin page is for silentsuite.io, so own-server accounts get no link to it there.
   const isAdmin = useAuthStore((s) => s.user?.isAdmin && s.user.id !== 'self-hosted') || isSelfHosted
@@ -60,8 +64,8 @@ export function Sidebar() {
   return (
     <nav
       aria-label={t('mainNavigation')}
-      className="hidden md:flex flex-col pb-[var(--android-bottom,0px)] border-r border-[rgb(var(--border))] bg-[rgb(var(--surface))] transition-[width] duration-200 ease-in-out z-40 overflow-visible"
-      style={{ width: isExpanded ? 240 : 56 }}
+      className="relative hidden shrink-0 md:flex flex-col pb-[var(--android-bottom,0px)] bg-[rgb(var(--surface))] z-40 overflow-visible"
+      style={{ width: isExpanded ? width : 56 }}
     >
       {/* Logo */}
       <div className={`flex h-12 items-center gap-2 overflow-hidden px-3${isExpanded ? ' shrink-0' : ''}`}>
@@ -77,14 +81,14 @@ export function Sidebar() {
 
       {/* Middle: it scrolls when the window is short, so the logo and the bottom section stay
           in view. Collapsed, it must not be a scroll area: that would clip the tooltips, and the
-          logo row gives way instead. overflow-x-hidden: no sideways bar while the width animates. */}
+          logo row gives way instead. Leave the scrollbar clear of the inner half of the resize handle. */}
       <div
-        className={`flex flex-1 flex-col${isExpanded ? ' min-h-0 overflow-x-hidden overflow-y-auto scroll-py-1' : ''}`}
+        className={`flex flex-1 flex-col${isExpanded ? ' mr-2 min-h-0 overflow-x-hidden overflow-y-auto scroll-py-1' : ''}`}
         onFocus={isExpanded ? keepFocusInView : undefined}
       >
         {/* Mini calendar (always visible) + context-aware list panel */}
         {isExpanded && (
-          <div className="border-t border-b border-[rgb(var(--border))]">
+          <div>
             {preferencesTerminal && presentation.calendar && <MiniCalendar />}
             {presentation.calendar && pathname.startsWith('/calendar') && <CalendarListPanel />}
             {presentation.tasks && pathname.startsWith('/tasks') && <TaskListPanel />}
@@ -186,6 +190,7 @@ export function Sidebar() {
           )}
         </button>
       </div>
+      {isExpanded && handle}
     </nav>
   )
 }

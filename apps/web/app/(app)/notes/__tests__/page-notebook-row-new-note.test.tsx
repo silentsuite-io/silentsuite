@@ -227,7 +227,7 @@ describe('a notebook row "+" on the Notes page', () => {
     expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'work' })
     expect(title()).toHaveValue('Untitled')
     expect(title()).toHaveFocus()
-    expect(screen.getByRole('combobox', { name: 'Notebook' })).toHaveValue('work')
+    expect(screen.queryByRole('combobox', { name: 'Notebook' })).toBeNull()
   })
 
   it.each(['toolbar', 'row'])('dismisses the delete dialog when a pending %s create opens another note', async (source) => {

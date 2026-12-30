@@ -206,8 +206,8 @@ describe('#744 the rendered contact detail saves only through its captured recor
 
   function openNewContact() {
     renderContactsPage()
-    fireEvent.click(ui().getByRole('button', { name: 'New Contact' }))
-    const dialog = ui().getByRole('dialog', { name: 'New Contact' })
+    fireEvent.click(ui().getByRole('button', { name: 'New contact' }))
+    const dialog = ui().getByRole('dialog', { name: 'New contact' })
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Given name' }), { target: { value: 'New Person' } })
     fireEvent.change(within(dialog).getByRole('textbox', { name: 'Notes' }), { target: { value: 'Remember this draft' } })
     return within(dialog).getByRole('button', { name: 'Save Contact' })
@@ -228,8 +228,8 @@ describe('#744 the rendered contact detail saves only through its captured recor
   it('creates an organization-only contact and saves its organization as FN', async () => {
     const { account, collection } = await seedContacts()
     renderContactsPage()
-    fireEvent.click(ui().getByRole('button', { name: 'New Contact' }))
-    const form = within(ui().getByRole('dialog', { name: 'New Contact' }))
+    fireEvent.click(ui().getByRole('button', { name: 'New contact' }))
+    const form = within(ui().getByRole('dialog', { name: 'New contact' }))
     const given = form.getByRole('textbox', { name: 'Given name' })
     const save = form.getByRole('button', { name: 'Save Contact' })
     expect(given).not.toBeRequired()
@@ -240,7 +240,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
     expect(given).not.toHaveAttribute('aria-invalid')
     expect(save).toBeEnabled()
     fireEvent.click(save)
-    await waitFor(() => expect(ui().queryByRole('dialog', { name: 'New Contact' })).toBeNull())
+    await waitFor(() => expect(ui().queryByRole('dialog', { name: 'New contact' })).toBeNull())
 
     const contact = useContactStore.getState().contacts.find((entry) => entry.displayName === 'Example Studio')
     expect(contact).toMatchObject({ organization: 'Example Studio', name: { given: '', family: '' } })
@@ -271,7 +271,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
     expect(wire.split('\r\n')).toEqual(expect.arrayContaining(['FN:Renamed Studio', 'ORG:Renamed Studio']))
   })
 
-  it('keeps the New Contact draft visible across a rejected save and the next sync', async () => {
+  it('keeps the New contact draft visible across a rejected save and the next sync', async () => {
     await seedContacts()
     const original = useContactStore.getState().contacts
     EtebaseRequest.default = (url: string, options: { method: string }) => (
@@ -285,7 +285,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
     expect(useContactStore.getState().contacts).toEqual(original)
     act(() => useContactStore.getState().syncFromRemote(original))
 
-    const draft = within(ui().getByRole('dialog', { name: 'New Contact' }))
+    const draft = within(ui().getByRole('dialog', { name: 'New contact' }))
     expect(draft.getByRole('textbox', { name: 'Given name' })).toHaveValue('New Person')
     expect(draft.getByRole('textbox', { name: 'Given name' })).toBeEnabled()
     expect(draft.getByRole('textbox', { name: 'Notes' })).toHaveValue('Remember this draft')
@@ -295,11 +295,11 @@ describe('#744 the rendered contact detail saves only through its captured recor
     fireEvent.change(draft.getByRole('textbox', { name: 'Notes' }), { target: { value: 'Corrected draft' } })
     fireEvent.click(draft.getByRole('button', { name: 'Save Contact' }))
     await settle()
-    expect(ui().queryByRole('dialog', { name: 'New Contact' })).toBeNull()
+    expect(ui().queryByRole('dialog', { name: 'New contact' })).toBeNull()
     expect(useContactStore.getState().contacts.find((contact) => contact.displayName === 'New Person')?.notes).toBe('Corrected draft')
   })
 
-  it('commits only one New Contact when Save and form submit are repeated in flight', async () => {
+  it('commits only one New contact when Save and form submit are repeated in flight', async () => {
     const { account, collection } = await seedContacts()
     const original = useContactStore.getState().contacts
     const write = server.holdNext(isItemWrite)
@@ -309,7 +309,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
     try {
       expect(save).toBeDisabled()
       fireEvent.keyDown(document, { key: 'Escape' })
-      expect(ui().getByRole('dialog', { name: 'New Contact' })).toBeInTheDocument()
+      expect(ui().getByRole('dialog', { name: 'New contact' })).toBeInTheDocument()
       fireEvent.click(save)
       fireEvent.submit(save.form!)
       await settle()
@@ -321,7 +321,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
     const response = await account.getCollectionManager().getItemManager(collection).list()
     expect(response.data).toHaveLength(original.length + 1)
     expect(useContactStore.getState().contacts.filter((contact) => contact.displayName === 'New Person')).toHaveLength(1)
-    expect(ui().queryByRole('dialog', { name: 'New Contact' })).toBeNull()
+    expect(ui().queryByRole('dialog', { name: 'New contact' })).toBeNull()
   })
 
   it('retries a lost reply using the same item and preserves the contact that sync already published', async () => {
@@ -342,7 +342,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
     fireEvent.click(save)
     await settle()
 
-    const draft = within(ui().getByRole('dialog', { name: 'New Contact' }))
+    const draft = within(ui().getByRole('dialog', { name: 'New contact' }))
     expect(draft.getByText(/^Couldn’t confirm/)).toHaveAttribute('role', 'alert')
     expect(draft.getByRole('textbox', { name: 'Given name' })).toBeDisabled()
     expect(draft.getByRole('textbox', { name: 'Notes' })).toHaveValue('Remember this draft')
@@ -370,7 +370,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
     expect(useEtebaseStore.getState().itemCache.get(uid)).toBe(sdkItem)
     expect(useContactStore.getState().contacts.filter((contact) => contact.uid === synced!.uid)).toEqual([synced])
     expect((await account.getCollectionManager().getItemManager(collection).list()).data).toHaveLength(refreshed.length)
-    expect(ui().queryByRole('dialog', { name: 'New Contact' })).toBeNull()
+    expect(ui().queryByRole('dialog', { name: 'New contact' })).toBeNull()
   })
 
   it.each(['edit', 'delete'])('times out a stalled save without letting its late request undo a later %s', async (change) => {
@@ -387,7 +387,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
         vi.useRealTimers()
       }
 
-      const draft = within(ui().getByRole('dialog', { name: 'New Contact' }))
+      const draft = within(ui().getByRole('dialog', { name: 'New contact' }))
       expect(draft.getByText(/^Couldn’t confirm/)).toHaveAttribute('role', 'alert')
       expect(draft.getByRole('textbox', { name: 'Given name' })).toHaveValue('New Person')
       expect(draft.getByRole('button', { name: 'Close' })).toBeEnabled()
@@ -431,7 +431,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
         vi.useRealTimers()
       }
 
-      const draft = within(ui().getByRole('dialog', { name: 'New Contact' }))
+      const draft = within(ui().getByRole('dialog', { name: 'New contact' }))
       expect(draft.getByText(/^Couldn’t confirm the save/)).toHaveAttribute('role', 'alert')
       const change = vi.fn(async () => {})
       const pending = changeAndroidIntegration('contacts', change)
@@ -445,7 +445,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
     }
   })
 
-  it('does not send a stale New Contact draft after the account changes', async () => {
+  it('does not send a stale New contact draft after the account changes', async () => {
     await seedContacts()
     const save = openNewContact()
     bumpAccountEpoch()
@@ -470,7 +470,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
     expect(server.transactions).toHaveLength(0)
     expect(useContactStore.getState().contacts).toEqual(original)
     if (!admitted) {
-      const draft = within(ui().getByRole('dialog', { name: 'New Contact' }))
+      const draft = within(ui().getByRole('dialog', { name: 'New contact' }))
       expect(draft.getByRole('textbox', { name: 'Notes' })).toHaveValue('Remember this draft')
       expect(draft.getByText(/^Contact not saved/)).toHaveAttribute('role', 'alert')
       expect(await activeQueue()).toHaveLength(0)
@@ -478,7 +478,7 @@ describe('#744 the rendered contact detail saves only through its captured recor
       return
     }
 
-    expect(ui().queryByRole('dialog', { name: 'New Contact' })).toBeNull()
+    expect(ui().queryByRole('dialog', { name: 'New contact' })).toBeNull()
     expect(toastMock.showSuccessToast).toHaveBeenCalledWith(expect.stringContaining('queued for sync'))
     const queued = await activeQueue()
     expect(queued).toHaveLength(1)

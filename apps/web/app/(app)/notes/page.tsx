@@ -1,5 +1,6 @@
 'use client'
 
+import { usePaneResize } from '@/app/components/pane-resizer'
 import { collectionPaused, editableNotes, FREE_NOTES, ownNotes, unlistedNoteIds, useFreeSelection } from '@/app/lib/hosted-plan'
 import { androidDomainCanWrite, useAndroidUnsyncedNotes } from '@/app/lib/android-presentation'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
@@ -66,7 +67,7 @@ import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate, formatLocaleTime } from '@/app/lib/date'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
 import { useMatchMedia, usePhoneLayout } from '@/app/hooks/use-match-media'
-import { useCollectionMenu } from '@/app/components/collection-menu'
+import { openCollectionMenu, useCollectionMenu } from '@/app/components/collection-menu'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { NotesEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
@@ -111,7 +112,7 @@ const SAVE_DEBOUNCE_MS = 1500
 const TOUCH_FIELD_TEXT = 'max-md:text-base [@media(pointer:coarse)]:text-base'
 
 const PREVIEW_CLASS = [
-  'h-full overflow-y-auto rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-3 text-[0.9375rem] max-md:text-[1rem] [@media(pointer:coarse)]:text-[1rem] text-[rgb(var(--foreground))]',
+  'h-full overflow-y-auto pb-3 text-[0.9375rem] max-md:text-[1rem] [@media(pointer:coarse)]:text-[1rem] text-[rgb(var(--foreground))]',
   '[&_h1]:mb-2 [&_h1]:text-xl [&_h1]:font-semibold',
   '[&_h2]:mb-2 [&_h2]:mt-4 [&_h2]:border-b [&_h2]:border-[rgb(var(--border))] [&_h2]:pb-1 [&_h2]:text-lg [&_h2]:font-semibold',
   '[&_h3]:mb-1.5 [&_h3]:mt-3 [&_h3]:text-[calc(1em+0.0625rem)] [&_h3]:font-semibold',
@@ -203,7 +204,7 @@ const MOVE_BUTTON_CLASS = `${NOTE_CONTROL} ${BORDERED_BUTTON_CLASS}`
  */
 const LAYOUT = {
   md: {
-    list: 'md:w-80 md:border-r md:border-[rgb(var(--border))] md:pr-4',
+    list: 'md:pr-2',
     listWhileOpen: 'hidden md:flex',
     detailWhileClosed: 'hidden md:flex',
     backButton: 'md:hidden',
@@ -226,7 +227,7 @@ const LAYOUT = {
     newNoteSlot: 'md:hidden',
   },
   lg: {
-    list: 'lg:w-80 lg:border-r lg:border-[rgb(var(--border))] lg:pr-4',
+    list: 'lg:pr-2',
     listWhileOpen: 'hidden lg:flex',
     detailWhileClosed: 'hidden lg:flex',
     backButton: 'lg:hidden',
@@ -330,10 +331,10 @@ const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tab
       aria-current={selected ? 'true' : undefined}
       // translate="no": a browser's page translation would send the note text to its service.
       translate="no"
-      className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:-outline-offset-2 ${
+      className={`w-full rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:-outline-offset-2 ${
         selected
-          ? 'border-emerald-500/40 bg-emerald-500/10'
-          : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))] hover:border-[rgb(var(--muted))]/30'
+          ? 'bg-emerald-500/10'
+          : 'bg-[rgb(var(--surface))] hover:bg-emerald-500/5'
       }`}
     >
       <div className="flex items-start gap-2">
@@ -415,7 +416,7 @@ function ClosingNoteView({ note, status = 'closingSave', titleHost, rowHost, row
         titleHost,
       )}
       <span role="status" aria-live="polite" className="text-xs text-[rgb(var(--muted))]">{t(status)}</span>
-      <div className="min-h-[16rem] flex-1 overflow-y-auto whitespace-break-spaces break-words rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-3 text-[0.9375rem] leading-[1.6] max-md:text-[1rem] [@media(pointer:coarse)]:text-[1rem] text-[rgb(var(--foreground))] opacity-60">
+      <div className="min-h-[16rem] flex-1 overflow-y-auto whitespace-break-spaces break-words pb-3 text-[0.9375rem] leading-[1.6] max-md:text-[1rem] [@media(pointer:coarse)]:text-[1rem] text-[rgb(var(--foreground))] opacity-60">
         {/* The editor's column (36em of text, left-aligned from md up) and its 1.6 line height, so the lines stay where they are when the editor returns. break-spaces, like CodeMirror's lines: a trailing space does not hang past the edge, so a line breaks where the editor's would. */}
         <div className="md:max-w-[36em]">{note.content}</div>
       </div>
@@ -513,6 +514,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   const [moveFailed, setMoveFailed] = useState(false)
   // The notebook chosen in the picker; nothing moves until Move is pressed, because the arrow
   // keys change a closed select at once in some browsers.
+  const [showMove, setShowMove] = useState(autoFocusPicker)
   const [moveTarget, setMoveTarget] = useState<string | null>(null)
   const pickerRef = useRef<HTMLSelectElement | null>(null)
   // Crossing the breakpoint moves the row to another parent, which unmounts the menu that had focus. React
@@ -1244,14 +1246,13 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       onClick={() => setPreview((value) => !value)}
       aria-pressed={preview}
       aria-label={t('preview')}
-      className={`${NOTE_CONTROL} rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
+      className={`${NOTE_CONTROL} rounded-lg px-2 text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         preview
-          ? 'border-emerald-500/40 bg-emerald-500/10'
-          : 'border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))]'
+          ? 'bg-emerald-500/10'
+          : 'hover:bg-[rgb(var(--surface))]'
       }`}
     >
       <Eye className="h-4 w-4" />
-      {!previewInBar && <span className="hidden sm:inline">{t('preview')}</span>}
     </button>
   )
 
@@ -1265,7 +1266,30 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
     if (linkAction.premium) setLinkOpen(false)
   }, [linkAction.premium])
   // Linking is a web-app feature: the Android bundle's stub of NoteContactLinks renders nothing, so the item is left out there.
+  const collections = useTranslations('Collections')
+  const phoneMenu = usePhoneLayout() && typeof document !== 'undefined' && document.getElementById('phone-note-actions')
   const actions: NoteAction[] = [
+    ...(phoneMenu ? [{
+      id: 'manage-notebooks',
+      label: collections('manageNotebooks'),
+      icon: <Layers className="h-4 w-4 shrink-0" aria-hidden="true" />,
+      onSelect: () => openCollectionMenu('notes'),
+    }] : []),
+    ...(notebooks.length > 1 && canWrite ? [{
+      id: 'move-note',
+      label: t('moveNote'),
+      icon: <Folder className="h-4 w-4 shrink-0" aria-hidden="true" />,
+      disabled: pickerDisabled,
+      description: moveNeedsConnection ? t('moveOffline') : undefined,
+      onSelect: () => {
+        if (showMove) {
+          pickerRef.current?.focus()
+        } else {
+          pickerHadFocus.current = true
+          setShowMove(true)
+        }
+      },
+    }] : []),
     ...(isAndroidBundle ? [] : [{
       id: 'link-contacts',
       // The Premium item goes to the plans, or nowhere: the ellipsis is for the item that opens the dialog.
@@ -1305,64 +1329,70 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   ) : null
   const actionsInBar = previewInBar
 
-  // The notebook, Move, the save state, Preview and the note's menu. Wraps when the column is narrow, so the
+  // When moving, the picker shares a row with the save state, Preview and the note's menu. Wraps when the column is narrow, so the
   // buttons drop below the picker instead of overlapping it. On a phone it stays on one line, unless Move or the
   // report link is shown: then it wraps, as it does from md up.
   const notebookRow = (
     <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${wrapsPickerRow ? '' : (onePane?.pickerRow ?? '')}`}>
       <div
         // The longer queued label goes under the picker when the row has no room beside it.
-        className={`flex min-w-0 flex-1 basis-56 items-center gap-x-2 gap-y-1 ${saveState === 'queued' || wrapsPickerRow ? 'flex-wrap' : ''}`}
+        className={`flex min-w-0 flex-1 basis-24 items-center gap-x-2 gap-y-1 ${saveState === 'queued' || wrapsPickerRow ? 'flex-wrap' : ''}`}
         // Focus leaving the picker and Move drops the choice. A blur with no new focus
         // (a click on a button that takes no focus, as in Safari) keeps it, so Move still works.
         onBlur={(event) => {
           const next = event.relatedTarget
-          if (next instanceof Node && !event.currentTarget.contains(next)) setMoveTarget(null)
+          if (next instanceof Node && !event.currentTarget.contains(next)) {
+            setMoveTarget(null)
+            if (!pickerDisabled) setShowMove(false)
+          }
         }}
       >
-        {/* The picker doubles as the indicator of where the note lives. */}
-        <label className="flex min-w-0 items-center gap-1.5">
-          <span className="sr-only">{t('notebookLabel')}</span>
-          <span
-            className="h-2.5 w-2.5 shrink-0 rounded-full"
-            style={{ backgroundColor: currentNotebook?.color ?? 'rgb(var(--muted))' }}
-            aria-hidden="true"
-          />
-          <select
-            ref={pickerNode}
-            value={pendingTarget ?? note.notebookId ?? ''}
-            onChange={(e) => setMoveTarget(e.target.value === note.notebookId ? null : e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Escape' && pendingTarget !== null) {
-                e.preventDefault()
-                setMoveTarget(null)
-              }
-            }}
-            disabled={pickerDisabled}
-            aria-describedby={moveNeedsConnection ? offlineNoticeId : undefined}
-            title={moveNeedsConnection ? t('moveOffline') : undefined}
-            className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} ${NOTE_CONTROL_HEIGHT} rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
-          >
-            {notebooks.map((notebook) => (
-              <option key={notebook.id} value={notebook.id}>{notebook.name}</option>
-            ))}
-          </select>
-        </label>
-        {pendingTarget !== null && (
-          <button
-            ref={moveRef}
-            type="button"
-            onClick={confirmMove}
-            disabled={pickerDisabled}
-            className={MOVE_BUTTON_CLASS}
-          >
-            {t('moveNote')}
-          </button>
-        )}
+        {showMove && <>
+          <label className="flex min-w-0 items-center gap-1.5">
+            <span className="sr-only">{t('notebookLabel')}</span>
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{ backgroundColor: currentNotebook?.color ?? 'rgb(var(--muted))' }}
+              aria-hidden="true"
+            />
+            <select
+              ref={pickerNode}
+              value={pendingTarget ?? note.notebookId ?? ''}
+              onChange={(e) => setMoveTarget(e.target.value === note.notebookId ? null : e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setMoveTarget(null)
+                  setShowMove(false)
+                  actionsRef.current?.focus()
+                }
+              }}
+              disabled={pickerDisabled}
+              aria-describedby={moveNeedsConnection ? offlineNoticeId : undefined}
+              title={moveNeedsConnection ? t('moveOffline') : undefined}
+              className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} ${NOTE_CONTROL_HEIGHT} rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
+            >
+              {notebooks.map((notebook) => (
+                <option key={notebook.id} value={notebook.id}>{notebook.name}</option>
+              ))}
+            </select>
+          </label>
+          {pendingTarget !== null && (
+            <button
+              ref={moveRef}
+              type="button"
+              onClick={confirmMove}
+              disabled={pickerDisabled}
+              className={MOVE_BUTTON_CLASS}
+            >
+              {t('moveNote')}
+            </button>
+          )}
+        </>}
         {/* Shown, not announced: the announcer below reads out only what needs attention. */}
         <span
           data-testid="note-save-state"
-          className={`min-w-min break-words text-xs ${moveFailed || saveState === 'failed' ? 'text-[rgb(var(--danger-text))]' : 'text-[rgb(var(--muted))]'}`}
+          className={`min-h-4 min-w-min break-words text-xs ${moveFailed || saveState === 'failed' ? 'text-[rgb(var(--danger-text))]' : 'text-[rgb(var(--muted))]'}`}
         >
           {moveFailed ? t('moveFailed') : saveState === 'queued' ? queuedLabel : saveState === 'clean' ? '' : t(SAVE_STATE_KEY[saveState])}
         </span>
@@ -1386,7 +1416,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      {/* The title is drawn in the page's bar, with Back beside it and the underline under both. A
+      {/* The title is drawn in the page's bar, with Back beside it on smaller screens. A
           read-only note dims its title only, not Back. */}
       {titleHost && createPortal(
         <NoteTitleField
@@ -1410,7 +1440,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
         titleHost,
       )}
       {previewInBar && onePane?.previewHost && createPortal(previewButton, onePane.previewHost)}
-      {actionsInBar && onePane?.previewHost && createPortal(actionsMenu ?? <span data-actions-off="" hidden />, onePane.previewHost)}
+      {actionsInBar && phoneMenu && createPortal(actionsMenu, phoneMenu)}
+      {actionsInBar && onePane?.previewHost && createPortal((phoneMenu ? null : actionsMenu) ?? <span data-actions-off="" hidden />, onePane.previewHost)}
       {/* On a computer the row is drawn above the bar, in the page's slot (rowHost); on a phone it follows the bar here.
           Moving it across the breakpoint remounts it and keeps the text. */}
       {rowHost ? createPortal(notebookRow, rowHost) : notebookRow}
@@ -1528,10 +1559,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
           </div>
         </div>
       )}
-      {/* Hidden rather than unmounted while previewing, so undo history and cursor survive the toggle.
-          While the editor has focus, the hint says how to leave it, since Tab indents there. In a note fitted
-          above the on-screen keyboard (visible-area.ts) its three lines go to the text; it still describes the editor. */}
-      <div className={preview ? 'hidden' : 'group flex min-h-[16rem] flex-1 flex-col gap-1 [[data-note-fit=on]_&]:min-h-[6rem]'}>
+      {/* Keep the editor mounted while previewing to preserve the cursor and undo history. */}
+      <div className={preview ? 'hidden' : 'flex min-h-[16rem] flex-1 flex-col gap-1 [[data-note-fit=on]_&]:min-h-[6rem]'}>
         <MarkdownEditor
           value={content}
           editRequest={previewEdit}
@@ -1550,7 +1579,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
           focusRequest={bodyFocusRequest}
           className={preview
             ? 'hidden'
-            : `min-h-0 flex-1 overflow-hidden rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] focus-within:ring-2 focus-within:ring-[rgb(var(--focus-ring))] ${!canWrite ? 'opacity-60' : ''}`}
+            : `min-h-0 flex-1 overflow-hidden focus-within:ring-inset focus-within:ring-1 focus-within:ring-[rgb(var(--focus-ring))]/30 ${!canWrite ? 'opacity-60' : ''}`}
           ariaDescribedBy={editorReadOnly ? (readOnlyReasonShown ? readOnlyReasonId : undefined) : editorHintId}
         />
         {/* Always rendered, so screen readers announce the notice when it appears; empty, it takes back the gap. */}
@@ -1562,10 +1591,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
           )}
         </div>
         {!editorReadOnly && (
-          <p id={editorHintId} className="hidden text-xs text-[rgb(var(--muted))] group-focus-within:block [[data-note-fit=on]_&]:!hidden">
-            {t('editorKeyboardHint')}{' '}
-            {/* Only screen reader users need the NVDA advice; the description still reads both. */}
-            <span className="sr-only">{t('editorKeyboardHintNvda')}</span>
+          <p id={editorHintId} className="sr-only">
+            {t('editorKeyboardHint')}{' '}{t('editorKeyboardHintNvda')}
           </p>
         )}
       </div>
@@ -2125,7 +2152,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
     if (typeof document === 'undefined') return null
     const host = document.createElement('div')
     // An empty host (the closing view has no row) takes no space.
-    host.className = 'empty:hidden'
+    host.className = 'min-w-0 flex-1 empty:hidden'
     return host
   })
   // The height the row had the last time it was drawn, kept for the closing view (see ClosingNoteView). Zero until a row has been seen.
@@ -2146,6 +2173,9 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const [actionsFocus] = useState(() => ({ focus: () => actionsRef.current?.focus() }))
   // Below the breakpoint New note moves into the note's row, as a second button rather than
   // a hidden copy, so wider screens have one.
+  const listPane = usePaneResize({
+    pane: 'notes', label: t('title'), defaultWidth: 320, minWidth: 208, maxWidth: 520, reserve: 340,
+  })
   const isOnePane = useMatchMedia(isSidebarExpanded ? ONE_PANE_QUERY.lg : ONE_PANE_QUERY.md)
   useNoteAboveKeyboard(isOnePane && !!selectedNote)
   const closeNote = () => {
@@ -2219,7 +2249,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const renderNewNoteButton = (mainRef: Ref<HTMLButtonElement>, onFocusLost: () => void = focusHeading, compact = false) => (
     <NewNoteButton
       mainRef={mainRef}
-      floating={isPhone}
+      floating={isPhone && (compact || isAndroidBundle)}
       canCreate={canCreateNote}
       atLimitFor={atLimitFor}
       loading={isLoading}
@@ -2286,14 +2316,33 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
       {/* The title gives way first, its label going under it; the buttons wrap only when even that
           leaves no room. Spacing is tighter on phones, where Back and both parts share the row. */}
       <div ref={headingRowRef} className={`flex flex-wrap items-center justify-between gap-x-1 gap-y-2 md:gap-x-3 ${noteReplacesHeading ? layout.headingRowOpen : ''}`}>
-        <div className="flex flex-1 items-center gap-1 md:gap-3">
-          {/* In the Android app the title is for screen readers only. The heading takes focus only
+        <div className="sr-only">
+          {/* The header already shows the page name. The heading takes focus only
               from code, as the last place left when a row or button is gone. */}
           <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-[rgb(var(--foreground))]">
-            <span className={isAndroidBundle ? 'sr-only' : undefined}>{t('title')}</span>
+            {t('title')}
           </h2>
         </div>
-        <div className={`ml-auto flex max-w-full items-center gap-1 md:gap-2 ${noteReplacesHeading ? layout.headingButtons : ''}`}>
+        <div className={`ml-auto flex w-full min-w-0 items-center justify-end gap-1 md:gap-2 ${noteReplacesHeading ? layout.headingButtons : ''}`}>
+          {!isAndroidBundle && !isLoading && visibleNotes.length > 0 && !(isOnePane && selectedNote) && <div
+            className="relative mr-auto min-w-0"
+            style={{ width: isOnePane ? "100%" : listPane.width - 8 }}>
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t('searchPlaceholder')}
+              aria-label={t('searchLabel')}
+              spellCheck={false}
+              // Not in React's attribute types yet.
+              {...{ writingsuggestions: 'false' }}
+              autoComplete="off"
+              data-gramm="false"
+              className={`w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-2 pl-9 pr-3 text-sm ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]`}
+            />
+          </div>}
+          {selectedNote && <NoteRowSlot host={rowHost} />}
           {/* Notebooks are managed in the sidebar; while it is collapsed this reveals it.
               Hidden below md with a variant, because the size class also sets display
               and would override a plain `hidden`. */}
@@ -2321,7 +2370,8 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
       )}
       {atNoteLimit && <PremiumPrompt>{t('noteLimitPrompt')}</PremiumPrompt>}
       <div className="flex min-h-0 flex-1 gap-4">
-        <div className={`w-full shrink-0 ${layout.list} ${selectedNote ? layout.listWhileOpen : 'flex'} min-h-0 flex-col`}>
+        <div style={isOnePane ? undefined : { width: listPane.width }} className={`relative w-full shrink-0 ${layout.list} ${selectedNote ? layout.listWhileOpen : 'flex'} min-h-0 flex-col`}>
+          {!isOnePane && listPane.handle}
           {/* Above every loaded state while notebooks are selected, so there is always a way back. */}
           {!isLoading && (selectedNotebooks.length > 0 || visibleNotebooks.length > 1 || filterPickerOpen) && (
             <>
@@ -2351,22 +2401,6 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
             />
           ) : (
             <>
-              {!isAndroidBundle && <div className="relative mb-2">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[rgb(var(--muted))]" />
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t('searchPlaceholder')}
-                  aria-label={t('searchLabel')}
-                  spellCheck={false}
-                  // Not in React's attribute types yet.
-                  {...{ writingsuggestions: 'false' }}
-                  autoComplete="off"
-                  data-gramm="false"
-                  className={`w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-2 pl-9 pr-3 text-sm ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-transparent focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]`}
-                />
-              </div>}
               {listedNotes.length === 0 ? (
                 query.trim() ? (
                   <NotesEmptyState
@@ -2429,9 +2463,6 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
 
         <div className={`min-w-0 flex-1 max-md:pb-20 [[data-note-fit=on]_&]:pb-0 ${selectedNote ? 'flex' : layout.detailWhileClosed} min-h-0 flex-col gap-2`}>
           {/* The bar belongs to the page, so Back keeps focus when the editor is replaced. */}
-          {/* Mounted on a phone too, where its host stays empty and takes no space: a row that moves in at the breakpoint is
-              then drawn into a host that is already in the page, so a button that had focus can take it again. */}
-          {selectedNote && <NoteRowSlot host={rowHost} />}
           {selectedNote && onePane && <NoteBar onePane={onePane} titleHost={titleHost} />}
           {selectedNote && closingNoteIds?.includes(selectedNote.id) ? (
             <ClosingNoteView note={selectedNote} titleHost={titleHost} rowHost={isOnePane ? null : rowHost} rowHeight={rowHeight} />
@@ -2466,7 +2497,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
               onCopyStarted={handleCopyStarted}
             />
           ) : (
-            <div className={`hidden flex-1 items-center justify-center rounded-lg border border-dashed border-[rgb(var(--border))] text-sm text-[rgb(var(--muted))] ${layout.placeholder}`}>
+            <div className={`hidden flex-1 items-center justify-center text-sm text-[rgb(var(--muted))] ${layout.placeholder}`}>
               {t('selectNote')}
             </div>
           )}

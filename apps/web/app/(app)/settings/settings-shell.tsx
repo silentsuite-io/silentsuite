@@ -12,7 +12,6 @@ import { SettingsNav } from './settings-nav'
 import { AndroidSettingsBar, AndroidSettingsList } from './android/settings-list'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 
-// The header holds the page's one h1, so the settings title here is an h2.
 export function SettingsShell({ children }: { children: React.ReactNode }) {
   const t = useTranslations('Navigation')
   const pathname = usePathname()
@@ -50,7 +49,6 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
   if (isOverview) {
     return (
       <div className="mx-auto w-full max-w-4xl space-y-6">
-        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('settings')}</h2>
         <div>{children}</div>
       </div>
     )
@@ -65,7 +63,6 @@ export function SettingsShell({ children }: { children: React.ReactNode }) {
         <ChevronLeft className="h-4 w-4" aria-hidden="true" />
         {t('settings')}
       </Link>
-      <h2 className="sr-only text-lg font-semibold text-[rgb(var(--foreground))] lg:not-sr-only">{t('settings')}</h2>
 
       {pathname === '/settings/account' && <SettingsPremiumCard wideOnly />}
       <div className="lg:grid lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
