@@ -26,7 +26,7 @@ internal class WebCollectionImport(
     uid: String,
     val file: Boolean,
 ) {
-    private val listing = WebTransfers(app, row, profile)
+    private val listing = WebTransfers(app, row, profile, forImport = true)
     private val identity = listing.importTarget(type, uid)
     private val account = identity.account
     private val calendar = identity.collectionType == Constants.ETEBASE_TYPE_CALENDAR
@@ -98,7 +98,7 @@ internal class WebCollectionImport(
                         check(ready is DeviceImporter.Destination.Ready)
                         val book = ready.collection
                         val generation = book.importGeneration(app)
-                        DeviceImporter.copyContacts(LocalAddressBook(app, source.account, provider), book, ::valid, {
+                        DeviceImporter.copyContacts(GuideEvent.installation(app), LocalAddressBook(app, source.account, provider), book, ::valid, {
                             val answer = batch.choose()
                             val fresh = destination()
                             check(valid() && fresh is DeviceImporter.Destination.Ready && fresh.collection.account == book.account &&

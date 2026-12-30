@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import com.etebase.client.CollectionAccessLevel
+import com.etebase.client.FetchOptions
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
@@ -23,7 +24,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A fresh native listing is required both to offer a transfer and to act on a selection. */
-internal class WebTransfers(private val context: Context, private val row: ExactAccountIdentity, private val profile: String) {
+internal class WebTransfers(private val context: Context, private val row: ExactAccountIdentity, private val profile: String,
+                            private val forImport: Boolean = false) {
     private val account = Account(row.name, row.type)
     private val cache = run {
         check(profileCurrent())
@@ -57,25 +59,49 @@ internal class WebTransfers(private val context: Context, private val row: Exact
             if (!policy.readable || !state.manual || state.waiting) continue
             val status = store.status(owner, SyncStatusStore.Service.valueOf(domain.name))
             if (!complete(status)) continue
+            var exportOnly = false
             val entries = runCatching {
-                synchronized(cache) {
-                    cache.collectionList(manager, type = domain.collectionType).mapNotNull { item ->
-                        val marker = if (domain == Domain.CALENDAR) BirthdayCalendar.markerState(item.col.content) else null
-                        if (marker == BirthdayCalendar.MarkerState.RETIRED) return@mapNotNull null
-                        // A service success may predate a newly discovered collection.
-                        check(!cache.collectionLoadStoken(item.col.uid).isNullOrBlank())
-                        check(WebSettingsProtocol.transferUid.matches(item.col.uid))
-                        val name = item.meta.name.orEmpty().take(96).dropLastWhile { it.isHighSurrogate() }
-                        Choice(domain, item.col.uid, name,
-                            marker == null && item.col.accessLevel != CollectionAccessLevel.ReadOnly)
+                val candidates = synchronized(cache) { cache.collectionList(manager, type = domain.collectionType) }
+                candidates.mapNotNull { item ->
+                    val marker = if (domain == Domain.CALENDAR) BirthdayCalendar.markerState(item.col.content) else null
+                    if (marker == BirthdayCalendar.MarkerState.RETIRED) return@mapNotNull null
+                    val uid = item.col.uid
+                    val synced = synchronized(cache) { !cache.collectionLoadStoken(uid).isNullOrBlank() }
+                    if (!synced) {
+                        // A service success may predate discovery. Prove emptiness again before publishing,
+                        // outside the cache lock. This does not certify the destination for imports.
+                        check(!forImport && current())
+                        exportOnly = true
+                        verifyEmpty(uid)
                     }
+                    check(WebSettingsProtocol.transferUid.matches(uid))
+                    val name = item.meta.name.orEmpty().take(96).dropLastWhile { it.isHighSurrogate() }
+                    Choice(domain, uid, name,
+                        marker == null && item.col.accessLevel != CollectionAccessLevel.ReadOnly)
                 }
             }.getOrNull() ?: continue
             if (entries.isEmpty()) continue
             ready.add(domain)
-            choices.addAll(entries.sortedBy { it.uid })
+            val available = if (exportOnly) entries.map { it.copy(writable = false) } else entries
+            choices.addAll(available.sortedBy { it.uid })
         }
         check(current())
+    }
+
+    private fun verifyEmpty(uid: String) {
+        val settings = AccountSettings(context, account)
+        HttpClient.Builder(context, settings, interactiveCertificates = false, networkLogging = false).build().use { client ->
+            val remote = EtebaseLocalCache.getEtebase(context, client.okHttpClient, settings).collectionManager
+            val items = synchronized(cache) {
+                check(current())
+                remote.getItemManager(cache.collectionGet(remote, uid).col)
+            }
+            val page = items.list(FetchOptions().limit(1))
+            check(page.isDone && page.data.isEmpty() && current())
+            synchronized(cache) {
+                check(cache.failedItems(uid).isEmpty() && cache.itemList(items, uid).isEmpty())
+            }
+        }
     }
 
     fun current() = cache.collectionWrites() == revision && profileCurrent()
@@ -158,7 +184,7 @@ internal class WebTransfers(private val context: Context, private val row: Exact
         fun importGuard(context: Context, identity: CollectionLifecycleIdentity, profile: String?): () -> Boolean {
             if (profile == null) return { identity.validate(context) }
             val row = ExactAccountIdentity(identity.account.type, identity.account.name, identity.creationId)
-            val transfers = WebTransfers(context, row, profile)
+            val transfers = WebTransfers(context, row, profile, forImport = true)
             val item = transfers.choices.single { it.uid == identity.collectionUid && it.domain.collectionType == identity.collectionType }
             check(item.writable)
             return {

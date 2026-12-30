@@ -266,7 +266,7 @@ internal class GuideImport(
                 val destination = DeviceImporter.destinationAddressBook(context, account, provider, target.uid)
                 check(destination is DeviceImporter.Destination.Ready && bookId(destination.collection) == target.providerId)
                 val source = LocalAddressBook(context, chosen.single().account, provider)
-                DeviceImporter.copyContacts(source, destination.collection, ::admitRow, choose, written, progress)
+                DeviceImporter.copyContacts(GuideEvent.installation(context), source, destination.collection, ::admitRow, choose, written, progress)
             }
             check(current())
             return written

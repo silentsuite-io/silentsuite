@@ -14,6 +14,7 @@ import io.silentsuite.sync.utils.NotificationUtils
 internal object WebCalendarNotice {
     private const val ID_KEPT = 1
     private const val ID_REMOVAL = 2
+    private const val ID_NATIVE_REMOVAL = 3
 
     fun kept(context: Context, profile: WebCalendarProfile, buildCanOpen: Boolean) {
         val prefs = context.getSharedPreferences("web_calendar_notices", Context.MODE_PRIVATE)
@@ -28,6 +29,16 @@ internal object WebCalendarNotice {
         post(context, profile, row, ID_REMOVAL, R.string.web_calendar_removal_refused)
     }
 
+    fun nativeRemovalRefused(context: Context, row: ExactAccountIdentity) {
+        post(context, row.creationId, ID_NATIVE_REMOVAL, R.string.notes_removal_refused_title,
+            R.string.device_removal_refused) {
+            val target = DeviceSignOut.target(row) ?: return@post null
+            DeviceSignOutActivity.newIntent(context, target)
+                .setData(Uri.Builder().scheme("silentsuite-internal").authority("device-sign-out")
+                    .appendPath(row.creationId).build())
+        }
+    }
+
     fun clear(context: Context, profileName: String) {
         clearKept(context, profileName)
         cancel(context, profileName, ID_REMOVAL)
@@ -40,18 +51,22 @@ internal object WebCalendarNotice {
     }
 
     private fun post(context: Context, profile: WebCalendarProfile, row: ExactAccountIdentity?, id: Int, body: Int): Boolean =
-        runCatching {
-            val manager = NotificationManagerCompat.from(context)
-            if (!manager.areNotificationsEnabled()) return@runCatching false
+        post(context, profile.name, id, R.string.web_calendar_data_title, body) {
             val uri = Uri.Builder().scheme("silentsuite-internal").authority("web-calendar-choice")
                 .appendPath(profile.name).appendPath(profile.generation.toString())
                 .appendPath(profile.keptCount.toString()).appendPath(id.toString()).build()
-            val open = Intent(context, WebCalendarChoiceActivity::class.java).setData(uri)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            Intent(context, WebCalendarChoiceActivity::class.java).setData(uri)
                 .putExtra("accountType", row?.type).putExtra("account", row?.name).putExtra("creationId", row?.creationId)
+        }
+
+    private fun post(context: Context, key: String, id: Int, title: Int, body: Int, intent: () -> Intent?): Boolean =
+        runCatching {
+            val manager = NotificationManagerCompat.from(context)
+            if (!manager.areNotificationsEnabled()) return@runCatching false
+            val open = intent()?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return@runCatching false
             val notification = NotificationUtils.newBuilder(context, NotificationUtils.CHANNEL_GENERAL)
                 .setSmallIcon(R.drawable.ic_error_light)
-                .setContentTitle(context.getString(R.string.web_calendar_data_title))
+                .setContentTitle(context.getString(title))
                 .setContentText(context.getString(body))
                 .setStyle(NotificationCompat.BigTextStyle().bigText(context.getString(body)))
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -60,7 +75,7 @@ internal object WebCalendarNotice {
                 .setContentIntent(PendingIntent.getActivity(context, 0, open,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 .build()
-            NotificationUtils.notify(context, manager, tag(profile.name), id, notification)
+            NotificationUtils.notify(context, manager, tag(key), id, notification)
             true
         }.getOrDefault(false)
 

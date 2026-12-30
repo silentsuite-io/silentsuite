@@ -408,6 +408,23 @@ class SiblingRoutesRuntimeTest {
     }
 
     @Test
+    fun sharedSessionRejectsNativePasswordChangeBeforeRendering() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val manager = AccountManager.get(context)
+        val account = addAccount(manager, "shared-password", "shared-generation")
+        try {
+            check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_SESSION_SHARED,
+                io.silentsuite.sync.ui.setup.SharedSessionRows.MARKER))
+            val intent = ChangeEncryptionPasswordActivity.newIntent(context, account, "shared-generation")
+            ActivityScenario.launch<android.app.Activity>(intent).use { scenario ->
+                waitUntil("shared route rejected") { scenario.state == Lifecycle.State.DESTROYED }
+            }
+        } finally {
+            removeAccountAndWait(manager, account)
+        }
+    }
+
+    @Test
     fun aStaleEncryptionPasswordRouteFailsClosedBeforeRendering() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = AccountManager.get(context)

@@ -2122,6 +2122,15 @@ class WebAppActivityRuntimeTest {
             assertTrue(runCatching { WebTransfers.importGuard(context, identity, profile) }.isFailure)
 
             val uri = transferUri(destination)
+            // A successful service timestamp alone cannot certify a newly discovered list.
+            val blank = seed(Constants.ETEBASE_TYPE_TASKS, "", synced = false)
+            fake.stallItemList(blank, FakeEtebaseServer.Stall.NO_CURSOR)
+            assertTrue(runCatching { listing().exportIntent("zip", null) }.isFailure)
+            fake.stallItemList(blank, null)
+            fake.answerItemListNotFound(blank, true)
+            assertTrue(runCatching { listing().exportIntent("zip", null) }.isFailure)
+            fake.answerItemListNotFound(blank, false)
+            listing().exportIntent("zip", null)
             val transfers = listing()
             assertTrue(transfers.export("contacts", book, uri))
             val vcf = destination.readText()
@@ -2135,6 +2144,10 @@ class WebAppActivityRuntimeTest {
                 assertTrue(entry("tasks.ics").contains("UID:fixture-task"))
                 assertTrue(entry("contacts.vcf").contains("FN:Fixture Contact"))
             }
+            val remote = collections.getItemManager(collections.fetch(blank))
+            remote.batch(arrayOf(remote.create(ItemMetadata().apply { mtime = 2000L }, "new task")))
+            assertTrue(runCatching { listing().exportIntent("zip", null) }.isFailure)
+            synchronized(cache) { cache.collectionSaveStoken(blank, "synced") }
             destination.writeText("before")
             untouched.writeText("before")
             launch(account).use { scenario ->

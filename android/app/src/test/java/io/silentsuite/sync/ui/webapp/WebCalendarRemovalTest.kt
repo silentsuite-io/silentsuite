@@ -7,6 +7,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebCalendarRemovalTest {
+    @Test fun pendingOrUnreadablePhoneChangesVetoSystemRemovalBeforeNotes() {
+        for (keys in listOf(setOf("pending"), null)) {
+            var consumed = false
+            assertFalse(WebCalendarRemoval.webFirst(
+                webAllows = { true },
+                nativeKeys = { keys },
+                onWebVeto = { error("no web veto") },
+                onNativeVeto = { consumed = true },
+                notesAnswer = { error("must not take a Notes hold") },
+            ))
+            assertTrue(consumed)
+        }
+    }
+
+    @Test fun nativeRefusalOffersSignOutWithoutRequiringAWebProfile() {
+        val ui = File("src/main/java/io/silentsuite/sync/ui/webapp")
+        val veto = ui.resolve("WebCalendarRemoval.kt").readText()
+            .substringAfter("onNativeVeto = {").substringBefore("onWebVeto = {")
+        assertTrue(veto.contains("NotesRemovalAllowance.process.consume(row.type, row.name)"))
+        assertTrue(veto.contains("WebCalendarNotice.nativeRemovalRefused(context, row)"))
+        val notice = ui.resolve("WebCalendarNotice.kt").readText()
+            .substringAfter("fun nativeRemovalRefused").substringBefore("fun clear(")
+        assertTrue(notice.contains("R.string.device_removal_refused"))
+        assertTrue(notice.contains("DeviceSignOut.target(row)"))
+        assertTrue(notice.contains("DeviceSignOutActivity.newIntent(context, target)"))
+        assertFalse(notice.contains("ownProfile"))
+    }
+
     @Test fun aWebVetoSettlesTheAllowanceWithoutRunningTheNotesAnswer() {
         val calls = mutableListOf<String>()
         assertFalse(WebCalendarRemoval.webFirst(
@@ -14,6 +42,8 @@ class WebCalendarRemovalTest {
                 calls += "web"
                 false
             },
+            nativeKeys = { error("web veto must run first") },
+            onNativeVeto = { error("web veto already handled") },
             onWebVeto = { calls += "consume" },
             notesAnswer = { error("would take a Notes hold or clear its notice") },
         ))
@@ -24,6 +54,8 @@ class WebCalendarRemovalTest {
         for (notesAllows in listOf(false, true)) {
             assertEquals(notesAllows, WebCalendarRemoval.webFirst(
                 webAllows = { true },
+                nativeKeys = { emptySet() },
+                onNativeVeto = { error("nothing pending") },
                 onWebVeto = { error("would consume a Notes allowance before its own answer") },
                 notesAnswer = { notesAllows },
             ))

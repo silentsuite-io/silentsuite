@@ -408,6 +408,7 @@
     <string name="web_calendar_keep">Пока оставить</string>
     <string name="web_calendar_delete_data">Удалить данные веб-приложения</string>
     <string name="web_calendar_delete_kept">Удалить прежние данные</string>
+    <string name="device_removal_refused">Возможно, некоторые изменения на этом устройстве ещё не синхронизированы. Нажмите, чтобы посмотреть варианты выхода из учётной записи.</string>
     <string name="web_calendar_removal_refused">Перед удалением учётной записи проверьте данные веб-приложения.</string>
     <string name="web_calendar_try_removal_again">Теперь можно снова попробовать удалить учётную запись.</string>
     <string name="notes_untitled">Без названия</string>
@@ -510,7 +511,7 @@
     <string name="notes_removal_section_unchecked">SilentSuite не удалось завершить проверку несинхронизированных заметок, поэтому сейчас нельзя удалить учётную запись в настройках Android. Нажмите, чтобы проверить ещё раз.</string>
     <string name="notes_removal_section_accounts">Сейчас SilentSuite не удаётся прочитать список учётных записей на устройстве. Пока список недоступен, удаление учётной записи SilentSuite может быть заблокировано. Нажмите, чтобы проверить ещё раз.</string>
     <string name="notes_removal_gone">Учётной записи %1$s больше нет на этом устройстве.</string>
-    <string name="notes_removal_allowed">Теперь учётную запись %1$s можно удалить в настройках Android.</string>
+    <string name="notes_removal_allowed">Заметки больше не мешают удалить учётную запись %1$s.</string>
     <string name="notes_removal_still_refused">Повторная проверка показала, что учётную запись %1$s по-прежнему нельзя удалить в настройках Android.</string>
     <string name="report_problem_title">Сообщить о проблеме</string>
     <string name="report_problem_kind_feature">Предложить функцию</string>

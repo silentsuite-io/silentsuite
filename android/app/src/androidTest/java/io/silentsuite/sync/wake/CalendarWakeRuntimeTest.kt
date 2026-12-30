@@ -223,10 +223,10 @@ class CalendarWakeRuntimeTest {
             settings.syncWifiOnlySSID = "calendar-wake-no-such-network"
             assertFalse("Wi-Fi only stops a wake's sync", runs.reachedServer(wake(1)))
 
-            // From here on only the wakes may sync, so what reaches the server or starts Notes is theirs.
-            runs.dropOwedSyncs()
             settings.syncWifiOnlySSID = null
             settings.setSyncWiFiOnly(false)
+            // Changing network policy can schedule ordinary work. Drain it before observing wakes.
+            runs.dropOwedSyncs()
             assertTrue(AccountSettings.writeNotesEnabled(manager, account, true))
             val others = runs.others.size
             assertTrue("without it the same request syncs", runs.reachedServer(wake(2)))

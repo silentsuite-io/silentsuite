@@ -70,11 +70,22 @@ class DeviceImportTest {
             DeviceImport.eventImportUid("series@example.com", "com.google", "me@example.com", 10, "sync-1", 7))
     }
 
+    private val installation = lazyOf("phone-a")
+
+    @Test fun `local contact rows belong to one installation but source IDs travel across phones`() {
+        fun uid(phone: String, source: String?) =
+            DeviceImport.contactImportUid("local", "contacts", source, 7, lazyOf(phone))
+        assertEquals(uid("a", null), uid("a", " "))
+        assertNotEquals(uid("a", null), uid("b", null))
+        assertEquals(uid("a", "synced"), uid("b", "synced"))
+        assertNotEquals(uid("a", null), uid("a", "row:7"))
+    }
+
     @Test fun `a row without its own UID gets the same derived UID on every import`() {
-        val first = DeviceImport.contactImportUid("com.google", "me@example.com", "source-1", 7)
-        assertEquals(first, DeviceImport.contactImportUid("com.google", "me@example.com", "source-1", 7))
+        val first = DeviceImport.contactImportUid("com.google", "me@example.com", "source-1", 7, installation)
+        assertEquals(first, DeviceImport.contactImportUid("com.google", "me@example.com", "source-1", 7, installation))
         // The source ID identifies the row; its row ID only stands in when there is none.
-        assertEquals(first, DeviceImport.contactImportUid("com.google", "me@example.com", "source-1", 99))
+        assertEquals(first, DeviceImport.contactImportUid("com.google", "me@example.com", "source-1", 99, installation))
         val event = DeviceImport.eventImportUid(null, "com.google", "me@example.com", 10, "event-1", 7)
         assertEquals(event, DeviceImport.eventImportUid(null, "com.google", "me@example.com", 10, "event-1", 7))
         assertEquals(event, DeviceImport.eventImportUid(" ", "com.google", "me@example.com", 10, "event-1", 7))
@@ -95,10 +106,10 @@ class DeviceImportTest {
             DeviceImport.eventImportUid(null, "com.google", "other@example.com", 10, null, 7),
             DeviceImport.eventImportUid(null, "com.example.other", "me@example.com", 10, null, 7),
             DeviceImport.eventImportUid(null, "com.google", "me@example.com", 10, "sync-7", 7),
-            DeviceImport.contactImportUid("com.google", "me@example.com", null, 7),
+            DeviceImport.contactImportUid("com.google", "me@example.com", null, 7, installation),
         ).forEach { assertNotEquals(base, it) }
-        assertNotEquals(DeviceImport.contactImportUid("com.google", "me@example.com", "a", 1),
-            DeviceImport.contactImportUid("com.google", "other@example.com", "a", 1))
+        assertNotEquals(DeviceImport.contactImportUid("com.google", "me@example.com", "a", 1, installation),
+            DeviceImport.contactImportUid("com.google", "other@example.com", "a", 1, installation))
     }
 
     @Test fun `the event key has no calendar NAME input, so renaming a calendar keeps the key`() {

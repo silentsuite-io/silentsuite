@@ -424,6 +424,7 @@
     <string name="web_calendar_keep">Vorerst behalten</string>
     <string name="web_calendar_delete_data">Daten der Web-App löschen</string>
     <string name="web_calendar_delete_kept">Frühere Daten löschen</string>
+    <string name="device_removal_refused">Einige Änderungen auf diesem Gerät sind möglicherweise noch nicht synchronisiert. Tippe hier, um die Optionen zum Abmelden zu sehen.</string>
     <string name="web_calendar_removal_refused">Prüfe die Daten der Web-App, bevor du das Konto entfernst.</string>
     <string name="web_calendar_try_removal_again">Du kannst jetzt erneut versuchen, das Konto zu entfernen.</string>
     <string name="notes_untitled">Ohne Titel</string>
@@ -526,7 +527,7 @@
     <string name="notes_removal_section_unchecked">SilentSuite konnte die Prüfung auf nicht synchronisierte Notizen nicht abschließen, daher können die Android-Einstellungen dieses Konto jetzt nicht entfernen. Tippe, um erneut zu prüfen.</string>
     <string name="notes_removal_section_accounts">SilentSuite kann die Konten auf diesem Gerät gerade nicht lesen. Solange das so ist, wird das Entfernen eines SilentSuite-Kontos möglicherweise abgelehnt. Tippe, um erneut zu prüfen.</string>
     <string name="notes_removal_gone">%1$s ist nicht mehr auf diesem Gerät.</string>
-    <string name="notes_removal_allowed">Die Android-Einstellungen können %1$s jetzt entfernen.</string>
+    <string name="notes_removal_allowed">Die Notizen-App blockiert das Entfernen von %1$s nicht mehr.</string>
     <string name="notes_removal_still_refused">Erneut geprüft: Die Android-Einstellungen können %1$s weiterhin nicht entfernen.</string>
     <string name="report_problem_title">Problem melden</string>
     <string name="report_problem_kind_feature">Funktionswunsch</string>

@@ -16,6 +16,11 @@ internal object WebCalendarRemoval {
         } ?: return notesAnswer()
         return webFirst(
             webAllows = { calendar.allowsRemoval(row) },
+            nativeKeys = { DeviceSignOut.nativeKeys(context, row) },
+            onNativeVeto = {
+                NotesRemovalAllowance.process.consume(row.type, row.name)
+                WebCalendarNotice.nativeRemovalRefused(context, row)
+            },
             onWebVeto = {
                 NotesRemovalAllowance.process.consume(row.type, row.name)
                 calendar.ownProfile(row)?.let { WebCalendarNotice.removalRefused(context, it, row) }
@@ -32,9 +37,22 @@ internal object WebCalendarRemoval {
         return false
     }
 
-    fun webFirst(webAllows: () -> Boolean, onWebVeto: () -> Unit, notesAnswer: () -> Boolean): Boolean {
-        if (webAllows()) return notesAnswer()
-        onWebVeto()
-        return false
+    fun webFirst(
+        webAllows: () -> Boolean,
+        nativeKeys: () -> Set<String>?,
+        onWebVeto: () -> Unit,
+        onNativeVeto: () -> Unit,
+        notesAnswer: () -> Boolean,
+    ): Boolean {
+        if (!webAllows()) {
+            onWebVeto()
+            return false
+        }
+        // Only in-app sign-out can confirm discarding pending or unreadable phone changes.
+        if (nativeKeys()?.isEmpty() != true) {
+            onNativeVeto()
+            return false
+        }
+        return notesAnswer()
     }
 }

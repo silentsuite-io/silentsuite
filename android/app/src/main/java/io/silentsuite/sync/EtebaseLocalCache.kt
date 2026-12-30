@@ -21,15 +21,22 @@ internal fun clearPendingUploads(directory: File) {
         throw java.io.IOException("Could not remove pending uploads")
 }
 
+// The SDK also uses this name for recursive deletion. Keep existing single-component
+// names so upgrades retain the local sync tokens and cached edits.
+internal fun cacheDirectory(files: File, privateFiles: File, username: String): File {
+    if (username.isNotEmpty() && username != "." && username != ".." &&
+        '/' !in username && '\u0000' !in username) return File(files, username)
+    return File(File(privateFiles, "etebase-cache"), EtebaseLocalCache.sha256Hex(username))
+}
+
 class EtebaseLocalCache private constructor(context: Context, username: String) {
-    // Issue #119: log the resolved filesDir before the JNI FileSystemCache.create call.
-    // Native errors here don't propagate as EtebaseException, so keep a non-secret breadcrumb.
+    private val filesDir = cacheDirectory(context.filesDir, context.noBackupFilesDir, username)
     private val fsCache: FileSystemCache = run {
-        val filesDirPath = context.filesDir.absolutePath
-        Logger.log.info("FileSystemCache.create filesDir=$filesDirPath usernameProvided=${username.isNotEmpty()}")
-        FileSystemCache.create(filesDirPath, username)
+        val root = checkNotNull(filesDir.parentFile)
+        check(root.mkdirs() || root.isDirectory)
+        Logger.log.info("FileSystemCache.create filesDir=${root.absolutePath} usernameProvided=${username.isNotEmpty()}")
+        FileSystemCache.create(root.absolutePath, filesDir.name)
     }
-    private val filesDir: File = File(context.filesDir, username)
     private val colsDir: File = File(filesDir, "cols")
 
     /**

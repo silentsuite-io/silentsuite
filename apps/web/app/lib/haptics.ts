@@ -49,7 +49,10 @@ function androidClient(): AndroidSettingsClient | null {
 }
 
 function forgetClient(used: AndroidSettingsClient | null) {
-  if (used && client === used) client = null
+  if (used && client === used) {
+    client = null
+    used.close()
+  }
 }
 
 export async function readPhoneHapticFeedback(): Promise<boolean | null> {
@@ -71,12 +74,6 @@ export function haptic(kind: HapticKind): void {
 
     const choice = usePreferencesStore.getState().hapticFeedback
     if (choice === false) return
-    // Reduced motion is only a proxy for wanting less feedback. Turning the
-    // switch on in SilentSuite is a direct choice, so it wins over the proxy;
-    // following the phone (no choice yet) still respects it.
-    if (choice !== true && typeof window !== 'undefined' &&
-        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
-
     if (isAndroidBundle) {
       const bridge = androidClient()
       if (!bridge) return
