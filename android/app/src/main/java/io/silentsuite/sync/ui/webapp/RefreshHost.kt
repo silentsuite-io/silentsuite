@@ -22,6 +22,8 @@ import androidx.annotation.VisibleForTesting
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import io.silentsuite.sync.SavedSignIn
+import io.silentsuite.sync.SavedValue
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
@@ -231,8 +233,13 @@ internal object RefreshHost {
             if (replies != null || !TOKEN.matches(token)) return refuse()
             val lease = admission.redeem(token, binding()) { current() } ?: return refuse()
             replies = reply
-            val session = sharedRowSession(context, row) ?: return refuse()
             scope.launch {
+                val session = withContext(Dispatchers.IO) { sharedRowSession(context, row) } ?: return@launch refuse()
+                val secret = withContext(Dispatchers.IO) {
+                    runCatching { SavedSignIn.webSecret(AccountManager.get(context), Account(row.name, row.type), row.creationId, profile.secretBinding) }
+                        .getOrDefault(SavedValue.Unavailable)
+                }
+                if (secret === SavedValue.Unavailable) return@launch refuse()
                 val (binding, reminders) = withContext(ReminderDelivery.writer) {
                     runCatching { WebOfflineBinding.read(context, profile) }.getOrNull() to reminderRevisions()
                 }
@@ -240,6 +247,7 @@ internal object RefreshHost {
                 if (binding == null || !admission.holds(lease, binding()) || !current()) return@launch refuse()
                 val types = webTypes(context, row)
                 reply.postMessage(JSONObject().put("ok", true).put("lease", lease).put("session", session)
+                    .apply { if (secret is SavedValue.Value) put("sessionSecret", secret.text) }
                     .put("offlineBinding", binding).put("types", org.json.JSONArray(types.sorted()))
                     .put("reminders", reminders).put("maxPages", RefreshPolicy.MAX_PAGES)
                     .put("deadlineMs", RefreshPolicy.DEADLINE_MS).toString())

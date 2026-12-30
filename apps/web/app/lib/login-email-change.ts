@@ -56,15 +56,16 @@ export type PrincipalCheck =
 /**
  * Unlock binding: the fresh session must be the server account Billing
  * recorded (whoami id == principal). On any refusal the fresh session is
- * logged out, so nothing from it survives.
+ * logged out, so nothing from it survives. Not with `keep`: a session the
+ * Android account holds as well stays that account's, whatever the answer.
  */
-export async function verifySessionPrincipal(savedSession: string, principal: string): Promise<PrincipalCheck> {
+export async function verifySessionPrincipal(savedSession: string, principal: string, keep = false): Promise<PrincipalCheck> {
   const core = await import('@silentsuite/core')
   const account = await core.restoreSession(ETEBASE_SERVER_URL, savedSession)
   const answer = account.authToken ? await fetchWhoami(account.serverUrl, account.authToken) : null
   // Billing sends the principal as a decimal string; whoami sends a number.
   if (answer && String(answer.id) === principal) return { ok: true, identity: answer }
-  try {
+  if (!keep) try {
     await core.logout(account)
   } catch {
     // The refused session is never stored; a failed logout changes nothing here.

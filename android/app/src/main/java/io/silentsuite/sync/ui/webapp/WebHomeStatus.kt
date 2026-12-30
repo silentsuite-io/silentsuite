@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SyncSchedule
 import io.silentsuite.sync.billing.BillingManager
+import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.dashboardStatusLabel
 import io.silentsuite.sync.ui.AccountInfo
@@ -58,6 +59,9 @@ internal class WebHomeStatus(
     // Android stops asking after repeated refusals. The next tap then opens this app's system settings.
     private val askedPermissions = mutableSetOf<String>()
     private var visibleAction = AccountDashboardAction.NONE
+    // No sync reports it when every type stays in the web home, so it is asked for here.
+    private var lost = false
+    private var shownInfo: AccountInfo? = null
 
     init {
         parent.addView(sync)
@@ -87,6 +91,12 @@ internal class WebHomeStatus(
     fun refresh() {
         if (!current()) return
         model.loadAccount()
+        activity.lifecycleScope.launch {
+            val now = withContext(Dispatchers.IO) { SignInAgain.lost(activity, row) }
+            if (now == lost) return@launch
+            lost = now
+            shownInfo?.let(::renderSync)
+        }
         billingJob?.cancel()
         billingJob = activity.lifecycleScope.launch {
             val status = withContext(Dispatchers.IO) {
@@ -110,6 +120,7 @@ internal class WebHomeStatus(
     fun offers(action: AccountDashboardAction) = current() && sync.visibility == View.VISIBLE && visibleAction == action
 
     private fun renderSync(info: AccountInfo) {
+        shownInfo = info
         if (!current()) return
         val policy = SystemSyncPolicy(activity).read(account, row.creationId) ?: return
         val master = ContentResolver.getMasterSyncAutomatically()
@@ -129,7 +140,8 @@ internal class WebHomeStatus(
                 loadFailed = info.loadFailed, pending = it.pending, now = now,
             )))
         }
-        val presentation = webHomePresentation(services)
+        val presentation = if (lost) presentAccountDashboard(AccountDashboardModel(AccountDashboardState.ACTION_REQUIRED,
+            failure = SyncStatusStore.FailureCategory.AUTHENTICATION), null) else webHomePresentation(services)
         sync.visibility = if (presentation.label in quietLabels) View.GONE else View.VISIBLE
         visibleAction = presentation.action
         sync.setText(dashboardStatusLabel(presentation.label))
@@ -144,7 +156,7 @@ internal class WebHomeStatus(
                     if (!activity.matchesBoundRow(row)) return@setOnClickListener
                     if (SignInAgain.available(activity, row)) {
                         activity.signInAgain.show(activity, row) { current() && activity.matchesBoundRow(row) }
-                    } else {
+                    } else if (!SignInAgain.recoverShared(activity, row)) {
                         // Shared sessions must return through web sign-in, preserving the live page underneath.
                         Toast.makeText(activity, R.string.shared_session_sign_in_again, Toast.LENGTH_LONG).show()
                         activity.startActivity(WebRecoveryActivity.newIntent(activity, row, WebHome.RecoveryReason.SIGN_IN))

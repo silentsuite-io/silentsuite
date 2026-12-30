@@ -330,10 +330,11 @@ const loginSchema = z.object({
   }, [setValue])
 
   // An account made by the Android web sign-in already holds the session: its empty web home
-  // takes a copy once instead of asking for the password again.
+  // takes a copy once instead of asking for the password again. The same when only the saved
+  // session is gone and the page is still signed in (unlock).
   useEffect(() => {
     // Wait for the startup restore: a remembered session always wins.
-    if (!isAndroidBundle || isAuthenticated || isUnlock || isLoading) return
+    if (!isAndroidBundle || isAuthenticated !== isUnlock || isLoading) return
     const bound = androidBoundAccount()
     if (!bound) return
     // Android answers only once its page check has passed and the app is in front (a permission
@@ -350,7 +351,10 @@ const loginSchema = z.object({
       void adoptAndroidSession().then((adopted) => {
         running = false
         const state = useAuthStore.getState()
-        if (cancelled || state.isAuthenticated || state.isLoading) return
+        if (cancelled || state.isAuthenticated !== isUnlock || state.isLoading) return
+        if (adopted && isUnlock) return unlockEtebaseSession(bound, '', adopted.serverUrl, adopted).then(() => {
+          if (!useAuthStore.getState().error) router.replace(safeReturnTo(searchParams.get('returnTo')))
+        })
         if (adopted) return login(bound, '', adopted.serverUrl, true, adopted)
         if (++tries < ADOPT_TRIES) timer = setTimeout(attempt, ADOPT_RETRY_MS)
         else setAdoptFailed(true)
@@ -363,7 +367,7 @@ const loginSchema = z.object({
       clearTimeout(timer)
       window.removeEventListener('focus', attempt)
     }
-  }, [isAuthenticated, isUnlock, isLoading, login])
+  }, [isAuthenticated, isUnlock, isLoading, login, unlockEtebaseSession, router, searchParams])
 
   // The automatic restore gave up on a transient refresh problem: offer the
   // same restore again, as the app runs it at startup. The form stays usable.

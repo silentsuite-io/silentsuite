@@ -20,6 +20,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.R
+import io.silentsuite.sync.SavedSignIn
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.ui.AppRoutes
@@ -94,7 +95,7 @@ class SyncNotification(internal val context: Context, internal val notificationT
         val manager = AccountManager.get(context)
         detailsIntent.putExtra(EXTRA_SESSION_ENDED, runCatching {
             SharedSessionRows.signOutAfterUnauthorized(manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
-                tokenUsed, manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION))
+                tokenUsed, SavedSignIn.peek(manager, account, AccountSettings.KEY_ETEBASE_SESSION))
         }.getOrDefault(false))
     }
 

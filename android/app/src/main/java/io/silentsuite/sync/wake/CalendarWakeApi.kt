@@ -7,6 +7,8 @@ import android.content.Context
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.SavedSignIn
+import io.silentsuite.sync.SavedSignInLost
 import io.silentsuite.sync.SessionBlob
 import io.silentsuite.sync.SessionRenewal
 import okhttp3.HttpUrl
@@ -148,7 +150,12 @@ internal class CalendarWakeHttp(client: OkHttpClient, api: HttpUrl, private val 
             return HttpClient.Builder(context, settings, interactiveCertificates = false, networkLogging = false).build().use { http ->
                 val renewing = SessionRenewal.client(context, settings, http.okHttpClient, creationId)
                 val client = EtebaseClientCertificates.httpClient(context, renewing, url)
-                val token = manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)?.let { SessionBlob.token(it) }
+                val session = try {
+                    SavedSignIn.get(manager, account, AccountSettings.KEY_ETEBASE_SESSION)
+                } catch (_: SavedSignInLost) {
+                    null
+                }
+                val token = session?.let { SessionBlob.token(it) }
                 // Read last: the session must belong to the generation this call is for.
                 val current = manager.getUserData(account, AccountSettings.KEY_CREATION_ID) == creationId
                 if (token == null || !current) null else action(CalendarWakeHttp(client, api, token))

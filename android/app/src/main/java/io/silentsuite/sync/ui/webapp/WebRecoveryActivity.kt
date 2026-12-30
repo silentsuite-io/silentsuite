@@ -271,9 +271,10 @@ class WebRecoveryActivity : BaseActivity() {
                 val status = runCatching { syncSummary(account, policy, snapshot) }.getOrNull()
                 status to snapshot
             }
+            val lost = withContext(Dispatchers.IO) { SignInAgain.lost(applicationContext, row) }
             if (!canRetry()) return@launch
             summary.text = result?.first?.text ?: getString(R.string.settings_sync_summary_not_available)
-            signIn.visibility = if (result?.first?.refused == true) View.VISIBLE else View.GONE
+            signIn.visibility = if (result?.first?.refused == true || lost) View.VISIBLE else View.GONE
             schedule.render(result?.second)
             permissions.visibility = if (result?.second?.needsPermissions() == true) View.VISIBLE else View.GONE
         }

@@ -34,6 +34,7 @@ notes_class="io.silentsuite.sync.ui.NotesRemovalProcessBoundaryRuntimeTest"
 notes_output="app/build/outputs/androidTest-results/notes-removal-process-boundary"
 upgrade_class="io.silentsuite.sync.AppUpgradeProcessBoundaryRuntimeTest"
 upgrade_output="app/build/outputs/androidTest-results/app-upgrade-boundary"
+sign_in_class="io.silentsuite.sync.SavedSignInUpgradeTest"
 calendar_wake_class="io.silentsuite.sync.wake.CalendarWakeProcessBoundaryRuntimeTest"
 rust_sync_class="io.silentsuite.sync.syncadapter.RustSyncProcessBoundaryRuntimeTest"
 web_calendar_class="io.silentsuite.sync.ui.webapp.WebCalendarProcessBoundaryRuntimeTest"
@@ -327,6 +328,7 @@ if [[ "${api_level}" == 35 && -n "${GITHUB_WORKSPACE:-}" ]]; then
   adb install -r "${test_apks[0]}"
   run_checked_step io.silentsuite.sync.syncadapter.SystemSyncPriorInstallRuntimeTest seedCalendarAndAndroidSwitchesOnThePriorBuild
   run_checked_step "${upgrade_class}" priorBuildStoresPendingNativeNotes
+  run_checked_step "${sign_in_class}" thePriorBuildStoresASignInAndAnUnsentNote
   system_sync_before="$(install_times)"
   terminate_app_process
   sleep 2
@@ -349,4 +351,6 @@ PY_SYNC
   run_checked_step io.silentsuite.sync.syncadapter.SystemSyncUpgradeRuntimeTest signingInAgainKeepsTheUpgradedRowAndPendingEdit
   run_checked_step io.silentsuite.sync.syncadapter.SystemSyncUpgradeRuntimeTest freshProcessRetainsThePauseUntilExplicitReenable
   run_checked_step "${upgrade_class}" existingNativeNotesKeepTheirPendingTextAndNativeCustodyAfterUpgrade
+  run_checked_step "${sign_in_class}" theUpdateSealsTheSignInWithoutAskingAgain
+  run_checked_step "${sign_in_class}" aRestartOpensItAndALostKeyKeepsTheNoteUntilTheSameAccountSignsInAgain
 fi

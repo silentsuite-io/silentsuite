@@ -306,7 +306,7 @@ class MtlsRuntimeTest {
             assertEquals(base, manager.getUserData(account, AccountSettings.KEY_URI))
             assertNull("Android's own session", manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED))
             assertNull("no renewal", manager.getUserData(account, AccountSettings.KEY_ETEBASE_REFRESH))
-            val session = requireNotNull(manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION))
+            val session = requireNotNull(AccountSettings(context, account).etebaseSession)
             assertEquals(name, SessionBlob.identity(session)?.username)
             assertEquals(WebSessionAdmission.Outcome.Rejected("exists"), signIn())
             assertTrue("a refused second sign-in ends only its own session", works(session))
@@ -364,7 +364,7 @@ class MtlsRuntimeTest {
     /** Android's own password screen, as the web settings and recovery open it. Returns the row's new session. */
     private fun changePassword(account: Account, creationId: String, old: String, new: String): String {
         val manager = AccountManager.get(context)
-        fun session() = manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
+        fun session() = AccountSettings(context, account).etebaseSession
         val before = session()
         ChangeEncryptionPasswordActivity.syncRequestOverride = { _, _ -> }
         try {

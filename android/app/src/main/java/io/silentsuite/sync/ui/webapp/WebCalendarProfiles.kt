@@ -25,6 +25,8 @@ internal data class WebCalendarProfile(
 ) {
     val live get() = state != WebCalendarProfileState.DELETE
     val allowsCalendar get() = state == WebCalendarProfileState.ACTIVE || state == WebCalendarProfileState.ASKING_ACTIVE
+    /** Names this exact profile. Its row is part of the binding already. */
+    val secretBinding get() = listOf(name, generation.toString(), server.orEmpty()).joinToString("\u0000")
     val consent get() = owner?.let { "${it.creationId}:$generation" }
 
     fun kept(): WebCalendarProfile = if (state == WebCalendarProfileState.KEPT) this else

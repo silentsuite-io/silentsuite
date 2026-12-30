@@ -170,6 +170,9 @@ class CreateAccountFragment : DialogFragment() {
             // must not receive cancellation merely because this add attempt lost a race.
             notifyRecoverableFailure(R.string.setup_account_busy_retry)
             dismissAllowingStateLoss()
+        } else if (attempt == CreationAttempt.NotProtected) {
+            notifyRecoverableFailure(R.string.sign_in_not_protected)
+            dismissAllowingStateLoss()
         } else {
             // Issue #119: addAccountExplicitly returned false (e.g. partial-state collision
             // with a previously removed account row that AccountManager hasn't fully
@@ -209,7 +212,7 @@ class CreateAccountFragment : DialogFragment() {
             val account = Account(accountName, App.accountType)
             val accountManager = AccountManager.get(context)
             val registry = AccountCreationRegistry.open(requireContext())
-            val fields = listOf(
+            val fields = SavedSignIn.protect(account, creationId, listOf(
                 AccountSettings.KEY_URI to config.url?.toString(),
                 AccountSettings.KEY_USERNAME to config.userName,
                 AccountSettings.KEY_SETTINGS_VERSION to AccountSettings.CURRENT_VERSION.toString(),
@@ -220,7 +223,7 @@ class CreateAccountFragment : DialogFragment() {
                         io.silentsuite.sync.SessionGrant.encodeFor(session, io.silentsuite.sync.SessionBlob.token(session), grant)
                     }
                 }
-            )
+            )) ?: return CreationAttempt.NotProtected
             return when (val result = AccountRowCreation.create(requireContext(), accountName, creationId, fields)) {
                 AccountCreationCoordinator.Result.CREATED -> CreationAttempt.Created(account, creationId)
                 AccountCreationCoordinator.Result.ACCOUNT_CREATED_QUARANTINED ->
@@ -308,6 +311,8 @@ class CreateAccountFragment : DialogFragment() {
         data class SettingsResolution(val account: Account) : CreationAttempt()
         object RetryCredentials : CreationAttempt()
         object Failed : CreationAttempt()
+        /** This phone can't seal the sign-in, so no row was added. */
+        object NotProtected : CreationAttempt()
     }
 
     companion object {

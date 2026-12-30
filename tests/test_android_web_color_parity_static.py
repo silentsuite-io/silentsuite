@@ -1072,7 +1072,7 @@ def test_credential_free_evidence_and_runtime_routes_are_explicit():
     assert "for _ in {1..10}; do" in focused_script
     assert focused_script.rstrip().endswith(runner)
     assert all(step.get("name") != "Configure required system navigation mode" for step in focused_job["steps"])
-    assert "expected_sizes={'29:account-dashboard':30,'29:first-run-setup':41,'29:status-routes':225,'29:sibling-routes':137,'35:all':433,'36:account-dashboard':22,'36:first-run-setup':41,'36:launcher-recovery':8,'36:sibling-routes':137,'36:status-routes':225}" in workflow
+    assert "expected_sizes={'29:account-dashboard':30,'29:first-run-setup':42,'29:status-routes':232,'29:sibling-routes':138,'35:all':442,'36:account-dashboard':22,'36:first-run-setup':42,'36:launcher-recovery':8,'36:sibling-routes':138,'36:status-routes':232}" in workflow
     runner_source = source("android/scripts/run-focused-runtime-tests.sh")
     assert '"29:account-dashboard": 30' in runner_source
 

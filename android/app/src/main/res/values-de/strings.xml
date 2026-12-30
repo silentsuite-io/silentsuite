@@ -89,6 +89,7 @@
     <string name="sign_in_again_progress">Konto wird überprüft…</string>
     <string name="sign_in_again_success">Du bist wieder angemeldet.</string>
     <string name="sign_in_again_failed">Das Konto konnte nicht verbunden werden. Prüfe, ob du dasselbe Konto verwendet hast.</string>
+    <string name="sign_in_not_protected">Dieses Telefon kann deine Anmeldung gerade nicht schützen. Starte es neu und versuche es dann noch einmal.</string>
     <string name="dashboard_status_paused">Android-Synchronisierung ist pausiert</string>
     <string name="dashboard_status_permission_needed">Berechtigung erforderlich</string>
     <string name="dashboard_status_task_app_needed">Aufgaben-App erforderlich</string>

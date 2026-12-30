@@ -14,9 +14,12 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.SavedSignIn
 import io.silentsuite.sync.SessionBlob
 import io.silentsuite.sync.SessionRenewal
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.webapp.CustomSyncServer
+import io.silentsuite.sync.ui.webapp.DeviceSignOut
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -41,7 +44,27 @@ internal class WebSessionAdmission(private val context: Context) {
         object Unknown : Outcome()
     }
 
-    fun admit(message: SessionHandoff.Message): Outcome {
+    fun admit(message: SessionHandoff.Message): Outcome = checked(message) { username, session ->
+        create(username, URI(Constants.etebaseServiceUrl).toString(), session, shared = true)
+    }
+
+    /**
+     * Signs in again for a shared [row] whose saved session this phone can't open any more. The row stays, and
+     * with it every unsent edit and its web profile: only the exact same account may take its place, and a row
+     * whose session still opens keeps the one it shares with the web home.
+     */
+    fun recover(message: SessionHandoff.Message, row: ExactAccountIdentity): Outcome = checked(message) { username, session ->
+        val account = Account(row.name, row.type)
+        if (!SavedSignIn.canStore(AccountManager.get(context), account)) return@checked Outcome.Rejected(NOT_PROTECTED)
+        val replaced = runCatching {
+            val target = CredentialReplacement(context, account, row.creationId)
+            target.lost && target.Verified(BaseConfigurationFinder.Configuration(target.uri, username, session, null))
+                .save(active = { DeviceSignOut.readMarker(context)?.row != row })
+        }.getOrDefault(false)
+        if (replaced) Outcome.Committed(account, row.creationId) else Outcome.Rejected("identity")
+    }
+
+    private fun checked(message: SessionHandoff.Message, then: (username: String, session: String) -> Outcome): Outcome {
         if (!App.postLoginBootstrapSucceeded || !PostLoginSetupMigration.isBootstrapped(context))
             return Outcome.Rejected("unavailable")
         val base = SessionDestinationGuard.canonicalBase(Constants.etebaseServiceUrl) ?: return Outcome.Rejected("server")
@@ -79,8 +102,7 @@ internal class WebSessionAdmission(private val context: Context) {
             if (!username.equals(message.username, ignoreCase = true)) return Outcome.Rejected("identity")
             username to account.save(null)
         }
-        val (username, session) = checked
-        return create(username, URI(Constants.etebaseServiceUrl).toString(), session, shared = true)
+        return then(checked.first, checked.second)
     }
 
     /**
@@ -124,14 +146,14 @@ internal class WebSessionAdmission(private val context: Context) {
         val account = Account(username, App.accountType)
         if (account in AccountManager.get(context).getAccountsByType(App.accountType)) return Outcome.Rejected("exists")
         val creationId = UUID.randomUUID().toString()
-        val fields = listOfNotNull(
+        val fields = SavedSignIn.protect(account, creationId, listOfNotNull(
             AccountSettings.KEY_URI to uri,
             AccountSettings.KEY_USERNAME to username,
             AccountSettings.KEY_SETTINGS_VERSION to AccountSettings.CURRENT_VERSION.toString(),
             AccountSettings.KEY_ETEBASE_SESSION to session,
             (AccountSettings.KEY_SESSION_SHARED to SharedSessionRows.MARKER).takeIf { shared },
             AccountSettings.webHomeChoiceField(creationId, enabled = true),
-        )
+        )) ?: return Outcome.Rejected(NOT_PROTECTED)
         val result = try {
             AccountRowCreation.create(context, username, creationId, fields)
         } catch (_: Exception) {
@@ -169,4 +191,9 @@ internal class WebSessionAdmission(private val context: Context) {
             }
         }
     }.getOrNull()
+
+    companion object {
+        /** This phone can't seal the session, so no row was added. */
+        const val NOT_PROTECTED = "protection"
+    }
 }

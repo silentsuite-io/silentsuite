@@ -179,7 +179,9 @@ class SystemSyncUpgradeRuntimeTest {
         val next = original.save(null)
         val verified = target.Verified(Configuration(server, "Renamed", next, null))
         assertFalse(verified.save(active = { false }))
-        settings.etebaseSession = wrong
+        // The app itself refuses another account's session for this row.
+        assertTrue(runCatching { settings.etebaseSession = wrong }.isFailure)
+        manager.setUserData(account, AccountSettings.KEY_ETEBASE_SESSION, wrong)
         assertFalse(verified.save(active = { true }))
         assertTrue(settings.etebaseSession == wrong)
         settings.etebaseSession = old

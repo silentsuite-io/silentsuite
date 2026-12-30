@@ -95,6 +95,9 @@ class App : Application() {
             observeSystemSyncSettings()
         }
 
+        // An earlier version kept the saved sign-in as it was. Whatever can't be sealed now is tried again next start.
+        applicationScope.launch(Dispatchers.IO) { SavedSignIn.protectExisting(this@App) }
+
         // Removes Notes stores of gone accounts only if clean or covered by a confirmed discard, off the main thread.
         io.silentsuite.sync.ui.NotesStartupSweep.launchIn(applicationScope, this)
     }

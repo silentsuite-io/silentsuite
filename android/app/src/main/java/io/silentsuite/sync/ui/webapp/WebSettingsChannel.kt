@@ -8,6 +8,7 @@ import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.SavedValue
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Error
@@ -15,9 +16,11 @@ import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
 import io.silentsuite.sync.ui.importlocal.ImportGuide
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.InputStream
 import java.io.SequenceInputStream
@@ -60,6 +63,7 @@ internal class WebSettingsChannel(
     private var closed = false
     private var contactsWriterObserver: Job? = null
     private var adoptedLoad = -1L
+    private var recoveredLoad = -1L
 
     private lateinit var scope: CoroutineScope
     @Volatile private var guideRevision = 0L
@@ -272,17 +276,40 @@ internal class WebSettingsChannel(
         // See SharedSessionRows.allowsAdopt; this never replaces a session the page holds.
         if (request?.operation == Operation.adoptSession) {
             val load = document?.load
-            val session = if (load != null && resumed && loads.get() == load && adoptedLoad != load &&
-                path(view.url) == bundle.startPath && isShippedPage(view.url, documentPaths) && currentRow())
-                if (upgradeSession != null) {
-                    // Login only asks after startup restore found no remembered session.
-                    upgradeSession.invoke(false)
-                    null
-                } else actions.adoptSession(row)
-            else null
-            if (session == null || load == null) return send(reply, id, error = Error.UNAVAILABLE)
+            fun admitted() = !closed && resumed && loads.get() == load && path(view.url) == bundle.startPath &&
+                isShippedPage(view.url, documentPaths) && currentRow()
+            if (load == null || adoptedLoad == load || !admitted()) return send(reply, id, error = Error.UNAVAILABLE)
+            if (upgradeSession != null) {
+                // Login only asks after startup restore found no remembered session. To unlock, the page is
+                // signed in and its form stays the way to continue.
+                if (runCatching { Uri.parse(view.url).getQueryParameter("reason") }.getOrNull() != "unlock") upgradeSession.invoke(false)
+                return send(reply, id, error = Error.UNAVAILABLE)
+            }
             adoptedLoad = load
-            send(reply, id, JSONObject().put("session", session))
+            scope.launch {
+                val session = withContext(Dispatchers.IO) { actions.adoptSession(row) }
+                if (session != null && admitted()) return@launch send(reply, id, JSONObject().put("session", session))
+                // Nothing was handed over, so this document may ask again.
+                if (adoptedLoad == load) adoptedLoad = -1
+                send(reply, id, error = Error.UNAVAILABLE)
+                // Once per document: leaving that screen must not open it again.
+                if (session == null && admitted() && recoveredLoad != load && actions.recoverSession(row)) recoveredLoad = load
+            }
+            return
+        }
+        // Needed before the page can open the session it saved, so on the start page and on any page a restart opens.
+        if (request?.operation == Operation.readSessionSecret) {
+            fun verified() = !closed && resumed && document != null && committed === document &&
+                loads.get() == document.load && isShippedPage(view.url, documentPaths) && currentRow()
+            if (!verified()) return send(reply, id, error = Error.UNAVAILABLE)
+            scope.launch {
+                val secret = withContext(Dispatchers.IO) {
+                    runCatching { actions.sessionSecret(row) }.getOrDefault(SavedValue.Unavailable)
+                }
+                // Not now is told apart from never: the page asks again instead of taking its session for gone.
+                if (!verified() || secret === SavedValue.Unavailable) return@launch send(reply, id, error = Error.UNAVAILABLE)
+                send(reply, id, JSONObject().put("secret", (secret as? SavedValue.Value)?.text ?: JSONObject.NULL))
+            }
             return
         }
         val route = path(view.url)

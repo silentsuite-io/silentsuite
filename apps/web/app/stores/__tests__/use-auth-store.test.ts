@@ -1862,7 +1862,7 @@ describe('useAuthStore', () => {
       await useAuthStore.getState().unlockEtebaseSession('new@example.com', 'password123')
 
       expect(etebaseLogIn).toHaveBeenCalledWith('new@example.com', 'password123', undefined, { epoch: expect.any(Number), generation: null })
-      expect(principalCheck.verify).toHaveBeenCalledWith('mock-saved-session', '7')
+      expect(principalCheck.verify).toHaveBeenCalledWith('mock-saved-session', '7', false)
       expect(secureStore.etebase_session).toBe('mock-saved-session')
       expect(vi.mocked(secureSet).mock.calls.at(-1)?.[2]).toMatchObject({ owner: 'user-1', identity })
       expect(localStorage.getItem(KEY)).toBeNull()
@@ -1882,6 +1882,23 @@ describe('useAuthStore', () => {
       expect(offlineQueueClearAll).not.toHaveBeenCalled()
       expect(offlineQueueClearOtherAccounts).not.toHaveBeenCalled()
       expect(useAuthStore.getState().error).toBeTruthy()
+    })
+
+    it('never ends the Android account\'s own session, also when it cannot be confirmed', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockClear()
+      const adopted = { savedSession: 'shared-session' }
+      signedIn('7')
+      principalCheck.verify.mockResolvedValueOnce({ ok: false, reason: 'unavailable' })
+      await useAuthStore.getState().unlockEtebaseSession('old@example.com', '', undefined, adopted)
+      expect(principalCheck.verify).toHaveBeenCalledExactlyOnceWith('shared-session', '7', true)
+      expect(secureStore.etebase_session).toBeUndefined()
+      expect(useAuthStore.getState().error).toBeTruthy()
+
+      principalCheck.verify.mockResolvedValueOnce({ ok: true, identity })
+      await useAuthStore.getState().unlockEtebaseSession('old@example.com', '', undefined, adopted)
+      expect(secureStore.etebase_session).toBe('shared-session')
+      expect(etebaseLogIn).not.toHaveBeenCalled()
     })
 
     it.each(['7', null])('refuses a custom server for a hosted owner (principal %s), even one that would answer the same id', async (principal) => {
@@ -1958,7 +1975,7 @@ describe('useAuthStore', () => {
 
       await useAuthStore.getState().unlockEtebaseSession('new@example.com', 'password123')
 
-      expect(principalCheck.verify).toHaveBeenCalledWith('mock-saved-session', '42')
+      expect(principalCheck.verify).toHaveBeenCalledWith('mock-saved-session', '42', false)
       expect(secureStore.etebase_session).toBe('mock-saved-session')
       expect(useAuthStore.getState().error).toBeNull()
     })
