@@ -111,7 +111,13 @@ struct KeptChangesNotice: View {
             }
             .disabled(!canDelete)
         }
-        .onAppear { focus = .cancel }
+        .task {
+            // The review button leaves the focus chain when these buttons appear.
+            await Task.yield()
+            guard !Task.isCancelled, confirming, canDelete else { return }
+            focus = .cancel
+        }
+        .onKeyPress(.return) { cancel(); return .handled }
         .onExitCommand { cancel() }
     }
 

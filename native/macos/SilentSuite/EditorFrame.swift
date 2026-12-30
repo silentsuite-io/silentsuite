@@ -290,6 +290,7 @@ struct EditorFrame<Fields: View>: View {
                     if connectedEvent {
                         Text(editor.window.language.text("provider.event")).paragraph(.sm, .semibold)
                             .multilineTextAlignment(.center)
+                            .accessibilityLabel(Text(editor.window.language.text("provider.event")))
                     } else {
                         Text(isStored ? "Edit event" : "New event").line(.base, .semibold)
                     }

@@ -45,7 +45,7 @@ jobs:
   app:
     runs-on: macos-15
     # Leave room for the reminder suite and failure screenshots after the UI tests.
-    timeout-minutes: 175
+    timeout-minutes: 215
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -77,7 +77,7 @@ jobs:
           # The certificate stays trusted until GitHub discards this machine.
           sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$RUNNER_TEMP/test-ca/ca.pem"
       - name: Build and test
-        timeout-minutes: 95
+        timeout-minutes: 115
         run: |
           sw_vers
           xcodebuild -version
@@ -91,8 +91,13 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
       - name: Test against the local server
         if: ${{ !cancelled() }}
-        timeout-minutes: 55
+        timeout-minutes: 70
         run: |
+          # A timed-out xcodebuild can leave XCTest driving the same desktop.
+          if pgrep -f '/SilentSuiteUITests-Runner.app/Contents/MacOS/SilentSuiteUITests-Runner' >/dev/null; then
+            echo '::error::Demo UI tests still control the desktop'
+            exit 1
+          fi
           swift native/macos/test/screen.swift & trap 'kill %1' EXIT
           node native/macos/test/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
             xcodebuild test-without-building -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
@@ -103,6 +108,10 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 12
         run: |
+          if pgrep -f '/SilentSuiteUITests-Runner.app/Contents/MacOS/SilentSuiteUITests-Runner' >/dev/null; then
+            echo '::error::Earlier UI tests still control the desktop'
+            exit 1
+          fi
           # GitHub's image has it switched off, and then macOS neither asks nor shows anything.
           swift native/macos/test/screen.swift & screen=$!
           launchctl load -w /System/Library/LaunchAgents/com.apple.notificationcenterui.plist

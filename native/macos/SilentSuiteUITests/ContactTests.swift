@@ -410,6 +410,9 @@ final class ContactTests: AppTestCase {
         revealEditorControl(secondLine, in: app)
         type("West wing", into: secondLine)
         save(in: app)
+        // A newly inserted first row can be clipped above the preserved list position.
+        type("Alex", into: app.textFields["search"])
+        XCTAssertTrue(text("Ada Lovelace", in: app).waitForNonExistence(timeout: 5))
         edit("Alex", in: app)
         XCTAssertEqual(boxes.count, 2)
         XCTAssertEqual(boxes.element(boundBy: 0).value as? String, "314")
