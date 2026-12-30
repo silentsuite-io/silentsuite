@@ -1,6 +1,6 @@
 # Notes Markdown Profile
 
-What a note body may contain and how every SilentSuite client shows it. The web preview follows this profile. It uses `remark-gfm` with its literal autolinks and footnotes turned off, and shows task list checkboxes read-only. The Android reading view follows it with commonmark-java and its table, task list and strikethrough extensions, and runs the same test vectors. This is version 1.
+What a note body may contain and how every SilentSuite client shows it. The web preview follows this profile. It uses `remark-gfm` with its literal autolinks and footnotes turned off, and shows task list checkboxes that toggle the note when it is writable, and read-only otherwise. The Android reading view follows it with commonmark-java and its table, task list and strikethrough extensions, and runs the same test vectors. This is version 1.
 
 A note body is untrusted input. It can come from another member of a shared notebook or from another app. The profile therefore decides what is shown, and everything it does not list is shown as plain text or not at all.
 

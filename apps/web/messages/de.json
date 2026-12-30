@@ -574,6 +574,7 @@
     "imageBlockedWithAlt": "Bild nicht angezeigt: {alt}",
     "taskChecked": "Abgehakt",
     "taskNotChecked": "Nicht abgehakt",
+    "taskToggle": "Aufgabe umschalten",
     "tableScroll": "Tabelle, seitlich scrollbar",
     "codeScroll": "Code, seitlich scrollbar",
     "plainTextNotice": "Als reiner Text angezeigt: Diese Notiz ist zu komplex zum Formatieren.",

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { act, fireEvent, screen } from '@testing-library/react'
 import remarkGfm from 'remark-gfm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,7 +10,7 @@ import { okWorkerFactory } from './probe-test-workers'
 
 // Every body goes through the real parser and renderer; the worker that times it
 // is replaced by one that answers ok at once, since jsdom has no Worker.
-function NoteMarkdownPreview(props: { content: string }) {
+function NoteMarkdownPreview(props: { content: string; onToggleTask?: (nextContent: string) => void }) {
   return <RealNoteMarkdownPreview {...props} createWorker={okWorkerFactory} />
 }
 
@@ -157,6 +158,89 @@ describe('NoteMarkdownPreview', () => {
     fireEvent.keyDown(boxes[1], { key: ' ' })
     expect(boxes[1]).toHaveAttribute('data-task', 'unchecked')
     expect(items[1]).toHaveTextContent('Not checked, todo')
+  })
+
+  it('toggles a task checkbox in the preview and hands back the new body', () => {
+    const onToggleTask = vi.fn()
+    const content = '- [ ] todo\n- [x] done\n  - [ ] child\n\n1. [ ] first\n\n> - [ ] quoted'
+    renderWithIntl(<NoteMarkdownPreview content={content} onToggleTask={onToggleTask} />)
+
+    const boxes = screen.getAllByRole('checkbox', { name: 'Toggle task' })
+    expect(boxes.map((box) => (box as HTMLInputElement).checked)).toEqual([false, true, false, false, false])
+
+    fireEvent.click(boxes[0])
+    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('- [ ] todo', '- [x] todo'))
+    fireEvent.click(boxes[1])
+    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('- [x] done', '- [ ] done'))
+    // A nested item flips its own brackets, not its parent's.
+    fireEvent.click(boxes[2])
+    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('  - [ ] child', '  - [x] child'))
+    fireEvent.click(boxes[3])
+    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('1. [ ] first', '1. [x] first'))
+    fireEvent.click(boxes[4])
+    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('> - [ ] quoted', '> - [x] quoted'))
+  })
+
+  it('never toggles task-looking text that is not a task item', () => {
+    const onToggleTask = vi.fn()
+    const content = '```\n- [ ] in code\n```\n\n- [ ] real [x] later'
+    renderWithIntl(<NoteMarkdownPreview content={content} onToggleTask={onToggleTask} />)
+
+    const boxes = screen.getAllByRole('checkbox', { name: 'Toggle task' })
+    expect(boxes).toHaveLength(1)
+    fireEvent.click(boxes[0])
+    expect(onToggleTask).toHaveBeenCalledWith('```\n- [ ] in code\n```\n\n- [x] real [x] later')
+  })
+
+  it('toggles tasks in CRLF bodies, after tabs, and in loose lists', () => {
+    const onToggleTask = vi.fn()
+    const content = '-\t[ ] tabbed\r\n- [X] capital\r\n\r\n- [ ] loose\r\n\r\n  more text'
+    renderWithIntl(<NoteMarkdownPreview content={content} onToggleTask={onToggleTask} />)
+
+    const boxes = screen.getAllByRole('checkbox', { name: 'Toggle task' })
+    expect(boxes).toHaveLength(3)
+    fireEvent.click(boxes[0])
+    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('-\t[ ]', '-\t[x]'))
+    fireEvent.click(boxes[1])
+    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('- [X]', '- [ ]'))
+    fireEvent.click(boxes[2])
+    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('- [ ] loose', '- [x] loose'))
+  })
+
+  it('keeps focus and flips back when the caller feeds the toggled body straight back', () => {
+    // Mirrors the page: the toggle sets the body state and the preview
+    // re-renders with it. The checkbox must not remount or blank to the
+    // pending box, or a keyboard reader loses their place on every toggle.
+    function Harness() {
+      const [content, setContent] = useState('- [ ] one\n- [x] two')
+      return (
+        <>
+          <NoteMarkdownPreview content={content} onToggleTask={setContent} />
+          <output data-testid="source">{content}</output>
+        </>
+      )
+    }
+    renderWithIntl(<Harness />)
+    const boxes = () => screen.getAllByRole('checkbox', { name: 'Toggle task' }) as HTMLInputElement[]
+    boxes()[0].focus()
+    fireEvent.click(boxes()[0])
+    expect(screen.getByTestId('source')).toHaveTextContent('- [x] one - [x] two')
+    expect(boxes()[0].checked).toBe(true)
+    expect(document.activeElement).toBe(boxes()[0])
+    fireEvent.click(boxes()[0])
+    expect(boxes()[0].checked).toBe(false)
+    expect(document.activeElement).toBe(boxes()[0])
+  })
+
+  it('toggles the right task among duplicates and after emoji and non-Latin text', () => {
+    const onToggleTask = vi.fn()
+    const content = '😀🎉 শিরোনাম\n\n- [ ] same 😀\n- [ ] same 😀\n- [ ] কাজ'
+    renderWithIntl(<NoteMarkdownPreview content={content} onToggleTask={onToggleTask} />)
+    const boxes = screen.getAllByRole('checkbox', { name: 'Toggle task' })
+    fireEvent.click(boxes[1])
+    expect(onToggleTask).toHaveBeenLastCalledWith('😀🎉 শিরোনাম\n\n- [ ] same 😀\n- [x] same 😀\n- [ ] কাজ')
+    fireEvent.click(boxes[2])
+    expect(onToggleTask).toHaveBeenLastCalledWith(content.replace('- [ ] কাজ', '- [x] কাজ'))
   })
 
   it('renders a table with header cells that scrolls sideways inside the preview', () => {

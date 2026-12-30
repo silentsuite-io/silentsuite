@@ -574,6 +574,7 @@
     "imageBlockedWithAlt": "Immagine non mostrata: {alt}",
     "taskChecked": "Selezionata",
     "taskNotChecked": "Non selezionata",
+    "taskToggle": "Attiva o disattiva attività",
     "tableScroll": "Tabella, scorre in orizzontale",
     "codeScroll": "Codice, scorre in orizzontale",
     "plainTextNotice": "Mostrata come testo semplice: questa nota \u00e8 troppo complessa da formattare.",

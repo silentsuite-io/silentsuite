@@ -1500,7 +1500,13 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
           {/* From md up the text keeps to about 73 characters a line, left-aligned like the title; the
               scrolling box stays full width. Tables and code blocks scroll inside this column. */}
           <div className="md:max-w-[36em] break-words">
-            <PreviewBody content={content} />
+            <PreviewBody
+              content={content}
+              onToggleTask={editorReadOnly ? undefined : (next) => {
+                setContent(next)
+                schedule({ content: next })
+              }}
+            />
           </div>
         </div>
       )}
