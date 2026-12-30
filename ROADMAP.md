@@ -25,11 +25,6 @@ Planned · [#769](https://github.com/silentsuite-io/silentsuite/issues/769)
 
 An opt-in way to publish chosen calendars to people and services outside SilentSuite, readable by them and not end-to-end encrypted.
 
-### Two-factor sign-in
-Planned · [#145](https://github.com/silentsuite-io/silentsuite/issues/145)
-
-A second sign-in step with an authenticator app or a hardware security key.
-
 ### Better web app on phones
 In progress · [#295](https://github.com/silentsuite-io/silentsuite/issues/295)
 
@@ -40,10 +35,15 @@ In progress · [getumbrel/umbrel-apps#6286](https://github.com/getumbrel/umbrel-
 
 A SilentSuite package for umbrelOS, submitted to the Umbrel App Store and not available there yet.
 
-### Editing notes on Android, experimental
+### Two-factor sign-in
+Completed · 2026-12-24 · [v0.6.0-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.6.0-beta) · [#145](https://github.com/silentsuite-io/silentsuite/issues/145)
+
+If your server supports it, you can set up an authenticator app in Settings → Security. The web app also supports security keys as an experimental option after you set up the authenticator.
+
+### Editing notes on Android
 Completed · 2026-11-16 · [v0.5.20-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.5.20-beta) · [#1104](https://github.com/silentsuite-io/silentsuite/pull/1104)
 
-Create, edit and delete notes in the Android app, off by default; edits are saved on the phone first and sync when they can.
+Android saves edits on your phone and syncs them when it can. The new Android home included Notes by default in v0.6.0-beta. The classic editor was still experimental in that release.
 
 ### Birthdays calendar, experimental
 Completed · 2026-11-14 · [v0.5.19-beta.2](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.5.19-beta.2) · [#738](https://github.com/silentsuite-io/silentsuite/issues/738)
@@ -53,7 +53,7 @@ An optional calendar that shows the birthdays saved in your contacts, off by def
 ### Notes
 Completed · 2026-09-14 · [v0.5.7-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.5.7-beta) · [v0.5.11-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.5.11-beta)
 
-End-to-end encrypted Markdown notes in the web app and the new Android home, out of Experimental since v0.6.0-beta. The classic Android app keeps its own editor, still experimental and off by default.
+Write end-to-end encrypted Markdown notes in the web app and on Android. Notes have been on by default in the web app since v0.6.0-beta.
 
 ### Encrypted sharing
 Completed · 2026-06-21 · [v0.3.0-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.3.0-beta)

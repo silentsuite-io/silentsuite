@@ -83,7 +83,7 @@ Without the allowed list, any certificate from the client CA is accepted, includ
 
 Forgetting a certificate selection in SilentSuite or the Bridge does not revoke it. Remove it on the proxy.
 
-## Android
+## Client certificates on Android {#android}
 
 1. Import the device identity, including its private key, as a PKCS#12 client certificate in Android's credential settings.
 2. In SilentSuite, open **Sign in**, expand **Advanced**, and enter the HTTPS server URL.
@@ -97,7 +97,7 @@ If background sync fails because the server needs a certificate or rejected the 
 
 The optional in-app web calendar is available for hosted accounts. For web access to a self-hosted account, use the browser setup below.
 
-## Desktop Bridge
+## Client certificates for the desktop Bridge {#desktop-bridge}
 
 The Bridge uses one client identity for one server URL. Add it to `settings.json` in the Bridge data directory, either as a PKCS#12 file:
 
