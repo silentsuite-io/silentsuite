@@ -65,10 +65,15 @@ final class SignIn: XCTestCase {
         XCTAssertEqual(marker.label, "Storage verified")
     }
 
+    // WebKit can expose aria-haspopup as a pop-up control instead of a button.
+    private var userMenu: XCUIElement {
+        web.descendants(matching: .any).matching(identifier: "User menu").firstMatch
+    }
+
     private var closeMenu: XCUIElement { web.buttons["Close menu"] }
 
     private func openMenu() {
-        let menu = web.buttons["User menu"]
+        let menu = userMenu
         ready(menu)
         menu.tap()
         ready(closeMenu)
@@ -86,7 +91,7 @@ final class SignIn: XCTestCase {
         // The modal hides the workspace from accessibility. Close it before checking disabled controls.
         closeMenu.tap()
         XCTAssertTrue(closeMenu.waitForNonExistence(timeout: 10))
-        ready(web.buttons["User menu"])
+        ready(userMenu)
     }
 
     private func follow(_ name: String) {
