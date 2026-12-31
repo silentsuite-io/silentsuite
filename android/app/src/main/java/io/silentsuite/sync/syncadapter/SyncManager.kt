@@ -195,8 +195,11 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     protected open val uploadGeneration: String? get() = accountCreationId
 
+    protected open fun uploadDestinationCurrent() = true
+
     fun performSync(): ProviderOutcome {
-        conditional = ConditionalUploads(etebaseLocalCache, itemMgr, cachedCollection.col.uid, uploadGeneration) {
+        val owner = SyncRunGuard(context, account, accountCreationId, ::uploadDestinationCurrent)
+        conditional = ConditionalUploads(etebaseLocalCache, itemMgr, cachedCollection.col.uid, uploadGeneration, owner) {
             localCollection!!.findByFilename(it)
         }
         uploads = UploadRun()

@@ -493,6 +493,10 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override val uploadGeneration: String?
         get() = destination?.let { it.mainCreationId + "\u0000" + it.creationId }
 
+    // A legacy book without a captured identity still uses its full replay.
+    // Once captured, neither the native nor the main account may be replaced.
+    override fun uploadDestinationCurrent() = destination?.let(::destinationStillCurrent) != false
+
     override fun conflictDestinationCurrent() = destination?.let(::destinationStillCurrent) == true
 
     override fun validConflict(item: Item, row: io.silentsuite.sync.resource.LocalResource<*>): Boolean {

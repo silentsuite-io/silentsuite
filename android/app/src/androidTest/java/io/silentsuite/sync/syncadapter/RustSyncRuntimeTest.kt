@@ -381,6 +381,16 @@ class RustSyncRuntimeTest {
             side.onServer("Original") { setContent(timed("New revision")) }
             side.advanceCacheOnly()
             assertEquals(SyncManager.ProviderOutcome.FAILURE, side.upload(false).outcome)
+            // A permission error during recovery proves neither version won.
+            val uid = fake.itemUids(side.remote.uid).single()
+            fake.answer("GET", Regex.escape("collection/${side.remote.uid}/item/$uid/").toRegex(), 403)
+            side.bySwitch = true
+            val denied = side.upload(false)
+            side.bySwitch = false
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, denied.outcome)
+            assertEquals("Phone", denied.rows.single().title)
+            assertEquals(listOf("New revision"), denied.titles)
+            assertTrue(denied.sent.isEmpty())
             val restored = side.upload()
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
             assertEquals(listOf("New revision", "Phone (conflict copy)"), restored.titles)
@@ -405,7 +415,55 @@ class RustSyncRuntimeTest {
         }
     }
 
+    private fun undoDuringDeletionAndReplacementDuringUpload() {
+        val undo = ownCalendars(timed("Undo"))
+        for (side in undo.toList()) {
+            side.upload()
+            side.remove("Undo")
+        }
+        val refused = during(undo, { fake.hold("POST", it.batchPath, answerFirst = true) }, false) { side, _ ->
+            assertEquals(1, provider.update(asSyncAdapter(Events.CONTENT_URI, side.account), ContentValues().apply {
+                put(Events.DELETED, 0)
+                put(Events.DIRTY, 1)
+                put(Events.TITLE, "Restored")
+            }, "${Events.CALENDAR_ID}=? AND ${Events.DELETED}!=0", arrayOf(side.calendar.id.toString())))
+        }
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, refused.outcome)
+        assertEquals("Restored", refused.rows.single().title)
+        for (side in undo.toList()) {
+            side.rust = !side.rust
+            val result = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+            assertEquals(listOf("Restored (conflict copy)", null), result.titles)
+            assertTrue(side.upload().sent.isEmpty())
+        }
+
+        val sides = ownCalendars(timed("Original"))
+        for (side in sides.toList()) {
+            side.upload()
+            side.rename("Original", "Outstanding")
+        }
+        val manager = AccountManager.get(context)
+        val key = AccountSettings.KEY_CREATION_ID
+        val generations = sides.toList().associate { it.account to checkNotNull(manager.getUserData(it.account, key)) }
+        try {
+            val stopped = during(sides, { fake.hold("POST", it.batchPath, answerFirst = true) }, false) { side, _ ->
+                check(AccountSettings.writeVerified(manager, side.account, key, "replacement"))
+            }
+            assertEquals(SyncManager.ProviderOutcome.CANCELLED, stopped.outcome)
+            assertEquals(listOf("Outstanding"), stopped.titles)
+            for (side in sides.toList()) side.assertUnacknowledged()
+        } finally {
+            for ((account, generation) in generations)
+                check(AccountSettings.writeVerified(manager, account, key, generation))
+        }
+        val resumed = upload(sides.first, sides.second)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, resumed.outcome)
+        assertTrue(resumed.sent.isEmpty())
+    }
+
     @Test fun anUploadWithoutAnAnswerIsRepeatedWithoutADuplicate() {
+        undoDuringDeletionAndReplacementDuringUpload()
         recoveryNeedsProofForTheSpecificRow()
         val interrupted = ownCalendars(timed("Original"))
         upload(interrupted.first, interrupted.second)
@@ -951,6 +1009,15 @@ class RustSyncRuntimeTest {
                 if (title == null) lines.none { line -> line == "BEGIN:VEVENT" } else "SUMMARY:$title" in lines
             }
             itemMgr.batch(arrayOf(item.apply(change)))
+        }
+
+        fun assertUnacknowledged() {
+            val manager = fixture.items(remote)
+            val uid = fake.itemUids(remote.uid).single()
+            val accepted = manager.fetch(uid).etag
+            val base = rows(calendar).single().etag
+            assertTrue(base != null && base != accepted)
+            assertEquals(base, synchronized(cache) { cache.itemEtag(manager, remote.uid, uid) })
         }
 
         fun advanceCacheOnly() {

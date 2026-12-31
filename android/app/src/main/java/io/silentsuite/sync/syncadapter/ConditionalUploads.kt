@@ -51,6 +51,7 @@ internal class ConditionalUploads(
     private val items: ItemManager,
     private val collection: String,
     private val generation: String?,
+    private val owner: SyncRunGuard,
     private val lookup: (String) -> LocalResource<*>?,
 ) {
     private data class Base(val row: String, val provider: String?, val saved: String?)
@@ -86,7 +87,7 @@ internal class ConditionalUploads(
         }
     }
 
-    private fun write(path: File, attempt: Attempt) {
+    private fun write(path: File, attempt: Attempt) = owner.write(cache) {
         val dir = requireNotNull(path.parentFile)
         if (!dir.mkdirs() && !dir.isDirectory) throw IOException("Cannot create upload directory")
         val tmp = File(dir, path.name + ".tmp")
@@ -276,6 +277,8 @@ internal class ConditionalUploads(
         if (e is NotFoundException || e is ServerErrorException || e is TemporaryServerErrorException)
             throw PendingConflict()
         throw e
+    } finally {
+        owner.check()
     }
 
     /** Null is reserved for an existing pending create, never an unknown filename. */
@@ -330,6 +333,7 @@ internal class ConditionalUploads(
         }
         Logger.log.info("Dispatching conditional uploads")
         SystemSyncPolicy.checkRun()
+        owner.check()
         try {
             items.transaction(chunk.toTypedArray())
         } catch (_: ConflictException) {
@@ -338,6 +342,7 @@ internal class ConditionalUploads(
             if (chunk.size == 1) held += chunk.single().uid
             else for (item in chunk) {
                 SystemSyncPolicy.checkRun()
+                owner.check()
                 try {
                     items.transaction(arrayOf(item))
                 } catch (_: ConflictException) {
@@ -345,5 +350,8 @@ internal class ConditionalUploads(
                 }
             }
         }
+        // A held reply can outlive sign-out. Neither engine may acknowledge
+        // the old upload against a replacement account with the same name.
+        owner.check()
     }
 }
