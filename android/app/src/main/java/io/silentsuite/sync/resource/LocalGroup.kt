@@ -91,7 +91,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
     private var saveAsDirty = false // When true, the resource will be saved as dirty
 
     override val uuid: String?
-        get() = fileName
+        get() = fileName ?: contact?.uid
 
     override val content: String
         get() {
@@ -346,6 +346,8 @@ class LocalGroup : AndroidGroup, LocalAddress {
     }
 
     fun createAsDirty(members: List<Long>): Uri {
+        // The import UID belongs to the data. Sync reserves the server item separately.
+        fileName = null
         saveAsDirty = true
 
         val ret = this.add()

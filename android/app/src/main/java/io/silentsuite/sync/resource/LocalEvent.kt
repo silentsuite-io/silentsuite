@@ -191,6 +191,8 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
     }
 
     fun addAsDirty(): Uri {
+        // The import UID belongs to the data. Sync reserves the server item separately.
+        fileName = null
         saveAsDirty = true
         return this.add()
     }
