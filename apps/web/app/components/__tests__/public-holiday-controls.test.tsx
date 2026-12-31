@@ -53,7 +53,7 @@ describe('PublicHolidayControls country flags', () => {
 
   it('keeps the region picker and clears the country through None', async () => {
     usePreferencesStore.setState({ holidayCountry: 'DE', holidayRegion: 'BE' })
-    renderWithIntl(<PublicHolidayControls idPrefix="test" compact />)
+    renderWithIntl(<PublicHolidayControls idPrefix="test" />)
     expect(screen.getByRole('combobox', { name: 'State or region' })).toHaveValue('BE')
 
     fireEvent.click(screen.getByRole('combobox', { name: 'Public holidays Germany' }))
@@ -73,7 +73,7 @@ describe('PublicHolidayControls motion', () => {
   })
 
   it('uses the scoped picker, value and region motion classes', () => {
-    const { container } = renderWithIntl(<PublicHolidayControls idPrefix="motion" compact />)
+    const { container } = renderWithIntl(<PublicHolidayControls idPrefix="motion" />)
     expect(container.querySelector('.holiday-country-value')).not.toBeNull()
     expect(container.querySelector('.holiday-region-control')).not.toBeNull()
     fireEvent.click(screen.getByRole('combobox', { name: 'Public holidays Germany' }))

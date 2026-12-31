@@ -11,18 +11,17 @@ import { CountryFlag } from './country-flag'
 type CountryOption = { code: HolidayCountry | ''; name: string }
 
 /**
- * The one country and state or region choice for public holidays. Settings and
- * Calendar both render this, so the two places always read and write the same
- * local preference and cannot drift apart.
+ * The one country and state or region choice for public holidays. It lives
+ * only in Settings: the choice is made once, so the Calendar itself stays
+ * calm and only shows the holidays that follow from it.
  *
  * The country choice is a listbox rather than a native select so each country
  * can carry its real flag. Flag emoji are not used: some desktop systems show
  * them as plain country-code letters, and remote flag images would break the
  * offline and privacy promises of the app.
  */
-export function PublicHolidayControls({ idPrefix, compact = false, describedBy }: {
+export function PublicHolidayControls({ idPrefix, describedBy }: {
   idPrefix: string
-  compact?: boolean
   describedBy?: string
 }) {
   const t = useTranslations('Navigation')
@@ -85,7 +84,7 @@ export function PublicHolidayControls({ idPrefix, compact = false, describedBy }
     setOpensUp(Boolean(rect && window.innerHeight - rect.bottom < 336 && rect.top > 336))
     if (rect) {
       const width = Math.min(288, window.innerWidth - 32)
-      const desired = compact ? rect.right - width : rect.left
+      const desired = rect.left
       const clamped = Math.min(Math.max(8, desired), Math.max(8, window.innerWidth - width - 8))
       setListLeft(clamped - rect.left)
     }
@@ -222,18 +221,14 @@ export function PublicHolidayControls({ idPrefix, compact = false, describedBy }
     }
   }
 
-  const selectClassName = compact
-    ? 'min-h-11 w-full min-w-0 flex-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] sm:max-w-52 sm:px-3'
-    : 'min-h-12 w-full min-w-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500'
-  const labelClassName = compact
-    ? 'min-w-0 truncate text-xs font-medium text-[rgb(var(--muted))] sm:shrink-0 sm:text-sm sm:text-[rgb(var(--foreground))]'
-    : 'block text-sm font-semibold text-[rgb(var(--foreground))]'
+  const selectClassName = 'min-h-12 w-full min-w-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500'
+  const labelClassName = 'block text-sm font-semibold leading-5 text-[rgb(var(--foreground))]'
 
   return (
-    <div className={compact ? `grid min-w-0 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2 ${renderedChoices.length > 0 ? 'grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]' : 'grid-cols-1'}` : 'space-y-3'}>
-      <div className={compact ? 'flex min-w-0 flex-col gap-1 sm:flex-none sm:flex-row sm:flex-nowrap sm:items-center sm:gap-2' : 'space-y-3'}>
+    <div className="space-y-4">
+      <div className="space-y-2">
         <span id={`${idPrefix}-country-label`} className={labelClassName}>{t('publicHolidays')}</span>
-        <div ref={rootRef} className={`relative min-w-0 ${compact ? 'w-full sm:w-52 sm:flex-none' : 'w-full'}`}>
+        <div ref={rootRef} className="relative min-w-0 w-full">
           <button
             ref={buttonRef}
             id={`${idPrefix}-country`}
@@ -247,7 +242,7 @@ export function PublicHolidayControls({ idPrefix, compact = false, describedBy }
             title={selected.name}
             onClick={() => (open && !closing ? closeList(false) : openList())}
             onKeyDown={onButtonKeyDown}
-            className={`${selectClassName} flex w-full items-center gap-1.5 sm:gap-2.5 text-start transition-[border-color,box-shadow,transform] duration-150 motion-reduce:transition-none active:scale-[.995] ${compact ? '' : 'max-w-none'}`}
+            className={`${selectClassName} flex w-full items-center gap-1.5 sm:gap-2.5 text-start transition-[border-color,box-shadow,transform] duration-150 motion-reduce:transition-none active:scale-[.995] max-w-none`}
           >
             <span key={selected.code || 'none'} className="holiday-country-value flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
               {selected.code ? (
@@ -301,8 +296,8 @@ export function PublicHolidayControls({ idPrefix, compact = false, describedBy }
         </div>
       </div>
       {renderedChoices.length > 0 && (
-        <div key={renderedCountry ?? 'none'} data-closing={regionClosing} className={`holiday-region-control ${compact ? 'flex min-w-0 flex-col gap-1 sm:flex-none sm:flex-row sm:items-center sm:gap-2' : 'space-y-3'}`}>
-          <label htmlFor={`${idPrefix}-region`} className={compact ? labelClassName : 'block text-sm font-medium'}>
+        <div key={renderedCountry ?? 'none'} data-closing={regionClosing} className="holiday-region-control space-y-2">
+          <label htmlFor={`${idPrefix}-region`} className="block text-sm font-medium leading-5">
             {t('publicHolidaysRegion')}
           </label>
           <select
@@ -321,7 +316,7 @@ export function PublicHolidayControls({ idPrefix, compact = false, describedBy }
         </div>
       )}
       {choices.length > 0 && !holidayRegion && (
-        <p role="status" data-closing={regionClosing} className="holiday-region-control col-span-2 text-sm text-[rgb(var(--muted))] sm:col-span-1 sm:basis-auto">
+        <p role="status" data-closing={regionClosing} className="holiday-region-control text-sm leading-5 text-[rgb(var(--muted))]">
           {t('publicHolidaysRegionNeeded')}
         </p>
       )}

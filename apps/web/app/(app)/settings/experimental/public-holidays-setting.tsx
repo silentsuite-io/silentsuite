@@ -41,18 +41,18 @@ export function PublicHolidaysSetting() {
       {nextHoliday && <p className="text-sm font-semibold leading-6 text-[rgb(var(--foreground))]">{nextHoliday}</p>}
       <div className="border-t border-[rgb(var(--border))] pt-3">
         <label className="flex min-h-11 items-center justify-between gap-4 text-sm font-medium text-[rgb(var(--foreground))]">
-          {t('publicHolidaysControls')}
+          {t('calendarViewButtons')}
           <input
             type="checkbox"
             role="switch"
             className="h-5 w-5 shrink-0 accent-emerald-600"
             checked={showCalendarControls}
-            aria-describedby="public-holidays-controls-description"
+            aria-describedby="calendar-view-buttons-description"
             onChange={(event) => setShowCalendarControls(event.target.checked)}
           />
         </label>
-        <p id="public-holidays-controls-description" className="max-w-prose text-sm leading-6 text-[rgb(var(--muted))]">
-          {t('publicHolidaysControlsDescription')}
+        <p id="calendar-view-buttons-description" className="max-w-prose text-sm leading-6 text-[rgb(var(--muted))]">
+          {t('calendarViewButtonsDescription')}
         </p>
       </div>
     </section>

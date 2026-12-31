@@ -7,7 +7,7 @@ import { CalendarEmptyState } from '@/app/components/empty-state'
 import { LabelChips } from '@/app/components/LabelEditor'
 import { resolveTimeZone, type CalendarEvent, type DateRange } from '@silentsuite/core'
 import type { CalendarList } from '@/app/stores/use-calendar-list-store'
-import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useUserTimezone } from '@/app/hooks/use-user-timezone'
 import { shortTimezoneLabel } from '@/app/lib/tz'
@@ -97,7 +97,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
   const navigation = useTranslations('Navigation')
   const customText = useTranslations('CustomCalendarViews')
   const locale = useLocale()
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const holidayRows = usePublicHolidays()
   const canWrite = useAuthStore((s) => s.canWrite())
   const userTz = useUserTimezone()

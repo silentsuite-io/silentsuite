@@ -379,17 +379,21 @@ it('offers public holidays in Experimental and starts with no country selected',
   expect(screen.queryByText(/^Ближайший праздник:/)).toBeNull()
 })
 
-it('keeps Calendar controls behind a Settings switch that starts off', () => {
+it('keeps Calendar view buttons behind a Settings switch that starts off, with the holiday picker and hint in Settings', () => {
   renderSettings('en')
-  const toggle = screen.getByRole('switch', { name: 'Show view and holiday controls on Calendar' })
+  const toggle = screen.getByRole('switch', { name: 'Show view buttons on Calendar' })
   expect(toggle).not.toBeChecked()
-  expect(screen.getByText('Adds view buttons and the holiday country choice above the calendar on this device.')).toBeVisible()
+  expect(screen.getByText('Adds Agenda, Week, Month, 3 days and 7 days buttons above the calendar on this device.')).toBeVisible()
   fireEvent.click(toggle)
   expect(toggle).toBeChecked()
   expect(usePreferencesStore.getState().showCalendarControls).toBe(true)
   fireEvent.click(toggle)
   expect(toggle).not.toBeChecked()
   expect(usePreferencesStore.getState().showCalendarControls).toBe(false)
+  fireEvent.click(screen.getByRole('combobox', { name: 'Public holidays None' }))
+  fireEvent.click(screen.getByRole('option', { name: 'Germany' }))
+  expect(screen.getByRole('combobox', { name: 'State or region' })).toHaveValue('')
+  expect(screen.getByText('Choose a state or region to show holidays.')).toBeVisible()
 })
 
 it('shows the end of published dates and clears it on a country change', async () => {

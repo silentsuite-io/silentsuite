@@ -119,12 +119,13 @@ vi.mock('../components/AgendaView', () => ({
   ),
 }))
 
+const opened = vi.hoisted(() => ({ dialog: vi.fn(), addNow: undefined as (() => Date) | undefined }))
 vi.mock('../components/EventDialog', () => ({
-  EventDialog: () => null,
+  EventDialog: (props: { startDate?: Date }) => { opened.dialog(props.startDate); return null },
 }))
 
 vi.mock('../components/FloatingAddButton', () => ({
-  FloatingAddButton: () => null,
+  FloatingAddButton: ({ now }: { now?: () => Date }) => { opened.addNow = now; return null },
 }))
 
 vi.mock('@/app/components/MobileCollectionSheet', () => ({
@@ -330,6 +331,30 @@ describe('CalendarPage calendar visibility', () => {
     }
   })
 
+  it('starts a new event on the day a one-day view shows, and today in every other view', () => {
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    sessionStorage.setItem('silentsuite-calendar-views', JSON.stringify({
+      fingerprint: 'fp-a', enabled: true, views: [{ name: 'Day', days: 1, calendars: [] }, { name: 'Sprint', days: 14, calendars: [] }],
+    }))
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-05-20T09:10:00Z') })
+    try {
+      renderWithIntl(<CalendarPage />)
+      const picker = screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView })
+      const add = () => {
+        fireEvent.click(screen.getByRole('button', { name: 'New event' }))
+        return [opened.dialog.mock.lastCall![0], opened.addNow!()]
+      }
+      expect(add()).toEqual([new Date('2026-05-20T09:00:00Z'), new Date('2026-05-20T09:10:00Z')])
+      fireEvent.change(picker, { target: { value: 'custom:Day' } })
+      expect(add()).toEqual([new Date('2026-06-01T09:00:00Z'), new Date('2026-06-01T09:10:00Z')])
+      fireEvent.change(picker, { target: { value: 'custom:Sprint' } })
+      expect(add()).toEqual([new Date('2026-05-20T09:00:00Z'), new Date('2026-05-20T09:10:00Z')])
+    } finally {
+      vi.useRealTimers()
+      sessionStorage.removeItem('silentsuite-calendar-views')
+    }
+  })
+
   it('searches all visible calendars when a named agenda has no visible calendars left', () => {
     useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
     sessionStorage.setItem('silentsuite-calendar-views', JSON.stringify({
@@ -525,7 +550,7 @@ describe('CalendarPage mobile reachability', () => {
     }
   })
 
-  it('keeps the expanded controls off Calendar until the Settings switch is on', async () => {
+  it('keeps the view buttons off Calendar until the Settings switch is on, with no holiday picker there', () => {
     build.android = true
     calendarDomain('loaded')
     try {
@@ -533,6 +558,7 @@ describe('CalendarPage mobile reachability', () => {
       expect(screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: '3 days' })).toBeNull()
       expect(screen.queryByRole('combobox', { name: /Public holidays/ })).toBeNull()
+      expect(screen.queryByRole('combobox', { name: 'State or region' })).toBeNull()
 
       storeMock.preferencesState.showCalendarControls = true
       rerender(<CalendarPage />)
@@ -540,16 +566,11 @@ describe('CalendarPage mobile reachability', () => {
       for (const name of ['Agenda', 'Week', 'Month', '3 days', '7 days']) {
         expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', name === 'Agenda' ? 'true' : 'false')
       }
-      fireEvent.click(await screen.findByRole('combobox', { name: 'Public holidays None' }))
-      fireEvent.click(screen.getByRole('option', { name: 'Germany' }))
-      expect(storeMock.preferencesState.setHolidayCountry).toHaveBeenCalledWith('DE')
-
-      storeMock.preferencesState.holidayCountry = 'DE'
-      rerender(<CalendarPage />)
-      expect(screen.getByRole('combobox', { name: 'State or region' })).toHaveValue('')
-      expect(screen.getByText('Choose a state or region to show holidays.')).toBeVisible()
-      fireEvent.change(screen.getByRole('combobox', { name: 'State or region' }), { target: { value: 'BE' } })
-      expect(storeMock.preferencesState.setHolidayCountry).toHaveBeenCalledWith('DE', 'BE')
+      // Country and state are chosen once in Settings, so Calendar never
+      // shows that picker, even with the view buttons on.
+      expect(screen.queryByRole('combobox', { name: /Public holidays/ })).toBeNull()
+      expect(screen.queryByRole('combobox', { name: 'State or region' })).toBeNull()
+      expect(screen.queryByText('Choose a state or region to show holidays.')).toBeNull()
 
       fireEvent.click(screen.getByRole('button', { name: 'Month' }))
       expect(screen.getByTestId('mobile-month-grid')).toBeInTheDocument()
