@@ -809,7 +809,10 @@
     "publicHolidaysNext": "Ближайший праздник: {name}, {date}",
     "publicHolidaysRegion": "Штат или регион",
     "publicHolidaysMainland": "Метрополия без Эльзаса и Мозеля",
-    "publicHolidaysChoose": "Выберите регион"
+    "publicHolidaysChoose": "Выберите регион",
+    "publicHolidaysControls": "Показывать элементы управления видом и праздниками в календаре",
+    "publicHolidaysControlsDescription": "Добавляет кнопки вида и выбор страны праздников над календарём на этом устройстве.",
+    "publicHolidaysRegionNeeded": "Выберите штат или регион, чтобы показать праздники."
   },
   "Notifications": {
     "snooze10Minutes": "Отложить на 10 мин",

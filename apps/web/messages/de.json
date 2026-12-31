@@ -809,7 +809,10 @@
     "publicHolidaysNext": "Als Nächstes: {name}, {date}",
     "publicHolidaysRegion": "Bundesland oder Region",
     "publicHolidaysMainland": "Frankreich und Korsika ohne Elsass-Mosel",
-    "publicHolidaysChoose": "Region wählen"
+    "publicHolidaysChoose": "Region wählen",
+    "publicHolidaysControls": "Ansichts- und Feiertagssteuerung im Kalender anzeigen",
+    "publicHolidaysControlsDescription": "Zeigt Schaltflächen für die Ansicht und die Länderauswahl für Feiertage über dem Kalender auf diesem Gerät.",
+    "publicHolidaysRegionNeeded": "Wähle ein Bundesland oder eine Region, um Feiertage anzuzeigen."
   },
   "Notifications": {
     "snooze10Minutes": "10 Min. schlummern",

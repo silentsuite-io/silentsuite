@@ -809,7 +809,10 @@
     "publicHolidaysNext": "Next: {name}, {date}",
     "publicHolidaysRegion": "State or region",
     "publicHolidaysMainland": "Mainland France and Corsica excluding Alsace-Moselle",
-    "publicHolidaysChoose": "Choose a region"
+    "publicHolidaysChoose": "Choose a region",
+    "publicHolidaysControls": "Show view and holiday controls on Calendar",
+    "publicHolidaysControlsDescription": "Adds view buttons and the holiday country choice above the calendar on this device.",
+    "publicHolidaysRegionNeeded": "Choose a state or region to show holidays."
   },
   "Notifications": {
     "snooze10Minutes": "Snooze 10 min",

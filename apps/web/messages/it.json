@@ -809,7 +809,10 @@
     "publicHolidaysNext": "Prossima: {name}, {date}",
     "publicHolidaysRegion": "Stato o regione",
     "publicHolidaysMainland": "Francia e Corsica esclusa Alsazia-Mosella",
-    "publicHolidaysChoose": "Scegli una regione"
+    "publicHolidaysChoose": "Scegli una regione",
+    "publicHolidaysControls": "Mostra i controlli di vista e festività nel Calendario",
+    "publicHolidaysControlsDescription": "Aggiunge i pulsanti di vista e la scelta del Paese per le festività sopra il calendario su questo dispositivo.",
+    "publicHolidaysRegionNeeded": "Scegli uno Stato o una regione per mostrare le festività."
   },
   "Notifications": {
     "snooze10Minutes": "Rimanda di 10 min",
