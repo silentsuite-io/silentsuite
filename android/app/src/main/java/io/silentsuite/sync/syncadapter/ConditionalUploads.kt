@@ -7,6 +7,8 @@ import com.etebase.client.Item
 import com.etebase.client.ItemManager
 import com.etebase.client.exceptions.ConflictException
 import com.etebase.client.exceptions.NotFoundException
+import com.etebase.client.exceptions.ServerErrorException
+import com.etebase.client.exceptions.TemporaryServerErrorException
 import io.silentsuite.sync.CachedItem
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.resource.*
@@ -108,20 +110,27 @@ internal class ConditionalUploads(
         val revision = row.providerRevision()
         val previous = read(uid)
         val cached = synchronized(cache) { cache.itemGet(items, collection, uid) }
-        val reserved = revision == null && synchronized(cache) { cache.pendingCreateLoad(collection, uid) != null }
-        if (previous == null && reserved && cached == null) return null
+        val ours = previous?.takeIf { it.base.row == key && it.base.provider == revision }
+        val reservation = if (revision == null) synchronized(cache) { cache.pendingCreateLoad(collection, uid) } else null
+        if (reservation != null && items.cacheLoad(reservation).uid != uid) throw PendingConflict()
+        if (previous == null && reservation != null && cached == null) return null
         val current = if (previous == null && revision != null && cached != null && cached.item.etag == revision) cached else {
             val remote = try {
                 items.fetch(uid)
-            } catch (_: NotFoundException) {
-                if (reserved && previous?.base?.saved == null) return null
-                throw PendingConflict()
+            } catch (e: Exception) {
+                // Some servers return 500 for an unknown item. Only a reserved, never
+                // acknowledged create can retry with a null base. The transaction itself
+                // tests absence, so even an unrelated server error cannot allow overwrite.
+                if (reservation != null && cached == null && ours != null && ours.base.saved == null &&
+                    (e is NotFoundException || e is ServerErrorException || e is TemporaryServerErrorException))
+                    return null
+                if (e is NotFoundException) throw PendingConflict()
+                throw e
             }
             if (remote.uid != uid || !remote.verify()) throw PendingConflict()
             CachedItem(remote, remote.meta, if (remote.isDeleted) "" else remote.contentString)
         }
         val item = current.item
-        val ours = previous?.takeIf { it.base.row == key && it.base.provider == revision }
         if (item.uid != uid || (item.etag != revision && item.etag != ours?.base?.saved &&
                 item.etag != ours?.revision)) throw PendingConflict()
         if (item.isDeleted && (ours?.deleted != true || ours.revision != item.etag)) throw PendingConflict()

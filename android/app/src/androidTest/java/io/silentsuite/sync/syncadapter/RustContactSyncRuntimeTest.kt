@@ -18,7 +18,6 @@ import android.provider.ContactsContract.RawContacts
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
-import at.bitfire.vcard4android.AndroidContact
 import at.bitfire.vcard4android.Contact
 import com.etebase.client.Collection
 import io.silentsuite.sync.AccountSettings
@@ -726,12 +725,14 @@ class RustContactSyncRuntimeTest {
         }
 
         /** As a contact from before labels were stored, whose revision is no longer in the cache. */
-        fun forgetLabels(name: String) = assertEquals(1, provider.update(
-            book.syncAdapterURI(ContentUris.withAppendedId(RawContacts.CONTENT_URI, id(name))),
-            ContentValues().apply {
-                putNull(LocalContact.COLUMN_CATEGORIES)
-                put(AndroidContact.COLUMN_ETAG, "older")
-            }, null, null))
+        fun forgetLabels(name: String) {
+            // Evict the cache without inventing a different applied revision on the phone.
+            val uid = requireNotNull(find(name).fileName)
+            synchronized(cache) { cache.itemUnset(fixture.items(remote), remote.uid, uid) }
+            assertEquals(1, provider.update(
+                book.syncAdapterURI(ContentUris.withAppendedId(RawContacts.CONTENT_URI, id(name))),
+                ContentValues().apply { putNull(LocalContact.COLUMN_CATEGORIES) }, null, null))
+        }
     }
 
     private fun pair(vararg contents: String): Pair<Side, Side> {
