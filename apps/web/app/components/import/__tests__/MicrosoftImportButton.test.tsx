@@ -38,8 +38,8 @@ describe('Import from Microsoft button (#48)', () => {
 
   it('says work accounts may need admin approval, no access is kept, and where the permission is removed', () => {
     renderWithIntl(<MicrosoftImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} />)
-    expect(screen.getByText(/may need admin approval/)).toBeInTheDocument()
-    expect(screen.getByText(/SilentSuite keeps no access after import/)).toBeInTheDocument()
+    expect(screen.getByText(/may need your organization's administrator to approve SilentSuite first/)).toBeInTheDocument()
+    expect(screen.getByText(/SilentSuite keeps no access to your Microsoft account/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'app permissions' })).toHaveAttribute('href', 'https://account.live.com/consent/Manage')
     expect(screen.getByRole('link', { name: 'My Apps' })).toHaveAttribute('href', 'https://myapps.microsoft.com')
     for (const link of screen.getAllByRole('link')) expect(link).toHaveAttribute('rel', 'noopener noreferrer')

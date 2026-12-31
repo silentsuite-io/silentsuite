@@ -224,7 +224,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
   const f = useTranslations('ImportForms')
   const errors = useTranslations('ImportErrors')
   const t = useTranslations('TaskFile')
-  const { ask, dialog } = useImportChoice()
+  const { ask, dialog } = useImportChoice('tasks')
   const [tasks, setTasks] = useState<Task[]>([])
   const [error, setError] = useState<string | null>(null)
   // The message of a save that failed: only that message, not a file or choice problem, offers a report.
@@ -511,10 +511,10 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
             const date = t.due_ical?.kind === 'date' || !t.due_date
               ? t.due_ical?.value.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
               : t.due_date.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })
-            const due = date && (text('due', { date }))
-            const done = t.completed && (text('taskCompleted'))
+            const due = date && (picker ? picker('due', { date }) : f('due', { date }))
+            const done = t.completed && text('taskCompleted')
             return {
-              title: t.title || text('noTitle'),
+              title: t.title || (picker ? picker('noTitle') : f('untitledTask')),
               subtitle: [done, due].filter(Boolean).join(' · '),
             }
           })}

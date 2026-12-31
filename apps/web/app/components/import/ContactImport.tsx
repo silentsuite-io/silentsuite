@@ -112,7 +112,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
   const text = useTranslations('GuidePicker')
   const f = useTranslations('ImportForms')
   const errors = useTranslations('ImportErrors')
-  const { ask, dialog } = useImportChoice()
+  const { ask, dialog } = useImportChoice('contacts')
   const [contacts, setContacts] = useState<VCard[]>([])
   const [error, setError] = useState<string | null>(null)
   // The message of a save that failed: only that message, not a file or choice problem, offers a report.
@@ -213,7 +213,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
       console.error('[contact-import] Failed to parse VCF file', getSafeErrorDetails(err))
       setError(f('badFile', { type: '.vcf' }))
     }
-  }, [])
+  }, [f])
 
   const handleProviderLoaded = useCallback((provider: 'Google' | 'Microsoft', loaded: VCard[]) => {
     setError(null)
@@ -222,7 +222,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
     setProviderNotice(loaded.length ? null : f('nothingNew', { provider }))
     // Keep an identity for each provider create across retries, including explicit copies.
     setContacts(loaded.map(contact => ({ ...contact, uid: crypto.randomUUID() })))
-  }, [])
+  }, [f])
 
   const handleImport = useCallback(async () => {
     if (destination && !destination.current()) return
@@ -410,7 +410,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
       {contacts.length > 0 && (
         <ImportPreview
           items={contacts.map((c) => ({
-            title: c.fn || text('noName'),
+            title: c.fn || (picker ? picker('noName') : f('unnamedContact')),
             subtitle: c.email?.[0]?.value ?? c.tel?.[0]?.value,
           }))}
           type="contacts"

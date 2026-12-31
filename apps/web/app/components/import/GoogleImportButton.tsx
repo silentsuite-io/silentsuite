@@ -1,6 +1,8 @@
 'use client'
 
+import type { ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
+import { useGuidePicker } from './GuidePicker'
 import { useGoogleImportExperiment } from '@/app/lib/google-import/experiment'
 import { GOOGLE_IMPORT_CLIENT_ID } from '@/app/lib/config'
 import ProviderImportButton, { type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
@@ -12,10 +14,14 @@ const LINK = 'text-emerald-500 hover:text-emerald-400'
 
 /** "Import from Google": hidden unless the build has a Google client ID (see ProviderImportButton). */
 export default function GoogleImportButton(props: ProviderImportButtonProps) {
-  const text = useTranslations('GuidePicker')
+  const picker = useGuidePicker()
+  const f = useTranslations('ImportForms')
   const errors = useTranslations('ImportErrors')
   if (!useGoogleImportExperiment(props.kind === 'tasks' ? 'tasks' : undefined)) return null
 
+  const links = {
+    settings: (text: ReactNode) => <a href={GOOGLE_CONNECTIONS_URL} target="_blank" rel="noopener noreferrer" className={LINK}>{text}</a>,
+  }
   const provider: ProviderDescriptor = {
     label: 'Google',
     clientId: GOOGLE_IMPORT_CLIENT_ID,
@@ -34,9 +40,7 @@ export default function GoogleImportButton(props: ProviderImportButtonProps) {
     },
     knownErrors: ['GoogleAuthError', 'GoogleApiError', 'GoogleImportError'],
     failedMessage: errors('googleFailed'),
-    notice: text.rich('access', {
-      settings: text => <a href={GOOGLE_CONNECTIONS_URL} target="_blank" rel="noopener noreferrer" className={LINK}>{text}</a>,
-    }),
+    notice: picker ? picker.rich('access', links) : f.rich('googleAccess', links),
   }
   return <ProviderImportButton {...props} provider={provider} />
 }

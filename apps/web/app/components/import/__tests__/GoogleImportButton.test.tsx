@@ -66,7 +66,7 @@ describe('Import from Google button', () => {
 
   it('says no access is kept and links to where the Google permission is removed', () => {
     renderWithIntl(<GoogleImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} />)
-    expect(screen.getByText(/SilentSuite keeps no access after import/)).toBeInTheDocument()
+    expect(screen.getByText(/After the import, SilentSuite keeps no access to your Google account\./)).toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'third-party connections' })
     expect(link).toHaveAttribute('href', 'https://myaccount.google.com/connections')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')

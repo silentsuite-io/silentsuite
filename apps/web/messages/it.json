@@ -2983,7 +2983,16 @@
     "reviewDestination": "Controlla la destinazione prima di importare. Potrai svuotare o eliminare i calendari più tardi da questa pagina.",
     "separateHint": "Ideale se le esportazioni provengono da calendari diversi.",
     "singleHint": "Da usare per file divisi dello stesso calendario.",
-    "invalidEvent": "Questo evento ha un fuso orario non valido o non definito, oppure dati del calendario non validi."
+    "invalidEvent": "Questo evento ha un fuso orario non valido o non definito, oppure dati del calendario non validi.",
+    "exists": "{kind, select, events {{count, plural, one {# evento esiste già} other {# eventi esistono già}}} tasks {{count, plural, one {# attività esiste già} other {# attività esistono già}}} contacts {{count, plural, one {# contatto esiste già} other {# contatti esistono già}}} other {{count, plural, one {# nota esiste già} other {# note esistono già}}}}",
+    "foundIn": "{count, plural, one {# evento trovato} other {# eventi trovati}} in {provider, select, google {{sources, plural, one {# calendario Google} other {# calendari Google}}} microsoft {{sources, plural, one {# calendario Outlook} other {# calendari Outlook}}} other {{sources} file}}",
+    "perFile": "Crea un calendario per ogni file",
+    "untitledEvent": "Evento senza titolo",
+    "untitledTask": "Attività senza titolo",
+    "unnamedContact": "Contatto senza nome",
+    "due": "Scadenza: {date}",
+    "googleAccess": "Dopo l’importazione SilentSuite non mantiene alcun accesso al tuo account Google. Google continua a mostrare l’autorizzazione finché non la rimuovi in <settings>connessioni di terze parti</settings>.",
+    "microsoftAccess": "Per Outlook.com e Microsoft 365. Per un account aziendale o scolastico potrebbe servire prima l’approvazione di SilentSuite da parte dell’amministratore della tua organizzazione. Dopo l’importazione SilentSuite non mantiene alcun accesso al tuo account Microsoft. Microsoft continua a mostrare l’autorizzazione finché non la rimuovi in <personal>autorizzazioni delle app</personal> (account personali) o <work>Le mie app</work> (azienda o scuola)."
   },
   "ImportNotes": {
     "title": "Note",

@@ -162,7 +162,7 @@ describe('Microsoft calendar import: projection, interrupt, retry, re-import', (
     renderWithIntl(<CalendarImport onImportComplete={onImportComplete} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' }))
-    expect(await screen.findByText('3 events found')).toBeInTheDocument()
+    expect(await screen.findByText('3 events found in 2 Outlook calendars')).toBeInTheDocument()
     expect(lastRead!.unreadable).toBe(0)
 
     // The master was read again with both relationships selected and the exceptions expanded,

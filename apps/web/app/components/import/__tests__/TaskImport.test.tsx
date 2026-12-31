@@ -254,7 +254,7 @@ describe('TaskImport says what a Todoist file loses', () => {
 
   it('shows a due time as a readable date', async () => {
     await preview('2027-01-12 09:30')
-    expect(screen.getByText('Due 2027-01-12 09:30')).toBeInTheDocument()
+    expect(screen.getByText('Due: 2027-01-12 09:30')).toBeInTheDocument()
   })
 
   it.each(['', '2026-12-05', '2026-12-05 14:30', 'Oct 15 2026', '15 Oct 2026', 'October 15, 2026'])('stays quiet when the date "%s" is kept', async date => {
@@ -583,7 +583,7 @@ describe('TaskImport importing the same file again', () => {
   const sent = () => mocks.importTasks.mock.calls.at(-1)![0] as (NewTask & { uid: string })[]
 
   async function skipMatches(count: number) {
-    const dialog = within(await screen.findByRole('dialog', { name: `${count} matches` }))
+    const dialog = within(await screen.findByRole('dialog', { name: `${count} tasks already exist` }))
     expect(dialog.getByRole('radio', { name: /^Skip/ })).toBeChecked()
     fireEvent.click(dialog.getByRole('button', { name: 'Continue' }))
   }
@@ -593,7 +593,7 @@ describe('TaskImport importing the same file again', () => {
   it('cancels the whole import, asks again with Skip selected and gives only copies new UIDs', async () => {
     mocks.readCollectionUids.mockResolvedValueOnce(new Set(['a'])).mockResolvedValueOnce(new Set(['a']))
     await importFile(mixed(), 2)
-    const dialog = within(await screen.findByRole('dialog', { name: '1 match' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '1 task already exists' }))
     fireEvent.click(dialog.getByRole('radio', { name: /^Update/ }))
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Import 2 tasks' }))

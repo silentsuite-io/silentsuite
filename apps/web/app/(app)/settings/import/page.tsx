@@ -132,7 +132,7 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
             </p>
             <div className="space-y-1">
               {section.rows.map((row) => {
-                            const canDelete = section.rows.length > 1 && canDeleteCollection(row)
+                const canDelete = section.rows.length > 1 && canDeleteCollection(row)
                 return (
                   <div key={row.id} className="flex flex-col gap-2 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 sm:flex-row sm:items-center">
                     <div className="min-w-0 flex-1">

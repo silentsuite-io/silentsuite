@@ -2983,7 +2983,16 @@
     "reviewDestination": "Review the destination before importing. You can delete or clear calendars later from this page.",
     "separateHint": "Best when exports came from separate calendars.",
     "singleHint": "Use this for split files from the same calendar.",
-    "invalidEvent": "This event has an invalid or undefined time zone, or invalid calendar data."
+    "invalidEvent": "This event has an invalid or undefined time zone, or invalid calendar data.",
+    "exists": "{kind, select, events {{count, plural, one {# event already exists} other {# events already exist}}} tasks {{count, plural, one {# task already exists} other {# tasks already exist}}} contacts {{count, plural, one {# contact already exists} other {# contacts already exist}}} other {{count, plural, one {# note already exists} other {# notes already exist}}}}",
+    "foundIn": "{count, plural, one {# event} other {# events}} found in {provider, select, google {{sources, plural, one {# Google calendar} other {# Google calendars}}} microsoft {{sources, plural, one {# Outlook calendar} other {# Outlook calendars}}} other {{sources, plural, one {# file} other {# files}}}}",
+    "perFile": "Create one calendar per file",
+    "untitledEvent": "Untitled Event",
+    "untitledTask": "Untitled Task",
+    "unnamedContact": "Unnamed Contact",
+    "due": "Due: {date}",
+    "googleAccess": "After the import, SilentSuite keeps no access to your Google account. Google still lists the permission until you remove it under <settings>third-party connections</settings>.",
+    "microsoftAccess": "For Outlook.com and Microsoft 365. A work or school account may need your organization's administrator to approve SilentSuite first. After the import, SilentSuite keeps no access to your Microsoft account. Microsoft still lists the permission until you remove it under <personal>app permissions</personal> (personal accounts) or <work>My Apps</work> (work or school)."
   },
   "ImportNotes": {
     "title": "Notes",

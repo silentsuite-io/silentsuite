@@ -754,7 +754,7 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
         target: { files: [ics('Work', ['Already here']), ics('Home', ['New'])] },
       })
       fireEvent.click(await screen.findByRole('button', { name: 'Import into 2 calendars' }))
-      await screen.findByText('1 match')
+      await screen.findByText('1 event already exists')
       expect(account.created).toHaveLength(0)
       fireEvent.click(screen.getByText('Continue'))
       await screen.findByText('1 event imported')

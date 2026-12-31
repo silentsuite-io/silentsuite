@@ -222,7 +222,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
   }, [])
   const [todoWarning, setTodoWarning] = useState<string | null>(null)
   const [providerNotice, setProviderNotice] = useState<string | null>(null)
-  const { ask, dialog } = useImportChoice()
+  const { ask, dialog } = useImportChoice('events')
   const [epoch] = useState(getAccountEpoch)
   const [isImporting, setIsImporting] = useState(false)
   const [importedCount, setImportedCount] = useState<number | null>(null)
@@ -629,7 +629,11 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
           <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/50 p-3">
             <div>
               <p className="text-sm font-medium text-[rgb(var(--foreground))]">
-                {text('eventsFound', { count: totalEvents })}
+                {picker ? picker('eventsFound', { count: totalEvents }) : f('foundIn', {
+                  count: totalEvents, sources: groups.length,
+                  provider: groups[0]?.provider && groups.every((group) => group.provider === groups[0]!.provider)
+                    ? groups[0].provider.toLowerCase() : 'file',
+                })}
               </p>
               {!guided && <p className="mt-1 text-xs text-[rgb(var(--muted))]">
                 {f('reviewDestination')}
@@ -670,7 +674,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
                       : 'border-[rgb(var(--border))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]'
                   }`}
                 >
-                  <span className="block font-medium">{text('separate')}</span>
+                  <span className="block font-medium">{picker ? picker('separate') : f('perFile')}</span>
                   {!guided && <span className="mt-0.5 block text-xs opacity-80">{f('separateHint')}</span>}
                 </button>
                 <button
@@ -718,7 +722,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
               <div className="max-h-60 space-y-1 overflow-y-auto rounded-lg bg-[rgb(var(--background))]/70 p-2">
                 {previewEvents.slice(0, 10).map(({ event, group }, i) => (
                   <div key={`${group.id}-${i}`} className="rounded-md px-3 py-2 text-sm hover:bg-[rgb(var(--surface))]">
-                    <p className="text-[rgb(var(--foreground))]">{event.summary || text('noTitle')}</p>
+                    <p className="text-[rgb(var(--foreground))]">{event.summary || (picker ? picker('noTitle') : f('untitledEvent'))}</p>
                     {event.importError && <p className="text-sm text-red-600 dark:text-red-400">{f('invalidEvent')}</p>}
                     <p className="text-xs text-[rgb(var(--muted))]">
                       {formatEventPreviewDate(f, locale, event.dtstart, event.dtstartParams?.['TZID'])}

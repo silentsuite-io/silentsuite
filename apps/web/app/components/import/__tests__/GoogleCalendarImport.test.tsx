@@ -195,7 +195,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     renderWithIntl(<CalendarImport onImportComplete={onImportComplete} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    expect(await screen.findByText('3 events found')).toBeInTheDocument()
+    expect(await screen.findByText('3 events found in 2 Google calendars')).toBeInTheDocument()
 
     // Run 1: Personal is saved, Team (with the series) fails before anything is applied.
     fireEvent.click(screen.getByRole('button', { name: 'Import into 2 calendars' }))
@@ -294,7 +294,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     const written = installCalendarAccount(['offline-before-apply'])
     renderWithIntl(<CalendarImport onImportComplete={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    await screen.findByText('3 events found')
+    await screen.findByText('3 events found in 2 Google calendars')
     fireEvent.click(screen.getByRole('button', { name: 'Import into 2 calendars' }))
     await screen.findByText(/None of the 3 events were saved|Imported 0 of 3 events/)
 

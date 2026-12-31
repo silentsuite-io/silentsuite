@@ -3,13 +3,16 @@
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useGuidePicker } from './GuidePicker'
 import { ModalDialog } from '../modal-dialog'
 
 export type ImportChoice = 'skip' | 'add' | 'update'
 const options = ['skip', 'add', 'update'] as const
 
-export function useImportChoice() {
+export function useImportChoice(kind: 'events' | 'contacts' | 'tasks' | 'notes') {
   const t = useTranslations('GuidePicker')
+  const f = useTranslations('ImportForms')
+  const guided = useGuidePicker() !== null
   const name = useId()
   const [notice, setNotice] = useState<string>()
   const [updateDetail, setUpdateDetail] = useState<string>()
@@ -42,7 +45,7 @@ export function useImportChoice() {
   }
 
   const dialog = matches > 0 && createPortal(
-    <ModalDialog title={t('matches', { count: matches })} description={t('matchHelp')} closeOnEscape closeOnBackdrop
+    <ModalDialog title={guided ? t('matches', { count: matches }) : f('exists', { kind, count: matches })} description={t('matchHelp')} closeOnEscape closeOnBackdrop
       onClose={() => finish(null)} className="max-h-[90dvh] overflow-y-auto">
       {notice && <p className="mt-3 text-sm">{notice}</p>}
       <fieldset className="mt-4 space-y-2">

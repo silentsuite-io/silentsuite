@@ -33,7 +33,7 @@ export default function NoteImport() {
   const mounted = useRef(false)
   const epoch = useRef(getAccountEpoch()).current
   const current = () => mounted.current && isCurrentAccountEpoch(epoch)
-  const { ask, dialog } = useImportChoice()
+  const { ask, dialog } = useImportChoice('notes')
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
