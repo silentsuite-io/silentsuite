@@ -8,6 +8,7 @@ import { AndroidDrawer } from '@/app/components/android-drawer'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { readReferralExperiment } from '@/app/lib/hosted-referrals'
 import type { AppLocale } from '@/i18n/locale'
@@ -55,6 +56,7 @@ beforeEach(() => {
   vi.restoreAllMocks()
   useEtebaseStore.setState({ account: {} as NonNullable<ReturnType<typeof useEtebaseStore.getState>['account']> })
   localStorage.clear()
+  usePreferencesStore.setState({ showCalendarControls: false, holidayCountry: null, holidayRegion: null })
   useExperimentalStore.setState({ hydrated: false, planningAccounts: [], planningDispositions: {}, planningDurations: {}, contactsMapModes: {} })
   calls.reconcile.mockReset()
   calls.refreshNotebooks.mockReset().mockResolvedValue(undefined)
@@ -373,6 +375,19 @@ it('offers public holidays in Experimental and starts with no country selected',
   expect(screen.getByRole('option', { name: 'Метрополия без Эльзаса и Мозеля' })).toBeVisible()
   fireEvent.change(country, { target: { value: '' } })
   expect(screen.queryByText(/^Ближайший праздник:/)).toBeNull()
+})
+
+it('keeps Calendar controls behind a Settings switch that starts off', () => {
+  renderSettings('en')
+  const toggle = screen.getByRole('switch', { name: 'Show view and holiday controls on Calendar' })
+  expect(toggle).not.toBeChecked()
+  expect(screen.getByText('Adds view buttons and the holiday country choice above the calendar on this device.')).toBeVisible()
+  fireEvent.click(toggle)
+  expect(toggle).toBeChecked()
+  expect(usePreferencesStore.getState().showCalendarControls).toBe(true)
+  fireEvent.click(toggle)
+  expect(toggle).not.toBeChecked()
+  expect(usePreferencesStore.getState().showCalendarControls).toBe(false)
 })
 
 it('shows the end of published dates and clears it on a country change', async () => {
