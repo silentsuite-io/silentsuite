@@ -22,7 +22,14 @@ import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
+import io.silentsuite.sync.ui.importlocal.DuplicateChoice
+import io.silentsuite.sync.ui.importlocal.GuideFileAccess
+import io.silentsuite.sync.ui.importlocal.GuideImport
+import io.silentsuite.sync.ui.importlocal.ImportResult
+import io.silentsuite.sync.ui.importlocal.importFileEntries
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -83,6 +90,24 @@ class RustSyncProcessBoundaryRuntimeTest {
                     assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync(rust = false))
                     side.changeOnThePhone()
                 }
+                if (case == Case.DOWNLOAD_KOTLIN) {
+                    val destination = fixture.newCollection(Constants.ETEBASE_TYPE_CALENDAR)
+                    saved.putString("importCalendar", destination.uid)
+                    fixture.refreshCollections(account, settings)
+                    LocalCalendar.create(account, provider, synchronized(cache) {
+                        cache.collectionGet(fixture.server.collectionManager, destination.uid)
+                    })
+                    val importing = Side(fixture, provider, account, destination.uid)
+                    val written = CountDownLatch(1)
+                    syncs += thread(isDaemon = true, name = "import") {
+                        importing.importPair {
+                            written.countDown()
+                            CountDownLatch(1).await()
+                        }
+                    }
+                    assertTrue(written.await(60, TimeUnit.SECONDS))
+                    assertTrue(importing.rows().single().waits)
+                }
                 val reached = CountDownLatch(1)
                 val hold = if (!case.uploading) null else
                     // The server has the upload. The phone never sees the answer.
@@ -116,6 +141,23 @@ class RustSyncProcessBoundaryRuntimeTest {
         try {
             fixture.fake.load(serverFile.readBytes())
             withCalendars { provider ->
+                val importing = Side(fixture, provider, accounts.getValue(Case.DOWNLOAD_KOTLIN),
+                    checkNotNull(state.getString("importCalendar", null)))
+                assertTrue(importing.rows().single().waits)
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, importing.sync(rust = false))
+                assertEquals(1, importing.result().second.size)
+                val retry = importing.importPair()
+                assertEquals(1L, retry.skipped)
+                assertEquals(1L, retry.added)
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, importing.sync(rust = true))
+                val expected = listOf("Imported first", "Imported second")
+                assertEquals(expected, importing.rows().map { it.title }.sorted())
+                assertTrue(importing.rows().none { it.waits })
+                // An upload can skip listing. Its own revision advances the cursor on the next sync.
+                val sent = fixture.fake.uploadSizes.size
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, importing.sync(rust = true))
+                assertEquals(sent, fixture.fake.uploadSizes.size)
+                assertEquals(expected to expected, importing.result())
                 val results = Case.entries.associateWith { case ->
                     val side = Side(fixture, provider, accounts.getValue(case), state.getString("${case.name}.calendar", null)!!)
                     // One more edit, so that the next sync also has something of its own to send.
@@ -154,6 +196,18 @@ class RustSyncProcessBoundaryRuntimeTest {
         private val account: Account, private val uid: String) {
         private val settings = AccountSettings(context, account)
         private val calendar = checkNotNull(LocalCalendar.findByName(account, provider, LocalCalendar.Factory, uid))
+
+        fun importPair(afterFirst: () -> Unit = {}) = runBlocking {
+            val generation = checkNotNull(AccountManager.get(context).getUserData(account, AccountSettings.KEY_CREATION_ID))
+            val identity = CollectionLifecycleIdentity.existing(account, generation, uid, Constants.ETEBASE_TYPE_CALENDAR)
+            val target = GuideImport.Target(uid, "Personal", calendar.id.toString(), false)
+            val text = event("Imported first").substringBefore("END:VCALENDAR") +
+                "BEGIN:VEVENT" + event("Imported second").substringAfter("BEGIN:VEVENT")
+            text.byteInputStream().reader().use {
+                importFileEntries(context, identity, null, it, ImportResult(), { DuplicateChoice.SKIP },
+                    { done, _ -> if (done == 1) afterFirst() }, guide = GuideFileAccess(target, { true }, { true }))
+            }
+        }
 
         fun perform() = CalendarSyncManager(context, account, settings, Bundle(), CalendarContract.AUTHORITY, SyncResult(),
             calendar, fixture.fake.baseUrl.toHttpUrl()).use { it.performSync() }

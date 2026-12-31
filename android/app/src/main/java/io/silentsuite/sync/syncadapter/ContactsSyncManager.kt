@@ -546,8 +546,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 listedUnusableIds += local.id!!
         }
 
-        if (retrying(item) && local != null && isDirty(local)) {
-            if (discardsLocalChanges()) throw InvalidRemoteItem()
+        if (retrying(item) && !discardsLocalChanges() && local != null && isDirty(local)) {
             when {
                 local is LocalContact && (item.isDeleted || contact?.group == false) -> {
                     if (!item.isDeleted && local.eTag == item.etag) return
@@ -579,6 +578,8 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         }
 
         if (contact != null) {
+            if (!replaying && local == null && !contact.group)
+                stageGroupsForRestoredContact(item, contact)
             processContact(item, contact, local)
         } else {
             if (local != null) {
@@ -592,6 +593,24 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
             } else {
                 Logger.log.warning("Tried deleting a non-existent local contact resource")
             }
+        }
+    }
+
+    // A restored contact gets a new raw ID. An incremental page omits unchanged groups.
+    // Stage before inserting so a stopped download can retry the same membership merge.
+    private fun stageGroupsForRestoredContact(item: Item, contact: Contact) {
+        val uid = contact.uid ?: return
+        val collection = cachedCollection.col.uid
+        if (synchronized(etebaseLocalCache) { etebaseLocalCache.itemEtag(itemMgr, collection, item.uid) } == null)
+            return
+        for (group in localAddressBook().findAllGroups()) {
+            val file = group.fileName ?: continue
+            val revision = group.eTag ?: continue
+            val cached = synchronized(etebaseLocalCache) { etebaseLocalCache.itemGet(itemMgr, collection, file) } ?: continue
+            if (cached.item.isDeleted || cached.item.etag != revision) continue
+            val card = Contact.fromReader(StringReader(cached.content), null).singleOrNull() ?: continue
+            if (card.group && uid in card.members && !group.hasStagedMembers())
+                group.stagePendingMembers(card, fromCache = true)
         }
     }
 

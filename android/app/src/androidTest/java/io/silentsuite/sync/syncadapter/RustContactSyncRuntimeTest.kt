@@ -30,6 +30,14 @@ import io.silentsuite.sync.resource.LocalAddress
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalContact
 import io.silentsuite.sync.resource.LocalGroup
+import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
+import io.silentsuite.sync.ui.importlocal.DuplicateChoice
+import io.silentsuite.sync.ui.importlocal.GuideFileAccess
+import io.silentsuite.sync.ui.importlocal.GuideImport
+import io.silentsuite.sync.ui.importlocal.ImportResult
+import io.silentsuite.sync.ui.importlocal.importFileEntries
+import io.silentsuite.sync.ui.importlocal.importGeneration
+import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -130,6 +138,7 @@ class RustContactSyncRuntimeTest {
     }
 
     @Test fun contactsLabelsAndGroupsTravelBothWaysTheSame() {
+        aRestoredContactRejoinsUnchangedGroups()
         twoBooksConvergeAfterConcurrentChanges()
         fake.itemPageSize = 3
         val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home,Work", "TEL;TYPE=cell:+15550100"), card("Grace"),
@@ -143,6 +152,7 @@ class RustContactSyncRuntimeTest {
 
         for (side in listOf(kotlin, rust)) {
             side.renameGroup("Work", "Office")
+            side.checkRetainedLabel()
             side.leave("Grace", "Team")
             side.insert("New", "Home")
             side.join("New", "Team")
@@ -555,6 +565,32 @@ class RustContactSyncRuntimeTest {
         }
     }
 
+    private fun aRestoredContactRejoinsUnchangedGroups() {
+        for (side in pair(card("Ada"), card("Grace"), group("Team", "Ada", "Grace"), group("Other", "Ada")).toList()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+            val manager = fixture.items(side.remote)
+            // Keep a live snapshot, as an editor that was offline during deletion would.
+            val original = fake.itemUids(side.remote.uid).map { manager.fetch(it) }.single {
+                name(String(it.content, Charsets.UTF_8)) == "Ada"
+            }
+            side.removeOnServer("Ada")
+            val removed = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, removed.outcome)
+            assertFalse(removed.rows.any { name(it.text) == "Ada" })
+            manager.batch(arrayOf(original.apply { setContent(card("Ada", "NOTE:Back")) }))
+            val restored = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
+            assertTrue(restored.rows.any { "NOTE:Back" in it.text })
+            for (group in listOf("Team", "Other")) {
+                val members = restored.rows.single { name(it.text) == group }.text.lines().filter { it.startsWith("MEMBER:") }
+                assertTrue("MEMBER:Ada" in restored.members(group))
+                assertEquals(group, restored.members(group), members)
+            }
+            assertTrue(restored.sent.isEmpty())
+            assertTrue(side.sync().sent.isEmpty())
+        }
+    }
+
     @Test fun aReadOnlyAddressBookGetsTheServersContactsBack() {
         val (kotlin, rust) = pair(card("Changed", "CATEGORIES:Home"), card("Removed"), group("Team", "Changed"))
         val before = both(kotlin, rust)
@@ -573,9 +609,27 @@ class RustContactSyncRuntimeTest {
         fun contacts(result: Result) = result.rows.filterNot { "KIND:group" in it.text }
         assertEquals(contacts(before), contacts(after))
         assertTrue(after.rows.none { it.pending || it.deleted })
+        for (side in listOf(kotlin, rust)) {
+            fake.setAccessLevel(side.remote.uid, 1L)
+            side.changeOnServer("Changed") { "not a vCard" }
+            fake.setAccessLevel(side.remote.uid, 0L)
+            assertEquals(1, side.sync().failed)
+            side.edit("Changed") { note = "Local" }
+            fake.setAccessLevel(side.remote.uid, 1L)
+            side.changeOnServer(null) { card("Changed", "NOTE:Owner") }
+            fake.setAccessLevel(side.remote.uid, 0L)
+            val repaired = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+            assertTrue(repaired.sent.isEmpty())
+            assertTrue(repaired.rows.any { "NOTE:Owner" in it.text })
+            assertTrue(repaired.rows.none { it.pending || it.deleted })
+        }
     }
 
     @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
+        val existing = pair(card("Ada"), card("Grace"), group("Team", "Grace")).first
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, existing.sync().outcome)
+        existing.checkImportedMemberships()
         val (kotlin, rust) = pair()
         both(kotlin, rust)
         val names = (10..42).map { "Contact $it" }
@@ -789,6 +843,43 @@ class RustContactSyncRuntimeTest {
                 put(Groups.ACCOUNT_TYPE, book.androidAccount.type)
                 put(Groups.TITLE, title)
             }))
+        }
+
+        fun checkImportedMemberships() = runBlocking {
+            val generation = checkNotNull(AccountManager.get(context).getUserData(account, AccountSettings.KEY_CREATION_ID))
+            val identity = CollectionLifecycleIdentity.existing(account, generation, remote.uid, Constants.ETEBASE_TYPE_ADDRESS_BOOK)
+            val target = GuideImport.Target(remote.uid, "Personal", checkNotNull(book.importGeneration(context)), false)
+            suspend fun importCards(text: String, choice: DuplicateChoice) = text.byteInputStream().reader().use {
+                importFileEntries(context, identity, null, it, ImportResult(), { choice }, { _, _ -> },
+                    guide = GuideFileAccess(target, { true }, { true }))
+            }
+            val grace = id("Grace")
+            val originalGroup = groupId("Team")
+            val missing = group("Team", "Ada", "Missing")
+            for (choice in listOf(DuplicateChoice.UPDATE, DuplicateChoice.COPY)) {
+                val refused = importCards(missing, choice)
+                assertEquals(1L, refused.failed)
+                assertFalse(refused.changed)
+                assertEquals(listOf(grace), book.findGroupById(originalGroup).getMembers())
+            }
+            val incomplete = importCards(group("New", "Ada", "Missing"), DuplicateChoice.SKIP)
+            assertEquals(1L, incomplete.failed)
+            assertFalse(incomplete.changed)
+            val copied = importCards(group("Team", "Ada") + card("Ada", "NOTE:New member"), DuplicateChoice.COPY)
+            assertEquals(2L, copied.added)
+            val member = book.findAllContacts().single { it.contact?.note == "New member" }
+            val copy = book.findAll().filterIsInstance<LocalGroup>().single { it.id != originalGroup }
+            assertEquals(listOf(checkNotNull(member.id)), copy.getMembers())
+            assertEquals(listOf(grace), book.findGroupById(originalGroup).getMembers())
+        }
+
+        fun checkRetainedLabel() {
+            try {
+                assertTrue(book.hasPendingLabelEdits())
+                assertTrue(book.keepUnsentChanges(context))
+            } finally {
+                cancelUnsentChanges(context)
+            }
         }
 
         fun checkPendingRepair(title: String) {
