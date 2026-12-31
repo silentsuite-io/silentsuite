@@ -9,6 +9,8 @@ import io.silentsuite.sync.ui.appDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import net.fortuna.ical4j.model.Parameter
+import net.fortuna.ical4j.model.parameter.RelType
 import java.util.UUID
 import kotlin.coroutines.resume
 
@@ -75,10 +77,36 @@ internal class ImportDuplicates private constructor(
             .mapValues { UUID.randomUUID().toString() }
     else emptyMap()
 
+    private val children = mutableMapOf<String, MutableList<Int>>()
+    private val waiting = mutableMapOf<Int, Int>()
+    private val ready = ArrayDeque<Int>()
+
     fun remapTaskLinks(tasks: List<Task>) {
         if (copies.isEmpty()) return
-        for (task in tasks) for (link in task.relatedTo)
-            copies[link.value]?.let { link.value = it }
+        for ((index, task) in tasks.withIndex()) for (link in task.relatedTo) {
+            val copy = copies[link.value] ?: continue
+            link.value = copy
+            val relation = link.getParameter<RelType>(Parameter.RELTYPE)
+            if (relation == null || relation == RelType.PARENT) {
+                children.getOrPut(copy) { mutableListOf() }.add(index)
+                waiting[index] = waiting.getOrDefault(index, 0) + 1
+            }
+        }
+    }
+
+    // Only a successful provider write releases the children of a copied parent.
+    // Failed parents and cycles leave their dependents unwritten, even in a deep tree.
+    fun writeOrder(indices: IntRange): Sequence<Int> = sequence {
+        for (index in indices) if (index !in waiting) yield(index)
+        while (ready.isNotEmpty()) yield(ready.removeFirst())
+    }
+
+    fun written(uid: String) {
+        for (index in children.remove(uid).orEmpty()) {
+            val remaining = waiting.getValue(index) - 1
+            waiting[index] = remaining
+            if (remaining == 0) ready.addLast(index)
+        }
     }
 
     private val seen = mutableSetOf<String>()

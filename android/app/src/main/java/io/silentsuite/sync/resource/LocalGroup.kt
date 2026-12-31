@@ -378,7 +378,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
      * Stores the server's member list of [server] as pending, without touching this group's title,
      * content or dirty flag, so a local edit of the group is kept while the server's members are merged.
      */
-    fun stagePendingMembers(server: Contact) {
+    fun stagePendingMembers(server: Contact, fromCache: Boolean = false) {
         val values = ContentValues(1)
         val members = Parcel.obtain()
         try {
@@ -388,7 +388,12 @@ class LocalGroup : AndroidGroup, LocalAddress {
             members.recycle()
         }
         at.bitfire.vcard4android.checkProviderRow(values)
-        addressBook.provider!!.update(groupSyncUri(), values, null, null)
+        if (fromCache) {
+            val (where, args) = cleanSelection()
+            if (addressBook.requireProvider().update(addressBook.groupsSyncUri(), values,
+                    "$where AND $COLUMN_PENDING_MEMBERS IS NULL", args) != 1)
+                throw java.io.IOException("The group changed during contact restoration")
+        } else addressBook.provider!!.update(groupSyncUri(), values, null, null)
     }
 
     /**
