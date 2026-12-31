@@ -129,7 +129,37 @@ class RustSyncRuntimeTest {
         assertEquals(setOf("Good", "Repaired"), fixed.rows.map { it.title }.toSet())
     }
 
+    private fun aDeletedUnreadableSeriesKeepsThePhoneEditOnce() {
+        for (side in ownCalendars(weekly("Weekly")).toList()) {
+            side.upload()
+            side.changeOccurrence("Weekly", 1) { put(Events.TITLE, "Exception") }
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.upload().outcome)
+            side.onServer("Weekly") { setContent("not a calendar") }
+            assertEquals(1, side.upload(false).failed)
+            side.rename("Weekly", "Phone")
+            assertEquals(1, side.upload(false).failed)
+            side.onServer(null) { delete() }
+            val stopped = fixture.atLog("Detached pending conflict", 1, { throw InterruptedException() }) {
+                side.upload(false)
+            }
+            assertEquals(SyncManager.ProviderOutcome.CANCELLED, stopped.outcome)
+            assertEquals(1, stopped.pendingCreates)
+            side.rust = !side.rust
+            val recovered = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, recovered.outcome)
+            assertEquals(0, recovered.failed)
+            assertEquals(listOf(1), recovered.sent)
+            assertEquals(2, recovered.server.size)
+            assertEquals(1, recovered.titles.count { it == null })
+            val copy = recovered.server.single { "RECURRENCE-ID" in it }
+            assertTrue("SUMMARY:Phone (conflict copy)" in copy)
+            assertTrue("SUMMARY:Exception (conflict copy)" in copy)
+            assertTrue(side.upload().sent.isEmpty())
+        }
+    }
+
     @Test fun aDeviceEditOfAFailedItemSurvivesTheRetry() {
+        aDeletedUnreadableSeriesKeepsThePhoneEditOnce()
         val (kotlin, rust) = ownCalendars(timed("Server"), timed("Other"), timed("Deleted"))
         upload(kotlin, rust)
         val sides = listOf(kotlin, rust)

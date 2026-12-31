@@ -214,6 +214,17 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         return keep
     }
 
+    override fun prepareFailedDeletion(item: Item) {
+        val local = localCollection!!.findByFilename(item.uid) ?: return
+        if (local.eTag == null || local.id?.let { localCalendar().hasPendingUpload(it) } != true) return
+        if (!item.verify()) return
+        SystemSyncPolicy.checkRun()
+        // The failed ID stays blocked until the deletion is cached. On restart
+        // the detached series is already under its reserved ID, exceptions included.
+        local.detachForRepair(item.uid) { uid -> reserveCreate(uid).uid }
+        Logger.log.info("Detached pending conflict")
+    }
+
     override fun hasLocalChange(item: Item): Boolean =
         localCollection!!.findByFilename(item.uid)?.id?.let { localCalendar().hasPendingUpload(it) } == true
 

@@ -453,7 +453,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
 
         fun fetch(stoken: String?): ItemListResponse = itemMgr.list(FetchOptions().stoken(stoken))
-        fun hasPendingChange(item: Item) = hasLocalChange(item).also {
+        fun hasPendingChange(item: Item) = pendingAfterDeletionRepair(item).also {
             // Rust can skip a pending tombstone without asking us to apply it.
             if (it && item.isDeleted) protectPending(item)
         }
@@ -610,9 +610,9 @@ constructor(protected val context: Context, protected val account: Account, prot
                 continue
 
             if (item.isDeleted && item.uid in blocked) {
-                // Only writable address books can detach the phone edit before applying a deletion.
+                // Address books handle the edit when applying the deletion.
                 if ((serviceType != CollectionInfo.Type.ADDRESS_BOOK || discardsLocalChanges()) &&
-                    hasLocalChange(item)) continue
+                    pendingAfterDeletionRepair(item)) continue
             } else if (item.isDeleted && (protectPending(item) || keepsLocalChange(item))) {
                 // Neither applied nor cached: the cached copy stays the base of the local change's upload.
                 continue
@@ -655,6 +655,16 @@ constructor(protected val context: Context, protected val account: Account, prot
         if (!protectPending(item)) persistItem(item)
         return true
     }
+
+    // Both listing engines skip a failed calendar tombstone while its original
+    // still has a pending edit. Preserve that edit before the skip decision.
+    private fun pendingAfterDeletionRepair(item: Item): Boolean {
+        if (item.isDeleted && retrying(item) && !discardsLocalChanges() && item.uid !in conditional.held)
+            prepareFailedDeletion(item)
+        return hasLocalChange(item)
+    }
+
+    protected open fun prepareFailedDeletion(item: Item) {}
 
     protected open fun hasLocalChange(item: Item): Boolean = false
 
