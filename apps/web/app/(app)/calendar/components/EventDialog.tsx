@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { Trash2, MapPin, Clock, AlignLeft, Repeat, Pencil, Bell, X, CalendarDays, Tag } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
+import { connectedEventErrorKey } from '@/app/lib/hosted-events/error-texts'
 import { LabelEditor } from '@/app/components/LabelEditor'
 import { useCalendarStore, type CalendarSaveError, type CalendarSaveOutcome, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
 import { changedSinceOpened } from '@/app/lib/changed-since-opened'
@@ -346,6 +347,7 @@ export function EventDialog({
   const t = useTranslations('Labels')
   const te = useTranslations('CalendarEditor')
   const connectedText = useTranslations('ConnectedStatus')
+  const connectedErrors = useTranslations('ConnectedEventErrors')
   const tr = useTranslations('CalendarEditorReminders')
   const locale = useLocale()
   const defaultReminder = usePreferencesStore((s) => s.defaultReminder)
@@ -1038,7 +1040,10 @@ export function EventDialog({
       if (isCurrentAccountEpoch(openedEpoch)) onClose()
     } catch (error) {
       if (!isConnected && !isConnectedId(selectedCalendarId)) throw error
-      if (isCurrentAccountEpoch(openedEpoch)) setSaveError(error instanceof Error ? error.message : te('couldNotSave'))
+      if (isCurrentAccountEpoch(openedEpoch)) {
+        const known = connectedEventErrorKey(error)
+        setSaveError(known ? connectedErrors(known) : locale === 'en' && error instanceof Error ? error.message : te('couldNotSave'))
+      }
     } finally {
       setSaving(false)
     }

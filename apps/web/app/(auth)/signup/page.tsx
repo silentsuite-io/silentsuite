@@ -320,14 +320,14 @@ const signupSchema = signupEmailSchema
   .and(z.object({
     password: z
       .string()
-      .min(8, 'Password must be at least 8 characters')
-      .regex(/[A-Z]/, 'Must contain an uppercase letter')
-      .regex(/[a-z]/, 'Must contain a lowercase letter')
-      .regex(/[0-9]/, 'Must contain a number'),
+      .min(8, 'min')
+      .regex(/[A-Z]/, 'needUpper')
+      .regex(/[a-z]/, 'needLower')
+      .regex(/[0-9]/, 'needNumber'),
     confirmPassword: z.string(),
   }))
   .refine((data) => data.password === data.confirmPassword, {
-    message: 'Passwords do not match',
+    message: 'mismatch',
     path: ['confirmPassword'],
   })
 
@@ -377,11 +377,12 @@ function describePaymentStartError(err: unknown, r: (key: 'paymentUnconfirmed' |
 // ---------------------------------------------------------------------------
 
 function PasswordStrength({ password }: { password: string }) {
+  const t = useTranslations('SignupPassword')
   const checks = [
-    { label: 'At least 8 characters', met: password.length >= 8 },
-    { label: 'Uppercase letter', met: /[A-Z]/.test(password) },
-    { label: 'Lowercase letter', met: /[a-z]/.test(password) },
-    { label: 'Number', met: /[0-9]/.test(password) },
+    { label: t('length'), met: password.length >= 8 },
+    { label: t('upper'), met: /[A-Z]/.test(password) },
+    { label: t('lower'), met: /[a-z]/.test(password) },
+    { label: t('number'), met: /[0-9]/.test(password) },
   ]
   const metCount = checks.filter((c) => c.met).length
 
@@ -523,6 +524,8 @@ function StepCreateAccount({
   onRememberDeviceChange: (value: boolean) => void
 }) {
   const t = useTranslations('Signup')
+  const pw = useTranslations('SignupPassword')
+  const p = useTranslations('SignupPayment')
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const submittingRef = useRef(false)
@@ -586,7 +589,7 @@ function StepCreateAccount({
           await onNext(needsPassword ? data : { email: data.email, confirmEmail: data.email, password: '', confirmPassword: '' }, owner)
         } catch (err: unknown) {
           if ((err as { name?: unknown } | null)?.name === 'AbortError' || isMfaLoginCancelled(err)) return
-          const message = err instanceof Error ? err.message : 'Account creation failed. Please try again.'
+          const message = err instanceof Error ? err.message : pw('failed')
           setSubmitError(message)
         } finally {
           submittingRef.current = false
@@ -632,7 +635,7 @@ function StepCreateAccount({
             htmlFor="confirmEmail"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Confirm email
+            {t('confirm')}
           </label>
           <Input
             id="confirmEmail"
@@ -644,7 +647,7 @@ function StepCreateAccount({
           />
           {errors.confirmEmail && (
             <p id="signup-confirm-email-error" role="alert" className="text-xs text-red-600 dark:text-red-400">
-              {errors.confirmEmail.message}
+              {errors.confirmEmail.type === 'custom' ? pw('emailMismatch') : t('invalid')}
             </p>
           )}
         </div>}
@@ -654,7 +657,7 @@ function StepCreateAccount({
             htmlFor="password"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Password
+            {t('password')}
           </label>
           <Input
             id="password"
@@ -665,7 +668,7 @@ function StepCreateAccount({
             className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))]"
           />
           {errors.password && (
-            <p id="signup-password-error" role="alert" className="text-xs text-red-600 dark:text-red-400">{errors.password.message}</p>
+            <p id="signup-password-error" role="alert" className="text-xs text-red-600 dark:text-red-400">{pw(errors.password.message as 'min')}</p>
           )}
           <PasswordStrength password={password} />
         </div>
@@ -675,7 +678,7 @@ function StepCreateAccount({
             htmlFor="confirmPassword"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Confirm password
+            {p('confirmPassword')}
           </label>
           <Input
             id="confirmPassword"
@@ -687,7 +690,7 @@ function StepCreateAccount({
           />
           {errors.confirmPassword && (
             <p id="signup-confirm-password-error" role="alert" className="text-xs text-red-600 dark:text-red-400">
-              {errors.confirmPassword.message}
+              {p('passwordMismatch')}
             </p>
           )}
         </div>
@@ -697,7 +700,7 @@ function StepCreateAccount({
             htmlFor="ownerPassword"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Installation password
+            {pw('installation')}
           </label>
           <Input
             id="ownerPassword"
@@ -709,7 +712,7 @@ function StepCreateAccount({
             className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))]"
           />
           <p id="signup-owner-password-hint" className="text-xs text-[rgb(var(--muted))]">
-            The password for this SilentSuite installation. It is separate from your account password.
+            {pw('installationHint')}
           </p>
         </div>}
 
@@ -787,7 +790,7 @@ function StepCreateAccount({
 
         <p className="flex items-center justify-center gap-1.5 text-xs text-[rgb(var(--muted))]">
           <KeyRound className="h-3 w-3 text-emerald-500" />
-          {needsPassword ? 'No phone number required. Just email and password.' : t('first')}
+          {needsPassword ? pw('noPhone') : t('first')}
         </p>
       </form>
 

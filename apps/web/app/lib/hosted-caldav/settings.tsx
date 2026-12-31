@@ -1,8 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { useTranslations } from 'next-intl'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useLocale, useTranslations } from 'next-intl'
 import { z } from 'zod'
+import { formatLocale } from '@/app/lib/date'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useHydratedNativeAccount } from '../calendar-session'
@@ -19,14 +20,8 @@ const primary = button + ' bg-[rgb(var(--primary-strong))] text-white'
 const field = button + ' mt-1 block w-full min-w-0 bg-[rgb(var(--background))]'
 const muted = 'text-sm text-[rgb(var(--muted))]'
 const candidate = z.object({ candidateId: identifier, label: z.string().min(1).max(256), rights })
-const discoveryMessages = {
-  login: 'The provider rejected your login. Check your username and app password.',
-  address: 'No CalDAV service found at this address. Check the address at your provider.',
-  private: 'Use a public CalDAV address. SilentSuite can’t connect to a private network.',
-  unsupported: 'This provider or address isn’t supported. Use a public HTTPS CalDAV address on port 443.',
-  unavailable: 'The provider didn’t return a usable response. Check the address or try again later.',
-  empty: 'No readable calendars found.',
-}
+const discoveryReasons = ['login', 'address', 'private', 'unsupported', 'unavailable', 'empty'] as const
+const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>
 const discovery = z.object({ reason: z.string().optional(), state: z.enum(['pending', 'failed', 'ready']), candidates: z.array(candidate).max(64) })
 const transition = z.object({ epoch: z.int().positive(), state: z.enum(['paused', 'initializing']) })
 type Choice = { candidateId: string; consent: 'read' | 'write' }
@@ -70,38 +65,31 @@ function AccountSetting() {
   </section>
 }
 
-const stateNames: Record<string, string> = {
-  initializing: 'Starting sync', active: 'Syncing', paused: 'Paused', expired: 'Expired',
-  unavailable: 'Unavailable', unauthorized: 'Sign in again', uncertain: 'Checking calendar', disconnecting: 'Disconnecting',
-}
+const STATES = ['initializing', 'active', 'paused', 'expired', 'unavailable', 'unauthorized', 'uncertain', 'disconnecting']
 
-function failure(error: unknown) {
+type Text = ReturnType<typeof useTranslations<'ConnectedSetup'>>
+
+function failure(error: unknown, t: Text) {
   const status = error instanceof HostedError ? error.status : 0
-  if (status === 401) return 'Sign in again to manage calendars.'
-  if (status === 403) return 'You don’t have access to make this change.'
-  if (status === 409) return 'The connection changed or already exists. Refresh and check your calendars.'
-  if (status === 413) return 'The calendar limit has been reached.'
-  if (status === 429 && error instanceof HostedError && error.retryAfter) {
-    const minutes = Math.ceil(error.retryAfter / 60)
-    return `Too many requests. Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`
-  }
-  if (status === 429) return 'Too many requests. Please try again later.'
-  if (status === 400) return 'Check the CalDAV address and login details.'
-  return 'Could not confirm the result. Check your connection and refresh.'
+  if (status === 429 && error instanceof HostedError && error.retryAfter) return t('wait', { count: Math.ceil(error.retryAfter / 60) })
+  return t(([400, 401, 403, 409, 413, 429] as const).includes(status as 400) ? `e${status as 400 | 401 | 403 | 409 | 413 | 429}` : 'eOther')
 }
 
 function IncompleteCalendar({ issue }: { issue: NonNullable<HostedSource['overflow']> }) {
+  const t = useTranslations('ConnectedSetup')
   return <div role="status" className="space-y-1 break-words">
-    <p>{issue.blocked ? 'Sync couldn’t update this calendar.' : 'Some events are missing. This copy is read-only.'}</p>
-    {issue.oversized > 0 && <p>{issue.oversized === 1 ? 'One file exceeds' : issue.oversized + ' files exceed'} the 1 MiB limit.</p>}
-    {issue.excess > 0 && <p>{issue.excess === 1 ? 'One file is' : issue.excess + ' files are'} over the 2,000-file limit.</p>}
-    {issue.fileLabel && <p>Check <bdi>{issue.fileLabel}</bdi> at your provider.</p>}
-    <p>Sharing is paused until a complete sync succeeds.</p>
+    <p>{t(issue.blocked ? 'blocked' : 'missing')}</p>
+    {issue.oversized > 0 && <p>{t('oversized', { count: issue.oversized })}</p>}
+    {issue.excess > 0 && <p>{t('excess', { count: issue.excess })}</p>}
+    {issue.fileLabel && <p>{t.rich('checkFile', { name: issue.fileLabel, b: bdi })}</p>}
+    <p>{t('sharingPaused')}</p>
   </div>
 }
 
 function Connections({ session }: { session: HostedSession }) {
   const t = useTranslations('ConnectedCalendars')
+  const s = useTranslations('ConnectedSetup')
+  const region = formatLocale(useLocale())
   const canWrite = useAuthStore((s) => s.canWrite())
   const [status, setStatus] = useState<Awaited<ReturnType<typeof listSources>>>()
   const [setup, setSetup] = useState<HostedSource | 'new'>()
@@ -126,9 +114,8 @@ function Connections({ session }: { session: HostedSession }) {
         const body = { epoch: source.epoch }
         if (action === 'disconnect') {
           const result = await scope.post(path, body, z.object({ state: z.enum(['disconnected', 'disconnecting']), unknown: z.boolean() }))
-          setMessage(result.state === 'disconnecting'
-            ? 'Disconnecting. Refresh in a minute to check the result.'
-            : result.unknown ? 'Disconnected. Check the provider for changes that may have gone through.' : 'Disconnected.')
+          setMessage(s(result.state === 'disconnecting' ? 'disconnectingWait'
+            : result.unknown ? 'disconnectedUnknown' : 'disconnected'))
         } else {
           await scope.post(path, body, transition)
         }
@@ -144,13 +131,13 @@ function Connections({ session }: { session: HostedSession }) {
       if (active.current === scope) {
         setStatus(undefined)
         setError(!action && caught instanceof HostedError && caught.status === 404
-          ? 'Connected calendars are unavailable on this server.' : failure(caught))
+          ? s('serverLacks') : failure(caught, s))
       }
     } finally {
       scope.close()
       if (active.current === scope) { active.current = null; setBusy(false) }
     }
-  }, [session])
+  }, [session, s])
 
   useEffect(() => {
     void load()
@@ -166,40 +153,38 @@ function Connections({ session }: { session: HostedSession }) {
     {status && !status.enabled && <p>{status.premiumRequired
       ? t('needsPremium') : t('unavailable')}{status.sources.length > 0 && <> {canWrite ? t('canDisconnect') : t('readOnly')}</>}</p>}
     {status?.sources.map((source) => {
-      const label = source.label || 'Calendar ' + source.sourceId.slice(0, 8)
+      const label = source.label || s('unnamed', { id: source.sourceId.slice(0, 8) })
       const paused = source.state === 'paused'
-      let state = stateNames[source.state] ?? 'Needs attention'
-      if (source.state === 'initializing' && source.progress) state = 'First sync in progress'
-      if (source.state === 'initializing' && source.syncIssue) state = 'Sync interrupted'
+      let state = STATES.includes(source.state) ? source.state as string : 'attention'
+      if (source.state === 'initializing' && source.progress) state = 'first'
+      if (source.state === 'initializing' && source.syncIssue) state = 'interrupted'
       return <div key={source.sourceId} className="space-y-2 border-t border-[rgb(var(--border))] pt-3">
         <p className="break-words font-medium"><bdi>{label}</bdi></p>
-        <p className={muted}>{!status.enabled ? 'Unavailable' : source.state === 'active' && source.stale ? 'Out of date' : state}
-          {source.lastSuccess && ' · Last synced ' + new Date(source.lastSuccess).toLocaleString()}
-          {source.pending > 0 && ' · ' + source.pending + ' pending'}
+        <p className={muted}>{s('state', { state: !status.enabled ? 'unavailable' : source.state === 'active' && source.stale ? 'stale' : state })}
+          {source.lastSuccess && ` · ${s('lastSynced', { date: new Date(source.lastSuccess).toLocaleString(region) })}`}
+          {source.pending > 0 && ` · ${s('pending', { count: source.pending })}`}
         </p>
         {status.enabled && !source.overflow && source.state === 'initializing' && <>
-          {source.progress && <p role="status">{source.progress.done} of {source.progress.total} calendar files checked. Refresh to see progress.</p>}
-          {source.syncIssue && <p>{source.syncIssue === 'unsupported'
-            ? 'Sync stopped because the calendar is too large or contains unsupported data.'
-            : 'Couldn’t finish syncing with the provider.'}
-            {source.nextPoll && ' Next attempt after ' + new Date(source.nextPoll).toLocaleString() + '.'}
+          {source.progress && <p role="status">{s('progress', { done: source.progress.done, total: source.progress.total })}</p>}
+          {source.syncIssue && <p>{s(source.syncIssue === 'unsupported' ? 'tooLarge' : 'notFinished')}
+            {source.nextPoll && ` ${s('nextAttempt', { date: new Date(source.nextPoll).toLocaleString(region) })}`}
           </p>}
         </>}
         {status.enabled && source.overflow && <IncompleteCalendar issue={source.overflow} />}
-        {source.atCapacity && <p>Change history is full. Disconnect and reconnect to make edits again.</p>}
+        {source.atCapacity && <p>{s('full')}</p>}
         {canWrite && (confirm === source ? <div className="space-y-2">
-          <p>Disconnect <bdi>{label}</bdi>? SilentSuite deletes this connection, its credentials and stored events. Events at your provider stay there. Pending edits may be lost.</p>
+          <p>{s.rich('confirmText', { name: label, b: bdi })}</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} onClick={() => setConfirm(undefined)}>Cancel</button>
-            <button type="button" className={primary} onClick={() => void load('disconnect', source)}>Confirm disconnect</button>
+            <button type="button" className={button} onClick={() => setConfirm(undefined)}>{s('cancel')}</button>
+            <button type="button" className={primary} onClick={() => void load('disconnect', source)}>{s('confirm')}</button>
           </div>
         </div> : <div className="flex flex-wrap gap-2">
           {status.enabled && (source.state === 'active' || source.state === 'initializing' || source.state === 'uncertain' || paused) &&
-            <button type="button" className={button} disabled={busy} onClick={() => void load(paused ? 'resume' : 'pause', source)}>{paused ? 'Resume' : 'Pause'}</button>}
+            <button type="button" className={button} disabled={busy} onClick={() => void load(paused ? 'resume' : 'pause', source)}>{s(paused ? 'resume' : 'pause')}</button>}
           {status.enabled && source.state !== 'disconnecting' && source.label && <button type="button" className={button} disabled={busy}
-            onClick={() => setSetup(source)}>Reauthorize</button>}
-          {source.state === 'disconnecting' ? <p role="status">Disconnecting. Refresh to check progress.</p> : (
-            <button type="button" className={button} disabled={busy} onClick={() => setConfirm(source)}>Disconnect</button>
+            onClick={() => setSetup(source)}>{s('reauthorize')}</button>}
+          {source.state === 'disconnecting' ? <p role="status">{s('disconnectingCheck')}</p> : (
+            <button type="button" className={button} disabled={busy} onClick={() => setConfirm(source)}>{s('disconnect')}</button>
           )}
         </div>)}
       </div>
@@ -218,6 +203,7 @@ function Connections({ session }: { session: HostedSession }) {
 function Connect({ session, target, remaining, done, cancel }: {
   session: HostedSession; target?: HostedSource; remaining: number; done: () => void; cancel: () => void
 }) {
+  const t = useTranslations('ConnectedSetup')
   const active = useRef<HostedScope | null>(null)
   const endpoint = useRef<HTMLInputElement>(null)
   const username = useRef<HTMLInputElement>(null)
@@ -261,24 +247,24 @@ function Connect({ session, target, remaining, done, cancel }: {
       }
       const url = endpoint.current!.value.trim()
       if (!/^https:\/\/[^/@?#\s\\]+(\/[^?#\s\\]*)?$/.test(url)) {
-        setError('Use an HTTPS CalDAV address without credentials or a query string.')
+        setError(t('https'))
         return
       }
       let parsed: URL
       try { parsed = new URL(url) } catch {
-        setError('Check the CalDAV address and port.')
+        setError(t('port'))
         return
       }
       const { hostname, port } = parsed
       if (['www.google.com', 'calendar.google.com', 'apidata.googleusercontent.com'].includes(hostname)) {
-        setError('Google Calendar needs Google sign-in. SilentSuite doesn’t support it here.')
+        setError(t('google'))
         return
       }
       if (!hostname.includes('.') || /^\d+\.\d+\.\d+\.\d+$/.test(hostname) || hostname.endsWith('.local')) {
-        setError('Use a public CalDAV hostname. Private networks and IP addresses aren’t supported.')
+        setError(t('publicHost'))
         return
       }
-      if (port) { setError(discoveryMessages.unsupported); return }
+      if (port) { setError(t('unsupported')); return }
       const pending = scope.post('/discover', {
         endpoint: url, username: username.current!.value, appPassword: password.current!.value, consent: true,
       }, z.object({ discoveryId: identifier }), 202)
@@ -289,24 +275,24 @@ function Connect({ session, target, remaining, done, cancel }: {
       while (Date.now() < deadline) {
         const result = await scope.post('/discovery', { discoveryId }, discovery)
         if (result.state === 'failed') {
-          const reason = result.reason
-          if (!reason || !Object.hasOwn(discoveryMessages, reason)) break
-          setError(discoveryMessages[reason as keyof typeof discoveryMessages])
+          const reason = discoveryReasons.find((known) => known === result.reason)
+          if (!reason) break
+          setError(t(reason))
           return
         }
         if (result.state === 'ready') {
           const candidates = result.candidates.filter((item) => item.rights.includes('read'))
-          if (!candidates.length) { setError('No readable calendars found.'); return }
+          if (!candidates.length) { setError(t('empty')); return }
           setReview({ discoveryId, candidates, selections: [], requestId: crypto.randomUUID() })
           return
         }
         await new Promise((resolve) => setTimeout(resolve, 3000))
         scope.assertCurrent()
       }
-      setError('Could not find calendars. Check your CalDAV address and app password.')
+      setError(t('notFound'))
     } catch (caught) {
       if (active.current === scope) setError(caught instanceof HostedError && caught.status === 404
-        ? 'This request expired. Cancel and start again.' : failure(caught))
+        ? t('expired') : failure(caught, t))
     } finally {
       scope.close()
       if (active.current === scope) { active.current = null; setBusy(false) }
@@ -315,31 +301,31 @@ function Connect({ session, target, remaining, done, cancel }: {
 
   const repeatedNames = review && new Set(review.candidates.map((item) => item.label)).size !== review.candidates.length
   return <form className="space-y-3 text-sm" autoComplete="off" onSubmit={submit}>
-    {target && <p className="font-medium">Reauthorize <bdi>{target.label}</bdi></p>}
+    {target && <p className="font-medium">{t.rich('reauthorizeName', { name: target.label ?? '', b: bdi })}</p>}
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {!review ? <>
-        <p>SilentSuite needs your CalDAV login to find calendars. Its server can read your login and the calendars you connect. These calendars have no end-to-end encryption.</p>
-        <p>Sync continues after sign-out until you pause or disconnect. Disconnecting leaves events at your provider.</p>
-        <label className="block">CalDAV address
+        <p>{t('needsLogin')}</p>
+        <p>{t('continues')}</p>
+        <label className="block">{t('fieldAddress')}
           <input ref={endpoint} className={field} type="url" required maxLength={1024} autoComplete="off"
             placeholder="https://calendar.example.com/" onChange={() => setConsent(false)} />
         </label>
-        <label className="block">Username
+        <label className="block">{t('fieldUser')}
           <input ref={username} className={field} required maxLength={1024} autoComplete="off" autoCapitalize="none"
             spellCheck={false} onChange={() => setConsent(false)} />
         </label>
-        <label className="block">App password
+        <label className="block">{t('fieldPassword')}
           <input ref={password} className={field} required type="password" maxLength={1024} autoComplete="new-password"
             onChange={() => setConsent(false)} />
         </label>
         <label className="flex items-start gap-2">
           <input className="mt-1" type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-          Send my login to SilentSuite to find calendars at this provider.
+          {t('consent')}
         </label>
       </> : <>
-        <p>{target ? 'Choose the same calendar to restart sync.' : 'Choose which calendars to sync.'} SilentSuite stores the login and selected calendars until you disconnect. Sync continues after sign-out.</p>
-        {repeatedNames && <p>Some calendars have the same name. Numbers show their order in this list. If you’re unsure, rename them at your provider and try again.</p>}
-        {!target && review.selections.length >= remaining && <p role="status">You can connect up to 8 calendars. Deselect one to choose another.</p>}
+        <p>{t(target ? 'same' : 'which')} {t('stores')}</p>
+        {repeatedNames && <p>{t('sameNames')}</p>}
+        {!target && review.selections.length >= remaining && <p role="status">{t('max')}</p>}
         {review.candidates.map(({ candidateId, label, rights }, index) => {
           const chosen = review.selections.find((item) => item.candidateId === candidateId)
           return <label key={candidateId} className="block break-words">{repeatedNames && (index + 1) + '. '}<bdi>{label}</bdi>
@@ -352,9 +338,9 @@ function Connect({ session, target, remaining, done, cancel }: {
                 setReview({ ...review, selections, requestId: crypto.randomUUID() })
                 setError('')
               }}>
-              <option value="">Don’t connect</option>
-              <option value="read">Read only</option>
-              {rights.some((right) => right !== 'read') && <option value="write">Allow changes at provider</option>}
+              <option value="">{t('dont')}</option>
+              <option value="read">{t('read')}</option>
+              {rights.some((right) => right !== 'read') && <option value="write">{t('write')}</option>}
             </select>
           </label>
         })}
@@ -363,9 +349,9 @@ function Connect({ session, target, remaining, done, cancel }: {
     {error && <p role="alert">{error}</p>}
     <div className="flex flex-wrap gap-2">
       <button className={primary} type="submit" disabled={busy || (review ? !review.selections.length : !consent)}>
-        {review ? busy ? 'Connecting…' : target ? 'Restart sync' : 'Connect selected calendars' : busy ? 'Finding calendars…' : 'Find calendars'}
+        {t(review ? busy ? 'connecting' : target ? 'restart' : 'connectSelected' : busy ? 'finding' : 'find')}
       </button>
-      <button type="button" className={button} disabled={busy && !!review} onClick={cancel}>Cancel</button>
+      <button type="button" className={button} disabled={busy && !!review} onClick={cancel}>{t('cancel')}</button>
     </div>
   </form>
 }

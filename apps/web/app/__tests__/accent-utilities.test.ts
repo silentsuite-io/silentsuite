@@ -20,7 +20,7 @@ const CLASSES = [
 // the opening tag of the element that carries the colours].
 const SUCCESS_SITES: [string, string][] = [
   ['app/(auth)/signup/page.tsx', "{p('cryptoConfirmed'"],
-  ['app/components/bitcoin-payment-panel.tsx', '{settledMessage}'],
+  ['app/components/bitcoin-payment-panel.tsx', '{settledMessage ??'],
   ['app/(app)/settings/import/page.tsx', '{toast.message}'],
   ['app/(app)/settings/mobile/page.tsx', "{t('now')}"],
   ['app/(auth)/signup/pending-payment/payment-recovery.tsx', '<Check className="h-5 w-5 shrink-0 text-success-600'],

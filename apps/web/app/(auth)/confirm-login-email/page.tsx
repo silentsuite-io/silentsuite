@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { confirmLoginEmailChange, type LoginEmailConfirmResult } from '@/app/lib/login-email-change'
@@ -17,29 +18,8 @@ function takeTokenFromFragment(): string | null {
   return token && token.trim() ? token.trim() : null
 }
 
-const DEVICE_NOTE = 'Phones and the desktop Bridge that are signed in keep syncing. They keep showing your old email. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account.'
-
-function contactLine(contactState: string): string {
-  switch (contactState) {
-    case 'applied':
-      return 'Billing emails now go to this address too.'
-    case 'pending':
-      return 'Billing emails move to this address once your current payment has finished.'
-    case 'legacy_hold':
-      return 'Billing emails and card receipts keep going to your previous address for now.'
-    default:
-      return 'Billing emails keep going to your previous contact address. You can change it in Settings.'
-  }
-}
-
-function refusedLine(reason: string | null): string {
-  if (reason === 'taken') return 'That address is already used by another account.'
-  if (reason === 'stale' || reason === 'superseded') return 'Your login email changed again after this link was sent. Request a new link if you still want this address.'
-  if (reason === 'credentials_changed') return 'Your password changed after this link was sent. Request a new link.'
-  return 'This change could not be made. Request a new link from Settings > Account.'
-}
-
 export default function ConfirmLoginEmailPage() {
+  const t = useTranslations('ConfirmLoginEmail')
   const tokenRef = useRef<string | null>(null)
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -69,27 +49,27 @@ export default function ConfirmLoginEmailPage() {
   } else if (result?.kind === 'done') {
     body = (
       <div role="status" className="space-y-2 text-sm text-[rgb(var(--foreground))]">
-        <p>Your login email is now <strong>{result.newLogin}</strong>. Use it next time you sign in.</p>
-        <p className="text-[rgb(var(--muted))]">{contactLine(result.contactState)}</p>
-        <p className="text-[rgb(var(--muted))]">{DEVICE_NOTE}</p>
-        <Link href="/" className="inline-block text-[rgb(var(--primary-text))] underline">Open SilentSuite</Link>
+        <p>{t.rich('done', { email: result.newLogin, b: (chunks) => <strong>{chunks}</strong> })}</p>
+        <p className="text-[rgb(var(--muted))]">{t('contact', { state: result.contactState })}</p>
+        <p className="text-[rgb(var(--muted))]">{t('device')}</p>
+        <Link href="/" className="inline-block text-[rgb(var(--primary-text))] underline">{t('open')}</Link>
       </div>
     )
   } else if (result?.kind === 'expired') {
-    body = <p role="alert" className="text-sm text-[rgb(var(--foreground))]">This link has expired or was already used. Request a new one from Settings &gt; Account.</p>
+    body = <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t('expired')}</p>
   } else if (result?.kind === 'refused') {
-    body = <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{refusedLine(result.reason)}</p>
+    body = <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t('refused', { reason: result.reason ?? 'none' })}</p>
   } else if (!tokenRef.current) {
-    body = <p role="alert" className="text-sm text-[rgb(var(--foreground))]">This link is incomplete. Open it again from the email, or request a new one from Settings &gt; Account.</p>
+    body = <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t('incomplete')}</p>
   } else {
     body = (
       <div className="space-y-3">
-        <p className="text-sm text-[rgb(var(--muted))]">Confirm to make this address your login email.</p>
+        <p className="text-sm text-[rgb(var(--muted))]">{t('intro')}</p>
         {result?.kind === 'try-again' && (
-          <p role="alert" className="text-sm text-[rgb(var(--foreground))]">We could not finish the change yet. Try again in a moment.</p>
+          <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t('tryAgain')}</p>
         )}
         {result?.kind === 'failed' && (
-          <p role="alert" className="text-sm text-[rgb(var(--foreground))]">Something went wrong. Try again in a moment.</p>
+          <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t('failed')}</p>
         )}
         <button
           type="button"
@@ -97,7 +77,7 @@ export default function ConfirmLoginEmailPage() {
           disabled={busy}
           className="w-full rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
         >
-          {busy ? 'Confirming...' : 'Confirm change'}
+          {t(busy ? 'confirming' : 'confirm')}
         </button>
       </div>
     )
@@ -105,7 +85,7 @@ export default function ConfirmLoginEmailPage() {
 
   return (
     <div className="mx-auto max-w-md space-y-4">
-      <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">Change login email</h2>
+      <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
       {body}
     </div>
   )
