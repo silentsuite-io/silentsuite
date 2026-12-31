@@ -71,6 +71,8 @@ type PendingShare = {
 
 type AddForm = { username: string; accessLevel: CollectionAccessLevel }
 
+const ADMIN_ACCESS = 1
+
 /** Member lists read at the same time, and the pause before a failed one is read again. */
 const MEMBER_READS = 3
 const MEMBER_RETRY_MS = 1000
@@ -111,6 +113,8 @@ export default function SharingSettingsPage() {
   const removeCollectionMember = useEtebaseStore((state) => state.removeCollectionMember)
   const modifyCollectionMemberAccess = useEtebaseStore((state) => state.modifyCollectionMemberAccess)
   const leaveCollection = useEtebaseStore((state) => state.leaveCollection)
+  const unavailableCollections = useEtebaseStore((state) => state.unavailableCollections)
+  const leaveUnavailableCollection = useEtebaseStore((state) => state.leaveUnavailableCollection)
 
   const [incomingInvitations, setIncomingInvitations] = useState<IncomingInvitationView[]>([])
   // Undefined until this account's first read finishes, null when the last read failed.
@@ -148,6 +152,8 @@ export default function SharingSettingsPage() {
     const cards: CollectionCard[] = []
     for (const type of COLLECTION_TYPES) {
       collections[type].forEach((collection, index) => {
+        // Listed on its own: the level kept here is not the membership's.
+        if (unavailableCollections.some(({ uid }) => uid === collection.uid)) return
         // A hidden (retired) Birthdays calendar never appears; the managed one is listed but never shareable.
         if (type === 'calendar' && hiddenCalendarIds.includes(collection.uid)) return
         cards.push({
@@ -160,7 +166,7 @@ export default function SharingSettingsPage() {
       })
     }
     return cards
-  }, [collections, hiddenCalendarIds, managedCalendarIds, t])
+  }, [collections, unavailableCollections, hiddenCalendarIds, managedCalendarIds, t])
 
   const adminCards = useMemo(() => collectionCards.filter((card) => card.accessLevel === 1 && !card.managed), [collectionCards])
   const adminCardsKey = adminCards.map((card) => `${card.type}:${card.uid}`).join('|')
@@ -563,6 +569,18 @@ export default function SharingSettingsPage() {
     }
   }
 
+  /** Known only when it was opened before. */
+  const unavailableName = (uid: string) => collectionName(
+    COLLECTION_TYPES.flatMap((type) => collections[type]).find((collection) => collection.uid === uid), t('sharedCollection'))
+
+  async function handleLeaveUnavailable(uid: string) {
+    const collection = unavailableName(uid)
+    if (!window.confirm(t('leaveConfirm', { collection }))) return
+    const generation = requestGeneration.current
+    const left = await leaveUnavailableCollection(uid)
+    if (left && generation === requestGeneration.current) setMessage(t('left', { collection }))
+  }
+
   // A collection's own page links to its members here. Once per address, so closing it stays closed.
   const linkedUid = sharingCollection(useAndroidSettingsHash())
   const openedLink = useRef<string | null>(null)
@@ -721,6 +739,25 @@ export default function SharingSettingsPage() {
         </section>
       )}
 
+      {unavailableCollections.length > 0 && (
+        <ul className="divide-y divide-[rgb(var(--border))] rounded-lg border border-[rgb(var(--border))]">
+          {unavailableCollections.map(({ uid, accessLevel }) => (
+            <li key={uid} className="flex items-center justify-between gap-2 px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate text-sm text-[rgb(var(--foreground))]">{unavailableName(uid)}</p>
+                <p className="text-xs text-red-400">{t('collectionCannotOpen')}</p>
+              </div>
+              {/* An admin membership can be the owner's own, and leaving that would give up the data. */}
+              {accessLevel !== ADMIN_ACCESS && (
+                <button type="button" onClick={() => void handleLeaveUnavailable(uid)} className={secondaryButton}>
+                  {t('leave')}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
       {/* Android-only collections may have no web collection card to open. */}
       {isAndroidBundle && outgoingInvitations && outgoingInvitations.length > 0 && (
         <section className="space-y-2">
@@ -842,6 +879,9 @@ export default function SharingSettingsPage() {
               access: t(pendingShare.accessLevel),
             })}
           </p>
+          {pendingShare.items.some(({ card }) => card.type === 'notes') && (
+            <p>{t('notebookHistory')}</p>
+          )}
           {pendingShare.items.length > 1 && (
             <p className="max-h-24 overflow-y-auto text-[rgb(var(--foreground))]">
               {joinNames(t, Array.from(distinctLabels(t, pendingShare.items.map((item) => item.card)).values()))}

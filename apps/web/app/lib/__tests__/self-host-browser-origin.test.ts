@@ -92,6 +92,18 @@ describe('explicit configuration and hosted defaults are unchanged', () => {
     expect(selfHosted.isCustomServer(UMBREL_ONE)).toBe(true)
   })
 
+  it('treats another spelling of the hosted server as the hosted server', async () => {
+    const { selfHosted } = await loadAt(`${UMBREL_ONE}/`, { serverUrl: 'https://server.example.test' })
+
+    for (const same of ['https://SERVER.example.test', 'server.example.test:443', 'https://server.example.test.',
+      'http://server.example.test/', 'https://server.example.test:8443', ' https://server.example.test/x/../ ', 'https://a@server.example.test']) {
+      expect(selfHosted.isCustomServer(same), same).toBe(false)
+    }
+    for (const other of ['https://example.test', 'https://server.example.test.attacker.test', 'https://', 'https://server-example.test']) {
+      expect(selfHosted.isCustomServer(other), other).toBe(true)
+    }
+  })
+
   it('a hosted build with an empty URL keeps the existing empty value, not the page origin', async () => {
     const { config } = await loadAt(`${UMBREL_ONE}/`, { serverUrl: '' })
 

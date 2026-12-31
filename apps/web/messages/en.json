@@ -1552,6 +1552,7 @@
     "unknownAccess": "Unknown access",
     "missingKey": "Sender key unavailable",
     "cannotOpen": "This invitation cannot be opened.",
+    "collectionCannotOpen": "This collection cannot be opened.",
     "unsupportedType": "This invitation is for a kind of collection the app does not use.",
     "decline": "Decline",
     "review": "Review",
@@ -1634,6 +1635,7 @@
     "collections": "Collections",
     "noCollections": "You don’t have any collections you can share.",
     "selectAll": "Select all",
+    "notebookHistory": "People you invite to a notebook can also read deleted notes and earlier versions of notes.",
     "alreadyShared": "already shared"
   },
   "SettingsNavigation": {

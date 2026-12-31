@@ -55,7 +55,8 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: s
         // The tab can switch accounts while it waits for another tab's turn; list nothing for the new account.
         if (!current()) return 'unavailable'
         if (needsRefresh.has(fingerprint) && !retry) return 'failed'
-        if (needsRefresh.has(fingerprint) || !isAndroidBundle) {
+        const unavailable = () => useEtebaseStore.getState().unavailableCollections.length > 0
+        if (needsRefresh.has(fingerprint) || !isAndroidBundle || unavailable()) {
           // A missing create response, or another tab of this browser, can hide a notebook that
           // already exists. Only a successful fresh listing can authorize a create.
           try {
@@ -72,6 +73,8 @@ export function ensureFirstNotebook(fingerprint: string, retry: boolean, name: s
             return result
           }
         }
+        // A collection that cannot be opened may be the notebook that seems to be missing.
+        if (unavailable()) return 'list-failed'
         needsRefresh.add(fingerprint)
         // Browsers say what failed themselves; the Android app keeps the store's toast.
         const uid = await useEtebaseStore.getState().createCollection('notes', name, '#f59e0b',

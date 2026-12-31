@@ -495,8 +495,8 @@ describe('useEtebaseStore collection discovery error state', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
-  it('keeps a collection and its queued work when the collection fails its integrity check', async () => {
-    // The SDK rejects a listing that holds a collection failing its integrity check.
+  it('keeps a collection and its queued work when a listing fails for an unknown reason', async () => {
+    // This SDK double cannot say which collection failed, so nothing is told apart.
     const integrityError = Object.assign(new Error('mac verification failed.'), { name: 'IntegrityError' })
     fakeAccount({ ...existingPlan(), [TASKS]: async () => { throw integrityError } })
     await enqueue({ type: 'update', collectionType: 'tasks', collectionUid: 'tasks-1', itemUid: 'task-1' }, queueGuard())
@@ -524,31 +524,57 @@ describe('useEtebaseStore collection discovery error state', () => {
     expect((await getAll(queueGuard())).map((entry) => entry.itemUid)).toEqual(['task-1'])
   })
 
-  it('keeps a collection and its queued work, through the failed-discovery path, when its key no longer matches its pin', async () => {
+  it('keeps a collection and its queued work when its key no longer matches its pin, and opens the others', async () => {
     const tasks = await pinnedTasks()
     let served = tasks.honest
-    const { account } = fakeAccount({ ...existingPlan(), [TASKS]: async () => page([served]) })
+    const { account, create } = fakeAccount({ ...existingPlan(), [TASKS]: async () => page([served]) })
     Object.assign(account, tasks.accountSurface)
     coreMock.getAccountFingerprint.mockReturnValue(tasks.fingerprint)
     await useEtebaseStore.getState().initialize()
     expect(visibleDomainState().tasks).toBe('loaded')
     const tasksUid = tasks.honest.uid
-    await enqueue({ type: 'update', collectionType: 'tasks', collectionUid: tasksUid, itemUid: 'task-1' }, queueGuard(tasks.fingerprint))
+    const [opened] = useEtebaseStore.getState().collections.tasks
+    useEtebaseStore.setState({
+      itemCache: new Map([['task-1', { uid: 'task-1', isDeleted: false }]]) as any,
+      itemTypeMap: new Map([['task-1', 'tasks']]),
+      itemCollectionMap: new Map([['task-1', tasksUid]]),
+    })
+    const guard = queueGuard(tasks.fingerprint)
+    await enqueue({ type: 'update', collectionType: 'tasks', collectionUid: tasksUid, itemUid: 'task-1' }, guard)
 
     served = tasks.otherKey
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      await expect(useEtebaseStore.getState().reconcileCollections()).rejects.toMatchObject({ name: 'CollectionKeyPinError' })
-    } finally {
-      errorSpy.mockRestore()
-    }
-    expect(useEtebaseStore.getState().collections.tasks.map((entry: any) => entry.uid)).toEqual([tasksUid])
+    const [engine] = engineControl.instances
+    await useEtebaseStore.getState().reconcileCollections()
+    const state = useEtebaseStore.getState()
+    // Its reads would fail on every poll and hold back the other lists.
+    expect(engine.untrackCollection.mock.calls).toEqual([[tasksUid]])
+    // The copy opened under the pinned key stays; the refused one is never used.
+    expect(state.collections.tasks).toEqual([opened])
+    expect(state.itemCollectionMap.get('task-1')).toBe(tasksUid)
+    expect(state.unavailableCollections).toEqual([{ uid: tasksUid, accessLevel: 1 }])
+    const [queued] = await getAll(guard)
+    await expect(state.replayQueuedMutation(queued, guard)).rejects.toThrow('Collection cannot be opened')
 
-    // A reload meets the same refusal: every domain failed, Retry available, local work kept.
+    served = tasks.honest
+    engine.trackCollection.mockClear()
+    await useEtebaseStore.getState().reconcileCollections()
+    expect(engine.trackCollection.mock.calls).toEqual([[TASKS, tasksUid]])
+    served = tasks.otherKey
+
+    // A reload opens everything else, creates no replacement list and keeps the local work.
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
     await useEtebaseStore.getState().initialize()
-    expect(visibleDomainState()).toEqual({ calendar: 'failed', tasks: 'failed', contacts: 'failed', notes: 'failed' })
-    expect((await getAll(queueGuard(tasks.fingerprint))).map((entry) => entry.itemUid)).toEqual(['task-1'])
+    expect(visibleDomainState()).toEqual({ calendar: 'loaded', tasks: 'loaded', contacts: 'loaded', notes: 'loaded' })
+    expect(useEtebaseStore.getState().collections.tasks).toEqual([])
+    expect(useEtebaseStore.getState().unavailableCollections).toHaveLength(1)
+    expect(create).not.toHaveBeenCalled()
+    expect((await getAll(guard)).map((entry) => entry.itemUid)).toEqual(['task-1'])
+
+    // Verified again: back as before.
+    served = tasks.honest
+    await useEtebaseStore.getState().reconcileCollections()
+    expect(useEtebaseStore.getState().collections.tasks.map((entry: any) => entry.uid)).toEqual([tasksUid])
+    expect(useEtebaseStore.getState().unavailableCollections).toEqual([])
   })
 
   it('clears the failed domains, including Notes without a notebook, after a successful retry', async () => {
@@ -1279,6 +1305,16 @@ describe('a collection listing sent before a create and answered after it', () =
     expect(useNotebookStore.getState().activeListId).toBe('all')
     expect(useEtebaseStore.getState().itemCollectionMap.has('note-1')).toBe(false)
     expect(await queued()).not.toContain('delete:note-1-deleted')
+  })
+
+  it('forgets a notebook that could not be opened once a notes listing no longer shows it', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared(), { ...shared(), uid: 'unshared' }] })
+    const other = { uid: 'other-type', accessLevel: 0 }
+    useEtebaseStore.setState({ unavailableCollections: [{ uid: 'unshared', accessLevel: 0 }, other] })
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(noteCollections()).toEqual([SHARED])
+    expect(useEtebaseStore.getState().unavailableCollections).toEqual([other])
   })
 
   it('keeps the collection when a listing older than the create answers after a newer one listed it', async () => {

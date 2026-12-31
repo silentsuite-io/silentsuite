@@ -12,6 +12,7 @@ import {
   COLLECTION_TYPE_NOTES,
   COLLECTION_TYPE_TASKS,
   getPublicKeyFingerprint,
+  setCollectionKeyPinStore,
 } from '@silentsuite/core'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
@@ -105,6 +106,7 @@ function incomingInvitation(overrides: Record<string, unknown> = {}) {
 /** Fake Etebase SDK account: every method the real core sharing wrappers call is a spy. */
 function createSdkAccount(id: string, incoming: unknown[] = [], outgoing: unknown[] = []) {
   const invitationManager = {
+    pubkey: sharingKey(120),
     fetchUserProfile: vi.fn(),
     invite: vi.fn(async (..._args: unknown[]) => undefined),
     listIncoming: vi.fn(async () => page(incoming)),
@@ -124,6 +126,7 @@ function createSdkAccount(id: string, incoming: unknown[] = [], outgoing: unknow
     id,
     user: { username: 'me', email: 'me@example.com' },
     _getIdentityCryptoManager: () => identity(),
+    _getCryptoManager: () => new Etebase.AccountCryptoManager(new Uint8Array(32).fill(83)),
     getInvitationManager: () => invitationManager,
     getCollectionManager: () => ({
       // The collection is passed to list so a test can answer per collection.
@@ -184,6 +187,7 @@ function setupCollections(
     before?: (sdk: ReturnType<typeof createSdkAccount>) => void
   } = {},
 ) {
+  setCollectionKeyPinStore({ update: async (_account, admit) => { admit(new Map()) } })
   const sdk = createSdkAccount('account-1', options.incoming, options.outgoing)
   if (options.members) {
     const members = options.members
@@ -344,6 +348,7 @@ describe('SharingSettingsPage invite fingerprint confirmation', () => {
 
     expect(within(dialog).getByText(displayedFingerprint(key))).toBeInTheDocument()
     expect(within(dialog).getByText(`Sharing Team ${type} with friend@example.com as Read/write.`)).toBeInTheDocument()
+    expect(Boolean(within(dialog).queryByText(/deleted notes and earlier versions/))).toBe(type === 'notes')
     expect(within(dialog).getByText(/Settings → Security → Account fingerprint/)).toBeInTheDocument()
     expect(within(dialog).getByText(/username is supplied by the server and is not verified/i)).toBeInTheDocument()
     expect(invitationManager.fetchUserProfile).toHaveBeenCalledWith('friend@example.com')
@@ -1372,6 +1377,44 @@ describe('Android invitations', () => {
     switchAccount()
     await act(async () => finish())
     expect(commands).toEqual([])
+  })
+})
+
+describe('SharingSettingsPage collections that cannot be opened', () => {
+  it('offers Leave after a confirmation, but not for an admin membership', async () => {
+    const leaveUnavailableCollection = vi.fn(async () => true)
+    useEtebaseStore.setState({ unavailableCollections: [{ uid: 'broken', accessLevel: 0 }, { uid: 'own', accessLevel: 1 }], leaveUnavailableCollection })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    try {
+      setupPage()
+      expect(await screen.findAllByText('This collection cannot be opened.')).toHaveLength(2)
+      const leave = screen.getByRole('button', { name: 'Leave' })
+      fireEvent.click(leave)
+      expect(leaveUnavailableCollection).not.toHaveBeenCalled()
+      fireEvent.click(leave)
+      expect(await screen.findByText('Left Shared collection.')).toBeInTheDocument()
+      expect(leaveUnavailableCollection.mock.calls).toEqual([['broken']])
+    } finally {
+      confirm.mockRestore()
+      useEtebaseStore.setState({ unavailableCollections: [], leaveUnavailableCollection: useEtebaseStore.getInitialState().leaveUnavailableCollection })
+    }
+  })
+})
+
+describe('SharingSettingsPage own collection that was open and now cannot be opened', () => {
+  it('is listed once by name, without Leave', async () => {
+    const collection = { ...adminCollection('calendar'), accessLevel: 0 }
+    setupCollections({ calendar: [collection] })
+    act(() => useEtebaseStore.setState({ unavailableCollections: [{ uid: collection.uid, accessLevel: 1 }] }))
+    try {
+      expect(await screen.findByText('This collection cannot be opened.')).toBeInTheDocument()
+      expect(screen.getAllByText('Team calendar')).toHaveLength(1)
+      expect(screen.queryByRole('button', { name: /Team calendar/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Not shared/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull()
+    } finally {
+      act(() => useEtebaseStore.setState({ unavailableCollections: [] }))
+    }
   })
 })
 

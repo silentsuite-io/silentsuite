@@ -89,7 +89,7 @@ export function escapeText(text: string): string {
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')
-    .replace(/\n/g, '\\n');
+    .replace(/\r\n|\r|\n/g, '\\n');
 }
 
 /** In one pass, so an escaped backslash before "n" (C:\\new) is not read as a line break. */

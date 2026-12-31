@@ -19,6 +19,8 @@ const manifest = z.object({
   format: z.literal('etebase-0.43.1/v1'),
   domain: id,
   syncedAt: z.number().int().nonnegative(),
+  // Reduced to collections the server returns unreadable; the others wait for the next full write.
+  partial: z.literal(true).optional(),
   collections: z.array(ref.extend({ cursor: id.regex(/\S/).nullable(), items: z.array(ref) })),
 })
 type Manifest = z.infer<typeof manifest>
@@ -137,6 +139,7 @@ export type VerifiedItems = Map<Item, Awaited<ReturnType<typeof verify>>>
 export interface OfflineSnapshot {
   verified?: VerifiedItems
   syncedAt: number
+  partial?: true
   collections: { collection: Collection; items: Item[]; cursor: string | null }[]
 }
 
@@ -185,7 +188,7 @@ export async function readOfflineSnapshot(
     }
     check((await headFor(access, slot))?.revision === revision)
     active(access)
-    return { revision, snapshot: { syncedAt: saved.syncedAt, collections, verified } }
+    return { revision, snapshot: { syncedAt: saved.syncedAt, collections, verified, ...(saved.partial && { partial: saved.partial }) } }
   } catch {
     active(access)
     return { revision, snapshot: null }
@@ -233,28 +236,31 @@ export async function commitOfflineSnapshot(
   return prepareOfflineSnapshot(access, account, domain, batch)(revision)
 }
 
-/** Capture now, enqueue only after projection succeeds. */
+/** Capture now, enqueue only after projection succeeds. A full write keeps the saved copy of the
+ * collections in `keep`: the server returns them unreadable, so theirs may be the last one. */
 export function prepareOfflineSnapshot(
-  access: OfflineAccess, account: Account, domain: string, batch: AcceptedSnapshot,
+  access: OfflineAccess, account: Account, domain: string, batch: AcceptedSnapshot, keep: ReadonlySet<string> = new Set(),
 ) {
   active(access)
   const pages = capture(account.getCollectionManager(), domain, batch)
   const full = batch.kind === 'full'
-  return (revision: string | null) => persist(access, account, domain, revision, full, pages)
+  return (revision: string | null) => persist(access, account, domain, revision, full, pages, keep)
 }
 
 async function persist(
   access: OfflineAccess, account: Account, domain: string, revision: string | null, full: boolean, pages: ReturnType<typeof capture>,
+  keep: ReadonlySet<string>,
 ) {
   const manager = account.getCollectionManager()
   const slot = await slotFor(access, domain)
   const before = await headFor(access, slot)
   check((before?.revision ?? null) === revision)
   const previous = !full && before ? await decode(access, domain, before) : null
-  check(full || previous)
-  const collections = new Map(previous?.collections.map(c => [c.uid, c]))
+  check(full || (previous && !previous.partial))
+  const kept = full ? await retained(access, domain, before, keep) : null
+  const collections = new Map((previous ?? kept)?.collections.map(c => [c.uid, c]))
   const rows = new Map<string, Sealed>()
-  const removed: string[] = []
+  const removed: string[] = kept?.removed ?? []
   const loaded = pages.map(p => manager.cacheLoad(p.bytes))
   await pins(access, account, loaded)
   for (const [index, page] of pages.entries()) {
@@ -293,7 +299,7 @@ async function persist(
     current.onsuccess = () => {
       if ((current.result?.revision ?? null) !== revision || !access.current()) return store.transaction.abort()
       try {
-        if (full) store.delete(IDBKeyRange.bound([slot], [slot, []]))
+        if (full && !kept) store.delete(IDBKeyRange.bound([slot], [slot, []]))
         else for (const row of removed) store.delete([slot, row])
         for (const [row, value] of rows) store.add(value, [slot, row])
         store.put({ revision: next, sealed }, slot)
@@ -304,14 +310,55 @@ async function persist(
   return next
 }
 
+/** What a saved copy holds of the collections in `keep`, with the rows of all others, or null when it holds none. */
+async function retained(access: OfflineAccess, domain: string, head: Head | undefined, keep: ReadonlySet<string>) {
+  if (!head?.sealed || !keep.size) return null
+  try {
+    const saved = await decode(access, domain, head)
+    const collections = saved.collections.filter(c => keep.has(c.uid))
+    if (!collections.length) return null
+    return { saved, collections, removed: saved.collections.filter(c => !keep.has(c.uid)).flatMap(c => [c.row, ...c.items.map(i => i.row)]) }
+  } catch {
+    // An unreadable copy has nothing worth keeping.
+    active(access)
+    return null
+  }
+}
+
 // Revocation supersedes even a newer revision written by another tab.
 // The transaction still checks the account and generation before deleting.
-export async function discardOfflineSnapshot(access: OfflineAccess, domain: string, fence?: string) {
+// Collections in `keep` stay saved, in a copy marked partial.
+export async function discardOfflineSnapshot(
+  access: OfflineAccess, domain: string, fence?: string, keep?: ReadonlySet<string>,
+): Promise<string | null> {
   const slot = await slotFor(access, domain)
-  await transaction(access, 'readwrite', store => {
-    store.delete(IDBKeyRange.bound([slot], [slot, []]))
-    // After replay, fence a competing initial fill that started with no head.
-    if (fence) store.put({ revision: fence, sealed: null }, slot)
-    else store.delete(slot)
-  })
+  for (let attempt = 0; ; attempt++) {
+    const revision = fence ?? crypto.randomUUID()
+    const head = keep?.size ? await headFor(access, slot) : undefined
+    const rest = await retained(access, domain, head, keep ?? new Set())
+    const manifest = rest && await access.seal('manifest/' + revision,
+      new TextEncoder().encode(JSON.stringify({ ...rest.saved, collections: rest.collections, partial: true })))
+    let superseded = false
+    await transaction(access, 'readwrite', store => {
+      const current = store.get(slot)
+      current.onsuccess = () => {
+        if (rest && current.result?.revision !== head!.revision) {
+          superseded = true
+          return
+        }
+        if (rest) {
+          for (const row of rest.removed) store.delete([slot, row])
+          store.put({ revision, sealed: manifest }, slot)
+          return
+        }
+        store.delete(IDBKeyRange.bound([slot], [slot, []]))
+        // After replay, fence a competing initial fill that started with no head.
+        if (fence) store.put({ revision: fence, sealed: null }, slot)
+        else store.delete(slot)
+      }
+    })
+    if (!superseded) return rest ? revision : fence ?? null
+    // Another tab keeps writing. Fail like a lost transaction instead of erasing what it saved.
+    check(attempt < 4)
+  }
 }

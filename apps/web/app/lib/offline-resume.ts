@@ -27,6 +27,8 @@ export class OfflineResume {
   constructor(private account: Account, private access: OfflineAccess, readonly disable?: () => Promise<boolean>) {}
 
   get generation() { return this.access.generation }
+  /** Collections the server returns unreadable now. Every write or erase of a type keeps their saved copy. */
+  unavailable: () => ReadonlySet<string> = () => new Set()
   onSaved?: (domain: string, time: number | null) => void
   /** A write of this session resolved: the copy now holds `revision` for `domain`. */
   onCommitted?: (domain: string, revision: Revision) => void
@@ -76,7 +78,7 @@ export class OfflineResume {
         if (!snapshot && revision && !attempt) continue
         if (snapshot) this.members.set(domain, new Set(snapshot.collections.map(c => c.collection.uid)))
         this.chains.set(domain, { revision, pending: Promise.resolve(), stopped: false })
-        if (snapshot) this.onSaved?.(domain, snapshot.syncedAt)
+        if (snapshot && !snapshot.partial) this.onSaved?.(domain, snapshot.syncedAt)
         return snapshot
       } catch { /* Leave an unreadable store alone and use normal discovery. */ }
     }
@@ -101,7 +103,7 @@ export class OfflineResume {
     try {
       const write = prepareOfflineSnapshot(this.access, this.account, domain, expected
         ? { kind: 'full', applied: true, pages, expectedCollectionUids: expected }
-        : { kind: 'delta', applied: true, pages })
+        : { kind: 'delta', applied: true, pages }, this.unavailable())
       return () => {
         chain.pending = chain.pending.then(async () => {
           if (chain.stopped || !this.allowed(domain) || epoch !== this.coverageEpoch(domain)) return
@@ -135,7 +137,7 @@ export class OfflineResume {
     const fence = crypto.randomUUID()
     const erase = async () => {
       const access = { ...this.access, current: () => current() && offlineGeneration() === generation }
-      await discardOfflineSnapshot(access, domain, fence)
+      await discardOfflineSnapshot(access, domain, fence, this.unavailable())
       if (chain) chain.revision = fence
     }
     if (!chain) return erase()
@@ -148,10 +150,9 @@ export class OfflineResume {
     this.retire(domain)
     const chain = this.chains.get(domain)
     // Even a tab that couldn't read the head can learn about a revocation.
-    if (!chain) return discardOfflineSnapshot(this.access, domain).catch(() => {})
+    if (!chain) return discardOfflineSnapshot(this.access, domain, undefined, this.unavailable()).then(() => {}, () => {})
     chain.pending = chain.pending.then(async () => {
-      await discardOfflineSnapshot(this.access, domain)
-      chain.revision = null
+      chain.revision = await discardOfflineSnapshot(this.access, domain, undefined, this.unavailable())
     }).catch(() => { chain.stopped = true })
     await chain.pending
   }

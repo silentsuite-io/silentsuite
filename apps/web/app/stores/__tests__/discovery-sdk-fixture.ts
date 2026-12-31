@@ -12,6 +12,8 @@ vi.mock('@silentsuite/core/etebase/collection-key-pins', async importOriginal =>
     ...actual,
     admitCollections: (account: Parameters<typeof actual.admitCollections>[0], entries: Parameters<typeof actual.admitCollections>[1]) =>
       actual.admitCollections(account, entries.filter(entry => !(entry.encryptedCollection instanceof TypedMembership))),
+    admitReadableCollections: (account: Parameters<typeof actual.admitReadableCollections>[0], entries: Parameters<typeof actual.admitReadableCollections>[1]) =>
+      actual.admitReadableCollections(account, entries.filter(entry => !(entry.encryptedCollection instanceof TypedMembership))),
   }
 })
 

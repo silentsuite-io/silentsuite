@@ -187,7 +187,15 @@ function expandEvents(
         }
       }
       // Occurrences repeat in the event's own anchor zone (TZID, UTC or floating).
-      const occurrences = expandEventRecurrence(event, recurrenceRange)
+      let occurrences: Date[]
+      try {
+        occurrences = expandEventRecurrence(event, recurrenceRange)
+      } catch (error) {
+        // An invalid recurrence date must not hide the rest of the calendar.
+        if (!(error instanceof RangeError)) throw error
+        droppedCount += 1
+        continue
+      }
 
       for (const occDate of occurrences) {
         if (replaced.has(occDate.getTime())) continue
@@ -218,9 +226,16 @@ function expandEvents(
   return { events: result, droppedCount }
 }
 
+/** Reminder scheduling needs to distinguish an unreadable series from a valid empty range. */
+export function expandEventsForRangeWithStatus(
+  events: CalendarEvent[], range: DateRange, overrideRange?: DateRange,
+): DisplayEventExpansion {
+  return expandEvents(events, range, false, undefined, overrideRange)
+}
+
 /** Preserve the established Agenda/list expansion contract. */
 export function expandEventsForRange(events: CalendarEvent[], range: DateRange, overrideRange?: DateRange): DisplayEvent[] {
-  return expandEvents(events, range, false, undefined, overrideRange).events
+  return expandEventsForRangeWithStatus(events, range, overrideRange).events
 }
 
 /** Half-open grid range with duration lookback. The renderer supplies its floating-time conversion. */

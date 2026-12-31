@@ -1552,6 +1552,7 @@
     "unknownAccess": "Accesso sconosciuto",
     "missingKey": "Chiave del mittente non disponibile",
     "cannotOpen": "Impossibile aprire questo invito.",
+    "collectionCannotOpen": "Impossibile aprire questa raccolta.",
     "unsupportedType": "Questo invito riguarda un tipo di raccolta che l’app non usa.",
     "decline": "Rifiuta",
     "review": "Verifica",
@@ -1634,6 +1635,7 @@
     "collections": "Raccolte",
     "noCollections": "Non hai raccolte da condividere.",
     "selectAll": "Seleziona tutto",
+    "notebookHistory": "Chi accetta l’invito al taccuino può leggere anche le note eliminate e le versioni precedenti delle note.",
     "alreadyShared": "già condiviso"
   },
   "SettingsNavigation": {

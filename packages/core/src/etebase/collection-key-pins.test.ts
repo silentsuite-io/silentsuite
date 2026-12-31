@@ -59,10 +59,11 @@ describe('collection key pins', () => {
   };
 
   /** A collection with `uid` whose main item verifies under `keyOf`'s key and wrap. */
-  const withKeyOf = async (uid: string, keyOf: Etebase.EncryptedCollection) => {
+  const withKeyOf = async (uid: string, keyOf: Etebase.EncryptedCollection, deleted = false) => {
     const item = await Etebase.EncryptedCollectionItem.create(keyOf.getCryptoManager(accountCrypto), { name: 'copy' }, new Uint8Array());
     item.uid = uid;
     item.setMeta(item.getCryptoManager(keyOf.getCryptoManager(accountCrypto)), { name: 'copy' });
+    if (deleted) item.delete(item.getCryptoManager(keyOf.getCryptoManager(accountCrypto)));
     item.__markSaved();
     const copy = Etebase.EncryptedCollection.deserialize({ ...keyOf.serialize(), item: item.serialize(), accessLevel: 1, stoken: 's' } as any);
     copy.__markSaved();
@@ -117,6 +118,59 @@ describe('collection key pins', () => {
       await expect(listCollections(account, [CALENDAR, NOTES])).rejects.toBeInstanceOf(CollectionKeyPinError);
       expect(pinsOf(account).size).toBe(0);
     }
+  });
+
+  it('lists the readable collections and reports the ones that fail verification', async () => {
+    const z = (await create(CALENDAR, 'Z')).serialize();
+    // The membership holds another key than the one the collection was made with.
+    const wrongKey = { ...z, collectionKey: y.collectionKey, collectionType: y.collectionType };
+    const unreadableKey = { ...(await create(CALENDAR, 'W')).serialize(), collectionKey: new Uint8Array(60).fill(1) };
+    const batch = [x, wrongKey, unreadableKey, y];
+    await expect(listCollections(server(() => batch), CALENDAR)).rejects.toThrow();
+
+    const onUnavailable = vi.fn();
+    const account = server(() => batch);
+    const listed = await listCollections(account, [CALENDAR, NOTES], { onUnavailable });
+    expect(listed.get(CALENDAR)!.map((c) => c.uid)).toEqual([x.item.uid]);
+    expect(listed.get(NOTES)!.map((c) => c.uid)).toEqual([y.item.uid]);
+    expect(onUnavailable.mock.calls).toEqual([[[
+      { uid: z.item.uid, accessLevel: 1 }, { uid: unreadableKey.item.uid, accessLevel: 1 },
+    ]]]);
+    expect([...pinsOf(account).keys()].sort()).toEqual([x.item.uid, y.item.uid].sort());
+  });
+
+  it('keeps a pinned collection and refuses a later one under its key', async () => {
+    const onUnavailable = vi.fn();
+    await listCollections(server(() => [y]), NOTES);
+    const listed = await listCollections(server(() => [xUnderYKey, y]), [CALENDAR, NOTES], { onUnavailable });
+    expect([...listed.values()].flat().map((c) => c.uid)).toEqual([y.item.uid]);
+    expect(onUnavailable).toHaveBeenLastCalledWith([{ uid: x.item.uid, accessLevel: 1 }]);
+    // Without a pin nothing tells which of the two is genuine.
+    store = memoryPinStore();
+    setCollectionKeyPinStore(store);
+    const account = server(() => [xUnderYKey, y]);
+    expect([...(await listCollections(account, [CALENDAR, NOTES], { onUnavailable })).values()].flat()).toEqual([]);
+    expect(onUnavailable.mock.lastCall![0]).toHaveLength(2);
+    expect(pinsOf(account).size).toBe(0);
+  });
+
+  it('does not believe the deletion of a pinned collection from a copy under another key', async () => {
+    const onUnavailable = vi.fn();
+    await listCollections(server(() => [x]), CALENDAR);
+    const yCollection = Etebase.EncryptedCollection.deserialize(y as any);
+    const deleted = await withKeyOf(x.item.uid, yCollection, true);
+    expect(await listCollections(server(() => [deleted]), CALENDAR, { onUnavailable })).toEqual([]);
+    expect(onUnavailable).toHaveBeenCalledWith([{ uid: x.item.uid, accessLevel: 1 }]);
+  });
+
+  it('fails the whole listing on a refused request, without a second one', async () => {
+    const account = server();
+    const list = vi.fn(async () => { throw new Etebase.UnauthorizedError('expired'); });
+    (account.getCollectionManager() as any).onlineManager.list = list;
+    const onUnavailable = vi.fn();
+    await expect(listCollections(account, CALENDAR, { onUnavailable })).rejects.toBeInstanceOf(Etebase.UnauthorizedError);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(onUnavailable).not.toHaveBeenCalled();
   });
 
   it('refuses a listing in which two collections share a key and pins nothing from it', async () => {

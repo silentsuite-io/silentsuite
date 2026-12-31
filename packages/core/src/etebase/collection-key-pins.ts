@@ -61,6 +61,23 @@ function isSdkCollection(collection: Etebase.Collection): boolean {
   return collection instanceof Etebase.Collection || (typeof collection === 'object' && collection !== null && 'encryptedCollection' in collection);
 }
 
+function fingerprintOf(manager: Etebase.CollectionCryptoManager): string {
+  const label = Uint8Array.from(new TextEncoder().encode(PIN_LABEL));
+  return Etebase.toBase64(manager.calculateMac(label));
+}
+
+/** An invitation can contradict an existing pin but cannot establish a new one. */
+export async function checkInvitationKey(account: Etebase.Account, uid: string, key: Uint8Array): Promise<void> {
+  if (!pinStore) throw new Error('No collection key pin store is registered');
+  const fingerprint = fingerprintOf(new Etebase.CollectionCryptoManager(account._getCryptoManager(), key, PIN_CRYPTO_VERSION));
+  await pinStore.update(getAccountFingerprint(account), (pins) => {
+    for (const [knownUid, knownFingerprint] of pins) {
+      if ((knownUid === uid) !== (knownFingerprint === fingerprint)) throw new CollectionKeyPinError();
+    }
+    return new Map();
+  });
+}
+
 /** Calculate and cross-check a batch without trusting it to establish new pins. */
 export function collectionKeyFingerprints(
   account: Etebase.Account,
@@ -69,14 +86,11 @@ export function collectionKeyFingerprints(
   const batch = new Map<string, string>();
   const batchOwners = new Map<string, string>();
   let accountCrypto: ReturnType<Etebase.Account['_getCryptoManager']> | undefined;
-  // Encoded per call into the current Uint8Array: libsodium rejects byte arrays
-  // from another realm, and test environments can swap the global.
-  const label = Uint8Array.from(new TextEncoder().encode(PIN_LABEL));
   for (const collection of collections) {
     if (!isSdkCollection(collection)) continue;
     accountCrypto ??= account._getCryptoManager();
-    const fingerprint = Etebase.toBase64(
-      collection.encryptedCollection.getCryptoManager(accountCrypto, PIN_CRYPTO_VERSION).calculateMac(label),
+    const fingerprint = fingerprintOf(
+      collection.encryptedCollection.getCryptoManager(accountCrypto, PIN_CRYPTO_VERSION),
     );
     const uid = collection.uid;
     const known = batch.get(uid);
@@ -120,4 +134,51 @@ export async function admitCollections(
     }
     return added;
   });
+}
+
+/**
+ * Apply the same rules to each collection on its own: pin and keep the ones that
+ * pass, and return the UIDs that fail. When unpinned UIDs share a key, nothing
+ * tells which one is genuine, so all of them fail.
+ */
+export async function admitReadableCollections(
+  account: Etebase.Account,
+  collections: readonly Etebase.Collection[],
+): Promise<ReadonlySet<string>> {
+  const refused = new Set<string>();
+  const batch = new Map<string, string>();
+  const users = new Map<string, Set<string>>();
+  for (const collection of collections) {
+    let fingerprint: string | undefined;
+    try {
+      fingerprint = collectionKeyFingerprints(account, [collection]).get(collection.uid);
+    } catch {
+      refused.add(collection.uid);
+      continue;
+    }
+    if (fingerprint === undefined) continue;
+    const known = batch.get(collection.uid);
+    if (known !== undefined && known !== fingerprint) refused.add(collection.uid);
+    batch.set(collection.uid, fingerprint);
+    users.set(fingerprint, (users.get(fingerprint) ?? new Set()).add(collection.uid));
+  }
+  if (batch.size === 0) return refused;
+  if (!pinStore) throw new Error('No collection key pin store is registered');
+
+  await pinStore.update(getAccountFingerprint(account), (pins) => {
+    const owners = new Map<string, string>();
+    for (const [uid, fingerprint] of pins) owners.set(fingerprint, uid);
+    const added = new Map<string, string>();
+    for (const [uid, fingerprint] of batch) {
+      const pinned = pins.get(uid);
+      const owner = owners.get(fingerprint);
+      if (pinned !== undefined ? pinned !== fingerprint : owner !== undefined || users.get(fingerprint)!.size > 1) {
+        refused.add(uid);
+      } else if (pinned === undefined && !refused.has(uid)) {
+        added.set(uid, fingerprint);
+      }
+    }
+    return added;
+  });
+  return refused;
 }

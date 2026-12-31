@@ -1,5 +1,6 @@
 import { decode as msgpackDecode } from '@msgpack/msgpack';
 import * as Etebase from 'etebase';
+import { checkInvitationKey } from './collection-key-pins.js';
 import {
   COLLECTION_TYPE_CALENDAR,
   COLLECTION_TYPE_CONTACTS,
@@ -121,8 +122,10 @@ function removeInvitationPadding(padded: Uint8Array): Uint8Array {
   throw new InvalidSharingInvitationError('Sharing invitation content is malformed');
 }
 
-/** Open a snapshot's sealed content as the SDK's accept does and return only its collection type. */
-function sealedCollectionType(account: Etebase.Account, snapshot: Etebase.SignedInvitation): string {
+/** Read the same sealed fields as the SDK, clearing the opened bytes before returning. */
+function readInvitation<T>(
+  account: Etebase.Account, snapshot: Etebase.SignedInvitation, read: (type: string, key: Uint8Array) => T,
+): T {
   let opened: Uint8Array;
   try {
     opened = account._getIdentityCryptoManager().decrypt(snapshot.signedEncryptionKey, snapshot.fromPubkey);
@@ -131,19 +134,17 @@ function sealedCollectionType(account: Etebase.Account, snapshot: Etebase.Signed
   }
   try {
     const content: unknown = msgpackDecode(removeInvitationPadding(opened));
-    const collectionType =
-      content && typeof content === 'object' && !Array.isArray(content)
-        ? (content as { collectionType?: unknown }).collectionType
-        : undefined;
-    if (typeof collectionType !== 'string' || !collectionType) {
+    if (!content || typeof content !== 'object' || Array.isArray(content)) throw new InvalidSharingInvitationError();
+    const { collectionType, encryptionKey } = content as { collectionType?: unknown; encryptionKey?: unknown };
+    if (typeof collectionType !== 'string' || !collectionType ||
+        !(encryptionKey instanceof Uint8Array) || encryptionKey.length !== 32) {
       throw new InvalidSharingInvitationError('Sharing invitation content is malformed');
     }
-    return collectionType;
+    return read(collectionType, encryptionKey);
   } catch (error) {
-    if (error instanceof InvalidSharingInvitationError) throw error;
+    if (error instanceof InvalidSharingInvitationError || error instanceof UnsupportedInvitationTypeError) throw error;
     throw new InvalidSharingInvitationError('Sharing invitation content is malformed');
   } finally {
-    // The opened content also holds the collection key, which is not needed here.
     opened.fill(0);
   }
 }
@@ -153,7 +154,7 @@ function sealedCollectionType(account: Etebase.Account, snapshot: Etebase.Signed
  * Throws InvalidSharingInvitationError when the invitation cannot be opened or holds no type.
  */
 export function invitationCollectionType(account: Etebase.Account, invitation: Etebase.SignedInvitation): string {
-  return sealedCollectionType(account, snapshotInvitation(invitation));
+  return readInvitation(account, snapshotInvitation(invitation), (type) => type);
 }
 
 function normalizeAccessLevel(accessLevel: SharingAccessLevel): Etebase.CollectionAccessLevel {
@@ -224,6 +225,7 @@ export async function acceptInvitation(
   account: Etebase.Account,
   invitation: Etebase.SignedInvitation,
   confirmedFromPubkey: Uint8Array,
+  beforeDispatch?: () => void,
 ): Promise<void> {
   const confirmed = copySharingPublicKey(confirmedFromPubkey);
   const snapshot = snapshotInvitation(invitation);
@@ -231,9 +233,11 @@ export async function acceptInvitation(
     throw new InvalidSharingKeyError('Invitation sender key does not match the confirmed key');
   }
   // The SDK opens these same snapshot bytes to choose the type it accepts under.
-  if (!isSupportedInvitationType(sealedCollectionType(account, snapshot))) {
-    throw new UnsupportedInvitationTypeError();
-  }
+  await readInvitation(account, snapshot, (type, key) => {
+    if (!isSupportedInvitationType(type)) throw new UnsupportedInvitationTypeError();
+    return checkInvitationKey(account, snapshot.collection, key);
+  });
+  beforeDispatch?.();
   const invitationManager = account.getInvitationManager();
   await invitationManager.accept(snapshot);
 }
@@ -320,6 +324,18 @@ export async function removeCollectionMember(
 export async function leaveCollection(account: Etebase.Account, collection: Etebase.Collection): Promise<void> {
   const memberManager = account.getCollectionManager().getMemberManager(collection);
   await memberManager.leave();
+}
+
+/**
+ * Leave a shared collection that cannot be opened, by the UID the server listed it under.
+ */
+export async function leaveUnavailableCollection(account: Etebase.Account, collectionUid: string): Promise<void> {
+  const manager = account.getCollectionManager();
+  // The SDK's member manager reads nothing but the UID of the encrypted collection.
+  const members = new Etebase.CollectionMemberManager(
+    account, manager, { uid: collectionUid } as Etebase.EncryptedCollection,
+  );
+  await members.leave();
 }
 
 /**

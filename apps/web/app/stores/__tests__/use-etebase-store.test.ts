@@ -2277,6 +2277,20 @@ describe('useEtebaseStore sharing key confirmation', () => {
     expect(reconcile).toHaveBeenCalledTimes(1)
   })
 
+  it('stops invitation acceptance if the account changes while reading saved pins', async () => {
+    setupSharing()
+    coreMock.listIncomingInvitations.mockResolvedValueOnce([invitation()])
+    const [view] = await useEtebaseStore.getState().listIncomingInvitations()
+    const dispatched = vi.fn()
+    coreMock.acceptInvitation.mockImplementationOnce(async (_account, _invitation, _key, beforeDispatch) => {
+      bumpAccountEpoch()
+      beforeDispatch?.()
+      dispatched()
+    })
+    await expect(useEtebaseStore.getState().acceptInvitation(view, view.senderFingerprint!)).resolves.toBe(false)
+    expect(dispatched).not.toHaveBeenCalled()
+  })
+
   it('refuses accept with a wrong fingerprint, a stale account, or a second submit', async () => {
     setupSharing()
     coreMock.listIncomingInvitations.mockResolvedValue([invitation()])

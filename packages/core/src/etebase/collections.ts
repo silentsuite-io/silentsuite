@@ -1,7 +1,7 @@
 import * as Etebase from 'etebase';
 import { encode } from '@msgpack/msgpack';
 
-import { admitCollections } from './collection-key-pins.js';
+import { admitCollections, admitReadableCollections } from './collection-key-pins.js';
 import { EXTERNAL_CALDAV_TYPE } from './external-caldav-wire.js';
 import { COLLECTION_TYPE_SHARING_APPROVALS } from './constants.js';
 import { SyncReadTimeoutError } from './sync.js';
@@ -90,47 +90,128 @@ export async function createCollection(
 /** Upper bound on server pages read by listCollections before it gives up. */
 const MAX_COLLECTION_LIST_PAGES = 1000;
 
+/** A listed collection this account cannot open: its content or its key fails verification. */
+export interface UnavailableCollection {
+  uid: string;
+  accessLevel: Etebase.CollectionAccessLevel;
+}
+
+export interface ListCollectionsOptions {
+  pageTimeoutMs?: number;
+  /**
+   * Leave collections that fail verification out of the result and report them here once the
+   * listing is complete, instead of failing it. They are still members on the server: never
+   * treat one as removed.
+   */
+  onUnavailable?: (collections: UnavailableCollection[]) => void;
+}
+
+type CollectionPage = Awaited<ReturnType<Etebase.CollectionManager['list']>>;
+
+/** The SDK's own transport, which returns collections before they are verified. */
+interface OnlineCollections {
+  list(types: Uint8Array[], options?: { stoken: string }): Promise<Omit<CollectionPage, 'data'> & { data: Etebase.EncryptedCollection[] }>;
+}
+
+function isRequestError(error: unknown): boolean {
+  return [
+    Etebase.HttpError, Etebase.NetworkError, Etebase.UnauthorizedError, Etebase.PermissionDeniedError,
+    Etebase.ConflictError, Etebase.NotFoundError,
+  ].some((type) => error instanceof type);
+}
+
+/**
+ * The SDK verifies a whole page and fails it for one bad collection. Read such a page again
+ * and make the SDK's own check on each collection.
+ */
+async function listReadablePage(
+  account: Etebase.Account,
+  collectionType: string | string[],
+  stoken: string | undefined,
+  skip: (collection: UnavailableCollection) => void,
+): Promise<CollectionPage> {
+  const manager = account.getCollectionManager();
+  try {
+    return await (stoken === undefined ? manager.list(collectionType) : manager.list(collectionType, { stoken }));
+  } catch (error) {
+    if (isRequestError(error)) throw error;
+    // Not a refused request, so a collection on the page failed. Any other cause fails again below.
+    const online = (manager as unknown as { onlineManager?: OnlineCollections }).onlineManager;
+    if (!online) throw error;
+    const crypto = account._getCryptoManager();
+    const types = (Array.isArray(collectionType) ? collectionType : [collectionType]).map((type) => crypto.colTypeToUid(type));
+    const page = await online.list(types, stoken === undefined ? undefined : { stoken });
+    const data: Etebase.Collection[] = [];
+    for (const encrypted of page.data) {
+      try {
+        const collection = new Etebase.Collection(encrypted.getCryptoManager(crypto), encrypted);
+        collection.verify();
+        data.push(collection);
+      } catch {
+        skip({ uid: encrypted.uid, accessLevel: encrypted.accessLevel });
+      }
+    }
+    return { ...page, data };
+  }
+}
+
 /**
  * List one type or group several types, following every server page.
  * Throws rather than returning a partial list if paging cannot complete, and
- * throws CollectionKeyPinError if any collection's key fails its pin.
+ * throws CollectionKeyPinError if any collection's key fails its pin, unless
+ * `onUnavailable` takes the collections that fail verification.
  * With `pageTimeoutMs`, a page that has not settled by then fails the whole listing
  * (SyncReadTimeoutError); its late response is ignored and nothing is admitted.
  */
 export function listCollections(
-  account: Etebase.Account, collectionType: string[], options?: { pageTimeoutMs?: number },
+  account: Etebase.Account, collectionType: string[], options?: ListCollectionsOptions,
 ): Promise<Map<string, Etebase.Collection[]>>;
 export function listCollections(
-  account: Etebase.Account, collectionType: string, options?: { pageTimeoutMs?: number },
+  account: Etebase.Account, collectionType: string, options?: ListCollectionsOptions,
 ): Promise<Etebase.Collection[]>;
 export async function listCollections(
   account: Etebase.Account,
   collectionType: string | string[],
-  options?: { pageTimeoutMs?: number },
+  options?: ListCollectionsOptions,
 ): Promise<Etebase.Collection[] | Map<string, Etebase.Collection[]>> {
   const collectionManager = account.getCollectionManager();
+  const unavailable = new Map<string, UnavailableCollection>();
   const listPage = async (stoken?: string) => {
-    const request = stoken === undefined
-      ? collectionManager.list(collectionType)
-      : collectionManager.list(collectionType, { stoken });
+    const skipped: UnavailableCollection[] = [];
+    const request = options?.onUnavailable
+      ? listReadablePage(account, collectionType, stoken, (collection) => skipped.push(collection))
+      : stoken === undefined
+        ? collectionManager.list(collectionType)
+        : collectionManager.list(collectionType, { stoken });
     const timeoutMs = options?.pageTimeoutMs;
-    if (!timeoutMs) return request;
+    if (!timeoutMs) return { page: await request, skipped };
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([request, new Promise<never>((_, reject) => {
+      return { page: await Promise.race([request, new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new SyncReadTimeoutError()), timeoutMs);
-      })]);
+      })]), skipped };
     } finally {
       clearTimeout(timer);
     }
   };
-  let response = await listPage();
   // Later pages win so a tombstone replaces the live copy seen on an earlier page.
   const byUid = new Map<string, Etebase.Collection>();
   // Every collection the server returned, including tombstones and memberships
   // removed on a later page, is checked against the pins: their keys still count.
-  const seen: Etebase.Collection[] = [...response.data];
-  for (const collection of response.data) byUid.set(collection.uid, collection);
+  const seen: Etebase.Collection[] = [];
+  const take = ({ page, skipped }: Awaited<ReturnType<typeof listPage>>) => {
+    seen.push(...page.data);
+    for (const collection of page.data) {
+      byUid.set(collection.uid, collection);
+      unavailable.delete(collection.uid);
+    }
+    for (const collection of skipped) {
+      byUid.delete(collection.uid);
+      unavailable.set(collection.uid, collection);
+    }
+    return page;
+  };
+  let response = take(await listPage());
   const seenStokens = new Set<string>();
   let pages = 1;
   while (response.done !== true) {
@@ -146,12 +227,24 @@ export async function listCollections(
       throw new Error('Collection list returned a repeated stoken');
     }
     seenStokens.add(stoken);
-    response = await listPage(stoken);
-    seen.push(...response.data);
-    for (const collection of response.data) byUid.set(collection.uid, collection);
-    for (const removed of response.removedMemberships ?? []) byUid.delete(removed.uid);
+    response = take(await listPage(stoken));
+    for (const removed of response.removedMemberships ?? []) {
+      byUid.delete(removed.uid);
+      unavailable.delete(removed.uid);
+    }
   }
-  await admitCollections(account, seen);
+  if (options?.onUnavailable) {
+    for (const uid of await admitReadableCollections(account, seen)) {
+      const collection = byUid.get(uid);
+      if (!collection) continue;
+      byUid.delete(uid);
+      // Also when it says it is deleted: that comes from the copy just refused.
+      unavailable.set(uid, { uid, accessLevel: collection.accessLevel });
+    }
+    options.onUnavailable([...unavailable.values()]);
+  } else {
+    await admitCollections(account, seen);
+  }
   if (Array.isArray(collectionType)) {
     const groups = new Map<string, Etebase.Collection[]>();
     for (const type of collectionType) groups.set(type, []);

@@ -128,3 +128,16 @@ it('revalidates date-only due reminders, including a moved occurrence at the win
   expect(alarms.map(a => a.occurrence.end.getDate())).toEqual([22, 24])
   for (const alarm of alarms) expect(checkOverdue(alarm, task)?.triggerAt).toBe(alarm.triggerAt)
 })
+
+it('keeps the first reminder if a series has an invalid end date', () => {
+  const event = deserializeCalendarEvent([
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:daily',
+    'DTSTART;TZID=Europe/Berlin:20261201T100000', 'DTEND;TZID=Europe/Berlin:20261201T110000',
+    'RRULE:FREQ=DAILY;UNTIL=2027', 'SUMMARY:Meeting',
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM',
+    'END:VEVENT', 'END:VCALENDAR',
+  ].join('\r\n'))
+  const alarms = reminderOccurrences(event, Date.parse('2026-12-01'), Date.parse('2026-12-02'))
+  expect(alarms.map(alarm => alarm.triggerAt)).toEqual([Date.parse('2026-12-01T08:45:00Z')])
+  expect(checkOverdue(alarms[0]!, event)).toBeNull()
+})
