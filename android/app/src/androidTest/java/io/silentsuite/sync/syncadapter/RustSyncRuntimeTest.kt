@@ -338,6 +338,21 @@ class RustSyncRuntimeTest {
 
     @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
         twoDevicesDeleteThirtyEventsWithOneNewerRevision()
+        // A whole page of legacy filenames with no revision cannot be safely
+        // rebased onto the cache. The first new event must still get through.
+        for (side in ownCalendars(*Array(30) { timed("Legacy $it") }).toList()) {
+            side.upload()
+            assertEquals(30, provider.update(asSyncAdapter(Events.CONTENT_URI, side.account), ContentValues().apply {
+                putNull(LocalEvent.COLUMN_ETAG)
+                put(Events.DIRTY, 1)
+            }, "${Events.CALENDAR_ID}=?", arrayOf(side.calendar.id.toString())))
+            side.insert("After legacy rows")
+            val partial = side.upload(false)
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, partial.outcome)
+            assertEquals(listOf(1), partial.sent)
+            assertTrue("After legacy rows" in partial.titles)
+            assertEquals(30, partial.rows.count { it.dirty != 0L })
+        }
         val (kotlin, rust) = ownCalendars()
         for (side in listOf(kotlin, rust)) repeat(33) { side.insert("Event $it") }
         val sent = upload(kotlin, rust)
@@ -347,7 +362,51 @@ class RustSyncRuntimeTest {
         assertTrue(sent.rows.all { it.dirty == 0L })
     }
 
+    private fun recoveryNeedsProofForTheSpecificRow() {
+        for (side in ownCalendars().toList()) {
+            side.insert("Original")
+            fake.loseAnswer("POST", side.batchPath)
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.upload(false).outcome)
+            side.rename("Original", "Phone after loss")
+            side.onServer("Original") { setContent(timed("Later device")) }
+            side.rust = !side.rust
+            val result = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+            assertEquals(listOf("Later device", "Phone after loss (conflict copy)"), result.titles)
+            assertTrue(side.upload().sent.isEmpty())
+        }
+        for (side in ownCalendars(timed("Original")).toList()) {
+            side.upload()
+            side.rename("Original", "Phone")
+            side.onServer("Original") { setContent(timed("New revision")) }
+            side.advanceCacheOnly()
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.upload(false).outcome)
+            val restored = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
+            assertEquals(listOf("New revision", "Phone (conflict copy)"), restored.titles)
+        }
+        for (side in ownCalendars(timed("Original")).toList()) {
+            side.upload()
+            side.rename("Original", "Waiting")
+            fake.answer("POST", side.batchPath, null)
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.upload(false).outcome)
+            val uid = fake.itemUids(side.remote.uid).single()
+            fake.answer("GET", Regex.escape("collection/${side.remote.uid}/item/$uid/").toRegex(), 500, times = 2)
+            side.insert("Independent")
+            val missing = side.upload(false)
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, missing.outcome)
+            assertEquals(listOf("Independent", "Original"), missing.titles)
+            side.truncateAttempt()
+            side.insert("Unrelated")
+            val retry = side.upload(false)
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, retry.outcome)
+            assertEquals(listOf("Independent", "Original", "Unrelated"), retry.titles)
+            assertTrue(retry.rows.any { it.title == "Waiting" })
+        }
+    }
+
     @Test fun anUploadWithoutAnAnswerIsRepeatedWithoutADuplicate() {
+        recoveryNeedsProofForTheSpecificRow()
         val interrupted = ownCalendars(timed("Original"))
         upload(interrupted.first, interrupted.second)
         for (side in interrupted.toList()) {
@@ -892,6 +951,21 @@ class RustSyncRuntimeTest {
                 if (title == null) lines.none { line -> line == "BEGIN:VEVENT" } else "SUMMARY:$title" in lines
             }
             itemMgr.batch(arrayOf(item.apply(change)))
+        }
+
+        fun advanceCacheOnly() {
+            val manager = fixture.items(remote)
+            val current = manager.fetch(fake.itemUids(remote.uid).single())
+            synchronized(cache) {
+                cache.itemSet(manager, remote.uid, current)
+                cache.collectionSaveStoken(remote.uid, fake.itemStoken(remote.uid))
+            }
+        }
+
+        fun truncateAttempt() {
+            val generation = AccountManager.get(context).getUserData(account, AccountSettings.KEY_CREATION_ID)
+            val uid = cache.uploadAttempts(remote.uid, generation).single()
+            cache.uploadAttempt(remote.uid, uid, generation).writeBytes(byteArrayOf(1))
         }
 
         /** As after an update of the time-zone rules: the next sync lists the calendar from the start. */

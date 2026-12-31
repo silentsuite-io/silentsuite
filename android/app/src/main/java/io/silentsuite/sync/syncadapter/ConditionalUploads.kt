@@ -15,9 +15,11 @@ import io.silentsuite.sync.resource.*
 import io.silentsuite.sync.log.Logger
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.UTFDataFormatException
 import java.util.UUID
 
 internal class PendingConflict : IOException("A newer revision needs reconciliation")
@@ -66,16 +68,21 @@ internal class ConditionalUploads(
     private fun read(uid: String): Attempt? {
         val path = file(uid)
         if (!path.exists()) return null
-        return DataInputStream(path.inputStream()).use {
-            val base = Base(it.readUTF(), it.readUTF().ifEmpty { null }, it.readUTF().ifEmpty { null })
-            val revision = it.readUTF()
-            val deleted = it.readBoolean()
-            // Older attempts have no proof for local acknowledgement.
-            val claim = if (it.available() > 0) it.readUTF().ifEmpty { null } else null
-            val resolution = if (it.available() > 0) Resolution(it.readUTF().ifEmpty { null }, it.readBoolean()) else null
-            val attempt = Attempt(base, revision, deleted, claim, resolution)
-            if (it.read() != -1) throw PendingConflict()
-            attempt
+        try {
+            return DataInputStream(path.inputStream()).use {
+                if (it.readUTF() != path.name) throw PendingConflict()
+                val base = Base(it.readUTF(), it.readUTF().ifEmpty { null }, it.readUTF().ifEmpty { null })
+                val revision = it.readUTF()
+                val deleted = it.readBoolean()
+                val claim = it.readUTF().ifEmpty { null }
+                val resolution = if (it.readBoolean()) Resolution(it.readUTF().ifEmpty { null }, it.readBoolean()) else null
+                if (it.read() != -1) throw PendingConflict()
+                Attempt(base, revision, deleted, claim, resolution)
+            }
+        } catch (_: EOFException) {
+            throw PendingConflict()
+        } catch (_: UTFDataFormatException) {
+            throw PendingConflict()
         }
     }
 
@@ -85,12 +92,14 @@ internal class ConditionalUploads(
         val tmp = File(dir, path.name + ".tmp")
         FileOutputStream(tmp).use { stream ->
             val out = DataOutputStream(stream)
+            out.writeUTF(path.name)
             out.writeUTF(attempt.base.row)
             out.writeUTF(attempt.base.provider.orEmpty())
             out.writeUTF(attempt.base.saved.orEmpty())
             out.writeUTF(attempt.revision)
             out.writeBoolean(attempt.deleted)
             out.writeUTF(attempt.claim.orEmpty())
+            out.writeBoolean(attempt.resolution != null)
             attempt.resolution?.let {
                 out.writeUTF(it.copy.orEmpty())
                 out.writeBoolean(it.detached)
@@ -140,7 +149,7 @@ internal class ConditionalUploads(
                 if (row == null) {
                     // The process may have stopped between deleting the tombstone and
                     // retiring the attempt. A missing row alone proves nothing.
-                    val remote = items.fetch(uid)
+                    val remote = fetch(uid)
                     if (!attempt.deleted || !remote.isDeleted || remote.uid != uid ||
                         !remote.verify() || remote.etag != attempt.revision) throw PendingConflict()
                     confirmed(remote)
@@ -190,12 +199,22 @@ internal class ConditionalUploads(
     ) {
         val attempt = read(uid) ?: return
         val base = attempt.base
-        val remote = items.fetch(uid)
+        val remote = fetch(uid)
         if (remote.uid != uid || !remote.verify()) return
         val original = lookup(uid)
         val plan = attempt.resolution ?: run {
+            // The first reply can be lost and another device can then edit the new
+            // item. Only a durable reservation or our exact cached receipt proves
+            // the identity of a create whose row has never had a provider revision.
+            if (base.provider == null) {
+                val known = synchronized(cache) {
+                    cache.pendingCreateLoad(collection, uid)?.let { items.cacheLoad(it).uid == uid } == true ||
+                        cache.itemEtag(items, collection, uid) == attempt.revision
+                }
+                if (!known || attempt.revision.isEmpty()) return
+            }
             if (original == null || original.key() != base.row || original.providerRevision() != base.provider ||
-                base.provider == null || remote.etag == base.provider || remote.etag == base.saved ||
+                remote.etag == base.provider || remote.etag == base.saved ||
                 (remote.etag == attempt.revision && !remote.isDeleted) || !validate(remote, original)) return
             val copy = if (deleted) null else reserve(UUID.randomUUID().toString()).uid
             Resolution(copy, false).also { write(file(uid), attempt.copy(resolution = it)) }
@@ -249,6 +268,16 @@ internal class ConditionalUploads(
         held -= uid
     }
 
+    // A missing item can produce a 500 as well as a 404. Keep the affected
+    // row pending without stopping unrelated uploads or inferring deletion.
+    private fun fetch(uid: String): Item = try {
+        items.fetch(uid)
+    } catch (e: Exception) {
+        if (e is NotFoundException || e is ServerErrorException || e is TemporaryServerErrorException)
+            throw PendingConflict()
+        throw e
+    }
+
     /** Null is reserved for an existing pending create, never an unknown filename. */
     fun load(uid: String): CachedItem? {
         val row = lookup(uid) ?: throw PendingConflict()
@@ -262,15 +291,12 @@ internal class ConditionalUploads(
         if (previous == null && reservation != null && cached == null) return null
         val current = if (previous == null && revision != null && cached != null && cached.item.etag == revision) cached else {
             val remote = try {
-                items.fetch(uid)
-            } catch (e: Exception) {
-                // Some servers return 500 for an unknown item. Only a reserved, never
-                // acknowledged create can retry with a null base. The transaction itself
-                // tests absence, so even an unrelated server error cannot allow overwrite.
-                if (reservation != null && cached == null && ours != null && ours.base.saved == null &&
-                    (e is NotFoundException || e is ServerErrorException || e is TemporaryServerErrorException))
+                fetch(uid)
+            } catch (e: PendingConflict) {
+                // A reserved create can retry with a null base. The transaction
+                // tests absence even when the server could not answer the GET.
+                if (reservation != null && cached == null && ours != null && ours.base.saved == null)
                     return null
-                if (e is NotFoundException) throw PendingConflict()
                 throw e
             }
             if (remote.uid != uid || !remote.verify()) throw PendingConflict()

@@ -427,6 +427,7 @@ constructor(protected val context: Context, protected val account: Account, prot
     /** What [performSync]'s loops read and write, for [RustSync]. It keeps no state of its own. */
     internal inner class RemoteSync(val sharedToken: String?, val rebuild: Boolean) {
         val writes get() = conditional
+        fun dirty(limit: Int) = eligibleDirty(limit, emptySet())
         val manager get() = this@SyncManager
         val local get() = localCollection!!
         val items get() = itemMgr
@@ -790,13 +791,25 @@ constructor(protected val context: Context, protected val account: Account, prot
         return result
     }
 
-    /**
-     */
+    // Rows newly held while checking bases still occupied slots in the query.
+    // Refill those slots so a full page of unknown bases cannot starve the next row.
+    private fun eligibleDirty(limit: Int, deferred: Set<String>): List<T> {
+        while (true) {
+            SystemSyncPolicy.checkRun()
+            val before = conditional.held.size
+            val rows = localCollection!!.findDirty(limit + before)
+            val eligible = rows.filterNot { row ->
+                row.fileName?.let { it in blocked || it in deferred ||
+                    (!discardsLocalChanges() && conditional.waiting(row)) } == true
+            }
+            if (conditional.held.size == before || rows.size < limit + before) return eligible
+        }
+    }
+
     @Throws(CalendarStorageException::class, ContactsStorageException::class, FileNotFoundException::class)
     protected open fun prepareLocal() {
         localDeleted = processLocallyDeleted()
-        localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size + blocked.size + conditional.held.size)
-            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked || (!discardsLocalChanges() && conditional.waiting(local)) } == true }
+        localDirty = eligibleDirty(MAX_PUSH + uploads.deferred.size + blocked.size, uploads.deferred)
         // This is done after fetching the local dirty so all the ones we are using will be prepared
         prepareDirty()
     }

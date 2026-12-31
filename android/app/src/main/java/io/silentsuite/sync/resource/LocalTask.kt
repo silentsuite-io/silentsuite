@@ -109,19 +109,16 @@ class LocalTask : AndroidTask, LocalResource<Task> {
         this.fileName = fileName
     }
 
-    /**
-     * Puts a live copy in the place of this deleted row. OpenTasks and Tasks.org refuse any change of _DELETED.
-     * A local change that wasn't uploaded stays marked, so a read-only list still gets the server's task back.
-     */
     /** Change only the identity and title, preserving task properties and completion. */
     internal fun detachForConflict(itemUid: String, logical: String, copy: String) {
         val client = taskList.provider.client
         val uri = taskList.tasksSyncUri()
-        val where = "${Tasks._ID}=? AND ${Tasks.LIST_ID}=? AND ${Tasks._SYNC_ID}=? AND " +
-            "$COLUMN_ETAG=? AND ${Tasks._DELETED}=0 AND ${pendingUpload(Tasks._DIRTY, COLUMN_UPLOAD)}"
-        val args = arrayOf(requireNotNull(id).toString(), taskList.id.toString(), itemUid,
-            requireNotNull(eTag), UPLOAD_MARKER_PATTERN)
-        val title = client.query(uri, arrayOf(Tasks.TITLE), where, args, null)?.use {
+        val (where, args) = revisionSelection(COLUMN_ETAG, eTag,
+            "${Tasks._ID}=? AND ${Tasks.LIST_ID}=? AND ${Tasks._SYNC_ID}=? AND " +
+                "${Tasks._DELETED}=0 AND ${pendingUpload(Tasks._DIRTY, COLUMN_UPLOAD)}",
+            arrayOf(requireNotNull(id).toString(), taskList.id.toString(), itemUid, UPLOAD_MARKER_PATTERN))
+        val cursor = client.query(uri, arrayOf(Tasks.TITLE), where, args, null) ?: return
+        val title = cursor.use {
             if (!it.moveToFirst()) return
             it.getString(0)
         }
@@ -166,6 +163,10 @@ class LocalTask : AndroidTask, LocalResource<Task> {
             throw java.io.IOException("The deleted row changed during upload")
     }
 
+    /**
+     * Puts a live copy in the place of this deleted row. OpenTasks and Tasks.org refuse any change of _DELETED.
+     * A local change that wasn't uploaded stays marked, so a read-only list still gets the server's task back.
+     */
     override fun resetDeleted() {
         requireNotNull(task)
         saveAsDirty = pending
