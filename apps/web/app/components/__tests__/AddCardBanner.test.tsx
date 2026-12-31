@@ -1,6 +1,7 @@
 import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import AddCardBanner from '../add-card-banner'
 
 vi.mock('@silentsuite/ui', () => ({
@@ -19,7 +20,7 @@ vi.mock('lucide-react', () => ({
 describe('AddCardBanner', () => {
   it('forwards its no-card CTA to the page-owned payment chooser without mounting a second overlay', () => {
     const onChoosePayment = vi.fn()
-    render(<AddCardBanner daysRemaining={3} returnsToFree={false} onChoosePayment={onChoosePayment} />)
+    renderWithIntl(<AddCardBanner daysRemaining={3} returnsToFree={false} onChoosePayment={onChoosePayment} />)
 
     fireEvent.click(screen.getByRole('button', { name: /choose payment/i }))
 
@@ -29,7 +30,7 @@ describe('AddCardBanner', () => {
   })
 
   it('keeps only the banner dismissal local', () => {
-    render(<AddCardBanner daysRemaining={1} returnsToFree={false} onChoosePayment={vi.fn()} />)
+    renderWithIntl(<AddCardBanner daysRemaining={1} returnsToFree={false} onChoosePayment={vi.fn()} />)
 
     fireEvent.click(screen.getByRole('button', { name: /dismiss payment reminder/i }))
 

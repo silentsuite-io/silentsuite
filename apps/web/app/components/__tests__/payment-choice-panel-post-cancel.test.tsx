@@ -1,5 +1,6 @@
 import React from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PaymentChoicePanel from '../payment-choice-panel'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -69,7 +70,7 @@ const at = (path: string) => calls.filter(call => call.path === path)
 function renderPanel(withoutClose = false) {
   const onCancel = vi.fn()
   const onDismissibilityChange = vi.fn()
-  const { unmount } = render(<PaymentChoicePanel onSuccess={vi.fn()} onCancel={withoutClose ? undefined : onCancel} onDismissibilityChange={onDismissibilityChange} />)
+  const { unmount } = renderWithIntl(<PaymentChoicePanel onSuccess={vi.fn()} onCancel={withoutClose ? undefined : onCancel} onDismissibilityChange={onDismissibilityChange} />)
   return { onCancel, unmount, dismissible: () => onDismissibilityChange.mock.calls.at(-1)?.[0] }
 }
 const creationButtons = () => [...screen.queryAllByRole('button', { name: /continue to (card|crypto) payment/i }), ...screen.queryAllByRole('radio')]

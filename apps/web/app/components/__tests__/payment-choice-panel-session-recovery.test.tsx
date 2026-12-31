@@ -1,5 +1,6 @@
 import React from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { NextIntlClientProvider } from 'next-intl'
 import messages from '@/messages/en.json'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -78,9 +79,9 @@ function installTransport(input: { flow?: typeof retainedFlow | null; reject?: s
   return effects
 }
 const at = (path: string) => calls.filter(call => call.path === path)
-const renderPanel = () => render(<PaymentChoicePanel onSuccess={vi.fn()} />)
+const renderPanel = () => renderWithIntl(<PaymentChoicePanel onSuccess={vi.fn()} />)
 const renderLogin = () =>
-  render(
+  renderWithIntl(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <LoginPage />
     </NextIntlClientProvider>,

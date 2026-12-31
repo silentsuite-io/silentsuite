@@ -1,6 +1,7 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
+import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Loader2 } from 'lucide-react'
 import { BILLING_API_URL } from '@/app/lib/config'
@@ -15,12 +16,12 @@ import {
   reconcileAnonymousPaymentSessionRecovery,
 } from '@/app/lib/billing-v2'
 import StripePaymentForm from '@/app/components/stripe-payment-form'
-import { referralBenefitCopy } from '@/app/lib/annual-offer-presentation'
-import { AnnualTermsSummary, annualCardSubmitLabel } from '../components/annual-confirmation-summary'
+import { AnnualTermsSummary, useAnnualPaymentText } from '../components/annual-confirmation-summary'
 import { retireSignupPaymentCheckpoints } from '../use-signup-navigation'
 import { PaymentBackModal } from '../components/payment-back-modal'
 import { PaymentProblemsLink } from '../components/payment-problems-link'
 import type { AnonymousPaymentSessionRecovery, AnnualProvider } from '@/app/lib/billing-v2'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import { SignupRecoveryWarning } from '../components/signup-recovery-warning'
 import { StepCreateVault } from '../components/step-create-vault'
 import { StepCreatePaidAccount, type PaidAccountFormData } from '../components/step-create-paid-account'
@@ -92,6 +93,11 @@ function readPaymentSessionRecoveryContext(pending: {
 
 export default function PendingPaymentRecovery({ onReleased }: { onReleased?: () => void } = {}) {
   const router = useRouter()
+  const t = useTranslations('SignupPayment')
+  const r = useTranslations('SignupRecovery')
+  const errorText = useAccountErrorText()
+  const back = useTranslations('Signup')('back')
+  const { cardSubmitLabel, referral } = useAnnualPaymentText()
   const completeSignup = useAuthStore((s) => s.completeSignup)
   const createEtebaseAccount = useAuthStore((s) => s.createEtebaseAccount)
   const finalizePaidSignup = useAuthStore((s) => s.finalizePaidSignup)
@@ -275,7 +281,6 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
           setRetryUntil(retryAt.current)
         }
         setFlowCheckState('failed')
-        setRestartError('Could not verify whether a payment is already in progress. Retry before starting another invoice.')
       }
       // A transient recovery failure is not a settlement answer, so the
       // schedule keeps its remaining attempts rather than stranding the user.
@@ -359,7 +364,7 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
     // The restored checkpoint's server, but only the hosted one: hosted payment
     // recovery never sends the account password to another server.
     const restoredServerUrl = useAuthStore.getState().pendingSignup?.serverUrl
-    if (isCustomServer(restoredServerUrl)) throw new Error('This payment can only be finished on the SilentSuite server. Contact support@silentsuite.io and we will finish your setup.')
+    if (isCustomServer(restoredServerUrl)) throw new Error(t('hostedOnly'))
     await createEtebaseAccount(restoredEmail, data.password, restoredServerUrl)
     await finalizePaidSignup()
     setState('vault')
@@ -381,17 +386,15 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
   const hasRecovery = Boolean(readPaymentSessionRecoveryContext(activePendingSignup))
   // The recovery projection contains no correlated invoice readiness evidence.
   // A local invoice string must never become an availability claim.
-  const title = state === 'settled' ? 'Payment settled'
-    : state === 'unknown' ? 'Payment release not confirmed'
-    : !hasRecovery ? 'Payment recovery details unavailable'
-    : state === 'timeout' ? 'Payment status is still unconfirmed'
-    : payable ? 'Continue your existing payment' : 'Checking checkout status'
-  const description = state === 'settled'
-    ? 'Your annual prepaid access is active. Continue to vault setup.'
-    : !hasRecovery
-      ? 'This browser has no payment recovery capability. Return to the original signup tab, or contact support if payment may have started. Do not start a second payment.'
-      : state === 'timeout' || state === 'unknown' ? 'This payment is still unconfirmed. Check again to recover this same payment before starting another.'
-      : payable ? 'Continue the same payment below. Your account continues automatically once it is confirmed.' : 'This payment has not been confirmed yet. Its status is checked automatically, and your account continues once it is confirmed.'
+  const title = t(state === 'settled' ? 'titleSettled'
+    : state === 'unknown' ? 'titleUnknown'
+    : !hasRecovery ? 'titleNoDetails'
+    : state === 'timeout' ? 'titleTimeout'
+    : payable ? 'titleContinue' : 'titleChecking')
+  const description = t(state === 'settled' ? 'bodySettled'
+    : !hasRecovery ? 'bodyNoDetails'
+    : state === 'timeout' || state === 'unknown' ? 'bodyUnconfirmed'
+    : payable ? 'bodyContinue' : 'bodyChecking')
   // Back cancels this exact owned payment; the provider is authoritative once
   // read, otherwise the persisted method of the same capability.
   const backProvider: AnnualProvider | null = ownedProvider
@@ -401,21 +404,21 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
     return <div className="space-y-3">
       {payable && <div className="space-y-4">
         <AnnualTermsSummary disclosure={payable.disclosure} />
-        {payable.referralDays === 30 && <p className="text-sm">{referralBenefitCopy(payable)}</p>}
+        {payable.referralDays === 30 && <p className="text-sm">{referral(payable)}</p>}
         {payable.provider === 'stripe' && payable.clientSecret
-          ? <StripePaymentForm key={payable.providerObjectId} clientSecret={payable.clientSecret} mode={payable.disclosure.kind === 'card_trial' ? 'setup' : 'payment'} submitLabel={annualCardSubmitLabel(payable.disclosure)} selectedInterval="annual" onSuccess={() => { setPayable(undefined); void loadCurrentFlow() }} />
-          : payable.checkoutUrl && <a href={payable.checkoutUrl} onClick={() => saveSignupStateForRedirect('annual')} className="block rounded-md border p-3 text-center">Continue this cryptocurrency payment</a>}
+          ? <StripePaymentForm key={payable.providerObjectId} clientSecret={payable.clientSecret} mode={payable.disclosure.kind === 'card_trial' ? 'setup' : 'payment'} submitLabel={cardSubmitLabel(payable.disclosure)} selectedInterval="annual" onSuccess={() => { setPayable(undefined); void loadCurrentFlow() }} />
+          : payable.checkoutUrl && <a href={payable.checkoutUrl} onClick={() => saveSignupStateForRedirect('annual')} className="block rounded-md border p-3 text-center">{t('continueCrypto')}</a>}
       </div>}
-      {hasRecovery && flowCheckState === 'loading' && <p role="status" className="text-xs text-[rgb(var(--muted))]">Checking current payment...</p>}
-      {hasRecovery && flowCheckState === 'failed' && <button type="button" onClick={() => { void loadCurrentFlow() }} disabled={retryUntil > Date.now()} className="text-sm underline disabled:opacity-50">Retry</button>}
+      {hasRecovery && flowCheckState === 'loading' && <p role="status" className="text-xs text-[rgb(var(--muted))]">{t('checkingCurrent')}</p>}
+      {hasRecovery && flowCheckState === 'failed' && <button type="button" onClick={() => { void loadCurrentFlow() }} disabled={retryUntil > Date.now()} className="text-sm underline disabled:opacity-50">{t('retry')}</button>}
       {hasRecovery && backProvider
-        ? <button type="button" onClick={event => { backOpener.current = event.currentTarget; setSwitching(true) }} disabled={flowCheckState === 'loading'} className="inline-flex min-h-9 w-full items-center justify-center rounded-md border border-[rgb(var(--border))] px-4 py-2 text-sm disabled:opacity-50">Back</button>
-        : <a href="/signup" className="inline-flex min-h-9 w-full items-center justify-center rounded-md border border-[rgb(var(--border))] px-4 py-2 text-sm">Back</a>}
+        ? <button type="button" onClick={event => { backOpener.current = event.currentTarget; setSwitching(true) }} disabled={flowCheckState === 'loading'} className="inline-flex min-h-9 w-full items-center justify-center rounded-md border border-[rgb(var(--border))] px-4 py-2 text-sm disabled:opacity-50">{back}</button>
+        : <a href="/signup" className="inline-flex min-h-9 w-full items-center justify-center rounded-md border border-[rgb(var(--border))] px-4 py-2 text-sm">{back}</a>}
       <PaymentProblemsLink />
     </div>
   }
 
-  if (released) return <div className="space-y-4"><h1 className="text-xl font-semibold">Verify email to choose a payment method</h1><p>Payment cancelled. Please verify your email again to continue.</p><a href="/signup" className="underline">Verify email again</a></div>
+  if (released) return <div className="space-y-4"><h1 className="text-xl font-semibold">{r('payVerifyTitle')}</h1><p>{r('payVerify')}</p><a href="/signup" className="underline">{r('verifyAgain')}</a></div>
 
   if (state === 'vault') {
     return (
@@ -424,16 +427,16 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
         <div className="flex items-center gap-3 rounded-lg border border-success-500/20 bg-success-500/5 p-4">
           <Check className="h-5 w-5 shrink-0 text-success-600 dark:text-success-400" />
           <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">Continue account setup</p>
-            <p className="text-xs text-[rgb(var(--muted))]">One last step - set up your vault.</p>
+            <p className="text-sm font-medium text-[rgb(var(--foreground))]">{t('continueSetup')}</p>
+            <p className="text-xs text-[rgb(var(--muted))]">{t('lastVault')}</p>
           </div>
         </div>
         <StepCreateVault email={restoredEmail} onComplete={handleVaultComplete} />
         {showReturnFallback && returnTo && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-[rgb(var(--foreground))]">
-            <p className="font-medium">Browser did not reopen the Android app automatically.</p>
+            <p className="font-medium">{t('notReopened')}</p>
             <a href={returnTo} className="mt-2 inline-flex font-medium text-[rgb(var(--primary-text))] underline">
-              Tap here to return to Android
+              {t('tapToReturn')}
             </a>
           </div>
         )}
@@ -444,8 +447,8 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
   if (activePendingSignup?.provisionedUser) {
     return <div className="mx-auto max-w-md space-y-6">
       <SignupRecoveryWarning />
-      <h1 className="text-xl font-semibold">Finish signing in</h1>
-      <p>Your account is already set up. Enter your existing account password to finish signing in. Your payment will not be submitted again.</p>
+      <h1 className="text-xl font-semibold">{t('finishSignIn')}</h1>
+      <p>{t('finishSignInHint')}</p>
       <form className="space-y-4" onSubmit={async (event) => {
         event.preventDefault()
         if (sessionInFlight.current) return
@@ -460,16 +463,16 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
         } catch (error) {
           // Back in the 2FA code step is a choice, not an error: keep the form without an alert.
           if (!(error instanceof Error && error.name === 'MfaLoginCancelled')) {
-            setRestartError(error instanceof Error ? error.message : 'Could not finish signing in.')
+            setRestartError(errorText(error, t('signInFailed')))
           }
         } finally {
           sessionInFlight.current = false
           setRecoveringSession(false)
         }
       }}>
-        <label htmlFor="recovery-password">Existing account password</label>
+        <label htmlFor="recovery-password">{t('existingPassword')}</label>
         <input id="recovery-password" type="password" autoComplete="current-password" value={sessionPassword} onChange={(event) => setSessionPassword(event.target.value)} />
-        <button type="submit" disabled={recoveringSession}>{recoveringSession ? 'Signing in...' : 'Retry sign in'}</button>
+        <button type="submit" disabled={recoveringSession}>{t(recoveringSession ? 'signingIn' : 'retrySignIn')}</button>
         {restartError && <p role="alert">{restartError}</p>}
       </form>
     </div>
@@ -482,8 +485,8 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
         <div className="flex items-center gap-3 rounded-lg border border-success-500/20 bg-success-500/5 p-4">
           <Check className="h-5 w-5 shrink-0 text-success-600 dark:text-success-400" />
           <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">Continue account setup</p>
-            <p className="text-xs text-[rgb(var(--muted))]">One last account step before your vault setup.</p>
+            <p className="text-sm font-medium text-[rgb(var(--foreground))]">{t('continueSetup')}</p>
+            <p className="text-xs text-[rgb(var(--muted))]">{t('lastAccount')}</p>
           </div>
         </div>
         <StepCreatePaidAccount email={restoredEmail} onNext={handlePaidAccountComplete} accountReady={etebaseAccountReady} />
@@ -517,26 +520,26 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
       </div>
       {state === 'settled' && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-left text-xs text-[rgb(var(--muted))]">
-          SilentSuite cannot recover your password or decrypt your vault for you. Keep your password safe before adding important data.
+          {t('keepPassword')}
         </div>
       )}
       <div className="space-y-3">
         {emailProofUnavailable && (
           <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-left text-sm text-red-600 dark:text-red-400">
-            <p className="font-medium">This verification link could not be matched to a payment in this browser.</p>
-            <p className="mt-1">Open the link in the browser you requested it from, or contact support for help with this payment.</p>
+            <p className="font-medium">{t('linkUnmatched')}</p>
+            <p className="mt-1">{t('linkUnmatchedHint')}</p>
           </div>
         )}
         {state === 'settled' ? (
           <>
             <button type="button" onClick={handleSettledContinue} className="inline-flex h-9 w-full items-center justify-center rounded-md bg-teal-500 px-4 py-2 text-sm font-medium text-white shadow transition-colors hover:bg-teal-600">
-              {returnTo ? 'Return to Android app' : 'Open app.silentsuite.io'}
+              {t(returnTo ? 'toAndroid' : 'toApp')}
             </button>
             {showReturnFallback && returnTo && (
               <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-[rgb(var(--foreground))]">
-                <p className="font-medium">Browser did not reopen the Android app automatically.</p>
+                <p className="font-medium">{t('notReopened')}</p>
                 <a href={returnTo} className="mt-2 inline-flex font-medium text-[rgb(var(--primary-text))] underline">
-                  Tap here to return to Android
+                  {t('tapToReturn')}
                 </a>
               </div>
             )}
@@ -544,15 +547,15 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
         ) : state === 'timeout' || state === 'unknown' ? (
           <>
             <button type="button" onClick={() => { void loadCurrentFlow() }} disabled={flowCheckState === 'loading' || retryUntil > Date.now()} className="inline-flex h-9 w-full items-center justify-center rounded-md bg-teal-500 px-4 py-2 text-sm font-medium text-white shadow transition-colors hover:bg-teal-600">
-              Check again
+              {t('checkAgain')}
             </button>
             {renderPaymentControls()}
           </>
         ) : (
           renderPaymentControls()
         )}
-        {restartError && (
-          <p className="text-xs text-red-400">{restartError}</p>
+        {flowCheckState === 'failed' && (
+          <p className="text-xs text-red-400">{t('flowCheckFailed')}</p>
         )}
       </div>
     </div>

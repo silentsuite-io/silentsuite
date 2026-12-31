@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef, type ReactNode } from 'react'
 import Link from 'next/link'
-import { useFormatter, useTranslations } from 'next-intl'
+import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -22,10 +22,11 @@ import { normalizeServerUrl, withProtocol } from '@/app/lib/server-url'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { DISPLAY_VERSION } from '@/app/lib/constants'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import { findCommonEmailDomainTypo, normalizeEmailForComparison, signupEmailSchema } from '@/app/lib/email-recovery'
 import { normalizeSignupReturnTo } from '@/app/lib/signup-return'
 import dynamic from 'next/dynamic'
-import { AnnualTermsSummary, annualRetryAction, annualCardSubmitLabel, noCardTrialConsequence } from './components/annual-confirmation-summary'
+import { AnnualTermsSummary, useAnnualPaymentText } from './components/annual-confirmation-summary'
 import PendingPaymentPage from './pending-payment/payment-recovery'
 import { PaymentBackModal } from './components/payment-back-modal'
 import { PaymentProblemsLink } from './components/payment-problems-link'
@@ -55,14 +56,10 @@ import {
   retireSignupEmailOwnership,
   type AnnualCheckoutActivation,
   type AnnualOfferResponse,
+  type ReferralBenefit,
   type UnfinishedSignupCheckout,
 } from '@/app/lib/billing-v2'
 import {
-  upfrontGuarantee,
-  annualOfferAnnualLabel,
-  annualOfferPlanLabel,
-  referralBenefitCopy,
-  formatAnnualOfferAmount,
   isAnnualOfferProviderAvailable,
   wholeEuros,
 } from '@/app/lib/annual-offer-presentation'
@@ -278,13 +275,18 @@ function stripEmailVerificationTokenFromUrl() {
  */
 const OWNER_REGISTRATION_ENABLED = isSelfHosted && process.env.NEXT_PUBLIC_OWNER_REGISTRATION === 'true'
 
-const StripePaymentForm = dynamic(() => import('@/app/components/stripe-payment-form'), {
-  loading: () => (
+function PaymentFormLoading() {
+  const p = useTranslations('SignupPayment')
+  return (
     <div className="flex flex-col items-center justify-center py-8">
       <div className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
-      <p className="mt-3 text-sm text-[rgb(var(--muted))]">Loading payment form...</p>
+      <p className="mt-3 text-sm text-[rgb(var(--muted))]">{p('loadingForm')}</p>
     </div>
-  ),
+  )
+}
+
+const StripePaymentForm = dynamic(() => import('@/app/components/stripe-payment-form'), {
+  loading: PaymentFormLoading,
   ssr: false,
 })
 
@@ -319,14 +321,14 @@ const signupSchema = signupEmailSchema
   .and(z.object({
     password: z
       .string()
-      .min(8, 'Password must be at least 8 characters')
-      .regex(/[A-Z]/, 'Must contain an uppercase letter')
-      .regex(/[a-z]/, 'Must contain a lowercase letter')
-      .regex(/[0-9]/, 'Must contain a number'),
+      .min(8, 'min')
+      .regex(/[A-Z]/, 'needUpper')
+      .regex(/[a-z]/, 'needLower')
+      .regex(/[0-9]/, 'needNumber'),
     confirmPassword: z.string(),
   }))
   .refine((data) => data.password === data.confirmPassword, {
-    message: 'Passwords do not match',
+    message: 'mismatch',
     path: ['confirmPassword'],
   })
 
@@ -362,13 +364,13 @@ type UnfinishedCheckoutPanel = {
 }
 const UNFINISHED_NEEDS_SUPPORT = { contractVersion: 2, state: 'needs-support' } as const
 
-function describePaymentStartError(err: unknown, r: (key: 'paymentUnconfirmed' | 'checkoutFailed') => string): string {
+function describePaymentStartError(err: unknown, r: (key: 'paymentUnconfirmed' | 'checkoutFailed') => string, errorText: ReturnType<typeof useAccountErrorText>): string {
   // Back at the 2FA code step started nothing: no error, the same choice stays open.
   if (isMfaLoginCancelled(err)) return ''
   return err instanceof BillingResponseError
     && err.billingProblemType === 'https://api.silentsuite.io/errors/provider-unavailable'
     ? r('paymentUnconfirmed')
-    : err instanceof Error ? err.message : r('checkoutFailed')
+    : errorText(err, r('checkoutFailed'))
 }
 
 // ---------------------------------------------------------------------------
@@ -376,11 +378,12 @@ function describePaymentStartError(err: unknown, r: (key: 'paymentUnconfirmed' |
 // ---------------------------------------------------------------------------
 
 function PasswordStrength({ password }: { password: string }) {
+  const t = useTranslations('SignupPassword')
   const checks = [
-    { label: 'At least 8 characters', met: password.length >= 8 },
-    { label: 'Uppercase letter', met: /[A-Z]/.test(password) },
-    { label: 'Lowercase letter', met: /[a-z]/.test(password) },
-    { label: 'Number', met: /[0-9]/.test(password) },
+    { label: t('length'), met: password.length >= 8 },
+    { label: t('upper'), met: /[A-Z]/.test(password) },
+    { label: t('lower'), met: /[a-z]/.test(password) },
+    { label: t('number'), met: /[0-9]/.test(password) },
   ]
   const metCount = checks.filter((c) => c.met).length
 
@@ -522,6 +525,9 @@ function StepCreateAccount({
   onRememberDeviceChange: (value: boolean) => void
 }) {
   const t = useTranslations('Signup')
+  const pw = useTranslations('SignupPassword')
+  const errorText = useAccountErrorText()
+  const p = useTranslations('SignupPayment')
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const submittingRef = useRef(false)
@@ -585,7 +591,7 @@ function StepCreateAccount({
           await onNext(needsPassword ? data : { email: data.email, confirmEmail: data.email, password: '', confirmPassword: '' }, owner)
         } catch (err: unknown) {
           if ((err as { name?: unknown } | null)?.name === 'AbortError' || isMfaLoginCancelled(err)) return
-          const message = err instanceof Error ? err.message : 'Account creation failed. Please try again.'
+          const message = errorText(err, pw('failed'))
           setSubmitError(message)
         } finally {
           submittingRef.current = false
@@ -631,7 +637,7 @@ function StepCreateAccount({
             htmlFor="confirmEmail"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Confirm email
+            {t('confirm')}
           </label>
           <Input
             id="confirmEmail"
@@ -643,7 +649,7 @@ function StepCreateAccount({
           />
           {errors.confirmEmail && (
             <p id="signup-confirm-email-error" role="alert" className="text-xs text-red-600 dark:text-red-400">
-              {errors.confirmEmail.message}
+              {errors.confirmEmail.type === 'custom' ? pw('emailMismatch') : t('invalid')}
             </p>
           )}
         </div>}
@@ -653,7 +659,7 @@ function StepCreateAccount({
             htmlFor="password"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Password
+            {t('password')}
           </label>
           <Input
             id="password"
@@ -664,7 +670,7 @@ function StepCreateAccount({
             className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))]"
           />
           {errors.password && (
-            <p id="signup-password-error" role="alert" className="text-xs text-red-600 dark:text-red-400">{errors.password.message}</p>
+            <p id="signup-password-error" role="alert" className="text-xs text-red-600 dark:text-red-400">{pw(errors.password.message as 'min')}</p>
           )}
           <PasswordStrength password={password} />
         </div>
@@ -674,7 +680,7 @@ function StepCreateAccount({
             htmlFor="confirmPassword"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Confirm password
+            {p('confirmPassword')}
           </label>
           <Input
             id="confirmPassword"
@@ -686,7 +692,7 @@ function StepCreateAccount({
           />
           {errors.confirmPassword && (
             <p id="signup-confirm-password-error" role="alert" className="text-xs text-red-600 dark:text-red-400">
-              {errors.confirmPassword.message}
+              {p('passwordMismatch')}
             </p>
           )}
         </div>
@@ -696,7 +702,7 @@ function StepCreateAccount({
             htmlFor="ownerPassword"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Installation password
+            {pw('installation')}
           </label>
           <Input
             id="ownerPassword"
@@ -708,7 +714,7 @@ function StepCreateAccount({
             className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))]"
           />
           <p id="signup-owner-password-hint" className="text-xs text-[rgb(var(--muted))]">
-            The password for this SilentSuite installation. It is separate from your account password.
+            {pw('installationHint')}
           </p>
         </div>}
 
@@ -786,7 +792,7 @@ function StepCreateAccount({
 
         <p className="flex items-center justify-center gap-1.5 text-xs text-[rgb(var(--muted))]">
           <KeyRound className="h-3 w-3 text-emerald-500" />
-          {needsPassword ? 'No phone number required. Just email and password.' : t('first')}
+          {needsPassword ? pw('noPhone') : t('first')}
         </p>
       </form>
 
@@ -833,11 +839,14 @@ function CryptoPaymentPanel({
   onPaymentComplete: () => void
 }) {
   const t = useTranslations('Signup')
+  const p = useTranslations('SignupPayment')
+  const { money, retryAction } = useAnnualPaymentText()
+  const plan = p('planName', { plan: annualOffer.customerClass })
   const saveSignupStateForRedirect = useAuthStore((s) => s.saveSignupStateForRedirect)
   const [paymentMethods, setPaymentMethods] = useState<CryptoPaymentMethod[]>([])
   const [selectedMethodId, setSelectedMethodId] = useState<string | null>(null)
   const [status, setStatus] = useState<'loading' | 'pending' | 'processing' | 'settled' | 'expired' | 'error'>('loading')
-  const [error, setError] = useState<string | null>(null)
+  const [copyFailed, setCopyFailed] = useState(false)
   const [copied, setCopied] = useState(false)
   const [detailsAttempt, setDetailsAttempt] = useState(0)
   const [statusAttempt, setStatusAttempt] = useState(0)
@@ -866,9 +875,8 @@ function CryptoPaymentPanel({
         setPaymentMethods(usable)
         setSelectedMethodId(usable[0].id)
         setStatus(current => ['settled', 'expired', 'processing'].includes(current) ? current : 'pending')
-      } catch (err) {
+      } catch {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Could not load cryptocurrency payment details.')
           setStatus(current => ['settled', 'expired', 'processing'].includes(current) ? current : 'error')
         }
       }
@@ -930,9 +938,10 @@ function CryptoPaymentPanel({
     try {
       await navigator.clipboard.writeText(qrValue)
       setCopied(true)
+      setCopyFailed(false)
       window.setTimeout(() => setCopied(false), 2500)
     } catch {
-      setError('Could not copy payment details. Please copy them manually.')
+      setCopyFailed(true)
     }
   }
 
@@ -944,46 +953,46 @@ function CryptoPaymentPanel({
   return (
     <div className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300 motion-reduce:animate-none">
       <div className="space-y-2 text-center">
-        <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Pay {formatAnnualOfferAmount(annualOffer)} with Bitcoin, Lightning and Monero</h2>
+        <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">{p('payCrypto', { amount: money(annualOffer.annualAmountMinor) })}</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {session
-            ? <>Scan the QR code or copy the payment details for your {annualOfferPlanLabel(annualOffer)}.{disclosure.refundWindowDays === 14 ? ` ${upfrontGuarantee}` : disclosure.refundWindowDays === 30 ? ' 30-day full refund, no questions asked.' : ''}</>
-            : 'Your cryptocurrency invoice could not be created yet. Retry the same payment below; a second invoice is never started here.'}
+            ? <>{p('scan', { plan })}{disclosure.refundWindowDays === 14 ? ` ${p('guarantee')}` : disclosure.refundWindowDays === 30 ? ` ${p('refund30')}` : ''}</>
+            : p('invoiceFailed')}
         </p>
       </div>
 
-      {pollStopped && <button type="button" onClick={() => { setPollStopped(false); setStatusAttempt(value => value + 1) }} className="text-sm underline">Check payment status</button>}
+      {pollStopped && <button type="button" onClick={() => { setPollStopped(false); setStatusAttempt(value => value + 1) }} className="text-sm underline">{p('checkStatus')}</button>}
       {/* With a live invoice the heading and intro already state amount and refund; repeat the terms only on the retry state. */}
       {!session && <AnnualTermsSummary disclosure={disclosure} />}
       {provisionError && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-400">{provisionError}</div>}
       {!session ? (
         <>
           <Button type="button" className="w-full" disabled={provisioning} onClick={onConfirm}>
-            {provisioning ? 'Starting…' : annualRetryAction(disclosure)}
+            {provisioning ? p('starting') : retryAction(disclosure)}
           </Button>
           {/* A dispatched start may already own an invoice; its existing recovery reads the current state. */}
           {onRecover && <button type="button" disabled={provisioning} onClick={onRecover} className="block w-full text-center text-sm underline disabled:opacity-60">
-            Check this payment&apos;s status
+            {p('checkThisStatus')}
           </button>}
         </>
       ) : status === 'settled' ? (
         <div className="space-y-4 text-center">
           <div className="rounded-lg border border-success-500/30 bg-success-500/10 p-4 text-sm text-success-700 dark:text-success-300">
-            Payment confirmed for your {annualOfferPlanLabel(annualOffer)}. Account and vault setup still need to finish.
+            {p('cryptoConfirmed', { plan })}
           </div>
         </div>
       ) : status === 'processing' ? (
-        <div className="space-y-3 text-sm"><p>{pollStopped ? 'Payment is still unconfirmed. Check its status again to continue when it is confirmed.' : 'Payment is processing or still unconfirmed. Your account continues automatically once it is confirmed.'}</p></div>
+        <div className="space-y-3 text-sm"><p>{p(pollStopped ? 'stillUnconfirmed' : 'processingUnconfirmed')}</p></div>
       ) : status === 'expired' ? (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-200">
-          This cryptocurrency invoice expired or became invalid. Its payment remains owned until cancellation is confirmed. Check for a late payment below, or contact support if you sent funds.
+          {p('invoiceExpired')}
         </div>
       ) : status === 'error' ? (
         <div className="space-y-3 rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-400">
-          <p>{error ?? 'Could not load cryptocurrency payment details.'}</p>
-          <button type="button" onClick={() => { setError(null); setStatus('loading'); setDetailsAttempt(value => value + 1) }} className="underline">Retry cryptocurrency payment details</button>
+          <p>{p('detailsFailed')}</p>
+          <button type="button" onClick={() => { setStatus('loading'); setDetailsAttempt(value => value + 1) }} className="underline">{p('detailsRetry')}</button>
           <Link href={session.checkoutUrl} onClick={handleExternalCheckout} className="inline-flex h-9 w-full items-center justify-center rounded-md border border-red-500/30 bg-transparent px-4 py-2 text-sm font-medium text-red-700 shadow-sm transition-colors hover:bg-red-500/10 dark:text-red-200">
-            Open in BTCPay instead
+            {p('openBtcpay')}
           </Link>
         </div>
       ) : selectedMethod && qrValue ? (
@@ -994,7 +1003,7 @@ function CryptoPaymentPanel({
                 key={method.id}
                 type="button"
                 aria-pressed={selectedMethod.id === method.id}
-                onClick={() => { setCopied(false); setSelectedMethodId(method.id) }}
+                onClick={() => { setCopied(false); setCopyFailed(false); setSelectedMethodId(method.id) }}
                 className={`rounded-lg border px-3 py-2 text-sm transition-colors ${
                   selectedMethod.id === method.id
                     ? 'border-amber-500 bg-amber-500/10 text-amber-700 dark:text-amber-200'
@@ -1013,7 +1022,10 @@ function CryptoPaymentPanel({
           <div className="space-y-2 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-left">
             {selectedMethod.amountDue && (
               <p className="text-sm text-[rgb(var(--foreground))]">
-                Amount due: <span className="font-medium">{selectedMethod.amountDue} {selectedMethod.cryptoCode ?? (selectedMethod.id === 'XMR-CHAIN' ? 'XMR' : ['BTC', 'BTC-CHAIN', 'BTC-LN'].includes(selectedMethod.id) ? 'BTC' : '')}</span>
+                {p.rich('amountDue', {
+                  b: (chunks) => <span className="font-medium">{chunks}</span>,
+                  amount: `${selectedMethod.amountDue} ${selectedMethod.cryptoCode ?? (selectedMethod.id === 'XMR-CHAIN' ? 'XMR' : ['BTC', 'BTC-CHAIN', 'BTC-LN'].includes(selectedMethod.id) ? 'BTC' : '')}`,
+                })}
               </p>
             )}
             <p className="break-all text-xs text-[rgb(var(--muted))]">{selectedMethod.address ?? qrValue}</p>
@@ -1022,18 +1034,19 @@ function CryptoPaymentPanel({
               onClick={handleCopyPaymentDetails}
               className="text-xs font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
             >
-              {copied ? 'Copied to clipboard' : 'Copy payment details'}
+              {p(copied ? 'copied' : 'copy')}
             </button>
+            {copyFailed && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{p('copyFailed')}</p>}
           </div>
 
           <Link href={session.checkoutUrl} onClick={handleExternalCheckout} className="inline-flex h-9 w-full items-center justify-center rounded-md border border-navy-300 bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-[rgb(var(--muted))]/20">
-            Open in BTCPay instead
+            {p('openBtcpay')}
           </Link>
         </div>
       ) : (
         <div className="flex flex-col items-center justify-center py-8">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
-          <p className="mt-3 text-sm text-[rgb(var(--muted))]">Loading cryptocurrency payment details...</p>
+          <p className="mt-3 text-sm text-[rgb(var(--muted))]">{p('detailsLoading')}</p>
         </div>
       )}
 
@@ -1090,11 +1103,15 @@ function StepChoosePlan({
   onRecoverPayment?: () => void
 }) {
   const t = useTranslations('Signup')
+  const p = useTranslations('SignupPayment')
+  const { money, retryAction, cardSubmitLabel, noCardConsequence } = useAnnualPaymentText()
   const contentRef = useRef<HTMLDivElement>(null)
   const [selectedTrial, setSelectedTrial] = useState<TrialPath>('30day')
   const [paymentMethodError, setPaymentMethodError] = useState<string | null>(null)
   const [startingMethod, setStartingMethod] = useState<'stripe' | 'btcpay' | null>(null)
   const annualOfferDetails = annualOffer.offer
+  const plan = p('planName', { plan: annualOfferDetails.customerClass })
+  const amount = money(annualOfferDetails.annualAmountMinor)
   const stripeAvailable = isAnnualOfferProviderAvailable(annualOfferDetails, 'stripe')
   const bitcoinAvailable = isAnnualOfferProviderAvailable(annualOfferDetails, 'btcpay', CRYPTO_CHECKOUT_ENABLED)
 
@@ -1115,25 +1132,25 @@ function StepChoosePlan({
   // own payment surface. No funds move until the customer confirms there.
   const handleSelectCard = useCallback(() => {
     if (!stripeAvailable) {
-      setPaymentMethodError('Card checkout is not available for this annual offer.')
+      setPaymentMethodError(p('cardUnavailable'))
       return
     }
     setPaymentMethodError(null)
     setStartingMethod('stripe')
     trackPlanSelected(annualOfferDetails)
     onSelectPaid()
-  }, [annualOfferDetails, onSelectPaid, stripeAvailable])
+  }, [annualOfferDetails, onSelectPaid, stripeAvailable, p])
 
   const handleSelectBitcoin = useCallback(() => {
     if (!bitcoinAvailable) {
-      setPaymentMethodError('Cryptocurrency checkout is not available for this annual offer.')
+      setPaymentMethodError(p('cryptoUnavailable'))
       return
     }
     setPaymentMethodError(null)
     setStartingMethod('btcpay')
     trackPlanSelected(annualOfferDetails)
     onSelectCrypto()
-  }, [annualOfferDetails, bitcoinAvailable, onSelectCrypto])
+  }, [annualOfferDetails, bitcoinAvailable, onSelectCrypto, p])
 
 
   useEffect(() => {
@@ -1161,7 +1178,7 @@ function StepChoosePlan({
             onContinue={onConfirmAnnualClaim}
             busy={provisioning}
             error={provisionError}
-            consequence={noCardTrialConsequence(disclosure)}
+            consequence={noCardConsequence(disclosure)}
           >
             <button type="button" disabled={provisioning} onClick={onBack} className="flex items-center gap-1.5 text-sm text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors">
               <ArrowLeft className="h-4 w-4" /> {t('back')}
@@ -1175,13 +1192,13 @@ function StepChoosePlan({
     return (
       <div ref={contentRef} className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300 motion-reduce:animate-none">
         <div className="space-y-2 text-center">
-          <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Add your payment method</h2>
-          <p className="text-sm text-[rgb(var(--muted))]">The card form could not be opened yet. Retry below; your selection is kept and nothing has been charged.</p>
+          <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">{p('addMethod')}</h2>
+          <p className="text-sm text-[rgb(var(--muted))]">{p('cardNotOpened')}</p>
         </div>
         <AnnualTermsSummary disclosure={disclosure} />
         {provisionError && <div role="alert" className="rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-400">{provisionError}</div>}
         <Button type="button" className="w-full" disabled={provisioning} onClick={onConfirmAnnualClaim}>
-          {provisioning ? 'Starting…' : annualRetryAction(disclosure)}
+          {provisioning ? p('starting') : retryAction(disclosure)}
         </Button>
         <button type="button" disabled={provisioning} onClick={onBack} className="flex items-center gap-1.5 text-sm text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors">
           <ArrowLeft className="h-4 w-4" /> {t('back')}
@@ -1194,8 +1211,8 @@ function StepChoosePlan({
     if (!bitcoinAvailable) {
       return (
         <div className="space-y-4" role="alert">
-          <p className="text-sm text-red-600 dark:text-red-400">Cryptocurrency checkout is not available for this annual offer.</p>
-          <Button type="button" variant="outline" onClick={onBack}>Back to payment methods</Button>
+          <p className="text-sm text-red-600 dark:text-red-400">{p('cryptoUnavailable')}</p>
+          <Button type="button" variant="outline" onClick={onBack}>{p('backToMethods')}</Button>
         </div>
       )
     }
@@ -1217,8 +1234,8 @@ function StepChoosePlan({
     return (
       <div ref={contentRef} className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300 motion-reduce:animate-none">
         <div className="space-y-2 text-center">
-          <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Choose how to pay</h2>
-          {upfront && <p className="text-sm text-[rgb(var(--muted))]">{upfrontGuarantee}</p>}
+          <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">{p('choose')}</h2>
+          {upfront && <p className="text-sm text-[rgb(var(--muted))]">{p('guarantee')}</p>}
         </div>
 
         <div className="grid gap-3">
@@ -1228,8 +1245,8 @@ function StepChoosePlan({
               onClick={handleSelectCard}
               disabled={provisioning}
               aria-label={upfront
-                ? `Pay by card for ${annualOfferPlanLabel(annualOfferDetails)}, ${formatAnnualOfferAmount(annualOfferDetails)} now, renews yearly until you cancel`
-                : `Pay by card for ${annualOfferPlanLabel(annualOfferDetails)}, ${annualOfferAnnualLabel(annualOfferDetails)}, billed after the 30-day trial, renews yearly until you cancel`}
+                ? p('cardLabelUpfront', { plan, amount })
+                : p('cardLabelTrial', { plan, amount })}
               className="group w-full rounded-xl border-2 border-slate-700/50 bg-[rgb(var(--surface))] p-4 text-left transition-all hover:border-emerald-500/70 hover:bg-emerald-500/5 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <div className="flex items-start gap-3">
@@ -1237,12 +1254,12 @@ function StepChoosePlan({
                   <CreditCard className="h-5 w-5 text-emerald-400" />
                 </div>
                 <div className="flex-1">
-                  <h3 className="font-semibold text-[rgb(var(--foreground))]">Pay by Card (Powered by Stripe)</h3>
+                  <h3 className="font-semibold text-[rgb(var(--foreground))]">{p('card')}</h3>
                   <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-                    {upfront ? `${formatAnnualOfferAmount(annualOfferDetails)} now for one year.` : 'Card gets billed after the 30-day trial. You can cancel anytime.'}
+                    {upfront ? p('cardUpfront', { amount }) : p('cardTrialChoice')}
                   </p>
                   <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-                    {upfront ? `Renews at ${annualOfferAnnualLabel(annualOfferDetails)} until you cancel.` : `${formatAnnualOfferAmount(annualOfferDetails)} per year after the trial, renews yearly until you cancel.`}
+                    {p(upfront ? 'cardUpfrontRenews' : 'cardTrialRenews', { amount })}
                   </p>
                 </div>
               </div>
@@ -1254,7 +1271,7 @@ function StepChoosePlan({
               type="button"
               onClick={handleSelectBitcoin}
               disabled={provisioning}
-              aria-label={`Pay ${formatAnnualOfferAmount(annualOfferDetails)} with Bitcoin, Lightning and Monero for ${annualOfferPlanLabel(annualOfferDetails)}, paid now ${upfront ? 'with no automatic renewal' : 'with no free trial and a 30-day money-back guarantee'}`}
+              aria-label={p('cryptoLabel', { amount, plan, upfront: upfront ? 'yes' : 'no' })}
               className="group w-full rounded-xl border-2 border-slate-700/50 bg-[rgb(var(--surface))] p-4 text-left transition-all hover:border-amber-500/70 hover:bg-amber-500/5 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <div className="flex items-start gap-3">
@@ -1262,12 +1279,12 @@ function StepChoosePlan({
                   <Bitcoin className="h-5 w-5 text-amber-600 dark:text-amber-400" />
                 </div>
                 <div className="flex-1">
-                  <h3 className="font-semibold text-[rgb(var(--foreground))]">Bitcoin, Lightning and Monero</h3>
+                  <h3 className="font-semibold text-[rgb(var(--foreground))]">{p('crypto')}</h3>
                   {!upfront && <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-                    Pay now, no free trial. You get a 30-day, no-questions-asked money-back guarantee.
+                    {p('cryptoNoTrial')}
                   </p>}
                   <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-                    {formatAnnualOfferAmount(annualOfferDetails)} for one year, paid now. No automatic renewal.
+                    {p('cryptoYear', { amount })}
                   </p>
                 </div>
               </div>
@@ -1276,14 +1293,14 @@ function StepChoosePlan({
 
           {!stripeAvailable && !bitcoinAvailable && (
             <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-400">
-              No payment method is authorized for this annual offer.
+              {p('noMethod')}
             </p>
           )}
         </div>
 
         {provisioning && startingMethod && (
           <p role="status" className="text-center text-sm text-[rgb(var(--muted))]">
-            {startingMethod === 'stripe' ? 'Opening the card form...' : 'Preparing your cryptocurrency invoice...'}
+            {p(startingMethod === 'stripe' ? 'openingCard' : 'preparingInvoice')}
           </p>
         )}
 
@@ -1298,7 +1315,7 @@ function StepChoosePlan({
           className="flex items-center gap-1.5 text-sm text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back to plan selection
+          {p('backToPlans')}
         </button>
       </div>
     )
@@ -1308,7 +1325,7 @@ function StepChoosePlan({
     return (
       <div ref={contentRef} className="space-y-6 animate-in fade-in slide-in-from-right-4 duration-300 motion-reduce:animate-none">
         <div className="space-y-2 text-center">
-          <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Add your payment method</h2>
+          <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">{p('addMethod')}</h2>
         </div>
 
         {/* The validated disclosure states charge amount, timing and renewal once, beside the card form it governs. */}
@@ -1318,24 +1335,24 @@ function StepChoosePlan({
         {provisioning ? (
           <div className="flex flex-col items-center justify-center py-8">
             <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
-            <p className="mt-3 text-sm text-[rgb(var(--muted))]">Preparing payment form...</p>
+            <p className="mt-3 text-sm text-[rgb(var(--muted))]">{p('preparingForm')}</p>
           </div>
         ) : clientSecret && cardDisclosure ? (
           <div className="space-y-3">
             <div className="flex items-center gap-2">
               <CreditCard className="h-4 w-4 text-[rgb(var(--muted))]" />
-              <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Card <span className="text-[rgb(var(--muted))] font-normal">(powered by Stripe)</span></h3>
+              <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">{p.rich('cardHeading', { muted: (chunks) => <span className="text-[rgb(var(--muted))] font-normal">{chunks}</span> })}</h3>
             </div>
             <StripePaymentForm
               clientSecret={clientSecret}
               onSuccess={onPaymentComplete}
-              submitLabel={annualCardSubmitLabel(cardDisclosure)}
+              submitLabel={cardSubmitLabel(cardDisclosure)}
               mode={cardDisclosure.kind === 'card_trial' ? 'setup' : 'payment'}
               selectedInterval={annualOfferDetails.billingInterval}
             />
             <p className="flex items-center justify-center gap-1.5 text-[10px] text-[rgb(var(--muted))]">
               <Lock className="h-3 w-3 text-emerald-500" />
-              Secured by Stripe
+              {p('secured')}
             </p>
           </div>
         ) : provisionError ? (
@@ -1345,13 +1362,13 @@ function StepChoosePlan({
               onClick={onBack}
               className="text-sm text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300 transition-colors"
             >
-              Go back and try again
+              {p('goBackRetry')}
             </button>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center py-8">
             <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
-            <p className="mt-3 text-sm text-[rgb(var(--muted))]">Setting up payment...</p>
+            <p className="mt-3 text-sm text-[rgb(var(--muted))]">{p('settingUpPayment')}</p>
           </div>
         )}
 
@@ -1373,9 +1390,9 @@ function StepChoosePlan({
   return (
     <div ref={contentRef} className="space-y-4 sm:space-y-6 animate-in fade-in slide-in-from-left-4 duration-300 motion-reduce:animate-none">
       <div className="space-y-2 text-center">
-        <h2 id="trial-title" className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Choose your free trial</h2>
+        <h2 id="trial-title" className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">{p('trialTitle')}</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
-          {annualOfferPlanLabel(annualOfferDetails)}
+          {plan}
         </p>
       </div>
 
@@ -1398,7 +1415,7 @@ function StepChoosePlan({
           aria-checked={selectedTrial === '7day'}
           tabIndex={selectedTrial === '7day' ? 0 : -1}
           onClick={() => setSelectedTrial('7day')}
-          aria-label="7-day free trial — no card needed, full access to all features"
+          aria-label={p('trial7Label')}
           className={`group w-full rounded-xl border-2 p-4 sm:p-5 text-left transition-all ${
             selectedTrial === '7day'
               ? 'border-emerald-500 bg-emerald-500/5'
@@ -1410,12 +1427,12 @@ function StepChoosePlan({
               <Gift className="h-5 w-5 text-[rgb(var(--muted))]" />
             </div>
             <div className="flex-1">
-              <h3 className="font-semibold text-[rgb(var(--foreground))]">7-day free trial</h3>
-              <p className="mt-1 text-sm text-[rgb(var(--foreground))]">No card needed.</p>
+              <h3 className="font-semibold text-[rgb(var(--foreground))]">{p('trial7')}</h3>
+              <p className="mt-1 text-sm text-[rgb(var(--foreground))]">{p('trial7Card')}</p>
               <ul className="mt-2 space-y-1.5">
                 <li className="flex items-center gap-2 text-sm text-[rgb(var(--muted))]">
                   <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-                  Full access to all features
+                  {p('fullAccess')}
                 </li>
               </ul>
             </div>
@@ -1429,7 +1446,7 @@ function StepChoosePlan({
           aria-checked={selectedTrial === '30day'}
           tabIndex={selectedTrial === '30day' ? 0 : -1}
           onClick={() => setSelectedTrial('30day')}
-          aria-label="30-day free trial — card required, no charge for 30 days, full access to all features"
+          aria-label={p('trial30Label')}
           className={`group w-full rounded-xl border-2 p-4 sm:p-6 text-left transition-all ${
             selectedTrial === '30day'
               ? 'border-emerald-500 bg-emerald-500/5'
@@ -1442,16 +1459,16 @@ function StepChoosePlan({
             </div>
             <div className="flex-1">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                <h3 className="text-xl sm:text-2xl font-bold text-[rgb(var(--foreground))] leading-tight">30-day free trial</h3>
+                <h3 className="text-xl sm:text-2xl font-bold text-[rgb(var(--foreground))] leading-tight">{p('trial30')}</h3>
                 <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400 uppercase tracking-wide">
-                  Recommended
+                  {p('recommended')}
                 </span>
               </div>
-              <p className="mt-1 text-sm text-[rgb(var(--foreground))]">Card required. No charge for 30 days.</p>
+              <p className="mt-1 text-sm text-[rgb(var(--foreground))]">{p('trial30Card')}</p>
               <ul className="mt-2 space-y-1.5">
                 <li className="flex items-center gap-2 text-sm text-[rgb(var(--muted))]">
                   <Check className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-                  Full access to all features
+                  {p('fullAccess')}
                 </li>
               </ul>
             </div>
@@ -1469,10 +1486,10 @@ function StepChoosePlan({
         {provisioning ? (
           <span className="flex items-center justify-center gap-2">
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-            Setting up...
+            {p('settingUp')}
           </span>
         ) : (
-          'Continue'
+          p('continue')
         )}
       </Button>
 
@@ -1484,7 +1501,7 @@ function StepChoosePlan({
             onClick={onClearError}
             className="mt-2 text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 underline"
           >
-            Dismiss
+            {p('dismiss')}
           </button>
         </div>
       )}
@@ -1492,7 +1509,7 @@ function StepChoosePlan({
       {/* Trust signals */}
       <div className="flex items-center justify-center gap-1.5 text-xs text-[rgb(var(--muted))]">
         <ShieldCheck className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
-        <span className="text-center">Your data stays encrypted · Export anytime</span>
+        <span className="text-center">{p('trust')}</span>
       </div>
 
       {/* Back button — bottom-left */}
@@ -1692,7 +1709,11 @@ function FreeSignupProgress({ activatingFree }: { activatingFree: boolean }) {
 function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecovery?: boolean }) {
   const t = useTranslations('Signup')
   const r = useTranslations('SignupRecovery')
+  const errorText = useAccountErrorText()
+  const p = useTranslations('SignupPayment')
+  const { referral: referralText } = useAnnualPaymentText()
   const format = useFormatter()
+  const locale = useLocale()
   const supportMail = (text: ReactNode) => <a href="mailto:support@silentsuite.io" className="underline">{text}</a>
   const heldUntil = useCallback((claim: PendingAnnualClaim) => r('heldUntil', {
     time: format.dateTime(new Date(claim.activation.expiresAt), { dateStyle: 'medium', timeStyle: 'long' }),
@@ -1719,7 +1740,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   }, [step])
   const [clientSecret, setClientSecret] = useState<string | null>(null)
   const [referralDeclined, setReferralDeclined] = useState(false)
-  const [paymentReferral, setPaymentReferral] = useState<string | null>(null)
+  const [paymentReferral, setPaymentReferral] = useState<ReferralBenefit | null>(null)
   const [cardDisclosure, setCardDisclosure] = useState<AnnualCheckoutActivation['disclosure'] | null>(null)
   const [cryptoPaymentSession, setCryptoPaymentSession] = useState<CryptoPaymentSession | null>(null)
   const [provisionError, setProvisionError] = useState<string | null>(null)
@@ -2349,7 +2370,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         if (!(quote && await quote) && !await loadAnnualOffer(email)) return
       } catch (err) {
         if (isEmailProofRefusal(err)) { setSignupNeedsVerification(true); return }
-        if (mountedRef.current) setProvisionError(err instanceof Error ? err.message : r('premiumUnavailable'))
+        if (mountedRef.current) setProvisionError(errorText(err, r('premiumUnavailable')))
         return
       } finally {
         operationRef.current = false
@@ -2542,10 +2563,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } catch (error) {
       if (isExistingAccountPasswordError(error)) {
         claimAttemptedRef.current = false
-        returnToPasswordStep(error.message)
+        returnToPasswordStep(errorText(error, r('freeFailed')))
       } else if (isHostedSignupRefusal(error) || isBillingProblem(error, 400, 'ownership-required')) {
         setSignupNeedsVerification(true)
-      } else setProvisionError(error instanceof Error ? error.message : r('freeFailed'))
+      } else setProvisionError(errorText(error, r('freeFailed')))
     } finally {
       operationRef.current = false
       setActivatingFree(false)
@@ -2596,13 +2617,13 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         return
       }
       if (isEmailProofRefusal(err)) { setSignupNeedsVerification(true); return }
-      const message = err instanceof Error ? err.message : r('setupFailed')
+      const message = errorText(err, r('setupFailed'))
       setProvisionError(message)
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, showUnfinishedCheckout, r, heldUntil])
+  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, showUnfinishedCheckout, r, heldUntil, errorText])
 
   /**
    * Starts the provider payment for a reserved paid claim. The caller owns
@@ -2632,7 +2653,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     claimAttemptedRef.current = true
     const returnPath = pending.provider === 'stripe' ? '/signup' : '/signup/pending-payment'
     const result = await startAnnualSignupPayment(pending.activation.checkoutIntentToken, pending.provider, new URL(returnPath, window.location.origin).toString(), annualOffer.offer.billingInterval)
-    setPaymentReferral(referralBenefitCopy(pending.activation))
+    setPaymentReferral(pending.activation)
     if (pending.provider === 'stripe') {
       if (result.clientSecret) {
         trackCheckoutInitiated(annualOffer.offer, 'stripe')
@@ -2697,7 +2718,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     let claim: PendingAnnualClaim | null = null
     try {
       if (!annualOffer || !emailOwnershipToken || !recoveredSignupEmail) throw new Error(r('verifyBeforePlan'))
-      if (!isAnnualOfferProviderAvailable(annualOffer.offer, 'stripe')) throw new Error('Card checkout is not available for this annual offer.')
+      if (!isAnnualOfferProviderAvailable(annualOffer.offer, 'stripe')) throw new Error(p('cardUnavailable'))
       const authority = await activateAnnualCheckout({
         fetcher: fetch,
         billingApiUrl: BILLING_API_URL,
@@ -2723,15 +2744,15 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         return
       }
       if (isHostedSignupRefusal(err) || (!claim && isEmailProofRefusal(err))) { setSignupNeedsVerification(true); return }
-      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(err.message); return }
-      setProvisionError(claim ? describePaymentStartError(err, r) : err instanceof Error ? err.message : r('setupFailed'))
+      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(errorText(err, r('setupFailed'))); return }
+      setProvisionError(claim ? describePaymentStartError(err, r, errorText) : errorText(err, r('setupFailed')))
       // A reserved claim keeps its retry surface; a failed reservation returns to the methods.
       setPlanView(claim ? 'confirm' : 'method')
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, returnToPasswordStep, showUnfinishedCheckout, startAnnualPayment, r, heldUntil])
+  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, returnToPasswordStep, showUnfinishedCheckout, startAnnualPayment, r, p, heldUntil, errorText])
 
   const handleSelectCrypto = useCallback(async () => {
     if (operationRef.current) return
@@ -2755,7 +2776,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     let claim: PendingAnnualClaim | null = null
     try {
       if (!annualOffer || !emailOwnershipToken || !recoveredSignupEmail) throw new Error(r('verifyBeforePayment'))
-      if (!isAnnualOfferProviderAvailable(annualOffer.offer, 'btcpay', CRYPTO_CHECKOUT_ENABLED)) throw new Error('Cryptocurrency checkout is not available for this annual offer.')
+      if (!isAnnualOfferProviderAvailable(annualOffer.offer, 'btcpay', CRYPTO_CHECKOUT_ENABLED)) throw new Error(p('cryptoUnavailable'))
       if (cryptoPaymentSession) {
         setPlanView('crypto')
         return
@@ -2786,14 +2807,14 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         return
       }
       if (isHostedSignupRefusal(err) || (!claim && isEmailProofRefusal(err))) { setSignupNeedsVerification(true); return }
-      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(err.message); return }
-      setProvisionError(claim ? describePaymentStartError(err, r) : err instanceof Error ? err.message : r('checkoutFailed'))
+      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(errorText(err, r('setupFailed'))); return }
+      setProvisionError(claim ? describePaymentStartError(err, r, errorText) : errorText(err, r('checkoutFailed')))
       if (claim) setPlanView('confirm')
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, returnToPasswordStep, showUnfinishedCheckout, startAnnualPayment, r, heldUntil])
+  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, returnToPasswordStep, showUnfinishedCheckout, startAnnualPayment, r, p, heldUntil, errorText])
 
   const handleConfirmAnnualClaim = useCallback(async () => {
     const pending = pendingAnnualClaim
@@ -2838,13 +2859,13 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         return
       }
       if (isHostedSignupRefusal(err)) { setSignupNeedsVerification(true); return }
-      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(err.message); return }
-      setProvisionError(describePaymentStartError(err, r))
+      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(errorText(err, r('setupFailed'))); return }
+      setProvisionError(describePaymentStartError(err, r, errorText))
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [annualOffer, createVerifiedAccount, navigation, pendingAnnualClaim, provisionAnnualNoCard, renewAnnualOfferAndRequireConsent, returnToPasswordStep, serverUrl, startAnnualPayment, r])
+  }, [annualOffer, createVerifiedAccount, navigation, pendingAnnualClaim, provisionAnnualNoCard, renewAnnualOfferAndRequireConsent, returnToPasswordStep, serverUrl, startAnnualPayment, r, errorText])
 
   const handleCancelSelection = useCallback(async () => {
     const pending = pendingAnnualClaim
@@ -2992,13 +3013,13 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       if (canChoose && premiumSelected) setNoCardAcknowledged(true)
       setStep('vault')
     } catch (err) {
-      setProvisionError(isMfaLoginCancelled(err) ? null : err instanceof Error ? err.message : r('paidNotCreated'))
+      setProvisionError(isMfaLoginCancelled(err) ? null : errorText(err, r('paidNotCreated')))
       setStep('paidAccount')
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [canChoose, createAndFinalizePaidAccount, cryptoPaymentSession, premiumSelected, r])
+  }, [canChoose, createAndFinalizePaidAccount, cryptoPaymentSession, premiumSelected, r, errorText])
 
   const handlePaidAccountComplete = useCallback(async (data: PaidAccountFormData) => {
     await createAndFinalizePaidAccount(data.password)
@@ -3061,8 +3082,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setPlanView('method')
     } else setPaymentNeedsVerification(true)
   }
-  const referralTerms = planView === 'payment' || planView === 'crypto' ? paymentReferral
-    : referralBenefitCopy(planView === 'confirm' ? pendingAnnualClaim?.activation : annualOffer)
+  const referralTerms = referralText(planView === 'payment' || planView === 'crypto' ? paymentReferral
+    : planView === 'confirm' ? pendingAnnualClaim?.activation : annualOffer)
 
   if (paymentRecoveryRequested || (!paymentReceiptReceived && (initialPaymentRecovery || navigation.recovery === 'payment'))) return <PendingPaymentPage onReleased={handleRecoveredPaymentRelease} />
   if (paymentNeedsVerification) return <div className="space-y-4">
@@ -3288,8 +3309,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             error={provisionError}
             price={annualOffer?.premiumUpfront && expiredQuote !== annualOffer.offer.offerToken ? {
               partner: annualOffer.partnerBonus?.partner,
-              monthly: wholeEuros(annualOffer.offer.monthlyEquivalentMinor, annualOffer.offer.currency),
-              annual: wholeEuros(annualOffer.offer.annualAmountMinor, annualOffer.offer.currency),
+              monthly: wholeEuros(annualOffer.offer.monthlyEquivalentMinor, annualOffer.offer.currency, locale),
+              annual: wholeEuros(annualOffer.offer.annualAmountMinor, annualOffer.offer.currency, locale),
             } : null}
             onFree={() => { void handlePlanChoice(false) }}
             onPremium={() => { void handlePlanChoice(true) }}
@@ -3341,9 +3362,9 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             <StepCreateVault email={email} onComplete={handleVaultComplete} acknowledged={noCardAcknowledged} />
             {showReturnFallback && returnTo && (
               <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-[rgb(var(--foreground))]">
-                <p className="font-medium">Browser did not reopen the Android app automatically.</p>
+                <p className="font-medium">{p('notReopened')}</p>
                 <a href={returnTo} className="mt-2 inline-flex font-medium text-[rgb(var(--primary-text))] underline">
-                  Tap here to return to Android
+                  {p('tapToReturn')}
                 </a>
               </div>
             )}

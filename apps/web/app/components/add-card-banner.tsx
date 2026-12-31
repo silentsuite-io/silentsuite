@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { CreditCard, Clock, X } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
@@ -13,6 +14,7 @@ interface AddCardBannerProps {
 }
 
 export default function AddCardBanner({ daysRemaining, returnsToFree, onChoosePayment }: AddCardBannerProps) {
+  const t = useTranslations('TrialBanner')
   const [dismissed, setDismissed] = useState(false)
 
   if (dismissed) return null
@@ -25,20 +27,20 @@ export default function AddCardBanner({ daysRemaining, returnsToFree, onChoosePa
           <div>
             {daysRemaining != null && (
               <p className="text-sm text-amber-700 dark:text-amber-400">
-                {daysRemaining} day{daysRemaining !== 1 ? 's' : ''} left in your trial
+                {t('left', { count: daysRemaining })}
               </p>
             )}
             <p className="text-xs text-[rgb(var(--muted))]">
-              Choose an annual payment option and get 14 bonus days. If you do nothing, your account {returnsToFree ? 'returns to Free' : 'becomes read-only'} when the trial ends.
+              {t('text', { free: returnsToFree ? 'yes' : 'no' })}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" className="w-full sm:w-auto min-h-11" onClick={onChoosePayment}>
             <CreditCard className="h-3.5 w-3.5 mr-1.5" />
-            Choose payment
+            {t('choose')}
           </Button>
-          <button type="button" aria-label="Dismiss payment reminder" onClick={() => setDismissed(true)} className="text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]">
+          <button type="button" aria-label={t('dismiss')} onClick={() => setDismissed(true)} className="text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]">
             <X className="h-4 w-4" />
           </button>
         </div>

@@ -1,9 +1,10 @@
 import { checkoutIntentToken } from '@/src/__tests__/fixtures/annual-authority'
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import PaymentChoicePanel from '../payment-choice-panel'
-import { BITCOIN_CANCELLATION_WARNING, PAYMENT_FLOW_CANCELLATION_MESSAGES } from '@/app/lib/payment-flow-cancellation'
+import messages from '@/messages/en.json'
 
 vi.hoisted(() => {
   process.env.NEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED = 'true'
@@ -179,7 +180,7 @@ describe('explicit provider-switch consequence labels', () => {
     expect(await screen.findByRole('button', { name: 'Cancel card payment and choose cryptocurrency' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: /cancel and choose another method/i })).not.toBeInTheDocument()
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
-    expect(screen.queryByText(BITCOIN_CANCELLATION_WARNING)).not.toBeInTheDocument()
+    expect(screen.queryByText(messages.PaymentPanel.warning)).not.toBeInTheDocument()
   })
 
   it('labels the retained Bitcoin flow with the card switch without treating its stored URL as a validated continuation', async () => {
@@ -247,7 +248,7 @@ describe('Bitcoin cancellation acknowledgement', () => {
     const acknowledgement = screen.getByRole('checkbox', { name: /have not sent cryptocurrency/i })
     expect(acknowledgement).not.toBeChecked()
     expect(action).toBeDisabled()
-    expect(screen.getByText(BITCOIN_CANCELLATION_WARNING)).toBeInTheDocument()
+    expect(screen.getByText(messages.PaymentPanel.warning)).toBeInTheDocument()
 
     fireEvent.click(acknowledgement)
 
@@ -260,7 +261,7 @@ describe('Bitcoin cancellation acknowledgement', () => {
 
     const actions = screen.getAllByRole('button', { name: 'Cancel cryptocurrency payment and choose card' })
     actions.forEach((action) => expect(action).toBeDisabled())
-    expect(screen.getByText(BITCOIN_CANCELLATION_WARNING)).toBeInTheDocument()
+    expect(screen.getByText(messages.PaymentPanel.warning)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('checkbox', { name: /have not sent cryptocurrency/i }))
 
@@ -271,7 +272,7 @@ describe('Bitcoin cancellation acknowledgement', () => {
     await openInlineBitcoinPanel()
 
     expect(screen.getAllByRole('checkbox', { name: /have not sent cryptocurrency/i })).toHaveLength(1)
-    expect(screen.getAllByText(BITCOIN_CANCELLATION_WARNING)).toHaveLength(1)
+    expect(screen.getAllByText(messages.PaymentPanel.warning)).toHaveLength(1)
   })
 
   it('never auto-checks the acknowledgement and resets it when the provider flow changes', async () => {
@@ -355,7 +356,7 @@ describe('Bitcoin cancellation acknowledgement', () => {
 
     const acknowledgement = await screen.findByRole('checkbox', { name: /have not sent cryptocurrency/i })
     expect(acknowledgement).not.toBeChecked()
-    expect(screen.getByText(BITCOIN_CANCELLATION_WARNING)).toBeInTheDocument()
+    expect(screen.getByText(messages.PaymentPanel.warning)).toBeInTheDocument()
     expect(screen.queryByText(/inv_secret_1/)).not.toBeInTheDocument()
     expect(within(document.body).queryByText(/still open/)).not.toBeInTheDocument()
   })
@@ -460,7 +461,7 @@ describe('provider switching never creates a second authority', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: /have not sent cryptocurrency/i }))
     fireEvent.click(screen.getByRole('button', { name: 'Cancel cryptocurrency payment and choose card' }))
 
-    expect(await screen.findByText(PAYMENT_FLOW_CANCELLATION_MESSAGES[failure])).toBeInTheDocument()
+    expect(await screen.findByText(messages.PaymentPanel[failure])).toBeInTheDocument()
     expect(screen.getByText(/payment already in progress/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel cryptocurrency payment and choose card' })).toBeInTheDocument()
     expect(creationActions()).toHaveLength(0)
@@ -480,7 +481,7 @@ describe('provider switching never creates a second authority', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel card payment and choose cryptocurrency' }))
 
-    expect(await screen.findByText(PAYMENT_FLOW_CANCELLATION_MESSAGES.unavailable)).toBeInTheDocument()
+    expect(await screen.findByText(messages.PaymentPanel.cancelUnavailable)).toBeInTheDocument()
     expect(screen.getByText(/payment already in progress/i)).toBeInTheDocument()
     expect(creationActions()).toHaveLength(0)
     expect(document.body.textContent).not.toContain('pi_3Qsecret')
