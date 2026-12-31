@@ -75,6 +75,12 @@
     <string name="app_settings_log_verbose">Verbose logging</string>
     <string name="app_settings_log_verbose_summary">Verbose logs may contain private information</string>
     <string name="app_settings_share_log">Share log</string>
+    <string name="send_log">Send log</string>
+    <string name="send_log_recipient">Goes to SilentSuite support.</string>
+    <string name="send_log_details">Details</string>
+    <string name="send_log_sent">Sent</string>
+    <string name="send_log_reference">Sent · Reference: %s</string>
+    <string name="send_log_failed">Couldn’t confirm that the log was sent.</string>
     <string name="app_settings_show_debug_info">Show debug info</string>
     <string name="app_settings_show_debug_info_details">View/share software and configuration details</string>
     <string name="app_settings_scheduling_diagnostics">Sync scheduling diagnostics</string>

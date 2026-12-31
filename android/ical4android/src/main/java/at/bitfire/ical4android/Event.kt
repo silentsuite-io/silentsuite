@@ -242,13 +242,13 @@ class Event: ICalendar() {
                strict in what we send (and servers may reject such a case).
              */
             if (isDateTime(recurrenceId) != isDateTime(dtStart)) {
-                Ical4Android.log.warning("Ignoring exception $recurrenceId with other date type than dtStart: $dtStart")
+                Ical4Android.log.warning("Ignoring exception with other date type than dtStart")
                 continue
             }
 
             // for simplicity and compatibility, rewrite date-time exceptions to the same time zone as DTSTART
             if (isDateTime(recurrenceId) && recurrenceId.timeZone != dtStart.timeZone) {
-                Ical4Android.log.fine("Changing timezone of $recurrenceId to same time zone as dtStart: $dtStart")
+                Ical4Android.log.fine("Changing timezone of an exception to same time zone as dtStart")
                 recurrenceId.timeZone = dtStart.timeZone
             }
 

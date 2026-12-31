@@ -105,7 +105,7 @@ export interface AndroidSettingsArgs {
   readReportPreview: { scope: 'report' | 'debug' | 'scheduling'; preview: string; offset: number; failure?: string }
   useReport: {
     preview: string; action: 'send' | 'email' | 'copy'; kind: 'problem' | 'feature'
-    summary: string; description: string; email: string; include: boolean; includeSync?: boolean
+    summary: string; description: string; email: string; include: boolean; includeSync?: boolean; includeLog?: boolean
   } | { preview: string; action: 'clear' }
   useDebugInfo: { preview: string; action: 'share' | 'copy' }
   readCredits: NoArgs
@@ -116,6 +116,7 @@ export interface AndroidSettingsArgs {
   setLogToFile: { enabled: boolean }
   setVerboseLogging: { enabled: boolean }
   shareLog: NoArgs
+  sendLog: NoArgs
   removePhoneCopies: { type: 'calendar' | 'tasks' }
   reviewRemoveAccount: NoArgs
   adoptSession: NoArgs
@@ -314,11 +315,14 @@ const androidSettingsResults = {
   ...androidSettingsReadResults,
   reviewWebAppData: z.object({ offer: z.string().uuid(), kept: z.boolean(), notes: z.boolean(), more: z.boolean() }).strict(),
   readReportDraft: z.object({ text: z.string().min(1).max(1024), more: z.boolean(), locked: z.boolean() }).strict().nullable(),
-  readReportPreview: z.object({ preview: z.string().uuid(), text: z.string().min(1).max(1024), more: z.boolean(), history: z.literal(true).optional() }).strict(),
+  readReportPreview: z.object({ preview: z.string().uuid(), text: z.string().min(1).max(1024), more: z.boolean(), history: z.literal(true).optional(), log: z.literal(true).optional() }).strict(),
   useReport: z.object({
     status: z.enum(['sent', 'unconfirmed', 'copied', 'opened', 'noMail', 'email', 'cleared', 'expired', 'rejected', 'required', 'tooLong', 'characters']),
     field: z.enum(['SUMMARY', 'DESCRIPTION', 'CONTACT_EMAIL', 'BODY']).optional(),
+    reference: z.string().max(16).optional(),
   }).strict(),
+  // Empty when the relay gave no reference code.
+  sendLog: z.object({ reference: z.string().max(16) }).strict(),
   useDebugInfo: z.object({ status: z.enum(['copied', 'opened']) }).strict(),
   // One place Android was asked to open, for example from a notification.
   takeDestination: z.object({ path: z.string().max(256).nullable() }).strict(),

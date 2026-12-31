@@ -75,7 +75,7 @@ class TasksSyncAdapterService: SyncAdapterService() {
             var providerOutcome = DirectProviderAggregate.NONE
             for (taskList in AndroidTaskList.find(account, taskProvider, LocalTaskList.Factory, "${TaskContract.TaskLists.SYNC_ENABLED}!=0", null)) {
                 if (taskList.syncId !in synced) continue
-                Logger.log.info("Synchronizing task list #${taskList.id}")
+                Logger.log.info("Synchronizing task list")
                 val outcome = cancelledIfInterrupted({ syncResult.fullSyncRequested = true }) {
                     TasksSyncManager(context, account, accountSettings, extras, authority, syncResult, taskList, principal).use { it.performSync() }
                 }

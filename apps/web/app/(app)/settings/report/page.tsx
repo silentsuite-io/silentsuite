@@ -3,6 +3,8 @@
 import { useSearchParams } from 'next/navigation'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
+import { Group } from '../android/rows'
+import { SendLog } from './send-log'
 import { Button, Input } from '@silentsuite/ui'
 import { accessReportActivity, type ActivityOwner } from '@/app/lib/data-cache'
 import { activityOwner, snapshotReportFailure, takeReportSelection } from '@/app/lib/sync-activity'
@@ -25,6 +27,7 @@ import {
   codePoints,
   formatDiagnostics,
   formatReportText,
+  relayReference,
   reportLinkCode,
   reportMailtoHref,
   type ReportKind,
@@ -75,6 +78,18 @@ function collectDiagnostics(linkCode: ReportLinkCode | undefined): WebDiagnostic
 
 type SendState = 'editing' | 'sending' | 'sent' | 'unconfirmed'
 
+function postReport(body: string): Promise<Response> {
+  return fetch(REPORT_RELAY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body,
+    credentials: 'omit',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
+    signal: AbortSignal.timeout(REPORT_SEND_TIMEOUT_MS),
+  })
+}
+
 const CLEAR_CHANNEL = 'silentsuite-report-log-cleared'
 
 const fieldClass =
@@ -107,6 +122,7 @@ function ReportForm() {
   const formOwner = useRef<ActivityOwner | null>(null)
   const loadedOwner = useRef<ActivityOwner | null>(null)
   const [sendState, setSendState] = useState<SendState>('editing')
+  const [reference, setReference] = useState('')
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
   const sendStarted = useRef(false)
   const clearRevision = useRef(0)
@@ -247,14 +263,15 @@ function ReportForm() {
     setDiagnostics(on ? takeSnapshot() : null)
   }
 
-  const syncContext = useMemo<WebSyncContext | undefined>(() => {
-    if (kind !== 'problem' || !activity || (!activity.failure && !activity.history.length)) return
+  const recentSync = useMemo<WebSyncContext | undefined>(() => {
+    if (!activity || (!activity.failure && !activity.history.length)) return
     return {
       version: 1,
       ...(activity.failure && { failure: activity.failure }),
       ...(activity.history.length > 0 && { history: activity.history }),
     }
-  }, [activity, kind])
+  }, [activity])
+  const syncContext = kind === 'problem' ? recentSync : undefined
   const report = useMemo(
     () => buildProblemReport({ kind, summary, description, contactEmail,
       syncContext: includeActivity ? syncContext : undefined,
@@ -277,17 +294,19 @@ function ReportForm() {
     setInclude(next === 'problem')
   }
 
-  const canShare = async () => {
-    if (!shareReady) return false
+  const canShare = async () => shareReady && await mayShare(includeActivity)
+
+  /** Whether what this form holds may still leave this account and tab. */
+  const mayShare = async (withActivity: boolean) => {
     if (!formOwner.current || formOwner.current.isCurrent()) {
-      if (!includeActivity || !activity) return true
+      if (!withActivity || !activity) return true
       const revision = clearRevision.current
       try {
         const { clearedAt } = await accessReportActivity(activity.owner)
         if (revision !== clearRevision.current) return false
         const age = Math.floor(Date.now() / MS_PER_HOUR) - activity.asOfHour
-        const rows = [...activity.log.entries, ...(syncContext?.history ?? []),
-          ...(syncContext?.failure ? [syncContext.failure] : [])]
+        const rows = [...activity.log.entries, ...(recentSync?.history ?? []),
+          ...(recentSync?.failure ? [recentSync.failure] : [])]
         if (activity.owner.isCurrent() && clearedAt === activity.clearedAt && age >= 0 &&
             rows.every(row => age + row.hours_ago < 168)) return true
       } catch {
@@ -305,18 +324,8 @@ function ReportForm() {
     // Only a confirmed validation rejection permits another explicit Send.
     sendStarted.current = true
     setSendState('sending')
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => controller.abort(), REPORT_SEND_TIMEOUT_MS)
     try {
-      const response = await fetch(REPORT_RELAY_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: report.body,
-        credentials: 'omit',
-        cache: 'no-store',
-        referrerPolicy: 'no-referrer',
-        signal: controller.signal,
-      })
+      const response = await postReport(report.body)
       const rejection = response.status === 400 && (report.payload.activity_log || report.payload.sync_context)
         ? await response.json() : null
       if (rejection?.ok === false && rejection.error === 'invalid') {
@@ -324,13 +333,23 @@ function ReportForm() {
         setLegacyOnly(true)
         setSendState('editing')
       } else {
+        if (response.status === 201) setReference(await relayReference(response))
         setSendState(response.status === 201 ? 'sent' : 'unconfirmed')
       }
     } catch {
       setSendState('unconfirmed')
-    } finally {
-      window.clearTimeout(timer)
     }
+  }
+
+  // The whole log of this browser. It holds no content, so there is nothing to choose or preview first.
+  const buildLog = () => buildProblemReport({ kind: 'problem', summary: 'Log', description: '', contactEmail: '',
+    syncContext: recentSync, activityLog: activity?.log, diagnostics: collectDiagnostics(undefined) })
+
+  const sendLog = async () => {
+    const log = await mayShare(true) ? buildLog() : null
+    const response = log?.ok ? await postReport(log.body) : null
+    if (response?.status !== 201) throw new Error('The log was not accepted')
+    return relayReference(response)
   }
 
   const copy = async () => {
@@ -357,7 +376,7 @@ function ReportForm() {
   if (sendState === 'sent') {
     return (
       <section className="rounded-lg border border-[rgb(var(--border))] p-4">
-        <p role="status" className="text-sm text-[rgb(var(--foreground))]">{t('sent')}</p>
+        <p role="status" className="text-sm text-[rgb(var(--foreground))]">{t('sent')}{reference && ` ${t('reference', { reference })}`}</p>
       </section>
     )
   }
@@ -377,6 +396,7 @@ function ReportForm() {
   )
 
   return (
+    <div className="space-y-6">
     <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-5">
       <div className="space-y-1">
         <h2 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
@@ -516,5 +536,13 @@ function ReportForm() {
         {emailAndCopy}
       </div>
     </section>
+    <Group>
+      <SendLog send={sendLog} disabled={activityStatus === 'loading' || activityStatus === 'clearing'}
+        fallback={t('emailInstead')} onFallback={async () => {
+          const { payload } = buildLog()
+          if (payload && await mayShare(true)) window.location.assign(reportMailtoHref(payload))
+        }} />
+    </Group>
+    </div>
   )
 }

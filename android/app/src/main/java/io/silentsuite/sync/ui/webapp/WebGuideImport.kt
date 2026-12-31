@@ -8,7 +8,6 @@ import android.content.ContentResolver
 import android.net.Uri
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.withResumed
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import ezvcard.io.CannotParseException
 import io.silentsuite.sync.R
 import android.content.Context
@@ -19,6 +18,7 @@ import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.appDialog
 import io.silentsuite.sync.ui.importlocal.DeviceImporter
 import io.silentsuite.sync.ui.importlocal.DuplicateChoice
 import io.silentsuite.sync.ui.importlocal.GuideImport
@@ -370,7 +370,7 @@ internal class WebGuideImport(private val context: WebAppActivity, private val r
     private suspend fun confirm(from: String, target: String): Boolean {
         val answer = CompletableDeferred<Boolean>()
         val destination = label(target).ifBlank { context.getString(R.string.import_unnamed_collection) }
-        val dialog = MaterialAlertDialogBuilder(context)
+        val dialog = appDialog(context)
             .setTitle(R.string.import_dialog_title)
             .setMessage(label(from) + "\n→ " + destination + "\n" + row.name)
             .setPositiveButton(R.string.import_dialog_title) { _, _ -> answer.complete(true) }

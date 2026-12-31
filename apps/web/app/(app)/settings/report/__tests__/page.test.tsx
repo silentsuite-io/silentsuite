@@ -344,7 +344,7 @@ describe('recent activity on the report form', () => {
   it('follows a failure link in place without restoring cleared text or opting back in', async () => {
     window.history.replaceState(null, '', '/settings/report')
     const form = renderWithIntl(<ReportProblemPage />)
-    const box = await screen.findByLabelText(/Include recent activity log/)
+    const box = await screen.findByLabelText(/Include log/)
     await waitFor(() => expect(box).toBeEnabled())
     window.history.replaceState(null, '', '/settings/report?reason=domain&domains=contacts')
     form.rerender(<ReportProblemPage />)
@@ -372,6 +372,39 @@ describe('recent activity on the report form', () => {
     await waitFor(() => expect(clipboard).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify(log, null, 2))))
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
+  it('sends the whole log with one tap, apart from the form, and shows the reference code', async () => {
+    const recovered = { kind: 'recovered', hours_ago: 0, stage: 'apply', service: 'notes', count: 1 }
+    activity.access.mockResolvedValue({ ...recent, history: [recovered] })
+    fetchMock.mockResolvedValueOnce(new Response('{"ok":false}', { status: 502 }))
+      .mockResolvedValueOnce(new Response('{"ok":true,"reference":"K7Q-4MX"}', { status: 201 }))
+    window.history.replaceState(null, '', '/settings/report?kind=feature')
+    renderWithIntl(<ReportProblemPage />)
+    const send = screen.getByRole('button', { name: 'Send log' })
+    await waitFor(() => expect(send).toBeEnabled())
+    fireEvent.change(screen.getByLabelText('Description (optional)'), { target: { value: 'Private draft' } })
+    expect(relayCalls()).toHaveLength(0)
+    fireEvent.click(send)
+    fireEvent.click(send)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t confirm that the log was sent.')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Sent · Reference: K7Q-4MX')).toBeInTheDocument()
+    expect(relayCalls()).toHaveLength(2)
+    for (const [, init] of relayCalls()) {
+      const body = JSON.parse(init!.body as string)
+      expect(body).toMatchObject({ kind: 'problem', summary: 'Log', description: NO_DESCRIPTION, activity_log: log,
+        sync_context: { version: 1, history: [recovered] } })
+      expect(body).toHaveProperty('diagnostics')
+      expect(JSON.stringify(body)).not.toContain('Private draft')
+    }
+    expect(screen.getByLabelText('Description (optional)')).toHaveValue('Private draft')
+  })
+  it('sends no log after the owner changes', async () => {
+    await showReport()
+    owner.isCurrent.mockReturnValue(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Send log' }))
+    expect(await screen.findByText('Couldn’t confirm that the log was sent.')).toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
   it('blocks all three handoffs after the owner changes', async () => {
     await showReport()
     owner.isCurrent.mockReturnValue(false)
@@ -391,7 +424,7 @@ describe('recent activity on the report form', () => {
     activity.access.mockResolvedValueOnce({ ...recent, log: { version: 1, entries: [] } })
     fireEvent.click(clear)
     expect(await screen.findByText('Activity log cleared.')).toBeInTheDocument()
-    expect(screen.getByLabelText('Include recent activity log (0 entries)')).toBeDisabled()
+    expect(screen.getByLabelText('Include log (0 entries)')).toBeDisabled()
     expect(fetchMock).not.toHaveBeenCalled()
   })
   it('names one failed list and falls back for several or unknown names', async () => {
@@ -438,7 +471,7 @@ describe('recent activity on the report form', () => {
     activity.access.mockResolvedValue({ ...recent, log: { version: 1, entries: [] }, history: [recovery] })
 
     renderWithIntl(<ReportProblemPage />)
-    const checkbox = await screen.findByRole('checkbox', { name: 'Include recent activity log (2 entries)' })
+    const checkbox = await screen.findByRole('checkbox', { name: 'Include log (2 entries)' })
     expect(checkbox).toBeChecked()
     expect(screen.getByLabelText('Activity log that will be included')).toHaveTextContent('apply_failed')
     fireEvent.click(checkbox)
@@ -468,7 +501,7 @@ describe('recent activity on the report form', () => {
     await waitFor(() => expect(clipboard).toHaveBeenCalledWith(expect.stringContaining(JSON.stringify(expected, null, 2))))
     expect(relayCalls()).toHaveLength(1)
 
-    fireEvent.click(screen.getByLabelText(/Include recent activity log/))
+    fireEvent.click(screen.getByLabelText(/Include log/))
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect(await screen.findByText('Thanks, your report was sent.')).toBeInTheDocument()
     const legacy = JSON.parse(relayCalls()[1]![1]!.body as string)
@@ -508,7 +541,7 @@ describe('recent activity on the report form', () => {
   it('leaves activity unchecked for ordinary entry and feature requests', async () => {
     window.history.replaceState(null, '', '/settings/report?reason=private-value')
     renderWithIntl(<ReportProblemPage />)
-    const box = await screen.findByLabelText('Include recent activity log (1 entry)')
+    const box = await screen.findByLabelText('Include log (1 entry)')
     expect(box).not.toBeChecked()
     expect(screen.getByLabelText('Summary')).toHaveValue('')
     fireEvent.click(box)

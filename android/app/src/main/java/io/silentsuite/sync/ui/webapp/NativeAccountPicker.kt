@@ -10,6 +10,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.appDialog
 
 /** Both entry points keep account names and generations entirely on the device. */
 internal object NativeAccountPicker {
@@ -34,7 +35,7 @@ internal object NativeAccountPicker {
             unavailable()
             return null
         }
-        val builder = WebCalendarPrompts.dialogBuilder(activity)
+        val builder = appDialog(activity)
         val rows = ArrayAdapter(builder.context, R.layout.web_account_choice, choices.map { it.name })
         return builder.setTitle(R.string.web_account_switch)
             .setSingleChoiceItems(rows, current) { picker, index ->

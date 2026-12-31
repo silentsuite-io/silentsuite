@@ -56,11 +56,18 @@ object Logger : SharedPreferences.OnSharedPreferenceChangeListener {
     internal fun notificationSettingsIntent(context: Context): Intent =
         LoggingControlsActivity.newIntent(context, ActiveAccountManager.getActiveIdentity(context))
 
-    /** The system's share sheet with the newest log files, or null without any. A crash is in the file before the current one. */
+    /** The newest log files, latest first. A crash is in the file before the current one. */
+    private fun logFiles(context: Context): List<File> = context.getExternalFilesDir(null)?.let { File(it, DEBUG_DIR) }
+        ?.listFiles { file -> file.name.endsWith(".txt") && file.length() > 0 }.orEmpty()
+        .sortedByDescending { it.lastModified() }.take(MAX_SHARED_LOGS)
+
+    /** What a sent log contains, or null without a log. Reads files, so call it off the main thread. */
+    internal fun excerpt(context: Context): List<String>? =
+        LogExcerpt.read(logFiles(context).reversed()).takeIf { it.isNotEmpty() }
+
+    /** The system's share sheet with the newest log files, or null without any. */
     internal fun shareIntent(context: Context): Intent? {
-        val logs = File(context.getExternalFilesDir(null) ?: return null, DEBUG_DIR)
-            .listFiles { file -> file.name.endsWith(".txt") && file.length() > 0 }.orEmpty()
-            .sortedByDescending { it.lastModified() }.take(MAX_SHARED_LOGS)
+        val logs = logFiles(context)
         if (logs.isEmpty()) return null
         val uris = logs.map { FileProvider.getUriForFile(context, context.getString(R.string.authority_log_provider), it) }
         val send = Intent(Intent.ACTION_SEND_MULTIPLE).setType("text/plain")

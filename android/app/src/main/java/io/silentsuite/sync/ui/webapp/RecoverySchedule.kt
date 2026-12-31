@@ -15,6 +15,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.appDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,7 +72,7 @@ internal class RecoverySchedule(
             interval.visibility = View.VISIBLE
             interval.setOnClickListener {
                 if (!current() || dialog?.isShowing == true) return@setOnClickListener
-                val builder = WebCalendarPrompts.dialogBuilder(host)
+                val builder = appDialog(host)
                 dialog = builder.setTitle(R.string.settings_sync_interval)
                     .setSingleChoiceItems(ArrayAdapter(builder.context, R.layout.web_account_choice, names), index) { picker, choice ->
                         picker.dismiss()
@@ -101,7 +102,7 @@ internal class RecoverySchedule(
             network.visibility = View.VISIBLE
             network.setOnClickListener {
                 if (!current() || dialog?.isShowing == true) return@setOnClickListener
-                dialog = WebCalendarPrompts.dialogBuilder(host)
+                dialog = appDialog(host)
                     .setTitle(R.string.settings_sync_wifi_only_ssid_remove_title)
                     .setMessage(host.getString(R.string.settings_sync_wifi_only_ssid_blocked, saved) + "\n\n" +
                         host.getString(R.string.settings_sync_wifi_only_ssid_remove_message))
@@ -147,7 +148,7 @@ internal class RecoverySchedule(
         modes.visibility = View.VISIBLE
         modes.setOnClickListener {
             if (!current() || dialog?.isShowing == true) return@setOnClickListener
-            dialog = WebCalendarPrompts.dialogBuilder(host).setTitle(R.string.web_recovery_sync_more)
+            dialog = appDialog(host).setTitle(R.string.web_recovery_sync_more)
                 .setItems(titles.map { host.getString(it) }.toTypedArray()) { picker, choice ->
                     picker.dismiss()
                     confirm(titles[choice], R.string.web_settings_sync_both) {
@@ -166,7 +167,7 @@ internal class RecoverySchedule(
 
     private fun confirm(title: Int, message: Int, action: () -> Unit) {
         if (!current() || dialog?.isShowing == true) return
-        dialog = WebCalendarPrompts.dialogBuilder(host).setTitle(title)
+        dialog = appDialog(host).setTitle(title)
             .setMessage(host.getString(R.string.web_settings_account_scope, row.name) + "\n\n" + host.getString(message))
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ -> action() }.show()

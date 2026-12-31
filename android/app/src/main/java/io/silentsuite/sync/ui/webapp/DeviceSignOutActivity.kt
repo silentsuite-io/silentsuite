@@ -19,7 +19,6 @@ import androidx.activity.addCallback
 import androidx.activity.viewModels
 import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.HomeActivity
@@ -29,6 +28,7 @@ import io.silentsuite.sync.ui.CurrentAccountSignOutState
 import io.silentsuite.sync.ui.CurrentAccountSignOutViewModel
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.UnsyncedNotesSignOutPolicy
+import io.silentsuite.sync.ui.appDialog
 import io.silentsuite.sync.ui.finishSignOut
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -114,7 +114,7 @@ class DeviceSignOutActivity : BaseActivity() {
             total > 0 -> resources.getQuantityString(R.plurals.device_sign_out_unsynced, total, total)
             else -> getString(R.string.account_delete_confirmation_text)
         }
-        dialog = MaterialAlertDialogBuilder(this@DeviceSignOutActivity)
+        dialog = appDialog(this@DeviceSignOutActivity)
             .setTitle(R.string.account_delete_confirmation_title)
             .setMessage(row.name + "\n\n" + message)
             .setPositiveButton(R.string.navigation_drawer_logout) { _, _ ->
@@ -133,7 +133,7 @@ class DeviceSignOutActivity : BaseActivity() {
             // After removal only cleanup can finish the job. Keep its durable marker until then.
             if (state is CurrentAccountSignOutState.CleanupFailed) finish() else leave(false)
         }
-        dialog = MaterialAlertDialogBuilder(this)
+        dialog = appDialog(this)
             .setMessage(UnsyncedNotesSignOutPolicy.failureMessage(state))
             .setPositiveButton(R.string.retry) { _, _ ->
                 if (state is CurrentAccountSignOutState.CleanupFailed) model.begin() else ask()

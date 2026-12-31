@@ -383,7 +383,7 @@ class Contact {
                         null
                 }
             } catch(e: URISyntaxException) {
-                Constants.log.warning("Invalid URI for UID: $uriString")
+                Constants.log.warning("Invalid URI for UID")
                 uriString
             }
         }

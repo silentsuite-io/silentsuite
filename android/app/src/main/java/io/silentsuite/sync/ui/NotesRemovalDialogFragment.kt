@@ -11,7 +11,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.NotesRemovalOffer.Opened
 import io.silentsuite.sync.ui.NotesRemovalOffer.Outcome
@@ -42,7 +41,7 @@ class NotesRemovalDialogFragment : DialogFragment() {
         val type = args.getString(ARG_TYPE)!!
         val name = args.getString(ARG_NAME)!!
         val reason = reasonOf(args.getStringArrayList(ARG_REASON))
-        val builder = MaterialAlertDialogBuilder(requireContext())
+        val builder = appDialog(requireContext())
         val step = restore(ProcessIncarnation.isCurrent(args.getString(ARG_PROCESS)),
             NotesRemovalAllowance.process.shown(id) != null, reason != null)
         if (step == Restore.ENDED || reason == null) {

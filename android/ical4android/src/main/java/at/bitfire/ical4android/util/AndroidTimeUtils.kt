@@ -54,7 +54,7 @@ object AndroidTimeUtils {
             val tzID = date.timeZone?.id
             val bestMatchingTzId = DateUtils.findAndroidTimezoneID(tzID)
             if (tzID != bestMatchingTzId) {
-                Ical4Android.log.warning("Android doesn't know time zone ${tzID ?: "(floating)"}, setting default time zone $bestMatchingTzId")
+                Ical4Android.log.warning("Android doesn't know a time zone, setting the best match")
                 date.timeZone = DateUtils.ical4jTimeZone(bestMatchingTzId)
             }
         }
@@ -74,7 +74,7 @@ object AndroidTimeUtils {
             val tzID = dateList.dates.timeZone?.id
             val bestMatchingTzId = DateUtils.findAndroidTimezoneID(tzID)
             if (tzID != bestMatchingTzId) {
-                Ical4Android.log.warning("Android doesn't know time zone ${tzID ?: "(floating)"}, setting default time zone $bestMatchingTzId")
+                Ical4Android.log.warning("Android doesn't know a time zone, setting the best match")
                 dateList.timeZone = DateUtils.ical4jTimeZone(bestMatchingTzId)
             }
 

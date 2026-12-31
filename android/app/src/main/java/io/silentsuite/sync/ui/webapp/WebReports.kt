@@ -11,6 +11,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.R
+import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.syncadapter.SyncFailureHistory
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.ExactAccountIdentity
@@ -59,10 +60,11 @@ internal class WebReports(private val activity: WebAppActivity) {
     }
 
     private class Preview(val scope: String, val text: String, val ticket: String?,
-                          var snapshot: SyncFailureHistory.Snapshot?) {
+                          var snapshot: SyncFailureHistory.Snapshot?, val log: List<String>?) {
         val history = snapshot?.json().orEmpty()
         val id = UUID.randomUUID().toString()
-        val flow = ProblemReportFlow { transportForTesting?.invoke(it) ?: ProblemReportTransport().post(it) }
+        val transport = ProblemReportTransport()
+        val flow = ProblemReportFlow { transportForTesting?.invoke(it) ?: transport.post(it) }
     }
 
     private var preview: Preview? = null
@@ -156,6 +158,8 @@ internal class WebReports(private val activity: WebAppActivity) {
                                 else -> error("Invalid scope")
                             }
                         }
+                        val log = if (scope == "report")
+                            withContext(Dispatchers.IO) { runCatching { Logger.excerpt(app) }.getOrNull() } else null
                         if (!activity.lifecycle.withResumed { allowed() }) return@launch
                         if (read != revision) return@launch complete(null, Error.STALE)
                         if (scope == "report") activity.reportDraft?.apply {
@@ -163,7 +167,7 @@ internal class WebReports(private val activity: WebAppActivity) {
                             putString("ticket", ticket)
                             putString("snapshot", failure?.encode())
                         }
-                        Preview(scope, text, ticket, failure).also { preview = it }
+                        Preview(scope, text, ticket, failure, log).also { preview = it }
                     } else checkNotNull(current)
                     check(page.scope == scope && page.ticket == ticket)
                     // Page diagnostics and the public JSON separately within the 8 KiB reply limit.
@@ -176,7 +180,10 @@ internal class WebReports(private val activity: WebAppActivity) {
                     val end = start + minOf(1024, source.length - start)
                     complete(JSONObject().put("preview", page.id).put("text", source.substring(start, end))
                         .put("more", end < source.length || !history && page.history.isNotEmpty())
-                        .apply { if (history) put("history", true) }, null)
+                        .apply {
+                            if (history) put("history", true)
+                            if (page.log != null) put("log", true)
+                        }, null)
                 } catch (_: Exception) {
                     failed()
                 }
@@ -222,7 +229,8 @@ internal class WebReports(private val activity: WebAppActivity) {
         val context = current.history.takeIf { includeSync }
         val guided = current.ticket != null && kind == ProblemReport.Kind.PROBLEM
         val subject = ProblemReport.emailSubject(kind, summary)
-        val message = ProblemReport.emailBody(description, diagnostics, context, guided)
+        val log = current.log.takeIf { request.args["includeLog"] == true }
+        val message = ProblemReport.emailBody(description, diagnostics, context, guided, log)
         when (action) {
             "copy" -> copy("$subject\n\n$message", R.string.report_problem_clip_label)
             "email" -> {
@@ -239,7 +247,7 @@ internal class WebReports(private val activity: WebAppActivity) {
                 if (includeSync && activity.reportDraft?.getBoolean("rejected") == true) return result("rejected")
                 val email = request.string("email")
                 val body = try {
-                    ProblemReport.build(kind, summary, description, email, diagnostics, context, guided)
+                    ProblemReport.build(kind, summary, description, email, diagnostics, context, guided, log)
                 } catch (invalid: ProblemReport.InvalidReport) {
                     val status = when {
                         invalid.field == ProblemReport.Field.CONTACT_EMAIL -> "email"
@@ -270,11 +278,12 @@ internal class WebReports(private val activity: WebAppActivity) {
                             draft?.putBoolean("rejected", true)
                         }
                         activity.lifecycle.withResumed {
-                            result(when (state) {
-                                ProblemReportFlow.State.SENT -> "sent"
-                                ProblemReportFlow.State.REJECTED_CONTEXT -> "rejected"
-                                else -> "unconfirmed"
-                            })
+                            when (state) {
+                                ProblemReportFlow.State.SENT -> complete(JSONObject().put("status", "sent")
+                                    .apply { current.transport.reference?.let { put("reference", it) } }, null)
+                                ProblemReportFlow.State.REJECTED_CONTEXT -> result("rejected")
+                                else -> result("unconfirmed")
+                            }
                         }
                     }
                 }

@@ -61,7 +61,7 @@ abstract class AndroidCalendar<out T: AndroidEvent>(
 
             info.putAll(calendarBaseValues)
 
-            Ical4Android.log.info("Creating local calendar: $info")
+            Ical4Android.log.info("Creating local calendar")
             return provider.insert(syncAdapterURI(Calendars.CONTENT_URI, account), info) ?:
                     throw Exception("Couldn't create calendar: provider returned null")
         }
@@ -73,7 +73,7 @@ abstract class AndroidCalendar<out T: AndroidEvent>(
                     return
             }
 
-            Ical4Android.log.info("Inserting event colors for account $account")
+            Ical4Android.log.info("Inserting event colors")
             val values = ContentValues(5)
             values.put(Colors.ACCOUNT_NAME, account.name)
             values.put(Colors.ACCOUNT_TYPE, account.type)
@@ -90,7 +90,7 @@ abstract class AndroidCalendar<out T: AndroidEvent>(
         }
 
         fun removeColors(provider: ContentProviderClient, account: Account) {
-            Ical4Android.log.info("Removing event colors from account $account")
+            Ical4Android.log.info("Removing event colors")
 
             // unassign colors from events
             // ANDROID BUG: affects events of all accounts, not just the selected one;

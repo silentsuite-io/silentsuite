@@ -99,7 +99,7 @@ def test_startup_diagnostics_are_allowlisted_local_and_never_reuse_debug_info():
     assert "putExtra(Intent.EXTRA_TEXT, report)" in dialog
     assert "ClipData.newPlainText(getString(R.string.startup_report_clip_label), report)" in dialog
     assert "catch (_: ActivityNotFoundException)" in dialog
-    assert "LayoutInflater.from(requireContext())" in dialog
+    assert "LayoutInflater.from(builder.context)" in dialog
     # In-memory only: no persisted snapshot, blob, timestamp or export path.
     for forbidden in ("getSharedPreferences", "commit()", "File(", "filesDir", "cacheDir"):
         assert forbidden not in checks, forbidden

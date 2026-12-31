@@ -81,6 +81,23 @@ class ProblemReportTest {
     }
 
     @Test
+    fun aLogIsSentAloneOrWithAReportAndOnlyItRaisesTheSizeLimit() {
+        val line = "2026-12-30 19:04:05 12 [App] Adding local calendar"
+        val preview = ProblemReport.diagnosticsJson(input())
+        val alone = parse(ProblemReport.buildLog(listOf(line), preview))
+        assertEquals(setOf("schema", "kind", "surface", "summary", "description", "diagnostics", "log"), keys(alone))
+        assertEquals("Log", alone.get("summary").asString)
+        assertEquals("(No description provided)", alone.get("description").asString)
+        assertEquals("{\"version\":1,\"lines\":[\"$line\"]}", alone.getAsJsonObject("log").toString())
+        val large = List(400) { line.padEnd(80, 'x') }
+        val report = ProblemReport.build(Kind.PROBLEM, "Sync stops", "Details", "", preview, log = large)
+        assertTrue(report.length > ProblemReport.MAX_BODY_BYTES)
+        assertEquals(400, parse(report).getAsJsonObject("log").getAsJsonArray("lines").size())
+        assertFalse(parse(build()).has("log"))
+        assertTrue(ProblemReport.emailBody("Details", null, log = listOf(line)).endsWith("--- Log ---\n$line"))
+    }
+
+    @Test
     fun previewTextIsEmbeddedByteForByte() {
         val preview = ProblemReport.diagnosticsJson(input())
         val body = build(diagnostics = preview)
@@ -247,6 +264,8 @@ class ProblemReportTest {
     fun reportSourcesUseNoAccountClientNamesLogsOrDeviceIdentifiers() {
         val sources = File("src/main/java/io/silentsuite/sync/ui/report").listFiles()!!
             .filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
+            // The one way to a log is the part cut down by LogExcerpt.
+            .replace("import io.silentsuite.sync.log.Logger\n", "").replace("Logger.excerpt(", "")
         listOf("sync.HttpClient", "account.name", "Build.MODEL", "Build.MANUFACTURER", "Build.DEVICE",
             "Build.FINGERPRINT", "ANDROID_ID", "stackTrace", "StackTrace", "Log.", "Logger").forEach {
             assertFalse("report source must not use $it", sources.contains(it))

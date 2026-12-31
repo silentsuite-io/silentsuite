@@ -60,14 +60,51 @@
                     android:text="@string/app_settings_log_verbose_summary"
                     android:textAppearance="@style/TextAppearance.AppTheme.Material3.Body" />
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/logging_share"
-                    style="@style/Widget.AppTheme.Material3.Button.Outlined"
+                <LinearLayout
+                    android:id="@+id/logging_log"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:text="@string/app_settings_share_log"
-                    android:visibility="gone" />
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/logging_send"
+                        style="@style/Widget.AppTheme.Material3.Button.Outlined"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/send_log" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/send_log_recipient"
+                        android:textAppearance="@style/TextAppearance.AppTheme.Material3.Body" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/logging_send_details"
+                        style="@style/Widget.AppTheme.Material3.Button.Text"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/send_log_details" />
+
+                    <TextView
+                        android:id="@+id/logging_send_result"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:accessibilityLiveRegion="polite"
+                        android:textAppearance="@style/TextAppearance.AppTheme.Material3.Body"
+                        android:textIsSelectable="true"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/logging_share"
+                        style="@style/Widget.AppTheme.Material3.Button.Outlined"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/app_settings_share_log"
+                        android:visibility="gone" />
+                </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

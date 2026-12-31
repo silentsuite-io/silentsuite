@@ -10,10 +10,10 @@ package io.silentsuite.sync.ui.setup
 
 import android.app.Dialog
 import android.os.Bundle
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.fragment.app.DialogFragment
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.ui.appDialog
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.setup.BaseConfigurationFinder.Configuration
 import androidx.lifecycle.lifecycleScope
@@ -184,7 +184,7 @@ class DetectConfigurationFragment : DialogFragment() {
     class NothingDetectedFragment : DialogFragment() {
 
         override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-            return MaterialAlertDialogBuilder(requireActivity())
+            return appDialog(requireActivity())
                     .setTitle(R.string.login_failed_title)
                     .setIcon(R.drawable.ic_error_dark)
                     .setMessage(mfaMessage() ?: getString(requireArguments().getInt(KEY_MESSAGE_RES)))

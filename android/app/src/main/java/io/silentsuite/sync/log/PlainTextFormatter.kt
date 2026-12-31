@@ -22,7 +22,13 @@ class PlainTextFormatter private constructor(
         val DEFAULT = PlainTextFormatter(false)
 
         const val MAX_MESSAGE_LENGTH = 20000
+        const val WITHHELD = "(text withheld)"
+
+        // Libraries write what they parse, so their wording never goes into a file somebody may pass on.
+        private val OWN_LOGGERS = setOf("silentsuite", "vcard4android", "ical4android", "cert4android")
     }
+
+    private val lineBreaks = Regex("[\\r\\n\\u0085\\u2028\\u2029]+")
 
     override fun format(r: LogRecord): String {
         val builder = StringBuilder()
@@ -35,7 +41,13 @@ class PlainTextFormatter private constructor(
         if (className != r.loggerName)
             builder.append("[").append(className).append("] ")
 
-        builder.append(StringUtils.abbreviate(r.message, MAX_MESSAGE_LENGTH))
+        val message = StringUtils.abbreviate(r.message, MAX_MESSAGE_LENGTH)
+        builder.append(when {
+            logcat -> message
+            r.loggerName !in OWN_LOGGERS -> WITHHELD
+            // One entry, one line: no text can pass itself off as an entry of its own. See LogExcerpt.
+            else -> message?.replace(lineBreaks, " ")
+        })
 
         r.thrown?.let {
             builder .append("\nEXCEPTION ")

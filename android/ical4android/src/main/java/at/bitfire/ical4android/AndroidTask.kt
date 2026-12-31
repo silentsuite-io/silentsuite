@@ -148,7 +148,7 @@ abstract class AndroidTask(
             try {
                 task.geoPosition = Geo(lat.toBigDecimal(), lng.toBigDecimal())
             } catch (e: NumberFormatException) {
-                Ical4Android.log.warning("Invalid GEO value: $geo")
+                Ical4Android.log.warning("Invalid GEO value")
             }
         }
 
@@ -252,7 +252,7 @@ abstract class AndroidTask(
             UnknownProperty.CONTENT_ITEM_TYPE ->
                 task.unknownProperties += UnknownProperty.fromJsonString(row.getAsString(UNKNOWN_PROPERTY_DATA))
             else ->
-                Ical4Android.log.warning("Found unknown property of type $type")
+                Ical4Android.log.warning("Found unknown property type")
         }
     }
 
