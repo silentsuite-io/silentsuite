@@ -51,7 +51,14 @@ import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { formatSearchResultDate, matchingHolidays, toSearchResults } from './lib/search-results'
 import { holidayYears } from '@/app/lib/public-holidays'
 import { usePublicHolidays } from '@/app/lib/use-public-holidays'
-import { PublicHolidayControls } from '@/app/components/public-holiday-controls'
+import dynamic from 'next/dynamic'
+
+// The flag picker is opt-in. Keep its code out of the Calendar bundle until
+// the Settings switch is on, so the calm default stays light.
+const PublicHolidayControls = dynamic(
+  () => import('@/app/components/public-holiday-controls').then((module) => module.PublicHolidayControls),
+  { loading: () => <div aria-hidden="true" className="min-h-11" /> },
+)
 
 const PLANNING_SIDEBAR_KEY = 'silentsuite-planning-sidebar-open-v1'
 
