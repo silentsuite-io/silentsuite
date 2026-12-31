@@ -4,7 +4,6 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
-import { formatAnnualOfferAmount } from '@/app/lib/annual-offer-presentation'
 import type { AnnualOffer } from '@/app/lib/billing-v2'
 import SubscriptionPage from '../page'
 import { ReadOnlyBanner } from '@/app/components/read-only-overlay'
@@ -16,7 +15,7 @@ vi.mock('@silentsuite/ui', () => ({
   ),
 }))
 vi.mock('@/app/lib/config', () => ({ BILLING_API_URL: 'https://billing.test', ETEBASE_SERVER_URL: 'https://server.example.test' }))
-vi.mock('@/app/lib/date', () => ({ formatDate: (date: Date) => date.toISOString().slice(0, 10) }))
+vi.mock('@/app/lib/date', () => ({ formatDate: (date: Date) => date.toISOString().slice(0, 10), formatLocale: () => undefined }))
 vi.mock('next/navigation', () => ({ usePathname: () => '/settings/subscription' }))
 
 const DAY = 86_400_000
@@ -40,7 +39,7 @@ const offer: AnnualOffer = {
   offerToken: 'signed-offer', expiresAt: '2026-08-10T12:10:00Z',
 }
 const offerResponse = { contractVersion: 2, requestId: 'e91a6d70-0d4e-4352-9bdc-426d1f76d771', offer }
-const price = `${formatAnnualOfferAmount(offer)} per year`
+const price = '€36.00 per year'
 
 const BENEFIT = 'Keep your calendar, contacts and tasks syncing, end-to-end encrypted, in the web app and on Android.'
 const numericalCountdown = /\d+\s+days?\s+(left|remaining)/i

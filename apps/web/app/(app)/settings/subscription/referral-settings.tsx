@@ -1,3 +1,4 @@
+import { useTranslations } from 'next-intl'
 import { useAffiliateAvailability } from '../affiliate/availability'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@silentsuite/ui'
@@ -21,6 +22,7 @@ export function ReferralSettings(props: { account: string; epoch: number }) {
 }
 
 function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
+  const t = useTranslations('InviteFriend')
   const [summary, setSummary] = useState<ReferralSummary | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -51,7 +53,7 @@ function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
       if (!result || (result.eligible && !result.code)) throw new Error()
       setSummary(result)
     } catch {
-      if (ownsPage()) setMessage('Could not get your invitation code. Try again.')
+      if (ownsPage()) setMessage(t('failed'))
     } finally {
       creating.current = false
       if (ownsPage()) setBusy(false)
@@ -62,25 +64,24 @@ function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
     if (!ownsPage()) return
     try {
       await navigator.clipboard.writeText(link ? `${window.location.origin}/invite#${code}` : code)
-      if (ownsPage()) setMessage(link ? 'Invitation link copied.' : 'Invitation code copied.')
+      if (ownsPage()) setMessage(link ? t('linkCopied') : t('codeCopied'))
     } catch {
-      if (ownsPage()) setMessage('Select and copy the code below to share it.')
+      if (ownsPage()) setMessage(t('copyManually'))
     }
   }
 
   const code = summary.code
   return <section aria-labelledby="referrals-title" className="space-y-3 rounded-xl border border-[rgb(var(--border))] p-4">
-    <h2 id="referrals-title" className="font-semibold">Invite a friend</h2>
-    <p className="text-sm">A friend who signs up with your code gets 30 extra days when they first pay for Premium.
-      You get 30 days of Premium for each one, 30 days after they pay.</p>
-    <p className="text-sm">{summary.pendingCount} pending · {summary.earnedCount} earned</p>
+    <h2 id="referrals-title" className="font-semibold">{t('title')}</h2>
+    <p className="text-sm">{t('text')}</p>
+    <p className="text-sm">{t('counts', { pending: summary.pendingCount, earned: summary.earnedCount })}</p>
     {summary.eligible && (code ? <>
-      <p className="text-sm">Your invitation code <code className="select-all">{code}</code></p>
+      <p className="text-sm">{t('code')} <code className="select-all">{code}</code></p>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => void copy(code, true)}>Copy invitation link</Button>
-        <Button size="sm" variant="outline" onClick={() => void copy(code, false)}>Copy code</Button>
+        <Button size="sm" onClick={() => void copy(code, true)}>{t('copyLink')}</Button>
+        <Button size="sm" variant="outline" onClick={() => void copy(code, false)}>{t('copyCode')}</Button>
       </div>
-    </> : <Button size="sm" disabled={busy} onClick={() => void createCode()}>Get invitation code</Button>)}
+    </> : <Button size="sm" disabled={busy} onClick={() => void createCode()}>{t('get')}</Button>)}
     {message && <p role="status" className="text-sm">{message}</p>}
   </section>
 }

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { FreeTrialButton } from '../free-trial'
 
@@ -18,7 +19,7 @@ it('starts only on click and refreshes once after confirmation', async () => {
   const request = vi.fn().mockResolvedValue(success())
   vi.stubGlobal('fetch', request)
   const started = vi.fn()
-  render(<FreeTrialButton onStarted={started} />)
+  renderWithIntl(<FreeTrialButton onStarted={started} />)
   expect(request).not.toHaveBeenCalled()
   const button = screen.getByRole('button', { name: 'Try Premium for 7 days' })
   fireEvent.click(button)
@@ -34,7 +35,7 @@ it.each(['account', 'epoch', 'unmount'])('ignores a late response after %s chang
   let reply!: (response: Response) => void
   vi.stubGlobal('fetch', () => new Promise<Response>(resolve => { reply = resolve }))
   const started = vi.fn()
-  const view = render(<FreeTrialButton onStarted={started} />)
+  const view = renderWithIntl(<FreeTrialButton onStarted={started} />)
   fireEvent.click(screen.getByRole('button'))
   if (change === 'account') state.user = { id: 'bob' }
   if (change === 'epoch') state.epoch++
@@ -46,7 +47,7 @@ it.each(['account', 'epoch', 'unmount'])('ignores a late response after %s chang
 it('allows retry after an ambiguous response and stops on a conflict', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(new Response(null, { status: 409 })))
   const started = vi.fn()
-  render(<FreeTrialButton onStarted={started} />)
+  renderWithIntl(<FreeTrialButton onStarted={started} />)
   fireEvent.click(screen.getByRole('button'))
   expect(await screen.findByText(/Couldn’t confirm/)).toBeVisible()
   fireEvent.click(screen.getByRole('button'))

@@ -3,8 +3,8 @@
  *
  * Cancelling a payment authority is the only way to switch providers, and a
  * Bitcoin flow can be settled out-of-band at any moment. The client therefore
- * never guesses: it sends an explicit, closed acknowledgement body, and it
- * renders only fixed client-owned copy. Backend `detail`, problem titles,
+ * never guesses: it sends an explicit, closed acknowledgement body and reports
+ * only a failure code, which the panel words. Backend `detail`, problem titles,
  * identifiers, checkout URLs, client secrets and exception text are never
  * surfaced — a cancellation error must not become a data-leak surface.
  */
@@ -23,34 +23,8 @@ export type PaymentFlowCancellationFailure =
 
 export type PaymentFlowCancellationResult =
   | { cancelled: true; flowKind: string | null }
-  | { cancelled: false; failure: Exclude<PaymentFlowCancellationFailure, 'rate-limited'>; message: string }
-  | { cancelled: false; failure: 'rate-limited'; message: string; retryAfterMs: number }
-
-/**
- * Fixed copy for a refused (429) cancellation while its wait is running. The
- * payment stays active; neither limiter body is ever rendered.
- */
-export function rateLimitedCancellationCopy(minutes: number): string {
-  return `Too many attempts. Wait ${minutes} minutes, then retry cancellation. This payment is still active; do not start another payment.`
-}
-
-/**
- * The exact neutral Bitcoin cancellation warning. It states the irreversible
- * consequence without implying the user has already paid, and it names the
- * manual-review path instead of promising automatic crediting.
- */
-export const BITCOIN_CANCELLATION_WARNING =
-  'Only cancel if you have not sent cryptocurrency for this payment. After cancelling, do not pay the previous QR code or address. '
-  + 'A payment sent afterward cannot be credited automatically; contact support for manual review.'
-
-export const PAYMENT_FLOW_CANCELLATION_MESSAGES: Record<PaymentFlowCancellationFailure, string> = {
-  'bitcoin-acknowledgement-required': 'Confirm that you have not sent cryptocurrency before cancelling this cryptocurrency payment.',
-  'invalid-cancellation-request': 'This payment could not be cancelled. Reload the page and try again.',
-  'payment-reconciliation-required': 'This payment could not be cancelled. Contact support if cancellation remains blocked.',
-  'provider-cancellation-failed': 'The payment provider would not cancel this payment. It may already have been paid. Wait for the provider update or contact support.',
-  'rate-limited': 'Too many attempts. Wait, then retry cancellation. This payment is still active; do not start another payment.',
-  unavailable: 'Could not cancel the pending payment flow.',
-}
+  | { cancelled: false; failure: Exclude<PaymentFlowCancellationFailure, 'rate-limited'> }
+  | { cancelled: false; failure: 'rate-limited'; retryAfterMs: number }
 
 /** Known (status, problem slug) pairs. Anything else uses the single generic fallback. */
 const KNOWN_FAILURES: ReadonlyArray<readonly [number, string, Exclude<PaymentFlowCancellationFailure, 'rate-limited'>]> = [
@@ -66,7 +40,7 @@ const KNOWN_FAILURES: ReadonlyArray<readonly [number, string, Exclude<PaymentFlo
 ]
 
 function failed(failure: Exclude<PaymentFlowCancellationFailure, 'rate-limited'>): PaymentFlowCancellationResult {
-  return { cancelled: false, failure, message: PAYMENT_FLOW_CANCELLATION_MESSAGES[failure] }
+  return { cancelled: false, failure }
 }
 
 /**
@@ -142,7 +116,7 @@ export async function cancelPaymentFlow(params: {
   // Classified on HTTP status alone: the fine limiter's Problem body, the
   // coarse limiter's Error body and an unparseable body are all the same refusal.
   if (response.status === 429) {
-    return { cancelled: false, failure: 'rate-limited', message: PAYMENT_FLOW_CANCELLATION_MESSAGES['rate-limited'], retryAfterMs: retryAfterMs(response) }
+    return { cancelled: false, failure: 'rate-limited', retryAfterMs: retryAfterMs(response) }
   }
   let body: unknown
   try {

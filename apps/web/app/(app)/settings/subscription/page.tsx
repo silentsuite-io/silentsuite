@@ -6,19 +6,19 @@ import { FreePlanDetails } from '@/app/components/free-plan'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { createPortal } from 'react-dom'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { ChevronDown, X } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { isSelfHosted } from '@/app/lib/self-hosted'
-import { formatDate as formatDateUtil } from '@/app/lib/date'
+import { formatDate, formatLocale } from '@/app/lib/date'
 import { SUPPORT_EMAIL } from '@/app/lib/problem-report'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
-import { classifyEndedHistory, ENDED_TITLES, parseAccountNotice, parseBillingDate, parseFreeOffer, type BillingDate } from '@/app/lib/account-notice'
-import { fetchAuthenticatedAccountOffer } from '@/app/lib/billing-v2'
+import { classifyEndedHistory, parseAccountNotice, parseBillingDate, parseFreeOffer, type BillingDate } from '@/app/lib/account-notice'
+import { fetchAuthenticatedAccountOffer, type AnnualOffer } from '@/app/lib/billing-v2'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
-import { annualOfferClassLabel, formatAnnualOfferAmount } from '@/app/lib/annual-offer-presentation'
-import { formatDaysLeft, isHostedBillingAccount, useEligibleAccountNotice, useTrialCountdown } from '@/app/hooks/use-trial-countdown'
+import { annualOfferClassLabel, useAnnualOfferText } from '@/app/lib/annual-offer-presentation'
+import { isHostedBillingAccount, useEligibleAccountNotice, useTrialCountdown } from '@/app/hooks/use-trial-countdown'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePremiumStore } from '@/app/stores/use-premium-store'
 import AddCardBanner from '@/app/components/add-card-banner'
@@ -87,11 +87,7 @@ function isSubscriptionData(value: unknown): value is SubscriptionData {
 }
 
 // Only these paths have a known trial type; any other path Billing sends gets no label.
-const TRIAL_PATH_LABELS: Record<string, string> = {
-  '7day': '7-day trial (no card)',
-  '30day': '30-day trial',
-  immediate: 'Paid + 14-day bonus',
-}
+const TRIAL_PATHS: Record<string, string> = { '7day': 'day7', '30day': 'day30', immediate: 'immediate' }
 
 const STATUS_STYLES: Record<string, string> = {
   active: 'bg-[rgb(var(--success))]/20 text-success-800 dark:text-success-400',
@@ -100,19 +96,6 @@ const STATUS_STYLES: Record<string, string> = {
   cancelled: 'bg-neutral-500/20 text-neutral-600 dark:text-neutral-400',
   expired: 'bg-neutral-500/20 text-neutral-600 dark:text-neutral-400',
   none: 'bg-neutral-500/20 text-neutral-600 dark:text-neutral-400',
-}
-
-const STATUS_LABELS: Record<string, string> = {
-  active: 'Active',
-  trialing: 'Trialing',
-  past_due: 'Past Due',
-  cancelled: 'Cancelled',
-  expired: 'Expired',
-  none: 'No Subscription',
-}
-
-function formatDateStr(iso: string): string {
-  return formatDateUtil(new Date(iso), 'system', { year: 'numeric', month: 'long', day: 'numeric' })
 }
 
 function getCapabilities(data: SubscriptionData): SubscriptionCapabilities {
@@ -133,28 +116,18 @@ function getCapabilities(data: SubscriptionData): SubscriptionCapabilities {
   }
 }
 
-const BILLING_DATE_LABELS: Record<BillingDate['kind'], string> = {
-  renews: 'Renews on',
-  access_until: 'Access until',
-  trial_ends: 'Free trial ends',
-  first_charge: 'First payment',
-  ended: 'Ended on',
-}
-
-const SUBSCRIBE_REASON = 'Keep your calendar, contacts and tasks syncing, end-to-end encrypted, in the web app and on Android.'
-
 /**
  * The date row comes from Billing's billingDate. An older server without it only gets a
  * neutral future period end, never a renewal or charge promise, and no past date.
  */
-function getDateRow(data: SubscriptionData): { label: string; at: string } | null {
+function getDateRow(data: SubscriptionData): { kind: BillingDate['kind'] | 'period_ends'; at: string } | null {
   if (data.billingDate !== undefined) {
     const billingDate = parseBillingDate(data.billingDate)
-    return billingDate?.at ? { label: BILLING_DATE_LABELS[billingDate.kind], at: billingDate.at } : null
+    return billingDate?.at ? { kind: billingDate.kind, at: billingDate.at } : null
   }
   if (!data.renewalDate || !(new Date(data.renewalDate).getTime() > Date.now())) return null
   const accessOnly = data.status === 'cancelled' || data.status === 'expired' || data.cancelAtPeriodEnd
-  return { label: accessOnly ? 'Access until' : 'Current period ends', at: data.renewalDate }
+  return { kind: accessOnly ? 'access_until' : 'period_ends', at: data.renewalDate }
 }
 
 /** Which actions the card renders; only a purchase action reads the signed offer price. */
@@ -222,11 +195,12 @@ function CancelDialog({
   restoreFocusTo: HTMLElement | null
 }) {
   const t = useTranslations('PastDueCancel')
-  const afterwards = returnsToFree ? 'your account returns to Free' : 'your account becomes read-only'
+  const page = useTranslations('SubscriptionPage')
+  const until = { date: accessUntil, free: returnsToFree ? 'yes' : 'no' }
   return (
     <ModalDialog
-      title="Cancel your subscription"
-      description={endsNow ? t('endsNow') : `Your access continues until ${accessUntil}. After that, ${afterwards} until you subscribe again. Your encrypted data stays safe and you can export it anytime.`}
+      title={page('cancelTitle')}
+      description={endsNow ? t('endsNow') : page('cancelDescription', until)}
       onClose={onClose}
       closeOnEscape={!cancelling}
       closeOnBackdrop={!cancelling}
@@ -234,8 +208,8 @@ function CancelDialog({
     >
       <div className="space-y-4">
         <div className="space-y-2 text-sm text-[rgb(var(--foreground))]">
-          <p>{endsNow ? t('endsNow') : `Your access continues until ${accessUntil}. After that, ${afterwards}, and you can subscribe again from this page.`}</p>
-          <p>Your data stays safe and encrypted. You can export it anytime.</p>
+          <p>{endsNow ? t('endsNow') : page('cancelText', until)}</p>
+          <p>{page('dataSafe')}</p>
         </div>
         {error !== null && <ActionFailure message={error} />}
         <div className="flex gap-3 pt-2">
@@ -245,7 +219,7 @@ function CancelDialog({
             onClick={onClose}
             disabled={cancelling}
           >
-            Keep subscription
+            {page('keep')}
           </Button>
           <Button
             size="sm"
@@ -253,7 +227,7 @@ function CancelDialog({
             onClick={onConfirm}
             disabled={cancelling}
           >
-            {cancelling ? 'Cancelling\u2026' : 'Cancel subscription'}
+            {cancelling ? page('cancelling') : page('cancel')}
           </Button>
         </div>
       </div>
@@ -264,7 +238,6 @@ function CancelDialog({
 // Stripe's webhook updates the account shortly after Billing accepts the request.
 const STATUS_POLL_DELAYS_MS = [0, 1000, 2000, 4000] as const
 const PAYMENT_CONFIRMATION_POLL_DELAYS_MS = [2000, 5000, 10000] as const
-const PAYMENT_CONFIRMATION_DELAYED = 'Payment confirmation is taking longer than expected. Retry the payment status or choose another payment method.'
 
 /** Billing's explanation of a refused request, or '' for the translated fallback. */
 async function readFailureDetail(res: Response): Promise<string> {
@@ -304,7 +277,7 @@ function PaymentChoiceDialog({
   onDismissibilityChange,
   onBusyChange,
   restoreFocusTo,
-  title = 'Choose how to pay',
+  title,
 }: {
   dismissible: boolean
   busy: boolean
@@ -316,13 +289,14 @@ function PaymentChoiceDialog({
   title?: string
 }) {
   const t = useTranslations('Premium')
+  const page = useTranslations('SubscriptionPage')
   // The settings pane sits below the fixed mobile navigation. Keep checkout
   // outside that stacking context so its controls stay reachable.
   return createPortal(
     <ModalDialog
-      title={title}
+      title={title ?? page('choose')}
       className="max-h-[90dvh] overflow-y-auto max-sm:mx-0 max-sm:p-4 md:max-w-3xl [&>h2]:mb-4 [&>h2]:pr-9"
-      description="Choose a payment method for your annual plan."
+      description={page('chooseText')}
       onClose={onClose}
       closeOnEscape={dismissible}
       closeOnBackdrop={dismissible}
@@ -334,7 +308,7 @@ function PaymentChoiceDialog({
           re-checks the current payment before any new payment can start. It
           waits while a start, a card confirmation or a crypto completion is
           in flight, because unmounting then would drop the success handling. */}
-      <button type="button" aria-label="Close" onClick={onClose} disabled={busy}
+      <button type="button" aria-label={page('close')} onClick={onClose} disabled={busy}
         className="absolute right-2 top-2 grid h-11 w-11 place-items-center rounded-lg text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] disabled:opacity-50">
         <X className="h-5 w-5" aria-hidden="true" />
       </button>
@@ -360,13 +334,18 @@ function PaymentChoiceDialog({
 }
 
 export default function SubscriptionPage() {
+  const page = useTranslations('SubscriptionPage')
   const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
-  if (ownServer) return <p className="text-sm text-[rgb(var(--muted))]">Your own server needs no subscription.</p>
+  if (ownServer) return <p className="text-sm text-[rgb(var(--muted))]">{page('ownServer')}</p>
   return <HostedSubscriptionPage />
 }
 
 function HostedSubscriptionPage() {
   const t = useTranslations('Premium')
+  const page = useTranslations('SubscriptionPage')
+  const locale = useLocale()
+  const { formatAnnualOfferAmount } = useAnnualOfferText()
+  const formatDateStr = (iso: string) => formatDate(new Date(iso), 'system', { year: 'numeric', month: 'long', day: 'numeric' }, formatLocale(locale))
   const [stripePaymentReturn] = useState<StripePaymentReturn>(() => (
     typeof window === 'undefined'
       ? { hasStripeParameters: false, paymentIntent: null, redirectStatus: null }
@@ -374,7 +353,7 @@ function HostedSubscriptionPage() {
   ))
   const [data, setData] = useState<SubscriptionData | null>(null)
   const [loading, setLoading] = useState(true)
-  const [offerQuote, setOfferQuote] = useState<{ price: string; planName: string; owner: OperationOwner; sequence: number } | null>(null)
+  const [offerQuote, setOfferQuote] = useState<{ offer: AnnualOffer; owner: OperationOwner; sequence: number } | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState(false)
   const [cancelledHere, setCancelledHere] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -385,7 +364,7 @@ function HostedSubscriptionPage() {
   const [paymentChoiceDismissible, setPaymentChoiceDismissible] = useState(false)
   const [paymentChoiceBusy, setPaymentChoiceBusy] = useState(false)
   const [paymentConfirmationPending, setPaymentConfirmationPending] = useState(false)
-  const [paymentReturnFailure, setPaymentReturnFailure] = useState<string | null>(null)
+  const [paymentReturnFailure, setPaymentReturnFailure] = useState<'delayed' | 'stripeFailed' | null>(null)
   const [paymentConfirmationAttempt, setPaymentConfirmationAttempt] = useState(0)
   // Captured while the CTA still holds focus. React marks the wrapper below
   // `inert` in the same commit that mounts the dialog, and the browser blurs
@@ -513,7 +492,7 @@ function HostedSubscriptionPage() {
       (account) => {
         if (!live()) return
         const { offer } = account.offer
-        setOfferQuote({ price: `${formatAnnualOfferAmount(offer)} per year`, planName: annualOfferClassLabel(offer), owner, sequence })
+        setOfferQuote({ offer, owner, sequence })
       },
       () => { if (live()) setOfferQuote(null) },
     )
@@ -521,7 +500,7 @@ function HostedSubscriptionPage() {
   const liveOffer = offerQuote && offerQuote.sequence === offerSequenceRef.current && ownerCurrent(offerQuote.owner)
     ? offerQuote
     : null
-  const offerPrice = liveOffer?.price ?? null
+  const offerPrice = liveOffer ? page('pricePerYear', { price: formatAnnualOfferAmount(liveOffer.offer) }) : null
 
   // An open crypto invoice is otherwise only found once the payment dialog opens. The same
   // read-only status read the dialog makes (it starts or cancels nothing) lets the card say so;
@@ -564,7 +543,7 @@ function HostedSubscriptionPage() {
 
     if (redirectStatus !== 'succeeded' && redirectStatus !== 'processing') {
       setPaymentConfirmationPending(false)
-      setPaymentReturnFailure('Stripe could not confirm this payment. You can retry or choose another payment method.')
+      setPaymentReturnFailure('stripeFailed')
       void fetchSubscription()
       return
     }
@@ -595,7 +574,7 @@ function HostedSubscriptionPage() {
       if (!captureOwner()) return
       setLoading(false)
       setPaymentConfirmationPending(false)
-      setPaymentReturnFailure(PAYMENT_CONFIRMATION_DELAYED)
+      setPaymentReturnFailure('delayed')
     }
 
     const pollSubscription = async (finalAttempt = false) => {
@@ -623,7 +602,7 @@ function HostedSubscriptionPage() {
       }
       if (finalAttempt && !settled) {
         setPaymentConfirmationPending(false)
-        setPaymentReturnFailure(PAYMENT_CONFIRMATION_DELAYED)
+        setPaymentReturnFailure('delayed')
       }
     }
 
@@ -799,26 +778,26 @@ function HostedSubscriptionPage() {
         >
           {paymentConfirmationPending && (
             <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
-              <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Confirming your payment.</p>
-              <p className="mt-1 text-xs text-[rgb(var(--muted))]">This usually takes a few seconds. We will update this page automatically.</p>
+              <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">{page('confirming')}</p>
+              <p className="mt-1 text-xs text-[rgb(var(--muted))]">{page('confirmingText')}</p>
             </div>
           )}
           {paymentReturnFailure ? (
             <div className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3">
               <div>
-                <p className="text-sm font-medium text-amber-700 dark:text-amber-400">Payment needs attention.</p>
-                <p className="mt-1 text-xs text-[rgb(var(--muted))]">{paymentReturnFailure}</p>
+                <p className="text-sm font-medium text-amber-700 dark:text-amber-400">{page('attention')}</p>
+                <p className="mt-1 text-xs text-[rgb(var(--muted))]">{page(paymentReturnFailure)}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" className="max-md:min-h-[44px]" onClick={startPaymentConfirmation}>Retry payment status</Button>
-                <Button size="sm" className="max-md:min-h-[44px]" variant="outline" onClick={openPaymentRecovery}>Review payment options</Button>
+                <Button size="sm" className="max-md:min-h-[44px]" onClick={startPaymentConfirmation}>{page('retryStatus')}</Button>
+                <Button size="sm" className="max-md:min-h-[44px]" variant="outline" onClick={openPaymentRecovery}>{page('review')}</Button>
               </div>
             </div>
           ) : !paymentConfirmationPending && (
             <div className="space-y-3">
-              <p className="text-sm text-[rgb(var(--muted))]">Unable to load subscription details.</p>
+              <p className="text-sm text-[rgb(var(--muted))]">{page('loadFailed')}</p>
               <Button size="sm" variant="outline" className="w-full sm:w-auto min-h-11" onClick={() => { void fetchSubscription() }}>
-                Try again
+                {page('tryAgain')}
               </Button>
             </div>
           )}
@@ -846,16 +825,16 @@ function HostedSubscriptionPage() {
   // show no stored interval: hosted plans are annual-only.
   const free = data.hostedPlan === 'free'
   const freeOffer = pageOwned ? parseFreeOffer(data) : null
-  const planName = free ? null : purchaseAction ? liveOffer?.planName ?? null : data.planLabel
+  const planName = free ? null : purchaseAction ? liveOffer ? annualOfferClassLabel(liveOffer.offer) : null : data.planLabel
   const showBillingRow = !free && !purchaseAction && !!data.plan && !data.planLabel.toLowerCase().includes(data.billingInterval)
   const endedHistory = classifyEndedHistory(data)
   // Only Billing's notice (seven-day countdown or a verified end) replaces the raw status badge.
   const headline = countdown
-    ? { title: `Free trial: ${formatDaysLeft(countdown.daysLeft)}`, detail: "No card on file, so you won't be charged." }
+    ? { title: page('trialLeft', { count: countdown.daysLeft }), detail: page('noCard') }
     : notice?.kind === 'trial_ended'
-      ? { title: ENDED_TITLES.trial, detail: null }
+      ? { title: page('ended', { kind: 'trial' }), detail: null }
       : notice?.kind === 'access_ended'
-        ? { title: ENDED_TITLES[endedHistory ?? 'subscription'], detail: null }
+        ? { title: page('ended', { kind: endedHistory ?? 'subscription' }), detail: null }
         : null
 
   // Billing can keep status trialing after the trial ran out; don't show that as "Trialing".
@@ -880,13 +859,13 @@ function HostedSubscriptionPage() {
   const canCancelNow = data.status === 'past_due' && capabilities.canCancelNow === true && !endedHere
   // Reactivate only for an ended subscription; an ended trial or an unfinished payment subscribes.
   const paidRecoveryLabel = free && !capabilities.canRetryPayment ? t('get') : capabilities.canRetryPayment
-    ? 'Retry payment'
+    ? page('retryPayment')
     : endedHistory === 'subscription'
-      ? 'Reactivate'
-      : 'Subscribe'
-  const accessUntilFormatted = data.renewalDate ? formatDateStr(data.renewalDate) : 'the end of your current period'
+      ? page('reactivate')
+      : page('subscribe')
+  const accessUntilFormatted = data.renewalDate ? formatDateStr(data.renewalDate) : page('periodEnd')
   const paidBonusAccessDate = getPaidBonusAccessDate(data)
-  const trialPathLabel = data.trialPath && Object.hasOwn(TRIAL_PATH_LABELS, data.trialPath) ? TRIAL_PATH_LABELS[data.trialPath] : null
+  const trialPathLabel = data.trialPath && Object.hasOwn(TRIAL_PATHS, data.trialPath) ? page('trialPath', { path: TRIAL_PATHS[data.trialPath]! }) : null
   const canKeep = pageOwned && capabilities.canResumeCancellation && data.cancelAtPeriodEnd && !!data.renewalDate
   const keepFailure = keepError && ownerCurrent(keepError.owner) ? keepError.message : null
   const modalIsOpen = showCancelDialog || showPlanSelection
@@ -901,12 +880,12 @@ function HostedSubscriptionPage() {
       {/* Subscription details card */}
       <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4">
         <div className="flex items-center justify-between gap-3">
-          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">{free ? t('yourPlan') : 'Subscription'}</h2>
+          <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">{free ? t('yourPlan') : page('title')}</h2>
           {!notice && (
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-medium ${free || referralPremium ? STATUS_STYLES.active : trialEnded ? STATUS_STYLES.expired : STATUS_STYLES[data.status] ?? STATUS_STYLES.none}`}
             >
-              {free ? 'Free' : referralPremium ? 'Premium' : trialEnded ? 'Trial ended' : STATUS_LABELS[data.status] ?? data.status}
+              {free ? 'Free' : referralPremium ? 'Premium' : page('status', { status: trialEnded ? 'trial_ended' : data.status })}
             </span>
           )}
         </div>
@@ -914,7 +893,7 @@ function HostedSubscriptionPage() {
         {free && pageOwned && <FreePlanDetails />}
         {pageOwned && data.hostedPlan === 'premium' && (data.cancelAtPeriodEnd || data.trial.active || prepaidAccess) && (
           <details className="space-y-3 text-sm">
-            <summary className="cursor-pointer font-medium">Choose what to edit if you return to Free</summary>
+            <summary className="cursor-pointer font-medium">{page('editFree')}</summary>
             <FreePlanDetails preview />
           </details>
         )}
@@ -927,24 +906,24 @@ function HostedSubscriptionPage() {
           }} />
         )}
         {!free && !notice && trialEnded && data.trial.endsAt && Number.isFinite(trialEndsAtMs) && (
-          <p className="text-sm text-[rgb(var(--muted))]">Your free trial ended on {formatDateStr(data.trial.endsAt)}.</p>
+          <p className="text-sm text-[rgb(var(--muted))]">{page('trialEndedOn', { date: formatDateStr(data.trial.endsAt) })}</p>
         )}
 
         {/* A retryable payment has its own box below; otherwise say why the badge is red. */}
         {!notice && data.status === 'past_due' && !capabilities.canRetryPayment && (
           <p className="text-sm text-[rgb(var(--muted))]">
             {/* Only a confirmed open flow changes what Subscribe does; a failed or pending read keeps the plain sentence. */}
-            {endedHere ? <EndedHere /> : <>Your last payment didn&apos;t go through.</>}{showPaidRecovery && (showCryptoFlowNotice
-              ? ` ${paidRecoveryLabel} to open the cryptocurrency payment you already started.`
-              : ` ${paidRecoveryLabel} to start a new yearly plan.`)}
+            {endedHere ? <EndedHere /> : page('notThrough')}{showPaidRecovery && (showCryptoFlowNotice
+              ? ` ${page('openCrypto', { action: paidRecoveryLabel })}`
+              : ` ${page('newPlan', { action: paidRecoveryLabel })}`)}
           </p>
         )}
 
         {expiryRefreshFailed && (
           <div className="space-y-3">
-            <p className="text-sm text-[rgb(var(--muted))]">We couldn&apos;t check your trial status.</p>
+            <p className="text-sm text-[rgb(var(--muted))]">{page('trialCheck')}</p>
             <Button size="sm" variant="outline" className="w-full sm:w-auto min-h-11" onClick={retryExpiryRefresh}>
-              Try again
+              {page('tryAgain')}
             </Button>
           </div>
         )}
@@ -955,12 +934,12 @@ function HostedSubscriptionPage() {
             {headline.detail && <p className="text-sm text-[rgb(var(--muted))]">{headline.detail}</p>}
             {endedNotice && (
               <>
-                <p className="text-sm text-[rgb(var(--muted))]">Your data is safe and read-only.</p>
+                <p className="text-sm text-[rgb(var(--muted))]">{page('readOnly')}</p>
                 <Link
                   href="/settings/export"
                   className="inline-flex min-h-11 items-center text-sm font-medium text-[rgb(var(--primary-text))] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 dark:focus-visible:ring-emerald-300"
                 >
-                  Export your data
+                  {page('export')}
                 </Link>
               </>
             )}
@@ -979,7 +958,7 @@ function HostedSubscriptionPage() {
           {/* Plan name */}
           {planName && (
             <div>
-              <p className="text-xs text-[rgb(var(--muted))]">Plan</p>
+              <p className="text-xs text-[rgb(var(--muted))]">{page('plan')}</p>
               <p className="text-sm text-[rgb(var(--foreground))]">{planName}</p>
             </div>
           )}
@@ -987,23 +966,23 @@ function HostedSubscriptionPage() {
           {/* Billing interval, unless the plan name already says it */}
           {showBillingRow && (
             <div>
-              <p className="text-xs text-[rgb(var(--muted))]">Billing</p>
-              <p className="text-sm text-[rgb(var(--foreground))] capitalize">{data.billingInterval}</p>
+              <p className="text-xs text-[rgb(var(--muted))]">{page('billing')}</p>
+              <p className="text-sm text-[rgb(var(--foreground))]">{page('interval', { interval: data.billingInterval })}</p>
             </div>
           )}
 
           {/* Trial end date for older Billing without billingDate; dates only, no day count */}
           {data.billingDate === undefined && data.trial.active && data.trial.endsAt && (
             <div>
-              <p className="text-xs text-[rgb(var(--muted))]">Trial</p>
-              <p className="text-sm text-[rgb(var(--foreground))]">Ends {formatDateStr(data.trial.endsAt)}</p>
+              <p className="text-xs text-[rgb(var(--muted))]">{page('trial')}</p>
+              <p className="text-sm text-[rgb(var(--foreground))]">{page('ends', { date: formatDateStr(data.trial.endsAt) })}</p>
             </div>
           )}
 
           {/* Trial path info */}
           {trialPathLabel && data.trial.active && (
             <div>
-              <p className="text-xs text-[rgb(var(--muted))]">Trial type</p>
+              <p className="text-xs text-[rgb(var(--muted))]">{page('trialType')}</p>
               <p className="text-sm text-[rgb(var(--foreground))]">{trialPathLabel}</p>
             </div>
           )}
@@ -1011,18 +990,18 @@ function HostedSubscriptionPage() {
           {/* Paid bonus/access date */}
           {paidBonusAccessDate && (
             <div>
-              <p className="text-xs text-[rgb(var(--muted))]">Bonus access</p>
-              <p className="text-sm text-[rgb(var(--foreground))]">Included until {formatDateStr(paidBonusAccessDate)}</p>
+              <p className="text-xs text-[rgb(var(--muted))]">{page('bonus')}</p>
+              <p className="text-sm text-[rgb(var(--foreground))]">{page('included', { date: formatDateStr(paidBonusAccessDate) })}</p>
             </div>
           )}
 
           {/* Renewal / access / trial / end date, labelled by Billing */}
           {dateRow && (
             <div>
-              <p className="text-xs text-[rgb(var(--muted))]">{dateRow.label}</p>
+              <p className="text-xs text-[rgb(var(--muted))]">{page('date', { kind: dateRow.kind })}</p>
               <p className="text-sm text-[rgb(var(--foreground))]">{formatDateStr(dateRow.at)}</p>
-              {dateRow.label === 'Access until' && !(data.cancelAtPeriodEnd && !isCancelled && data.renewalDate) && (
-                <p className="text-xs text-[rgb(var(--muted))]">It won&apos;t renew automatically, so you won&apos;t be charged.</p>
+              {dateRow.kind === 'access_until' && !(data.cancelAtPeriodEnd && !isCancelled && data.renewalDate) && (
+                <p className="text-xs text-[rgb(var(--muted))]">{page('noRenew')}</p>
               )}
             </div>
           )}
@@ -1030,27 +1009,27 @@ function HostedSubscriptionPage() {
           {/* Cancel at period end notice */}
           {data.cancelAtPeriodEnd && !isCancelled && data.renewalDate && keeping !== 'delayed' && (
             <p className="text-xs text-amber-700 dark:text-amber-400">
-              Your subscription will be cancelled at the end of the current period ({formatDateStr(data.renewalDate)})
+              {page('cancelAt', { date: formatDateStr(data.renewalDate) })}
             </p>
           )}
         </div>
 
         {pageOwned && cancelledHere && (data.cancelAtPeriodEnd || data.status === 'cancelled') && (
           <p className="text-sm text-[rgb(var(--muted))]">
-            What made you cancel?{' '}
-            <a
-              href={`mailto:${SUPPORT_EMAIL}?subject=Subscription%20feedback`}
-              className="font-medium text-[rgb(var(--primary-text))] underline underline-offset-4"
-            >
-              Email feedback
-            </a>{' '}
-            (optional)
+            {page.rich('why', { link: (chunks) => (
+              <a
+                href={`mailto:${SUPPORT_EMAIL}?subject=Subscription%20feedback`}
+                className="font-medium text-[rgb(var(--primary-text))] underline underline-offset-4"
+              >
+                {chunks}
+              </a>
+            ) })}
           </p>
         )}
 
         {purchaseAction && !free && (
           <div className="space-y-1 border-t border-[rgb(var(--border))] pt-4">
-            <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>
+            <p className="text-sm text-[rgb(var(--foreground))]">{page('reason')}</p>
             {offerPrice && <p className="text-sm font-medium text-[rgb(var(--foreground))]">{offerPrice}</p>}
           </div>
         )}
@@ -1061,9 +1040,9 @@ function HostedSubscriptionPage() {
 
         {showCryptoFlowNotice && (
           <div className="space-y-3 border-t border-[rgb(var(--border))] pt-4">
-            <p className="text-sm text-[rgb(var(--foreground))]">You have a cryptocurrency payment in progress.</p>
+            <p className="text-sm text-[rgb(var(--foreground))]">{page('cryptoOpen')}</p>
             <Button size="sm" variant="outline" className="w-full sm:w-auto min-h-11" onClick={openPaymentRecovery}>
-              View payment
+              {page('viewPayment')}
             </Button>
           </div>
         )}
@@ -1071,14 +1050,14 @@ function HostedSubscriptionPage() {
         {canKeep && (
           <div className="space-y-3 border-t border-[rgb(var(--border))] pt-4">
             {keeping === 'delayed' ? (
-              <p role="status" className="text-sm text-[rgb(var(--foreground))]">Your subscription continues. Reload this page in a minute to see the change.</p>
+              <p role="status" className="text-sm text-[rgb(var(--foreground))]">{page('continues')}</p>
             ) : (
               <>
                 <p className="text-sm text-[rgb(var(--foreground))]">
-                  If you keep it, your card is charged on {accessUntilFormatted}, then every {data.billingInterval === 'annual' ? 'year' : 'month'}.
+                  {page('ifKept', { date: accessUntilFormatted, interval: data.billingInterval })}
                 </p>
                 <Button size="sm" className="w-full sm:w-auto min-h-11" onClick={() => { void handleKeep() }} disabled={keeping === 'busy'}>
-                  {keeping === 'busy' ? 'Keeping\u2026' : 'Keep subscription'}
+                  {keeping === 'busy' ? page('keeping') : page('keep')}
                 </Button>
               </>
             )}
@@ -1107,7 +1086,7 @@ function HostedSubscriptionPage() {
                 className="w-full sm:w-auto min-h-11 border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10"
                 onClick={() => { captureModalOpener(); setCancelError(null); setShowCancelDialog(true) }}
               >
-                Cancel subscription
+                {page('cancel')}
               </Button>
             )}
           </div>
@@ -1116,21 +1095,21 @@ function HostedSubscriptionPage() {
 
       {paymentConfirmationPending && (
         <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3">
-          <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Confirming your payment.</p>
-          <p className="mt-1 text-xs text-[rgb(var(--muted))]">This usually takes a few seconds. We will update this page automatically.</p>
+          <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">{page('confirming')}</p>
+          <p className="mt-1 text-xs text-[rgb(var(--muted))]">{page('confirmingText')}</p>
         </div>
       )}
 
       {paymentReturnFailure && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
-          <p className="text-sm font-medium text-amber-700 dark:text-amber-300">Payment needs attention</p>
-          <p className="mt-1 text-sm text-[rgb(var(--muted))]">{paymentReturnFailure}</p>
+          <p className="text-sm font-medium text-amber-700 dark:text-amber-300">{page('attention')}</p>
+          <p className="mt-1 text-sm text-[rgb(var(--muted))]">{page(paymentReturnFailure)}</p>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" className="max-md:min-h-[44px]" onClick={startPaymentConfirmation}>
-              Retry payment status
+              {page('retryStatus')}
             </Button>
             <Button size="sm" className="max-md:min-h-[44px]" variant="outline" onClick={openPaymentRecovery}>
-              Review payment options
+              {page('review')}
             </Button>
           </div>
         </div>
@@ -1142,8 +1121,8 @@ function HostedSubscriptionPage() {
 
       {capabilities.canRetryPayment && !paymentConfirmationPending && !paymentReturnFailure && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3">
-          <p className="text-sm font-medium text-amber-700 dark:text-amber-400">Payment incomplete. Please try again.</p>
-          <p className="mt-1 text-xs text-[rgb(var(--muted))]">Your subscription will activate after payment is completed.</p>
+          <p className="text-sm font-medium text-amber-700 dark:text-amber-400">{page('incomplete')}</p>
+          <p className="mt-1 text-xs text-[rgb(var(--muted))]">{page('activates')}</p>
         </div>
       )}
 
@@ -1171,7 +1150,7 @@ function HostedSubscriptionPage() {
           onDismissibilityChange={setPaymentChoiceDismissible}
           onBusyChange={setPaymentChoiceBusy}
           restoreFocusTo={modalOpener}
-          title={free ? 'Get Premium' : undefined}
+          title={free ? page('getPremium') : undefined}
         />
       )}
     </>

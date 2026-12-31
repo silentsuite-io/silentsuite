@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { annualTermsCopy, compactAnnualPaymentCopy } from '../annual-offer-presentation'
+import { createTranslator } from 'next-intl'
+import messages from '@/messages/en.json'
+import { annualOfferText } from '../annual-offer-presentation'
 import type { AnnualDisclosure } from '../billing-v2'
+
+const { annualTermsCopy, compactAnnualPaymentCopy } = annualOfferText(
+  createTranslator({ locale: 'en', messages, namespace: 'PaymentPanel' }),
+  createTranslator({ locale: 'en', messages, namespace: 'SignupPayment' }),
+  'en',
+)
 
 const accountCard: AnnualDisclosure = {
   kind: 'charge_now', annualAmountMinor: 3600, firstChargeAmountMinor: 3600, renewalAmountMinor: 3600, monthlyEquivalentMinor: 300,
