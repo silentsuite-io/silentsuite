@@ -245,6 +245,76 @@ sign_in_and_sync() {
   watch_phase "$1" 240 "$2"
 }
 
+# The emulator is already rooted for its test CA. Keep the previous app
+# stopped while staging the provider state an interrupted sync leaves behind.
+raw_id() {
+  adb shell "content query --uri content://com.android.contacts/raw_contacts --projection _id \
+    --where \"account_type='$AB_TYPE' AND deleted=0 AND sync1='repro-contact-$1'\"" |
+    tr -d '\r' | sed -n 's/^Row: [0-9]* _id=\([0-9]*\)$/\1/p'
+}
+
+note_present() {
+  local id
+  id="$(raw_id "$1")"
+  [[ "$id" =~ ^[0-9]+$ ]] || return 1
+  adb shell "content query --uri content://com.android.contacts/data --projection data1 \
+    --where \"raw_contact_id=$id AND mimetype='vnd.android.cursor.item/note'\"" |
+    tr -d '\r' | grep -Fxq "Row: 0 data1=Pending$1"
+}
+
+stage_edits() {
+  local n id uid file raw=content://com.android.contacts/raw_contacts
+  adb shell am force-stop "$PKG" || return 1
+  for n in 1 2 3; do
+    id="$(raw_id "$n")"
+    [[ "$id" =~ ^[0-9]+$ ]] || { log "contact $n missing before upgrade"; return 1; }
+    adb shell "content insert --uri content://com.android.contacts/data --bind raw_contact_id:l:$id \
+      --bind mimetype:s:vnd.android.cursor.item/note --bind data1:s:Pending$n" || return 1
+    note_present "$n" || return 1
+    case "$n" in
+      1)
+        # Truncate just this cached item. The provider still knows its revision.
+        uid="$(adb shell "content query --uri $raw/$id --projection sourceid" | tr -d '\r' | sed -n 's/^Row: 0 sourceid=//p')"
+        [[ "$uid" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+        file="$(adb shell "find /data/user/0/$PKG -type f -name '$uid'" | tr -d '\r')"
+        [[ "$file" == /data/user/0/"$PKG"/*/items/"$uid" && "$file" != *$'\n'* ]] || { log "cached item missing"; return 1; }
+        adb shell "test -s '$file' && : > '$file' && test ! -s '$file'" || return 1
+        ;;
+      2)
+        adb shell "content update --uri '$raw/$id?caller_is_syncadapter=true' --bind dirty:i:0 \
+          --bind sync3:s:silentsuite.upload.v1.00000000-0000-4000-8000-000000000002" || return 1
+        ;;
+      3)
+        adb shell "content update --uri '$raw/$id?caller_is_syncadapter=true' --bind sync2:n:" || return 1
+        ;;
+    esac
+    adb shell "content query --uri $raw/$id --projection dirty:sync2:sync3" | tr -d '\r' > "$OUT/before-$n.txt"
+  done
+  grep -Eq 'dirty=1, sync2=[^,]+,' "$OUT/before-1.txt" && ! grep -q 'sync2=NULL' "$OUT/before-1.txt" &&
+    grep -q 'dirty=0, .*sync3=silentsuite.upload.v1.' "$OUT/before-2.txt" &&
+    grep -q 'dirty=1, sync2=NULL' "$OUT/before-3.txt" || return 1
+  log "previous: staged edit with damaged cache, interrupted upload and unknown revision"
+}
+
+verify_edits() {
+  local phase="$1" id n
+  for n in 1 2; do note_present "$n" || { log "$phase: missing edit $n"; return 1; }; done
+  if [ "$phase" = upgrade ]; then
+    note_present 3 || return 1
+    id="$(raw_id 3)"
+    adb shell "content query --uri content://com.android.contacts/raw_contacts/$id --projection dirty:sync2" |
+      grep -q 'dirty=1, sync2=NULL' || return 1
+    log "upgrade: both edits present, unproved edit still pending"
+  else
+    # Fresh installation reads the same server with no provider data left.
+    id="$(raw_id 3)"
+    [[ "$id" =~ ^[0-9]+$ ]] && [ "$(contact_count)" = 4 ] || return 1
+    adb shell "content query --uri content://com.android.contacts/data --projection data1 --where \"raw_contact_id=$id AND mimetype='vnd.android.cursor.item/note'\"" |
+      grep -q "No result found" || return 1
+    log "fresh: exactly the two proven edits reached the server"
+  fi
+}
+
 previous_phase() {
   phase_start previous
   adb uninstall "$PKG" >/dev/null 2>&1
@@ -253,18 +323,19 @@ previous_phase() {
 }
 
 upgrade_phase() {
+  stage_edits || { not_exercised upgrade "could not stage edits"; return 1; }
   server_add 4 || { not_exercised upgrade "could not add contact 4 server-side"; return 1; }
   phase_start upgrade
   install_apk -r "$APK_CANDIDATE" || { not_exercised upgrade "in-place install failed"; return 1; }
   launch; sleep 6; tap_sync upgrade; sleep 10; tap_sync upgrade-2
-  watch_phase upgrade 240 4
+  watch_phase upgrade 240 4 && verify_edits upgrade
 }
 
 fresh_phase() {
   phase_start fresh
   adb uninstall "$PKG" >/dev/null 2>&1
   install_apk "" "$APK_CANDIDATE" || { not_exercised fresh "install failed"; return 1; }
-  sign_in_and_sync fresh 4
+  sign_in_and_sync fresh 4 && verify_edits fresh
 }
 
 # The self-test sources this file for its functions only.
