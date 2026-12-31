@@ -3,7 +3,15 @@ import { runInNewContext } from 'node:vm'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { GET } from '../../invite/route'
 import { fetchReferralSummary, referralsAvailable, takeSignupInvite } from '../hosted-referrals'
-import { referralBenefitCopy } from '../annual-offer-presentation'
+import { createTranslator } from 'next-intl'
+import messages from '@/messages/en.json'
+import { annualOfferText } from '../annual-offer-presentation'
+
+const { referralBenefitCopy } = annualOfferText(
+  createTranslator({ locale: 'en', messages, namespace: 'PaymentPanel' }),
+  createTranslator({ locale: 'en', messages, namespace: 'SignupPayment' }),
+  'en',
+)
 
 const code = 'ABCDEFGHIJKLMNOP'
 const storageKey = 'silentsuite-signup-invite'

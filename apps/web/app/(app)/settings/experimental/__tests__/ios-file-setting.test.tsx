@@ -41,9 +41,9 @@ it('opts in per account, previews local files only and shares just the selected 
     'DTSTART:20260601T090000Z', 'DTEND:20260601T100000Z', 'END:VEVENT', 'END:VCALENDAR',
   ].join('\r\n')
   fireEvent.change(files()[0]!, { target: { files: [new File([calendar], 'test.ics')] } })
-  await screen.findByRole('button', { name: /Import 1 events/ })
+  await screen.findByRole('button', { name: /Import 1 event/ })
   fireEvent.change(files()[1]!, { target: { files: [new File([card], 'test.vcf')] } })
-  await screen.findByRole('button', { name: /Import 1 contacts/ })
+  await screen.findByRole('button', { name: /Import 1 contact/ })
   expect(postMessage).not.toHaveBeenCalled()
   fireEvent.click(share()!)
   await waitFor(() => expect(postMessage).toHaveBeenCalledExactlyOnceWith({

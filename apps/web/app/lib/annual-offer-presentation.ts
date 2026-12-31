@@ -1,112 +1,99 @@
+import { useLocale, useTranslations } from 'next-intl'
 import type { AnnualDisclosure, AnnualOffer, AnnualProvider, ReferralBenefit } from './billing-v2'
 
 /**
  * Presentation-only helpers for the signed annual offer.  The public client
  * never substitutes a customer class, price, interval, or provider list.
  */
-export const upfrontGuarantee = '14-day money-back guarantee from your first payment. Email info@silentsuite.io for a full refund.'
-
-export function partnerBonusCopy(partner: string) {
-  return `Get 3 months extra because you used ${partner}'s link.`
-}
-
-function guaranteeCopy(disclosure: AnnualDisclosure): string {
-  if (disclosure.refundWindowDays !== 14) return ''
-  return disclosure.periodEndRule === 'account_confirmation_rules_v1'
-    ? ` ${upfrontGuarantee} If you were promised 30 days, that guarantee still applies.`
-    : ` ${upfrontGuarantee}`
-}
-
-function formatMinorAmount(amountMinor: number, currency: string): string {
-  return new Intl.NumberFormat('en-US', {
+function formatMinorAmount(amountMinor: number, currency: string, locale: string): string {
+  return new Intl.NumberFormat(locale === 'en' ? 'en-US' : locale, {
     style: 'currency',
     currency,
   }).format(amountMinor / 100)
 }
 
 /** Whole-euro amounts drop the ".00" where a plan is advertised; cents still show when present. */
-export function wholeEuros(amountMinor: number, currency: string) {
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: amountMinor % 100 ? 2 : 0 }).format(amountMinor / 100)
+export function wholeEuros(amountMinor: number, currency: string, locale = 'en-US') {
+  return new Intl.NumberFormat(locale, { style: 'currency', currency, minimumFractionDigits: amountMinor % 100 ? 2 : 0 }).format(amountMinor / 100)
 }
 
 export function annualOfferClassLabel(offer: AnnualOffer): string {
   return offer.customerClass === 'early' ? 'Early Adopter' : 'Standard'
 }
 
-export function annualOfferPlanLabel(offer: AnnualOffer): string {
-  return `${annualOfferClassLabel(offer)} Plan`
-}
-
-export function formatAnnualOfferAmount(offer: AnnualOffer): string {
-  return formatMinorAmount(offer.annualAmountMinor, offer.currency)
-}
-
-export function formatAnnualOfferMonthlyEquivalent(offer: AnnualOffer): string {
-  return formatMinorAmount(offer.monthlyEquivalentMinor, offer.currency)
-}
-
-export function annualOfferAnnualLabel(offer: AnnualOffer): string {
-  return `${formatAnnualOfferAmount(offer)}/year`
-}
-
-export function annualOfferMonthlyLabel(offer: AnnualOffer): string {
-  return `${formatAnnualOfferMonthlyEquivalent(offer)}/month`
-}
-
-export function annualOfferRenewalCopy(offer: AnnualOffer): string {
-  return `${annualOfferAnnualLabel(offer)}, billed annually (${annualOfferMonthlyLabel(offer)})`
-}
-
-export function referralBenefitCopy(benefit?: ReferralBenefit | null): string | null {
-  if (benefit?.referralDays !== 30) return null
-  const terms = 'Your invitation adds 30 days of paid access after your first annual payment.'
-  if (!benefit.referralEntitlementEndsAt) return terms
-  const date = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(benefit.referralEntitlementEndsAt))
-  return `${terms} With that payment, your paid term ends on ${date}.`
-}
-
-/** Amount charged now under a signed disclosure; never today's offer. */
-export function formatDisclosureAmount(disclosure: AnnualDisclosure): string {
-  return formatMinorAmount(disclosure.firstChargeAmountMinor, disclosure.currency)
-}
+type PanelText = ReturnType<typeof useTranslations<'PaymentPanel'>>
+type SignupText = ReturnType<typeof useTranslations<'SignupPayment'>>
 
 /**
- * Customer-facing terms rendered only from a signed disclosure. Amounts are
- * the signed ones; benefit wording follows the signed rule and never promises
+ * Wording for a signed offer or disclosure in the reader's language. Amounts are
+ * always the signed ones; benefit wording follows the signed rule and never promises
  * an unconditional bonus for the account profile. The prepaid account wording
  * mirrors Billing settlement: a running subscription period is extended from
  * its end without a bonus; otherwise 7-day-trial accounts keep the remaining
  * trial plus 14 days before the year.
  */
-export function annualTermsCopy(disclosure: AnnualDisclosure): string {
-  const amount = (minor: number) => formatMinorAmount(minor, disclosure.currency)
-  const terms = disclosure.prepaid
-    ? `${amount(disclosure.annualAmountMinor)} prepaid for one year, no automatic renewal.`
-    : disclosure.renewalAmountMinor === null
-      ? `${amount(disclosure.firstChargeAmountMinor)} now.`
-      : `${amount(disclosure.firstChargeAmountMinor)} now, then ${amount(disclosure.renewalAmountMinor)} every year until you cancel.`
-  const refund = disclosure.refundWindowDays === 30 ? ' 30-day refund window.' : guaranteeCopy(disclosure)
-  if (disclosure.periodEndRule === 'account_confirmation_rules_v1') {
-    return disclosure.prepaid
-      ? `${terms} If a current subscription period is still running when payment is confirmed, your year starts when it ends, without a bonus. Otherwise your year starts at confirmation; accounts from the 7‑day trial first keep any remaining trial days plus a 14‑day bonus.${refund}`
-      : `${terms} If your account still qualifies when Stripe confirms payment, the 14‑day conversion bonus is applied to your Stripe subscription.${refund}`
+export function annualOfferText(t: PanelText, signup: SignupText, locale: string) {
+  const amount = (minor: number, currency: string) => formatMinorAmount(minor, currency, locale)
+  const guarantee = (disclosure: AnnualDisclosure): string[] => disclosure.refundWindowDays !== 14 ? []
+    : [t('guarantee'), ...(disclosure.periodEndRule === 'account_confirmation_rules_v1' ? [t('guarantee30')] : [])]
+
+  const annualOfferPlanLabel = (offer: AnnualOffer) => t('plan', { plan: offer.customerClass })
+  const annualOfferAnnualLabel = (offer: AnnualOffer) => t('perYear', { amount: amount(offer.annualAmountMinor, offer.currency) })
+  const annualOfferMonthlyLabel = (offer: AnnualOffer) => t('perMonth', { amount: amount(offer.monthlyEquivalentMinor, offer.currency) })
+  const annualOfferRenewalCopy = (offer: AnnualOffer) => t('renewal', { year: annualOfferAnnualLabel(offer), month: annualOfferMonthlyLabel(offer) })
+
+  const referralBenefitCopy = (benefit?: ReferralBenefit | null): string | null => {
+    if (benefit?.referralDays !== 30) return null
+    if (!benefit.referralEntitlementEndsAt) return signup('referral')
+    const date = new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(benefit.referralEntitlementEndsAt))
+    return `${signup('referral')} ${signup('referralEnds', { date })}`
   }
-  return `${disclosure.bonusDays === 14 ? `${terms} 14 bonus days after payment confirms.` : terms}${refund}`
+
+  /** Amount charged now under a signed disclosure; never today's offer. */
+  const formatDisclosureAmount = (disclosure: AnnualDisclosure) => amount(disclosure.firstChargeAmountMinor, disclosure.currency)
+
+  /** Customer-facing terms rendered only from a signed disclosure. */
+  const annualTermsCopy = (disclosure: AnnualDisclosure): string => {
+    const first = formatDisclosureAmount(disclosure)
+    return [
+      disclosure.prepaid
+        ? t('termsPrepaid', { amount: amount(disclosure.annualAmountMinor, disclosure.currency) })
+        : disclosure.renewalAmountMinor === null
+          ? t('termsNow', { amount: first })
+          : t('termsYearly', { amount: first, renewal: amount(disclosure.renewalAmountMinor, disclosure.currency) }),
+      ...(disclosure.periodEndRule === 'account_confirmation_rules_v1'
+        ? [t(disclosure.prepaid ? 'accountPrepaid' : 'accountCard')]
+        : disclosure.bonusDays === 14 ? [t('termsBonus')] : []),
+      ...(disclosure.refundWindowDays === 30 ? [t('refund30')] : guarantee(disclosure)),
+    ].join(' ')
+  }
+
+  /** Compact existing-account payment summary; never changes the signed terms. */
+  const compactAnnualPaymentCopy = (disclosure: AnnualDisclosure): string => {
+    if (disclosure.kind !== 'prepaid' && disclosure.kind !== 'charge_now') return annualTermsCopy(disclosure)
+    const charge = disclosure.kind === 'prepaid'
+      ? t('prepaid', { amount: amount(disclosure.annualAmountMinor, disclosure.currency) })
+      : disclosure.autoRenew && disclosure.renewalAmountMinor !== null
+        ? t('nowRenews', { amount: formatDisclosureAmount(disclosure), renewal: amount(disclosure.renewalAmountMinor, disclosure.currency) })
+        : t('nowOnce', { amount: formatDisclosureAmount(disclosure) })
+    return [charge, ...guarantee(disclosure)].join(' ')
+  }
+
+  return {
+    annualOfferPlanLabel,
+    annualOfferAnnualLabel,
+    annualOfferMonthlyLabel,
+    annualOfferRenewalCopy,
+    annualTermsCopy,
+    compactAnnualPaymentCopy,
+    formatAnnualOfferAmount: (offer: AnnualOffer) => amount(offer.annualAmountMinor, offer.currency),
+    formatDisclosureAmount,
+    referralBenefitCopy,
+  }
 }
 
-/** Compact existing-account payment summary; never changes the signed terms. */
-export function compactAnnualPaymentCopy(disclosure: AnnualDisclosure): string {
-  const guarantee = guaranteeCopy(disclosure)
-  if (disclosure.kind === 'prepaid') {
-    return `${formatMinorAmount(disclosure.annualAmountMinor, disclosure.currency)} for one year · no automatic renewal.${guarantee}`
-  }
-  if (disclosure.kind === 'charge_now') {
-    const charge = formatDisclosureAmount(disclosure)
-    return disclosure.autoRenew && disclosure.renewalAmountMinor !== null
-      ? `${charge} now · renews at ${formatMinorAmount(disclosure.renewalAmountMinor, disclosure.currency)}/year until cancelled.${guarantee}`
-      : `${charge} now · no automatic renewal.${guarantee}`
-  }
-  return annualTermsCopy(disclosure)
+export function useAnnualOfferText() {
+  return annualOfferText(useTranslations('PaymentPanel'), useTranslations('SignupPayment'), useLocale())
 }
 
 export function isAnnualOfferProviderAvailable(

@@ -15,7 +15,7 @@ it('previews a vault without reading attachments or losing properties', async ()
   expect(rows).toHaveLength(3200)
   expect(rows[0]).toMatchObject({ title: '東京/Plan #0', modified: 42 })
   expect(await readBody(rows[0]!)).toBe(body)
-  expect(excluded.map(x => x.reason)).toEqual(['Not Markdown', 'Hidden', 'Hidden', 'Unreadable or invalid UTF-8', 'Over 512 KiB'])
+  expect(excluded.map(x => x.reason)).toEqual(['notMarkdown', 'hidden', 'hidden', 'unreadable', 'over'])
 })
 
 it.each([null, 'A "quoted" / title ' + '長'.repeat(45)])('restores export metadata only on request, title %s', async title => {

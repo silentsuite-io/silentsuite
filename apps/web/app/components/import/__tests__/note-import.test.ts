@@ -99,7 +99,7 @@ it('skips a file that disappeared after preview and continues with later notes',
   const skipped: { path: string; reason: string }[] = []
   const run = notebookImport('book', () => true).start([{ row }, { row: gone }, { row }], skipped)
   await run(progress)
-  expect(skipped).toEqual([{ path: 'gone.md', reason: 'File changed or unavailable' }])
+  expect(skipped).toEqual([{ path: 'gone.md', reason: 'fileChanged' }])
   expect(useNoteStore.getState().notes.map(note => note.id)).toEqual(['a', 'b'])
   expect(progress).toHaveBeenLastCalledWith(2)
 })

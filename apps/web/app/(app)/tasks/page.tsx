@@ -5,7 +5,7 @@ import { PrivateLinks } from '@/app/components/PrivateLinks'
 
 import { useCallback, useMemo, useState, useRef, useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import { Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, AlignLeft, Pencil, List, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
+import { Repeat2, Bell, X, ChevronDown, ChevronRight, Calendar, Flag, WifiOff, TriangleAlert, AlignLeft, Pencil, List, Tag, MapPin, Link, BarChart3, CircleDot } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { changedSinceOpened } from '@/app/lib/changed-since-opened'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
@@ -20,6 +20,7 @@ import { useTaskListStore, type TaskList } from '@/app/stores/use-task-list-stor
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { formatDate, formatEventTimeInput } from '@/app/lib/date'
 import { canWriteCollection, defaultWritableListId, findItemCollection } from '@/app/lib/collection-access'
@@ -593,7 +594,7 @@ function TaskDialog({
   const [dueDate, setDueDate] = useState<string | null>(dateInputValue(task?.due_date))
   // Null while the typed time cannot be read, like the dates.
   const [dueTime, setDueTime] = useState<string | null>(taskTime(task?.due_date, task?.due_ical))
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   // A repeating task keeps its form: with a time it stays timed, without one it stays a plain date.
   const repeating = isRepeatingTask(task)
   // Minutes before the due time, '' for none, null for reminders set in another app.
@@ -1252,9 +1253,11 @@ function DateInput({
 
 type UnsavedText = { sent: string; replaced: string; refused?: boolean }
 
-function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => void; now?: Date }) {
+type UndoTick = () => Promise<unknown>
+
+function TaskItem({ task, onEdit, now, onUndo }: { onUndo: (undo: UndoTick) => void; task: Task; onEdit: (task: Task) => void; now?: Date }) {
   const closed = isClosedTask(task)
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const updateTask = useTaskStore((s) => s.updateTask)
   const deleteTask = useTaskStore((s) => s.deleteTask)
   const toggleComplete = useTaskStore((s) => s.toggleComplete)
@@ -1374,7 +1377,15 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
         {/* Checkbox */}
         <button
           type="button"
-          onClick={() => { if (!canWrite) return; haptic(task.completed ? 'selection' : 'tap'); toggleComplete(task.id) }}
+          onClick={() => {
+            if (!canWrite) return
+            haptic(task.completed ? 'selection' : 'tap')
+            if (!task.completed && isRepeatingTask(task)) {
+              void toggleComplete(task.id, { confirmEnd: () => window.confirm(tp('endSeries')), onUndo })
+            } else {
+              void toggleComplete(task.id)
+            }
+          }}
           disabled={!canWrite}
           className={`max-md:min-h-[44px] max-md:min-w-[44px] flex shrink-0 items-center justify-center ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
           aria-label={task.completed ? tp('markIncomplete') : tp('markComplete')}
@@ -1429,6 +1440,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
               }}
             >
               {task.title || tp('untitled')}
+              {isRepeatingTask(task) && <Repeat2 role="img" aria-label={tp('repeats')} className="ml-1 inline h-4 w-4 text-[rgb(var(--muted))]" />}
             </span>
           )}
           {/* Below md the due date and priority sit under the title, leaving the row width to the title. */}
@@ -1582,6 +1594,12 @@ function TaskSkeleton() {
 // ── Page ──
 
 export default function TasksPage() {
+  const [undoTick, setUndoTick] = useState<UndoTick | null>(null)
+  useEffect(() => {
+    if (!undoTick) return
+    const timer = setTimeout(() => setUndoTick(null), 8000)
+    return () => clearTimeout(timer)
+  }, [undoTick])
   const t = useTranslations('Collections')
   const navigation = useTranslations('Navigation')
   const taskText = useTranslations('TasksWorkspace')
@@ -1683,6 +1701,16 @@ export default function TasksPage() {
         )}
       </div>
 
+      {undoTick && (
+        <div role="status" className="fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 items-center gap-4 rounded-lg bg-[rgb(var(--surface))] px-4 py-2 text-sm shadow-lg md:bottom-6">
+          {tp('occurrenceDone')}
+          <button type="button" className="min-h-11 font-medium underline" onClick={async () => {
+            setUndoTick(null)
+            if (!await undoTick()) showErrorToast(tp('undoFailed'))
+          }}>{tp('undoTick')}</button>
+        </div>
+      )}
+
       {/* Quick add */}
       <TaskQuickAdd />
 
@@ -1709,7 +1737,7 @@ export default function TasksPage() {
             {taskGroups.flatMap((group, index) => {
               const headingClass = `px-1 pb-0.5 text-xs font-medium text-[rgb(var(--muted))] ${index > 0 ? 'pt-3' : ''}`
               const rows = group.tasks.map((task) => (
-                <TaskItem key={task.id} task={task} onEdit={setEditTask} now={now} />
+                <TaskItem onUndo={undo => setUndoTick(() => undo)} key={task.id} task={task} onEdit={setEditTask} now={now} />
               ))
               if (group.key !== 'completed' && group.key !== 'cancelled') {
                 return [

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { afterEach, expect, it, vi } from 'vitest'
 import BitcoinPaymentPanel from '../bitcoin-payment-panel'
 vi.mock('qrcode.react', () => ({ QRCodeSVG: ({ value }: { value: string }) => <output aria-label="Payment QR">{value}</output> }))
@@ -13,7 +14,7 @@ it('selects Monero with its exact amount, currency, QR and copied URI in stable 
  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/payment-methods') ? { paymentMethods: methods } : { status: 'new' }))))
  const writeText = vi.fn().mockResolvedValue(undefined)
  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
- render(<BitcoinPaymentPanel session={{ invoiceId: 'fixture', lookupToken: 'fixture', checkoutUrl: 'https://btcpay.example/i/fixture' }} onBack={() => {}} onPaymentComplete={() => {}} />)
+ renderWithIntl(<BitcoinPaymentPanel session={{ invoiceId: 'fixture', lookupToken: 'fixture', checkoutUrl: 'https://btcpay.example/i/fixture' }} onBack={() => {}} onPaymentComplete={() => {}} />)
  await screen.findByRole('button', { name: 'Monero' })
  expect(screen.getAllByRole('button').filter(b => ['Bitcoin','Lightning','Monero'].includes(b.textContent ?? '')).map(b => b.textContent)).toEqual(['Bitcoin','Lightning','Monero'])
  fireEvent.click(screen.getByRole('button', { name: 'Monero' }))

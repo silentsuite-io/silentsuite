@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 
 const config = vi.hoisted(() => ({ GOOGLE_IMPORT_CLIENT_ID: '' }))
 vi.mock('@/app/lib/config', () => config)
@@ -65,7 +65,7 @@ describe('Import from Google button', () => {
   })
 
   it('says no access is kept and links to where the Google permission is removed', () => {
-    render(<GoogleImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} />)
+    renderWithIntl(<GoogleImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} />)
     expect(screen.getByText(/After the import, SilentSuite keeps no access to your Google account\./)).toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'third-party connections' })
     expect(link).toHaveAttribute('href', 'https://myaccount.google.com/connections')
@@ -76,7 +76,7 @@ describe('Import from Google button', () => {
     const onLoaded = vi.fn()
     const result = { calendars: [], unreadable: 0 }
     importer.loadGoogleCalendars.mockResolvedValue(result)
-    render(<GoogleImportButton kind="calendar" onLoaded={onLoaded} onError={vi.fn()} />)
+    renderWithIntl(<GoogleImportButton kind="calendar" onLoaded={onLoaded} onError={vi.fn()} />)
     expect(importer.evaluated).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
@@ -90,7 +90,7 @@ describe('Import from Google button', () => {
   it('calendar and contacts runs use different popup windows', () => {
     importer.loadGoogleCalendars.mockReturnValue(new Promise(() => undefined))
     importer.loadGoogleContacts.mockReturnValue(new Promise(() => undefined))
-    render(<><GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} /><GoogleImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} /></>)
+    renderWithIntl(<><GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} /><GoogleImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} /></>)
     for (const button of screen.getAllByRole('button', { name: 'Import from Google' })) fireEvent.click(button)
     const names = vi.mocked(window.open).mock.calls.map((call) => call[1])
     expect(names).toEqual(['silentsuite-google-import-calendar', 'silentsuite-google-import-contacts'])
@@ -106,7 +106,7 @@ describe('Import from Google button', () => {
     const onError = vi.fn()
     importer.loadGoogleCalendars.mockResolvedValue({ calendars: [], unreadable: 0 })
     popup.sessionStorage.clear.mockClear()
-    render(<GoogleImportButton kind="calendar" onLoaded={onLoaded} onError={onError} />)
+    renderWithIntl(<GoogleImportButton kind="calendar" onLoaded={onLoaded} onError={onError} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
     expect(stale.close).toHaveBeenCalledTimes(1)
@@ -123,7 +123,7 @@ describe('Import from Google button', () => {
     }
     vi.mocked(window.open).mockReturnValue(blocked as unknown as Window)
     const onError = vi.fn()
-    render(<GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
+    renderWithIntl(<GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
     expect(window.open).toHaveBeenCalledTimes(2)
     expect(blocked.close).toHaveBeenCalledTimes(2)
@@ -134,7 +134,7 @@ describe('Import from Google button', () => {
   it('cancel and leaving the page end the run and drop the token', async () => {
     importer.loadGoogleCalendars.mockReturnValue(new Promise(() => undefined))
     const onError = vi.fn()
-    const view = render(<GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
+    const view = renderWithIntl(<GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
     await waitFor(() => expect(importer.loadGoogleCalendars).toHaveBeenCalled())
     const signal = importer.loadGoogleCalendars.mock.calls[0]![0].signal as AbortSignal
@@ -152,7 +152,7 @@ describe('Import from Google button', () => {
   it('shows only fixed messages for failures', async () => {
     importer.loadGoogleCalendars.mockRejectedValue(new Error('ya29.secret in some library message'))
     const onError = vi.fn()
-    render(<GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
+    renderWithIntl(<GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Import from Google' })) })
     await waitFor(() => expect(onError).toHaveBeenCalledWith('The Google import failed. Please try again.'))
     expect(popup.close).toHaveBeenCalled()

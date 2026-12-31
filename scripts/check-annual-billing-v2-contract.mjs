@@ -15,6 +15,7 @@ const AUTH_STORE_FILE = 'apps/web/app/stores/use-auth-store.ts'
 const PAYMENT_PANEL_FILE = 'apps/web/app/components/payment-choice-panel.tsx'
 const SIGNUP_PAGE_FILE = 'apps/web/app/(auth)/signup/page.tsx'
 const SIGNUP_TERMS_FILE = 'apps/web/app/(auth)/signup/components/annual-confirmation-summary.tsx'
+const SIGNUP_MESSAGE_FILES = ['en', 'de', 'it', 'ru'].map((locale) => `apps/web/messages/${locale}.json`)
 const PENDING_PAYMENT_FILE = 'apps/web/app/(auth)/signup/pending-payment/payment-recovery.tsx'
 const PENDING_PAYMENT_ROUTE_FILE = 'apps/web/app/(auth)/signup/pending-payment/page.tsx'
 const OFFER_PRESENTATION_FILE = 'apps/web/app/lib/annual-offer-presentation.ts'
@@ -212,8 +213,16 @@ export function checkAnnualBillingV2Contract(root = process.cwd()) {
   'Pending payment contract: route must render the guarded recovery component')
   const presentation = readFileSync(resolve(root, OFFER_PRESENTATION_FILE), 'utf8')
   const analytics = readFileSync(resolve(root, PUBLIC_ANALYTICS_FILE), 'utf8')
+  // Signup shows the plan and price through translated texts, which take both from the offer.
+  for (const derived of ["p('planName', { plan: annualOfferDetails.customerClass })", 'money(annualOfferDetails.annualAmountMinor)', "p('planName', { plan: annualOffer.customerClass })", 'money(annualOffer.annualAmountMinor)']) {
+    assert(signup.includes(derived), 'Public annual UI must derive class and amount from the canonical offer')
+  }
+  assert(paymentPanel.includes('annualOfferPlanLabel') && paymentPanel.includes('annualOfferAnnualLabel'), 'Public annual UI must derive class and amount from the canonical offer')
+  for (const file of SIGNUP_MESSAGE_FILES) {
+    const texts = JSON.stringify(JSON.parse(readFileSync(resolve(root, file), 'utf8')).SignupPayment)
+    assert(!/(?:€|EUR)\s*\d|\d\s*(?:€|EUR)/.test(texts), `Signup payment texts must not contain a fixed price: ${file}`)
+  }
   for (const source of [signup, paymentPanel]) {
-    assert(source.includes('annualOfferPlanLabel') && source.includes('annualOfferAnnualLabel'), 'Public annual UI must derive class and amount from the canonical offer')
     assert(source.includes("isAnnualOfferProviderAvailable") && source.includes("'stripe'") && source.includes("'btcpay'"), 'Public annual UI must gate Stripe and BTCPay with canonical offer providers')
   }
   assert(paymentPanel.includes('annualOfferRenewalCopy'), 'Authenticated annual UI must derive renewal copy from the canonical offer')

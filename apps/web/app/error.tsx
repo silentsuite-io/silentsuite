@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useEffect } from 'react'
 import * as Sentry from '@sentry/nextjs'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
@@ -13,6 +14,8 @@ export default function GlobalError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  const t = useTranslations('AppError')
+  const page = useTranslations('ErrorPages')
   // The report form needs a signed-in account.
   const signedIn = useAuthStore((s) => s.isAuthenticated)
   useEffect(() => {
@@ -25,13 +28,13 @@ export default function GlobalError({
   return (
     <div className="flex min-h-screen items-center justify-center bg-[rgb(var(--background))] p-6">
       <div className="max-w-md space-y-4 text-center">
-        <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">Something went wrong</h2>
+        <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
-          An unexpected error occurred. Check your connection and try again.
+          {t('description')}
         </p>
         {error.digest && (
           <p className="text-xs text-[rgb(var(--muted))]">
-            Error ID: <code className="rounded bg-[rgb(var(--surface))] px-1 py-0.5 font-mono text-xs">{error.digest}</code>
+            {t('errorId')} <code className="rounded bg-[rgb(var(--surface))] px-1 py-0.5 font-mono text-xs">{error.digest}</code>
           </p>
         )}
         {process.env.NODE_ENV === 'development' && (
@@ -44,18 +47,18 @@ export default function GlobalError({
             onClick={reset}
             className="rounded-lg bg-[rgb(var(--primary-strong))] px-4 py-2 text-sm font-medium text-white hover:bg-[rgb(var(--primary-strong-hover))] transition-colors"
           >
-            Try again
+            {t('tryAgain')}
           </button>
           <a
             href="/login"
             className="rounded-lg border border-[rgb(var(--border))] px-4 py-2 text-sm font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors"
           >
-            Return to login
+            {page('login')}
           </a>
         </div>
         {signedIn && <ReportFailureLink code="page_crashed" fullLoad />}
         <p className="text-xs text-[rgb(var(--muted))]">
-          If this keeps happening, contact us at{' '}
+          {t('contactPrefix')}{' '}
           <a href="mailto:info@silentsuite.io" className="text-emerald-500 hover:underline">
             info@silentsuite.io
           </a>

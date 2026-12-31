@@ -1,8 +1,10 @@
+import { useTranslations } from 'next-intl'
 import { useEffect, useRef, type ReactNode } from 'react'
 
 export function ShareNotice({ children, className, password = false }: {
   children: ReactNode; className: string; password?: boolean
 }) {
+  const t = useTranslations('ExternalSharing')
   const panel = useRef<HTMLDivElement>(null)
   useEffect(() => {
     panel.current?.focus()
@@ -17,7 +19,7 @@ export function ShareNotice({ children, className, password = false }: {
       const link = event.target instanceof Element && event.target.closest('a[href]')
       if (!(link instanceof HTMLAnchorElement) || link.getAttribute('href')?.startsWith('#')) return
       if (link.target !== '_blank' && !link.hasAttribute('download')
-        && !window.confirm('Leave without saving the password? You won’t be able to see it again.')) {
+        && !window.confirm(t('leave'))) {
         event.preventDefault()
         event.stopPropagation()
       }
@@ -28,6 +30,6 @@ export function ShareNotice({ children, className, password = false }: {
       window.removeEventListener('beforeunload', warn)
       document.removeEventListener('click', leaving, true)
     }
-  }, [password])
+  }, [password, t])
   return <div ref={panel} tabIndex={-1} className={className}>{children}</div>
 }

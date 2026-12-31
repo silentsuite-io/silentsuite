@@ -280,7 +280,7 @@ describe('contacts .vcf export bytes', () => {
     fireEvent.change(container.querySelector('input[type="file"]')!, {
       target: { files: [new File([`﻿﻿${card}\r\n`], 'bom.vcf', { type: 'text/vcard' })] },
     })
-    fireEvent.click(await screen.findByRole('button', { name: /Import 1 contacts/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Import 1 contact/ }))
     await waitFor(() => expect(mockData.importContacts).toHaveBeenCalledTimes(1))
     const imported = mockData.importContacts.mock.calls[0]![0] as Contact[]
     expect(imported[0]!.displayName).toBe('Zoë Ångström')

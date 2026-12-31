@@ -3,6 +3,7 @@
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { ImportGuideEntry } from '@/app/components/import-guide-entry'
 import { useState, useCallback } from 'react'
+import { useTranslations } from 'next-intl'
 import { PageToast } from '@/app/components/Toast'
 import { Calendar, CheckSquare, Trash2, Users } from 'lucide-react'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
@@ -37,11 +38,9 @@ interface DataCollectionRow {
   accessLevel?: number
 }
 
-function pluralize(count: number, singular: string, plural = `${singular}s`): string {
-  return count === 1 ? singular : plural
-}
-
 function ManageImportedDataSection({ showToast }: { showToast: (message: string) => void }) {
+  const t = useTranslations('ImportGuide')
+  const f = useTranslations('ImportForms')
   const shownCalendars = useShownCalendars()
   const managedCalendarIds = useManagedBirthdayCalendarIds()
   const events = useCalendarStore((s) => s.events)
@@ -78,56 +77,40 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
   const handleClear = useCallback(async (
     type: CollectionTypeKey,
     row: DataCollectionRow,
-    itemSingular: string,
-    itemPlural: string,
   ) => {
     if (row.count === 0) return
-    const itemLabel = pluralize(row.count, itemSingular, itemPlural)
-    if (!window.confirm(`Delete all ${row.count} ${itemLabel} from "${row.name}"? This syncs to all devices and cannot be undone.`)) return
+    if (!window.confirm(f('confirmClear', { kind: type, count: row.count, name: row.name }))) return
     const deleted = await deleteItemsInCollection(type, row.id)
     if (deleted > 0) {
-      showToast(`Deleted ${deleted} ${pluralize(deleted, itemSingular, itemPlural)} from ${row.name}`)
+      showToast(f('cleared', { kind: type, count: deleted, name: row.name }))
     }
-  }, [deleteItemsInCollection, showToast])
+  }, [deleteItemsInCollection, showToast, f])
 
   const handleDelete = useCallback(async (
     type: CollectionTypeKey,
     row: DataCollectionRow,
-    collectionLabel: string,
-    itemSingular: string,
-    itemPlural: string,
   ) => {
-    const itemLabel = pluralize(row.count, itemSingular, itemPlural)
-    if (!window.confirm(`Delete ${collectionLabel} "${row.name}" and all ${row.count} ${itemLabel} in it? This syncs to all devices and cannot be undone.`)) return
+    if (!window.confirm(f('confirmDelete', { kind: type, count: row.count, name: row.name }))) return
     const deleted = await deleteCollection(type, row.id)
     if (deleted) {
-      showToast(`Deleted ${collectionLabel} ${row.name}`)
+      showToast(f('deleted', { kind: type, name: row.name }))
     }
-  }, [deleteCollection, showToast])
+  }, [deleteCollection, showToast, f])
 
   const sections = [
     {
       type: 'calendar' as const,
-      title: 'Calendars',
-      collectionLabel: 'calendar',
-      itemSingular: 'event',
-      itemPlural: 'events',
+      title: f('calendars'),
       rows: calendarRows,
     },
     {
       type: 'tasks' as const,
-      title: 'Task lists',
-      collectionLabel: 'task list',
-      itemSingular: 'task',
-      itemPlural: 'tasks',
+      title: f('taskLists'),
       rows: taskRows,
     },
     {
       type: 'contacts' as const,
-      title: 'Address books',
-      collectionLabel: 'address book',
-      itemSingular: 'contact',
-      itemPlural: 'contacts',
+      title: f('addressBooks'),
       rows: contactRows,
     },
   ]
@@ -135,9 +118,9 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
   return (
     <section className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/40 p-4">
       <div>
-        <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Manage imported data</h3>
+        <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">{t('clearOrDelete')}</h3>
         <p className="mt-1 text-xs text-[rgb(var(--muted))]">
-          Clear the contents of a calendar/list/address book, or delete extra collections and everything inside them.
+          {t('clearOrDeleteHint')}
         </p>
       </div>
 
@@ -149,7 +132,6 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
             </p>
             <div className="space-y-1">
               {section.rows.map((row) => {
-                const itemLabel = pluralize(row.count, section.itemSingular, section.itemPlural)
                 const canDelete = section.rows.length > 1 && canDeleteCollection(row)
                 return (
                   <div key={row.id} className="flex flex-col gap-2 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-2 sm:flex-row sm:items-center">
@@ -159,26 +141,26 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
                         <span className="truncate text-sm font-medium text-[rgb(var(--foreground))]">{row.name}</span>
                       </div>
                       <p className="mt-0.5 text-xs text-[rgb(var(--muted))]">
-                        {row.count} {itemLabel}
+                        {f('count', { kind: section.type, count: row.count })}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => handleClear(section.type, row, section.itemSingular, section.itemPlural)}
+                        onClick={() => handleClear(section.type, row)}
                         disabled={row.count === 0}
                         className="max-md:min-h-[44px] rounded-md border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--surface))] disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        Clear {section.itemPlural}
+                        {f('clear', { kind: section.type })}
                       </button>
                       {canDelete && (
                         <button
                           type="button"
-                          onClick={() => handleDelete(section.type, row, section.collectionLabel, section.itemSingular, section.itemPlural)}
+                          onClick={() => handleDelete(section.type, row)}
                           className="max-md:min-h-[44px] inline-flex items-center gap-1 rounded-md border border-red-500/40 px-3 py-1.5 text-xs font-medium text-red-400 transition-colors hover:bg-red-500/10"
                         >
                           <Trash2 className="h-3 w-3" />
-                          Delete {section.collectionLabel}
+                          {f('delete', { kind: section.type })}
                         </button>
                       )}
                     </div>
@@ -198,6 +180,7 @@ export default function ImportPage() {
 }
 
 function ImportForm() {
+  const t = useTranslations('ImportForms')
   const epoch = getAccountEpoch()
   const { enabled, fingerprint } = useNoteImport()
   const [toasts, setToasts] = useState<Toast[]>([])
@@ -206,7 +189,7 @@ function ImportForm() {
     const id = Date.now()
     setToasts((prev) => [...prev, { id, message }])
     setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id))
+      setToasts((prev) => prev.filter((toast) => toast.id !== id))
     }, 4000)
   }, [])
 
@@ -215,10 +198,9 @@ function ImportForm() {
       <ConnectedCalendarsSetting />
 
       <div>
-        <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Import Data</h2>
+        <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-          Import your existing calendar events, tasks, {enabled ? 'contacts, and notes' : 'and contacts'} from other apps.
-          Files are parsed locally in your browser.
+          {t('intro', { notes: enabled ? 'yes' : 'no' })}
         </p>
       </div>
 
@@ -228,12 +210,12 @@ function ImportForm() {
       <section className="space-y-3">
         <div className="flex items-center gap-2">
           <Calendar className="h-5 w-5 text-emerald-400" />
-          <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Calendar Events</h3>
+          <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">{t('calendarEvents')}</h3>
         </div>
         <CalendarImport
           onImportComplete={(count) => {
             recordImport(epoch, 'calendar', count)
-            showToast(`Successfully imported ${count} calendar events`)
+            showToast(t('imported', { kind: 'calendar', count }))
           }}
         />
       </section>
@@ -244,12 +226,12 @@ function ImportForm() {
       <section className="space-y-3">
         <div className="flex items-center gap-2">
           <CheckSquare className="h-5 w-5 text-emerald-400" />
-          <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Tasks</h3>
+          <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">{t('tasks')}</h3>
         </div>
         <TaskImport
           onImportComplete={(count) => {
             recordImport(epoch, 'tasks', count)
-            showToast(`Successfully imported ${count} tasks`)
+            showToast(t('imported', { kind: 'tasks', count }))
           }}
         />
       </section>
@@ -260,12 +242,12 @@ function ImportForm() {
       <section className="space-y-3">
         <div className="flex items-center gap-2">
           <Users className="h-5 w-5 text-emerald-400" />
-          <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Contacts</h3>
+          <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">{t('contacts')}</h3>
         </div>
         <ContactImport
           onImportComplete={(count) => {
             recordImport(epoch, 'contacts', count)
-            showToast(`Successfully imported ${count} contacts`)
+            showToast(t('imported', { kind: 'contacts', count }))
           }}
         />
       </section>

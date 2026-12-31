@@ -10,7 +10,7 @@ import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 const state = vi.hoisted(() => ({ expanded: true, selfHosted: false }))
 
 vi.mock('next/dynamic', () => ({ default: () => function MockStripePaymentForm() { return null } }))
-vi.mock('@/app/lib/date', () => ({ formatDate: (date: Date) => date.toISOString().slice(0, 10) }))
+vi.mock('@/app/lib/date', () => ({ formatDate: (date: Date) => date.toISOString().slice(0, 10), formatLocale: () => undefined }))
 
 vi.mock('@/app/stores/use-etebase-store', () => {
   const useEtebaseStore = (selector: (value: { accountFingerprint: string }) => unknown) => selector({ accountFingerprint: 'trial-account' })

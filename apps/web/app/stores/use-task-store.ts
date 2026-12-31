@@ -1,5 +1,7 @@
 'use client'
 
+import { nextTaskOccurrence } from '@silentsuite/core'
+import { isRepeatingTask } from '@/app/lib/task-dates'
 import { create } from 'zustand'
 import { itemKey, storedItemKey } from '@silentsuite/core/utils/ical-parser'
 import type { Task, TaskICalDate, TaskStatus, Priority, SyncStatus } from '@silentsuite/core'
@@ -71,6 +73,11 @@ export class TaskSaveError extends Error {
   }
 }
 
+interface RepeatActions {
+  confirmEnd?: () => boolean
+  onUndo?: (undo: () => Promise<TaskSyncOutcome>) => void
+}
+
 interface TaskActions {
   /**
    * Resolves once the server acknowledged the task, or once the create is held in the offline
@@ -90,7 +97,7 @@ interface TaskActions {
    * after the server confirmed the copy, and only if it is still what this list shows.
    */
   moveTask: (id: string, listId: string, patch?: Partial<Task>) => Promise<TaskMoveOutcome>
-  toggleComplete: (id: string) => Promise<void>
+  toggleComplete: (id: string, actions?: RepeatActions) => Promise<void>
   /** Resolves the requested count only when every task was acknowledged; otherwise rejects with ImportIncompleteError. */
   /** `report` collects retry and failure facts for the screen's problem-report record. */
   importTasks: (newTasks: ImportedTask[], report?: ImportFacts, updates?: ReadonlyMap<number, TaskImportMatch>, current?: () => boolean) => Promise<number>
@@ -586,13 +593,13 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         }
       },
 
-      toggleComplete: async (id: string) => {
+      toggleComplete: async (id, actions) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
         const pendingCreate = isAndroidBundle ? savingCreates.get(id) : undefined
         if (pendingCreate) {
           const accountEpoch = getAccountEpoch()
           const itemUid = await pendingCreate
-          if (itemUid && isCurrentAccountEpoch(accountEpoch)) await get().toggleComplete(itemUid)
+          if (itemUid && isCurrentAccountEpoch(accountEpoch)) await get().toggleComplete(itemUid, actions)
           return
         }
         const { tasks } = get()
@@ -606,7 +613,23 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           status: nextCompleted ? 'completed' as const : 'needs-action' as const,
           percent_complete: nextCompleted ? 100 : 0,
         }
-        await get().updateTask(id, completion)
+        if (!nextCompleted || !isRepeatingTask(task)) {
+          await get().updateTask(id, completion)
+          return
+        }
+
+        const next = nextTaskOccurrence(task)
+        if (next === 'confirm' && !actions?.confirmEnd?.()) return
+        const epoch = getAccountEpoch()
+        const saving = get().updateTask(id, typeof next === 'string' ? completion : next)
+        // Capture the optimistic object before awaiting sync. Undo must never replace a newer edit.
+        const saved = get().tasks.find(entry => entry.id === id)
+        if (await saving && saved && isCurrentAccountEpoch(epoch)) {
+          actions?.onUndo?.(async () => {
+            if (!isCurrentAccountEpoch(epoch) || !get().tasks.includes(saved)) return false
+            return get().updateTask(id, task)
+          })
+        }
       },
 
       importTasks: async (newTasks, facts, updates, current) => {

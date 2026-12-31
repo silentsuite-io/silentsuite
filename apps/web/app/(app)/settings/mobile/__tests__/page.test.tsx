@@ -2,7 +2,8 @@
 import React from 'react'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { describe, expect, it, vi } from 'vitest'
 import MobileSettingsPage from '../page'
 
@@ -25,7 +26,7 @@ vi.mock('next/image', () => ({
 
 describe('MobileSettingsPage Android download choices', () => {
   it('offers active channels, the official F-Droid package, and direct APK access', () => {
-    render(<MobileSettingsPage />)
+    renderWithIntl(<MobileSettingsPage />)
 
     expect(screen.getByRole('link', { name: /Google Play/i })).toHaveAttribute(
       'href',
@@ -73,7 +74,7 @@ describe('MobileSettingsPage Android download choices', () => {
   })
 
   it('keeps one responsive QR code pointed at the canonical Android guide', () => {
-    render(<MobileSettingsPage />)
+    renderWithIntl(<MobileSettingsPage />)
 
     const qr = screen.getByTestId('android-download-qr')
     expect(qr).toHaveAttribute('data-value', 'https://docs.silentsuite.io/user-guide/apps/android')
@@ -93,7 +94,7 @@ describe('MobileSettingsPage Android download choices', () => {
   })
 
   it('delivers Zapstore and F-Droid PNG marks directly without image optimization', () => {
-    render(<MobileSettingsPage />)
+    renderWithIntl(<MobileSettingsPage />)
 
     for (const channel of ['zapstore', 'fdroid']) {
       const image = document.querySelector(`img[src="/channel-icons/${channel}.png"]`)
@@ -103,7 +104,7 @@ describe('MobileSettingsPage Android download choices', () => {
   })
 
   it('uses a responsive two-by-two managed grid beside the spanning wide-desktop QR card', () => {
-    render(<MobileSettingsPage />)
+    renderWithIntl(<MobileSettingsPage />)
 
     const grid = document.querySelector('[data-android-managed-channels]')
     expect(grid).toHaveClass(
@@ -124,7 +125,7 @@ describe('MobileSettingsPage Android download choices', () => {
   })
 
   it('points the desktop crosslink at the Desktop bridge settings page', () => {
-    render(<MobileSettingsPage />)
+    renderWithIntl(<MobileSettingsPage />)
 
     expect(screen.getByRole('link', { name: 'See Settings → Desktop bridge' })).toHaveAttribute(
       'href',
@@ -133,7 +134,7 @@ describe('MobileSettingsPage Android download choices', () => {
   })
 
   it('keeps active channels keyboard-visible and safe when opening external destinations', () => {
-    render(<MobileSettingsPage />)
+    renderWithIntl(<MobileSettingsPage />)
 
     for (const name of ['Google Play', 'Zapstore', 'Obtainium', 'F-Droid']) {
       const link = screen.getByRole('link', { name: new RegExp(name, 'i') })

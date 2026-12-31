@@ -1,6 +1,7 @@
 'use client'
 
-import { useGuidePicker } from './GuidePicker'
+import { useTranslations } from 'next-intl'
+import { useImportError } from './import-errors'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import type { GoogleCalendarImport, GoogleTaskList } from '@/app/lib/google-import/importer'
@@ -63,7 +64,8 @@ function openBlankPopup(name: string, features: string): Window | null {
 }
 
 export default function ProviderImportButton({ provider, ...props }: ProviderImportButtonProps & { provider: ProviderDescriptor }) {
-  const picker = useGuidePicker()
+  const text = useTranslations('GuidePicker')
+  const errorText = useImportError()
   const [busy, setBusy] = useState(false)
   const run = useRef<{ controller: AbortController; importer: ProviderImporter | null } | null>(null)
 
@@ -127,7 +129,7 @@ export default function ProviderImportButton({ provider, ...props }: ProviderImp
       if (run.current === current) {
         // Only our own fixed messages are shown; nothing about the error is logged.
         const known = err instanceof Error && provider.knownErrors.includes(err.name)
-        props.onError(known ? err.message : provider.failedMessage)
+        props.onError(known ? errorText(err.message) : provider.failedMessage)
       }
     } finally {
       if (run.current === current) {
@@ -135,13 +137,13 @@ export default function ProviderImportButton({ provider, ...props }: ProviderImp
         setBusy(false)
       }
     }
-  }, [props, provider])
+  }, [props, provider, errorText])
 
   if (!providerImportEnabled(provider.clientId)) return null
 
   return (
     <div className="space-y-1">
-      <div className={picker ? "flex flex-wrap items-center gap-3" : "flex items-center gap-3"}>
+      <div className="flex flex-wrap items-center gap-3">
         <button
           type="button"
           onClick={start}
@@ -149,12 +151,11 @@ export default function ProviderImportButton({ provider, ...props }: ProviderImp
           className="inline-flex items-center gap-2 rounded-lg border border-[rgb(var(--border))] px-4 py-2 text-sm font-medium text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--surface))] disabled:opacity-50"
         >
           {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-          {picker ? picker(busy ? 'reading' : 'provider', { provider: provider.label })
-            : busy ? `Reading from ${provider.label}...` : `Import from ${provider.label}`}
+          {text(busy ? 'reading' : 'provider', { provider: provider.label })}
         </button>
         {busy && (
           <button type="button" onClick={cancel} className="text-sm text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]">
-            {picker?.('cancel') ?? 'Cancel'}
+            {text('cancel')}
           </button>
         )}
       </div>

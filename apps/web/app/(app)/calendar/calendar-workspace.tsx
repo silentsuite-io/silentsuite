@@ -7,6 +7,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
 import { ChevronDown, ChevronLeft, ChevronRight, PanelRightOpen, Search as SearchIcon, WifiOff } from 'lucide-react'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { addMonths, formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
@@ -42,7 +43,7 @@ import type { ArmedPlaceOptions, PlaceOptions } from './components/PlaceTaskForm
 import { RightSidebarPortal } from '@/app/components/right-sidebar'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { planTask, planTaskMessage, plannableCalendars, resultHidesTask, TASK_DRAG_TYPE } from './lib/plan-task'
-import { floatingFromDisplay } from './lib/calendar-grid-events'
+import { floatingFromDisplay, floatingToDisplay } from './lib/calendar-grid-events'
 import { LoadedPage } from '@/app/components/android-add-intent'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useReminderTarget } from '@/app/lib/android-reminder-target'
@@ -195,7 +196,7 @@ function CalendarPageBody() {
   const shownNativeCalendars = useShownCalendars()
   const calendars = useMemo(() => [...shownNativeCalendars, ...connected.calendars], [shownNativeCalendars, connected.calendars])
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
   const holidayRows = usePublicHolidays()
   const years = holidayYears(holidayRows)
@@ -488,6 +489,15 @@ function CalendarPageBody() {
     [selectedEventId, events, openEventDeleted],
   )
 
+  /** The time a new event starts from: now, on the shown day in a one-day view. */
+  function newEventNow(): Date {
+    const now = new Date()
+    if (custom?.days !== 1) return now
+    const wall = floatingFromDisplay(now, userTz)
+    wall.setFullYear(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate())
+    return floatingToDisplay(wall, userTz)
+  }
+
   function navigate(direction: 1 | -1, mobile = false) {
     if (custom) {
       setCurrentDate(addDays(currentDate, direction * custom.days))
@@ -657,8 +667,7 @@ function CalendarPageBody() {
             <CreateButton
               label={calendarText('newEvent')}
               onClick={() => {
-                const now = new Date()
-                const start = snapTo30Min(now)
+                const start = snapTo30Min(newEventNow())
                 const end = new Date(start)
                 end.setHours(end.getHours() + 1)
                 setCreateDialog({ startDate: start, endDate: end, allDay: false })
@@ -699,9 +708,13 @@ function CalendarPageBody() {
             </button>
           </div>
         </div>
-        <div className={useMobileMenu ? 'flex min-w-0 grow basis-32 items-center gap-1' : 'flex items-center gap-2 px-1'}>
+        <div className={useMobileMenu ? 'max-w-full grow basis-[max-content]' : 'flex items-center gap-2 px-1'}>
           {useMobileMenu ? (
-            <div className="relative min-w-0 flex-1">
+            <div className="relative">
+              {/* Size the row for the selected label, not the longest option in the menu. */}
+              <span aria-hidden="true" className="invisible block h-11 min-w-28 truncate border pl-3 pr-8 text-base font-medium">
+                {custom?.name ?? mobileViews.find(([view]) => view === mobileCalendarMode)?.[1]}
+              </span>
               <select
                 aria-label={calendarText('mobileView')}
                 onPointerDown={event => { event.currentTarget.dataset.touch = String(event.pointerType === 'touch') }}
@@ -718,7 +731,7 @@ function CalendarPageBody() {
                     setSelectedView(value.slice('custom:'.length))
                   }
                 }}
-                className="min-h-11 w-full appearance-none rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-3 pr-8 text-sm font-medium text-[rgb(var(--foreground))]"
+                className="absolute inset-0 min-h-11 w-full appearance-none rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-3 pr-8 text-sm font-medium text-[rgb(var(--foreground))]"
               >
                 {mobileViews.map(([view, label]) => <option key={view} value={view}>{label}</option>)}
                 {hasCustomViews && (
@@ -898,7 +911,7 @@ function CalendarPageBody() {
       <InvitationFollowUpDialog />
 
       {/* Mobile floating add button */}
-      <FloatingAddButton />
+      <FloatingAddButton now={newEventNow} />
 
       {/* Mobile collection management sheet */}
       <MobileCollectionSheet

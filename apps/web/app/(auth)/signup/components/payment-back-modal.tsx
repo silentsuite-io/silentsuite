@@ -2,26 +2,11 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useTranslations } from 'next-intl'
 import { ModalDialog } from '@/app/components/modal-dialog'
 import { BILLING_API_URL } from '@/app/lib/config'
-import { rateLimitedCancellationCopy } from '@/app/lib/payment-flow-cancellation'
 import { BillingResponseError, cancelAnonymousPaymentSessionRecovery, type AnnualProvider } from '@/app/lib/billing-v2'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-
-export const PAYMENT_BACK_COPY = {
-  btcpay: {
-    title: 'Cancel this cryptocurrency payment?',
-    body: 'Only continue if you haven’t sent cryptocurrency for this payment. This checkout will be cancelled. Do not send Bitcoin, Lightning or Monero to its old payment details.',
-  },
-  stripe: {
-    title: 'Leave card checkout?',
-    body: 'Only continue if you haven’t confirmed a payment. This card checkout will be cancelled.',
-  },
-} as const
-export const PAYMENT_BACK_CONFIRM = 'Cancel and go back'
-export const PAYMENT_BACK_STAY = 'Stay'
-export const PAYMENT_BACK_UNCONFIRMED = 'Cancellation is not confirmed yet. Retry cancellation or stay with this payment. Do not start another payment.'
-export const PAYMENT_BACK_ALREADY_CONFIRMED = 'This payment has already been confirmed, so it cannot be cancelled here. Stay to continue with it.'
 
 /**
  * The Back confirmation for a payable signup checkout. Choosing the
@@ -42,6 +27,7 @@ export function PaymentBackModal({ provider, onStay, onReleased, restoreFocusTo,
   /** `identity` is the request key of the capability whose request was refused. */
   onRateLimited?: (until: number, identity: string) => void
 }) {
+  const t = useTranslations('SignupPayment')
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<'idle' | 'unconfirmed' | 'confirmed'>('idle')
   const running = useRef(false)
@@ -97,20 +83,21 @@ export function PaymentBackModal({ provider, onStay, onReleased, restoreFocusTo,
     } finally { running.current = false; setBusy(false) }
   }
 
-  const copy = PAYMENT_BACK_COPY[provider]
-  const message = coolingDown ? rateLimitedCancellationCopy(Math.max(1, Math.ceil(remainingMs / 60_000)))
-    : outcome === 'confirmed' ? PAYMENT_BACK_ALREADY_CONFIRMED
-    : outcome === 'unconfirmed' ? PAYMENT_BACK_UNCONFIRMED : null
+  const title = t(provider === 'btcpay' ? 'cancelCryptoTitle' : 'cancelCardTitle')
+  const body = t(provider === 'btcpay' ? 'cancelCryptoBody' : 'cancelCardBody')
+  const message = coolingDown ? t('cancelWait', { minutes: Math.max(1, Math.ceil(remainingMs / 60_000)) })
+    : outcome === 'confirmed' ? t('cancelTooLate')
+    : outcome === 'unconfirmed' ? t('cancelUnconfirmed') : null
   return createPortal(
     <div ref={portal}>
-      <ModalDialog title={copy.title} description={copy.body} onClose={onStay}
+      <ModalDialog title={title} description={body} onClose={onStay}
         closeOnEscape={!busy} closeOnBackdrop={!busy} restoreFocusTo={restoreFocusTo} className="space-y-4 text-left">
-        <p className="text-sm text-[rgb(var(--muted))]">{copy.body}</p>
+        <p className="text-sm text-[rgb(var(--muted))]">{body}</p>
         {message && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{message}</p>}
         <div className="flex flex-col gap-2">
-          <button type="button" disabled={busy} onClick={onStay} className="inline-flex h-9 w-full items-center justify-center rounded-md bg-teal-500 px-4 py-2 text-sm font-medium text-white shadow transition-colors hover:bg-teal-600 disabled:opacity-50">{PAYMENT_BACK_STAY}</button>
+          <button type="button" disabled={busy} onClick={onStay} className="inline-flex h-9 w-full items-center justify-center rounded-md bg-teal-500 px-4 py-2 text-sm font-medium text-white shadow transition-colors hover:bg-teal-600 disabled:opacity-50">{t('stay')}</button>
           {outcome !== 'confirmed' && <button type="button" disabled={busy || coolingDown} onClick={() => { void cancel() }} className="inline-flex h-9 w-full items-center justify-center rounded-md border border-[rgb(var(--border))] px-4 py-2 text-sm disabled:opacity-50">
-            {busy ? 'Cancelling…' : outcome === 'unconfirmed' ? 'Retry cancellation' : PAYMENT_BACK_CONFIRM}
+            {t(busy ? 'cancelling' : outcome === 'unconfirmed' ? 'cancelRetry' : 'cancelConfirm')}
           </button>}
         </div>
       </ModalDialog>

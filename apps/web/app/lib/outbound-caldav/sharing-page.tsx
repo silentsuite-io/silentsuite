@@ -9,7 +9,9 @@ import { CalendarShareForm, CalendarShareList } from './calendar-shares'
 import { SharingTabs } from './settings-entry'
 import type { ListedGrant } from './grants-v2'
 import { useSearchParams } from 'next/navigation'
-import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useLocale, useTranslations } from 'next-intl'
+import { formatLocale } from '@/app/lib/date'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import type { ApprovalState } from './approval'
 import {
@@ -32,71 +34,19 @@ const FIELD = `${OUTLINE} block w-full bg-[rgb(var(--background))]`
 const CARD = 'space-y-4 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4'
 const WARNING = 'rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-[rgb(var(--foreground))]'
 
-const utcDisplay = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long', timeZone: 'UTC' })
+const bdi = (chunks: ReactNode) => <bdi>{chunks}</bdi>
+type Text = ReturnType<typeof useTranslations<'ExternalSharing'>>
 
 const ACCESS: Access[] = ['full', 'read_only', 'scheduler']
 // A server without per-kind sharing takes one calendar with full access, or a scheduling share, in the original request shape.
 const LEGACY_ACCESS: Access[] = ['full', 'scheduler']
-const LEGACY_HINT = 'This server can share one calendar with full access, or calendars with availability + bookings.'
-const ACCESS_HINTS: Partial<Record<Access, string>> = {
-  read_only: "The recipient can see everything in these collections but can't add, change or delete anything.",
-  availability: "Shows when you're busy, never event names or details.",
-  scheduler: "Shows when you're busy, never event names or details. The app can also add and manage its own bookings.",
-}
-const KINDS: Record<SourceKind, { group: string; one: string; untitled: string }> = {
-  events: { group: 'Calendars', one: 'Calendar', untitled: 'Untitled calendar' },
-  tasks: { group: 'Task lists', one: 'Task list', untitled: 'Untitled task list' },
-  contacts: { group: 'Address books', one: 'Address book', untitled: 'Untitled address book' },
-  notes: { group: 'Notebooks', one: 'Notebook', untitled: 'Untitled notebook' },
-}
-const REVOKE_NOTE = 'Revoking access stops future access, but copies the recipient already downloaded stay with them.'
-// [lead, full access, read only]. Read only leaves out what the recipient could change, since the server refuses those writes.
-const WARNINGS: Record<SourceKind, [string, string, string]> = {
-  events: [
-    'This calendar will no longer be end-to-end encrypted.',
-    'SilentSuite keeps a readable copy on its servers so the other app can reach it. The recipient can see every event detail and can add, change or delete events.',
-    'SilentSuite keeps a readable copy on its servers so the other app can reach it. The recipient can see every event detail.',
-  ],
-  tasks: [
-    'This task list will no longer be end-to-end encrypted.',
-    'SilentSuite keeps a readable copy on its servers so the other app can reach it. The recipient can see every task and can add, change, complete or delete tasks.',
-    'SilentSuite keeps a readable copy on its servers so the other app can reach it. The recipient can see every task.',
-  ],
-  contacts: [
-    'This address book will no longer be end-to-end encrypted.',
-    "SilentSuite keeps a readable copy on its servers. It holds other people's personal details, such as phone numbers, addresses, birthdays and photos. Share it only with an app or service you trust with their data. The recipient can add, change or delete contacts.",
-    "SilentSuite keeps a readable copy on its servers. It holds other people's personal details, such as phone numbers, addresses, birthdays and photos. Share it only with an app or service you trust with their data.",
-  ],
-  notes: [
-    'This notebook will no longer be end-to-end encrypted.',
-    'SilentSuite keeps a readable copy on its servers. The recipient can read every note and can add, change or delete notes. Do not share a notebook that holds passwords, keys or recovery codes.',
-    'SilentSuite keeps a readable copy on its servers. The recipient can read every note. Do not share a notebook that holds passwords, keys or recovery codes.',
-  ],
-}
-const FAILURE_MESSAGES: Record<PublishFailure, string> = {
-  item_too_large: 'One item is too large.',
-  share_too_large: 'This share is too large.',
-  invalid_item: 'One item has an invalid format.',
-  source_unavailable: 'The source is unavailable.',
-}
-const PHASE_NAMES: Record<Grant['phase'], string> = {
-  unpublished: 'Waiting for first publication', fresh: 'Published', stale: 'Out of date', conflict: 'A change could not be applied',
-}
-// [not served, still served]. The server keeps serving a fresh share until a publisher reports it
-// unavailable, so a refused share reads as not published only once the server no longer lists it as fresh.
-const APPROVAL_NAMES = {
-  needs_confirmation: ['Needs your confirmation · Not published', 'Needs your confirmation · Still shared, not updated'],
-  mismatch: [
-    'Not published: the shared collections changed. Revoke this share and create it again.',
-    'Still shared, not updated: the shared collections changed. Revoke this share and create it again.',
-  ],
-  unchecked: ['Could not check the approval', 'Could not check the approval'],
-}
+// The server keeps serving a fresh share until a publisher reports it unavailable, so a refused
+// share reads as not published only once the server no longer lists it as fresh.
 const stillShared = (grant: Grant) => grant.phase === 'fresh' || grant.phase === 'conflict'
 
-function accessName(grant: Grant) {
-  if (grant.mode === 'scheduler') return grant.accessLevel === 'read_only' ? 'Availability only' : 'Availability + bookings'
-  return grant.accessLevel === 'read_only' ? 'Read only' : 'Full access'
+function accessName(grant: Grant, t: Text) {
+  const readOnly = grant.accessLevel === 'read_only'
+  return t('accessName', { access: grant.mode === 'scheduler' ? readOnly ? 'availability' : 'scheduler' : readOnly ? 'read_only' : 'full' })
 }
 
 export function ExternalSharingPage() {
@@ -104,6 +54,7 @@ export function ExternalSharingPage() {
 }
 
 function ExternalSharing() {
+  const t = useTranslations('ExternalSharing')
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const session = useOutboundSession()
   // Verification links have no mode and must open the code field.
@@ -111,14 +62,15 @@ function ExternalSharing() {
   if (!free) return <SharingControls session={session} tab={tab} />
   return <section className="mx-auto max-w-2xl space-y-4">
     <SharingTabs current={tab} />
-    <PremiumPrompt>External shares are paused on Free. They resume on Premium unless you revoke them.</PremiumPrompt>
+    <PremiumPrompt>{t('freePaused')}</PremiumPrompt>
     {session ? <ManageShares key={`${session.epoch}:${session.fingerprint}:${session.userId}`} session={session}
       revokeOnly manageCalendars={false} calendars={false} live={false} created={{}} pairing={false} />
-      : <p role="status">Sign in and finish syncing with an HTTPS SilentSuite server to manage shares.</p>}
+      : <p role="status">{t('signIn')}</p>}
   </section>
 }
 
 function SharingControls({ session, tab }: { session: Session | null; tab: 'apps' | 'agents' }) {
+  const t = useTranslations('ExternalSharing')
   useSharingViewer()
   const [locked, setLocked] = useState(false)
   const status = useOutboundStatus(session)
@@ -128,17 +80,15 @@ function SharingControls({ session, tab }: { session: Session | null; tab: 'apps
       <SharingTabs current={tab} locked={locked} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 flex-1 text-sm text-[rgb(var(--muted))]">
-          {status?.grantsV2
-            ? 'Connected calendars update on their own. Other shares update while SilentSuite is open on the web.'
-            : 'Shares update while SilentSuite is open on the web or in the Bridge.'}
+          {t(status?.grantsV2 ? 'updatesOwn' : 'updatesOpen')}
         </p>
-        {session && <a className={OUTLINE} href="#existing-shares">Manage shares</a>}
+        {session && <a className={OUTLINE} href="#existing-shares">{t('manage')}</a>}
       </div>
-      {!session && <p role="status" className="text-sm">Sign in and finish syncing with an HTTPS SilentSuite server to manage shares.</p>}
-      {canShare && !status && <p role="status" className="text-sm">Checking server support for external sharing…</p>}
-      {status?.availability === 'disabled' && <p role="status" className="text-sm">External sharing is disabled on this server.</p>}
-      {status?.availability === 'unavailable' && <p role="status" className="text-sm">Could not check the current status of external sharing.</p>}
-      {session && !canShare && <p role="status" className="text-sm">Creating shares requires an online connection and write access.</p>}
+      {!session && <p role="status" className="text-sm">{t('signIn')}</p>}
+      {canShare && !status && <p role="status" className="text-sm">{t('checking')}</p>}
+      {status?.availability === 'disabled' && <p role="status" className="text-sm">{t('disabled')}</p>}
+      {status?.availability === 'unavailable' && <p role="status" className="text-sm">{t('statusFailed')}</p>}
+      {session && !canShare && <p role="status" className="text-sm">{t('needsWrite')}</p>}
       {session && <SessionShares key={`${session.epoch}:${session.fingerprint}:${session.userId}`} session={session} canShare={canShare} status={status}
         agent={tab === 'agents'} onLocked={setLocked} />}
     </section>
@@ -149,6 +99,7 @@ function SessionShares({ session, canShare, status, agent, onLocked }: {
   agent: boolean; onLocked: (locked: boolean) => void
   session: Session; canShare: boolean; status: ReturnType<typeof useOutboundStatus>
 }) {
+  const t = useTranslations('ExternalSharing')
   // A new approval supersedes an earlier refusal. Keep refreshes within the account that created the share.
   const [created, setCreated] = useState<Record<string, number>>({})
   const [refresh, setRefresh] = useState<PairingRefresh>()
@@ -169,7 +120,7 @@ function SessionShares({ session, canShare, status, agent, onLocked }: {
   const pairing = !!form?.agentPairing && !!form.kinds
   return <div className="space-y-4">
     {form && (!agent || canWrite) && (agent && !pairing
-      ? <p role="status" className="text-sm">This server doesn’t support agent pairing.</p>
+      ? <p role="status" className="text-sm">{t('noPairing')}</p>
       : <ShareForms namesEnabled={!!form.calendarNames} colorsEnabled={!!form.calendarColors} paused={!ready} key={String(agent)} agent={agent} onLocked={onLocked}
           session={session} kinds={form.kinds} calendars={!!form.grantsV2}
           availabilityOnly={!!form.availabilityOnly && !!form.kinds?.includes('events')} onCreated={onCreated} onPairing={(result) => {
@@ -177,7 +128,7 @@ function SessionShares({ session, canShare, status, agent, onLocked }: {
             setRefresh({ approved: result ?? undefined })
           }} />)}
     {status?.busyProblems?.map(label => <p key={label} role="alert" className="break-words text-sm">
-      Check this event in your calendar. Availability may be blocked because we couldn’t read <bdi>{label}</bdi>.
+      {t.rich('busyProblem', { name: label, b: bdi })}
     </p>)}
     <ManageShares manageCalendars={!!status?.manageGrantsV2} calendarGrants={status?.calendarGrants} calendars={!!status?.grantsV2} session={session} automatic={status?.grants} refused={status?.refused}
       live={status?.availability === 'ready'} created={created} pairing={pairing} refresh={refresh} />
@@ -191,6 +142,8 @@ function ShareForms({ namesEnabled, colorsEnabled, paused, session, agent, onLoc
   session: Session; kinds?: readonly SourceKind[]; calendars: boolean; availabilityOnly: boolean
   onCreated: (id: string) => void; onPairing: (outcome: PairingOutcome) => void
 }) {
+  const t = useTranslations('ExternalSharing')
+  const region = formatLocale(useLocale())
   const account = useAuthStore((s) => s.user?.email || session.userId)
   const notesEnabled = useNotesEnabled()
   const [code, setCode] = useState('')
@@ -222,10 +175,10 @@ function ShareForms({ namesEnabled, colorsEnabled, paused, session, agent, onLoc
     const delay = review ? Math.max(0, Date.parse(review.expiresAt) - Date.now()) : 600_000
     const timer = setTimeout(() => {
       reset()
-      setMessage('This request expired. Ask your agent for a new code.')
+      setMessage(t('requestExpired'))
     }, delay)
     return () => clearTimeout(timer)
-  }, [review, code])
+  }, [review, code, t])
 
   const decide = async () => {
     if (paused || active.current || creating) return
@@ -238,7 +191,7 @@ function ShareForms({ namesEnabled, colorsEnabled, paused, session, agent, onLoc
         await scope.control.denyPairing(review)
         scope.assertCurrent()
         setReview(null)
-        setMessage('Request denied.')
+        setMessage(t('denied'))
       } else {
         const userCode = pairingCode(code)
         if (!userCode) return
@@ -248,8 +201,7 @@ function ShareForms({ namesEnabled, colorsEnabled, paused, session, agent, onLoc
         setReview({ ...result, userCode })
       }
     } catch {
-      if (!scope.signal.aborted) setMessage(review ? 'Could not deny this request. Try again.'
-        : 'Could not find a pending request. Check the code and try again.')
+      if (!scope.signal.aborted) setMessage(t(review ? 'denyFailed' : 'codeFailed'))
     } finally {
       scope.close()
       if (active.current === scope) { active.current = null; setBusy(false) }
@@ -258,41 +210,41 @@ function ShareForms({ namesEnabled, colorsEnabled, paused, session, agent, onLoc
 
   return <>
     {agent && <div className={CARD}>
-      <h3 className="font-medium">Approve an agent</h3>
-      <p className="text-sm">Enter the code from your agent or the Bridge. <a className="underline" href="https://docs.silentsuite.io/user-guide/external-sharing#pair-an-agent" target="_blank" rel="noreferrer">Pairing guide</a></p>
-      <p className="text-sm">Only enter a code you just requested. Anyone can choose the agent name. Deny unexpected requests.</p>
-      <p className="text-sm">A remote AI provider may receive your data.</p>
+      <h3 className="font-medium">{t('approveTitle')}</h3>
+      <p className="text-sm">{t.rich('enterCode', { link: (chunks) => <a className="underline" href="https://docs.silentsuite.io/user-guide/external-sharing#pair-an-agent" target="_blank" rel="noreferrer">{chunks}</a> })}</p>
+      <p className="text-sm">{t('onlyYours')}</p>
+      <p className="text-sm">{t('remoteAi')}</p>
       {review ? <>
         <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-2 break-words text-sm [&>dt]:text-[rgb(var(--muted))]">
-          <dt>Agent code</dt><dd className="font-mono">{review.userCode}</dd>
-          <dt>Your account</dt><dd><bdi>{account}</bdi></dd>
-          <dt>Agent’s chosen name</dt><dd><bdi>{review.label}</bdi></dd>
-          <dt>Requested access</dt><dd>{review.accessLevel === 'read_write' ? 'Full access' : 'Read only'}</dd>
-          <dt>Requested collections</dt><dd>{review.kinds.map((kind) => KINDS[kind].group).join(', ')}</dd>
-          <dt>Expires</dt><dd>{new Date(review.expiresAt).toLocaleString()}</dd>
+          <dt>{t('agentCode')}</dt><dd className="font-mono">{review.userCode}</dd>
+          <dt>{t('yourAccount')}</dt><dd><bdi>{account}</bdi></dd>
+          <dt>{t('agentName')}</dt><dd><bdi>{review.label}</bdi></dd>
+          <dt>{t('requestedAccess')}</dt><dd>{t('accessName', { access: review.accessLevel === 'read_write' ? 'full' : 'read_only' })}</dd>
+          <dt>{t('requestedCollections')}</dt><dd>{review.kinds.map((kind) => t('group', { kind })).join(', ')}</dd>
+          <dt>{t('expires')}</dt><dd>{new Date(review.expiresAt).toLocaleString(region)}</dd>
         </dl>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={OUTLINE} disabled={paused || busy || creating} onClick={() => void decide()}>Deny</button>
-          <button type="button" className={OUTLINE} disabled={paused || busy || creating} onClick={() => { reset(); setMessage('') }}>Enter another code</button>
+          <button type="button" className={OUTLINE} disabled={paused || busy || creating} onClick={() => void decide()}>{t('deny')}</button>
+          <button type="button" className={OUTLINE} disabled={paused || busy || creating} onClick={() => { reset(); setMessage('') }}>{t('otherCode')}</button>
         </div>
       </> : <div className="flex flex-wrap items-end gap-2">
-        <label className="min-w-0 flex-1 space-y-1 text-sm">Agent code
+        <label className="min-w-0 flex-1 space-y-1 text-sm">{t('agentCode')}
           <input type="text" className={FIELD} value={code} disabled={paused || busy} autoComplete="off" autoCorrect="off" spellCheck={false}
             maxLength={32} placeholder="XXXXX-XXXXX" onChange={(e) => { setCode(e.target.value); setMessage('') }} />
         </label>
         <button type="button" className={PRIMARY} disabled={paused || !pairingCode(code) || busy || creating}
-          onClick={() => void decide()}>Review request</button>
+          onClick={() => void decide()}>{t('reviewRequest')}</button>
       </div>}
       {message && <p role="status" className="text-sm">{message}</p>}
     </div>}
     {!agent && calendars && <button type="button" disabled={paused || creating || busy} className={OUTLINE}
-      onClick={() => setDurable(!durable)}>{durable ? 'Back to standard shares' : 'Share connected or always-on calendars'}</button>}
+      onClick={() => setDurable(!durable)}>{t(durable ? 'standard' : 'alwaysOn')}</button>}
     {!agent && calendars && durable ? <CalendarShareForm namesEnabled={namesEnabled} colorsEnabled={colorsEnabled} paused={paused} session={session} onBusy={setCreating} />
       : (!agent || review) && <CreateShare namesEnabled={namesEnabled} colorsEnabled={colorsEnabled} key={review ? review.requestId + String(notesEnabled) : 'manual'}
       session={session} kinds={permitted} notesEnabled={notesEnabled} availabilityOnly={availabilityOnly} onCreated={onCreated}
       review={review} paused={paused} disabled={busy || paused} onBusy={setCreating} onPairing={(result) => {
         reset()
-        setMessage(result?.finished ? 'Agent approved. Your agent can now collect access.' : 'Could not confirm the approval. Check existing shares before trying again.')
+        setMessage(t(result?.finished ? 'approved' : 'approveFailed'))
         onPairing(result)
       }} />}
   </>
@@ -302,6 +254,7 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
   namesEnabled: boolean; colorsEnabled: boolean; paused: boolean; notesEnabled: boolean; availabilityOnly: boolean; review: PairingReview | null; disabled: boolean; onBusy: (busy: boolean) => void; onPairing: (outcome: PairingOutcome) => void
   session: Session; kinds?: readonly SourceKind[]; onCreated: (grantId: string) => void
 }) {
+  const t = useTranslations('ExternalSharing')
   const calendarsInStore = useEtebaseStore((s) => s.collections.calendar)
   const tasksInStore = useEtebaseStore((s) => s.collections.tasks)
   const contactsInStore = useEtebaseStore((s) => s.collections.contacts)
@@ -324,8 +277,8 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
   const [error, setError] = useState('')
   useEffect(() => { onBusy(busy || !!credentials) }, [busy, credentials, onBusy])
   const protocols = [
-    kinds?.includes('contacts') && 'CardDAV for address books',
-    notesEnabled && kinds?.includes('notes') && 'WebDAV for notebooks',
+    kinds?.includes('contacts') && t('carddav'),
+    notesEnabled && kinds?.includes('notes') && t('webdav'),
   ].filter(Boolean).join(' · ')
   const legacy = !kinds
   const accessChoices: Access[] = review ? (review.accessLevel === 'read_write' ? ['read_only', 'full'] : ['read_only'])
@@ -365,7 +318,7 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
           const collection = await nativeSource(session.account, uid, kind, scope.assertCurrent)
           if (collection) {
             const rawName = collection.getMeta().name
-            eligible.push({ uid, kind, rawName, name: rawName || KINDS[kind].untitled })
+            eligible.push({ uid, kind, rawName, name: rawName || t('untitled', { kind }) })
           }
         }))
         scope.assertCurrent()
@@ -378,10 +331,10 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
       // Tick every busy calendar only when they fit the cap, so the owner picks the set when there are more.
       setTicked((current) => current ?? (calendars.length <= MAX_SCHEDULER_SOURCES ? calendars.map((calendar) => calendar.uid) : []))
     })().catch(() => {
-      if (!scope.signal.aborted) setError('Could not load your collections. Reload the page to try again.')
+      if (!scope.signal.aborted) setError(t('collectionsFailed'))
     })
     return () => scope.close()
-  }, [waitingForConnection, session, kinds, review, calendarsInStore, tasksInStore, contactsInStore, notesInStore, notesEnabled])
+  }, [waitingForConnection, session, kinds, review, calendarsInStore, tasksInStore, contactsInStore, notesInStore, notesEnabled, t])
 
   const availability = access === 'availability'
   const busyUids = availability ? availabilityUids : ticked ?? []
@@ -424,7 +377,7 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
         if (validZone.length > 100) throw new Error()
         if (validZone !== 'UTC' && validZone !== 'GMT' && !/^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)+$/.test(validZone)) throw new Error()
       } catch {
-        setError('Enter an IANA timezone such as Europe/Berlin or UTC.')
+        setError(t('badZone'))
         return
       }
     }
@@ -442,7 +395,7 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
         const meta = collection?.getMeta()
         if (!item || !meta || meta.name !== item.rawName) {
           setConsent(false)
-          setError('The selected collections changed. Reload the page and confirm the share again.')
+          setError(t('collectionsChanged'))
           return
         }
         if (shareColors) colors.push(item.kind === 'events' ? normalizeCalendarColor(meta.color) : null)
@@ -475,9 +428,7 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
     } catch (error) {
       if (scopeRef.current !== scope) return
       if (review) return onPairing(null)
-      setError(error instanceof ControlError && error.status === 404
-        ? 'External sharing is disabled or a selected collection is unavailable.'
-        : 'Could not confirm a new share. Check existing shares before trying again.')
+      setError(t(error instanceof ControlError && error.status === 404 ? 'createUnavailable' : 'createFailed'))
     } finally {
       creating.current = false
       if (scopeRef.current === scope) setBusy(false)
@@ -486,32 +437,32 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
 
   return (
     <div className={CARD}>
-      <h3 className="font-medium">{review ? 'Choose what to share' : 'Create a share'}</h3>
+      <h3 className="font-medium">{t(review ? 'chooseWhat' : 'createTitle')}</h3>
       {!review && !scheduler && protocols && <p className="text-sm">{protocols}</p>}
       {credentials ? <Credentials value={credentials} close={() => setCredentials(null)} /> : (
         <form onSubmit={handleCreate} className="space-y-4">
           <fieldset disabled={disabled || busy || !collections?.length} className="space-y-4">
             <div className="space-y-1">
-              <label className="block space-y-1 text-sm">Access
+              <label className="block space-y-1 text-sm">{t('access')}
                 <select className={FIELD} value={access} onChange={(e) => {
                   setAccess(accessChoices.find((value) => value === e.target.value) ?? 'full')
                   selectCalendar('')
                   setAvailabilityUids([])
                   setConsent(false)
                 }}>
-                  {accessChoices.includes('full') && <option value="full">Full access</option>}
-                  {!legacy && <option value="read_only">Read only</option>}
-                  {accessChoices.includes('availability') && <option value="availability">Availability only</option>}
-                  {!review && <option value="scheduler">Availability + bookings</option>}
+                  {accessChoices.includes('full') && <option value="full">{t('accessName', { access: 'full' })}</option>}
+                  {!legacy && <option value="read_only">{t('accessName', { access: 'read_only' })}</option>}
+                  {accessChoices.includes('availability') && <option value="availability">{t('accessName', { access: 'availability' })}</option>}
+                  {!review && <option value="scheduler">{t('accessName', { access: 'scheduler' })}</option>}
                 </select>
               </label>
-              {ACCESS_HINTS[access] && <p className="text-sm text-[rgb(var(--muted))]">{ACCESS_HINTS[access]}</p>}
-              {legacy && <p className="text-sm text-[rgb(var(--muted))]">{LEGACY_HINT}</p>}
+              {access !== 'full' && <p className="text-sm text-[rgb(var(--muted))]">{t('hint', { access })}</p>}
+              {legacy && <p className="text-sm text-[rgb(var(--muted))]">{t('legacy')}</p>}
             </div>
             {scheduler ? (
               <>
                 <fieldset className="space-y-1 text-sm">
-                  <legend>Calendars that count as busy</legend>
+                  <legend>{t('busyCalendars')}</legend>
                   {calendars.map((calendar) => {
                     const checked = busyUids.includes(calendar.uid)
                     return <label key={calendar.uid} className="flex items-start gap-2">
@@ -521,9 +472,9 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
                     </label>
                   })}
                 </fieldset>
-                {!availability && <label className="block space-y-1 text-sm">Bookings go to
+                {!availability && <label className="block space-y-1 text-sm">{t('bookingsTo')}
                   <select className={FIELD} value={selected ? sourceUid : ''} required onChange={(e) => { selectCalendar(e.target.value); setConsent(false) }}>
-                    <option value="">Choose a calendar</option>
+                    <option value="">{t('chooseCalendar')}</option>
                     {calendars.filter((calendar) => busyUids.includes(calendar.uid))
                       .map((calendar) => <option key={calendar.uid} value={calendar.uid}>{calendar.name}</option>)}
                   </select>
@@ -531,12 +482,12 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
               </>
             ) : (
               <fieldset className="space-y-3 text-sm">
-                <legend className="mb-1">What to share</legend>
+                <legend className="mb-1">{t('what')}</legend>
                 {SOURCE_KINDS.map((kind) => {
                   const items = collections?.filter((item) => item.kind === kind) ?? []
                   if (!items.length) return null
                   return <fieldset key={kind} className="space-y-1">
-                    <legend className="font-medium">{KINDS[kind].group}</legend>
+                    <legend className="font-medium">{t('group', { kind })}</legend>
                     {items.map((item) => {
                       const checked = picked.includes(item.uid)
                       return <label key={item.uid} className="flex items-start gap-2">
@@ -549,26 +500,26 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
                 })}
               </fieldset>
             )}
-            <label className="block space-y-1 text-sm">Recipient label
+            <label className="block space-y-1 text-sm">{t('recipient')}
               <input className={FIELD} value={label} maxLength={80} required onChange={(e) => { setLabel(e.target.value); setConsent(false) }} />
             </label>
-            {showZone && <label className="block space-y-1 text-sm">Timezone for events without a timezone
+            {showZone && <label className="block space-y-1 text-sm">{t('zone')}
               <input className={FIELD} value={zone} maxLength={100} required onChange={(e) => { setZone(e.target.value); setConsent(false) }} />
             </label>}
             <Warnings scheduler={scheduler} calendars={busyUids.length} kinds={chosenKinds} readOnly={availability || access === 'read_only'} />
             {names && <CalendarNameNotice names={names.filter((_, i) => chosen[i]!.kind === 'events')} />}
             {shareColors && <CalendarColorNotice />}
-            {review && access === 'full' && <p className={WARNING}>Malicious instructions in shared content could trick an agent with Full access into changing or deleting your data.</p>}
+            {review && access === 'full' && <p className={WARNING}>{t('malicious')}</p>}
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-              <span>{scheduler ? 'I confirm these calendars, recipient, access and timezone.' : 'I confirm these collections, recipient and access.'}</span>
+              <span>{t(scheduler ? 'consentScheduler' : 'consent')}</span>
             </label>
-            <button type="submit" className={review ? PRIMARY : OUTLINE} disabled={!ready || !consent || !label.trim()}>{review ? (busy ? 'Approving…' : 'Approve agent') : busy ? 'Creating share…' : 'Create share'}</button>
+            <button type="submit" className={review ? PRIMARY : OUTLINE} disabled={!ready || !consent || !label.trim()}>{t(review ? (busy ? 'approving' : 'approve') : busy ? 'creating' : 'create')}</button>
           </fieldset>
         </form>
       )}
-      {collections === null && !error && <p role="status" className="text-sm">Loading your collections…</p>}
-      {collections?.length === 0 && <p role="status" className="text-sm">There are no eligible collections to share.</p>}
+      {collections === null && !error && <p role="status" className="text-sm">{t('loadingCollections')}</p>}
+      {collections?.length === 0 && <p role="status" className="text-sm">{t('noCollections')}</p>}
       {error && <p role="alert" className="text-sm">{error}</p>}
     </div>
   )
@@ -576,22 +527,22 @@ function CreateShare({ namesEnabled, colorsEnabled, paused, session, kinds, note
 
 // The warnings shown before creating a share, and again before confirming one that has no approval.
 function Warnings({ scheduler, calendars, kinds, readOnly }: { scheduler: boolean; calendars: number; kinds: readonly SourceKind[]; readOnly: boolean }) {
+  const t = useTranslations('ExternalSharing')
+  const b = (chunks: ReactNode) => <strong>{chunks}</strong>
   if (scheduler && readOnly) return (
     <p role="note" className={WARNING}>
-      <strong>Availability only.</strong> The recipient sees combined busy times without event details and can’t make changes.
-      SilentSuite stores these times without end-to-end encryption. A signed-in web tab keeps them current.
+      {t.rich('availabilityWarning', { b })}
     </p>
   )
   if (scheduler) return (
     <p role="note" className={WARNING}>
-      <strong>Your busy times will no longer be end-to-end encrypted.</strong>{' '}
-      SilentSuite keeps the combined busy times from {calendars} {calendars === 1 ? 'calendar' : 'calendars'} and the bookings people make in readable form on its servers. Busy times can reveal your schedule.
+      {t.rich('busyWarning', { count: calendars, b })}
     </p>
   )
   return kinds.length > 0 && (
     <div className="space-y-2">
       {kinds.map((kind) => <p key={kind} role="note" className={WARNING}>
-        <strong>{WARNINGS[kind][0]}</strong>{' '}{WARNINGS[kind][readOnly ? 2 : 1]} {REVOKE_NOTE}
+        <strong>{t('warnLead', { kind })}</strong>{' '}{t(readOnly ? 'warnRead' : 'warnFull', { kind })} {t('revokeNote')}
       </p>)}
     </div>
   )
@@ -599,34 +550,35 @@ function Warnings({ scheduler, calendars, kinds, readOnly }: { scheduler: boolea
 
 // CalDAV clients find calendars and task lists from the server root. WebDAV has no discovery, and some
 // CardDAV clients skip it, so notebooks and address books get the address of their home collection.
-function addresses({ davUrl, grant }: GrantCredentials): [string, string][] {
+function addresses({ davUrl, grant }: GrantCredentials, t: Text): [string, string][] {
   const kinds = new Set(grant.sources.map((source) => source.kind))
   const home = (kind: SourceKind) => new URL(`${SOURCE_FORMAT[kind].home}/${grant.id}/`, davUrl).href
   return [
-    ...(kinds.has('events') || kinds.has('tasks') ? [['CalDAV address for calendars and task lists', davUrl] as [string, string]] : []),
-    ...(kinds.has('contacts') ? [['CardDAV address for address books', home('contacts')] as [string, string]] : []),
-    ...(kinds.has('notes') ? [['WebDAV address for notebooks', home('notes')] as [string, string]] : []),
+    ...(kinds.has('events') || kinds.has('tasks') ? [[t('addrEvents'), davUrl] as [string, string]] : []),
+    ...(kinds.has('contacts') ? [[t('addrContacts'), home('contacts')] as [string, string]] : []),
+    ...(kinds.has('notes') ? [[t('addrNotes'), home('notes')] as [string, string]] : []),
   ]
 }
 
 function Credentials({ value, close }: { value: GrantCredentials; close: () => void }) {
+  const t = useTranslations('ExternalSharing')
   const [message, setMessage] = useState('')
   const copy = async (text: string) => {
-    try { await navigator.clipboard.writeText(text); setMessage('Copied.') }
-    catch { setMessage('Could not copy. You can select and copy the value directly.') }
+    try { await navigator.clipboard.writeText(text); setMessage(t('copied')) }
+    catch { setMessage(t('copyFailed')) }
   }
   return (
     <ShareNotice password className="space-y-3 text-sm">
-      <p className="font-medium">{accessName(value.grant)}</p>
-      <p>Copy these credentials now. The password is shown once. You can give them to an app or an AI agent.</p>
-      {[['Username', value.username], ['Password', value.password], ...addresses(value)].map(([label, text]) => (
+      <p className="font-medium">{accessName(value.grant, t)}</p>
+      <p>{t('copyNow')}</p>
+      {[[t('username'), value.username], [t('password'), value.password], ...addresses(value, t)].map(([label, text]) => (
         <div key={label} className="flex items-end gap-2">
           <label className="min-w-0 flex-1">{label}<input className={FIELD} readOnly value={text} autoComplete="off" spellCheck={false} /></label>
-          <button type="button" className={OUTLINE} aria-label={`Copy ${label}`} onClick={() => { void copy(text!) }}>Copy</button>
+          <button type="button" className={OUTLINE} aria-label={t('copyLabel', { label: label! })} onClick={() => { void copy(text!) }}>{t('copy')}</button>
         </div>
       ))}
       {message && <p role="status">{message}</p>}
-      <button type="button" className={OUTLINE} onClick={close}>Done</button>
+      <button type="button" className={OUTLINE} onClick={close}>{t('done')}</button>
     </ShareNotice>
   )
 }
@@ -696,6 +648,9 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
   revokeOnly?: boolean
   session: Session; automatic?: Grant[]; refused?: Record<string, number>; live: boolean; created: Record<string, number>
 }) {
+  const t = useTranslations('ExternalSharing')
+  const region = formatLocale(useLocale())
+  const utcDisplay = new Intl.DateTimeFormat(region, { dateStyle: 'medium', timeStyle: 'long', timeZone: 'UTC' })
   const collections = useEtebaseStore((s) => s.collections)
   const [listed, setListed] = useState(automatic)
   useEffect(() => { if (automatic) setListed(automatic) }, [automatic])
@@ -730,9 +685,7 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
     setError('')
     try { await action(scope) }
     catch (error) {
-      if (active.current === scope) setError(error instanceof ControlError && error.status === 404
-        ? 'External sharing or this share is unavailable on the server.'
-        : 'Could not confirm the change. Check your connection and list shares again.')
+      if (active.current === scope) setError(t(error instanceof ControlError && error.status === 404 ? 'shareGone' : 'changeFailed'))
     } finally {
       scope.close()
       if (active.current === scope) {
@@ -752,7 +705,7 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
       const names: string[] = []
       for (const { uid, kind } of grant.sources) {
         const name = await nativeSource(scope.account, uid, kind, scope.assertCurrent)
-          .then((collection) => collection && (collection.getMeta().name || KINDS[kind].untitled), () => null)
+          .then((collection) => collection && (collection.getMeta().name || t('untitled', { kind })), () => null)
         scope.assertCurrent()
         if (name === null) break
         names.push(name)
@@ -795,12 +748,12 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
   const collectionName = (source: GrantSource): string | null => {
     try {
       const found = (collections?.[SOURCE_FORMAT[source.kind].store] ?? []).find((item: { uid: string }) => item.uid === source.uid)
-      return found?.getMeta ? found.getMeta()?.name || KINDS[source.kind].untitled : null
+      return found?.getMeta ? found.getMeta()?.name || t('untitled', { kind: source.kind }) : null
     } catch { return null }
   }
   return (
     <div id="existing-shares" tabIndex={-1} className={CARD}>
-      <h3 className="font-medium">Existing shares</h3>
+      <h3 className="font-medium">{t('existing')}</h3>
       <button type="button" className={OUTLINE} disabled={working} onClick={() => { setApprovalRound((round) => round + 1); void run(async (scope) => {
         const listed = await scope.control.list()
         scope.assertCurrent()
@@ -815,57 +768,56 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
         }
         if (supportsCalendars) setCalendarList(await scope.control.calendars.list())
         setPairingRound((round) => round + 1)
-      }) }}>List shares</button>
-      {failed && <p role="alert" className="text-sm">Could not check agent requests. List shares again before trying to pair.</p>}
+      }) }}>{t('list')}</button>
+      {failed && <p role="alert" className="text-sm">{t('agentsFailed')}</p>}
       {waiting.filter((row) => !revoked.includes(row.grantId)).map((row) => (
         <div key={row.grantId} className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <div className="min-w-0 break-words">
             <p className="font-medium"><bdi>{row.label}</bdi></p>
-            <p>{row.state === 'ready' ? 'Waiting for your agent to collect access' : 'Approval incomplete. Cancel this request and pair again.'}</p>
-            <p>Expires {new Date(row.expiresAt).toLocaleString()}</p>
+            <p>{t(row.state === 'ready' ? 'waiting' : 'incomplete')}</p>
+            <p>{t('expiresAt', { date: new Date(row.expiresAt).toLocaleString(region) })}</p>
           </div>
-          <button type="button" className={OUTLINE} disabled={working} aria-label={`Cancel pairing for ${row.label}`}
+          <button type="button" className={OUTLINE} disabled={working} aria-label={t('cancelPairingFor', { name: row.label })}
             onClick={() => void run(async (scope) => {
               await scope.control.revoke(row.grantId)
               scope.assertCurrent()
               setRevoked((ids) => [...ids, row.grantId])
               setPairingRound((round) => round + 1)
-            })}>Cancel pairing</button>
+            })}>{t('cancelPairing')}</button>
         </div>
       ))}
-      {grants && (!live || !automatic) && <p className="text-sm text-[rgb(var(--muted))]">Status at the last successful check.</p>}
+      {grants && (!live || !automatic) && <p className="text-sm text-[rgb(var(--muted))]">{t('lastCheck')}</p>}
       {!!calendarList?.length && <CalendarShareList revokeOnly={revokeOnly} session={session} grants={calendarList} canConfirm={live && calendars && canWrite} />}
-      {grants?.length === 0 && !calendarList?.length && !waiting.length && <p className="text-sm">No shares.</p>}
+      {grants?.length === 0 && !calendarList?.length && !waiting.length && <p className="text-sm">{t('noShares')}</p>}
       {grants && grants.length > 0 && <ul className="divide-y divide-[rgb(var(--border))]">
         {grants.map((grant) => {
           const approval = approvalState(grant)
           const names = grant.sources.map(collectionName).filter((name) => name !== null)
-          const shown = names.length > 2 ? [...names.slice(0, 2), `+${names.length - 2} more`] : names
-          const parts = [accessName(grant), ...(shown.length ? [shown.join(', ')] : []),
-            revokeOnly ? 'Paused' : approval === 'approved' || approval === null ? PHASE_NAMES[grant.phase] : APPROVAL_NAMES[approval][stillShared(grant) ? 1 : 0]]
+          const shown = names.length > 2 ? [...names.slice(0, 2), t('more', { count: names.length - 2 })] : names
+          const parts = [accessName(grant, t), ...(shown.length ? [shown.join(', ')] : []),
+            revokeOnly ? t('paused') : approval === 'approved' || approval === null ? t('phase', { phase: grant.phase })
+              : approval === 'unchecked' ? t('unchecked') : t(approval, { shared: stillShared(grant) ? 'yes' : 'no' })]
           return <li key={grant.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm">
             <div className="min-w-0 space-y-1">
               <p className="break-words"><span className="font-medium">{grant.label}</span>{parts.map((part) => ` · ${part}`).join('')}</p>
-              {grant.publishFailure && <p>{FAILURE_MESSAGES[grant.publishFailure]}</p>}
-              {grant.lastPublishedAt && <p>Last published {new Date(grant.lastPublishedAt).toLocaleString()}</p>}
-              {grant.coverageStart && grant.coverageEnd && <p>Coverage {utcDisplay.format(new Date(grant.coverageStart))} to {utcDisplay.format(new Date(grant.coverageEnd))}</p>}
-              {grant.phase === 'conflict' && <p>Check the changed item before the recipient retries.</p>}
-              {grant.sources.some((source) => source.token === null) && <p>{grant.mode === 'scheduler'
-                ? 'A calendar in this share is no longer available. Revoke this share and create a new one.'
-                : 'A collection in this share is no longer available. Revoke this share and create a new one.'}</p>}
+              {grant.publishFailure && <p>{t('failure', { reason: grant.publishFailure })}</p>}
+              {grant.lastPublishedAt && <p>{t('lastPublished', { date: new Date(grant.lastPublishedAt).toLocaleString(region) })}</p>}
+              {grant.coverageStart && grant.coverageEnd && <p>{t('coverage', { from: utcDisplay.format(new Date(grant.coverageStart)), to: utcDisplay.format(new Date(grant.coverageEnd)) })}</p>}
+              {grant.phase === 'conflict' && <p>{t('conflict')}</p>}
+              {grant.sources.some((source) => source.token === null) && <p>{t(grant.mode === 'scheduler' ? 'calendarGone' : 'collectionGone')}</p>}
             </div>
             <div className="flex gap-2">
-              {approval === 'needs_confirmation' && canWrite && <button type="button" className={OUTLINE} aria-label={`Confirm share for ${grant.label}`}
-                disabled={working} onClick={() => openApproval(grant)}>Confirm</button>}
-              <button type="button" className={OUTLINE} aria-label={`Revoke access for ${grant.label}`} disabled={working}
-                onClick={() => { setConfirm(grant); setApprove(null); setUncopied(null) }}>Revoke</button>
+              {approval === 'needs_confirmation' && canWrite && <button type="button" className={OUTLINE} aria-label={t('confirmFor', { name: grant.label })}
+                disabled={working} onClick={() => openApproval(grant)}>{t('confirm')}</button>}
+              <button type="button" className={OUTLINE} aria-label={t('revokeFor', { name: grant.label })} disabled={working}
+                onClick={() => { setConfirm(grant); setApprove(null); setUncopied(null) }}>{t('revoke')}</button>
             </div>
             {confirm?.id === grant.id && <ShareNotice className="space-y-2 rounded-md border border-[rgb(var(--border))] p-3 text-sm">
               <p>{uncopied === 'unknown'
-                ? 'Some bookings may not have been added to your calendar. Revoke anyway?'
+                ? t('uncopiedUnknown')
                 : uncopied
-                  ? `${uncopied} ${uncopied === 1 ? 'booking' : 'bookings'} could not be added to your calendar. Revoke anyway?`
-                  : `Revoke access for ${confirm.label}?${(confirm.mode !== 'scheduler' || confirm.accessLevel === 'read_write') && confirm.sources.some(({ kind }) => kind === 'events') ? ' Events already added to your calendar stay there.' : ''}`}</p>
+                  ? t('uncopied', { count: uncopied })
+                  : `${t('revokeQuestion', { name: confirm.label })}${(confirm.mode !== 'scheduler' || confirm.accessLevel === 'read_write') && confirm.sources.some(({ kind }) => kind === 'events') ? ` ${t('eventsStay')}` : ''}`}</p>
               <div className="flex gap-2">
                 <button type="button" className={OUTLINE} disabled={working} onClick={() => { void run(async (scope) => {
                   // Copy bookings into the calendar first; the server deletes uncopied bookings with the share.
@@ -879,23 +831,23 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
                   setRevoked((ids) => [...ids, confirm.id])
                   setConfirm(null)
                   setUncopied(null)
-                }) }}>Revoke access</button>
-                <button type="button" className={OUTLINE} disabled={working} onClick={() => { setConfirm(null); setUncopied(null) }}>Cancel</button>
+                }) }}>{t('revokeAccess')}</button>
+                <button type="button" className={OUTLINE} disabled={working} onClick={() => { setConfirm(null); setUncopied(null) }}>{t('cancel')}</button>
               </div>
             </ShareNotice>}
           </li>
         })}
       </ul>}
       {approve && <div className="space-y-2 rounded-md border border-[rgb(var(--border))] p-3 text-sm">
-        {approve.missing ? <p>Some collections in this share can&apos;t be found. Revoke this share and create it again.</p> : <>
-          <p>Confirm that this share may include:</p>
+        {approve.missing ? <p>{t('notFound')}</p> : <>
+          <p>{t('mayInclude')}</p>
           {/* Each kind was checked against the collection itself, so a calendar and a notebook with one name stay apart. */}
           <ul>{approve.names?.map((name, index) => {
             const { uid, kind } = approve.grant.sources[index]!
-            return <li key={uid}>{name} · {KINDS[kind].one}</li>
+            return <li key={uid}>{name} · {t('one', { kind })}</li>
           })}</ul>
           {approve.names && <>
-            {approve.grant.mode === 'scheduler' && approve.grant.accessLevel === 'read_write' && <p>Bookings go to {approve.names[0]}</p>}
+            {approve.grant.mode === 'scheduler' && approve.grant.accessLevel === 'read_write' && <p>{t('bookingsGo', { name: approve.names[0]! })}</p>}
             <Warnings scheduler={approve.grant.mode === 'scheduler'} calendars={approve.grant.sources.length}
               kinds={SOURCE_KINDS.filter((kind) => approve.grant.sources.some((source) => source.kind === kind))}
               readOnly={approve.grant.accessLevel === 'read_only'} />
@@ -917,9 +869,9 @@ function ManageShares({ session, manageCalendars, calendars, calendarGrants, aut
             const listed = await scope.control.list().catch(() => null)
             scope.assertCurrent()
             if (listed) setListed(listed)
-          }) }}>Confirm</button>}
+          }) }}>{t('confirm')}</button>}
           {/* Cancel stays open while names are looked up; once they are shown, work in progress is the save, which it cannot stop. */}
-          <button type="button" className={OUTLINE} disabled={working && !!approve.names} onClick={() => setApprove(null)}>Cancel</button>
+          <button type="button" className={OUTLINE} disabled={working && !!approve.names} onClick={() => setApprove(null)}>{t('cancel')}</button>
         </div>
       </div>}
 

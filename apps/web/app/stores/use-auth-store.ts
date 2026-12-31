@@ -3324,7 +3324,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       })
       if (!res.ok) {
         const errData = await res.json().catch(() => null)
-        throw new Error(errData?.detail ?? 'Could not finish signup')
+        throw new BillingResponseError(errData?.detail ?? 'Could not finish signup', res.status, typeof errData?.type === 'string' ? errData.type : null)
       }
       const data: unknown = await res.json().catch(() => null)
       if (v2 && !isExactV2PaidFinalization(data, pending.email)) throw new Error('Billing did not confirm an annual signup.')

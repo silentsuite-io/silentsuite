@@ -2,11 +2,13 @@
 
 import { useEffect, useState, useCallback, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import { useTranslations } from 'next-intl'
 import { CheckCircle, AlertTriangle } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { completedPlanStep } from '@/app/lib/public-analytics'
 import { normalizeSignupReturnTo } from '@/app/lib/signup-return'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import { StepCreateVault } from '../components/step-create-vault'
 import { StepCreatePaidAccount, type PaidAccountFormData } from '../components/step-create-paid-account'
 import { CheckoutReturnAnalytics, createSignupStepRecorder } from '../commercial-funnel-analytics'
@@ -19,6 +21,9 @@ import { SignupRecoveryWarning } from '../components/signup-recovery-warning'
 type RedirectState = 'loading' | 'session' | 'account' | 'vault' | 'recovery'
 
 function SignupSuccessInner() {
+  const t = useTranslations('SignupPayment')
+  const r = useTranslations('SignupRecovery')
+  const errorText = useAccountErrorText()
   const router = useRouter()
   const searchParams = useSearchParams()
   const completeSignup = useAuthStore((s) => s.completeSignup)
@@ -60,13 +65,13 @@ function SignupSuccessInner() {
     } catch (error) {
       // Back in the 2FA code step is a choice, not an error: keep the retry screen without an alert.
       if (!(error instanceof Error && error.name === 'MfaLoginCancelled')) {
-        setSessionError(error instanceof Error ? error.message : 'Could not finish signing in. Please retry.')
+        setSessionError(errorText(error, t('signInFailed')))
       }
       setState('session')
     } finally {
       recoveryInFlight.current = false
     }
-  }, [recoverCompletedSignupSession])
+  }, [recoverCompletedSignupSession, t, errorText])
 
   useEffect(() => {
     if (restoredOnce.current) return
@@ -120,7 +125,7 @@ function SignupSuccessInner() {
       <div className="max-w-md mx-auto flex flex-col items-center justify-center py-12">
         {checkoutReturn}
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
-        <p className="mt-4 text-sm text-[rgb(var(--muted))]">Completing setup...</p>
+        <p className="mt-4 text-sm text-[rgb(var(--muted))]">{t('completing')}</p>
       </div>
     )
   }
@@ -129,13 +134,13 @@ function SignupSuccessInner() {
     return (
       <div className="max-w-md mx-auto space-y-6">
         {checkoutReturn}
-        <h2 className="text-xl font-semibold">Finish signing in</h2>
-        <p className="text-sm text-[rgb(var(--muted))]">Your account is already set up. Retry signing in, or enter the existing password for {restoredEmail} if this browser no longer has your account session. Your payment will not be submitted again.</p>
+        <h2 className="text-xl font-semibold">{t('finishSignIn')}</h2>
+        <p className="text-sm text-[rgb(var(--muted))]">{t('finishSignInFor', { email: restoredEmail })}</p>
         {sessionError && <p role="alert" className="text-sm text-red-500">{sessionError}</p>}
         <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void recoverSession(password || undefined) }}>
-          <label htmlFor="recovery-password" className="block text-sm">Existing account password</label>
+          <label htmlFor="recovery-password" className="block text-sm">{t('existingPassword')}</label>
           <input id="recovery-password" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-3" />
-          <Button type="submit" className="w-full">Retry sign in</Button>
+          <Button type="submit" className="w-full">{t('retrySignIn')}</Button>
         </form>
       </div>
     )
@@ -148,12 +153,12 @@ function SignupSuccessInner() {
         <div className="flex items-center gap-3 rounded-lg border border-success-500/20 bg-success-500/5 p-4">
           <CheckCircle className="h-5 w-5 text-success-500 shrink-0" />
           <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">Continue account setup</p>
-            <p className="text-xs text-[rgb(var(--muted))]">One last account step before your vault setup.</p>
+            <p className="text-sm font-medium text-[rgb(var(--foreground))]">{t('continueSetup')}</p>
+            <p className="text-xs text-[rgb(var(--muted))]">{t('lastAccount')}</p>
           </div>
         </div>
         <StepCreatePaidAccount email={restoredEmail} continuation="payment-return" onNext={handlePaidAccountComplete} accountReady={etebaseAccountReady} />
-        <Button onClick={() => router.push('/signup?recovery=payment')} className="w-full">Open payment recovery</Button>
+        <Button onClick={() => router.push('/signup?recovery=payment')} className="w-full">{t('openRecovery')}</Button>
       </div>
     )
   }
@@ -167,8 +172,8 @@ function SignupSuccessInner() {
         <div className="flex items-center gap-3 rounded-lg border border-success-500/20 bg-success-500/5 p-4">
           <CheckCircle className="h-5 w-5 text-success-500 shrink-0" />
           <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">Account session confirmed</p>
-            <p className="text-xs text-[rgb(var(--muted))]">One last step — set up your vault.</p>
+            <p className="text-sm font-medium text-[rgb(var(--foreground))]">{t('sessionConfirmed')}</p>
+            <p className="text-xs text-[rgb(var(--muted))]">{t('lastVault')}</p>
           </div>
         </div>
 
@@ -178,9 +183,9 @@ function SignupSuccessInner() {
         />
         {showReturnFallback && returnTo && (
           <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-[rgb(var(--foreground))]">
-            <p className="font-medium">Browser did not reopen the Android app automatically.</p>
+            <p className="font-medium">{t('notReopened')}</p>
             <a href={returnTo} className="mt-2 inline-flex font-medium text-[rgb(var(--primary-text))] underline">
-              Tap here to return to Android
+              {t('tapToReturn')}
             </a>
           </div>
         )}
@@ -198,18 +203,16 @@ function SignupSuccessInner() {
           <AlertTriangle className="h-12 w-12 text-amber-400" />
         </div>
         <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
-          Payment confirmation required
+          {t('confirmationRequired')}
         </h2>
         <p className="text-sm leading-relaxed text-[rgb(var(--muted))]">
-          This page can&apos;t tell whether your payment went through. Open payment recovery to
-          check your signup. If that doesn&apos;t work, go back to the tab where you signed up or
-          contact support. Don&apos;t start another payment.
+          {t('confirmationHint')}
         </p>
       </div>
       <Button onClick={() => router.push('/signup?recovery=payment')} className="w-full">
-        Open payment recovery
+        {t('openRecovery')}
       </Button>
-      <a href="mailto:support@silentsuite.io" className="block underline">Contact support</a>
+      <a href="mailto:support@silentsuite.io" className="block underline">{r('support')}</a>
     </div>
   )
 }
@@ -219,6 +222,7 @@ function SignupSuccessInner() {
 // ---------------------------------------------------------------------------
 
 export default function SignupSuccessPage() {
+  const t = useTranslations('SignupPayment')
   return (
     <>
       {/* Keep recovery disclosure mounted across every status and Suspense fallback. */}
@@ -227,7 +231,7 @@ export default function SignupSuccessPage() {
         fallback={
           <div className="max-w-md mx-auto flex flex-col items-center justify-center py-12">
             <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
-            <p className="mt-4 text-sm text-[rgb(var(--muted))]">Loading...</p>
+            <p className="mt-4 text-sm text-[rgb(var(--muted))]">{t('loading')}</p>
           </div>
         }
       >

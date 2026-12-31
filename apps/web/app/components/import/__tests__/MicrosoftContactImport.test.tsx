@@ -77,7 +77,7 @@ describe('Microsoft contact import: interrupt, retry, re-import', () => {
     ])
     expect(first[1]!.categories).toEqual(['Family'])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import 1 contacts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 contact' }))
     await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(1))
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' }))

@@ -21,6 +21,10 @@ const files = [
   pendingRoutePath,
   'apps/web/app/lib/annual-offer-presentation.ts',
   'apps/web/app/lib/public-analytics.ts',
+  'apps/web/messages/en.json',
+  'apps/web/messages/de.json',
+  'apps/web/messages/it.json',
+  'apps/web/messages/ru.json',
 ]
 
 function withSourceMutation(path, mutate, check) {
@@ -46,6 +50,19 @@ function withPendingMutation(from, to, check) {
 test('the public annual client, persistence, and authenticated UI stay compatible with the pinned closed v2 wire contract', () => {
   assert.doesNotThrow(() => checkAnnualBillingV2Contract())
 })
+
+for (const [name, path, from, to] of [
+  ['a fixed plan name in signup', signupPath, "p('planName', { plan: annualOfferDetails.customerClass })", "'Standard Plan'"],
+  ['a fixed amount in signup', signupPath, 'money(annualOfferDetails.annualAmountMinor)', 'money(3600)'],
+  ['a fixed price in a translated payment text', 'apps/web/messages/de.json', '"payCrypto": "{amount}', '"payCrypto": "36,00 €'],
+]) {
+  test(`rejects ${name}`, () => {
+    withSourceMutation(path, (source) => {
+      assert.ok(source.includes(from), 'mutation must change actual source')
+      return source.replace(from, to)
+    }, (root) => assert.throws(() => checkAnnualBillingV2Contract(root), /canonical offer|fixed price/))
+  })
+}
 
 for (const field of ['kind', 'firstChargeAmountMinor', 'firstChargeAt', 'autoRenew', 'renewalAmountMinor', 'refundWindowDays']) {
   test(`rejects signup terms that replace disclosure ${field} with fixed copy`, () => {

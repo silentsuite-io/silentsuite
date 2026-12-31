@@ -7,14 +7,12 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { usePlanningDisposition, usePlanningDuration, usePlanningEnabled } from '@/app/hooks/use-planning-enabled'
 import { isValidPlanningDuration, PLANNING_DURATION_MAX, PLANNING_DURATION_MIN, useExperimentalStore, type PlanningDisposition } from '@/app/stores/use-experimental-store'
 
-const PLANNING_CHOICES: Array<{ value: PlanningDisposition; label: string }> = [
-  { value: 'label', label: 'Keep it open and add the label \u201cScheduled\u201d' },
-  { value: 'complete', label: 'Mark it completed' },
-  { value: 'delete', label: 'Delete the task' },
-]
+const PLANNING_CHOICES = ['label', 'complete', 'delete'] as const satisfies readonly PlanningDisposition[]
 
 export function PlanningSetting() {
   const t = useTranslations('Experiments')
+  const p = useTranslations('PlanningOptions')
+  const text = useTranslations('SettingsTexts')
   const enabled = usePlanningEnabled()
   const disposition = usePlanningDisposition()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
@@ -28,7 +26,7 @@ export function PlanningSetting() {
     try {
       change()
     } catch {
-      setError('Could not save this setting. Check that browser storage is available and try again.')
+      setError(text('saveFailed'))
     }
   }
 
@@ -53,8 +51,8 @@ export function PlanningSetting() {
       {enabled && <PlanningDurationSetting disabled={disabled} save={save} fingerprint={fingerprint} />}
       {enabled && (
         <fieldset className="space-y-2">
-          <legend className="text-sm font-medium text-[rgb(var(--foreground))]">When a task is added to the calendar</legend>
-          {PLANNING_CHOICES.map(({ value, label }) => (
+          <legend className="text-sm font-medium text-[rgb(var(--foreground))]">{p('when')}</legend>
+          {PLANNING_CHOICES.map((value) => (
             <label key={value} className="flex items-center gap-2 text-sm text-[rgb(var(--foreground))]">
               <input
                 type="radio"
@@ -65,17 +63,15 @@ export function PlanningSetting() {
                 onChange={() => save(() => useExperimentalStore.getState().setPlanningDisposition(fingerprint!, value))}
                 className="accent-emerald-600"
               />
-              {label}
+              {p(value)}
             </label>
           ))}
           <p className="text-sm text-[rgb(var(--muted))]">
-            The task is only changed after the event is saved to the server. If you are offline, the event is saved for
-            later and the task is left as it is. Changes to the task sync to your other devices.
+            {p('after')}
           </p>
           {disposition === 'delete' && (
             <p role="note" className="text-sm text-[rgb(var(--foreground))]">
-              Deleting cannot be undone. The event keeps the task&rsquo;s title, notes, link, location and labels, but not
-              its list, priority, due date, progress or reminders.
+              {p('deleting')}
             </p>
           )}
         </fieldset>
@@ -92,6 +88,7 @@ function PlanningDurationSetting({ disabled, save, fingerprint }: {
   save: (change: () => void) => void
   fingerprint: string | null | undefined
 }) {
+  const p = useTranslations('PlanningOptions')
   const duration = usePlanningDuration()
   const isPreset = (DURATION_PRESETS as readonly number[]).includes(duration)
   // A saved length that is not a preset shows as Custom, also when settings load after the first render.
@@ -116,7 +113,7 @@ function PlanningDurationSetting({ disabled, save, fingerprint }: {
 
   return (
     <fieldset className="space-y-2">
-      <legend className="text-sm font-medium text-[rgb(var(--foreground))]">Event length</legend>
+      <legend className="text-sm font-medium text-[rgb(var(--foreground))]">{p('length')}</legend>
       {DURATION_PRESETS.map((minutes) => (
         <label key={minutes} className="flex items-center gap-2 text-sm text-[rgb(var(--foreground))]">
           <input
@@ -127,7 +124,7 @@ function PlanningDurationSetting({ disabled, save, fingerprint }: {
             onChange={() => choosePreset(minutes)}
             className="accent-emerald-600"
           />
-          {minutes} minutes
+          {p('minutes', { count: minutes })}
         </label>
       ))}
       <div className="flex flex-wrap items-center gap-2 text-sm text-[rgb(var(--foreground))]">
@@ -143,7 +140,7 @@ function PlanningDurationSetting({ disabled, save, fingerprint }: {
             }}
             className="accent-emerald-600"
           />
-          Custom
+          {p('custom')}
         </label>
         {custom && (
           <>
@@ -157,18 +154,18 @@ function PlanningDurationSetting({ disabled, save, fingerprint }: {
               value={customText ?? String(duration)}
               disabled={disabled}
               onChange={(e) => saveCustom(e.target.value)}
-              aria-label="Custom event length in minutes"
+              aria-label={p('customLabel')}
               aria-invalid={invalid}
               aria-describedby={invalid ? 'planning-duration-error' : undefined}
               className="w-24 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-2 py-1 text-sm"
             />
-            <span className="text-[rgb(var(--muted))]">minutes</span>
+            <span className="text-[rgb(var(--muted))]">{p('minutesUnit')}</span>
           </>
         )}
       </div>
       {custom && invalid && (
         <p id="planning-duration-error" role="alert" className="text-sm text-[rgb(var(--foreground))]">
-          Enter a whole number of minutes from {PLANNING_DURATION_MIN} to {PLANNING_DURATION_MAX}. The last valid length is kept until then.
+          {p('invalid', { min: PLANNING_DURATION_MIN, max: PLANNING_DURATION_MAX })}
         </p>
       )}
     </fieldset>

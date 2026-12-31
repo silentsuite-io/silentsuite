@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => {
     holidayCountry: null as string | null,
     holidayRegion: null as string | null,
     timeFormat: '24h' as const,
+    syncedPreferenceUpdatedAt: { timeFormat: 0 },
     defaultTimezone: 'UTC',
     firstDayOfWeek: 'monday' as const,
     dayStartHour: 7,
@@ -194,6 +195,7 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.preferencesState.hapticFeedback = true
+  mocks.preferencesState.syncedPreferenceUpdatedAt = { timeFormat: 0 }
   mocks.latestConfig = undefined
   mocks.projectedSegment = true
   mocks.calendarState.currentView = 'week'
@@ -227,7 +229,8 @@ function renderGestureHarness(
     endDate: new Date(Date.UTC(2026, 6, 13, 10, 0)),
     ...overrides,
   })
-  const rendered = render(<StrictMode><CalendarGrid events={[gestureEvent]} onEventClick={onEventClick} /></StrictMode>)
+  const onSlotClick = vi.fn()
+  const rendered = render(<StrictMode><CalendarGrid onSlotClick={onSlotClick} events={[gestureEvent]} onEventClick={onEventClick} /></StrictMode>)
   const target = screen.getByTestId('projected-segment')
   const eventElement = screen.getByTestId('projected-event')
   const grid = screen.getByTestId('time-grid')
@@ -240,7 +243,7 @@ function renderGestureHarness(
   vi.spyOn(calendarWrapper, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 1600))
   Object.defineProperty(grid, 'scrollHeight', { configurable: true, value: 1600 })
   Object.defineProperty(grid, 'scrollTop', { configurable: true, value: 0, writable: true })
-  return { ...rendered, target, eventElement, grid }
+  return { ...rendered, target, eventElement, grid, onSlotClick }
 }
 
 /** Schedule-X puts the id it was given for an event on that event's element. */
@@ -305,6 +308,7 @@ describe('CalendarGrid timed-event integration', () => {
 
   it('keeps Schedule-X on en-US with the 12-hour preference so event chips show AM/PM in German', () => {
     mocks.preferencesState.timeFormat = '12h'
+    mocks.preferencesState.syncedPreferenceUpdatedAt = { timeFormat: 1 }
     mocks.setLocale('en-US')
     render(
       <NextIntlClientProvider locale="de" messages={deMessages}>
@@ -551,6 +555,23 @@ describe('CalendarGrid timed-event integration', () => {
     } finally {
       birthdayGrid.managed = []
     }
+  })
+
+  it.each(['move', 'resize', 'draw'])('drops an unfinished %s on release outside and accepts the next click', kind => {
+    const { target, grid, onSlotClick } = renderGestureHarness(false)
+    const start = kind === 'draw' ? grid : target
+    fireEvent.mouseDown(start, { button: 0, clientX: 20, clientY: kind === 'resize' ? 296 : 200 })
+    fireEvent.mouseMove(grid, { buttons: 1, clientX: 20, clientY: 360 })
+    fireEvent.mouseUp(document.body)
+    fireEvent.mouseMove(grid, { clientX: 25, clientY: 460 })
+    fireEvent.mouseUp(grid, { clientX: 25, clientY: 460 })
+    expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
+    expect(onSlotClick).not.toHaveBeenCalled()
+    expect(document.body.className).not.toMatch(/is-drag-/)
+    fireEvent.mouseDown(grid, { button: 0, clientX: 25, clientY: 500 })
+    fireEvent.mouseUp(grid, { clientX: 25, clientY: 500 })
+    act(() => mocks.latestConfig?.callbacks.onClickDateTime(Temporal.ZonedDateTime.from('2026-07-13T12:00Z[UTC]')))
+    expect(onSlotClick).toHaveBeenCalledOnce()
   })
 
   it('proves the unguarded mouse-move path activates, cancels, and completes', () => {

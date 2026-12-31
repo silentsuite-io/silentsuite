@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ user: null as any, request: vi.fn() }))
@@ -22,7 +23,7 @@ beforeEach(() => {
 
 describe('Change email button', () => {
   it('appears for a hosted account without any opt-in, and not for self-hosted accounts', () => {
-    const { rerender } = render(<ChangeLoginEmail />)
+    const { rerender } = renderWithIntl(<ChangeLoginEmail />)
     expect(screen.getByRole('button', { name: 'Change email' })).toBeInTheDocument()
     localStorage.setItem('silentsuite-server-url', 'https://own.example.test')
     rerender(<ChangeLoginEmail />)
@@ -40,7 +41,7 @@ describe('Change email button', () => {
     ['rejected', /could not deliver email to that address/],
   ])('sends the new email and password and shows %s', async (result, text) => {
     mocks.request.mockResolvedValueOnce(result)
-    render(<ChangeLoginEmail />)
+    renderWithIntl(<ChangeLoginEmail />)
     fireEvent.click(screen.getByRole('button', { name: 'Change email' }))
     expect(screen.getByText(/Phones and the desktop Bridge that are signed in keep syncing\. They keep showing your old email\. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account\./)).toBeInTheDocument()
     expect(screen.getByText(/Card receipts/)).toBeInTheDocument()
@@ -57,7 +58,7 @@ describe('Change email button', () => {
     [{ kind: 'unreachable' }, "Couldn't reach the server. Check your connection and try again."],
   ])('a refused or unanswered password check (%o) does not blame the password', async (reauth, text) => {
     mocks.request.mockResolvedValueOnce({ reauth })
-    render(<NextIntlClientProvider locale="en" messages={en}><ChangeLoginEmail /></NextIntlClientProvider>)
+    renderWithIntl(<NextIntlClientProvider locale="en" messages={en}><ChangeLoginEmail /></NextIntlClientProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Change email' }))
     fireEvent.change(screen.getByLabelText('New email'), { target: { value: 'new@example.test' } })
     fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'pw' } })
@@ -69,7 +70,7 @@ describe('Change email button', () => {
 
   it('Close clears an entered 2FA code and its method, so reopening starts at the app code', async () => {
     mocks.request.mockResolvedValue({ mfa: { kind: 'required' } })
-    render(<NextIntlClientProvider locale="en" messages={en}><ChangeLoginEmail /></NextIntlClientProvider>)
+    renderWithIntl(<NextIntlClientProvider locale="en" messages={en}><ChangeLoginEmail /></NextIntlClientProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Change email' }))
     fireEvent.change(screen.getByLabelText('New email'), { target: { value: 'new@example.test' } })
     fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'pw' } })
@@ -92,7 +93,7 @@ describe('Change email button', () => {
     mocks.request
       .mockResolvedValueOnce({ mfa: { kind: 'required', methods: ['totp'] } })
       .mockResolvedValueOnce({ mfa: { kind: 'invalid' } })
-    render(<NextIntlClientProvider locale="en" messages={en}><ChangeLoginEmail /></NextIntlClientProvider>)
+    renderWithIntl(<NextIntlClientProvider locale="en" messages={en}><ChangeLoginEmail /></NextIntlClientProvider>)
     fireEvent.click(screen.getByRole('button', { name: 'Change email' }))
     fireEvent.change(screen.getByLabelText('New email'), { target: { value: 'new@example.test' } })
     fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'pw' } })

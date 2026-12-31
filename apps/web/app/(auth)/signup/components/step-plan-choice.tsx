@@ -1,8 +1,9 @@
 'use client'
 
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { ArrowLeft, Check } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
+import { wholeEuros } from '@/app/lib/annual-offer-presentation'
 
 function Features({ items }: { items: string[] }) {
   return (
@@ -37,6 +38,7 @@ export function StepPlanChoice({ busy, freeLocked, error, price, onFree, onPremi
   onCancelSelection?: () => void
 }) {
   const t = useTranslations('SignupSteps')
+  const locale = useLocale()
   // Keep the features in sync with public pricing.
   const freeFeatures = [t('collections'), t('notebook'), t('accept'), t('bridge'), t('importExport')]
   const premiumFeatures = [t('more'), t('share'), t('external'), t('calendars'), t('birthday')]
@@ -48,7 +50,7 @@ export function StepPlanChoice({ busy, freeLocked, error, price, onFree, onPremi
       <div className="grid gap-4 lg:grid-cols-2">
         <section aria-labelledby="signup-plan-free" className={`${card} border-[rgb(var(--border))]`}>
           <h3 id="signup-plan-free" className="text-lg font-semibold text-[rgb(var(--foreground))]">Free</h3>
-          <p className="mb-4 mt-2 flex h-10 items-end gap-1.5"><span className={amount}>€0</span><span className="pb-1 text-sm text-[rgb(var(--muted))]">{t('unlimited')}</span></p>
+          <p className="mb-4 mt-2 flex h-10 items-end gap-1.5"><span className={amount}>{wholeEuros(0, 'EUR', locale)}</span><span className="pb-1 text-sm text-[rgb(var(--muted))]">{t('unlimited')}</span></p>
           <Button type="button" variant="outline" className="w-full" disabled={busy || freeLocked} onClick={onFree}>{t('free')}</Button>
           {freeLocked && <p role="status" className="mt-3 text-sm">{t('locked')}</p>}
           {freeLocked && onCancelSelection && <Button type="button" variant="outline" className="mt-3 w-full" disabled={busy} onClick={onCancelSelection}>{t('cancel')}</Button>}

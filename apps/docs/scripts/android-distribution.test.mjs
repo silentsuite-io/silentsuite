@@ -17,6 +17,7 @@ const appLogoNotices = read(resolve(docsRoot, 'app-logo-notices.md'))
 const hostedGettingStarted = read(resolve(docsRoot, 'user-guide/getting-started.md'))
 const hostedGuideIndex = read(resolve(docsRoot, 'user-guide/index.md'))
 const rootReadme = read(resolve(repoRoot, 'README.md'))
+const { MobilePage, DesktopPage } = JSON.parse(read(resolve(repoRoot, 'apps/web/messages/en.json')))
 const settingsMobile = read(resolve(repoRoot, 'apps/web/app/(app)/settings/mobile/page.tsx'))
 const settingsDesktop = read(resolve(repoRoot, 'apps/web/app/(app)/settings/desktop/page.tsx'))
 const themeCss = read(resolve(docsRoot, '.vitepress/theme/custom.css'))
@@ -287,8 +288,13 @@ test('current docs and Settings expose iOS only as unsupported roadmap work', ()
   assert.match(hostedIos, /## Planned/)
   assert.match(hostedIos, /scope and timing haven't been decided/)
   assert.match(hostedIos, /does not support iOS native sync yet/)
-  assert.match(settingsMobile, /Native app planned/)
-  assert.match(settingsMobile, /iOS isn&apos;t supported yet, and the app&apos;s scope and timing haven&apos;t been decided\./)
+  assert.ok(settingsMobile.includes("useTranslations('MobilePage')"))
+  assert.ok(settingsMobile.includes("t('planned')"))
+  assert.ok(settingsMobile.includes("t('ios')"))
+  assert.equal(MobilePage.planned, 'Native app planned')
+  assert.equal(MobilePage.ios, "iOS isn't supported yet, and the app's scope and timing haven't been decided.")
+  const mobileCopy = Object.values(MobilePage).join('\n')
+  assert.doesNotMatch(mobileCopy, /coming soon/i)
   assert.doesNotMatch(settingsMobile, /coming soon/i)
 
   for (const path of inventory) {
@@ -299,6 +305,7 @@ test('current docs and Settings expose iOS only as unsupported roadmap work', ()
   }
   for (const pattern of falseIosAvailabilityPatterns) {
     assert.doesNotMatch(settingsMobile, pattern, 'Settings → Mobile')
+    assert.doesNotMatch(mobileCopy, pattern, 'MobilePage messages')
   }
 })
 
@@ -331,6 +338,7 @@ test('Bridge runtime guidance is limited to supported desktop integrations', () 
     bridgeDashboard,
     bridgePackage,
     settingsDesktop,
+    Object.values(DesktopPage).join('\n'),
     selfHostSuccess,
   ]) {
     assert.doesNotMatch(source, /iOS|iPadOS|DAVx(?:5|&#8309;).*Android/i)
@@ -340,7 +348,9 @@ test('Bridge runtime guidance is limited to supported desktop integrations', () 
   assert.match(bridgeAuthBrowser, /Apple Calendar &amp; Contacts \(macOS\)/)
   assert.match(bridgeDashboard, /Apple \(macOS\)/)
   assert.match(bridgePackage, /supported desktop integrations/)
-  assert.match(settingsDesktop, /supported desktop clients/)
+  assert.ok(settingsDesktop.includes("useTranslations('DesktopPage')"))
+  assert.ok(settingsDesktop.includes("t('intro')"))
+  assert.match(DesktopPage.intro, /supported desktop clients/)
   assert.match(selfHostSuccess, /supported desktop client through the local bridge/)
   assert.equal(existsSync(resolve(docsRoot, 'user-guide/apps/other.md')), false)
   assert.doesNotMatch(docsConfig, /user-guide\/apps\/other/)

@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useGuidePicker } from './GuidePicker'
 import { useState } from 'react'
 import { CollectionColorPicker, PRESET_COLORS } from '../CollectionColorPicker'
@@ -16,7 +17,7 @@ interface ImportListSelectorProps {
   selectedId: string
   onSelect: (id: string) => void
   onCreateNew: (name: string, color: string) => void | Promise<void>
-  label: string
+  kind: 'calendar' | 'tasks' | 'contacts'
 }
 
 export default function ImportListSelector({
@@ -24,9 +25,11 @@ export default function ImportListSelector({
   selectedId,
   onSelect,
   onCreateNew,
-  label,
+  kind,
 }: ImportListSelectorProps) {
   const picker = useGuidePicker()
+  const text = useTranslations('GuidePicker')
+  const f = useTranslations('ImportForms')
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState(() => {
@@ -45,7 +48,7 @@ export default function ImportListSelector({
   return (
     <div className="space-y-2">
       <label className="text-xs font-medium text-[rgb(var(--muted))]">
-        {picker?.('calendar') ?? `Import into ${label}`}
+        {picker ? picker('calendar') : f('into', { kind })}
       </label>
 
       <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
@@ -78,7 +81,7 @@ export default function ImportListSelector({
             className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))]/50 hover:text-[rgb(var(--foreground))]"
           >
             <Plus className="h-3 w-3" />
-            <span>{picker?.('newCalendar') ?? 'Create new'}</span>
+            <span>{picker ? picker('newCalendar') : f('createNew')}</span>
           </button>
         ) : (
           <div className="space-y-2 rounded-md bg-[rgb(var(--surface))] p-3">
@@ -90,7 +93,7 @@ export default function ImportListSelector({
                 if (e.key === 'Enter') handleCreate()
                 if (e.key === 'Escape') setShowCreate(false)
               }}
-              placeholder={picker?.('calendarName') ?? `New ${label.toLowerCase()} name`}
+              placeholder={picker ? picker('calendarName') : f('newName', { kind })}
               autoFocus
               className="w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 py-1.5 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:border-[rgb(var(--focus-ring))] focus:outline-none"
             />
@@ -102,14 +105,14 @@ export default function ImportListSelector({
                 disabled={!newName.trim()}
                 className="rounded-md bg-[rgb(var(--primary-strong))] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[rgb(var(--primary-strong-hover))] disabled:opacity-50"
               >
-                {picker?.('create') ?? 'Create'}
+                {text('create')}
               </button>
               <button
                 type="button"
                 onClick={() => setShowCreate(false)}
                 className="text-xs text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))]"
               >
-                {picker?.('cancel') ?? 'Cancel'}
+                {text('cancel')}
               </button>
             </div>
           </div>

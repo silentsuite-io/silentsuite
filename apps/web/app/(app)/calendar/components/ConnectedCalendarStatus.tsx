@@ -11,7 +11,7 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import type { TemporalValue } from '@silentsuite/core'
 import { formatLocale } from '@/app/lib/date'
-import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 
 function display(value: string | TemporalValue | null, empty: string) {
   if (value === null) return empty
@@ -84,7 +84,7 @@ export function ConnectedCalendarStatus() {
   const t = useTranslations('CalendarViewsConnected')
   const details = useTranslations('CollectionDetails')
   const locale = useLocale()
-  const hour12 = usePreferencesStore((s) => s.timeFormat) !== '24h'
+  const hour12 = useTimeFormat() !== '24h'
   const { calendars, proposals, events, unrestoredDrafts, unavailable } = useConnectedCalendars()
   if (!calendars.length && !unavailable) return null
   return <section aria-label={t('label')} className="space-y-1 px-1 text-sm">
