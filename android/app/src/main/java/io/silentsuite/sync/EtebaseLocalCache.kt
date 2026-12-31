@@ -301,6 +301,16 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         }
     }
 
+    internal fun uploadAttempts(colUid: String, generation: String?): List<String> {
+        require(isUid(colUid))
+        val dir = File(pendingCreatesDir, colUid)
+        if (!dir.exists()) return emptyList()
+        val prefix = sha256Hex(generation.orEmpty()) + "."
+        val names = dir.list() ?: throw java.io.IOException("Cannot list upload attempts")
+        return names.filter { it.startsWith(prefix) && it.endsWith(".attempt") }
+            .map { it.removePrefix(prefix).removeSuffix(".attempt").also { uid -> require(isUid(uid)) } }
+    }
+
     internal fun uploadAttempt(colUid: String, itemUid: String, generation: String?): File {
         require(isUid(colUid) && isUid(itemUid))
         return File(File(pendingCreatesDir, colUid), sha256Hex(generation.orEmpty()) + ".$itemUid.attempt")

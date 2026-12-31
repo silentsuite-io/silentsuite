@@ -193,6 +193,7 @@ internal object RustSync {
                     22 -> item(second).let { stored ->
                         if (stored.item.isDeleted) throw PendingConflict()
                         row(first).captureUpload(stored.item.uid)?.let {
+                            sync.writes.remember(stored.item.uid, it.claim)
                             stored.fill(it.content)
                             // Rust keeps the claim for the whole run, so do not keep its content too.
                             val uid = stored.item.uid

@@ -131,7 +131,7 @@ class LocalContact : AndroidContact, LocalAddress {
         addressBook.provider?.update(rawContactSyncURI(), values, null, null)
     }
 
-    override fun captureUpload(itemUid: String): UploadSnapshot? {
+    override fun captureUpload(itemUid: String, resume: String?): UploadSnapshot? {
         val rowId = requireNotNull(id)
         val guard = markerUpload(
             addressBook.requireProvider(), addressBook.rawContactsSyncUri(),
@@ -140,11 +140,11 @@ class LocalContact : AndroidContact, LocalAddress {
             COLUMN_UPLOAD, RawContacts.DIRTY, AndroidContact.COLUMN_ETAG,
             allowLegacyContactHash = true,
         ) { ContactsStorageException("The contacts provider rejected the upload guard") }
-        val marker = guard.claim() ?: return null
+        val marker = guard.claim(resume) ?: return null
         val fresh = addressBook.findContactByID(rowId) as LocalContact
         val content = fresh.content
         val cleanValues = ContentValues(1).apply { put(COLUMN_CATEGORIES, CATEGORIES_CERTIFIED) }
-        return UploadSnapshot(content, { fresh.hasPendingUpload() }) { etag -> guard.acknowledge(marker, etag, cleanValues) }
+        return UploadSnapshot(content, { fresh.hasPendingUpload() }, marker) { etag -> guard.acknowledge(marker, etag, cleanValues) }
     }
 
     internal fun hasPendingUpload(): Boolean =

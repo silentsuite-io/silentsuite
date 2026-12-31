@@ -50,7 +50,12 @@ internal class ConditionalUploads(
     private val lookup: (String) -> LocalResource<*>?,
 ) {
     private data class Base(val row: String, val provider: String?, val saved: String?)
-    private data class Attempt(val base: Base, val revision: String, val deleted: Boolean)
+    private data class Attempt(val base: Base, val revision: String, val deleted: Boolean, val claim: String?)
+    private val claims = mutableMapOf<String, String>()
+    fun remember(uid: String, claim: String?) {
+        claims[uid] = requireNotNull(claim)
+    }
+
     private val prepared = mutableMapOf<String, Base>()
     private fun file(uid: String) = cache.uploadAttempt(collection, uid, generation)
 
@@ -59,7 +64,10 @@ internal class ConditionalUploads(
         if (!path.exists()) return null
         return DataInputStream(path.inputStream()).use {
             val base = Base(it.readUTF(), it.readUTF().ifEmpty { null }, it.readUTF().ifEmpty { null })
-            val attempt = Attempt(base, it.readUTF(), it.readBoolean())
+            val revision = it.readUTF()
+            val deleted = it.readBoolean()
+            // Older attempts have no proof for local acknowledgement.
+            val attempt = Attempt(base, revision, deleted, if (it.available() > 0) it.readUTF().ifEmpty { null } else null)
             if (it.read() != -1) throw PendingConflict()
             attempt
         }
@@ -76,6 +84,7 @@ internal class ConditionalUploads(
             out.writeUTF(attempt.base.saved.orEmpty())
             out.writeUTF(attempt.revision)
             out.writeBoolean(attempt.deleted)
+            out.writeUTF(attempt.claim.orEmpty())
             stream.fd.sync()
         }
         Os.rename(tmp.path, path.path)
@@ -88,18 +97,48 @@ internal class ConditionalUploads(
         if (!path.delete() && path.exists()) throw IOException("Cannot retire confirmed upload")
     }
 
-    // Check outstanding attempts before either engine selects its next batch. A
-    // persistent conflict must not prevent unrelated rows from reaching the server.
-    fun waiting(uid: String?): Boolean {
-        if (uid == null) return false
-        if (uid in held) return true
-        if (!file(uid).exists()) return false
-        return try {
-            load(uid)
-            false
-        } catch (_: PendingConflict) {
-            held += uid
-            true
+    fun waiting(uid: String?) = uid != null && uid in held
+
+    /** Run before either engine selects its first batch, including rows already acknowledged. */
+    fun recover(deleted: () -> List<LocalResource<*>>, confirmed: (Item) -> Unit) {
+        val tombstones by lazy { deleted().associateBy { it.fileName } }
+        for (uid in cache.uploadAttempts(collection, generation)) {
+            SystemSyncPolicy.checkRun()
+            try {
+                val attempt = read(uid) ?: continue
+                val row = lookup(uid)
+                if (row == null) {
+                    // The process may have stopped between deleting the tombstone and
+                    // retiring the attempt. A missing row alone proves nothing.
+                    val remote = items.fetch(uid)
+                    if (!attempt.deleted || !remote.isDeleted || remote.uid != uid ||
+                        !remote.verify() || remote.etag != attempt.revision) throw PendingConflict()
+                    confirmed(remote)
+                } else {
+                    if (row.key() != attempt.base.row) throw PendingConflict()
+                    if (row.providerRevision() != attempt.revision) {
+                        val current = load(uid) ?: continue
+                        if (current.item.etag != attempt.revision) continue
+                        if (attempt.deleted) {
+                            if (tombstones[uid]?.key() != row.key()) throw PendingConflict()
+                            confirmed(current.item)
+                            row.deleteConfirmed()
+                        } else {
+                            // A later edit or deletion is a new intent. Leave the proof in
+                            // place so the ordinary upload can use our accepted revision.
+                            val claim = attempt.claim ?: continue
+                            val snapshot = row.captureUpload(uid, claim) ?: continue
+                            if (row is LocalGroup && snapshot.content != current.content) continue
+                            confirmed(current.item)
+                            if (!snapshot.acknowledge(attempt.revision)) continue
+                        }
+                    }
+                }
+                synchronized(cache) { cache.pendingCreateRemove(collection, uid) }
+                retire(uid)
+            } catch (_: PendingConflict) {
+                held += uid
+            }
         }
     }
 
@@ -154,7 +193,7 @@ internal class ConditionalUploads(
                 Base(row.key(), null, null)
             }
             if (row.key() != base.row || row.providerRevision() != base.provider) throw PendingConflict()
-            write(file(uid), Attempt(base, item.etag, item.isDeleted))
+            write(file(uid), Attempt(base, item.etag, item.isDeleted, claims.remove(uid)))
         }
         SystemSyncPolicy.checkRun()
         try {

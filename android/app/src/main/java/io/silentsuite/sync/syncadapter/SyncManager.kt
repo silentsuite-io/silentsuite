@@ -229,6 +229,16 @@ constructor(protected val context: Context, protected val account: Account, prot
             blocked = synchronized(etebaseLocalCache) { etebaseLocalCache.failedItems(cachedCollection.col.uid) }
             unresolved.clear()
             unresolved.addAll(blocked)
+            if (!discardsLocalChanges()) {
+                conditional.recover({ localCollection!!.findDeleted() }) { item ->
+                    synchronized(etebaseLocalCache) { cacheUpload(item) }
+                    uploaded.record {
+                        item to UploadedChange(item.uid, if (item.isDeleted) null else item.contentString, UploadBase.Unknown)
+                    }
+                }
+                uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
+                uploaded = CalendarUploadReport(serviceType)
+            }
             val rebuild = replayFromStart(sharedToken)
             firstDownload = sharedToken == null || rebuild
             retryOnly = retryingItems && !rebuild
@@ -737,6 +747,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 Logger.log.warning("Failed preparing local ${resourceType(local)} resource")
                 throw e
             } ?: continue
+            conditional.remember(item.uid, upload.claim)
             item.setContent(upload.content)
             result += PushItem(item, upload, base)
 

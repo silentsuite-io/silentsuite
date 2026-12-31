@@ -132,7 +132,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
         return values
     }
 
-    override fun captureUpload(itemUid: String): UploadSnapshot? {
+    override fun captureUpload(itemUid: String, resume: String?): UploadSnapshot? {
         val rowId = requireNotNull(id)
         val book = addressBook as LocalAddressBook
         val provider = book.requireProvider()
@@ -162,7 +162,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
             failure = rejected,
         )
         val original = book.admitGroupUpload(guard) ?: return null
-        if (!original.dirty)
+        if (!original.dirty || (resume != null && original.version.toString() != resume))
             return null
         val fresh = book.findGroupById(rowId)
         val content = fresh.content
@@ -170,7 +170,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
         return UploadSnapshot(content, {
             val now = guard.current()
             now?.dirty == true || (now != null && fresh.hasPendingMemberships()) || book.isGroupDeleted(rowId)
-        }) { etag ->
+        }, original.version.toString()) { etag ->
             // Write the accepted membership baseline before settling the group row. A failed cache write
             // leaves the group dirty. This writes only Data rows.
             if (guard.current() != null)

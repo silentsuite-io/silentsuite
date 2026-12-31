@@ -305,7 +305,7 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
             data.sequence = sequence + 1
     }
 
-    override fun captureUpload(itemUid: String): UploadSnapshot? {
+    override fun captureUpload(itemUid: String, resume: String?): UploadSnapshot? {
         val rowId = requireNotNull(id)
         val localCalendar = calendar as LocalCalendar
         val guard = markerUpload(
@@ -315,12 +315,12 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
             arrayOf(rowId.toString(), calendar.id.toString(), itemUid),
             COLUMN_UPLOAD, Events.DIRTY, COLUMN_ETAG,
         ) { CalendarStorageException("The calendar provider rejected the upload guard") }
-        val marker = guard.claim() ?: return null
+        val marker = guard.claim(resume) ?: return null
         val fresh = localCalendar.findById(rowId)
         fresh.prepareOutgoingSequence()
         val content = fresh.content
         val cleanValues = ContentValues(1).apply { put(COLUMN_SEQUENCE, fresh.event?.sequence) }
-        return UploadSnapshot(content, { localCalendar.hasPendingUpload(rowId) }) { etag -> guard.acknowledge(marker, etag, cleanValues) }
+        return UploadSnapshot(content, { localCalendar.hasPendingUpload(rowId) }, marker) { etag -> guard.acknowledge(marker, etag, cleanValues) }
     }
 
     override fun clearDirty(eTag: String?) {

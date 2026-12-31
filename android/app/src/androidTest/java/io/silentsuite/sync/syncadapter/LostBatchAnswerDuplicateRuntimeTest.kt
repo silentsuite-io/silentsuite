@@ -757,7 +757,9 @@ class LostBatchAnswerDuplicateRuntimeTest {
         fake.loseAnswer("POST", batchOf(remote.uid))
         assertEquals("the lost answer fails the run", SyncManager.ProviderOutcome.FAILURE, sync(account, local))
         assertEquals("the scripted loss was used", 0, fake.pendingAnswers())
+        val sent = fake.uploadSizes.size
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, sync(account, local))
+        assertEquals("finish the accepted edit without sending a second revision", sent, fake.uploadSizes.size)
 
         assertEquals("still the one original item", listOf(itemUid), liveServerItems(remote))
         assertEquals("one local event: ${localRows(local)}", 1, localRows(local).size)

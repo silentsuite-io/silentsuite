@@ -16,6 +16,7 @@ import java.util.UUID
 class UploadSnapshot(
     val content: String,
     val isPending: () -> Boolean,
+    val claim: String? = null,
     val acknowledge: (String) -> Boolean,
 )
 
@@ -37,7 +38,7 @@ interface LocalResource<in TData: Any> {
     fun prepareForUpload(fileName: String, uid: String)
 
     /** Claim the current live row and read its payload for this specific item. */
-    fun captureUpload(itemUid: String): UploadSnapshot?
+    fun captureUpload(itemUid: String, resume: String? = null): UploadSnapshot?
 
     fun clearDirty(eTag: String?)
 
@@ -71,8 +72,11 @@ internal class MarkerUpload<T>(
     private val failure: () -> Exception,
     private val allowLegacyContactHash: Boolean = false,
 ) {
-    fun claim(): String? {
+    fun claim(resume: String? = null): String? {
         val before = read() ?: return null
+        if (resume != null) return resume.takeIf {
+            it.startsWith(UPLOAD_MARKER_PREFIX) && it == before.marker && !before.dirty
+        }
         if (!isPendingUpload(before.dirty, before.marker))
             return null
         val previous = before.marker

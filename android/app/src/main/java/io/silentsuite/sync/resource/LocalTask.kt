@@ -155,7 +155,7 @@ class LocalTask : AndroidTask, LocalResource<Task> {
         id = ContentUris.parseId(requireNotNull(batch.getResult(index)?.uri))
     }
 
-    override fun captureUpload(itemUid: String): UploadSnapshot? {
+    override fun captureUpload(itemUid: String, resume: String?): UploadSnapshot? {
         val rowId = requireNotNull(id)
         // The guard selects the row by _id on the task-list URI, not on taskSyncURI(): the task
         // provider bundled with Tasks.org joins a task-id URI and a selection without a space
@@ -166,13 +166,13 @@ class LocalTask : AndroidTask, LocalResource<Task> {
             arrayOf(rowId.toString(), taskList.id.toString(), itemUid),
             COLUMN_UPLOAD, Tasks._DIRTY, COLUMN_ETAG,
         ) { CalendarStorageException("The task provider rejected the upload guard") }
-        val marker = guard.claim() ?: return null
+        val marker = guard.claim(resume) ?: return null
         val fresh = (taskList as LocalTaskList).findById(rowId)
         val data = requireNotNull(fresh.task)
         data.sequence = (data.sequence ?: -1) + 1
         val content = fresh.content
         val cleanValues = ContentValues(1).apply { put(COLUMN_SEQUENCE, data.sequence) }
-        return UploadSnapshot(content, { (taskList as LocalTaskList).hasPendingChange(rowId) }) { etag -> guard.acknowledge(marker, etag, cleanValues) }
+        return UploadSnapshot(content, { (taskList as LocalTaskList).hasPendingChange(rowId) }, marker) { etag -> guard.acknowledge(marker, etag, cleanValues) }
     }
 
     override fun clearDirty(eTag: String?) {
