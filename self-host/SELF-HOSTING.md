@@ -32,7 +32,9 @@ You provide your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) to
 | Service | Image | Role |
 |---------|-------|------|
 | **SilentSuite Server** | The repository in `server-image.json`, pinned to the immutable OCI index digest of the release you installed | Sync server (Etebase protocol). All data is E2E encrypted. |
-| **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Database for encrypted sync data and user accounts. Existing installations keep the digest in their installed Compose file. |
+| **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Stores user accounts, encrypted keys, item metadata and revision history. Existing installations keep the digest in their installed Compose file. |
+
+Back up both volumes together. A complete restore requires the PostgreSQL database and the encrypted item files in `/data/media` on the server data volume. Keep `/data/secret.txt` too. The server uses it for sign-in and rate limiting.
 
 ## Prerequisites
 
@@ -451,18 +453,28 @@ URL, add `,docker-gateway` to that line and run
 knows the entry; an older image ignores it and keeps trusting only the other
 addresses.
 
-### Traefik (Docker labels)
+### Traefik in Docker
+
+When the installer asks for the proxy network name, enter the name of the existing Docker network that Traefik uses. The installer connects the server to it. Keep the loopback port mapping and the generated override unchanged so you can use `update.sh`.
+
+Enable Traefik's file provider and save this route in the dynamic configuration directory it watches. Replace the hostname and use the certificate resolver you configured in Traefik.
 
 ```yaml
-# Add these labels to the server service in docker-compose.yml
-labels:
-  - "traefik.enable=true"
-  - "traefik.http.routers.silentsuite.rule=Host(`sync.example.com`)"
-  - "traefik.http.routers.silentsuite.tls.certresolver=letsencrypt"
-  - "traefik.http.services.silentsuite.loadbalancer.server.port=3735"
+http:
+  routers:
+    silentsuite:
+      rule: "Host(`sync.example.com`)"
+      service: silentsuite
+      tls:
+        certResolver: letsencrypt
+  services:
+    silentsuite:
+      loadBalancer:
+        servers:
+          - url: "http://silentsuite-server:3735"
 ```
 
-> If Traefik runs in Docker, replace the `ports:` mapping with `expose: ["3735"]` and ensure Traefik shares the `silentsuite` Docker network. Also set `TRUSTED_PROXY_IPS` in `.env` to the Traefik container's exact IP so only that proxy can set `X-Forwarded-*` headers.
+Add the exact IP of the Traefik container on that network to `TRUSTED_PROXY_IPS` in `.env`. Run `docker compose up -d --force-recreate server` and check that your HTTPS address responds. If you already added labels to the server, follow [Upgrading to a new version](#upgrading-to-a-new-version) to restore the original files.
 
 ### Cloudflare Tunnel
 
@@ -477,7 +489,7 @@ Use the domain you gave the installer; it must be on your Cloudflare account. `c
 
 ### NetBird
 
-NetBird can either publish the server through its own reverse proxy, or act as the private network for one of the proxies above. Three things matter. If the proxy connects over the tunnel (NetBird's proxy, or your proxy on another machine), the default `127.0.0.1` port mapping can't be reached. Replace it with the host's NetBird IP, never all interfaces. The proxy must pass the original `Host` header. And `TRUSTED_PROXY_IPS` must contain the exact address the proxy connects from. The full guide, including Cloud versus self-hosted NetBird and troubleshooting, is at [docs.silentsuite.io/self-hosting/netbird](https://docs.silentsuite.io/self-hosting/netbird).
+NetBird can either publish the server through its own reverse proxy, or act as the private network for one of the proxies above. Three things matter. If the proxy connects over the tunnel (NetBird's proxy, or your proxy on another machine), the default `127.0.0.1` port mapping can't be reached. Replace it with the host's NetBird IP, never all interfaces. This edit requires [extra steps before upgrading](#upgrading-to-a-new-version). The proxy must pass the original `Host` header. And `TRUSTED_PROXY_IPS` must contain the exact address the proxy connects from. The full guide, including Cloud versus self-hosted NetBird and troubleshooting, is at [docs.silentsuite.io/self-hosting/netbird](https://docs.silentsuite.io/self-hosting/netbird).
 
 ### Recommended Security Headers
 
@@ -570,6 +582,14 @@ Docker Compose v2, `jq`, and `flock`. The two named volumes and the installer’
 generated override (proxy network, web app) are supported. A custom Compose file, a changed
 PostgreSQL image, and a server key stored outside `/data` are refused before
 sync is interrupted.
+
+**If you changed Compose locally**, plan for downtime. The updater stops with
+`docker-compose.yml differs from the verified installed release` if you edited the base file. It also checks the installer’s override byte for byte.
+
+1. Make a verified backup and save your local edits separately. If you use Traefik labels, move the route to Traefik first and check that it can reach the server.
+2. Restore `docker-compose.yml` from the **currently installed** release. If you need a clean copy, use the staging command below with the installed tag in a fresh directory. Restore the original override from your installation backup if you changed it. Keep the installer’s web app and proxy settings intact.
+3. Run `docker compose up -d` from your installation directory. Check that the standard stack works before upgrading. If it cannot run without your edits, stop here and resolve that dependency first.
+4. Follow the upgrade steps below with the **target** release. Reapply only the changes still needed to the new files, run `docker compose up -d` and check access. Any new edits to Compose will need the same preparation next time.
 
 If your installed updater already supports `upgrade`, choose a newer published
 release and run this from your installation directory. Replace `vX.Y.Z` with

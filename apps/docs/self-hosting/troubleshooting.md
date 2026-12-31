@@ -106,7 +106,7 @@ If it's still not healthy after 2 minutes, check the logs for errors.
 **Fixes:**
 
 - Check ownership inside the volume rather than recreating it: recreating a data volume deletes every account and sync row, and this release does not automate that.
-- On SELinux-enabled systems, add the `:z` flag to volume mounts in `docker-compose.yml`.
+- On SELinux systems, check the audit log for a denial and correct the affected path’s label or policy. Editing mounts in `docker-compose.yml` to add `:z` will block `update.sh`. If you already edited the file, make a verified backup, save your changes separately and restore the original file from the currently installed release. Run `docker compose up -d` and confirm the server can access its files before upgrading. If access still fails, resolve the denial first.
 
 ### Cannot Connect from the Web App
 

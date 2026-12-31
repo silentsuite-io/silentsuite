@@ -29,7 +29,7 @@ SilentSuite self-hosting runs two containers on a single Docker network, plus an
 |---|---|---|
 | **SilentSuite Server** | The `imageRepository` in `server-image.json` (pinned per release by digest) | Sync server built on the Etebase protocol. Handles encrypted data sync, user authentication, and the admin panel. |
 | **Web app** (optional) | `silentsuite-web-selfhost`, pinned per release by digest | Serves the web app at your own domain. It stores no data and cannot reach the database. |
-| **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Database. Stores encrypted sync data and user accounts. Existing installations keep their installed digest. Only accessible within the Docker network. |
+| **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Stores user accounts, encrypted keys, item metadata and revision history. Existing installations keep their installed digest. Only accessible within the Docker network. |
 
 The Compose file references no mutable image tag. The repository Compose file pins PostgreSQL 16.16-alpine to
 `postgres@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e`, and the server image comes from `SILENTSUITE_SERVER_IMAGE`, which the
@@ -62,6 +62,6 @@ If you would rather not depend on app.silentsuite.io, answer yes when the instal
 | Volume | Purpose |
 |---|---|
 | `pgdata` | PostgreSQL data directory |
-| `server_data` | Server secret key and media files |
+| `server_data` | Encrypted item contents in `/data/media` and the server secret in `/data/secret.txt` by default |
 
-Both volumes are Docker named volumes. They persist across container restarts and updates.
+Back up and restore these two named volumes together. They persist across container restarts and updates.
