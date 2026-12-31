@@ -22,8 +22,8 @@ export function planNotes(rows: MarkdownFile[], existing: Map<string, Match[]>, 
     const key = row.title.normalize()
     const matches = existing.get(key)
     if (!matches || choice === 'add') jobs.push({ row })
-    else if (choice === 'skip') skipped.push({ path: row.path, reason: 'Already exists' })
-    else if (matches.length !== 1 || counts.get(key) !== 1) skipped.push({ path: row.path, reason: 'Ambiguous title' })
+    else if (choice === 'skip') skipped.push({ path: row.path, reason: 'exists' })
+    else if (matches.length !== 1 || counts.get(key) !== 1) skipped.push({ path: row.path, reason: 'ambiguous' })
     else jobs.push({ row, match: matches[0] })
   }
   return { jobs, skipped }
@@ -115,7 +115,7 @@ export function notebookImport(id: string, current: () => boolean) {
               check()
               pending.forEach((p, i) => { p.item = replies[i]?.etag === p.item.etag ? replies[i] : null })
             } else if (match ? !found || found.isDeleted || found.etag !== match.etag : !!found) {
-              for (const p of pending) skipped.push({ path: p.job.row.path, reason: 'Changed since upload' })
+              for (const p of pending) skipped.push({ path: p.job.row.path, reason: 'changedUpload' })
               index += pending.length
               pending = []
               continue
@@ -132,7 +132,7 @@ export function notebookImport(id: string, current: () => boolean) {
                 // Commit the readable prefix first. On resume the failed file
                 // is then at the cursor, so it is counted exactly once.
                 if (batch.length) break
-                skipped.push({ path: job.row.path, reason: 'File changed or unavailable' })
+                skipped.push({ path: job.row.path, reason: 'fileChanged' })
                 index++
                 continue upload
               }
@@ -154,7 +154,7 @@ export function notebookImport(id: string, current: () => boolean) {
             const waiting = await readOutstanding({ collectionType: 'notes', itemUid: match.uid }, guard!)
             check()
             if (!pending.length || waiting.length || !editable(match)) {
-              skipped.push({ path: jobs[index++]!.row.path, reason: 'Changed or unsaved' })
+              skipped.push({ path: jobs[index++]!.row.path, reason: 'unsaved' })
               pending = []
               continue
             }

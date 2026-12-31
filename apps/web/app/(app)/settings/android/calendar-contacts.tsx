@@ -10,6 +10,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore, type ContactsMapMode } from '@/app/stores/use-experimental-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow } from './rows'
 
@@ -27,6 +28,7 @@ export function CalendarSettings() {
   const reminder = useTranslations('CalendarEditorReminders')
   const locale = useLocale()
   const preferences = usePreferencesStore()
+  const timeFormat = useTimeFormat()
   const { dayStartHour, dayEndHour } = preferences
   // 1 June 2026 is a Monday.
   const weekday = (day: number) => new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2026, 5, day))
@@ -37,8 +39,8 @@ export function CalendarSettings() {
   return (
     <Group>
       <ChoiceRow label={t('firstDay')} value={preferences.firstDayOfWeek} options={weekStarts} labels={{ monday: weekday(1), sunday: weekday(7) }} onChange={preferences.setFirstDayOfWeek} />
-      <ChoiceRow label={t('dayStart')} value={dayStartHour} options={hours.filter(hour => hour < dayEndHour)} labels={hourLabels(preferences.timeFormat)} onChange={hour => preferences.setDayBounds(hour, dayEndHour)} />
-      <ChoiceRow label={t('dayEnd')} value={dayEndHour} options={hours.filter(hour => hour > dayStartHour)} labels={hourLabels(preferences.timeFormat)} onChange={hour => preferences.setDayBounds(dayStartHour, hour)} />
+      <ChoiceRow label={t('dayStart')} value={dayStartHour} options={hours.filter(hour => hour < dayEndHour)} labels={hourLabels(timeFormat)} onChange={hour => preferences.setDayBounds(hour, dayEndHour)} />
+      <ChoiceRow label={t('dayEnd')} value={dayEndHour} options={hours.filter(hour => hour > dayStartHour)} labels={hourLabels(timeFormat)} onChange={hour => preferences.setDayBounds(dayStartHour, hour)} />
       <ChoiceRow label={t('defaultReminder')} value={preferences.defaultReminder} options={reminders} labels={reminderLabels} onChange={preferences.setDefaultReminder} />
     </Group>
   )
@@ -49,6 +51,7 @@ export function DateTimeSettings() {
   const status = useTranslations('SystemSync.status')
   const navigation = useTranslations('Navigation')
   const preferences = usePreferencesStore()
+  const timeFormat = useTimeFormat()
   const { defaultTimezone } = preferences
   const pushNow = usePreferencesSyncStore(s => s.pushNow)
   const [sync, setSync] = useState<'idle' | 'syncing' | 'synced' | 'failed'>('idle')
@@ -65,7 +68,7 @@ export function DateTimeSettings() {
   return (
     <div className="space-y-4">
       <Group>
-        <ChoiceRow label={t('timeFormat')} value={preferences.timeFormat} options={timeFormats} labels={timeLabels} onChange={preferences.setTimeFormat} />
+        <ChoiceRow label={t('timeFormat')} value={timeFormat} options={timeFormats} labels={timeLabels} onChange={preferences.setTimeFormat} />
         <ChoiceRow label={t('dateFormat')} value={preferences.dateFormat} options={dateFormats} labels={dateLabels} onChange={preferences.setDateFormat} />
         <ChoiceRow label={t('timeZone')} value={defaultTimezone} options={zones} labels={zoneLabels} onChange={preferences.setDefaultTimezone} />
       </Group>

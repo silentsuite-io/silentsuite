@@ -7,6 +7,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
 import { ChevronDown, ChevronLeft, ChevronRight, PanelRightOpen, Search as SearchIcon, WifiOff } from 'lucide-react'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { addMonths, formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
@@ -195,7 +196,7 @@ function CalendarPageBody() {
   const shownNativeCalendars = useShownCalendars()
   const calendars = useMemo(() => [...shownNativeCalendars, ...connected.calendars], [shownNativeCalendars, connected.calendars])
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
   const holidayRows = usePublicHolidays()
   const years = holidayYears(holidayRows)

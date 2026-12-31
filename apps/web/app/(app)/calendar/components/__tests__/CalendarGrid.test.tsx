@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => {
     holidayCountry: null as string | null,
     holidayRegion: null as string | null,
     timeFormat: '24h' as const,
+    syncedPreferenceUpdatedAt: { timeFormat: 0 },
     defaultTimezone: 'UTC',
     firstDayOfWeek: 'monday' as const,
     dayStartHour: 7,
@@ -194,6 +195,7 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.preferencesState.hapticFeedback = true
+  mocks.preferencesState.syncedPreferenceUpdatedAt = { timeFormat: 0 }
   mocks.latestConfig = undefined
   mocks.projectedSegment = true
   mocks.calendarState.currentView = 'week'
@@ -305,6 +307,7 @@ describe('CalendarGrid timed-event integration', () => {
 
   it('keeps Schedule-X on en-US with the 12-hour preference so event chips show AM/PM in German', () => {
     mocks.preferencesState.timeFormat = '12h'
+    mocks.preferencesState.syncedPreferenceUpdatedAt = { timeFormat: 1 }
     mocks.setLocale('en-US')
     render(
       <NextIntlClientProvider locale="de" messages={deMessages}>

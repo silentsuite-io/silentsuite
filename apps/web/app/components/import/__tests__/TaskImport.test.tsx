@@ -122,7 +122,7 @@ describe('TaskImport categories normalization', () => {
     )
     fireEvent.change(input, { target: { files: [file] } })
 
-    const importButton = await screen.findByRole('button', { name: /Import 1 tasks/ })
+    const importButton = await screen.findByRole('button', { name: /Import 1 task/ })
     fireEvent.click(importButton)
 
     await waitFor(() => {
@@ -144,7 +144,7 @@ describe('TaskImport keeps source DTSTART and DUE identity (#66)', () => {
     const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
     const file = new File([['BEGIN:VTODO', 'SUMMARY:Zoned', ...lines, 'END:VTODO'].join('\n')], 'tasks.ics', { type: 'text/calendar' })
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
-    fireEvent.click(await screen.findByRole('button', { name: /Import 1 tasks/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Import 1 task/ }))
     await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
     return (mocks.importTasks.mock.calls[0]![0] as NewTask[])[0]!
   }
@@ -254,7 +254,7 @@ describe('TaskImport says what a Todoist file loses', () => {
 
   it('shows a due time as a readable date', async () => {
     await preview('2027-01-12 09:30')
-    expect(screen.getByText('Due: 2027-01-12 09:30')).toBeInTheDocument()
+    expect(screen.getByText('Due 2027-01-12 09:30')).toBeInTheDocument()
   })
 
   it.each(['', '2026-12-05', '2026-12-05 14:30', 'Oct 15 2026', '15 Oct 2026', 'October 15, 2026'])('stays quiet when the date "%s" is kept', async date => {
@@ -364,7 +364,7 @@ describe('C3a-R5 TaskImport reports only acknowledged tasks and keeps the rest f
   async function previewTasks(titles: string[]) {
     const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [csv(titles)] } })
-    return screen.findByRole('button', { name: `Import ${titles.length} tasks` })
+    return screen.findByRole('button', { name: `Import ${titles.length} task${titles.length === 1 ? '' : 's'}` })
   }
 
   it('C3a-R5 tasks: a partial unconfirmed import reports the acknowledged count, warns before retry, and retries only the rest', async () => {
@@ -380,14 +380,14 @@ describe('C3a-R5 TaskImport reports only acknowledged tasks and keeps the rest f
     expect(mocks.onImportComplete).not.toHaveBeenCalled()
 
     // Only the unacknowledged original record stays previewed and importable.
-    const retry = screen.getByRole('button', { name: 'Import 1 tasks' })
+    const retry = screen.getByRole('button', { name: 'Import 1 task' })
     expect(screen.queryByText('First task')).toBeNull()
     expect(screen.getByText('Second task')).toBeInTheDocument()
 
     fireEvent.click(retry)
     await waitFor(() => expect(mocks.onImportComplete).toHaveBeenCalledWith(1))
     expect(payloadTitles(1)).toEqual(['Second task'])
-    expect(screen.getByText('1 tasks imported')).toBeInTheDocument()
+    expect(screen.getByText('1 task imported')).toBeInTheDocument()
     expect(screen.queryByText(/Imported 1 of 2 tasks/)).toBeNull()
   })
 
@@ -443,7 +443,7 @@ describe('C3a-R5 TaskImport reports only acknowledged tasks and keeps the rest f
     expect(screen.queryByText('Replacement task')).toBeNull()
     expect(screen.getByText('Second task')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import 1 tasks' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 task' }))
     await waitFor(() => expect(mocks.onImportComplete).toHaveBeenCalledWith(1))
     expect(payloadTitles(1)).toEqual(['Second task'])
     expect(mocks.importTasks).toHaveBeenCalledTimes(2)
@@ -463,7 +463,7 @@ describe('C3a-R5 TaskImport reports only acknowledged tasks and keeps the rest f
     fireEvent.change(input, { target: { files: [replacement] } })
     await screen.findByText('Replacement task')
     expect(screen.queryByText('Second task')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Import 1 tasks' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 task' }))
 
     await waitFor(() => expect(mocks.onImportComplete).toHaveBeenCalledWith(1))
     expect(payloadTitles(1)).toEqual(['Replacement task'])
@@ -493,7 +493,7 @@ describe('TaskImport Todoist due time of day', () => {
     const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
     const csv = [HEADER, `task,Timed task,,4,1,me,,${date},en,${timezone},,`].join('\n')
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File([csv], 'todoist.csv', { type: 'text/csv' })] } })
-    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 tasks' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 task' }))
     await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
     return (mocks.importTasks.mock.calls[0]![0] as NewTask[])[0]!
   }
@@ -577,13 +577,13 @@ describe('TaskImport importing the same file again', () => {
   async function importFile(file: File, count: number) {
     const { container, unmount } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
     fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
-    fireEvent.click(await screen.findByRole('button', { name: `Import ${count} tasks` }))
+    fireEvent.click(await screen.findByRole('button', { name: `Import ${count} task${count === 1 ? '' : 's'}` }))
     return unmount
   }
   const sent = () => mocks.importTasks.mock.calls.at(-1)![0] as (NewTask & { uid: string })[]
 
   async function skipMatches(count: number) {
-    const dialog = within(await screen.findByRole('dialog', { name: `${count} tasks already exist` }))
+    const dialog = within(await screen.findByRole('dialog', { name: `${count} matches` }))
     expect(dialog.getByRole('radio', { name: /^Skip/ })).toBeChecked()
     fireEvent.click(dialog.getByRole('button', { name: 'Continue' }))
   }
@@ -593,7 +593,7 @@ describe('TaskImport importing the same file again', () => {
   it('cancels the whole import, asks again with Skip selected and gives only copies new UIDs', async () => {
     mocks.readCollectionUids.mockResolvedValueOnce(new Set(['a'])).mockResolvedValueOnce(new Set(['a']))
     await importFile(mixed(), 2)
-    const dialog = within(await screen.findByRole('dialog', { name: '1 task already exists' }))
+    const dialog = within(await screen.findByRole('dialog', { name: '1 match' }))
     fireEvent.click(dialog.getByRole('radio', { name: /^Update/ }))
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Import 2 tasks' }))
@@ -619,7 +619,7 @@ describe('TaskImport importing the same file again', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Import 2 tasks' }))
     fireEvent.click(await screen.findByRole('radio', { name: /^Add copies/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 tasks' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 task' }))
     await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(2))
     const [child, parent] = mocks.importTasks.mock.calls[0]![0]
     expect(parent.uid).not.toBe(uid)
@@ -636,7 +636,7 @@ describe('TaskImport importing the same file again', () => {
     await importFile(mixed(), 2)
     fireEvent.click(await screen.findByRole('radio', { name: /^Update/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Update and import' }))
-    await screen.findByRole('button', { name: 'Import 1 tasks' })
+    await screen.findByRole('button', { name: 'Import 1 task' })
     expect(mocks.importTasks.mock.calls[0]![2]).toEqual(new Map([[1, { id: 'server-id', etag: 'rev' }]]))
     expect(screen.getByText('Two')).toBeInTheDocument()
     expect(screen.queryByText('One')).not.toBeInTheDocument()
@@ -652,7 +652,7 @@ describe('TaskImport importing the same file again', () => {
     expect(mocks.importTasks).not.toHaveBeenCalled()
 
     fireEvent.change(input, { target: { files: [file('One'), file('One')] } })
-    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 tasks' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 task' }))
     await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledOnce())
     expect(sent()).toMatchObject([{ uid: 'a', title: 'One' }])
     expect(screen.queryByText(/already imported/)).toBeNull()
@@ -736,7 +736,7 @@ describe('TaskImport importing the same file again', () => {
     await importFile(new File(['TYPE,CONTENT\ntask,Milk'], 'todoist.csv'), 1)
     await screen.findByText(/Couldn't check what is already saved/)
     expect(mocks.importTasks).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Import 1 tasks' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import 1 task' })).toBeInTheDocument()
   })
 })
 

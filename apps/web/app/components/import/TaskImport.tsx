@@ -22,7 +22,6 @@ import { assignImportUids, copyTask } from './import-identity'
 import { useImportChoice } from './use-import-choice'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { taskToImportTask } from './import-mappers'
-import { RECONCILE_FAILED_MESSAGE } from '@/app/lib/google-import/reconcile'
 import { isKnownTimeZone, parseTodoistDate, taskFromVTodo, tasksFromFile } from '@silentsuite/core'
 import type { Task } from '@silentsuite/core'
 import { useTaskStore, type TaskImportMatch } from '@/app/stores/use-task-store'
@@ -45,23 +44,21 @@ interface TaskImportProps {
 const PLATFORM_INSTRUCTIONS = [
   {
     name: 'Apple Reminders',
-    steps:
-      'Export from macOS Calendar app (File → Export) — reminders are included as tasks',
+    steps: 'appleTasks',
   },
   {
     name: 'Todoist',
-    steps: 'Go to todoist.com → Settings → Export → Download as CSV',
+    steps: 'todoist',
   },
   {
     name: 'Google Tasks',
-    steps:
-      "Importing a Google Tasks file isn't supported yet. Google Takeout exports tasks as JSON, which this importer can't read.",
+    steps: 'googleTasks',
   },
   {
-    name: 'Other',
-    steps: 'Export your tasks as .ics (VTODO format)',
+    name: 'other',
+    steps: 'otherTasks',
   },
-]
+] as const
 
 /** Simple Todoist CSV parser (fallback — the core csv-parser is being built separately) */
 function parseTodoistCsv(csv: string): { todo: VTodo; incomplete: boolean }[] {
@@ -223,8 +220,11 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
   const [fileSelection, setFileSelection] = useState(0)
   const [googleLists, setGoogleLists] = useState<GoogleTaskList[]>([])
   const picker = useGuidePicker()
+  const text = useTranslations('GuidePicker')
+  const f = useTranslations('ImportForms')
+  const errors = useTranslations('ImportErrors')
   const t = useTranslations('TaskFile')
-  const { ask, dialog } = useImportChoice('tasks')
+  const { ask, dialog } = useImportChoice()
   const [tasks, setTasks] = useState<Task[]>([])
   const [error, setError] = useState<string | null>(null)
   // The message of a save that failed: only that message, not a file or choice problem, offers a report.
@@ -280,7 +280,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
       for (const file of files) {
         if (!current()) return
         if (file.size > 10 * 1024 * 1024) {
-          setError('File is too large. Maximum size is 10 MB.')
+          setError(f('tooLarge', { size: 10 }))
           return
         }
         const text = await readImportText(file)
@@ -317,7 +317,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
     } catch {
       if (current()) setError(t('invalid'))
     }
-  }, [epoch, reset, t])
+  }, [epoch, reset, t, f])
 
   const handleImport = useCallback(async () => {
     if (!isCurrentAccountEpoch(epoch) || (destination && !destination.current())) return
@@ -342,7 +342,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
         && useEtebaseStore.getState().resolveCollectionUid('tasks', selectedListId) === listId
       if (!listId || !stored || !current()) {
         report.finish('not_saved')
-        failSave(RECONCILE_FAILED_MESSAGE)
+        failSave(errors('reconcileFailed'))
         return
       }
       const seen = new Set<string>()
@@ -362,7 +362,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
       }
       if (!current() || (choice === 'update' && matches.some(task => !targets.get(itemKey(task))))) {
         report.finish('not_saved')
-        failSave(RECONCILE_FAILED_MESSAGE)
+        failSave(errors('reconcileFailed'))
         return
       }
       const updates = new Map<number, TaskImportMatch>()
@@ -404,12 +404,12 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
           saved: err.saved, total: err.saved + err.unsaved.length, unsaved: err.unsaved.length,
         }))
       } else {
-        failSave('An error occurred while importing tasks. Please try again.')
+        failSave(f('tasksFailed'))
       }
     } finally {
       setIsImporting(false)
     }
-  }, [epoch, ask, tasks, importTasks, onImportComplete, selectedListId, failSave, destination, t])
+  }, [epoch, ask, tasks, importTasks, onImportComplete, selectedListId, failSave, destination, t, f, errors])
 
   const handleCreateList = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('tasks', name, color)
@@ -433,7 +433,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
               }
               className="flex w-full items-center justify-between rounded-md px-3 py-2 text-sm text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))]/50"
             >
-              <span>{platform.name}</span>
+              <span>{platform.name === 'other' ? f('other') : platform.name}</span>
               <ChevronDown
                 className={`h-4 w-4 text-[rgb(var(--muted))] transition-transform ${
                   openAccordion === platform.name ? 'rotate-180' : ''
@@ -441,7 +441,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
               />
             </button>
             {openAccordion === platform.name && (
-              <p className="px-3 pb-2 text-xs text-[rgb(var(--muted))]">{platform.steps}</p>
+              <p className="px-3 pb-2 text-xs text-[rgb(var(--muted))]">{f(platform.steps)}</p>
             )}
           </div>
         ))}
@@ -454,7 +454,7 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
           selectedId={selectedListId}
           onSelect={setSelectedListId}
           onCreateNew={handleCreateList}
-          label="task list"
+          kind="tasks"
         />}
       </fieldset>
 
@@ -511,10 +511,10 @@ function ImportForm({ onImportComplete, heading, destination, google, source }: 
             const date = t.due_ical?.kind === 'date' || !t.due_date
               ? t.due_ical?.value.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3')
               : t.due_date.toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })
-            const due = date && (picker?.('due', { date }) ?? `Due: ${date}`)
-            const done = t.completed && (picker?.('taskCompleted') ?? 'Completed')
+            const due = date && (text('due', { date }))
+            const done = t.completed && (text('taskCompleted'))
             return {
-              title: t.title || picker?.('noTitle') || 'Untitled Task',
+              title: t.title || text('noTitle'),
               subtitle: [done, due].filter(Boolean).join(' · '),
             }
           })}

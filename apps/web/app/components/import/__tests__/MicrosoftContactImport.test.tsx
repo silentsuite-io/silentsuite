@@ -77,12 +77,12 @@ describe('Microsoft contact import: interrupt, retry, re-import', () => {
     ])
     expect(first[1]!.categories).toEqual(['Family'])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import 1 contacts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 contact' }))
     await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(1))
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Import 2 contacts' }))
-    expect(await screen.findByText('2 contacts already exist')).toBeInTheDocument()
+    expect(await screen.findByText('2 matches')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('2 already imported contacts were skipped.')).toBeInTheDocument()
     expect(upload).toHaveBeenCalledTimes(2)

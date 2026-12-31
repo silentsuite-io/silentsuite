@@ -20,6 +20,7 @@ import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { isManagedBirthdayCalendar } from '@/app/lib/birthday-calendar/session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import type { CalendarEvent, DateRange, FirstDayOfWeek, TimeFormat } from '@silentsuite/core'
 import { isInvitedEvent } from '@silentsuite/core'
 import { useUserTimezone } from '@/app/hooks/use-user-timezone'
@@ -265,7 +266,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   const setCurrentDate = useCalendarStore((s) => s.setCurrentDate)
   const updateEvent = useCalendarStore((s) => s.updateEvent)
 
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const use12h = timeFormat !== '24h'
   const userTz = useUserTimezone()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)

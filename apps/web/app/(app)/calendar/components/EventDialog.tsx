@@ -25,6 +25,7 @@ import { RecurrenceScopeDialog, type RecurrenceScope } from './RecurrenceScopeDi
 import type { CalendarEvent, DateFormat, VAlarm } from '@silentsuite/core'
 import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, recurrenceLastDay, validStartWallClock } from '@silentsuite/core'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { dateFormatExample, formatDate, formatEventDateInput, formatEventTimeInput, formatLocale, parseEventDateInput, parseEventTimeInput } from '@/app/lib/date'
 import { TimeInput } from '@/app/components/time-input'
 import { NotificationPrompt } from '@/app/components/notification-prompt'
@@ -344,10 +345,11 @@ export function EventDialog({
   const isManagedEvent = mode === 'edit' && Boolean(event?.calendarId && managedCalendarIds.includes(event.calendarId))
   const t = useTranslations('Labels')
   const te = useTranslations('CalendarEditor')
+  const connectedText = useTranslations('ConnectedStatus')
   const tr = useTranslations('CalendarEditorReminders')
   const locale = useLocale()
   const defaultReminder = usePreferencesStore((s) => s.defaultReminder)
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const defaultTimezonePref = usePreferencesStore((s) => s.defaultTimezone)
   // Kept while the dialog is open: a device zone change must not reinterpret the times typed so far.
@@ -1583,7 +1585,7 @@ export function EventDialog({
               </div>
             ) : (
             <div className="flex flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
-              {hostedCreate && <p className="text-sm text-[rgb(var(--muted))]">This event will sync to the provider without reminders. SilentSuite can read it.</p>}
+              {hostedCreate && <p className="text-sm text-[rgb(var(--muted))]">{connectedText('willSync')}</p>}
               {isConnected && (
                 <div className="text-sm text-[rgb(var(--muted))]">
                   {!proposal && linked && <span>{te('confirmedByProvider')} · </span>}

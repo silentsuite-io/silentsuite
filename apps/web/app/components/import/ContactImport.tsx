@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { GuidePicker, useGuidePicker } from './GuidePicker'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
@@ -16,7 +17,6 @@ import { assignImportUids } from './import-identity'
 import GoogleImportButton from './GoogleImportButton'
 import MicrosoftImportButton from './MicrosoftImportButton'
 import { useImportChoice } from './use-import-choice'
-import { RECONCILE_FAILED_MESSAGE } from '@/app/lib/google-import/reconcile'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -50,26 +50,21 @@ function isAlreadyRunning(err: unknown): boolean {
 }
 
 /** File imports: built from the existing sentences, per position outcome; skipped cards are not counted. */
-function fileIncompleteMessage(outcomes: readonly ImportPositionOutcome[]): string {
+function fileIncompleteMessage(f: Forms, outcomes: readonly ImportPositionOutcome[]): string {
   const saved = outcomes.filter((outcome) => outcome === 'saved').length
   const unsaved = outcomes.filter((outcome) => outcome === 'notSent' || outcome === 'refused').length
   const unconfirmed = outcomes.filter((outcome) => outcome === 'uncertain').length
   const total = saved + unsaved + unconfirmed
-  if (saved === 0 && unconfirmed === 0) return `None of the ${total} contacts were saved. They're listed below so you can import them again.`
-  const parts = [`Imported ${saved} of ${total} contacts.`]
-  if (unsaved > 0) parts.push(`${unsaved} weren't saved and are listed below so you can import them again.`)
-  if (unconfirmed > 0) parts.push(`${unconfirmed} weren't confirmed as saved and are listed below. If the connection dropped, some may already be saved, so check your list before importing them again.`)
+  if (saved === 0 && unconfirmed === 0) return f('contactsNone', { total })
+  const parts = [f('contactsSaved', { saved, total })]
+  if (unsaved > 0) parts.push(f('contactsUnsaved', { count: unsaved }))
+  if (unconfirmed > 0) parts.push(f('contactsUnconfirmed', { count: unconfirmed }))
   return parts.join(' ')
 }
 
 /** Only acknowledged contacts count as imported; an unconfirmed one may still exist remotely. */
-function incompleteImportMessage(saved: number, unsaved: number, uncertain: boolean): string {
-  const total = saved + unsaved
-  if (uncertain) {
-    return `Imported ${saved} of ${total} contacts. The other ${unsaved} weren't confirmed as saved and are listed below. If the connection dropped, some may already be saved, so check your list before importing them again.`
-  }
-  if (saved === 0) return `None of the ${total} contacts were saved. They're listed below so you can import them again.`
-  return `Imported ${saved} of ${total} contacts. The other ${unsaved} weren't saved and are listed below so you can import them again.`
+function incompleteImportMessage(f: Forms, saved: number, unsaved: number, uncertain: boolean): string {
+  return f(uncertain ? 'contactsUncertain' : saved === 0 ? 'contactsNone' : 'contactsPartial', { saved, unsaved, total: saved + unsaved })
 }
 
 interface ContactImportProps {
@@ -82,21 +77,23 @@ interface ContactImportProps {
 const PLATFORM_INSTRUCTIONS = [
   {
     name: 'Google Contacts',
-    steps: 'Go to contacts.google.com → Export → select vCard (.vcf)',
+    steps: 'googleContacts',
   },
   {
     name: 'Apple Contacts',
-    steps: 'Open Contacts → Select All → File → Export vCard',
+    steps: 'appleContacts',
   },
   {
     name: 'Outlook',
-    steps: 'People → Manage Contacts → Export',
+    steps: 'outlookContacts',
   },
   {
-    name: 'Other',
-    steps: 'Export your contacts as .vcf from any app',
+    name: 'other',
+    steps: 'otherContacts',
   },
-]
+] as const
+
+type Forms = ReturnType<typeof useTranslations<'ImportForms'>>
 
 export default function ContactImport({ guided, ...props }: ContactImportProps) {
   const lists = useContactListStore(s => s.lists)
@@ -112,7 +109,10 @@ export default function ContactImport({ guided, ...props }: ContactImportProps) 
 
 function ImportForm({ source, onImportComplete, heading, destination }: ContactImportProps & { destination?: Destination }) {
   const picker = useGuidePicker()
-  const { ask, dialog } = useImportChoice('contacts')
+  const text = useTranslations('GuidePicker')
+  const f = useTranslations('ImportForms')
+  const errors = useTranslations('ImportErrors')
+  const { ask, dialog } = useImportChoice()
   const [contacts, setContacts] = useState<VCard[]>([])
   const [error, setError] = useState<string | null>(null)
   // The message of a save that failed: only that message, not a file or choice problem, offers a report.
@@ -132,11 +132,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
   // Counted from the current file preview, so a retry that lists only the unsaved contacts never
   // warns about a long note that was already saved.
   const longNotes = hasProviderContacts(contacts) ? 0 : contacts.filter((contact) => (contact.note?.length ?? 0) > LONG_CONTACT_NOTE_CHARS).length
-  const longNoteNotice = longNotes === 0
-    ? null
-    : longNotes === 1
-      ? '1 contact has a note over 200,000 characters and may not sync to Android.'
-      : `${longNotes} contacts have notes over 200,000 characters and may not sync to Android.`
+  const longNoteNotice = longNotes === 0 ? null : f('longNotes', { count: longNotes })
   // Each file selection and each provider run takes the next token when it starts; its preview,
   // notices and errors count only while that token is still the newest, so a slower, older
   // selection (a file, Google or Microsoft) never replaces a newer one.
@@ -182,7 +178,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
       let unreadable = 0
       for (const file of files) {
         if (file.size > MAX_CONTACT_IMPORT_FILE_BYTES) {
-          setError('File is too large. Maximum size is 50 MB.')
+          setError(f('tooLarge', { size: 50 }))
           return
         }
         const text = await readImportText(file)
@@ -205,17 +201,17 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
         }
       }
       if (readable.length === 0) {
-        setError(unreadable > 0 ? 'Failed to parse the file. Please make sure it is a valid .vcf file.' : 'No contacts found in the selected file(s).')
+        setError(unreadable > 0 ? f('badFile', { type: '.vcf' }) : f('noContacts'))
         return
       }
       const assigned = await assignImportUids(readable)
       if (!current()) return
-      if (unreadable > 0) setUnreadableNotice(unreadable === 1 ? "1 contact couldn't be read." : `${unreadable} contacts couldn't be read.`)
+      if (unreadable > 0) setUnreadableNotice(f('unreadableContacts', { count: unreadable }))
       setContacts(assigned)
     } catch (err) {
       if (!current()) return
       console.error('[contact-import] Failed to parse VCF file', getSafeErrorDetails(err))
-      setError('Failed to parse the file. Please make sure it is a valid .vcf file.')
+      setError(f('badFile', { type: '.vcf' }))
     }
   }, [])
 
@@ -223,7 +219,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
     setError(null)
     setUnreadableNotice(null)
     setImportedCount(null)
-    setProviderNotice(loaded.length ? null : `Nothing new to import from ${provider}.`)
+    setProviderNotice(loaded.length ? null : f('nothingNew', { provider }))
     // Keep an identity for each provider create across retries, including explicit copies.
     setContacts(loaded.map(contact => ({ ...contact, uid: crypto.randomUUID() })))
   }, [])
@@ -280,8 +276,8 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
           current: destination?.current,
           ask,
           onCopy: (position, uid) => copies.set(position, uid),
-          onSkipped: (skipped) => setProviderNotice(`${skipped} already imported ${skipped === 1 ? 'contact was' : 'contacts were'} skipped.`),
-          onUnavailable: (count) => setProviderNotice(`${count} ${count === 1 ? 'contact could' : 'contacts could'} not be updated. Check for duplicate matches, sync changes and select the list containing the original contacts.`),
+          onSkipped: (skipped) => setProviderNotice(f('skippedContacts', { count: skipped })),
+          onUnavailable: (count) => setProviderNotice(f('contactsUnavailable', { count })),
         },
         report: report.facts,
       })
@@ -306,20 +302,20 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
           const uid = copies.get(position)
           return [uid ? { ...contact, uid } : contact]
         }))
-        failSave(err.outcomes ? fileIncompleteMessage(err.outcomes) : incompleteImportMessage(err.saved, err.unsaved.length, err.uncertain))
+        failSave(err.outcomes ? fileIncompleteMessage(f, err.outcomes) : incompleteImportMessage(f, err.saved, err.unsaved.length, err.uncertain))
       } else if (isAlreadyRunning(err)) {
-        setError('An import into this contact list is already running. Wait for it to finish, then try again.')
+        setError(f('running'))
       } else if (isReconcileFailed(err)) {
         report.finish('not_saved')
-        failSave(RECONCILE_FAILED_MESSAGE)
+        failSave(errors('reconcileFailed'))
       } else {
         console.error('[contact-import] Import failed', getSafeErrorDetails(err))
-        failSave('An error occurred while importing contacts. Please try again.')
+        failSave(f('contactsFailed'))
       }
     } finally {
       setIsImporting(false)
     }
-  }, [ask, contacts, importContacts, onImportComplete, selectedListId, failSave, destination])
+  }, [ask, contacts, importContacts, onImportComplete, selectedListId, failSave, destination, f, errors])
 
   const handleCreateList = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('contacts', name, color)
@@ -353,7 +349,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
               }
               className="flex w-full items-center justify-between rounded-md px-3 py-2 text-sm text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))]/50"
             >
-              <span>{platform.name}</span>
+              <span>{platform.name === 'other' ? f('other') : platform.name}</span>
               <ChevronDown
                 className={`h-4 w-4 text-[rgb(var(--muted))] transition-transform ${
                   openAccordion === platform.name ? 'rotate-180' : ''
@@ -361,7 +357,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
               />
             </button>
             {openAccordion === platform.name && (
-              <p className="px-3 pb-2 text-xs text-[rgb(var(--muted))]">{platform.steps}</p>
+              <p className="px-3 pb-2 text-xs text-[rgb(var(--muted))]">{f(platform.steps)}</p>
             )}
           </div>
         ))}
@@ -372,7 +368,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
         selectedId={selectedListId}
         onSelect={setSelectedListId}
         onCreateNew={handleCreateList}
-        label="contact list"
+        kind="contacts"
       />}
 
       {source !== 'account' && <FileDropZone accept=".vcf" onFiles={handleFiles} disabled={busy} />}
@@ -388,7 +384,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
           disabled
           className="inline-flex items-center gap-2 rounded-lg bg-[rgb(var(--primary-strong))] px-4 py-2 text-sm font-medium text-white opacity-50"
         >
-          {picker?.('progress', { saved: runningImport.saved, total: runningImport.total }) ?? `Importing ${runningImport.saved} of ${runningImport.total}…`}
+          {text('progress', { saved: runningImport.saved, total: runningImport.total })}
         </button>
       )}
 
@@ -414,7 +410,7 @@ function ImportForm({ source, onImportComplete, heading, destination }: ContactI
       {contacts.length > 0 && (
         <ImportPreview
           items={contacts.map((c) => ({
-            title: c.fn || picker?.('noName') || 'Unnamed Contact',
+            title: c.fn || text('noName'),
             subtitle: c.email?.[0]?.value ?? c.tel?.[0]?.value,
           }))}
           type="contacts"

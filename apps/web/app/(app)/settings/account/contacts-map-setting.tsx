@@ -10,6 +10,7 @@ import { useExperimentalStore, type ContactsMapMode } from '@/app/stores/use-exp
 
 export function ContactsMapSetting() {
   const t = useTranslations('Experiments')
+  const text = useTranslations('SettingsTexts')
   const free = useAuthStore(s => s.hostedPlan === 'free')
   const mode = useContactsMapMode()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
@@ -17,7 +18,7 @@ export function ContactsMapSetting() {
   const [error, setError] = useState('')
   const disabled = !fingerprint || !hydrated
 
-  if (free) return <PremiumPrompt>The contacts map is available on Premium.</PremiumPrompt>
+  if (free) return <PremiumPrompt>{text('mapPremium')}</PremiumPrompt>
 
   const save = (next: ContactsMapMode) => {
     if (disabled) return
@@ -25,7 +26,7 @@ export function ContactsMapSetting() {
     try {
       useExperimentalStore.getState().setContactsMapMode(fingerprint!, next)
     } catch {
-      setError('Could not save this setting. Check that browser storage is available and try again.')
+      setError(text('saveFailed'))
     }
   }
 

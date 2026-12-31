@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { ExternalLink, Monitor } from 'lucide-react'
 import Image from 'next/image'
@@ -15,42 +16,42 @@ const RELEASES_URL = 'https://github.com/silentsuite-io/silentsuite/releases/lat
 const activeChannels = [
   {
     name: 'Google Play',
-    detail: 'Install and update through Google Play',
+    detail: 'play',
     href: GOOGLE_PLAY_URL,
     logo: '/channel-icons/google-play.svg',
   },
   {
     name: 'Zapstore',
-    detail: 'Open app store; releases may arrive later',
+    detail: 'zapstore',
     href: ZAPSTORE_URL,
     logo: '/channel-icons/zapstore.png',
   },
   {
     name: 'Obtainium',
-    detail: 'Receive updates from GitHub Releases',
+    detail: 'obtainium',
     href: INSTALL_DOCS_URL,
     logo: '/channel-icons/obtainium.svg',
   },
   {
     name: 'F-Droid',
-    detail: 'Official F-Droid repository',
+    detail: 'fdroid',
     href: FDROID_URL,
     logo: '/channel-icons/fdroid.png',
   },
-]
+] as const
 
 const channelCardClass = 'flex min-h-28 items-center gap-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4'
 
 export default function MobileSettingsPage() {
+  const t = useTranslations('MobilePage')
   return (
     <div className="space-y-6">
       <div className="space-y-2">
         <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">
-          Get SilentSuite for Android
+          {t('title')}
         </h2>
         <p className="text-sm text-[rgb(var(--muted))]">
-          Choose how you install and receive updates. Every option uses
-          SilentSuite&apos;s encrypted sync model, but release timing may differ by channel.
+          {t('intro')}
         </p>
       </div>
 
@@ -80,7 +81,7 @@ export default function MobileSettingsPage() {
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-semibold text-[rgb(var(--foreground))]">{name}</span>
-              <span className="mt-1 block text-xs leading-relaxed text-[rgb(var(--muted))]">{detail}</span>
+              <span className="mt-1 block text-xs leading-relaxed text-[rgb(var(--muted))]">{t(detail)}</span>
             </span>
             <ExternalLink className="h-4 w-4 shrink-0 text-[rgb(var(--muted))] group-hover:text-emerald-700 dark:group-hover:text-emerald-300" aria-hidden="true" />
           </a>
@@ -95,7 +96,7 @@ export default function MobileSettingsPage() {
             target="_blank"
             rel="noopener noreferrer"
             className={`${channelCardClass} w-full flex-col justify-center text-center transition-colors hover:border-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 dark:hover:border-emerald-300 dark:focus-visible:ring-emerald-300`}
-            aria-label="Open Android installation options"
+            aria-label={t('open')}
           >
             <span className="flex h-40 w-40 shrink-0 items-center justify-center rounded-lg border border-[rgb(var(--border))] bg-white p-[7px]">
               <QRCodeSVG
@@ -103,19 +104,19 @@ export default function MobileSettingsPage() {
                 size={144}
                 level="M"
                 marginSize={0}
-                aria-label="QR code linking to Android installation options"
+                aria-label={t('qr')}
               />
             </span>
             <span className="min-w-0 text-center">
-              <span className="block text-sm font-semibold text-[rgb(var(--foreground))]">Installing elsewhere?</span>
-              <span className="mt-1 block text-xs leading-relaxed text-[rgb(var(--muted))]">Scan for every option.</span>
+              <span className="block text-sm font-semibold text-[rgb(var(--foreground))]">{t('elsewhere')}</span>
+              <span className="mt-1 block text-xs leading-relaxed text-[rgb(var(--muted))]">{t('scan')}</span>
             </span>
           </DesktopBrowserLink>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-sm text-[rgb(var(--muted))]">
-        <span>Prefer a signed APK?</span>
+        <span>{t('apk')}</span>
         <a
           href={RELEASES_URL}
           target="_blank"
@@ -125,7 +126,7 @@ export default function MobileSettingsPage() {
           <span className="flex h-7 w-7 items-center justify-center rounded-md border border-[rgb(var(--border))] bg-white p-1">
             <Image src="/channel-icons/github.svg" alt="" aria-hidden="true" width={20} height={20} className="h-5 w-5 object-contain" />
           </span>
-          Direct APK
+          {t('direct')}
           <ExternalLink className="h-3.5 w-3.5 text-[rgb(var(--muted))] group-hover:text-emerald-700 dark:group-hover:text-emerald-300" aria-hidden="true" />
         </a>
         <DesktopBrowserLink
@@ -134,22 +135,22 @@ export default function MobileSettingsPage() {
           rel="noopener noreferrer"
           className="whitespace-nowrap text-[rgb(var(--foreground))] hover:underline"
         >
-          Installation help
+          {t('help')}
         </DesktopBrowserLink>
       </div>
 
       {/* Supported platforms */}
       <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 space-y-3">
-        <p className="text-sm font-medium text-[rgb(var(--foreground))]">Supported platforms</p>
+        <p className="text-sm font-medium text-[rgb(var(--foreground))]">{t('platforms')}</p>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <div className="rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-3 text-center">
             <p className="text-sm font-medium text-[rgb(var(--foreground))]">Android</p>
-            <p className="text-xs font-medium text-success-700 dark:text-success-300">Available now</p>
+            <p className="text-xs font-medium text-success-700 dark:text-success-300">{t('now')}</p>
           </div>
           <div className="rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-3 text-left space-y-1">
             <p className="text-sm font-medium text-[rgb(var(--foreground))] text-center">iOS</p>
-            <p className="text-xs font-medium text-amber-700 text-center dark:text-amber-300">Native app planned</p>
-            <p className="pt-1 text-center text-xs text-[rgb(var(--muted))]">iOS isn&apos;t supported yet, and the app&apos;s scope and timing haven&apos;t been decided.</p>
+            <p className="text-xs font-medium text-amber-700 text-center dark:text-amber-300">{t('planned')}</p>
+            <p className="pt-1 text-center text-xs text-[rgb(var(--muted))]">{t('ios')}</p>
           </div>
         </div>
       </div>
@@ -157,11 +158,9 @@ export default function MobileSettingsPage() {
       {/* Footer note pointing at desktop integration */}
       <p className="text-xs text-[rgb(var(--muted))] text-center">
         <Monitor className="inline h-3 w-3 mr-1 -mt-0.5" />
-        Looking for desktop integration?{' '}
-        <Link href="/settings/desktop" className="text-[rgb(var(--primary-text))] hover:underline">
-          See Settings → Desktop bridge
-        </Link>
-        .
+        {t.rich('desktop', {
+          link: (text) => <Link href="/settings/desktop" className="text-[rgb(var(--primary-text))] hover:underline">{text}</Link>,
+        })}
       </p>
     </div>
   )

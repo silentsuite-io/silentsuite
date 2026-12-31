@@ -195,7 +195,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     renderWithIntl(<CalendarImport onImportComplete={onImportComplete} />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    expect(await screen.findByText('3 events found in 2 Google calendars')).toBeInTheDocument()
+    expect(await screen.findByText('3 events found')).toBeInTheDocument()
 
     // Run 1: Personal is saved, Team (with the series) fails before anything is applied.
     fireEvent.click(screen.getByRole('button', { name: 'Import into 2 calendars' }))
@@ -238,14 +238,14 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     const written = installCalendarAccount(['applied-then-lost'])
     renderWithIntl(<CalendarImport onImportComplete={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 event' }))
 
     // unsaved=[0], uncertain=true: the event is not shown here, but it is on the server.
     expect(await screen.findByText(/Imported 0 of 1 events\. The other 1 weren't confirmed as saved/)).toBeInTheDocument()
     expect(useCalendarStore.getState().events).toHaveLength(0)
     expect(written.copiesOnServer()).toHaveLength(1)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import 1 events' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 event' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Everything listed was already imported.')).toBeInTheDocument()
     expect(written).toHaveLength(1)
@@ -253,7 +253,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
 
     // A fresh re-import is checked against the server too.
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    const retry = screen.queryByRole('button', { name: 'Import 1 events' })
+    const retry = screen.queryByRole('button', { name: 'Import 1 event' })
     if (retry) fireEvent.click(retry)
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Everything listed was already imported.')).toBeInTheDocument()
@@ -265,12 +265,12 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     const written = installCalendarAccount(['applied-then-lost'])
     renderWithIntl(<CalendarImport onImportComplete={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 event' }))
     expect(await screen.findByText(/weren't confirmed as saved/)).toBeInTheDocument()
 
     // The real refreshCollection skips the unreadable item and still marks the calendars loaded.
     written.breakContent()
-    fireEvent.click(screen.getByRole('button', { name: 'Import 1 events' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 event' }))
     expect(await screen.findByText(/Couldn't check what is already saved, so nothing was imported/)).toBeInTheDocument()
     expect(useEtebaseStore.getState().domainLoadState.calendar).toBe('loaded')
     expect(written).toHaveLength(1)
@@ -284,7 +284,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     useEtebaseStore.setState({ refreshCollection: async () => { useEtebaseStore.setState({ domainLoadState: { ...useEtebaseStore.getState().domainLoadState, calendar: 'failed' } }); return [] } } as any)
     renderWithIntl(<CalendarImport onImportComplete={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 events' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 event' }))
     expect(await screen.findByText(/Couldn't check what is already saved, so nothing was imported/)).toBeInTheDocument()
     expect(written).toHaveLength(0)
     useEtebaseStore.setState({ refreshCollection: etebase.refreshCollection } as any)
@@ -294,7 +294,7 @@ describe('Google calendar import: interrupt, retry, re-import', () => {
     const written = installCalendarAccount(['offline-before-apply'])
     renderWithIntl(<CalendarImport onImportComplete={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    await screen.findByText('3 events found in 2 Google calendars')
+    await screen.findByText('3 events found')
     fireEvent.click(screen.getByRole('button', { name: 'Import into 2 calendars' }))
     await screen.findByText(/None of the 3 events were saved|Imported 0 of 3 events/)
 

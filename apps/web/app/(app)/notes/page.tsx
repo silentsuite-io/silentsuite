@@ -66,6 +66,7 @@ import { useSidebarStore } from '@/app/stores/use-sidebar-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { formatDate, formatLocaleTime } from '@/app/lib/date'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
 import { useMatchMedia, usePhoneLayout } from '@/app/hooks/use-match-media'
@@ -1689,7 +1690,7 @@ function NotesPageBody({ fingerprint, requestedNote, onRequestedNoteTaken }: {
   const setSidebarExpanded = useSidebarStore((s) => s.setExpanded)
   const layout = LAYOUT[isSidebarExpanded ? 'lg' : 'md']
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const locale = useLocale()
   // Notes whose move is running. A move deletes the note it started from, so an
   // editor opened on such a note stays read-only until the move ends (#849).

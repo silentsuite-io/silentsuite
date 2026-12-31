@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useEffect } from 'react'
 import * as Sentry from '@sentry/nextjs'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -13,6 +14,8 @@ export default function ContactsError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  const t = useTranslations('ErrorPages')
+  const app = useTranslations('AppError')
   useEffect(() => {
     console.error('Contacts error boundary caught', getSafeErrorDetails(error))
     Sentry.captureException(createSafeOperationalError('error-boundary', 'contacts'), {
@@ -23,13 +26,13 @@ export default function ContactsError({
   return (
     <div className="flex flex-1 items-center justify-center p-6">
       <div className="max-w-md space-y-4 text-center">
-        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">Contacts unavailable</h2>
+        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('title', { area: 'contacts' })}</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
-          Failed to load your contacts. Check your connection and try again.
+          {t('text', { area: 'contacts' })}
         </p>
         {error.digest && (
           <p className="text-xs text-[rgb(var(--muted))]">
-            Error ID: <code className="rounded bg-[rgb(var(--surface))] px-1 py-0.5 font-mono text-xs">{error.digest}</code>
+            {app('errorId')} <code className="rounded bg-[rgb(var(--surface))] px-1 py-0.5 font-mono text-xs">{error.digest}</code>
           </p>
         )}
         {process.env.NODE_ENV === 'development' && (
@@ -41,12 +44,12 @@ export default function ContactsError({
           onClick={reset}
           className="rounded-lg bg-[rgb(var(--primary-strong))] px-4 py-2 text-sm font-medium text-white hover:opacity-90 transition-opacity"
         >
-          Retry
+          {t('retry')}
         </button>
         {/* Its own block puts it below Retry; skipped in Android so no empty block adds space. */}
         {!isAndroidBundle && <div><ReportFailureLink code="contacts_crashed" /></div>}
         <p className="text-xs text-[rgb(var(--muted))]">
-          If this keeps happening, contact us at{' '}
+          {app('contactPrefix')}{' '}
           {isAndroidBundle ? 'info@silentsuite.io' : (
             <a href="mailto:info@silentsuite.io" className="text-emerald-500 hover:underline">
               info@silentsuite.io

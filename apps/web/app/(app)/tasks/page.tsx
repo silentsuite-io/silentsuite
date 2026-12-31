@@ -20,6 +20,7 @@ import { useTaskListStore, type TaskList } from '@/app/stores/use-task-list-stor
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { formatDate, formatEventTimeInput } from '@/app/lib/date'
 import { canWriteCollection, defaultWritableListId, findItemCollection } from '@/app/lib/collection-access'
@@ -593,7 +594,7 @@ function TaskDialog({
   const [dueDate, setDueDate] = useState<string | null>(dateInputValue(task?.due_date))
   // Null while the typed time cannot be read, like the dates.
   const [dueTime, setDueTime] = useState<string | null>(taskTime(task?.due_date, task?.due_ical))
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   // A repeating task keeps its form: with a time it stays timed, without one it stays a plain date.
   const repeating = isRepeatingTask(task)
   // Minutes before the due time, '' for none, null for reminders set in another app.
@@ -1254,7 +1255,7 @@ type UnsavedText = { sent: string; replaced: string; refused?: boolean }
 
 function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => void; now?: Date }) {
   const closed = isClosedTask(task)
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const updateTask = useTaskStore((s) => s.updateTask)
   const deleteTask = useTaskStore((s) => s.deleteTask)
   const toggleComplete = useTaskStore((s) => s.toggleComplete)

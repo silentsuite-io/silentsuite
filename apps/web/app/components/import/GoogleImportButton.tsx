@@ -1,6 +1,6 @@
 'use client'
 
-import { useGuidePicker } from './GuidePicker'
+import { useTranslations } from 'next-intl'
 import { useGoogleImportExperiment } from '@/app/lib/google-import/experiment'
 import { GOOGLE_IMPORT_CLIENT_ID } from '@/app/lib/config'
 import ProviderImportButton, { type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
@@ -12,7 +12,8 @@ const LINK = 'text-emerald-500 hover:text-emerald-400'
 
 /** "Import from Google": hidden unless the build has a Google client ID (see ProviderImportButton). */
 export default function GoogleImportButton(props: ProviderImportButtonProps) {
-  const picker = useGuidePicker()
+  const text = useTranslations('GuidePicker')
+  const errors = useTranslations('ImportErrors')
   if (!useGoogleImportExperiment(props.kind === 'tasks' ? 'tasks' : undefined)) return null
 
   const provider: ProviderDescriptor = {
@@ -32,16 +33,10 @@ export default function GoogleImportButton(props: ProviderImportButtonProps) {
       }
     },
     knownErrors: ['GoogleAuthError', 'GoogleApiError', 'GoogleImportError'],
-    failedMessage: 'The Google import failed. Please try again.',
-    notice: picker ? picker.rich('access', {
+    failedMessage: errors('googleFailed'),
+    notice: text.rich('access', {
       settings: text => <a href={GOOGLE_CONNECTIONS_URL} target="_blank" rel="noopener noreferrer" className={LINK}>{text}</a>,
-    }) : (
-      <>
-        After the import, SilentSuite keeps no access to your Google account. Google still lists the permission until you remove it under{' '}
-        <a href={GOOGLE_CONNECTIONS_URL} target="_blank" rel="noopener noreferrer" className={LINK}>third-party connections</a>
-        .
-      </>
-    ),
+    }),
   }
   return <ProviderImportButton {...props} provider={provider} />
 }
