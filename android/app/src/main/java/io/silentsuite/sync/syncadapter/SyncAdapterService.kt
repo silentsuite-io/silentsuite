@@ -43,12 +43,14 @@ internal data class SyncCompletionSnapshot(
     val conflict: Long,
     val databaseError: Boolean,
     val fullSyncRequested: Boolean,
+    val skipped: Long = 0,
 )
 
 internal enum class CompletedOutcome { AUTHENTICATION_FAILURE, NETWORK_FAILURE, STORAGE_FAILURE, PROVIDER_FAILURE, SUCCESS, CANCELLED }
 
 internal fun classifyCompletedOutcome(before: SyncCompletionSnapshot, after: SyncCompletionSnapshot, forceFailure: Boolean) = when {
     after.auth > before.auth -> CompletedOutcome.AUTHENTICATION_FAILURE
+    after.skipped > before.skipped -> CompletedOutcome.PROVIDER_FAILURE
     after.io > before.io -> CompletedOutcome.NETWORK_FAILURE
     after.databaseError && !before.databaseError -> CompletedOutcome.STORAGE_FAILURE
     after.parse > before.parse || after.conflict > before.conflict || forceFailure -> CompletedOutcome.PROVIDER_FAILURE
@@ -381,6 +383,7 @@ abstract class SyncAdapterService : Service() {
                 result.stats.numConflictDetectedExceptions,
                 result.databaseError,
                 result.fullSyncRequested,
+                result.stats.numSkippedEntries,
             )
 
         override fun onSecurityException(account: Account, extras: Bundle, authority: String, syncResult: SyncResult) {

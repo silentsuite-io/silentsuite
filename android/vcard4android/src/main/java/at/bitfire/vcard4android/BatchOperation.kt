@@ -56,6 +56,9 @@ class BatchOperation(
     }
 
     fun commit(): Int {
+        // A guarded replacement cannot use the yield points below. Refuse it
+        // before any write so the caller can keep this item pending and continue.
+        if (atomic && queue.size > MAX_OPERATIONS_PER_YIELD_POINT) throw ProviderRowTooLargeException()
         // Check every row before any prefix can commit, including deletes in an update.
         for (operation in queue) checkProviderRow(operation.build())
         var affected = 0

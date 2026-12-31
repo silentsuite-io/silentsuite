@@ -352,8 +352,13 @@ constructor(protected val context: Context, protected val account: Account, prot
             notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
             return ProviderOutcome.FAILURE
         } catch (_: PendingConflict) {
+            // Android retries soft errors. Count the skipped rows separately so
+            // the dashboard does not mistake a local hold for a network outage.
+            syncResult.stats.numSkippedEntries += conditional.held.size.coerceAtLeast(1).toLong()
             syncResult.stats.numIoExceptions++
-            syncResult.delayUntil = Constants.DEFAULT_RETRY_DELAY
+            // SyncResult takes seconds since the epoch, not a duration.
+            syncResult.delayUntil = maxOf(syncResult.delayUntil,
+                System.currentTimeMillis() / 1000 + Constants.DEFAULT_RETRY_DELAY)
             return ProviderOutcome.FAILURE
         } catch (e: IOException) {
             Logger.log.log(Level.WARNING, "I/O exception during sync, trying again later", e)
