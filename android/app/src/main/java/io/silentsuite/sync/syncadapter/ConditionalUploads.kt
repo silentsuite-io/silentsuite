@@ -18,6 +18,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.UUID
 
 internal class PendingConflict : IOException("A newer revision needs reconciliation")
 
@@ -51,7 +52,9 @@ internal class ConditionalUploads(
     private val lookup: (String) -> LocalResource<*>?,
 ) {
     private data class Base(val row: String, val provider: String?, val saved: String?)
-    private data class Attempt(val base: Base, val revision: String, val deleted: Boolean, val claim: String?)
+    private data class Resolution(val copy: String?, val detached: Boolean)
+    private data class Attempt(val base: Base, val revision: String, val deleted: Boolean, val claim: String?,
+                               val resolution: Resolution? = null)
     private val claims = mutableMapOf<String, String>()
     fun remember(uid: String, claim: String?) {
         claims[uid] = requireNotNull(claim)
@@ -68,7 +71,9 @@ internal class ConditionalUploads(
             val revision = it.readUTF()
             val deleted = it.readBoolean()
             // Older attempts have no proof for local acknowledgement.
-            val attempt = Attempt(base, revision, deleted, if (it.available() > 0) it.readUTF().ifEmpty { null } else null)
+            val claim = if (it.available() > 0) it.readUTF().ifEmpty { null } else null
+            val resolution = if (it.available() > 0) Resolution(it.readUTF().ifEmpty { null }, it.readBoolean()) else null
+            val attempt = Attempt(base, revision, deleted, claim, resolution)
             if (it.read() != -1) throw PendingConflict()
             attempt
         }
@@ -86,6 +91,10 @@ internal class ConditionalUploads(
             out.writeUTF(attempt.revision)
             out.writeBoolean(attempt.deleted)
             out.writeUTF(attempt.claim.orEmpty())
+            attempt.resolution?.let {
+                out.writeUTF(it.copy.orEmpty())
+                out.writeBoolean(it.detached)
+            }
             stream.fd.sync()
         }
         Os.rename(tmp.path, path.path)
@@ -114,7 +123,7 @@ internal class ConditionalUploads(
             load(uid)
             false
         } catch (_: PendingConflict) {
-            held += uid
+            defer(row)
             true
         }
     }
@@ -126,6 +135,7 @@ internal class ConditionalUploads(
             SystemSyncPolicy.checkRun()
             try {
                 val attempt = read(uid) ?: continue
+                if (attempt.resolution != null) throw PendingConflict()
                 val row = lookup(uid)
                 if (row == null) {
                     // The process may have stopped between deleting the tombstone and
@@ -159,6 +169,82 @@ internal class ConditionalUploads(
                 held += uid
             }
         }
+    }
+
+    // A pull can find a conflict without there ever having been an upload. Remember
+    // the applied base even when a later incremental listing no longer contains it.
+    fun defer(row: LocalResource<*>) {
+        val uid = requireNotNull(row.fileName)
+        held += uid
+        val base = row.providerRevision() ?: return
+        if (!file(uid).exists()) write(file(uid), Attempt(Base(row.key(), base, base), "", false, null))
+    }
+
+    /** Resolve only after a fresh read, never from a 409 or a list cursor alone. */
+    fun resolve(
+        uid: String,
+        deleted: Boolean,
+        validate: (Item, LocalResource<*>) -> Boolean,
+        reserve: (String) -> Item,
+        restore: (Item) -> Unit,
+    ) {
+        val attempt = read(uid) ?: return
+        val base = attempt.base
+        val remote = items.fetch(uid)
+        if (remote.uid != uid || !remote.verify()) return
+        val original = lookup(uid)
+        val plan = attempt.resolution ?: run {
+            if (original == null || original.key() != base.row || original.providerRevision() != base.provider ||
+                base.provider == null || remote.etag == base.provider || remote.etag == base.saved ||
+                (remote.etag == attempt.revision && !remote.isDeleted) || !validate(remote, original)) return
+            val copy = if (deleted) null else reserve(UUID.randomUUID().toString()).uid
+            Resolution(copy, false).also { write(file(uid), attempt.copy(resolution = it)) }
+        }
+
+        // If a process stops after the provider transaction, find the reserved copy
+        // before restoring the original. Never detach a replacement a second time.
+        if (!plan.detached) {
+            val copy = plan.copy
+            if (original != null) {
+                if (original.key() != base.row || original.providerRevision() != base.provider ||
+                    !validate(remote, original)) return
+                if (deleted != (copy == null)) {
+                    // The user undid or requested deletion before detachment. Replan
+                    // against the same base on the next run.
+                    write(file(uid), attempt.copy(resolution = null))
+                    if (copy != null) synchronized(cache) { cache.pendingCreateRemove(collection, copy) }
+                    return
+                }
+                SystemSyncPolicy.checkRun()
+                if (copy == null) original.deleteConfirmed()
+                else {
+                    val bytes = synchronized(cache) { cache.pendingCreateLoad(collection, copy) } ?: return
+                    val reserved = items.cacheLoad(bytes)
+                    if (reserved.uid != copy || lookup(copy) != null) return
+                    val logical = requireNotNull(reserved.meta.name)
+                    when (original) {
+                        is LocalEvent -> original.detachForRepair(uid, logical, requireLive = true) { copy }
+                        is LocalTask -> original.detachForConflict(uid, logical, copy)
+                        else -> return
+                    }
+                }
+                Logger.log.info("Detached pending conflict")
+            }
+            if (lookup(uid) != null || (copy != null && lookup(copy)?.key() != base.row)) return
+            write(file(uid), attempt.copy(resolution = plan.copy(detached = true)))
+        }
+        SystemSyncPolicy.checkRun()
+        val installed = lookup(uid)
+        if (installed == null || installed.providerRevision() != remote.etag) restore(remote)
+        val applied = lookup(uid)
+        if (if (remote.isDeleted) applied != null else applied?.providerRevision() != remote.etag) return
+        Logger.log.info("Restored conflict original")
+        synchronized(cache) {
+            cache.itemSet(items, collection, remote)
+            cache.pendingCreateRemove(collection, uid)
+        }
+        retire(uid)
+        held -= uid
     }
 
     /** Null is reserved for an existing pending create, never an unknown filename. */

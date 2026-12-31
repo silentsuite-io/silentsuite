@@ -223,23 +223,31 @@ class RustSyncRuntimeTest {
             side.rename("New", "Phone")
             side.insert("Independent")
             side.onServer("New") { setContent(timed("Other device")) }
-            repeat(2) { attempt ->
-                if (attempt == 1) {
-                    side.rename("Independent", "Independent again")
-                    fixture.add(side.remote, timed("Later page"))
-                    fake.itemPageSize = 1
-                    side.forgetTimeZoneReread()
-                }
-                val held = side.upload(mirrored = false)
-                val sibling = if (attempt == 0) "Independent" else "Independent again"
-                val later = if (attempt == 1) listOf("Later page") else emptyList()
-                assertEquals(listOf(sibling) + later + listOf("Other device", "Updated series", null, null), held.titles)
-                if (attempt == 1) assertTrue(held.rows.any { it.title == "Later page" })
-                assertTrue(held.rows.any { it.title == "Keep on phone" })
-                assertTrue("phone edit survives", held.rows.any { it.title == "Phone" })
-                assertEquals(SyncManager.ProviderOutcome.FAILURE, held.outcome)
-                side.rust = !side.rust
-            }
+            fixture.add(side.remote, timed("Later page"))
+            fake.itemPageSize = 1
+            side.forgetTimeZoneReread()
+            val held = side.upload(false)
+            assertEquals(listOf("Independent", "Later page", "Other device", "Updated series", null, null), held.titles)
+            assertTrue(held.rows.any { it.title == "Later page" })
+            assertTrue(held.rows.any { it.title == "Keep on phone" })
+            assertTrue(held.rows.any { it.title == "Phone" })
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, held.outcome)
+
+            side.rename("Independent", "Independent again")
+            side.rust = !side.rust
+            // Recovery precedes selection of the engine. Stop on either side of
+            // installing the original, then switch engines for the retry.
+            side.bySwitch = true
+            val phase = if (side.rust) "Detached pending conflict" else "Restored conflict original"
+            val stopped = fixture.atLog(phase, 1, { throw InterruptedException() }) { side.upload(false) }
+            assertEquals(SyncManager.ProviderOutcome.CANCELLED, stopped.outcome)
+            side.bySwitch = false
+            val resolved = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, resolved.outcome)
+            assertEquals(listOf("Independent again", "Keep on phone (conflict copy)", "Later page",
+                "Other device", "Phone (conflict copy)", "Updated series", null, null), resolved.titles)
+            assertEquals(6, resolved.rows.size)
+            assertTrue(side.upload().sent.isEmpty())
         }
     }
 
@@ -257,6 +265,20 @@ class RustSyncRuntimeTest {
         val after = upload(kotlin, rust)
         assertEquals("the series is not sent again", emptyList<Int>(), after.sent)
         assertEquals(sent.server, after.server)
+
+        for (side in listOf(kotlin, rust)) {
+            side.rename("Weekly", "My series")
+            side.onServer("Weekly") { setContent(weekly("Their series")) }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.upload(false).outcome)
+            side.rust = !side.rust
+            val copied = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, copied.outcome)
+            assertEquals(2, copied.server.size)
+            val copy = copied.server.single { "SUMMARY:My series (conflict copy)" in it }
+            assertTrue("SUMMARY:Only this week (conflict copy)" in copy)
+            assertTrue("RECURRENCE-ID" in copy)
+            assertTrue(side.upload().sent.isEmpty())
+        }
     }
 
     @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
@@ -394,11 +416,10 @@ class RustSyncRuntimeTest {
         assertEquals(emptyList<Int>(), kept.sent)
         assertEquals(setOf("Edited on the phone", "Still wanted", "Removed", "Changed there"), kept.rows.map { it.title }.toSet())
         val sent = upload(sides.first, sides.second)
-        assertEquals(SyncManager.ProviderOutcome.FAILURE, sent.outcome)
-        assertEquals(listOf("Changed there", "Edited on the phone", null, null), sent.titles)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+        assertEquals(listOf("Changed there", "Edited on the phone", "Still wanted (conflict copy)", null, null), sent.titles)
         assertEquals(3, sent.rows.size)
-        assertTrue(sent.rows.any { it.title == "Still wanted" })
-        assertFalse(sent.upToDate)
+        assertTrue(upload(sides.first, sides.second).sent.isEmpty())
     }
 
     @Test fun theBirthdaysCalendarShowsOnlyBirthdaysAndUndoesChangesOnThePhone() {
@@ -683,9 +704,11 @@ class RustSyncRuntimeTest {
         assertEquals(SyncManager.ProviderOutcome.FAILURE, kept[0].outcome)
         assertEquals(listOf("Edited meanwhile", "Still wanted"), kept[0].rows.filter { it.dirty != 0L }.map { it.title }.sortedBy { it })
         val next = upload(kotlin, rust)
-        assertEquals(SyncManager.ProviderOutcome.FAILURE, next.outcome)
-        assertEquals(listOf("Edited on the server", "First from the server", null), next.titles)
-        assertEquals(setOf("Edited meanwhile", "First from the server", "Still wanted"), next.rows.map { it.title }.toSet())
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, next.outcome)
+        assertEquals(listOf("Edited meanwhile (conflict copy)", "Edited on the server", "First from the server",
+            "Still wanted (conflict copy)", null), next.titles)
+        assertEquals(next.titles.filterNotNull().toSet(), next.rows.map { it.title }.toSet())
+        assertTrue(upload(kotlin, rust).sent.isEmpty())
     }
 
     @Test fun aReadOnlyCalendarGetsTheServersEventsBack() {

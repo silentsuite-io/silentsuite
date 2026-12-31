@@ -217,6 +217,12 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override fun hasLocalChange(item: Item): Boolean =
         localCollection!!.findByFilename(item.uid)?.id?.let { localCalendar().hasPendingUpload(it) } == true
 
+    override fun validConflict(item: Item, row: io.silentsuite.sync.resource.LocalResource<*>): Boolean {
+        if (row !is LocalEvent) return false
+        if (!item.isDeleted) decodeRemoteItem { Event.eventsFromReader(StringReader(item.contentString)) }
+        return true
+    }
+
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 

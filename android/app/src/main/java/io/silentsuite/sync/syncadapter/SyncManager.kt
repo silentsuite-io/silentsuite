@@ -238,6 +238,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 }
                 uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
                 uploaded = CalendarUploadReport(serviceType)
+                resolveConflicts()
             }
             val rebuild = replayFromStart(sharedToken)
             firstDownload = sharedToken == null || rebuild
@@ -520,6 +521,26 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     protected abstract fun processItem(item: Item)
 
+    protected open fun validConflict(item: Item, row: LocalResource<*>): Boolean = false
+
+    private fun resolveConflicts() {
+        if (conditional.held.isEmpty() || serviceType == CollectionInfo.Type.ADDRESS_BOOK) return
+        val deleted = localCollection!!.findDeleted().mapNotNull { it.fileName }.toSet()
+        for (uid in conditional.held.toList()) {
+            if (uid in blocked) continue
+            SystemSyncPolicy.checkRun()
+            try {
+                conditional.resolve(uid, uid in deleted, { item, row ->
+                    hasLocalChange(item) && validConflict(item, row)
+                }, ::reserveCreate, ::processItem)
+            } catch (_: InvalidRemoteItem) {
+                // A broken original cannot replace a readable phone edit.
+            } catch (_: PendingConflict) {
+                // A later edit invalidated the provider guard.
+            }
+        }
+    }
+
     private fun persistItem(item: Item) {
         synchronized(etebaseLocalCache) {
             // Read without decoding: a cached deletion whose content is missing cannot be decoded, and must still be replaced.
@@ -596,7 +617,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         if (discardsLocalChanges() || retrying(item) || !hasLocalChange(item)) return false
         val row = localCollection!!.findByFilename(item.uid) ?: throw PendingConflict()
         if (row.providerRevision() != item.etag || item.isDeleted) {
-            conditional.held += item.uid
+            conditional.defer(row)
             return true
         }
         // A replay may need the unchanged contact's labels or group membership baseline.

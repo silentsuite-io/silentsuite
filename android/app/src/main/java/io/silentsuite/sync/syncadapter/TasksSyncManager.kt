@@ -128,6 +128,12 @@ class TasksSyncManager(
     override fun hasLocalChange(item: Item): Boolean =
         localCollection!!.findByFilename(item.uid)?.id?.let { localTaskList().hasPendingChange(it) } == true
 
+    override fun validConflict(item: Item, row: io.silentsuite.sync.resource.LocalResource<*>): Boolean {
+        if (row !is LocalTask) return false
+        if (!item.isDeleted) decodeRemoteItem { Task.tasksFromReader(StringReader(item.contentString)) }
+        return true
+    }
+
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 

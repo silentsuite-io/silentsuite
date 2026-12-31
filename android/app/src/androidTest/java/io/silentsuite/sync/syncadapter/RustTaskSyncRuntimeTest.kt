@@ -221,9 +221,10 @@ class RustTaskSyncRuntimeTest {
         assertEquals(setOf("Edited meanwhile" to true, "Still wanted" to true, "Untouched" to false),
             kept.rows.map { title(it.text) to it.pending }.toSet())
         val next = both(kotlin, rust)
-        assertEquals(SyncManager.ProviderOutcome.FAILURE, next.outcome)
-        assertEquals(listOf("Edited meanwhile", "Untouched"), next.titles)
-        assertEquals(listOf("Still wanted"), next.rows.filter { it.pending }.map { title(it.text) })
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, next.outcome)
+        assertEquals(listOf("Edited meanwhile", "Still wanted (conflict copy)", "Untouched"), next.titles)
+        assertTrue(next.rows.none { it.pending })
+        assertTrue(both(kotlin, rust).sent.isEmpty())
     }
 
     @Test fun aReadOnlyListGetsTheServersTasksBack() {

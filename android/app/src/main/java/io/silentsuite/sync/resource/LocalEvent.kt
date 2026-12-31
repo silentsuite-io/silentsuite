@@ -209,7 +209,7 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
      * server ID stays in the retry set until the replacement is stored. After a crash the
      * retry therefore finds either the old row or no row under that ID, never a second copy.
      */
-    internal fun detachForRepair(itemUid: String, reserve: (String) -> String) {
+    internal fun detachForRepair(itemUid: String, uid: String = UUID.randomUUID().toString(), requireLive: Boolean = false, reserve: (String) -> String) {
         val uri = eventsSyncURI()
         val row = requireNotNull(id).toString()
         val revision = eTag
@@ -221,7 +221,7 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
         val (deleted, title) = calendar.provider.query(uri, arrayOf(Events.DELETED, Events.TITLE), where, args, null)?.use {
             if (it.moveToFirst()) (it.getInt(0) != 0) to it.getString(1) else null
         } ?: throw CalendarStorageException("The event changed during repair")
-        val uid = UUID.randomUUID().toString()
+        if (deleted && requireLive) throw CalendarStorageException("The event was deleted during repair")
         val file = if (deleted) null else reserve(uid)
         val master = if (deleted) {
             // A newer server edit wins over a local deletion.
@@ -237,15 +237,32 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
                 .withValue(Events.TITLE, title.orEmpty() + " (conflict copy)")
                 .withValue(Events.DIRTY, 1)
         }
-        val exceptions = if (deleted) ContentProviderOperation.newDelete(uri) else
-            ContentProviderOperation.newUpdate(uri)
-                .withValue(Events.ORIGINAL_SYNC_ID, file)
-                .withValue(COLUMN_UID, uid)
-        calendar.provider.applyBatch(arrayListOf(
-            master.withExpectedCount(1).build(),
-            exceptions.withSelection("${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID}=?",
-                arrayOf(calendar.id.toString(), row)).build()
-        ))
+        val children = "${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID}=?"
+        val parent = arrayOf(calendar.id.toString(), row)
+        val ops = arrayListOf(master.withExpectedCount(1).build())
+        if (deleted) {
+            ops += ContentProviderOperation.newDelete(uri).withSelection(children, parent).build()
+        } else {
+            // Keep each override's own title, cancellation and related rows. Check both
+            // the complete set and each title before committing the new series identity.
+            val columns = arrayOf(Events._ID, Events.TITLE)
+            calendar.provider.query(uri, columns, children, parent, null)?.use { cursor ->
+                ops.add(0, ContentProviderOperation.newAssertQuery(uri).withSelection(children, parent)
+                    .withExpectedCount(cursor.count).build())
+                while (cursor.moveToNext()) {
+                    val old = cursor.getString(1)
+                    val same = if (old == null) "${Events.TITLE} IS NULL" else "${Events.TITLE}=?"
+                    val child = parent + cursor.getLong(0).toString()
+                    ops += ContentProviderOperation.newUpdate(uri)
+                        .withSelection("$children AND ${Events._ID}=? AND $same", if (old == null) child else child + old)
+                        .withValue(Events.ORIGINAL_SYNC_ID, file)
+                        .withValue(COLUMN_UID, uid)
+                        .withValue(Events.TITLE, (old ?: title).orEmpty() + " (conflict copy)")
+                        .withExpectedCount(1).build()
+                }
+            } ?: throw CalendarStorageException("Could not read the series during repair")
+        }
+        calendar.provider.applyBatch(ops)
     }
 
     override fun prepareForUpload(fileName: String, uid: String) {
