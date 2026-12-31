@@ -8,6 +8,8 @@ You can report a problem or ask for a feature from inside SilentSuite. Nothing i
 - **Android:** **Settings → Help → Report a problem**.
 - **Bridge:** open the Bridge dashboard at `http://localhost:37358/` in your browser and choose **Report a problem or request a feature** at the bottom.
 
+**Send log** and **Include log** will be available in the next Android release. Until then, **Settings → Diagnostics** offers **Share log** when **Log to file** is on.
+
 ## What you can send
 
 - **Problem** or **Feature request**.
