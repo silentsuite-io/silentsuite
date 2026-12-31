@@ -398,6 +398,41 @@ describe('EventDialog edit calendar selection', () => {
     expect(screen.getByLabelText('End time')).toHaveValue('11:30')
   })
 
+  it.each([
+    ['a new event', 'create', false, 'End time', '13:00', '15:00'],
+    ['an edited event', 'edit', false, 'End time', '08:00', '23:00'],
+    ['an all-day event', 'edit', true, 'End date', '2026/05/30', '2026/06/09'],
+  ] as const)('says so and saves nothing when the end of %s is before its start', async (_, mode, allDay, field, before, after) => {
+    mocks.preferences.dateFormat = 'YYYY/MM/DD'
+    const times = { startDate: new Date('2026-06-01T14:00:00Z'), endDate: new Date('2026-06-02T14:00:00Z') }
+    renderWithIntl(mode === 'edit'
+      ? <EventDialog mode="edit" event={makeEvent({ allDay, ...times, ...(!allDay && { endDate: new Date('2026-06-01T14:30:00Z') }) })} onClose={mocks.onClose} />
+      : <EventDialog mode="create" startDate={times.startDate} endDate={new Date('2026-06-01T14:30:00Z')} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByLabelText('Event title'), { target: { value: 'Backwards' } })
+    fireEvent.change(screen.getByLabelText(field), { target: { value: before } })
+    // Half-typed times are often earlier than the start, so nothing is said before saving.
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('The end is before the start.')
+    expect(screen.getByLabelText(field)).toHaveAccessibleDescription('The end is before the start.')
+    // Focus brings the message into view when the form was scrolled past it.
+    expect(screen.getByLabelText('End date')).toHaveFocus()
+    expect(mocks.createEvent).not.toHaveBeenCalled()
+    expect(mocks.updateEvent).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText(field), { target: { value: after } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(mode === 'edit' ? mocks.updateEvent : mocks.createEvent).toHaveBeenCalledOnce())
+  })
+
+  it('still saves a new title for a stored event that ends before it starts', async () => {
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent({ startDate: new Date('2026-06-01T14:00:00Z'), endDate: new Date('2026-06-01T13:00:00Z') })} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByLabelText('Event title'), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(mocks.updateEvent).toHaveBeenCalledWith(expect.anything(), { title: 'Renamed' }))
+  })
+
   it('normalizes typed preference-formatted dates on blur and saves ISO-backed dates', async () => {
     mocks.preferences.dateFormat = 'YYYY/MM/DD'
 

@@ -28,16 +28,9 @@ const phoneIcons: Record<string, LucideIcon> = {
 type SettingsLink = { label: string; href: string; hint: string; hostedOnly?: boolean; desktopOnly?: boolean }
 type SettingsGroup = { id: string; label: string; links: SettingsLink[] }
 
-// The desktop sidebar links Admin; the sidebar is hidden on phones, so the overview
-// (shown only below lg) lists it too. The rail sits beside the sidebar and leaves it out.
-const adminGroup: SettingsGroup = {
-  id: 'admin',
-  label: 'Administration',
-  links: [{ label: 'Admin', href: '/admin', hint: 'Server administration' }],
-}
-
 function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   const copy = useTranslations('SettingsLinks')
+  const text = useTranslations('SettingsTexts')
   const t = useTranslations('SettingsNavigation')
   const navigation = useTranslations('Navigation')
   const appearance = useTranslations('SettingsExperimental.Appearance')
@@ -45,6 +38,13 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   const android = useTranslations('AndroidSettings')
   const affiliate = useAffiliateAvailability()
   const ownServer = useAuthStore((s) => isSelfHosted || s.user?.id === 'self-hosted')
+  // The desktop sidebar links Admin; the sidebar is hidden on phones, so the overview
+  // (shown only below lg) lists it too. The rail sits beside the sidebar and leaves it out.
+  const adminGroup: SettingsGroup = {
+    id: 'admin',
+    label: text('adminGroup'),
+    links: [{ label: navigation('admin'), href: '/admin', hint: text('adminHint') }],
+  }
   const settingsGroups: SettingsGroup[] = [
     {
       id: 'account',
@@ -52,9 +52,9 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
       links: [
         { label: android('account'), href: '/settings/account', hint: t('accountHint') },
         { label: language('title'), href: '/settings/language', hint: t('languageHint'), desktopOnly: true },
-        { label: t('security'), href: '/settings/security', hint: isIOSStore ? 'Account fingerprint' : t('securityHint') },
+        { label: t('security'), href: '/settings/security', hint: isIOSStore ? text('fingerprint') : t('securityHint') },
         { label: copy('subscription'), href: '/settings/subscription', hint: copy('billing'), hostedOnly: true },
-        ...(affiliate.enabled ? [{ label: 'Affiliate', href: '/settings/affiliate', hint: 'Link & rewards', hostedOnly: true }] : []),
+        ...(affiliate.enabled ? [{ label: text('affiliate'), href: '/settings/affiliate', hint: text('affiliateHint'), hostedOnly: true }] : []),
       ],
     },
     {

@@ -911,20 +911,66 @@ describe('Android Settings', () => {
     expect(bridge.commands.at(-1)?.args).toMatchObject({ preview, action: 'email', kind: 'feature', email: '', include: false })
   })
 
-  it('shares the log only while it is written', async () => {
+  it('sends the log with one tap only while it is written, and shares it when that fails', async () => {
     let logToFile = false
-    const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+    let delivered = false
+    const bridge = new FakeBridge(command => bridge.reply(command.operation === 'sendLog'
+      ? delivered ? { version: 1, id: command.id, ok: true, result: { reference: 'K7Q-4MX' } }
+        : { version: 1, id: command.id, ok: false, error: 'failed' }
+      : { version: 1, id: command.id, ok: true,
       result: command.operation === 'readDeviceSettings' ? { ...device, logToFile }
         : command.operation === 'readAccountSettings' ? account
         : command.operation === 'readHapticFeedback' ? { phoneEnabled: false } : null }))
     install(bridge)
     renderSettings('diagnostics')
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Log to file' })).toBeEnabled())
-    expect(screen.queryByRole('button', { name: 'Share log' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Send log' })).toBeNull()
     logToFile = true
     act(() => { window.dispatchEvent(new Event('focus')) })
-    fireEvent.click(await screen.findByRole('button', { name: 'Share log' }))
+    const send = await screen.findByRole('button', { name: 'Send log' })
+    expect(screen.getByText(/Goes to SilentSuite support/)).toBeVisible()
+    expect(screen.queryByText(/not end-to-end encrypted/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    expect(screen.getByText(/through Cloudflare .*Resend.*not end-to-end encrypted/)).toBeVisible()
+    expect(bridge.commands.some(command => command.operation === 'sendLog')).toBe(false)
+    fireEvent.click(send)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t confirm that the log was sent.')
+    fireEvent.click(screen.getByRole('button', { name: 'Share log' }))
     await waitFor(() => expect(bridge.commands).toContainEqual(expect.objectContaining({ operation: 'shareLog', args: {} })))
+    delivered = true
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Sent · Reference: K7Q-4MX')).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(bridge.commands.filter(command => command.operation === 'sendLog')).toHaveLength(2)
+  })
+
+  it('offers the log in a problem report where one exists, and shows the reference code', async () => {
+    for (const log of [true, false]) {
+      const bridge = new FakeBridge(command => bridge.reply({ version: 1, id: command.id, ok: true,
+        result: command.operation === 'readDeviceSettings' ? device
+          : command.operation === 'readAccountSettings' ? account
+          : command.operation === 'readReportPreview' ? { preview, text: 'Frozen snapshot', more: false, ...(log && { log }) }
+          : command.operation === 'useReport' ? { status: 'sent', reference: 'K7Q-4MX' } : null }))
+      install(bridge)
+      const view = renderSettings('help')
+      await screen.findByText('0.5.26-beta')
+      fireEvent.click(screen.getByRole('button', { name: 'Report a problem' }))
+      await screen.findByText('Frozen snapshot')
+      const form = within(screen.getByRole('dialog'))
+      const include = screen.queryByRole('switch', { name: 'Include log' })
+      if (log) expect(include).toBeChecked()
+      else expect(include).toBeNull()
+      if (log) {
+        fireEvent.click(form.getByRole('button', { name: 'Feature request' }))
+        expect(include).not.toBeChecked()
+        fireEvent.click(form.getByRole('button', { name: 'Problem' }))
+        expect(include).toBeChecked()
+      }
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })) })
+      expect(screen.getByText('Thanks, your report was sent. Reference: K7Q-4MX')).toBeVisible()
+      expect(bridge.commands.at(-1)?.args.includeLog).toBe(log ? true : undefined)
+      view.unmount()
+    }
   })
 
   it.each([['Debug info', 'debug'], ['Sync diagnostics', 'scheduling']])('previews %s before sharing only its native snapshot', async (label, scope) => {

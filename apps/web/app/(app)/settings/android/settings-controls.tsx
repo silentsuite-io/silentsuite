@@ -20,6 +20,7 @@ import { getAccountEpoch, isCurrentAccountEpoch, readLogoutGeneration } from '@/
 import { androidNotesSettingsHref } from '@/app/lib/android-bundle'
 import { collectionHref, takeImportTarget } from '@/app/lib/collection-link'
 import { ChoiceRow, Group, NoticeRow, Row, SwitchRow, TextButton } from './rows'
+import { SendLog } from '../report/send-log'
 import { AndroidImportGuide, CollectionImport } from './android-import-guide'
 import { AndroidReport, restoreReportDraft, type ReportDraft, type ReportScreen } from './android-report'
 import { AndroidLicenses } from './android-licenses'
@@ -752,7 +753,9 @@ export function AndroidSettingsControls({ topic, plan }: {
       <>
         <Group>
           <SwitchRow label={t('logToFile')} checked={device?.logToFile} onChange={enabled => void run({ operation: 'setLogToFile', args: { enabled } })} />
-          {device?.logToFile && <Row label={t('shareLog')} onClick={open({ operation: 'shareLog', args: {} })} />}
+          {device?.logToFile && <SendLog
+            send={async () => (await clientRef.current!.request({ operation: 'sendLog', args: {} })).reference}
+            fallback={t('shareLog')} onFallback={open({ operation: 'shareLog', args: {} })} />}
           <SwitchRow label={t('verboseLogging')} checked={device?.verboseLogging} onChange={enabled => void run({ operation: 'setVerboseLogging', args: { enabled } })} />
           <Row label={t('debugInfo')} onClick={showReport('debug')} />
           <Row label={t('schedulingDiagnostics')} onClick={showReport('scheduling')} />

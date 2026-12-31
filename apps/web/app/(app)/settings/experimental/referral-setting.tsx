@@ -9,6 +9,7 @@ import { readReferralExperiment, writeReferralExperiment } from '@/app/lib/hoste
 /** The hosted invitation switch also controls Affiliate when the program opens. */
 export function ReferralSetting() {
   const t = useTranslations('Experiments')
+  const text = useTranslations('SettingsTexts')
   const { open } = useAffiliateAvailability()
   // Read after mount: both values come from browser storage.
   const [enabled, setEnabled] = useState<boolean | null>(null)
@@ -35,7 +36,7 @@ export function ReferralSetting() {
   return (
     <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
       <div className="flex items-center justify-between gap-4">
-        <label htmlFor="enable-referrals" className="font-medium text-[rgb(var(--foreground))]">{open ? 'Affiliate' : t('referralsTitle')}</label>
+        <label htmlFor="enable-referrals" className="font-medium text-[rgb(var(--foreground))]">{open ? text('affiliate') : t('referralsTitle')}</label>
         <input
           id="enable-referrals"
           type="checkbox"
@@ -46,7 +47,7 @@ export function ReferralSetting() {
           className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
         />
       </div>
-      <p id="referrals-experiment-description" className="text-sm text-[rgb(var(--muted))]">{open ? 'Choose cash or Premium time when someone you invite pays. Find Affiliate in Settings on this browser.' : t('referrals')}</p>
+      <p id="referrals-experiment-description" className="text-sm text-[rgb(var(--muted))]">{open ? text('affiliateExperiment') : t('referrals')}</p>
       {/* Same "could not save" wording as the other switches here. */}
       {failed && <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t('iosFilesFailed')}</p>}
     </div>

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { SharingTabs } from '@/app/lib/outbound-caldav/settings-entry'
@@ -84,7 +85,7 @@ const appsTab = () => window.history.replaceState(null, '', page + '?mode=dav')
 const settings = () => <><ExternalSharingPublisher /><ExternalSharingPage /></>
 
 function renderSettings() {
-  return render(settings())
+  return renderWithIntl(settings())
 }
 
 beforeEach(() => {
@@ -773,7 +774,7 @@ it('confirms only collections it can identify on this device', async () => {
 })
 
 it('identifies an unreadable event only while the owner session reports it', async () => {
-  render(<ExternalSharingPage />)
+  renderWithIntl(<ExternalSharingPage />)
   const session = { account: fixture.account, fingerprint: 'fingerprint-a', epoch: getAccountEpoch(),
     origin: 'https://native.fixture.invalid', userId: 'auth-user' }
   const report = (busyProblems: string[]) => act(() => {
@@ -794,7 +795,7 @@ it('shows a share the publisher refused as changed, except for a refusal from be
       status: { availability: 'ready', grants: [mixedGrant as never], refused },
     } } as never)
   })
-  render(<ExternalSharingPage />)
+  renderWithIntl(<ExternalSharingPage />)
   // The share list matches the approval, but the publisher refused what the server gave it.
   report({ 'share-1': Date.now() })
   await waitFor(() => expect(rowText('Claude agent')).toBe(
@@ -889,7 +890,7 @@ it('reports a published scheduling share without an approval unavailable and say
 it('reports an unapproved published scheduling share with no sharing page open', async () => {
   const { report, reports } = unapprovedScheduler()
   report()
-  render(<ExternalSharingPublisher />)
+  renderWithIntl(<ExternalSharingPublisher />)
   await waitFor(() => expect(reports()).toEqual([{ generation: 1, sourceToken: 'token-a' }]))
 })
 
@@ -1637,7 +1638,7 @@ it('allows explicit calendar revocation on Free without starting approval or pub
   })
   vi.stubGlobal('fetch', send)
   useAuthStore.setState({ hostedPlan: 'free' })
-  const view = render(<ExternalSharingPage />)
+  const view = renderWithIntl(<ExternalSharingPage />)
   try {
     expect(send).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
@@ -1659,7 +1660,7 @@ it.each([[404, false], [200, true]])('on the user\u2019s own server answering %s
   vi.stubGlobal('fetch', send)
   useAuthStore.setState({ user: { id: 'self-hosted' }, hostedPlan: null } as never)
   try {
-    render(<SharingTabs current="people" />)
+    renderWithIntl(<SharingTabs current="people" />)
     expect(screen.queryByRole('navigation', { name: 'Sharing with' })).toBeNull()
     expect(screen.getByText('End-to-end encrypted')).toBeVisible()
     await waitFor(() => expect(send).toHaveBeenCalledOnce())
