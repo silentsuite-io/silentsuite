@@ -525,14 +525,14 @@ describe('CalendarPage mobile reachability', () => {
     }
   })
 
-  it('keeps the expanded controls off Calendar until the Settings switch is on', () => {
+  it('keeps the expanded controls off Calendar until the Settings switch is on', async () => {
     build.android = true
     calendarDomain('loaded')
     try {
       const { rerender } = renderWithIntl(<CalendarPage />)
       expect(screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: '3 days' })).toBeNull()
-      expect(screen.queryByRole('combobox', { name: 'Public holidays' })).toBeNull()
+      expect(screen.queryByRole('combobox', { name: /Public holidays/ })).toBeNull()
 
       storeMock.preferencesState.showCalendarControls = true
       rerender(<CalendarPage />)
@@ -540,8 +540,8 @@ describe('CalendarPage mobile reachability', () => {
       for (const name of ['Agenda', 'Week', 'Month', '3 days', '7 days']) {
         expect(screen.getByRole('button', { name })).toHaveAttribute('aria-pressed', name === 'Agenda' ? 'true' : 'false')
       }
-      const country = screen.getByRole('combobox', { name: 'Public holidays' })
-      fireEvent.change(country, { target: { value: 'DE' } })
+      fireEvent.click(await screen.findByRole('combobox', { name: 'Public holidays None' }))
+      fireEvent.click(screen.getByRole('option', { name: 'Germany' }))
       expect(storeMock.preferencesState.setHolidayCountry).toHaveBeenCalledWith('DE')
 
       storeMock.preferencesState.holidayCountry = 'DE'
