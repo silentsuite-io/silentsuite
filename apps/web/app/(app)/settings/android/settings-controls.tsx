@@ -126,6 +126,8 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [destination, setDestination] = useState<AndroidSettingsResult<'readTransfers'>['collections'][number]>()
   const [wake, setWake] = useState<AndroidSettingsResult<'readCalendarWake'> | null>(null)
   const [transfers, setTransfers] = useState<(AndroidSettingsResult<'readTransfers'> & { offset: number }) | null>(null)
+  const [syncChanges, setSyncChanges] = useState(0)
+  const readSyncChanges = useRef(0)
   const notes = useTranslations('AndroidNotes')
   const tNotifications = useTranslations('Notifications')
   const hapticChoice = usePreferencesStore(s => s.hapticFeedback)
@@ -389,22 +391,28 @@ export function AndroidSettingsControls({ topic, plan }: {
     if (topic === 'transfers' && account?.useWebHome) void runRef.current({ operation: 'readTransfers', args: { offset: 0 } })
   }, [topic, account])
 
-  // A type that is missing here can finish its first sync while the page is open.
+  // A type that is missing here can finish its first sync while the page is open. That can happen
+  // during a read or a command, so the change is counted and the list is read again afterwards.
+  useEffect(() => {
+    if (topic !== 'transfers') return
+    const changed = () => setSyncChanges(count => count + 1)
+    window.addEventListener('systemsyncchange', changed)
+    return () => window.removeEventListener('systemsyncchange', changed)
+  }, [topic])
   const incomplete = topic === 'transfers' && !destination && transfers && transfers.ready.length < integrationTypes.length
     ? transfers.offset : undefined
   useEffect(() => {
-    if (incomplete === undefined) return
-    const reread = () => {
-      const client = clientRef.current
-      if (!client || changing.current) return
-      const request = readSequence.current
-      void client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
-        if (clientRef.current === client && request === readSequence.current) setTransfers({ ...page, offset: incomplete })
-      }, () => {})
-    }
-    window.addEventListener('systemsyncchange', reread)
-    return () => window.removeEventListener('systemsyncchange', reread)
-  }, [incomplete])
+    const client = clientRef.current
+    if (!client || busy || incomplete === undefined || syncChanges === readSyncChanges.current) return
+    let current = true
+    const request = readSequence.current
+    void client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
+      if (!current || clientRef.current !== client || request !== readSequence.current) return
+      readSyncChanges.current = syncChanges
+      setTransfers({ ...page, offset: incomplete })
+    }, () => {})
+    return () => { current = false }
+  }, [busy, incomplete, syncChanges])
 
   // Android draws its own screens, so one choice sets both. The app's part works without Android.
   const chooseTheme = (mode: typeof themeModes[number]) => {

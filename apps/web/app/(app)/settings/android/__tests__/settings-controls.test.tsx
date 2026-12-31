@@ -567,6 +567,38 @@ describe('Android Settings', () => {
     expect(screen.queryByText(/ZIP unavailable/)).toBeNull()
   })
 
+  it.each(['before the list is shown', 'during another page read'])('keeps a first sync that ends %s', async moment => {
+    const ready: AndroidSettingsResult<'readTransfers'>['ready'] = ['calendar', 'contacts']
+    let held: (() => void) | null = null
+    let hold = moment === 'before the list is shown'
+    const bridge = new FakeBridge(command => {
+      const offset = command.operation === 'readTransfers' ? command.args.offset : 0
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true }
+          : command.operation === 'readGuideStatus' ? { state: 'idle' }
+            : command.operation === 'readTransfers' ? {
+              ready: [...ready], more: !offset,
+              collections: [{ type: 'calendar', name: offset ? 'Birthdays' : 'Family', uid: `cal${offset}`, writable: true }],
+            } : null
+      const answer = () => bridge.reply({ version: 1, id: command.id, ok: true, result })
+      // Android answers with what was ready when it was asked.
+      if (hold && command.operation === 'readTransfers') { hold = false; held = answer } else answer()
+    })
+    install(bridge)
+    renderSettings('transfers')
+    if (!hold) {
+      expect(await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')).toBeVisible()
+      hold = true
+      fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    }
+    await waitFor(() => expect(held).not.toBeNull())
+    ready.push('tasks')
+    fireEvent(window, new Event('systemsyncchange'))
+    act(() => held!())
+    expect(await screen.findByRole('button', { name: /ZIP/ })).toBeVisible()
+    expect(screen.queryByText(/ZIP unavailable/)).toBeNull()
+  })
+
   it('withholds partial ZIPs and limits read-only collections to export', async () => {
     const bridge = installTransfers(['calendar'])
     expect(await screen.findByText('ZIP unavailable. Missing Android sync for Contacts, Tasks.')).toBeVisible()
