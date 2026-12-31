@@ -212,6 +212,25 @@ class RustSyncRuntimeTest {
         assertEquals("the uploads are not sent again", emptyList<Int>(), after.sent)
         assertEquals(sent.server, after.server)
         assertEquals(sent.rows.map { it.title }.toSet(), after.rows.map { it.title }.toSet())
+
+        // A later device has changed the same saved revision. Neither a retry nor switching
+        // engines may replace that revision or discard the waiting edit.
+        for (side in listOf(kotlin, rust)) {
+            side.remove("Weekly")
+            side.rename("Moved on the phone", "Keep on phone")
+            side.onServer("Weekly") { setContent(timed("Updated series")) }
+            side.onServer("Moved on the phone") { delete() }
+            side.rename("New", "Phone")
+            side.onServer("New") { setContent(timed("Other device")) }
+            repeat(2) {
+                val held = side.upload(mirrored = false)
+                assertEquals(listOf("Other device", "Updated series", null, null), held.titles)
+                assertTrue(held.rows.any { it.title == "Keep on phone" })
+                assertTrue("phone edit survives", held.rows.any { it.title == "Phone" })
+                assertEquals(SyncManager.ProviderOutcome.FAILURE, held.outcome)
+                side.rust = !side.rust
+            }
+        }
     }
 
     @Test fun changedAndCancelledOccurrencesTravelWithTheirSeries() {
