@@ -4,8 +4,8 @@ import at.bitfire.ical4android.Task
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
+import io.silentsuite.sync.ui.appDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -25,7 +25,7 @@ internal suspend fun Fragment.chooseDuplicates(): DuplicateChoice = withContext(
     val options = arrayOf(getString(R.string.import_skip), getString(R.string.import_copies),
         getString(R.string.import_update))
     suspendCancellableCoroutine<DuplicateChoice?> { pending ->
-        val prompt = MaterialAlertDialogBuilder(host)
+        val prompt = appDialog(host)
             .setTitle(R.string.import_duplicates)
             .setSingleChoiceItems(options, choice.ordinal) { _, index -> choice = DuplicateChoice.values()[index] }
             .setNegativeButton(android.R.string.cancel, null)

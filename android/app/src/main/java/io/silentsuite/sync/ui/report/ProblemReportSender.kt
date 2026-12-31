@@ -21,6 +21,11 @@ class ProblemReportTransport(
 ) {
     enum class Result { ACCEPTED, INVALID, UNCONFIRMED }
 
+    /** The short code in the answer to the last accepted report, for the person to quote. An older relay gives none. */
+    @Volatile
+    var reference: String? = null
+        private set
+
     fun post(body: ByteArray): Result {
         val request = Request.Builder()
             .url(endpoint)
@@ -28,7 +33,10 @@ class ProblemReportTransport(
             .build()
         return client.newCall(request).execute().use {
             when {
-                it.code == 201 -> Result.ACCEPTED
+                it.code == 201 -> {
+                    reference = runCatching { REFERENCE.find(it.peekBody(256).string())?.groupValues?.get(1) }.getOrNull()
+                    Result.ACCEPTED
+                }
                 it.code == 400 && it.peekBody(256).bytes().let { bytes ->
                     bytes.size < 256 && INVALID.matches(bytes.toString(Charsets.UTF_8))
                 } -> Result.INVALID
@@ -55,6 +63,7 @@ class ProblemReportTransport(
         private val JSON = "application/json".toMediaType()
         // The relay emits this two-field result only before it attempts delivery.
         private val INVALID = Regex("""[ \t\r\n]*\{\s*"ok"\s*:\s*false\s*,\s*"error"\s*:\s*"invalid"\s*\}[ \t\r\n]*""")
+        private val REFERENCE = Regex(""""reference"\s*:\s*"([2-9A-Z]{3}-[2-9A-Z]{3})"""")
         const val DEFAULT_TIMEOUT_MILLIS = 20_000L
 
         fun newClient(callTimeoutMillis: Long = DEFAULT_TIMEOUT_MILLIS): OkHttpClient = OkHttpClient.Builder()

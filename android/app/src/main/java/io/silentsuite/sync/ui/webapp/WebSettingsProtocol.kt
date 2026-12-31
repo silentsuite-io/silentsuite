@@ -61,6 +61,7 @@ internal object WebSettingsProtocol {
         readLinkedCalendar(Shape.LINKED_PAGE), settleLinkedCalendar(Shape.LINKED_CHOICE), readRemovedCalendars,
         emailEventGuests(Shape.ENTRY_ITEM),
         shareLog,
+        sendLog,
         removePhoneCopies(Shape.TYPE),
         // Only the setup channel admits it; see WebSettingsChannel.
         saveSetupModes(Shape.SETUP);
@@ -110,7 +111,8 @@ internal object WebSettingsProtocol {
                     args["action"] in setOf("copy", "share")
                 Shape.REPORT -> if (args["action"] == "clear") {
                     args.keys == setOf("preview", "action") && id(args["preview"]) != null
-                } else args.keys - "includeSync" == setOf("preview", "action", "kind", "summary", "description", "email", "include") &&
+                } else args.keys - setOf("includeSync", "includeLog") == setOf("preview", "action", "kind", "summary", "description", "email", "include") &&
+                    ("includeLog" !in args || args["includeLog"] is Boolean) &&
                     ("includeSync" !in args || args["includeSync"] is Boolean &&
                         (args["includeSync"] == false || args["kind"] == "problem")) &&
                     id(args["preview"]) != null && args["action"] in setOf("copy", "email", "send") &&

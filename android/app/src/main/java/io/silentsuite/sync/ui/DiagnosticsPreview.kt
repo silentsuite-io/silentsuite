@@ -19,7 +19,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.notes.SensitiveClip
 import io.silentsuite.sync.ui.report.ProblemReport
@@ -64,7 +63,7 @@ internal class DiagnosticsPreview(private val host: BaseActivity, private val cu
             onClose()
             return
         }
-        val dialog = MaterialAlertDialogBuilder(host)
+        val dialog = appDialog(host)
             .setTitle(R.string.debug_info_title)
             .setMessage(host.getString(R.string.debug_info_more_data_shared) + "\n\n" + text)
             .setNeutralButton(R.string.startup_report_copy, null)

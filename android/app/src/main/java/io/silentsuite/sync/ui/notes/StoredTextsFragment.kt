@@ -22,6 +22,7 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.appDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -135,7 +136,7 @@ class StoredTextsFragment : Fragment(R.layout.fragment_held_text) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, R.string.notes_held_copied, Toast.LENGTH_SHORT).show()
     }
 
-    private fun confirmDiscard(row: HeldTextRow) = show(MaterialAlertDialogBuilder(requireContext())
+    private fun confirmDiscard(row: HeldTextRow) = show(appDialog(requireContext())
         .setTitle(R.string.notes_held_discard_title)
         .setMessage(if (row.version == null) R.string.notes_held_discard_unreadable_text else R.string.notes_held_discard_text)
         .setNegativeButton(android.R.string.cancel, null)
@@ -148,7 +149,7 @@ class StoredTextsFragment : Fragment(R.layout.fragment_held_text) {
             val name = pickerName(book.name).ifBlank { getString(R.string.notes_untitled) }
             if (book.shared) getString(R.string.notes_move_shared, name) else name
         }
-        show(MaterialAlertDialogBuilder(requireContext())
+        show(appDialog(requireContext())
             .setTitle(R.string.notes_move_title)
             .setNegativeButton(android.R.string.cancel, null)
             .setItems(labels.toTypedArray()) { _, which -> model.move(choices, choices.notebooks[which]) })

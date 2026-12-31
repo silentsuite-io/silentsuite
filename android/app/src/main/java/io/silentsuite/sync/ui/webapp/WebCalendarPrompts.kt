@@ -4,14 +4,13 @@ import android.view.LayoutInflater
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.view.ContextThemeWrapper
 import androidx.core.view.isVisible
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
 import io.silentsuite.sync.databinding.DialogWebCalendarActionsBinding
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.appDialog
 
 internal object WebCalendarPrompts {
     fun endUse(
@@ -157,7 +156,7 @@ internal object WebCalendarPrompts {
         onOpen: () -> Unit,
         onDelete: () -> Unit,
     ): AlertDialog {
-        val builder = dialogBuilder(activity)
+        val builder = appDialog(activity)
         val actions = DialogWebCalendarActionsBinding.inflate(LayoutInflater.from(builder.context))
         actions.webCalendarChoiceOpen.apply {
             isVisible = canOpen
@@ -178,12 +177,6 @@ internal object WebCalendarPrompts {
         return dialog
     }
 
-    fun dialogBuilder(activity: AppCompatActivity): MaterialAlertDialogBuilder {
-        // Settings still uses the legacy theme. Start with the same Material 3 theme on every host.
-        val theme = activity.resources.newTheme().apply { applyStyle(R.style.AppTheme_Material3, true) }
-        return MaterialAlertDialogBuilder(ContextThemeWrapper(activity, theme))
-    }
-
     private fun confirmRecovery(
         activity: AppCompatActivity,
         offer: WebCalendarOffer,
@@ -191,7 +184,7 @@ internal object WebCalendarPrompts {
         onClose: () -> Unit,
         current: () -> Boolean = { true },
     ) {
-        dialogBuilder(activity)
+        appDialog(activity)
             .setTitle(R.string.web_calendar_open_kept)
             .setMessage(R.string.web_calendar_recovery_confirmation)
             .setNegativeButton(android.R.string.cancel, null)

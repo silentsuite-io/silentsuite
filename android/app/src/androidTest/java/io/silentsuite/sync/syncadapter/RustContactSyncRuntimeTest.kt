@@ -26,6 +26,7 @@ import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.FakeEtebaseServer
+import io.silentsuite.sync.resource.CategoryQueryFaultProvider
 import io.silentsuite.sync.resource.LocalAddress
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalContact
@@ -269,7 +270,7 @@ class RustContactSyncRuntimeTest {
         fun sync(before: (Side) -> Unit = {}): Result {
             val results = sides.mapIndexed { index, side ->
                 side.rust = index > 0 && (round + index) % 2 == 0
-                side.sync { before(side) }
+                side.sync(before = { before(side) })
             }
             round++
             assertEquals("every scripted answer was used", 0, fake.pendingAnswers())
@@ -519,6 +520,26 @@ class RustContactSyncRuntimeTest {
         assertTrue(sent.rows.none { it.pending })
     }
 
+    /** Some systems grant the contacts permission but show the app an empty store and refuse its writes. */
+    @Test fun aStoreThatHidesItsContactsDeletesNothingOnTheServer() {
+        val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home"), card("Grace"), group("Team", "Ada"))
+        val filled = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, filled.outcome)
+        for (side in listOf(kotlin, rust)) fixture.add(side.remote, card("Added meanwhile"))
+        for (silently in listOf(false, true)) for (side in listOf(kotlin, rust)) {
+            val hidden = side.syncHidden(silently)
+            assertEquals("${side.label} reports the failure", SyncManager.ProviderOutcome.FAILURE, hidden.outcome)
+            assertEquals("${side.label} uploads nothing", emptyList<Int>(), hidden.sent)
+            assertEquals("${side.label} keeps the server's contacts", filled.server,
+                hidden.server.filterNot { "FN:Added meanwhile" in it })
+            assertEquals("${side.label} keeps the phone's contacts", filled.rows, hidden.rows)
+        }
+        val shown = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, shown.outcome)
+        assertEquals(listOf("Ada", "Added meanwhile", "Grace", "Team"), shown.names)
+        assertEquals(filled.rows.size + 1, shown.rows.size)
+    }
+
     /** Times whole first downloads. `-e listingEvents 500` sets the size. See [RustSyncFixture.timedOrder]. */
     @Test fun aLargeAddressBookMatchesAndReportsItsTimes() {
         val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
@@ -568,14 +589,20 @@ class RustContactSyncRuntimeTest {
             ContentResolver.setIsSyncable(book.androidAccount, ContactsContract.AUTHORITY, 0)
         }
 
-        fun sync(before: () -> Unit = {}): Result {
+        /** A sync that sees no contact and can store none. What it left behind is read from the real store. */
+        fun syncHidden(silently: Boolean): Result = CategoryQueryFaultProvider.open(context).use { session ->
+            session.hideEverything(silently)
+            sync(through = session.client)
+        }
+
+        fun sync(through: ContentProviderClient = provider, before: () -> Unit = {}): Result {
             fixture.refreshCollections(account, settings)
             before()
             val earlier = fake.uploadSizes.size
             val started = SystemClock.elapsedRealtime()
             val outcome = fixture.run(rust) {
-                ContactsSyncManager(context, book.androidAccount, settings, Bundle(), ContactsContract.AUTHORITY, provider,
-                    SyncResult(), book, fake.baseUrl.toHttpUrl()).use { it.performSync() }
+                ContactsSyncManager(context, book.androidAccount, settings, Bundle(), ContactsContract.AUTHORITY, through,
+                    SyncResult(), LocalAddressBook(context, book.androidAccount, through), fake.baseUrl.toHttpUrl()).use { it.performSync() }
             }
             lastMs = SystemClock.elapsedRealtime() - started
             val sent = fake.uploadSizes.drop(earlier)
@@ -711,8 +738,8 @@ class RustContactSyncRuntimeTest {
     }
 
     private fun both(kotlin: Side, rust: Side, before: (Side) -> Unit = {}): Result {
-        val expected = kotlin.sync { before(kotlin) }
-        assertEquals(expected, rust.sync { before(rust) })
+        val expected = kotlin.sync(before = { before(kotlin) })
+        assertEquals(expected, rust.sync(before = { before(rust) }))
         assertEquals("every scripted answer was used", 0, fake.pendingAnswers())
         return expected
     }

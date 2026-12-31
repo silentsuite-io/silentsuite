@@ -17,9 +17,9 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputLayout
 import io.silentsuite.sync.R
+import io.silentsuite.sync.ui.appDialog
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
@@ -115,7 +115,8 @@ internal class MfaCodePrompt(
                 return
             }
             var current = request.method
-            val view = LayoutInflater.from(activity).inflate(R.layout.dialog_mfa_code, null)
+            val builder = appDialog(activity)
+            val view = LayoutInflater.from(builder.context).inflate(R.layout.dialog_mfa_code, null)
             val prompt = view.findViewById<TextView>(R.id.mfa_prompt)
             val field = view.findViewById<TextInputLayout>(R.id.mfa_code)
             val input = requireNotNull(field.editText)
@@ -139,7 +140,7 @@ internal class MfaCodePrompt(
                 applyMethod()
             }
 
-            val dialog = MaterialAlertDialogBuilder(activity)
+            val dialog = builder
                 .setTitle(R.string.mfa_title)
                 .setView(view)
                 .setNegativeButton(R.string.mfa_cancel, null)

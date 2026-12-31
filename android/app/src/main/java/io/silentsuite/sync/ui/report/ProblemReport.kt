@@ -21,6 +21,10 @@ object ProblemReport {
     const val MAX_DESCRIPTION_BYTES = 16000
     const val MAX_CONTACT_CHARS = 254
     const val MAX_BODY_BYTES = 32 * 1024
+    /** Only a body with a log may be larger than [MAX_BODY_BYTES]. */
+    const val MAX_LOG_BODY_BYTES = 64 * 1024
+    private const val LOG_SUMMARY = "Log"
+    private const val LOG_HEADING = "--- Log ---"
     private const val BLANK_DESCRIPTION = "(No description provided)"
     internal const val SYNC_CONTEXT_HEADING = "--- Sync context ---"
     private const val MAX_VERSION_NAME_LENGTH = 32
@@ -123,6 +127,7 @@ object ProblemReport {
         diagnosticsJson: String?,
         syncContext: String? = null,
         guided: Boolean = false,
+        log: List<String>? = null,
     ): String {
         val cleanSummary = cleanText(summary, Field.SUMMARY, MAX_SUMMARY_CHARS, MAX_SUMMARY_BYTES)
         require(syncContext == null || kind == Kind.PROBLEM)
@@ -138,22 +143,29 @@ object ProblemReport {
             if (contact != null) append(",\"contact_email\":").append(quote(contact))
             if (diagnosticsJson != null) append(",\"diagnostics\":").append(diagnosticsJson)
             if (syncContext != null) append(",\"sync_context\":").append(syncContext)
+            if (log != null) append(",\"log\":{\"version\":1,\"lines\":[").append(log.joinToString(",", transform = ::quote)).append("]}")
             append('}')
         }
-        if (body.toByteArray(Charsets.UTF_8).size > MAX_BODY_BYTES) throw InvalidReport(Field.BODY, Problem.TOO_LONG)
+        if (body.toByteArray(Charsets.UTF_8).size > if (log == null) MAX_BODY_BYTES else MAX_LOG_BODY_BYTES) throw InvalidReport(Field.BODY, Problem.TOO_LONG)
         return body
     }
+
+    /** The body of "Send log": only [log], cut down by LogExcerpt, and the diagnostics. No text of the person's. */
+    fun buildLog(log: List<String>, diagnosticsJson: String): String =
+        build(Kind.PROBLEM, LOG_SUMMARY, BLANK_DESCRIPTION, "", diagnosticsJson, log = log)
 
     /** Subject for "Email instead"; the text is not validated because nothing goes through the report endpoint. */
     fun emailSubject(kind: Kind, summary: String): String =
         (if (kind == Kind.PROBLEM) "Problem report: " else "Feature request: ") + normalize(summary)
 
     /** Body for "Email instead" and, after the subject, for Copy. */
-    fun emailBody(description: String, diagnosticsJson: String?, syncContext: String? = null, guided: Boolean = false): String =
+    fun emailBody(description: String, diagnosticsJson: String?, syncContext: String? = null, guided: Boolean = false,
+                  log: List<String>? = null): String =
         buildString {
             append(reportDescription(description, guided))
             if (diagnosticsJson != null) append("\n\nDiagnostic info:\n").append(diagnosticsJson)
             if (syncContext != null) append("\n\n").append(syncContextSection(syncContext))
+            if (log != null) append("\n\n").append(LOG_HEADING).append('\n').append(log.joinToString("\n"))
         }
 
     internal fun syncContextSection(json: String) = "$SYNC_CONTEXT_HEADING\n$json"

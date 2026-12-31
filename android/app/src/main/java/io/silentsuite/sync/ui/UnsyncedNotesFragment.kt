@@ -17,7 +17,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.viewModelScope
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import io.silentsuite.sync.R
 import io.silentsuite.sync.notes.edit.UnsyncedNotes
@@ -324,7 +323,7 @@ class UnsyncedNotesDiscardDialogFragment : DialogFragment() {
             ended = true
             model.answer(directory, label, shown, shownIn)
         }
-        val builder = MaterialAlertDialogBuilder(requireContext())
+        val builder = appDialog(requireContext())
             .setNegativeButton(android.R.string.cancel, null)
         return when (UnsyncedNotesDiscardPolicy.step(shown)) {
             Step.DISCARD -> builder

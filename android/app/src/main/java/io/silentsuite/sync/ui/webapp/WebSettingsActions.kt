@@ -13,6 +13,7 @@ import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.os.SystemClock
+import android.view.LayoutInflater
 import android.view.View
 import android.widget.CheckBox
 import androidx.appcompat.app.AlertDialog
@@ -43,6 +44,8 @@ import io.silentsuite.sync.birthdays.BirthdayReconciler
 import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.externalcaldav.ReplicaStatus
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.ui.appDialog
+import io.silentsuite.sync.ui.report.LogReport
 import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NotesSyncCoordinator
@@ -233,7 +236,8 @@ internal class WebSettingsActions(
     ) {
         fun done(success: Boolean = true) = complete(null, if (success) null else WebSettingsProtocol.Error.FAILED)
         fun unavailable() = complete(null, WebSettingsProtocol.Error.UNAVAILABLE)
-        fun confirmAction(title: Int, message: String, positiveLabel: Int, content: View? = null, apply: () -> Unit) {
+        fun confirmAction(title: Int, message: String, positiveLabel: Int, content: View? = null,
+            builder: MaterialAlertDialogBuilder = appDialog(activity), apply: () -> Unit) {
             if (dialog != null) {
                 unavailable()
                 return
@@ -244,7 +248,7 @@ internal class WebSettingsActions(
                 settled = true
                 complete(null, WebSettingsProtocol.Error.CANCELLED)
             }
-            dialog = MaterialAlertDialogBuilder(activity)
+            dialog = builder
                 .setTitle(title)
                 .apply { if (content != null) setView(content) }
                 .setMessage(message)
@@ -334,11 +338,12 @@ internal class WebSettingsActions(
                 }
                 WebSettingsProtocol.Operation.hideTaskReminder -> {
                     if (!showReminder()) return unavailable()
-                    val content = activity.layoutInflater.inflate(R.layout.dialog_task_reminder_dismiss, null)
+                    val builder = appDialog(activity)
+                    val content = LayoutInflater.from(builder.context).inflate(R.layout.dialog_task_reminder_dismiss, null)
                     val remember = content.findViewById<CheckBox>(R.id.task_reminder_dont_show_again)
                     confirmAction(R.string.dashboard_task_reminder_dismiss_title,
                         activity.getString(R.string.dashboard_task_reminder_dismiss_text),
-                        R.string.dashboard_task_reminder_hide, content) {
+                        R.string.dashboard_task_reminder_hide, content, builder) {
                         val hidden = runCatching {
                             showReminder() && allowed() &&
                                 (!remember.isChecked || storeBoolean(prefs, AppPreferences.KEY_HIDE_TASK_APP_REMINDER, true))
@@ -928,6 +933,14 @@ internal class WebSettingsActions(
                     }
                 }
                 Operation.shareLog -> done(Logger.shareIntent(activity)?.let(::open) == true)
+                // One tap, without a question: the page only asks. It chooses neither the text nor where it goes.
+                Operation.sendLog -> activity.lifecycleScope.launch {
+                    val reference = withContext(Dispatchers.IO) { LogReport.send(activity.applicationContext) }
+                    activity.lifecycle.withResumed {
+                        if (reference == null) done(false)
+                        else complete(JSONObject().put("reference", reference), null)
+                    }
+                }
                 WebSettingsProtocol.Operation.setVerboseLogging ->
                     confirmDevice(R.string.app_settings_log_verbose, activity.getString(
                         if (request.enabled) R.string.app_settings_log_verbose_summary
