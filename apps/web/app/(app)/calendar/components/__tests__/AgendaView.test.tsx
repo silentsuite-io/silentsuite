@@ -318,6 +318,7 @@ describe('AgendaView public holidays', () => {
       expect(screen.getByText('Event 5').closest('button')).toHaveClass('max-[389px]:hidden')
       expect(screen.queryByText('Event 6')).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /German Unity Day/ })).not.toBeInTheDocument()
+      expect(screen.getByText('German Unity Day').closest('p')).toHaveClass('rounded-md', 'py-1.5', 'text-xs')
     } finally {
       prefs.holidayCountry = null
     }
