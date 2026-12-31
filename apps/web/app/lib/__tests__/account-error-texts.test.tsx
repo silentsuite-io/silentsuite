@@ -35,8 +35,11 @@ describe('useAccountErrorText', () => {
       .toBe('Das Jahresangebot ist vorübergehend nicht verfügbar. Versuche es gleich noch einmal.')
     expect(text('ru')(refusal('rate-limit-exceeded', 'Rate limit exceeded, retry in 3 minutes'), 'x')).toContain('через 3 минуты')
     expect(text('it')(refusal('rate-limit-exceeded', 'Too many email change attempts. Please try again later.'), 'x')).toBe('Troppi tentativi. Riprova più tardi.')
-    const review = 'This account needs a billing review before a Bitcoin payment can start.'
-    expect(text('de')(refusal('payment-reconciliation-required', review), 'x')).toBe(review)
+    expect(text('de')(refusal('flow-finalization-pending', 'This payment is already being confirmed.'), 'x')).toContain('zahle nicht noch einmal')
+    // One code, opposite outcomes: "nothing was cancelled" and "contact support".
+    for (const code of ['subscription-changed', 'payment-reconciliation-required', 'payment-flow-in-progress', 'invalid-request']) {
+      expect(text('de')(refusal(code, 'As sent.'), 'x')).toBe('As sent.')
+    }
     expect(text('de')(refusal(null, 'Billing request failed'), 'Ersatz')).toBe('Ersatz')
     expect(text('en')(refusal('offer-unavailable', 'As sent.'), 'x')).toBe('As sent.')
   })

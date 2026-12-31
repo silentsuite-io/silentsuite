@@ -3066,7 +3066,7 @@
     "title": "Esporta dati",
     "intro": "Scarica i tuoi dati in formati standard (ICS, VCF, Markdown). I tuoi dati sono sempre tuoi.",
     "domain": "{domain, select, calendar {Calendario} tasks {Attività} contacts {Contatti} other {Note}}",
-    "notLoaded": "Caricamento non completato: {names}. Non è stato esportato nulla. Sincronizza di nuovo, poi esporta.",
+    "notLoaded": "{count, plural, one {Questa sezione non è ancora stata caricata} other {Queste sezioni non sono ancora state caricate}}: {names}. Non è stato esportato nulla. Sincronizza di nuovo, poi esporta.",
     "loading": "{name}: caricamento in corso, l’esportazione non è ancora possibile.",
     "incomplete": "{name}: il caricamento su questo dispositivo non è stato completato, quindi l’esportazione non è possibile. Sincronizza di nuovo, poi esporta.",
     "skipped": "{kind, select, event {{count, plural, one {# evento non esportato} other {# eventi non esportati}}} task {{count, plural, one {# attività non esportata} other {# attività non esportate}}} contact {{count, plural, one {# contatto non esportato} other {# contatti non esportati}}} other {{count, plural, one {# elemento non esportato} other {# elementi non esportati}}}} perché non è stato possibile convertirli.",
@@ -3830,6 +3830,7 @@
     "freeNotConfirmed": "L’account Free non è stato confermato.",
     "trialNotConfirmed": "La prova senza carta non è stata confermata.",
     "superseded": "Questa registrazione è stata sostituita da un’operazione più recente.",
+    "otherSignup": "È in corso un altro passaggio della registrazione.",
     "ownerRejected": "La password di installazione non è stata accettata.",
     "ownerUnavailable": "L’accesso all’installazione non è disponibile. Riprova.",
     "ownerUnsupported": "La registrazione con la password di installazione funziona solo all’indirizzo SilentSuite di questo dispositivo."
@@ -3841,7 +3842,7 @@
     "authority-in-progress": "Esiste già un pagamento precedente. Completalo o annullalo prima.",
     "provider-unavailable": "Il fornitore di pagamento non può confermarlo in questo momento. Riprova tra poco con lo stesso pagamento.",
     "payment-provider-unavailable": "Il fornitore di pagamento non ha potuto confermare la modifica al tuo abbonamento. Riprova tra poco.",
-    "flow-finalization-pending": "La conferma del fornitore di pagamento è ancora in attesa.",
+    "flow-finalization-pending": "Il tuo pagamento è ancora in attesa di conferma. Attendi e non pagare di nuovo.",
     "recovery-unavailable": "Al momento non è possibile verificare lo stato del tuo pagamento. Lascialo com’è e riprova.",
     "offer-unavailable": "L’offerta annuale è temporaneamente non disponibile. Riprova tra poco.",
     "ownership-required": "Verifica di nuovo la tua email.",
@@ -3856,7 +3857,6 @@
     "rate-limit-exceeded": "{minutes, plural, =0 {Troppi tentativi. Riprova più tardi.} one {Troppi tentativi. Riprova tra # minuto.} other {Troppi tentativi. Riprova tra # minuti.}}",
     "invalid-email": "Inserisci un indirizzo email valido.",
     "email-unavailable": "Questo indirizzo email non può essere usato.",
-    "subscription-changed": "Il tuo abbonamento è appena cambiato, quindi non è stato annullato nulla. Ricarica la pagina e riprova.",
     "invalid-subscription-state": "Nello stato attuale del tuo abbonamento non è possibile.",
     "prepaid-plan-cannot-cancel": "L’accesso prepagato in criptovaluta non è un abbonamento ricorrente e resta attivo fino alla fine del periodo pagato."
   }

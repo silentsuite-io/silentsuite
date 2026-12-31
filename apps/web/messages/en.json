@@ -3830,6 +3830,7 @@
     "freeNotConfirmed": "Billing did not confirm the Free account.",
     "trialNotConfirmed": "Billing did not confirm the no-card annual trial.",
     "superseded": "Signup was superseded.",
+    "otherSignup": "Another signup operation is in progress.",
     "ownerRejected": "The installation password was not accepted.",
     "ownerUnavailable": "Installation sign-in is unavailable. Try again.",
     "ownerUnsupported": "Installation password sign-up only works on this device's own SilentSuite address."
@@ -3841,7 +3842,7 @@
     "authority-in-progress": "There is an earlier checkout. Finish or cancel it first.",
     "provider-unavailable": "The payment provider can't confirm this right now. Try the same payment again shortly.",
     "payment-provider-unavailable": "The payment provider could not confirm the change to your subscription. Please try again shortly.",
-    "flow-finalization-pending": "The payment provider's confirmation is still pending.",
+    "flow-finalization-pending": "Your payment is still being confirmed. Please wait and don't pay again.",
     "recovery-unavailable": "The state of your payment can't be checked right now. Keep it as it is and try again.",
     "offer-unavailable": "The annual offer is temporarily unavailable. Retry shortly.",
     "ownership-required": "Verify your email again.",
@@ -3856,7 +3857,6 @@
     "rate-limit-exceeded": "{minutes, plural, =0 {Too many attempts. Please try again later.} one {Too many attempts. Try again in # minute.} other {Too many attempts. Try again in # minutes.}}",
     "invalid-email": "Enter a valid email address.",
     "email-unavailable": "This email address cannot be used.",
-    "subscription-changed": "Your subscription just changed, so nothing was cancelled. Reload the page and try again.",
     "invalid-subscription-state": "Your subscription doesn't allow this in its current state.",
     "prepaid-plan-cannot-cancel": "Crypto prepaid access is not a recurring subscription and remains active until the prepaid period ends."
   }
