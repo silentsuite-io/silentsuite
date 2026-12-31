@@ -192,7 +192,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
         // not offered a button that does nothing.
         if (isPublicHolidayCalendar(calendarId)) {
           return (
-            <p key={event.id} className="flex min-w-0 items-center gap-2 rounded-md bg-[rgb(var(--surface))] px-2 py-1.5 text-xs text-[rgb(var(--muted))]">
+            <p key={event.id} className="holiday-agenda-line flex min-w-0 items-center gap-2 rounded-md bg-[rgb(var(--surface))] px-2 py-1.5 text-xs text-[rgb(var(--muted))]">
               <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#64748b]" />
               <span className="sr-only">{navigation('publicHolidays')}</span>
               <span className="min-w-0 truncate" title={event.title}>{event.title}</span>
