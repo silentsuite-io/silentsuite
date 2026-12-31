@@ -613,8 +613,40 @@ class RustContactSyncRuntimeTest {
         assertEquals(filled.rows.size + 1, shown.rows.size)
     }
 
+    private fun aGuardedReplacementCannotYieldHalfway() {
+        val (kotlin, rust) = pair(card("Large", "NOTE:Before"), card("Later"))
+        both(kotlin, rust)
+        val addresses = Array(550) { "EMAIL:address$it@example.invalid" }
+        for (side in listOf(kotlin, rust)) {
+            side.changeOnServer("Large") { card("Large", "NOTE:After", *addresses) }
+            side.changeOnServer("Later") { card("Later", "NOTE:Still moving") }
+        }
+        fake.itemPageSize = 1
+        val partial = both(kotlin, rust)
+        assertTrue("later contact was blocked", partial.rows.any { "NOTE:Still moving" in it.text })
+        val large = partial.rows.single { name(it.text) == "Large" }.text
+        // Providers can have different atomic operation limits. Either all
+        // email rows and the new revision commit, or the old contact survives.
+        if (partial.outcome == SyncManager.ProviderOutcome.SUCCESS) {
+            assertTrue("NOTE:After" in large)
+            assertEquals(addresses.size, large.lines().count { it.startsWith("EMAIL") })
+        } else {
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, partial.outcome)
+            assertEquals(1, partial.failed)
+            assertTrue("NOTE:Before" in large)
+            assertTrue("EMAIL" !in large)
+        }
+        for (side in listOf(kotlin, rust)) side.changeOnServer("Large") { card("Large", "NOTE:Smaller") }
+        val fixed = both(kotlin, rust)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, fixed.outcome)
+        assertEquals(0, fixed.failed)
+        assertTrue(fixed.rows.any { "NOTE:Smaller" in it.text })
+        assertTrue(both(kotlin, rust).sent.isEmpty())
+    }
+
     /** Times whole first downloads. `-e listingEvents 500` sets the size. See [RustSyncFixture.timedOrder]. */
     @Test fun aLargeAddressBookMatchesAndReportsItsTimes() {
+        aGuardedReplacementCannotYieldHalfway()
         val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
         val remote = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
         fixture.add(remote, *Array(count) { card("Contact $it", "TEL;TYPE=cell:+1555$it", "CATEGORIES:Label ${it % 5}") })

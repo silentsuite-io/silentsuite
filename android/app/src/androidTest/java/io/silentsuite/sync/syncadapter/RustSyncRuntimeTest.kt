@@ -412,6 +412,27 @@ class RustSyncRuntimeTest {
             assertEquals(SyncManager.ProviderOutcome.FAILURE, retry.outcome)
             assertEquals(listOf("Independent", "Original", "Unrelated"), retry.titles)
             assertTrue(retry.rows.any { it.title == "Waiting" })
+            repeat(5) { round ->
+                side.rust = !side.rust
+                if (round == 2) {
+                    side.rename("Independent", "Independent again")
+                    fixture.add(side.remote, timed("Incoming"))
+                }
+                val start = System.currentTimeMillis() / 1000
+                val held = side.upload(false)
+                assertEquals(SyncManager.ProviderOutcome.FAILURE, held.outcome)
+                assertTrue(held.rows.any { it.title == "Waiting" })
+                assertEquals(if (round == 2) listOf(1) else emptyList<Int>(), held.sent)
+                if (round >= 2) {
+                    assertTrue("Independent again" in held.titles)
+                    assertTrue(held.rows.any { it.title == "Incoming" })
+                }
+                val result = side.lastResult
+                assertTrue(result.hasSoftError() && !result.hasHardError() && !result.fullSyncRequested)
+                assertTrue("retry deadline ${result.delayUntil} already elapsed at $start",
+                    result.delayUntil >= start + Constants.DEFAULT_RETRY_DELAY)
+                assertEquals("one unresolved item", 1L, result.stats.numSkippedEntries)
+            }
         }
     }
 
