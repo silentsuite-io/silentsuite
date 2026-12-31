@@ -43,7 +43,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
         fun applyPendingMemberships(addressBook: LocalAddressBook, keepLocalChanges: Boolean = false) {
             addressBook.provider!!.query(
                     addressBook.groupsSyncUri(),
-                    arrayOf(Groups._ID, COLUMN_PENDING_MEMBERS),
+                    arrayOf(Groups._ID, COLUMN_PENDING_MEMBERS, Groups.VERSION),
                     "$COLUMN_PENDING_MEMBERS IS NOT NULL", null,
                     null
             )?.use { cursor ->
@@ -64,9 +64,13 @@ class LocalGroup : AndroidGroup, LocalAddress {
                     }
 
                     val group = addressBook.findGroupById(id)
-                    if (keepLocalChanges)
+                    if (keepLocalChanges) {
+                        if (cursor.isNull(2)) throw ContactsStorageException("Missing group version")
+                        batch.enqueue(BatchOperation.CpoBuilder.newAssert(addressBook.groupsSyncUri(), 1)
+                            .withSelection("${Groups._ID}=? AND ${Groups.VERSION}=? AND $COLUMN_PENDING_MEMBERS IS NOT NULL",
+                                arrayOf(id.toString(), cursor.getLong(2).toString())))
                         group.reconcileMembers(batch, members)
-                    else {
+                    } else {
                         // insert memberships
                         val membersIds = members.map {uid ->
                             Constants.log.fine("Assigning group member")
@@ -232,16 +236,17 @@ class LocalGroup : AndroidGroup, LocalAddress {
             ?: throw ContactsStorageException("Could not check staged group members")
 
     /** Keep edits with their membership links. A deleted row needs no conflict copy. */
-    internal fun detachForRepair(itemUid: String, remoteDeleted: Boolean = false): Boolean {
+    internal fun detachForRepair(itemUid: String, remoteDeleted: Boolean = false,
+                                 logical: String = UUID.randomUUID().toString(), copy: String? = null): Boolean {
         val book = addressBook as LocalAddressBook
         val provider = book.requireProvider()
         val uri = book.groupsSyncUri()
-        val where = "${Groups._ID}=? AND ${AndroidGroup.COLUMN_FILENAME}=?"
-        val args = arrayOf(requireNotNull(id).toString(), itemUid)
+        val (where, args) = revisionSelection(AndroidGroup.COLUMN_ETAG, eTag,
+            "${Groups._ID}=? AND ${AndroidGroup.COLUMN_FILENAME}=?", arrayOf(requireNotNull(id).toString(), itemUid))
         val changed = ContactsStorageException("The group changed during repair")
         // A deletion leaves no replacement group. Keep its staged members on the detached
         // row until postProcess has the full listing. A live repair still needs a clean split.
-        val settled = if (remoteDeleted) "" else " AND $COLUMN_PENDING_MEMBERS IS NULL"
+        val settled = if (remoteDeleted && copy == null) "" else " AND $COLUMN_PENDING_MEMBERS IS NULL"
         val ready = "$where AND (${Groups.DELETED}!=0 OR (${Groups.DIRTY}!=0$settled))"
         val columns = arrayOf(Groups.TITLE, Groups.VERSION, Groups.DELETED)
         val (title, version, deleted) = provider.query(uri, columns, ready, args, null)?.use {
@@ -251,12 +256,13 @@ class LocalGroup : AndroidGroup, LocalAddress {
         } ?: throw changed
         val guard = "$ready AND ${Groups.VERSION}=? AND ${Groups.DELETED}=?"
         val guardedArgs = args + version.toString() + deleted.toString()
+        if (deleted != 0 && copy != null) return false
         if (deleted != 0)
             return provider.delete(uri, guard, guardedArgs) == 1
         val values = ContentValues().apply {
-            putNull(AndroidGroup.COLUMN_FILENAME)
+            put(AndroidGroup.COLUMN_FILENAME, copy)
             putNull(AndroidGroup.COLUMN_ETAG)
-            put(AndroidGroup.COLUMN_UID, UUID.randomUUID().toString())
+            put(AndroidGroup.COLUMN_UID, logical)
             put(Groups.TITLE, "$title (conflict copy)".trimStart())
             put(Groups.DIRTY, 1)
         }
@@ -402,8 +408,20 @@ class LocalGroup : AndroidGroup, LocalAddress {
         val id = requireNotNull(id)
         val addressBook = this.addressBook as LocalAddressBook
         val pendingDeletion = addressBook.findDeletedContacts().mapNotNull { it.id }.toSet()
-        val server = serverUids.mapNotNull { uid -> (addressBook.findByUid(uid) as? LocalContact)?.id }
-                .filterNot { it in pendingDeletion }.toSet()
+        val resolved = serverUids.distinct().mapNotNull { uid ->
+            (addressBook.findByUid(uid) as? LocalContact)?.id?.takeUnless { it in pendingDeletion }?.let { it to uid }
+        }
+        val server = resolved.map { it.first }.toSet()
+        // Detachment keeps the raw row ID but changes its UID. Recheck each pair
+        // inside the write so staged members cannot move onto the wrong copy.
+        for (pairs in resolved.chunked(100)) {
+            val match = pairs.joinToString(" OR ") {
+                "(${ContactsContract.RawContacts._ID}=? AND ${AndroidContact.COLUMN_UID}=?)"
+            }
+            batch.enqueue(BatchOperation.CpoBuilder.newAssert(addressBook.rawContactsSyncUri(), pairs.size)
+                .withSelection("${ContactsContract.RawContacts.DELETED}=0 AND ($match)",
+                    pairs.flatMap { listOf(it.first.toString(), it.second) }.toTypedArray()))
+        }
         val current = memberRawIds(GroupMembership.CONTENT_ITEM_TYPE, GroupMembership.GROUP_ROW_ID)
         val cached = memberRawIds(CachedGroupMembership.CONTENT_ITEM_TYPE, CachedGroupMembership.GROUP_ID)
         val target = (server + (current - cached)) - (cached - current) - pendingDeletion

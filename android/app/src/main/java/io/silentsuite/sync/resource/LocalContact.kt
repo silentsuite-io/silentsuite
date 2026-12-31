@@ -169,9 +169,15 @@ class LocalContact : AndroidContact, LocalAddress {
         this.eTag = eTag
     }
 
+    internal fun labelsKnownOrDeleted(): Boolean =
+        addressBook.requireProvider().query(addressBook.rawContactsSyncUri(), arrayOf(RawContacts._ID),
+            "${RawContacts._ID}=? AND (${RawContacts.DELETED}!=0 OR $COLUMN_CATEGORIES=?)",
+            arrayOf(requireNotNull(id).toString(), CATEGORIES_CERTIFIED), null)?.use { it.moveToFirst() }
+            ?: throw ContactsStorageException("Could not check the contact labels")
+
     /** Keep the raw contact, including its data and memberships, as one pending create.
      * The version guard covers name edits between reading the provider and committing the batch. */
-    internal fun detachForRepair(itemUid: String) {
+    internal fun detachForRepair(itemUid: String, logical: String = UUID.randomUUID().toString(), copy: String? = null) {
         val provider = addressBook.requireProvider()
         val raw = addressBook.rawContactsSyncUri()
         val row = requireNotNull(id).toString()
@@ -183,13 +189,14 @@ class LocalContact : AndroidContact, LocalAddress {
         val (deleted, version) = provider.query(raw, arrayOf(RawContacts.DELETED, RawContacts.VERSION), where, args, null)?.use {
             if (it.moveToFirst()) (it.getInt(0) != 0) to it.getLong(1) else null
         } ?: throw ContactsStorageException("The contact changed during repair")
+        if (copy != null && deleted) throw ContactsStorageException("Contact deleted during recovery")
         val ops = arrayListOf<ContentProviderOperation>()
         val detach = if (deleted) ContentProviderOperation.newDelete(raw) else
             ContentProviderOperation.newUpdate(raw)
-                .withValue(AndroidContact.COLUMN_FILENAME, null)
+                .withValue(AndroidContact.COLUMN_FILENAME, copy)
                 .withValue(AndroidContact.COLUMN_ETAG, null)
                 .withValue(COLUMN_UPLOAD, null)
-                .withValue(AndroidContact.COLUMN_UID, UUID.randomUUID().toString())
+                .withValue(AndroidContact.COLUMN_UID, logical)
                 .withValue(RawContacts.DIRTY, 1)
         ops += detach.withSelection("$where AND ${RawContacts.VERSION}=?", args + version.toString())
             .withExpectedCount(1).build()
@@ -214,6 +221,13 @@ class LocalContact : AndroidContact, LocalAddress {
                 }
             } ?: throw ContactsStorageException("Couldn't read the contact name during repair")
             ops += rename.build()
+            if (copy != null) {
+                // A raw ID now belongs to the copy. Re-list groups so the server
+                // original can regain its memberships independently of this row.
+                (addressBook as LocalAddressBook).syncState = null
+                ops += ContentProviderOperation.newDelete(data).withSelection(name,
+                    arrayOf(row, CachedGroupMembership.CONTENT_ITEM_TYPE)).build()
+            }
         }
         provider.applyBatch(ops)
     }

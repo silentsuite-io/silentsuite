@@ -222,12 +222,12 @@ class RustContactSyncRuntimeTest {
         assertFalse(kept.completed)
         assertEquals(emptyList<Int>(), kept.sent)
         val next = both(kotlin, rust)
-        assertEquals(SyncManager.ProviderOutcome.FAILURE, next.outcome)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, next.outcome)
         assertTrue("NOTE:Meanwhile" in next.card("Edited"))
         assertFalse("Edited and gone" in next.names)
-        assertTrue(next.rows.any { it.pending && "NOTE:Still wanted" in it.text })
+        assertTrue("NOTE:Still wanted" in next.card("Edited and gone (conflict copy)"))
         assertTrue("NOTE:From the server" in next.card("Team"))
-        // The group listing still needs to finish. Both membership edits stay on the phone.
+        // Group changes wait until the replay has restored membership baselines.
         assertTrue("MEMBER:Edited" in next.rows.single { name(it.text) == "Team" }.text)
         assertFalse("MEMBER:Edited" in next.rows.single { name(it.text) == "Other" }.text)
     }
@@ -253,11 +253,11 @@ class RustContactSyncRuntimeTest {
         assertEquals(listOf("Edited", "Edited and gone"), kept[0].rows.filter { it.pending }.map { name(it.text) }.sorted())
         val next = both(kotlin, rust)
         assertTrue("NOTE:From the server" in next.card("First"))
-        assertEquals(SyncManager.ProviderOutcome.FAILURE, next.outcome)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, next.outcome)
         assertTrue("NOTE:From the server" in next.card("Edited"))
         assertFalse("Edited and gone" in next.names)
-        assertTrue(next.rows.any { it.pending && "NOTE:Meanwhile" in it.text })
-        assertTrue(next.rows.any { it.pending && "NOTE:Still wanted" in it.text })
+        assertTrue("NOTE:Meanwhile" in next.card("Edited (conflict copy)"))
+        assertTrue("NOTE:Still wanted" in next.card("Edited and gone (conflict copy)"))
     }
 
     /** The first side always syncs with Kotlin. The other two switch after every sync, one the other way round. */

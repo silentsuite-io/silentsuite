@@ -193,8 +193,10 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     enum class ProviderOutcome { SUCCESS, SKIPPED, FAILURE, CANCELLED }
 
+    protected open val uploadGeneration: String? get() = accountCreationId
+
     fun performSync(): ProviderOutcome {
-        conditional = ConditionalUploads(etebaseLocalCache, itemMgr, cachedCollection.col.uid, accountCreationId) {
+        conditional = ConditionalUploads(etebaseLocalCache, itemMgr, cachedCollection.col.uid, uploadGeneration) {
             localCollection!!.findByFilename(it)
         }
         uploads = UploadRun()
@@ -521,18 +523,25 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     protected abstract fun processItem(item: Item)
 
+    protected open fun conflictDestinationCurrent() = true
+
     protected open fun validConflict(item: Item, row: LocalResource<*>): Boolean = false
 
     private fun resolveConflicts() {
-        if (conditional.held.isEmpty() || serviceType == CollectionInfo.Type.ADDRESS_BOOK) return
+        if (conditional.held.isEmpty() || !conflictDestinationCurrent()) return
         val deleted = localCollection!!.findDeleted().mapNotNull { it.fileName }.toSet()
-        for (uid in conditional.held.toList()) {
-            if (uid in blocked) continue
+        // Restore contacts first. A group can reference a contact on a later page.
+        val pending = conditional.held.sortedBy { localCollection!!.findByFilename(it) is LocalGroup }
+        for (uid in pending) {
+            if (uid in blocked || !conflictDestinationCurrent()) continue
             SystemSyncPolicy.checkRun()
             try {
                 conditional.resolve(uid, uid in deleted, { item, row ->
-                    hasLocalChange(item) && validConflict(item, row)
-                }, ::reserveCreate, ::processItem)
+                    conflictDestinationCurrent() && hasLocalChange(item) && validConflict(item, row)
+                }, ::reserveCreate) { item ->
+                    if (!conflictDestinationCurrent()) throw PendingConflict()
+                    processItem(item)
+                }
             } catch (_: InvalidRemoteItem) {
                 // A broken original cannot replace a readable phone edit.
             } catch (_: PendingConflict) {

@@ -225,6 +225,8 @@ internal class ConditionalUploads(
                     when (original) {
                         is LocalEvent -> original.detachForRepair(uid, logical, requireLive = true) { copy }
                         is LocalTask -> original.detachForConflict(uid, logical, copy)
+                        is LocalContact -> original.detachForRepair(uid, logical, copy)
+                        is LocalGroup -> if (!original.detachForRepair(uid, remote.isDeleted, logical, copy)) return
                         else -> return
                     }
                 }

@@ -398,8 +398,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     private fun exactDestinationCurrent(): Boolean = destination?.let { destinationStillCurrent(it) } ?: true
 
     /**
-     * On a writable replay, a server deletion of a row with a local change still to upload leaves the
-     * row and the cached copy alone, so the next run uploads the local change (local wins).
+     * Keep the phone edit until the original and its pending copy can be reconciled.
      */
     override fun keepsLocalChange(item: Item): Boolean {
         if (!item.isDeleted || !keepsLocalEditsOfThisRun)
@@ -489,6 +488,26 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
 
     override fun hasLocalChange(item: Item): Boolean =
         localCollection!!.findByFilename(item.uid)?.let(::isDirty) == true
+
+    // A native address book can be recreated while its main account stays signed in.
+    override val uploadGeneration: String?
+        get() = destination?.let { it.mainCreationId + "\u0000" + it.creationId }
+
+    override fun conflictDestinationCurrent() = destination?.let(::destinationStillCurrent) == true
+
+    override fun validConflict(item: Item, row: io.silentsuite.sync.resource.LocalResource<*>): Boolean {
+        if (!item.isDeleted) {
+            val card = decodeRemoteItem { Contact.fromReader(StringReader(item.contentString), null) }
+            if (card.group != (row is LocalGroup)) return false
+        }
+        // Uncertified labels cannot safely be put on a live copy. A deleted
+        // original has no live label projection to recover.
+        return when (row) {
+            is LocalContact -> item.isDeleted || row.labelsKnownOrDeleted()
+            is LocalGroup -> !row.hasStagedMembers()
+            else -> false
+        }
+    }
 
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)

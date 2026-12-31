@@ -1302,16 +1302,16 @@ class SiblingRoutesRuntimeTest {
         c.check("held-x" in f.liveUids(native) && f.dirty(x) && f.phones(x).contains("5550152")) {
             "a held row whose item was deleted on the server keeps its local edit"
         }
-        c.expect(SyncManager.ProviderOutcome.FAILURE, f.sync(native), "run 2: the divergent deletion is unresolved")
+        f.syncOk(native, c, "run 2")
         val final = f.serverContent("held-h")
         c.check(final.contains("5550151")) { "the held edit reaches the original item" }
         c.expect(listOf("Family"), serverCategories(final), "the held row uploads its recovered labels")
         c.expect(heldItem, f.rawString(h, ContactsContract.RawContacts.SOURCE_ID), "the held row stays bound to its original item")
         c.check(!f.dirty(h) && f.certifiedLike(h, ref)) { "the held row is clean and certified after run 2" }
         val itemsAfter = f.liveServerItems()
-        c.expect(itemsBefore, itemsAfter, "no deleted item is revived or duplicated")
+        c.expect(itemsBefore.size + 1, itemsAfter.size, "one copy of the deleted contact")
         c.check(f.serverDeleted("held-x")) { "the server deletion remains intact" }
-        c.check(f.dirty(x) && f.phones(x).contains("5550152")) { "the conflicting edit stays pending" }
+        c.check(!f.dirty(x) && f.phones(x).contains("5550152")) { "the copy keeps the phone number" }
     }
 
     /**
@@ -1742,10 +1742,13 @@ class SiblingRoutesRuntimeTest {
             f.liveUids(native).contains("e"))
         assertTrue(f.phones(f.rawId(native, "e")).contains("5550107"))
         assertTrue(f.dirty(f.rawId(native, "e")))
-        assertEquals(SyncManager.ProviderOutcome.FAILURE, f.sync(native))
-        assertTrue(f.phones(f.rawId(native, "e")).contains("5550107"))
+        val copy = f.rawId(native, "e")
+        assertEquals(success, f.sync(native))
+        assertTrue(f.phones(copy).contains("5550107"))
         assertTrue(f.serverDeleted("e"))
-        assertTrue(f.slot(native)?.isNotEmpty() != true)
+        assertFalse("e" in f.liveUids(native))
+        assertFalse(f.dirty(copy))
+        assertTrue(f.serverItemContent(requireNotNull(f.rawString(copy, ContactsContract.RawContacts.SOURCE_ID))).contains("5550107"))
     }
 
     @Test
@@ -1829,15 +1832,18 @@ class SiblingRoutesRuntimeTest {
             hold.awaitArrival()
             f.retitleGroup(f.groupId(native, "h"), "Local title")
             hold.release()
-            repeat(2) { attempt ->
-                val outcome = if (attempt == 0) f.join(run) else f.sync(native)
-                assertEquals(SyncManager.ProviderOutcome.FAILURE, outcome)
-                assertEquals(setOf("a"), f.members(native, f.groupId(native, "h")))
-                assertEquals("Local title", f.groupTitle(f.groupId(native, "h")))
-                assertTrue(f.groupDirty(f.groupId(native, "h")))
-                assertTrue(f.serverContent("h").contains("urn:uuid:b"))
-                assertFalse(f.serverContent("h").contains("Local title"))
-            }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, f.join(run))
+            val copy = f.groupId(native, "h")
+            assertEquals(success, f.sync(native))
+            assertEquals("Local title (conflict copy)", f.groupTitle(copy))
+            assertEquals(setOf("a"), f.members(native, copy))
+            assertEquals(setOf("a", "b"), f.members(native, f.groupId(native, "h")))
+            assertTrue(f.serverContent("h").contains("urn:uuid:b"))
+            assertFalse(f.serverContent("h").contains("Local title"))
+            // The replay holds groups through the complete member listing.
+            assertEquals(success, f.sync(native))
+            assertFalse(f.groupDirty(copy))
+            assertEquals(setOf("a"), f.members(native, copy))
         }
     }
 
@@ -2310,8 +2316,12 @@ class SiblingRoutesRuntimeTest {
         assertTrue("a native edit made during the listing is kept",
             f.phones(f.rawId(native, "f")).contains("5550104"))
         assertTrue(f.dirty(f.rawId(native, "f")))
-        assertEquals(SyncManager.ProviderOutcome.FAILURE, f.sync(native))
-        assertTrue(f.phones(f.rawId(native, "f")).contains("5550104"))
+        val copy = f.rawId(native, "f")
+        assertEquals(success, f.sync(native))
+        assertTrue(f.phones(copy).contains("5550104"))
+        assertFalse(f.phones(f.rawId(native, "f")).contains("5550104"))
+        assertFalse(f.dirty(copy))
+        assertTrue(f.serverItemContent(requireNotNull(f.rawString(copy, ContactsContract.RawContacts.SOURCE_ID))).contains("5550104"))
         assertTrue(f.serverContent("f").contains("Person f renamed elsewhere"))
         assertFalse(f.serverContent("f").contains("5550104"))
         // #934 addition, in its own book after the original assertions above.
