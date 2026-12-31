@@ -219,17 +219,18 @@ class RustContactSyncRuntimeTest {
             it.join("Edited", "Team")
             it.leave("Edited", "Other")
         }
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
-        assertTrue(kept.completed)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept.outcome)
+        assertFalse(kept.completed)
         assertEquals(emptyList<Int>(), kept.sent)
         val next = both(kotlin, rust)
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, next.outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, next.outcome)
         assertTrue("NOTE:Meanwhile" in next.card("Edited"))
-        assertTrue("NOTE:Still wanted" in next.card("Edited and gone"))
-        assertEquals(listOf("MEMBER:Edited", "MEMBER:Untouched"), next.members("Team"))
+        assertFalse("Edited and gone" in next.names)
+        assertTrue(next.rows.any { it.pending && "NOTE:Still wanted" in it.text })
         assertTrue("NOTE:From the server" in next.card("Team"))
-        assertEquals(emptyList<String>(), next.members("Other"))
-        assertTrue(next.rows.none { it.pending })
+        // The group listing still needs to finish. Both membership edits stay on the phone.
+        assertTrue("MEMBER:Edited" in next.rows.single { name(it.text) == "Team" }.text)
+        assertFalse("MEMBER:Edited" in next.rows.single { name(it.text) == "Other" }.text)
     }
 
     /** Rust learns with each page which contacts have changes on the phone. These changes come after that. */
@@ -249,13 +250,15 @@ class RustContactSyncRuntimeTest {
             }) { side.sync() }
         }
         assertEquals(kept[0], kept[1])
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept[0].outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept[0].outcome)
         assertEquals(listOf("Edited", "Edited and gone"), kept[0].rows.filter { it.pending }.map { name(it.text) }.sorted())
         val next = both(kotlin, rust)
         assertTrue("NOTE:From the server" in next.card("First"))
-        assertTrue("NOTE:Meanwhile" in next.card("Edited"))
-        assertTrue("NOTE:Still wanted" in next.card("Edited and gone"))
-        assertTrue(next.rows.none { it.pending })
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, next.outcome)
+        assertTrue("NOTE:From the server" in next.card("Edited"))
+        assertFalse("Edited and gone" in next.names)
+        assertTrue(next.rows.any { it.pending && "NOTE:Meanwhile" in it.text })
+        assertTrue(next.rows.any { it.pending && "NOTE:Still wanted" in it.text })
     }
 
     /** The first side always syncs with Kotlin. The other two switch after every sync, one the other way round. */

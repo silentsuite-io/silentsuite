@@ -349,13 +349,15 @@ class RustSyncRuntimeTest {
             side.rename("Edited and gone", "Still wanted")
             side.remove("Removed")
         }
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept.outcome)
         assertEquals(emptyList<Int>(), kept.sent)
         assertEquals(setOf("Edited on the phone", "Still wanted", "Removed", "Changed there"), kept.rows.map { it.title }.toSet())
         val sent = upload(sides.first, sides.second)
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
-        assertEquals(listOf("Changed there", "Edited on the phone", "Still wanted", null), sent.titles)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, sent.outcome)
+        assertEquals(listOf("Changed there", "Edited on the phone", null, null), sent.titles)
         assertEquals(3, sent.rows.size)
+        assertTrue(sent.rows.any { it.title == "Still wanted" })
+        assertFalse(sent.upToDate)
     }
 
     @Test fun theBirthdaysCalendarShowsOnlyBirthdaysAndUndoesChangesOnThePhone() {
@@ -624,11 +626,12 @@ class RustSyncRuntimeTest {
             }) { side.upload(mirrored = false) }
         }
         assertEquals(kept[0], kept[1])
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept[0].outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept[0].outcome)
         assertEquals(listOf("Edited meanwhile", "Still wanted"), kept[0].rows.filter { it.dirty != 0L }.map { it.title }.sortedBy { it })
         val next = upload(kotlin, rust)
-        assertEquals(listOf("Edited meanwhile", "First from the server", "Still wanted"), next.titles)
-        assertTrue(next.rows.none { it.dirty != 0L })
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, next.outcome)
+        assertEquals(listOf("Edited on the server", "First from the server", null), next.titles)
+        assertEquals(setOf("Edited meanwhile", "First from the server", "Still wanted"), next.rows.map { it.title }.toSet())
     }
 
     @Test fun aReadOnlyCalendarGetsTheServersEventsBack() {

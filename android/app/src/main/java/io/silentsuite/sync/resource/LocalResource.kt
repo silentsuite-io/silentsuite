@@ -44,6 +44,11 @@ interface LocalResource<in TData: Any> {
     fun resetDeleted()
 }
 
+/** Bind a remote write to the revision read before decoding, including legacy nulls. */
+internal fun revisionSelection(column: String, revision: String?, where: String, args: Array<String>) =
+    if (revision == null) "$where AND $column IS NULL" to args
+    else "$where AND $column=?" to (args + revision)
+
 internal const val UPLOAD_MARKER_PREFIX = "silentsuite.upload.v1."
 internal const val UPLOAD_MARKER_PATTERN = "$UPLOAD_MARKER_PREFIX*"
 

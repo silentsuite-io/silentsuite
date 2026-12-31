@@ -266,7 +266,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     override fun postProcess() {
         super.postProcess()
         /* VCard4 group handling: there are group contacts and individual contacts */
-        if (keepsLocalEditsOfThisRun) {
+        if (!discardsLocalChanges()) {
             if (!exactDestinationCurrent()) {
                 // The pending lists stay for the next run; this run certifies nothing.
                 Logger.log.info("Not merging memberships into an address book whose generation changed during this run")
@@ -560,7 +560,12 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         } else {
             if (local != null) {
                 Logger.log.info("Removing local record which has been deleted on the server")
-                local.delete()
+                when {
+                    discardsLocalChanges() -> local.delete()
+                    local is LocalContact -> local.deleteClean()
+                    local is LocalGroup -> local.deleteClean()
+                    else -> throw PendingConflict()
+                }
             } else {
                 Logger.log.warning("Tried deleting a non-existent local contact resource")
             }
@@ -577,15 +582,19 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
             if (local is LocalGroup && newData.group) {
                 // update group
                 val group: LocalGroup = local
-                group.eTag = item.etag
-                group.update(newData)
+                if (discardsLocalChanges()) {
+                    group.eTag = item.etag
+                    group.update(newData)
+                } else group.updateClean(newData, item.etag)
                 syncResult.stats.numUpdates++
 
             } else if (local is LocalContact && !newData.group) {
                 // update contact
                 val contact: LocalContact = local
-                contact.eTag = item.etag
-                contact.update(newData)
+                if (discardsLocalChanges()) {
+                    contact.eTag = item.etag
+                    contact.update(newData)
+                } else contact.updateClean(newData, item.etag)
                 syncResult.stats.numUpdates++
 
             } else {

@@ -24,6 +24,7 @@ import org.dmfs.tasks.contract.TaskContract.TaskLists
 import org.dmfs.tasks.contract.TaskContract.Tasks
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -215,13 +216,14 @@ class RustTaskSyncRuntimeTest {
             it.edit("Edited") { summary = "Edited meanwhile" }
             it.edit("Edited and gone") { summary = "Still wanted" }
         }
-        assertEquals(SyncManager.ProviderOutcome.SUCCESS, kept.outcome)
-        assertTrue(kept.completed)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, kept.outcome)
+        assertFalse(kept.completed)
         assertEquals(setOf("Edited meanwhile" to true, "Still wanted" to true, "Untouched" to false),
             kept.rows.map { title(it.text) to it.pending }.toSet())
         val next = both(kotlin, rust)
-        assertEquals(listOf("Edited meanwhile", "Still wanted", "Untouched"), next.titles)
-        assertTrue(next.rows.none { it.pending })
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, next.outcome)
+        assertEquals(listOf("Edited meanwhile", "Untouched"), next.titles)
+        assertEquals(listOf("Still wanted"), next.rows.filter { it.pending }.map { title(it.text) })
     }
 
     @Test fun aReadOnlyListGetsTheServersTasksBack() {

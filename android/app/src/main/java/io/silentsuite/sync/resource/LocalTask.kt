@@ -111,6 +111,23 @@ class LocalTask : AndroidTask, LocalResource<Task> {
      * Puts a live copy in the place of this deleted row. OpenTasks and Tasks.org refuse any change of _DELETED.
      * A local change that wasn't uploaded stays marked, so a read-only list still gets the server's task back.
      */
+    private fun cleanSelection() = revisionSelection(
+        COLUMN_ETAG, eTag,
+        "${Tasks._ID}=? AND ${Tasks._SYNC_ID}=? AND ${Tasks._DELETED}=0 AND ${Tasks.LIST_ID}=? AND ${cleanUpload(Tasks._DIRTY, COLUMN_UPLOAD)}",
+        arrayOf(requireNotNull(id).toString(), requireNotNull(fileName), taskList.id.toString(), UPLOAD_MARKER_PATTERN)
+    )
+
+    internal fun deleteClean() {
+        val (where, args) = cleanSelection()
+        if (taskList.provider.client.delete(taskList.tasksSyncUri(), where, args) != 1)
+            throw java.io.IOException("The row changed during download")
+    }
+
+    internal fun downloadGuards(): List<BatchOperation.CpoBuilder> {
+        val (where, args) = cleanSelection()
+        return listOf(BatchOperation.CpoBuilder.newAssert(taskList.tasksSyncUri(), 1).withSelection(where, args))
+    }
+
     override fun deleteConfirmed() {
         val row = requireNotNull(id).toString()
         val revision = eTag

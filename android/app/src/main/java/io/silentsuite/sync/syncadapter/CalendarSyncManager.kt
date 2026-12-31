@@ -251,7 +251,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         } else {
             if (local != null) {
                 Logger.log.info("Removing local event resource which has been deleted on the server")
-                local.delete()
+                if (discardsLocalChanges()) local.delete() else local.delete(local.downloadGuards())
             } else {
                 Logger.log.warning("Tried deleting a non-existent local event resource")
             }
@@ -296,8 +296,9 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         // delete local event, if it exists
         if (localEvent != null) {
             Logger.log.info("Updating local event resource")
+            val guards = if (discardsLocalChanges()) emptyList() else localEvent.downloadGuards()
             localEvent.eTag = item.etag
-            localEvent.update(newData)
+            localEvent.update(newData, guards)
             syncResult.stats.numUpdates++
         } else {
             Logger.log.info("Adding local event resource")
@@ -314,7 +315,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
 internal enum class ReplayLocalChange {
     /** Apply and cache the listed item as usual. */
     APPLY,
-    /** Keep the local event; cache the server's revision, which the local upload then replaces. */
+    /** Keep the local event without advancing its upload base. */
     SKIP_APPLY,
     /** Keep the local event and don't cache a server deletion, so the cached live revision stays the upload's base. */
     SKIP_APPLY_AND_CACHE

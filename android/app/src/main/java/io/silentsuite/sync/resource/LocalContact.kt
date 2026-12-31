@@ -95,6 +95,25 @@ class LocalContact : AndroidContact, LocalAddress {
         addressBook.provider?.update(rawContactSyncURI(), values, null, null)
     }
 
+    private fun cleanSelection() = revisionSelection(
+        AndroidContact.COLUMN_ETAG, eTag,
+        "${RawContacts._ID}=? AND ${AndroidContact.COLUMN_FILENAME}=? AND ${RawContacts.DELETED}=0 AND ${cleanUpload(RawContacts.DIRTY, COLUMN_UPLOAD)}",
+        arrayOf(requireNotNull(id).toString(), requireNotNull(fileName), UPLOAD_MARKER_PATTERN)
+    )
+
+    internal fun deleteClean() {
+        val (where, args) = cleanSelection()
+        if (addressBook.requireProvider().delete(addressBook.rawContactsSyncUri(), where, args) != 1)
+            throw java.io.IOException("The row changed during download")
+    }
+
+    internal fun updateClean(data: Contact, revision: String) {
+        val (where, args) = cleanSelection()
+        eTag = revision
+        super.update(data, BatchOperation.CpoBuilder.newAssert(addressBook.rawContactsSyncUri(), 1).withSelection(where, args))
+        certifyCategories()
+    }
+
     override fun deleteConfirmed() {
         val row = requireNotNull(id).toString()
         val revision = eTag

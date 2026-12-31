@@ -283,6 +283,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 syncPhase = R.string.sync_phase_apply_remote_entries
                 Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
                 applyRemoteItems(itemList)
+                conditional.requireResolved()
 
                 SystemSyncPolicy.checkRun()
                 stoken = itemList.stoken
@@ -431,20 +432,25 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
 
         fun fetch(stoken: String?): ItemListResponse = itemMgr.list(FetchOptions().stoken(stoken))
-        fun hasPendingChange(item: Item) = hasLocalChange(item)
+        fun hasPendingChange(item: Item) = hasLocalChange(item).also {
+            // Rust can skip a pending tombstone without asking us to apply it.
+            if (it && item.isDeleted) protectPending(item)
+        }
         fun persistUpload(item: Item) = synchronized(etebaseLocalCache) { cacheUpload(item) }
 
         /** False for an item that cannot be stored. */
         fun apply(item: Item) = applyRemoteItem(item)
 
-        /** Cache [item] as the base of the local change's upload, without touching the row. */
-        fun keepLocalChange(item: Item) = persistItem(item)
+        fun keepLocalChange(item: Item) {
+            protectPending(item)
+        }
 
         fun markFailed(uid: String, failed: Boolean) = synchronized(etebaseLocalCache) {
             etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, failed)
         }
 
         fun saveToken(token: String) = synchronized(etebaseLocalCache) {
+            conditional.requireResolved()
             etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, token)
         }
 
@@ -452,7 +458,10 @@ constructor(protected val context: Context, protected val account: Account, prot
             numDiscarded += count
         }
 
-        fun postProcess() = this@SyncManager.postProcess()
+        fun postProcess() {
+            conditional.requireResolved()
+            this@SyncManager.postProcess()
+        }
         fun complete(token: String?) = onListingCompleted(token)
     }
 
@@ -557,9 +566,8 @@ constructor(protected val context: Context, protected val account: Account, prot
                 // Only writable address books can detach the phone edit before applying a deletion.
                 if ((serviceType != CollectionInfo.Type.ADDRESS_BOOK || discardsLocalChanges()) &&
                     hasLocalChange(item)) continue
-            } else if (keepsLocalChange(item)) {
+            } else if (item.isDeleted && (protectPending(item) || keepsLocalChange(item))) {
                 // Neither applied nor cached: the cached copy stays the base of the local change's upload.
-                Logger.log.info("Keeping a local change over a server deletion for the next upload")
                 continue
             }
             if (!applyRemoteItem(item)) {
@@ -572,8 +580,21 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
     }
 
+    /** Pending edits keep their applied revision. A different listing cannot advance the cursor. */
+    private fun protectPending(item: Item): Boolean {
+        if (discardsLocalChanges() || retrying(item) || !hasLocalChange(item)) return false
+        val row = localCollection!!.findByFilename(item.uid) ?: throw PendingConflict()
+        if (row.providerRevision() != item.etag || item.isDeleted) {
+            conditional.held += item.uid
+            return true
+        }
+        // A replay may need the unchanged contact's labels or group membership baseline.
+        return serviceType != CollectionInfo.Type.ADDRESS_BOOK
+    }
+
     /** Stores and caches [item]. False for an item that cannot be stored; other failures throw. */
     private fun applyRemoteItem(item: Item): Boolean {
+        if (protectPending(item)) return true
         try {
             processItem(item)
         } catch (e: Exception) {
@@ -581,7 +602,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 e !is at.bitfire.vcard4android.ProviderRowTooLargeException) throw e
             return false
         }
-        persistItem(item)
+        if (!protectPending(item)) persistItem(item)
         return true
     }
 

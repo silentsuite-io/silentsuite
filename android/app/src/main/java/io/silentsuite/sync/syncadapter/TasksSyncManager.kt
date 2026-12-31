@@ -158,7 +158,7 @@ class TasksSyncManager(
         } else {
             if (local != null) {
                 Logger.log.info("Removing local task resource which has been deleted on the server")
-                local.delete()
+                if (discardsLocalChanges()) local.delete() else local.deleteClean()
             } else {
                 Logger.log.warning("Tried deleting a non-existent local task resource")
             }
@@ -170,8 +170,9 @@ class TasksSyncManager(
         // delete local Task, if it exists
         if (localTask != null) {
             Logger.log.info("Updating local task resource")
+            val guards = if (discardsLocalChanges()) emptyList() else localTask.downloadGuards()
             localTask.eTag = item.etag
-            localTask.update(newData)
+            localTask.update(newData, guards)
             syncResult.stats.numUpdates++
         } else {
             Logger.log.info("Adding local task resource")

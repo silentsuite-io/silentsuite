@@ -46,7 +46,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
                     "$COLUMN_PENDING_MEMBERS IS NOT NULL", null,
                     null
             )?.use { cursor ->
-                val batch = BatchOperation(addressBook.provider as ContentProviderClient)
+                val batch = BatchOperation(addressBook.provider as ContentProviderClient, atomic = keepLocalChanges)
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(0)
 
@@ -264,6 +264,28 @@ class LocalGroup : AndroidGroup, LocalAddress {
         this.fileName = fileName
     }
 
+    private fun cleanSelection() = revisionSelection(
+        AndroidGroup.COLUMN_ETAG, eTag,
+        "${Groups._ID}=? AND ${AndroidGroup.COLUMN_FILENAME}=? AND ${Groups.DELETED}=0 AND ${Groups.DIRTY}=0",
+        arrayOf(requireNotNull(id).toString(), requireNotNull(fileName))
+    )
+
+    internal fun deleteClean() {
+        val (where, args) = cleanSelection()
+        if (addressBook.requireProvider().delete(addressBook.groupsSyncUri(), where, args) != 1)
+            throw java.io.IOException("The row changed during download")
+    }
+
+    internal fun updateClean(data: Contact, revision: String) {
+        val (where, args) = cleanSelection()
+        eTag = revision
+        contact = data
+        val values = contentValues()
+        checkProviderRow(values)
+        if (addressBook.requireProvider().update(addressBook.groupsSyncUri(), values, where, args) != 1)
+            throw java.io.IOException("The group changed during download")
+    }
+
     override fun deleteConfirmed() {
         val row = requireNotNull(id).toString()
         val revision = eTag
@@ -375,6 +397,17 @@ class LocalGroup : AndroidGroup, LocalAddress {
         val cached = memberRawIds(CachedGroupMembership.CONTENT_ITEM_TYPE, CachedGroupMembership.GROUP_ID)
         val target = (server + (current - cached)) - (cached - current) - pendingDeletion
         val dataUri = addressBook.syncAdapterURI(ContactsContract.Data.CONTENT_URI)
+
+        // A member can change after the page was read, even without changing the group
+        // row. Check this exact group and its raw contacts inside the same provider batch.
+        val selection = "${GroupMembership.MIMETYPE}=? AND ${GroupMembership.GROUP_ROW_ID}=?"
+        val args = arrayOf(GroupMembership.CONTENT_ITEM_TYPE, id.toString())
+        batch.enqueue(BatchOperation.CpoBuilder.newAssert(dataUri, current.size).withSelection(selection, args))
+        for (members in current.chunked(200)) {
+            val slots = members.joinToString(",") { "?" }
+            batch.enqueue(BatchOperation.CpoBuilder.newAssert(dataUri, members.size).withSelection(
+                "$selection AND ${GroupMembership.RAW_CONTACT_ID} IN ($slots)", args + members.map { it.toString() }))
+        }
 
         // A: current rows only
         for (rawId in target - current)

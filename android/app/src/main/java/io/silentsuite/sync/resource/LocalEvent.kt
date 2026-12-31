@@ -256,6 +256,23 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
         this.fileName = fileName
     }
 
+    private fun cleanSelection() = revisionSelection(
+        COLUMN_ETAG, eTag,
+        "${Events._ID}=? AND ${Events._SYNC_ID}=? AND ${Events.DELETED}=0 AND ${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID} IS NULL AND ${cleanUpload(Events.DIRTY, COLUMN_UPLOAD)}",
+        arrayOf(requireNotNull(id).toString(), requireNotNull(fileName), calendar.id.toString(), UPLOAD_MARKER_PATTERN)
+    )
+
+    internal fun downloadGuards(): List<BatchOperation.CpoBuilder> {
+        val (where, args) = cleanSelection()
+        val uri = eventsSyncURI()
+        return listOf(
+            BatchOperation.CpoBuilder.newAssert(uri, 1).withSelection(where, args),
+            BatchOperation.CpoBuilder.newAssert(uri, 0).withSelection(
+                "${Events.ORIGINAL_ID}=? AND (${Events.DELETED}!=0 OR ${pendingUpload(Events.DIRTY, COLUMN_UPLOAD)})",
+                arrayOf(requireNotNull(id).toString(), UPLOAD_MARKER_PATTERN))
+        )
+    }
+
     override fun deleteConfirmed() {
         val row = requireNotNull(id).toString()
         val revision = eTag

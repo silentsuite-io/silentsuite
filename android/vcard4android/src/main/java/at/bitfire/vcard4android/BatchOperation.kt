@@ -29,7 +29,8 @@ fun checkProviderRow(row: android.os.Parcelable) {
 }
 
 class BatchOperation(
-        private val providerClient: ContentProviderClient
+        private val providerClient: ContentProviderClient,
+        private val atomic: Boolean = false
 ) {
 
     companion object {
@@ -102,12 +103,14 @@ class BatchOperation(
             val partResults = providerClient.applyBatch(ops)
 
             val n = end - start
+            if (atomic && partResults.size != n)
+                throw IllegalStateException("Incomplete guarded provider result")
             if (partResults.size != n)
                 Constants.log.warning("Batch operation returned only ${partResults.size} instead of $n results")
 
             System.arraycopy(partResults, 0, results, start, partResults.size)
         } catch(e: TransactionTooLargeException) {
-            if (end <= start + 1)
+            if (atomic || end <= start + 1)
                 // only one operation, can't be split
                 throw ContactsStorageException("Can't transfer data to content provider (data row too large)")
 
@@ -135,7 +138,7 @@ class BatchOperation(
                     cpoBuilder.withValueBackReference(backrefKey, backrefIdx - start)
             }
 
-            if (i % MAX_OPERATIONS_PER_YIELD_POINT == MAX_OPERATIONS_PER_YIELD_POINT - 1)
+            if (!atomic && i % MAX_OPERATIONS_PER_YIELD_POINT == MAX_OPERATIONS_PER_YIELD_POINT - 1)
                 cpoBuilder.yieldAllowed = true
 
             cpo += cpoBuilder.build()
@@ -153,10 +156,11 @@ class BatchOperation(
             val type: Type
     ) {
 
-        enum class Type { INSERT, UPDATE, DELETE }
+        enum class Type { INSERT, UPDATE, DELETE, ASSERT }
 
         companion object {
 
+            fun newAssert(uri: Uri, count: Int) = CpoBuilder(uri, Type.ASSERT).apply { expectedCount = count }
             fun newInsert(uri: Uri) = CpoBuilder(uri, Type.INSERT)
             fun newUpdate(uri: Uri) = CpoBuilder(uri, Type.UPDATE)
             fun newDelete(uri: Uri) = CpoBuilder(uri, Type.DELETE)
@@ -170,6 +174,7 @@ class BatchOperation(
         val values = mutableMapOf<String, Any?>()
         val valueBackrefs = mutableMapOf<String, Int>()
 
+        private var expectedCount = 0
         var yieldAllowed = false
 
 
@@ -198,6 +203,7 @@ class BatchOperation(
 
         fun build(): ContentProviderOperation {
             val builder = when (type) {
+                Type.ASSERT -> ContentProviderOperation.newAssertQuery(uri).withExpectedCount(expectedCount)
                 Type.INSERT -> ContentProviderOperation.newInsert(uri)
                 Type.UPDATE -> ContentProviderOperation.newUpdate(uri)
                 Type.DELETE -> ContentProviderOperation.newDelete(uri)

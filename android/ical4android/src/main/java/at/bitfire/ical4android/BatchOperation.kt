@@ -92,6 +92,8 @@ class BatchOperation(
             val partResults = providerClient.applyBatch(ops)
 
             val n = end - start
+            if (atomic && partResults.size != n)
+                throw IllegalStateException("Incomplete guarded provider result")
             if (partResults.size != n)
                 Ical4Android.log.warning("Batch operation returned only ${partResults.size} instead of $n results")
 

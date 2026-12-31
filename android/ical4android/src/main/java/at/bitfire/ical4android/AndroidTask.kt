@@ -324,11 +324,11 @@ abstract class AndroidTask(
         return resultUri
     }
 
-    fun update(task: Task): Uri {
+    fun update(task: Task, guards: List<CpoBuilder> = emptyList()): Uri {
         this.task = task
         val existingId = requireNotNull(id)
 
-        val batch = BatchOperation(taskList.provider.client)
+        val batch = BatchOperation(taskList.provider.client, atomic = guards.isNotEmpty()).also { batch -> guards.forEach { batch.enqueue(it) } }
 
         // remove associated rows which are added later again
         batch.enqueue(CpoBuilder
