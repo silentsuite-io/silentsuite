@@ -8,6 +8,7 @@ import { Button } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { completedPlanStep } from '@/app/lib/public-analytics'
 import { normalizeSignupReturnTo } from '@/app/lib/signup-return'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import { StepCreateVault } from '../components/step-create-vault'
 import { StepCreatePaidAccount, type PaidAccountFormData } from '../components/step-create-paid-account'
 import { CheckoutReturnAnalytics, createSignupStepRecorder } from '../commercial-funnel-analytics'
@@ -22,6 +23,7 @@ type RedirectState = 'loading' | 'session' | 'account' | 'vault' | 'recovery'
 function SignupSuccessInner() {
   const t = useTranslations('SignupPayment')
   const r = useTranslations('SignupRecovery')
+  const errorText = useAccountErrorText()
   const router = useRouter()
   const searchParams = useSearchParams()
   const completeSignup = useAuthStore((s) => s.completeSignup)
@@ -63,13 +65,13 @@ function SignupSuccessInner() {
     } catch (error) {
       // Back in the 2FA code step is a choice, not an error: keep the retry screen without an alert.
       if (!(error instanceof Error && error.name === 'MfaLoginCancelled')) {
-        setSessionError(error instanceof Error ? error.message : t('signInFailed'))
+        setSessionError(errorText(error, t('signInFailed')))
       }
       setState('session')
     } finally {
       recoveryInFlight.current = false
     }
-  }, [recoverCompletedSignupSession, t])
+  }, [recoverCompletedSignupSession, t, errorText])
 
   useEffect(() => {
     if (restoredOnce.current) return

@@ -22,6 +22,7 @@ import { normalizeServerUrl, withProtocol } from '@/app/lib/server-url'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { DISPLAY_VERSION } from '@/app/lib/constants'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import { findCommonEmailDomainTypo, normalizeEmailForComparison, signupEmailSchema } from '@/app/lib/email-recovery'
 import { normalizeSignupReturnTo } from '@/app/lib/signup-return'
 import dynamic from 'next/dynamic'
@@ -363,13 +364,13 @@ type UnfinishedCheckoutPanel = {
 }
 const UNFINISHED_NEEDS_SUPPORT = { contractVersion: 2, state: 'needs-support' } as const
 
-function describePaymentStartError(err: unknown, r: (key: 'paymentUnconfirmed' | 'checkoutFailed') => string): string {
+function describePaymentStartError(err: unknown, r: (key: 'paymentUnconfirmed' | 'checkoutFailed') => string, errorText: ReturnType<typeof useAccountErrorText>): string {
   // Back at the 2FA code step started nothing: no error, the same choice stays open.
   if (isMfaLoginCancelled(err)) return ''
   return err instanceof BillingResponseError
     && err.billingProblemType === 'https://api.silentsuite.io/errors/provider-unavailable'
     ? r('paymentUnconfirmed')
-    : err instanceof Error ? err.message : r('checkoutFailed')
+    : errorText(err, r('checkoutFailed'))
 }
 
 // ---------------------------------------------------------------------------
@@ -525,6 +526,7 @@ function StepCreateAccount({
 }) {
   const t = useTranslations('Signup')
   const pw = useTranslations('SignupPassword')
+  const errorText = useAccountErrorText()
   const p = useTranslations('SignupPayment')
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -589,7 +591,7 @@ function StepCreateAccount({
           await onNext(needsPassword ? data : { email: data.email, confirmEmail: data.email, password: '', confirmPassword: '' }, owner)
         } catch (err: unknown) {
           if ((err as { name?: unknown } | null)?.name === 'AbortError' || isMfaLoginCancelled(err)) return
-          const message = err instanceof Error ? err.message : pw('failed')
+          const message = errorText(err, pw('failed'))
           setSubmitError(message)
         } finally {
           submittingRef.current = false
@@ -1707,6 +1709,7 @@ function FreeSignupProgress({ activatingFree }: { activatingFree: boolean }) {
 function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecovery?: boolean }) {
   const t = useTranslations('Signup')
   const r = useTranslations('SignupRecovery')
+  const errorText = useAccountErrorText()
   const p = useTranslations('SignupPayment')
   const { referral: referralText } = useAnnualPaymentText()
   const format = useFormatter()
@@ -2367,7 +2370,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         if (!(quote && await quote) && !await loadAnnualOffer(email)) return
       } catch (err) {
         if (isEmailProofRefusal(err)) { setSignupNeedsVerification(true); return }
-        if (mountedRef.current) setProvisionError(err instanceof Error ? err.message : r('premiumUnavailable'))
+        if (mountedRef.current) setProvisionError(errorText(err, r('premiumUnavailable')))
         return
       } finally {
         operationRef.current = false
@@ -2560,10 +2563,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     } catch (error) {
       if (isExistingAccountPasswordError(error)) {
         claimAttemptedRef.current = false
-        returnToPasswordStep(error.message)
+        returnToPasswordStep(errorText(error, r('freeFailed')))
       } else if (isHostedSignupRefusal(error) || isBillingProblem(error, 400, 'ownership-required')) {
         setSignupNeedsVerification(true)
-      } else setProvisionError(error instanceof Error ? error.message : r('freeFailed'))
+      } else setProvisionError(errorText(error, r('freeFailed')))
     } finally {
       operationRef.current = false
       setActivatingFree(false)
@@ -2614,13 +2617,13 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         return
       }
       if (isEmailProofRefusal(err)) { setSignupNeedsVerification(true); return }
-      const message = err instanceof Error ? err.message : r('setupFailed')
+      const message = errorText(err, r('setupFailed'))
       setProvisionError(message)
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, showUnfinishedCheckout, r, heldUntil])
+  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, showUnfinishedCheckout, r, heldUntil, errorText])
 
   /**
    * Starts the provider payment for a reserved paid claim. The caller owns
@@ -2741,15 +2744,15 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         return
       }
       if (isHostedSignupRefusal(err) || (!claim && isEmailProofRefusal(err))) { setSignupNeedsVerification(true); return }
-      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(err.message); return }
-      setProvisionError(claim ? describePaymentStartError(err, r) : err instanceof Error ? err.message : r('setupFailed'))
+      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(errorText(err, r('setupFailed'))); return }
+      setProvisionError(claim ? describePaymentStartError(err, r, errorText) : errorText(err, r('setupFailed')))
       // A reserved claim keeps its retry surface; a failed reservation returns to the methods.
       setPlanView(claim ? 'confirm' : 'method')
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, returnToPasswordStep, showUnfinishedCheckout, startAnnualPayment, r, p, heldUntil])
+  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, returnToPasswordStep, showUnfinishedCheckout, startAnnualPayment, r, p, heldUntil, errorText])
 
   const handleSelectCrypto = useCallback(async () => {
     if (operationRef.current) return
@@ -2804,14 +2807,14 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         return
       }
       if (isHostedSignupRefusal(err) || (!claim && isEmailProofRefusal(err))) { setSignupNeedsVerification(true); return }
-      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(err.message); return }
-      setProvisionError(claim ? describePaymentStartError(err, r) : err instanceof Error ? err.message : r('checkoutFailed'))
+      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(errorText(err, r('setupFailed'))); return }
+      setProvisionError(claim ? describePaymentStartError(err, r, errorText) : errorText(err, r('checkoutFailed')))
       if (claim) setPlanView('confirm')
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, returnToPasswordStep, showUnfinishedCheckout, startAnnualPayment, r, p, heldUntil])
+  }, [annualOffer, clientSecret, cryptoPaymentSession, emailOwnershipToken, pendingAnnualClaim, recoveredSignupEmail, renewAnnualOfferAndRequireConsent, returnToPasswordStep, showUnfinishedCheckout, startAnnualPayment, r, p, heldUntil, errorText])
 
   const handleConfirmAnnualClaim = useCallback(async () => {
     const pending = pendingAnnualClaim
@@ -2856,13 +2859,13 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         return
       }
       if (isHostedSignupRefusal(err)) { setSignupNeedsVerification(true); return }
-      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(err.message); return }
-      setProvisionError(describePaymentStartError(err, r))
+      if (isExistingAccountPasswordError(err)) { returnToPasswordStep(errorText(err, r('setupFailed'))); return }
+      setProvisionError(describePaymentStartError(err, r, errorText))
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [annualOffer, createVerifiedAccount, navigation, pendingAnnualClaim, provisionAnnualNoCard, renewAnnualOfferAndRequireConsent, returnToPasswordStep, serverUrl, startAnnualPayment, r])
+  }, [annualOffer, createVerifiedAccount, navigation, pendingAnnualClaim, provisionAnnualNoCard, renewAnnualOfferAndRequireConsent, returnToPasswordStep, serverUrl, startAnnualPayment, r, errorText])
 
   const handleCancelSelection = useCallback(async () => {
     const pending = pendingAnnualClaim
@@ -3010,13 +3013,13 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       if (canChoose && premiumSelected) setNoCardAcknowledged(true)
       setStep('vault')
     } catch (err) {
-      setProvisionError(isMfaLoginCancelled(err) ? null : err instanceof Error ? err.message : r('paidNotCreated'))
+      setProvisionError(isMfaLoginCancelled(err) ? null : errorText(err, r('paidNotCreated')))
       setStep('paidAccount')
     } finally {
       operationRef.current = false
       setProvisioning(false)
     }
-  }, [canChoose, createAndFinalizePaidAccount, cryptoPaymentSession, premiumSelected, r])
+  }, [canChoose, createAndFinalizePaidAccount, cryptoPaymentSession, premiumSelected, r, errorText])
 
   const handlePaidAccountComplete = useCallback(async (data: PaidAccountFormData) => {
     await createAndFinalizePaidAccount(data.password)

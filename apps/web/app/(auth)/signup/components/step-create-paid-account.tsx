@@ -7,6 +7,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Check, Eye, EyeOff } from 'lucide-react'
 import { Button, Input } from '@silentsuite/ui'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import { isMfaLoginCancelled } from '@/app/lib/mfa'
 
 type SignupTranslator = ReturnType<typeof useTranslations<'SignupSteps'>>
@@ -101,6 +102,7 @@ export function StepCreatePaidAccount({
 }) {
   const t = useTranslations('SignupSteps')
   const p = useTranslations('SignupPayment')
+  const errorText = useAccountErrorText()
   const paidAccountSchema = useMemo(() => accountSchema(t, p), [t, p])
   const passwordOnly = continuation === 'verified-no-card' || accountReady
   const [acknowledged, setAcknowledged] = useState(false)
@@ -158,7 +160,7 @@ export function StepCreatePaidAccount({
           const values = passwordOnly ? { ...data, confirmPassword: data.password } : data
           await onNext(values)
         } catch (err) {
-          if (!isMfaLoginCancelled(err)) setSubmitError(err instanceof Error ? err.message : t('failed'))
+          if (!isMfaLoginCancelled(err)) setSubmitError(errorText(err, t('failed')))
         } finally {
           submittingRef.current = false
           setIsSubmitting(false)

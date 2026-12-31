@@ -110,6 +110,8 @@ const MORE_MESSAGE_KEYS: Record<string, string> = {
   'Inviting others requires Premium. See your plan in Settings.': 'freeInvite',
   'Free includes up to 10 notes. Upgrade to Premium to add more. See your plan in Settings.': 'freeNotes',
   'Free includes up to 10 notes. Choose fewer notes or upgrade to Premium. See your plan in Settings.': 'freeFewer',
+  'The server refused this session, and this device could not store unsaved note text. You are still signed in: copy that text before you log out.': 'noteTextNotStored',
+  'The server refused this session, and this device could not keep unsynced changes for your next sign-in, so you are still signed in. Logging out deletes them.': 'changesNotKept',
 }
 const ITEM = '(event|task|contact|note|preferences)'
 const MORE_MESSAGE_PATTERNS: [RegExp, string, string[]][] = [

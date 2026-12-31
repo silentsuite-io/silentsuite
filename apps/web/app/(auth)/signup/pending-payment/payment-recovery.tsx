@@ -21,6 +21,7 @@ import { retireSignupPaymentCheckpoints } from '../use-signup-navigation'
 import { PaymentBackModal } from '../components/payment-back-modal'
 import { PaymentProblemsLink } from '../components/payment-problems-link'
 import type { AnonymousPaymentSessionRecovery, AnnualProvider } from '@/app/lib/billing-v2'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import { SignupRecoveryWarning } from '../components/signup-recovery-warning'
 import { StepCreateVault } from '../components/step-create-vault'
 import { StepCreatePaidAccount, type PaidAccountFormData } from '../components/step-create-paid-account'
@@ -94,6 +95,7 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
   const router = useRouter()
   const t = useTranslations('SignupPayment')
   const r = useTranslations('SignupRecovery')
+  const errorText = useAccountErrorText()
   const back = useTranslations('Signup')('back')
   const { cardSubmitLabel, referral } = useAnnualPaymentText()
   const completeSignup = useAuthStore((s) => s.completeSignup)
@@ -461,7 +463,7 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
         } catch (error) {
           // Back in the 2FA code step is a choice, not an error: keep the form without an alert.
           if (!(error instanceof Error && error.name === 'MfaLoginCancelled')) {
-            setRestartError(error instanceof Error ? error.message : t('signInFailed'))
+            setRestartError(errorText(error, t('signInFailed')))
           }
         } finally {
           sessionInFlight.current = false

@@ -7,6 +7,7 @@ const login = vi.fn(async () => {})
 const replace = vi.fn()
 
 vi.mock('next-intl', () => ({
+  useLocale: () => 'en',
   useTranslations: (namespace: string) => (key: string) => {
     const table = (messages as Record<string, Record<string, string>>)[namespace] ?? {}
     return table[key] ?? key

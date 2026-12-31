@@ -26,6 +26,8 @@ import { ModalDialog } from '@/app/components/modal-dialog'
 import { PremiumBenefits } from '@/app/components/premium-offer'
 import PaymentChoicePanel, { readCurrentPaymentFlow } from '@/app/components/payment-choice-panel'
 import { useReportCardEndedNotice } from '@/app/components/read-only-overlay'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
+import { BillingResponseError } from '@/app/lib/billing-v2'
 import { getPaidBonusAccessDate } from './bonus-access'
 import { ReferralSettings } from './referral-settings'
 import { SubscriptionEntry } from './subscription-entry'
@@ -240,10 +242,11 @@ const STATUS_POLL_DELAYS_MS = [0, 1000, 2000, 4000] as const
 const PAYMENT_CONFIRMATION_POLL_DELAYS_MS = [2000, 5000, 10000] as const
 
 /** Billing's explanation of a refused request, or '' for the translated fallback. */
-async function readFailureDetail(res: Response): Promise<string> {
-  let detail: unknown
-  try { detail = (await res.json())?.detail } catch { /* Use the translated fallback. */ }
-  return typeof detail === 'string' ? detail.trim().slice(0, 500) : ''
+async function readFailureDetail(res: Response, errorText: ReturnType<typeof useAccountErrorText>): Promise<string> {
+  let body: { detail?: unknown; type?: unknown } | null = null
+  try { body = await res.json() } catch { /* Use the translated fallback. */ }
+  const detail = typeof body?.detail === 'string' ? body.detail.trim().slice(0, 500) : ''
+  return detail && errorText(new BillingResponseError(detail, res.status, typeof body?.type === 'string' ? body.type : null), '')
 }
 
 /** The live user object and boundary that started one operation. */
@@ -343,6 +346,7 @@ export default function SubscriptionPage() {
 function HostedSubscriptionPage() {
   const t = useTranslations('Premium')
   const page = useTranslations('SubscriptionPage')
+  const errorText = useAccountErrorText()
   const locale = useLocale()
   const { formatAnnualOfferAmount } = useAnnualOfferText()
   const formatDateStr = (iso: string) => formatDate(new Date(iso), 'system', { year: 'numeric', month: 'long', day: 'numeric' }, formatLocale(locale))
@@ -703,7 +707,7 @@ function HostedSubscriptionPage() {
         // This cancellation ends paid access at once, so the rest of the app must know too.
         if (wasPastDue && owner.user) void useAuthStore.getState().fetchSubscription()
       } else {
-        const message = await readFailureDetail(res)
+        const message = await readFailureDetail(res, errorText)
         if (ownerCurrent(owner)) setCancelError({ owner, message })
       }
     } catch {
@@ -728,7 +732,7 @@ function HostedSubscriptionPage() {
       })
       if (!captureOwner()) return
       if (!res.ok) {
-        const message = await readFailureDetail(res)
+        const message = await readFailureDetail(res, errorText)
         const current = captureOwner()
         if (current) setKeepError({ owner: current, message })
         return

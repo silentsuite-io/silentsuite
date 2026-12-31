@@ -37,6 +37,7 @@ import {
   cancelPaymentFlow,
   type PaymentFlowCancellationProvider,
 } from '@/app/lib/payment-flow-cancellation'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import BitcoinPaymentPanel, { type BitcoinPaymentSession } from './bitcoin-payment-panel'
 
 const CRYPTO_CHECKOUT_ENABLED = process.env.NEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED === 'true'
@@ -264,16 +265,16 @@ export default function PaymentChoicePanel({
 }: PaymentChoicePanelProps) {
   const t = useTranslations('PaymentPanel')
   const locale = useLocale()
+  const errorText = useAccountErrorText()
   const {
     annualOfferAnnualLabel, annualOfferMonthlyLabel, annualOfferPlanLabel, annualOfferRenewalCopy,
     compactAnnualPaymentCopy, formatDisclosureAmount, referralBenefitCopy,
   } = useAnnualOfferText()
   const heading = title === undefined ? t('continueWith') : title
-  // Billing's own explanation of a refusal is kept as sent; every other failure is worded here.
   const failureText = (error: unknown, fallback: string) => error instanceof PaymentSessionRecoveryError
     ? t(error.signInRequired ? 'recoverySignIn' : 'recoveryRetry')
-    : error instanceof PanelError || (error instanceof Error && locale === 'en')
-      || (error instanceof BillingResponseError && error.billingProblemType !== null) ? error.message : fallback
+    : error instanceof PanelError || (error instanceof Error && locale === 'en') ? error.message
+      : error instanceof BillingResponseError ? errorText(error, fallback) : fallback
   const safeBtcpayUrl = (rawUrl: string): string => {
     const checkoutUrl = resolveBtcpayUrl(rawUrl)
     if (!checkoutUrl) throw new PanelError(t('badUrl'))
