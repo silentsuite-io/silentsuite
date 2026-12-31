@@ -223,17 +223,17 @@ export function PublicHolidayControls({ idPrefix, compact = false, describedBy }
   }
 
   const selectClassName = compact
-    ? 'min-h-11 min-w-0 max-w-52 flex-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]'
+    ? 'min-h-11 w-full min-w-0 flex-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] sm:max-w-52 sm:px-3'
     : 'min-h-12 w-full min-w-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500'
   const labelClassName = compact
-    ? 'shrink-0 text-sm font-medium text-[rgb(var(--foreground))]'
+    ? 'min-w-0 truncate text-xs font-medium text-[rgb(var(--muted))] sm:shrink-0 sm:text-sm sm:text-[rgb(var(--foreground))]'
     : 'block text-sm font-semibold text-[rgb(var(--foreground))]'
 
   return (
-    <div className={compact ? 'flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2' : 'space-y-3'}>
-      <div className={compact ? 'flex min-w-0 flex-1 basis-64 flex-wrap items-center gap-2' : 'space-y-3'}>
+    <div className={compact ? `grid min-w-0 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-2 ${renderedChoices.length > 0 ? 'grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]' : 'grid-cols-1'}` : 'space-y-3'}>
+      <div className={compact ? 'flex min-w-0 flex-col gap-1 sm:flex-none sm:flex-row sm:flex-nowrap sm:items-center sm:gap-2' : 'space-y-3'}>
         <span id={`${idPrefix}-country-label`} className={labelClassName}>{t('publicHolidays')}</span>
-        <div ref={rootRef} className={`relative min-w-0 ${compact ? 'max-w-52 flex-1 basis-40' : 'w-full'}`}>
+        <div ref={rootRef} className={`relative min-w-0 ${compact ? 'w-full sm:w-52 sm:flex-none' : 'w-full'}`}>
           <button
             ref={buttonRef}
             id={`${idPrefix}-country`}
@@ -244,11 +244,12 @@ export function PublicHolidayControls({ idPrefix, compact = false, describedBy }
             aria-haspopup="listbox"
             aria-expanded={open && !closing}
             aria-controls={`${idPrefix}-country-listbox`}
+            title={selected.name}
             onClick={() => (open && !closing ? closeList(false) : openList())}
             onKeyDown={onButtonKeyDown}
-            className={`${selectClassName} flex w-full items-center gap-2.5 text-start transition-[border-color,box-shadow,transform] duration-150 motion-reduce:transition-none active:scale-[.995] ${compact ? '' : 'max-w-none'}`}
+            className={`${selectClassName} flex w-full items-center gap-1.5 sm:gap-2.5 text-start transition-[border-color,box-shadow,transform] duration-150 motion-reduce:transition-none active:scale-[.995] ${compact ? '' : 'max-w-none'}`}
           >
-            <span key={selected.code || 'none'} className="holiday-country-value flex min-w-0 flex-1 items-center gap-2.5">
+            <span key={selected.code || 'none'} className="holiday-country-value flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
               {selected.code ? (
                 <CountryFlag code={selected.code} />
               ) : (
@@ -300,7 +301,7 @@ export function PublicHolidayControls({ idPrefix, compact = false, describedBy }
         </div>
       </div>
       {renderedChoices.length > 0 && (
-        <div key={renderedCountry ?? 'none'} data-closing={regionClosing} className={`holiday-region-control ${compact ? 'flex min-w-0 flex-1 basis-64 items-center gap-2' : 'space-y-3'}`}>
+        <div key={renderedCountry ?? 'none'} data-closing={regionClosing} className={`holiday-region-control ${compact ? 'flex min-w-0 flex-col gap-1 sm:flex-none sm:flex-row sm:items-center sm:gap-2' : 'space-y-3'}`}>
           <label htmlFor={`${idPrefix}-region`} className={compact ? labelClassName : 'block text-sm font-medium'}>
             {t('publicHolidaysRegion')}
           </label>
@@ -320,7 +321,7 @@ export function PublicHolidayControls({ idPrefix, compact = false, describedBy }
         </div>
       )}
       {choices.length > 0 && !holidayRegion && (
-        <p role="status" data-closing={regionClosing} className="holiday-region-control basis-full text-sm text-[rgb(var(--muted))] sm:basis-auto">
+        <p role="status" data-closing={regionClosing} className="holiday-region-control col-span-2 text-sm text-[rgb(var(--muted))] sm:col-span-1 sm:basis-auto">
           {t('publicHolidaysRegionNeeded')}
         </p>
       )}

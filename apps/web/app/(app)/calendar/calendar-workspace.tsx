@@ -587,14 +587,14 @@ function CalendarPageBody() {
   ) : null
 
   const mobileViewButtons = (
-    <div className="grid grid-cols-5 items-center gap-1" role="group" aria-label={calendarText('mobileView')}>
+    <div className="grid grid-cols-5 items-center gap-1 rounded-xl bg-[rgb(var(--surface))] p-1" role="group" aria-label={calendarText('mobileView')}>
       {mobileViews.map(([view, label]) => (
         <button
           key={view}
           type="button"
           onClick={() => { setSelectedView(''); setMobileCalendarMode(view) }}
           aria-pressed={!custom && mobileCalendarMode === view}
-          className={`max-md:min-h-[44px] min-w-0 whitespace-nowrap rounded-md px-0.5 text-sm max-[380px]:text-[0.6875rem] font-medium transition-colors ${
+          className={`max-md:min-h-[44px] min-w-0 whitespace-nowrap rounded-lg px-0.5 text-sm max-[380px]:text-[0.625rem] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
             !custom && mobileCalendarMode === view
               ? 'bg-[rgb(var(--primary-strong))] text-white'
               : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
