@@ -126,6 +126,10 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [destination, setDestination] = useState<AndroidSettingsResult<'readTransfers'>['collections'][number]>()
   const [wake, setWake] = useState<AndroidSettingsResult<'readCalendarWake'> | null>(null)
   const [transfers, setTransfers] = useState<(AndroidSettingsResult<'readTransfers'> & { offset: number }) | null>(null)
+  const [syncChanges, setSyncChanges] = useState(0)
+  const readSyncChanges = useRef(0)
+  const [rereading, setRereading] = useState(false)
+  const reread = useRef<Promise<void> | null>(null)
   const notes = useTranslations('AndroidNotes')
   const tNotifications = useTranslations('Notifications')
   const hapticChoice = usePreferencesStore(s => s.hapticFeedback)
@@ -268,6 +272,15 @@ export function AndroidSettingsControls({ topic, plan }: {
       return next
     }
     try {
+      const pending = reread.current
+      if (pending && (command.operation === 'readTransfers' || command.operation === 'exportData')) {
+        // Android never answers a read that ends while the app is in the background, so the wait is short.
+        await Promise.race([pending, new Promise(resolve => setTimeout(resolve, 1000))])
+        if (reread.current === pending) {
+          reread.current = null
+          setRereading(false)
+        }
+      }
       if (command.operation === 'reviewWebAppData') {
         const page = await client.request(command)
         if (stillCurrent()) setWebData({ ...page, offset: command.args.offset })
@@ -389,22 +402,34 @@ export function AndroidSettingsControls({ topic, plan }: {
     if (topic === 'transfers' && account?.useWebHome) void runRef.current({ operation: 'readTransfers', args: { offset: 0 } })
   }, [topic, account])
 
-  // A type that is missing here can finish its first sync while the page is open.
+  // A type that is missing here can finish its first sync while the page is open. That can happen
+  // during a read or a command, so the change is counted and the list is read again afterwards.
+  useEffect(() => {
+    if (topic !== 'transfers') return
+    const changed = () => setSyncChanges(count => count + 1)
+    window.addEventListener('systemsyncchange', changed)
+    return () => window.removeEventListener('systemsyncchange', changed)
+  }, [topic])
   const incomplete = topic === 'transfers' && !destination && transfers && transfers.ready.length < integrationTypes.length
     ? transfers.offset : undefined
   useEffect(() => {
-    if (incomplete === undefined) return
-    const reread = () => {
-      const client = clientRef.current
-      if (!client || changing.current) return
-      const request = readSequence.current
-      void client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
-        if (clientRef.current === client && request === readSequence.current) setTransfers({ ...page, offset: incomplete })
-      }, () => {})
-    }
-    window.addEventListener('systemsyncchange', reread)
-    return () => window.removeEventListener('systemsyncchange', reread)
-  }, [incomplete])
+    const client = clientRef.current
+    if (!client || busy || changing.current || rereading || incomplete === undefined || syncChanges === readSyncChanges.current) return
+    // Android refuses a second read while one is open. A change during this one is read when it ends.
+    const previous = readSyncChanges.current
+    readSyncChanges.current = syncChanges
+    const request = readSequence.current
+    setRereading(true)
+    const pending: Promise<void> = client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
+      if (clientRef.current === client && request === readSequence.current) setTransfers({ ...page, offset: incomplete })
+      else readSyncChanges.current = previous
+    }, () => {}).then(() => {
+      if (reread.current !== pending) return
+      reread.current = null
+      setRereading(false)
+    })
+    reread.current = pending
+  }, [busy, incomplete, rereading, syncChanges])
 
   // Android draws its own screens, so one choice sets both. The app's part works without Android.
   const chooseTheme = (mode: typeof themeModes[number]) => {

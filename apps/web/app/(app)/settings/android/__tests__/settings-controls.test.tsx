@@ -567,6 +567,99 @@ describe('Android Settings', () => {
     expect(screen.queryByText(/ZIP unavailable/)).toBeNull()
   })
 
+  /** Like Android: answers with what was ready when asked, and refuses a second list read while one is open. */
+  function installSlowTransfers() {
+    const ready: AndroidSettingsResult<'readTransfers'>['ready'] = ['calendar', 'contacts']
+    const open: (() => void)[] = []
+    const state = { ready, open, refused: 0, reads: 0 }
+    const bridge = new FakeBridge(command => {
+      const reply = (result: unknown) => bridge.reply({ version: 1, id: command.id, ok: true, result })
+      if (command.operation !== 'readTransfers') {
+        reply(command.operation === 'readDeviceSettings' ? device
+          : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true }
+            : command.operation === 'readGuideStatus' ? { state: 'idle' } : null)
+        return
+      }
+      if (open.length) {
+        state.refused++
+        bridge.reply({ version: 1, id: command.id, ok: false, error: 'unavailable' })
+        return
+      }
+      state.reads++
+      const { offset } = command.args
+      const result = {
+        ready: [...ready], more: !offset,
+        collections: [{ type: 'calendar', name: offset ? 'Birthdays' : 'Family', uid: `cal${offset}`, writable: true }],
+      }
+      open.push(() => { open.length = 0; reply(result) })
+    })
+    install(bridge)
+    renderSettings('transfers')
+    return state
+  }
+  const answer = async (state: ReturnType<typeof installSlowTransfers>) => {
+    await waitFor(() => expect(state.open).toHaveLength(1))
+    await act(async () => state.open[0]())
+  }
+  const syncChanged = () => fireEvent(window, new Event('systemsyncchange'))
+
+  it.each(['before the list is shown', 'during another page read', 'during a reread'])('keeps a first sync that ends %s', async moment => {
+    const state = installSlowTransfers()
+    if (moment !== 'before the list is shown') {
+      await answer(state)
+      expect(await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')).toBeVisible()
+      if (moment === 'during a reread') syncChanged()
+      else fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    }
+    await waitFor(() => expect(state.open).toHaveLength(1))
+    state.ready.push('tasks')
+    syncChanged()
+    syncChanged()
+    await answer(state)
+    await answer(state)
+    expect(await screen.findByRole('button', { name: /ZIP/ })).toBeVisible()
+    expect(screen.queryByText(/ZIP unavailable/)).toBeNull()
+    expect(state).toMatchObject({ refused: 0, open: [] })
+  })
+
+  it('lets a page turn wait for a reread and stops reading when nothing changed', async () => {
+    const state = installSlowTransfers()
+    await answer(state)
+    await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')
+    syncChanged()
+    await waitFor(() => expect(state.open).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await answer(state)
+    await answer(state)
+    expect(await screen.findByRole('group', { name: 'Birthdays' })).toBeVisible()
+    // The page turn replaced the reread, so the change is read once more for the new page.
+    await answer(state)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+    expect(state).toMatchObject({ reads: 4, refused: 0, open: [] })
+    expect(screen.getByRole('group', { name: 'Birthdays' })).toBeVisible()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('reads the list again after leaving the app during a reread, which Android never answers', async () => {
+    const state = installSlowTransfers()
+    await answer(state)
+    await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')
+    syncChanged()
+    await waitFor(() => expect(state.open).toHaveLength(1))
+    state.open.length = 0
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(state.reads).toBe(3), { timeout: 5000 })
+    await answer(state)
+    expect(await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled()
+    // The abandoned read must not hold back the next change either.
+    state.ready.push('tasks')
+    syncChanged()
+    await answer(state)
+    expect(await screen.findByRole('button', { name: /ZIP/ })).toBeVisible()
+    expect(state).toMatchObject({ refused: 0, open: [] })
+  })
+
   it('withholds partial ZIPs and limits read-only collections to export', async () => {
     const bridge = installTransfers(['calendar'])
     expect(await screen.findByText('ZIP unavailable. Missing Android sync for Contacts, Tasks.')).toBeVisible()
