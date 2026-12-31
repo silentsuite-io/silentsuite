@@ -66,7 +66,37 @@ class RustTaskSyncRuntimeTest {
         }
     }
 
+    private fun twoListsConvergeAfterConcurrentChanges() {
+        val shared = fixture.newCollection(Constants.ETEBASE_TYPE_TASKS)
+        fixture.add(shared, todo("A"), todo("B"), todo("C"), todo("D"))
+        val first = Side(true, shared)
+        val second = Side(false, shared)
+        first.sync()
+        second.sync()
+        first.edit("A") { summary = "First A" }
+        first.remove("B")
+        first.edit("C") { summary = "First C" }
+        first.remove("D")
+        second.edit("A") { summary = "Second A"; status = Status.VTODO_COMPLETED }
+        second.edit("B") { summary = "Second B" }
+        second.remove("C")
+        second.remove("D")
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, first.sync().outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, second.sync().outcome)
+        val expected = listOf("First A", "First C", "Second A (conflict copy)", "Second B (conflict copy)")
+        for (side in listOf(second, first, second, first)) {
+            val result = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+            assertEquals(expected, result.titles)
+            assertEquals(expected, result.rows.map { title(it.text) }.sorted())
+            assertTrue("STATUS:COMPLETED" in result.rows.single { title(it.text) == expected[2] }.text)
+            assertTrue(result.rows.none { it.pending || it.deleted })
+        }
+        assertTrue(second.sync().sent.isEmpty())
+    }
+
     @Test fun tasksTravelBothWaysTheSame() {
+        twoListsConvergeAfterConcurrentChanges()
         fake.itemPageSize = 3
         val (kotlin, rust) = pair(todo("Changed"), todo("Done"), todo("Removed"), todo("Removed elsewhere"),
             todo("Detailed", "DUE;VALUE=DATE:20300305", "PRIORITY:1", "CATEGORIES:Home", "DESCRIPTION:Two pages"))
@@ -206,6 +236,24 @@ class RustTaskSyncRuntimeTest {
     }
 
     @Test fun editsDuringAListingFromTheStartAreKept() {
+        val migration = pair(todo("Before"))
+        both(migration.first, migration.second)
+        for (side in migration.toList()) {
+            side.forgetListing()
+            val stopped = fixture.atLog("Updating local task resource", 1, {
+                side.edit("Before") {
+                    summary = "Finished during update"
+                    status = Status.VTODO_COMPLETED
+                }
+            }) { side.sync() }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, stopped.outcome)
+            assertFalse(stopped.completed)
+            val rebuilt = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, rebuilt.outcome)
+            assertEquals(listOf("Finished during update"), rebuilt.titles)
+            assertTrue("STATUS:COMPLETED" in rebuilt.server.single())
+        }
+
         val (kotlin, rust) = pair(todo("Edited"), todo("Edited and gone"), todo("Untouched"))
         both(kotlin, rust)
         for (side in listOf(kotlin, rust)) {

@@ -192,7 +192,38 @@ class RustSyncRuntimeTest {
         assertEquals(5, complete.rows.size)
     }
 
+    private fun twoCalendarsConvergeAfterConcurrentChanges() {
+        val shared = newCalendar()
+        fixture.add(shared, timed("A"), timed("B"), timed("C"), timed("D"))
+        val first = Side(false, shared)
+        val second = Side(true, shared)
+        first.upload()
+        second.upload()
+        first.rename("A", "First A")
+        first.remove("B")
+        first.rename("C", "First C")
+        first.remove("D")
+        second.rename("A", "Second A")
+        second.rename("B", "Second B")
+        second.remove("C")
+        second.remove("D")
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, first.upload().outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, second.upload(false).outcome)
+        second.rust = false
+        first.rust = true
+        val expected = listOf("First A", "First C", "Second A (conflict copy)", "Second B (conflict copy)")
+        for (side in listOf(second, first, second, first)) {
+            val result = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+            assertEquals(expected, result.titles.filterNotNull())
+            assertEquals(expected, result.rows.mapNotNull { it.title }.sorted())
+            assertTrue(result.rows.none { it.dirty != 0L || it.deleted != 0 })
+        }
+        assertTrue(second.upload().sent.isEmpty())
+    }
+
     @Test fun newChangedAndDeletedEventsReachTheServerTheSameWay() {
+        twoCalendarsConvergeAfterConcurrentChanges()
         val (kotlin, rust) = ownCalendars(timed("Moved"), timed("Removed"), weekly("Weekly"))
         assertEquals(emptyList<Int>(), upload(kotlin, rust).sent)
 
@@ -281,7 +312,32 @@ class RustSyncRuntimeTest {
         }
     }
 
+    private fun twoDevicesDeleteThirtyEventsWithOneNewerRevision() {
+        val shared = newCalendar()
+        fixture.add(shared, *Array(30) { timed("Event $it") })
+        val first = Side(false, shared)
+        val second = Side(true, shared)
+        first.upload()
+        second.upload()
+        repeat(30) { second.remove("Event $it") }
+        // Identical content is still a different revision. It must not be deleted.
+        first.onServer("Event 17") { meta = meta.apply { mtime = 1_901_000_000_000L } }
+        val mixed = second.upload(false)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, mixed.outcome)
+        assertEquals(listOf(30) + List(30) { 1 }, mixed.sent)
+        assertEquals(listOf("Event 17"), mixed.titles.filterNotNull())
+        assertEquals(29, mixed.titles.count { it == null })
+        second.rust = false
+        for (side in listOf(second, first, second)) {
+            val quiet = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, quiet.outcome)
+            assertEquals("Event 17", quiet.rows.single().title)
+            assertTrue(quiet.sent.isEmpty())
+        }
+    }
+
     @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
+        twoDevicesDeleteThirtyEventsWithOneNewerRevision()
         val (kotlin, rust) = ownCalendars()
         for (side in listOf(kotlin, rust)) repeat(33) { side.insert("Event $it") }
         val sent = upload(kotlin, rust)
@@ -673,6 +729,23 @@ class RustSyncRuntimeTest {
 
     /** In a listing from the start, Rust learns with each page which events have changes on the phone. These come after that. */
     @Test fun editsAfterThePageWasReadAreKept() {
+        val migration = ownCalendars(weekly("Migrating"))
+        upload(migration.first, migration.second)
+        for (side in migration.toList()) {
+            side.forgetTimeZoneReread()
+            val stopped = fixture.atLog("Updating local event resource", 1, {
+                side.changeOccurrence("Migrating", 1) { put(Events.STATUS, Events.STATUS_CANCELED) }
+            }) { side.sync() }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, stopped.outcome)
+            assertFalse(stopped.completed)
+            side.rust = !side.rust
+            val rebuilt = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, rebuilt.outcome)
+            val series = rebuilt.server.single()
+            assertTrue(series, "STATUS:CANCELLED" in series || "EXDATE" in series)
+            assertTrue(side.sync().completed)
+        }
+
         val race = ownCalendars(timed("Original"))
         upload(race.first, race.second)
         for (side in race.toList()) {

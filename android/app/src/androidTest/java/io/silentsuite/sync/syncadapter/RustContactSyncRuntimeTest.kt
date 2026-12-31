@@ -77,7 +77,60 @@ class RustContactSyncRuntimeTest {
         }
     }
 
+    private fun twoBooksConvergeAfterConcurrentChanges() {
+        val shared = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
+        // The group page comes before its member. Both devices must keep all links.
+        fixture.add(shared, group("G", "Member"), group("H", "Member"), group("I"), group("J"),
+            card("A", "CATEGORIES:Home"), card("B"), card("C"), card("D"), card("Member"))
+        val first = Side(false, shared)
+        val second = Side(true, shared)
+        fake.itemPageSize = 2
+        first.sync()
+        second.sync()
+        first.edit("A") { note = "First A" }
+        first.remove("B")
+        first.edit("C") { note = "First C" }
+        first.remove("D")
+        first.renameGroup("G", "First G")
+        first.removeGroup("H")
+        first.renameGroup("I", "First I")
+        first.removeGroup("J")
+        second.edit("A") { note = "Second A" }
+        second.edit("B") { note = "Second B" }
+        second.remove("C")
+        second.remove("D")
+        second.renameGroup("G", "Second G")
+        second.renameGroup("H", "Second H")
+        second.removeGroup("I")
+        second.removeGroup("J")
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, first.sync().outcome)
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, second.sync().outcome)
+        second.rust = false
+        first.rust = true
+        // Complete the replay before sending groups whose membership was staged.
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, second.sync().outcome)
+        val expected = listOf("A", "A (conflict copy)", "B (conflict copy)", "C", "First G", "First I",
+            "Member", "Second G (conflict copy)", "Second H (conflict copy)")
+        for (side in listOf(second, first, second, first)) {
+            val result = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+            assertEquals(expected, result.names)
+            assertEquals(expected, result.rows.map { name(it.text) }.sorted())
+            assertTrue("NOTE:First A" in result.card("A"))
+            assertTrue("NOTE:Second A" in result.card("A (conflict copy)"))
+            assertTrue("CATEGORIES:Home" in result.card("A (conflict copy)"))
+            assertTrue("NOTE:Second B" in result.card("B (conflict copy)"))
+            for (group in listOf("First G", "Second G (conflict copy)", "Second H (conflict copy)")) {
+                assertEquals(listOf("MEMBER:Member"), result.members(group))
+                assertTrue("MEMBER:Member" in result.rows.single { name(it.text) == group }.text)
+            }
+            assertTrue(result.rows.none { it.pending || it.deleted })
+        }
+        assertTrue(second.sync().sent.isEmpty())
+    }
+
     @Test fun contactsLabelsAndGroupsTravelBothWaysTheSame() {
+        twoBooksConvergeAfterConcurrentChanges()
         fake.itemPageSize = 3
         val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home,Work", "TEL;TYPE=cell:+15550100"), card("Grace"),
             card("Removed"), card("Removed elsewhere"), group("Team", "Ada", "Grace"))
@@ -234,6 +287,24 @@ class RustContactSyncRuntimeTest {
 
     /** Rust learns with each page which contacts have changes on the phone. These changes come after that. */
     @Test fun editsAfterThePageWasReadAreKept() {
+        val removed = pair(card("Before"))
+        both(removed.first, removed.second)
+        for (side in removed.toList()) {
+            side.changeOnServer("Before") { it.replace("FN:Before", "FN:Other device") }
+            val stopped = fixture.atLog("Updating local address book resource", 1, {
+                side.remove("Before")
+            }) { side.sync() }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, stopped.outcome)
+            assertTrue(stopped.rows.single().deleted)
+            // The first conditional deletion establishes the conflict. Only the
+            // confirmed edit on the other device can restore the deleted original.
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.sync().outcome)
+            val restored = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
+            assertEquals(listOf("Other device"), restored.names)
+            assertFalse(restored.rows.single().deleted)
+        }
+
         val (kotlin, rust) = pair(card("First"), card("Edited"), card("Edited and gone"))
         both(kotlin, rust)
         for (side in listOf(kotlin, rust)) {
