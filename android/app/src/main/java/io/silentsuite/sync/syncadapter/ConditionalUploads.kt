@@ -12,6 +12,7 @@ import com.etebase.client.exceptions.TemporaryServerErrorException
 import io.silentsuite.sync.CachedItem
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.resource.*
+import io.silentsuite.sync.log.Logger
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -93,11 +94,30 @@ internal class ConditionalUploads(
     }
 
     fun retire(uid: String) {
+        Logger.log.info("Retiring confirmed upload")
         val path = file(uid)
         if (!path.delete() && path.exists()) throw IOException("Cannot retire confirmed upload")
     }
 
-    fun waiting(uid: String?) = uid != null && uid in held
+    // An unknown base must not abort construction of an entire chunk. Preflight
+    // mismatches here, but still re-read the row at preparation and dispatch.
+    fun waiting(row: LocalResource<*>): Boolean {
+        val uid = row.fileName ?: return false
+        if (uid in held) return true
+        if (uid in prepared) return false
+        val revision = row.providerRevision()
+        if (revision != null && synchronized(cache) { cache.itemEtag(items, collection, uid) } == revision)
+            return false
+        return try {
+            if (revision == null && synchronized(cache) { cache.pendingCreateLoad(collection, uid) } == null)
+                throw PendingConflict()
+            load(uid)
+            false
+        } catch (_: PendingConflict) {
+            held += uid
+            true
+        }
+    }
 
     /** Run before either engine selects its first batch, including rows already acknowledged. */
     fun recover(deleted: () -> List<LocalResource<*>>, confirmed: (Item) -> Unit) {
@@ -128,7 +148,6 @@ internal class ConditionalUploads(
                             // place so the ordinary upload can use our accepted revision.
                             val claim = attempt.claim ?: continue
                             val snapshot = row.captureUpload(uid, claim) ?: continue
-                            if (row is LocalGroup && snapshot.content != current.content) continue
                             confirmed(current.item)
                             if (!snapshot.acknowledge(attempt.revision)) continue
                         }
@@ -195,6 +214,7 @@ internal class ConditionalUploads(
             if (row.key() != base.row || row.providerRevision() != base.provider) throw PendingConflict()
             write(file(uid), Attempt(base, item.etag, item.isDeleted, claims.remove(uid)))
         }
+        Logger.log.info("Dispatching conditional uploads")
         SystemSyncPolicy.checkRun()
         try {
             items.transaction(chunk.toTypedArray())

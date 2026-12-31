@@ -22,6 +22,7 @@ import android.provider.ContactsContract.RawContacts.Data
 import android.text.TextUtils
 import at.bitfire.vcard4android.*
 import at.bitfire.vcard4android.GroupMethod.GROUP_VCARDS
+import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.log.Logger
 import ezvcard.VCardVersion
 import java.io.ByteArrayOutputStream
@@ -162,15 +163,23 @@ class LocalGroup : AndroidGroup, LocalAddress {
             failure = rejected,
         )
         val original = book.admitGroupUpload(guard) ?: return null
-        if (!original.dirty || (resume != null && original.version.toString() != resume))
+        if (!original.dirty)
             return null
         val fresh = book.findGroupById(rowId)
         val content = fresh.content
         val sentMembers = fresh.loadedMemberIds.toSet()
+        // Serializing the same group generates a new REV. Membership edits can leave
+        // VERSION unchanged, so also bind the claim to the raw ID and UID pairs sent.
+        val members = requireNotNull(fresh.contact).members
+        if (members.size != sentMembers.size) throw rejected()
+        val pairs = sentMembers.zip(members).sortedBy { it.first }
+        val claim = original.version.toString() + "." + EtebaseLocalCache.sha256Hex(
+            pairs.joinToString("") { (id, uid) -> "$id:${uid.length}:$uid" })
+        if (resume != null && resume != claim) return null
         return UploadSnapshot(content, {
             val now = guard.current()
             now?.dirty == true || (now != null && fresh.hasPendingMemberships()) || book.isGroupDeleted(rowId)
-        }, original.version.toString()) { etag ->
+        }, claim) { etag ->
             // Write the accepted membership baseline before settling the group row. A failed cache write
             // leaves the group dirty. This writes only Data rows.
             if (guard.current() != null)

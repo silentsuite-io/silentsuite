@@ -224,10 +224,17 @@ class RustSyncRuntimeTest {
             side.insert("Independent")
             side.onServer("New") { setContent(timed("Other device")) }
             repeat(2) { attempt ->
-                if (attempt == 1) side.rename("Independent", "Independent again")
+                if (attempt == 1) {
+                    side.rename("Independent", "Independent again")
+                    fixture.add(side.remote, timed("Later page"))
+                    fake.itemPageSize = 1
+                    side.forgetTimeZoneReread()
+                }
                 val held = side.upload(mirrored = false)
                 val sibling = if (attempt == 0) "Independent" else "Independent again"
-                assertEquals(listOf(sibling, "Other device", "Updated series", null, null), held.titles)
+                val later = if (attempt == 1) listOf("Later page") else emptyList()
+                assertEquals(listOf(sibling) + later + listOf("Other device", "Updated series", null, null), held.titles)
+                if (attempt == 1) assertTrue(held.rows.any { it.title == "Later page" })
                 assertTrue(held.rows.any { it.title == "Keep on phone" })
                 assertTrue("phone edit survives", held.rows.any { it.title == "Phone" })
                 assertEquals(SyncManager.ProviderOutcome.FAILURE, held.outcome)
@@ -263,6 +270,38 @@ class RustSyncRuntimeTest {
     }
 
     @Test fun anUploadWithoutAnAnswerIsRepeatedWithoutADuplicate() {
+        val interrupted = ownCalendars(timed("Original"))
+        upload(interrupted.first, interrupted.second)
+        for (side in interrupted.toList()) {
+            var title = "Original"
+            for ((index, phase) in listOf("Dispatching conditional uploads", "Cached confirmed upload",
+                "Retiring confirmed upload").withIndex()) {
+                val next = "Edited $index"
+                side.rename(title, next)
+                val stopped = fixture.atLog(phase, 1, { throw InterruptedException() }) { side.upload(false) }
+                assertEquals(phase, SyncManager.ProviderOutcome.CANCELLED, stopped.outcome)
+                side.rust = !side.rust
+                val resumed = side.upload()
+                assertEquals(phase, SyncManager.ProviderOutcome.SUCCESS, resumed.outcome)
+                assertEquals(listOf(next), resumed.titles)
+                assertEquals(phase, if (index == 0) listOf(1) else emptyList<Int>(), resumed.sent)
+                assertTrue(side.upload().sent.isEmpty())
+                title = next
+            }
+        }
+
+        val deletion = ownCalendars(timed("Deleted offline"))
+        upload(deletion.first, deletion.second)
+        for (side in deletion.toList()) {
+            side.remove("Deleted offline")
+            fake.loseAnswer("POST", side.batchPath)
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.upload(false).outcome)
+            side.rust = !side.rust
+            val finished = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, finished.outcome)
+            assertTrue(finished.rows.isEmpty())
+            assertTrue(finished.sent.isEmpty())
+        }
         for (reached in listOf(true, false)) {
             val (kotlin, rust) = ownCalendars()
             for (side in listOf(kotlin, rust)) side.insert("New")

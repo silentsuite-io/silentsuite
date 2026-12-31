@@ -273,7 +273,6 @@ constructor(protected val context: Context, protected val account: Account, prot
                 pushItems(chunkPushItems)
             } while (chunkPushItems.size == MAX_PUSH)
             uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
-            conditional.requireResolved()
 
             val paging = PagedListingGuard("item", stoken, PagedListingGuard.MAX_ITEM_PAGES)
             do {
@@ -293,11 +292,10 @@ constructor(protected val context: Context, protected val account: Account, prot
                 syncPhase = R.string.sync_phase_apply_remote_entries
                 Logger.log.info("Sync phase: " + context.resources.getResourceEntryName(syncPhase))
                 applyRemoteItems(itemList)
-                conditional.requireResolved()
 
                 SystemSyncPolicy.checkRun()
                 stoken = itemList.stoken
-                if (stoken != null && unresolved.isEmpty() && !retryingItems) {
+                if (stoken != null && conditional.held.isEmpty() && unresolved.isEmpty() && !retryingItems) {
                     synchronized(etebaseLocalCache) {
                         etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, stoken)
                     }
@@ -318,6 +316,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 return failUnresolved(unresolved.size)
             }
             postProcess()
+            conditional.requireResolved()
             SystemSyncPolicy.checkRun()
             if (Thread.interrupted())
                 throw InterruptedException()
@@ -460,8 +459,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
 
         fun saveToken(token: String) = synchronized(etebaseLocalCache) {
-            conditional.requireResolved()
-            etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, token)
+            if (conditional.held.isEmpty()) etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, token)
         }
 
         fun discarded(count: Int) {
@@ -469,8 +467,8 @@ constructor(protected val context: Context, protected val account: Account, prot
         }
 
         fun postProcess() {
-            conditional.requireResolved()
             this@SyncManager.postProcess()
+            conditional.requireResolved()
         }
         fun complete(token: String?) = onListingCompleted(token)
     }
@@ -592,6 +590,9 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     /** Pending edits keep their applied revision. A different listing cannot advance the cursor. */
     private fun protectPending(item: Item): Boolean {
+        // Keep listing later pages even when this UID cannot advance. Neither engine
+        // saves a cursor past the first unresolved change.
+        if (item.uid in conditional.held) return true
         if (discardsLocalChanges() || retrying(item) || !hasLocalChange(item)) return false
         val row = localCollection!!.findByFilename(item.uid) ?: throw PendingConflict()
         if (row.providerRevision() != item.etag || item.isDeleted) {
@@ -640,6 +641,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     private fun cacheUpload(item: Item) {
         etebaseLocalCache.itemSet(itemMgr, cachedCollection.col.uid, item)
+        Logger.log.info("Cached confirmed upload")
         if (replaying && serviceType != CollectionInfo.Type.ADDRESS_BOOK && !item.isDeleted)
             replayUploads[item.uid] = item.etag
     }
@@ -764,7 +766,7 @@ constructor(protected val context: Context, protected val account: Account, prot
     protected open fun prepareLocal() {
         localDeleted = processLocallyDeleted()
         localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size + blocked.size + conditional.held.size)
-            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked || (!discardsLocalChanges() && conditional.waiting(it)) } == true }
+            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked || (!discardsLocalChanges() && conditional.waiting(local)) } == true }
         // This is done after fetching the local dirty so all the ones we are using will be prepared
         prepareDirty()
     }
@@ -776,7 +778,7 @@ constructor(protected val context: Context, protected val account: Account, prot
      */
     @Throws(CalendarStorageException::class, ContactsStorageException::class)
     private fun processLocallyDeleted(): List<T> {
-        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked || (!discardsLocalChanges() && conditional.waiting(it)) } == true }
+        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked || (!discardsLocalChanges() && conditional.waiting(local)) } == true }
         val ret = ArrayList<T>(localList.size)
 
         val readOnly = discardsLocalChanges()

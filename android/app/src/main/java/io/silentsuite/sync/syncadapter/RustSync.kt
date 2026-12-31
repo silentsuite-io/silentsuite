@@ -160,9 +160,9 @@ internal object RustSync {
                         (local as? LocalCalendar)?.processDirtyExceptions()
                         contacts?.settleLocalGroups()
                     }
-                    13 -> offer(local.findDeleted().filterNot { !sync.discardsChanges && sync.writes.waiting(it.fileName) })
+                    13 -> offer(local.findDeleted().filterNot { !sync.discardsChanges && it.fileName !in sync.failed && sync.writes.waiting(it) })
                     14 -> offer(local.findDirty(argument.toInt() + sync.writes.held.size).filterNot {
-                        !sync.discardsChanges && sync.writes.waiting(it.fileName) ||
+                        !sync.discardsChanges && it.fileName !in sync.failed && sync.writes.waiting(it) ||
                         contacts?.waitsForServer(it as LocalAddress) == true
                     })
                     15 -> (if (sync.discardsChanges)
@@ -229,7 +229,6 @@ internal object RustSync {
                     29 -> if (claim(argument).isPending()) answer = 1
                     30 -> {
                         report.complete().takeIf { it.isNotEmpty() }?.let(sync.manager::afterUpload)
-                        sync.writes.requireResolved()
                     }
 
                     31 -> if (row(argument).uuid != null) answer = 1
