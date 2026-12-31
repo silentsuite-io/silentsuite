@@ -589,14 +589,14 @@ function CalendarPageBody() {
   ) : null
 
   const mobileViewButtons = (
-    <div className="grid grid-cols-5 items-center gap-1 rounded-xl bg-[rgb(var(--surface))] p-1" role="group" aria-label={calendarText('mobileView')}>
+    <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[rgb(var(--surface))] p-1" role="group" aria-label={calendarText('mobileView')}>
       {mobileViews.map(([view, label]) => (
         <button
           key={view}
           type="button"
           onClick={() => { setSelectedView(''); setMobileCalendarMode(view) }}
           aria-pressed={!custom && mobileCalendarMode === view}
-          className={`max-md:min-h-[44px] min-w-0 truncate whitespace-nowrap rounded-lg px-1 text-sm max-[380px]:px-0.5 max-[380px]:text-[0.625rem] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))] ${
+          className={`max-md:min-h-[44px] grow whitespace-nowrap rounded-lg px-1 text-sm max-[380px]:px-0.5 max-[380px]:text-[0.625rem] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))] ${
             !custom && mobileCalendarMode === view
               ? 'bg-[rgb(var(--primary-strong))] text-white'
               : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
@@ -702,8 +702,8 @@ function CalendarPageBody() {
       </div>
 
       {/* Mobile toolbar */}
-      <div className={`flex md:hidden ${useMobileMenu ? 'shrink-0 flex-col gap-1' : 'flex-col gap-2'}`}>
-        <div className="flex items-center justify-between">
+      <div className={`flex md:hidden ${useMobileViewMenu ? 'shrink-0 flex-wrap items-center' : useMobileMenu ? 'shrink-0 flex-col gap-1' : 'flex-col gap-2'}`}>
+        <div className={`flex items-center justify-between ${useMobileViewMenu ? 'max-w-full grow basis-[max-content]' : ''}`}>
           {useMobileMenu && (
             <h2 aria-live="polite" className="px-1 text-sm font-medium" title={customLabel ?? mobileDateLabel} aria-label={customLabel ?? mobileDateLabel}>
               {compactDateLabel}
@@ -780,7 +780,7 @@ function CalendarPageBody() {
             </span>
           )}
         </div>
-        <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} compact={useMobileMenu} className={useMobileMenu ? 'px-1 py-1' : 'px-1'} />
+        <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} compact={useMobileMenu} className={useMobileViewMenu ? 'basis-full px-1 py-1' : useMobileMenu ? 'px-1 py-1' : 'px-1'} />
         {!useMobileMenu && mobileViewButtons}
         {showCalendarControls && hasCustomViews && (
           <div className="flex items-center gap-2 px-1">

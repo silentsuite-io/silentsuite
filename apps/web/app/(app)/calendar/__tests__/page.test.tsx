@@ -555,7 +555,7 @@ describe('CalendarPage mobile reachability', () => {
     calendarDomain('loaded')
     try {
       const { rerender } = renderWithIntl(<CalendarPage />)
-      expect(screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView })).toBeInTheDocument()
+      expect(screen.getByRole('combobox', { name: messages.CalendarWorkspace.mobileView }).closest('.md\\:hidden')).toHaveClass('flex-wrap')
       expect(screen.queryByRole('button', { name: '3 days' })).toBeNull()
       expect(screen.queryByRole('combobox', { name: /Public holidays/ })).toBeNull()
       expect(screen.queryByRole('combobox', { name: 'State or region' })).toBeNull()
