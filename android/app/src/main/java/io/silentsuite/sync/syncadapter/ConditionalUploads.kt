@@ -77,7 +77,7 @@ internal class ConditionalUploads(
             stream.fd.sync()
         }
         Os.rename(tmp.path, path.path)
-        val fd = Os.open(dir.path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        val fd = Os.open(dir.path, OsConstants.O_RDONLY, 0)
         try { Os.fsync(fd) } finally { Os.close(fd) }
     }
 
