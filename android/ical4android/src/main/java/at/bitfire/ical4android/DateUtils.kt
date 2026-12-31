@@ -68,7 +68,7 @@ object DateUtils {
                 for (availableTZ in availableTZs)
                     if (availableTZ.contains(tzID) || tzID.contains(availableTZ)) {
                         result = availableTZ
-                        Ical4Android.log.warning("Couldn't find system time zone \"$tzID\", assuming $result")
+                        Ical4Android.log.warning("Couldn't find system time zone, assuming a similar one")
                         break
                     }
         }

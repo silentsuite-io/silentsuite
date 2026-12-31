@@ -79,14 +79,13 @@ open class AndroidGroup(
                     arrayOf(GroupMembership.CONTENT_ITEM_TYPE, id.toString()), null)?.use { cursor ->
                 while (cursor.moveToNext()) {
                     val contactID = cursor.getLong(0)
-                    Constants.log.fine("Member ID: $contactID")
 
                     prov.query(addressBook.syncAdapterURI(ContentUris.withAppendedId(RawContacts.CONTENT_URI, contactID)),
                             arrayOf(AndroidContact.COLUMN_UID), null, null, null)?.use { cursor ->
                         if (cursor.moveToNext()) {
                             val uid = cursor.getString(0)
                             if (!uid.isNullOrEmpty()) {
-                                Constants.log.fine("Found member of group: $uid")
+                                Constants.log.fine("Found member of group")
                                 c.members += uid
                                 onMemberLoaded(contactID)
                             }

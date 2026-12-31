@@ -219,14 +219,17 @@ internal class CalendarWakeStore(
     /** The exact list a finished calendar sync used. True when the server should be told. */
     fun calendarsSynced(creationId: String, names: List<String>): Boolean {
         val calendars = normalize(names)
+        var resumeCheck = false
         update(creationId) { record ->
             val enrollment = record.enrollment ?: return@update record
+            // A postponed status GET needs another try even if the last PUT covered this list.
+            resumeCheck = record.waitForSync && record.phase == WakePhase.ENROLLING
             val kept = if (calendars.isEmpty() && enrollment.sent) record.replaceEnrollment(enrollment.renewed(), WakePhase.ENROLLING)
                 else record
             kept.copy(calendars = calendars, waitForSync = false)
         }
         val record = get(creationId) ?: return false
-        return record.cleanupUntil != null || record.enrollment?.challenge != null || due(record)
+        return resumeCheck || record.cleanupUntil != null || record.enrollment?.challenge != null || due(record)
     }
 
     /** Whether the server's copy of the registration is missing, different or a day old. */

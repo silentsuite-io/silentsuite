@@ -194,7 +194,7 @@ class Task: ICalendar() {
             try {
                 props += Url(URI(it))
             } catch (e: URISyntaxException) {
-                Ical4Android.log.log(Level.WARNING, "Ignoring invalid task URL: $url", e)
+                Ical4Android.log.log(Level.WARNING, "Ignoring invalid task URL", e)
             }
         }
         organizer?.let { props += it }

@@ -171,9 +171,8 @@ object ICalPreprocessor {
         propertyRules
                 .filter { rule -> rule.supportedType.isAssignableFrom(property::class.java) }
                 .forEach {
-                    Ical4Android.log.log(Level.FINER, "Applying rules to $property")
+                    Ical4Android.log.log(Level.FINER, "Applying rules to a property")
                     (it as Rfc5545PropertyRule<Property>).applyTo(property)
-                    Ical4Android.log.log(Level.FINER, "-> $property")
                 }
     }
 

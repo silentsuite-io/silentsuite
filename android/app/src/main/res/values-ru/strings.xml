@@ -55,6 +55,12 @@
     <string name="app_settings_log_verbose">Подробный журнал</string>
     <string name="app_settings_log_verbose_summary">В подробных журналах могут быть личные данные</string>
     <string name="app_settings_share_log">Поделиться журналом</string>
+    <string name="send_log">Отправить журнал</string>
+    <string name="send_log_recipient">Уходит в поддержку SilentSuite.</string>
+    <string name="send_log_details">Подробнее</string>
+    <string name="send_log_sent">Отправлено</string>
+    <string name="send_log_reference">Отправлено · Номер обращения: %s</string>
+    <string name="send_log_failed">Не удалось подтвердить отправку журнала.</string>
     <string name="app_settings_show_debug_info">Показать отладочную информацию</string>
     <string name="app_settings_show_debug_info_details">Просмотр и отправка сведений о программах и настройках</string>
     <string name="app_settings_scheduling_diagnostics">Диагностика расписания синхронизации</string>

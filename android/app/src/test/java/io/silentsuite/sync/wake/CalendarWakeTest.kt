@@ -328,6 +328,24 @@ class CalendarWakeTest {
         assertEquals(WakePhase.ACTIVE, record.phase)
     }
 
+    @Test fun anUnchangedSyncResumesAPostponedStatusCheckOnce() {
+        begin()
+        answered()
+        assertEquals(Outcome.RETRY, run())
+        server.calls.clear()
+        server.forced = WakeReply.Limited
+        assertEquals(Outcome.DONE, run())
+        assertEquals(listOf("GET"), server.calls)
+        server.forced = null
+        server.row!!.active = true
+
+        assertTrue(store.calendarsSynced("generation", calendars))
+        assertFalse(store.calendarsSynced("generation", calendars))
+        assertEquals(Outcome.DONE, run())
+        assertEquals(listOf("GET", "GET"), server.calls)
+        assertEquals(WakePhase.ACTIVE, record.phase)
+    }
+
     @Test fun aCalendarSyncTellsTheServerOnlyAboutChangesOrOnceADay() {
         activate()
         assertFalse(store.calendarsSynced("generation", calendars))

@@ -49,7 +49,7 @@ You can import events from `.ics` files in **Settings → Import**. This is usef
 
 When you select several `.ics` files at once, SilentSuite asks whether to create one calendar per file or import every file into a single calendar. Calendar names are suggested from the file metadata or filename before anything is imported.
 
-If you imported into the wrong place, use **Settings → Import → Manage imported data** to clear a calendar's events or delete an extra calendar and everything inside it.
+If you imported into the wrong place, use **Settings → Import → Clear or delete lists** to clear a calendar's events or delete an extra calendar and everything inside it.
 
 ## Export
 

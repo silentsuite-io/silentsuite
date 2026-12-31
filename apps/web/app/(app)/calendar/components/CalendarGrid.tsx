@@ -20,6 +20,7 @@ import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { isManagedBirthdayCalendar } from '@/app/lib/birthday-calendar/session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import type { CalendarEvent, DateRange, FirstDayOfWeek, TimeFormat } from '@silentsuite/core'
 import { isInvitedEvent } from '@silentsuite/core'
 import { useUserTimezone } from '@/app/hooks/use-user-timezone'
@@ -265,7 +266,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
   const setCurrentDate = useCalendarStore((s) => s.setCurrentDate)
   const updateEvent = useCalendarStore((s) => s.updateEvent)
 
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const use12h = timeFormat !== '24h'
   const userTz = useUserTimezone()
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
@@ -1580,31 +1581,39 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
     [onSlotClick, getTimeFromY, buildDateFromHour, openOccurrence, updateEvent, completeDragMove, displayDayEndHour, displayEvents, userTz],
   )
 
-  // ESC key handler for cancelling drag-to-move and drag-to-resize
+  // The grid owns successful drops. A release elsewhere must discard even a pending
+  // press, or the next mouse movement can start a drag with no button held.
   useEffect(() => {
+    function cancelGesture() {
+      if (!dragMoveStartRef.current && !dragResizeStartRef.current && !dragStartRef.current) return
+      dragMoveStartRef.current = null
+      dragResizeStartRef.current = null
+      dragStartRef.current = null
+      dragEndTimeRef.current = null
+      isDragMovingRef.current = false
+      isDragResizingRef.current = false
+      isDraggingRef.current = false
+      setDragMovePreview(null)
+      setDragResizePreview(null)
+      setDragSelection(null)
+      document.body.classList.remove('is-drag-moving', 'is-drag-resizing')
+      if (scrollAnimRef.current) cancelAnimationFrame(scrollAnimRef.current)
+      scrollAnimRef.current = null
+    }
     function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') {
-        if (isDragMovingRef.current || dragMoveStartRef.current) {
-          dragMoveStartRef.current = null
-          isDragMovingRef.current = false
-          setDragMovePreview(null)
-          document.body.classList.remove('is-drag-moving')
-        }
-        if (isDragResizingRef.current || dragResizeStartRef.current) {
-          dragResizeStartRef.current = null
-          isDragResizingRef.current = false
-          setDragResizePreview(null)
-          document.body.classList.remove('is-drag-resizing')
-        }
-        // Cancel auto-scroll
-        if (scrollAnimRef.current) {
-          cancelAnimationFrame(scrollAnimRef.current)
-          scrollAnimRef.current = null
-        }
-      }
+      if (e.key === 'Escape') cancelGesture()
+    }
+    function releaseOutside(e: MouseEvent) {
+      if (e.button === 0 && !e.composedPath().includes(rootRef.current!)) cancelGesture()
     }
     document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
+    window.addEventListener('mouseup', releaseOutside, true)
+    window.addEventListener('blur', cancelGesture)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('mouseup', releaseOutside, true)
+      window.removeEventListener('blur', cancelGesture)
+    }
   }, [])
 
   // Phase 2C: Touch handlers for mobile long-press drag

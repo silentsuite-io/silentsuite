@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import { Trash2, MapPin, Clock, AlignLeft, Repeat, Pencil, Bell, X, CalendarDays, Tag } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
+import { connectedEventErrorKey } from '@/app/lib/hosted-events/error-texts'
 import { LabelEditor } from '@/app/components/LabelEditor'
 import { useCalendarStore, type CalendarSaveError, type CalendarSaveOutcome, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
 import { changedSinceOpened } from '@/app/lib/changed-since-opened'
@@ -25,6 +26,7 @@ import { RecurrenceScopeDialog, type RecurrenceScope } from './RecurrenceScopeDi
 import type { CalendarEvent, DateFormat, VAlarm } from '@silentsuite/core'
 import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, recurrenceLastDay, validStartWallClock } from '@silentsuite/core'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { dateFormatExample, formatDate, formatEventDateInput, formatEventTimeInput, formatLocale, parseEventDateInput, parseEventTimeInput } from '@/app/lib/date'
 import { TimeInput } from '@/app/components/time-input'
 import { NotificationPrompt } from '@/app/components/notification-prompt'
@@ -344,10 +346,12 @@ export function EventDialog({
   const isManagedEvent = mode === 'edit' && Boolean(event?.calendarId && managedCalendarIds.includes(event.calendarId))
   const t = useTranslations('Labels')
   const te = useTranslations('CalendarEditor')
+  const connectedText = useTranslations('ConnectedStatus')
+  const connectedErrors = useTranslations('ConnectedEventErrors')
   const tr = useTranslations('CalendarEditorReminders')
   const locale = useLocale()
   const defaultReminder = usePreferencesStore((s) => s.defaultReminder)
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const defaultTimezonePref = usePreferencesStore((s) => s.defaultTimezone)
   // Kept while the dialog is open: a device zone change must not reinterpret the times typed so far.
@@ -459,6 +463,11 @@ export function EventDialog({
   const [endDateError, setEndDateError] = useState<string | null>(null)
   const [endTime, setEndTime] = useState(opened.endTime)
   const [endTimeInput, setEndTimeInput] = useState(() => formatEventTimeInput(opened.endTime, timeFormat))
+  // Compared as typed, and only once changed: a stored event may end before it starts.
+  const endBeforeStart = (startDate !== opened.startDate || startTime !== opened.startTime || endDate !== opened.endDate || endTime !== opened.endTime)
+    && civilOf(endDate, allDay ? '00:00' : endTime) < civilOf(startDate, allDay ? '00:00' : startTime)
+  // Shown from the first attempt to save: a half-typed time is often earlier than the start.
+  const [endChecked, setEndChecked] = useState(false)
   const [recurrenceRule, setRecurrenceRule] = useState<string | null>(
     isEdit ? event.recurrenceRule : null,
   )
@@ -676,6 +685,7 @@ export function EventDialog({
   // Refs
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
+  const endDateRef = useRef<HTMLInputElement>(null)
 
   // Focus trap
   useFocusTrap(dialogRef)
@@ -829,6 +839,11 @@ export function EventDialog({
     if (isManagedEvent || !isCurrentAccountEpoch(openedEpoch)) return
     if (!canWrite || !title.trim() || saving) return
     if (startDateError || endDateError) return
+    if (endBeforeStart) {
+      setEndChecked(true)
+      endDateRef.current?.focus()
+      return
+    }
 
     const kindAndZoneUnchanged = isEdit && !zoneChosen && allDay === formEvent!.allDay && timezone === (formEvent!.timezone ?? defaultTimezone)
     const typed: WallInputs = { startDate, startTime, endDate, endTime }
@@ -1025,7 +1040,10 @@ export function EventDialog({
       if (isCurrentAccountEpoch(openedEpoch)) onClose()
     } catch (error) {
       if (!isConnected && !isConnectedId(selectedCalendarId)) throw error
-      if (isCurrentAccountEpoch(openedEpoch)) setSaveError(error instanceof Error ? error.message : te('couldNotSave'))
+      if (isCurrentAccountEpoch(openedEpoch)) {
+        const known = connectedEventErrorKey(error)
+        setSaveError(known ? connectedErrors(known) : locale === 'en' && error instanceof Error ? error.message : te('couldNotSave'))
+      }
     } finally {
       setSaving(false)
     }
@@ -1048,6 +1066,7 @@ export function EventDialog({
     saving,
     startDateError,
     endDateError,
+    endBeforeStart,
     zoneChosen,
     needsTimeZone,
     isEdit,
@@ -1478,6 +1497,7 @@ export function EventDialog({
   // ---------------------------------------------------------------------------
 
   const canSave = title.trim().length > 0 && !startDateError && !endDateError
+  const endError = endDateError ?? (endChecked && endBeforeStart ? te('endBeforeStart') : null)
   const datePlaceholder = dateFormatExample(dateFormat)
   const focusRing = 'focus:outline-none focus:ring-1 focus:ring-[rgb(var(--focus-ring))]'
   // Buttons ring for keyboard focus only; fields keep their ring on any focus.
@@ -1570,7 +1590,7 @@ export function EventDialog({
               </div>
             ) : (
             <div className="flex flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
-              {hostedCreate && <p className="text-sm text-[rgb(var(--muted))]">This event will sync to the provider without reminders. SilentSuite can read it.</p>}
+              {hostedCreate && <p className="text-sm text-[rgb(var(--muted))]">{connectedText('willSync')}</p>}
               {isConnected && (
                 <div className="text-sm text-[rgb(var(--muted))]">
                   {!proposal && linked && <span>{te('confirmedByProvider')} · </span>}
@@ -1784,18 +1804,19 @@ export function EventDialog({
                           type="text"
                           inputMode="text"
                           placeholder={datePlaceholder}
+                          ref={endDateRef}
                           value={endDateInput}
                           onChange={handleEndDateChange}
                           onBlur={handleEndDateBlur}
                           aria-label={te('endDate')}
-                          aria-invalid={endDateError ? 'true' : undefined}
-                          aria-describedby={endDateError ? 'end-date-error' : undefined}
+                          aria-invalid={endError ? 'true' : undefined}
+                          aria-describedby={endError ? 'end-date-error' : undefined}
                           readOnly={!canWrite}
                           className={`w-full ${compactFieldClass} ${disabledClass}`}
                         />
-                        {endDateError && (
+                        {endError && (
                           <p id="end-date-error" className="mt-1 text-xs text-red-500" role="alert">
-                            {endDateError}
+                            {endError}
                           </p>
                         )}
                       </div>
@@ -1809,6 +1830,8 @@ export function EventDialog({
                           onChange={handleEndTimeChange}
                           onBlur={handleEndTimeBlur}
                           aria-label={te('endTime')}
+                          aria-invalid={endError && !endDateError ? 'true' : undefined}
+                          aria-describedby={endError && !endDateError ? 'end-date-error' : undefined}
                           readOnly={!canWrite}
                           className={`w-full ${compactFieldClass} ${disabledClass}`}
                         />

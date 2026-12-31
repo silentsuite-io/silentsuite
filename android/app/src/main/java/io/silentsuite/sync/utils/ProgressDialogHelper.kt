@@ -5,8 +5,8 @@ import android.content.Context
 import android.view.LayoutInflater
 import android.widget.ProgressBar
 import android.widget.TextView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
+import io.silentsuite.sync.ui.appDialog
 
 object ProgressDialogHelper {
 
@@ -16,10 +16,11 @@ object ProgressDialogHelper {
         message: String,
         cancelable: Boolean = false
     ): Dialog {
-        val view = LayoutInflater.from(context).inflate(R.layout.dialog_progress, null)
+        val builder = appDialog(context)
+        val view = LayoutInflater.from(builder.context).inflate(R.layout.dialog_progress, null)
         view.findViewById<ProgressBar>(R.id.progress_bar).isIndeterminate = true
         view.findViewById<TextView>(R.id.progress_message).text = message
-        return MaterialAlertDialogBuilder(context)
+        return builder
             .setTitle(titleRes)
             .setView(view)
             .setCancelable(cancelable)

@@ -42,6 +42,21 @@ class ProblemReportFlowTest {
         ProblemReport.build(ProblemReport.Kind.PROBLEM, "Sync stops", "It stopped after the update.", "", diagnostics)
 
     @Test
+    fun theReferenceIsReadOnlyFromAnAcceptedReport() {
+        for ((code, answer, expected) in listOf(
+            Triple(201, "{\"ok\":true,\"reference\":\"K7Q-4MX\"}", "K7Q-4MX"),
+            Triple(201, "{\"ok\":true}", null),
+            Triple(201, "{\"ok\":true,\"reference\":\"<b>x</b>\"}", null),
+            Triple(502, "{\"ok\":false,\"reference\":\"K7Q-4MX\"}", null),
+        )) {
+            server.enqueue(MockResponse().setResponseCode(code).setBody(answer))
+            val transport = ProblemReportTransport(server.url("/api/report"), ProblemReportTransport.newClient(5_000))
+            transport.post(body().toByteArray())
+            assertEquals(expected, transport.reference)
+        }
+    }
+
+    @Test
     fun nothingIsRequestedBeforeSend() {
         val flow = flow()
         // Opening the screen, building the preview, toggling diagnostics and editing build text only.

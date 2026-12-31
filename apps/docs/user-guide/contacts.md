@@ -54,7 +54,7 @@ You link a note to contacts from the note, with **Link contacts…** in the note
 
 **Settings → Import** accepts vCard (`.vcf`) files, including one file holding many contacts. This makes it straightforward to migrate from other services or consolidate contacts from multiple sources. Your browser parses the file and encrypts the imported items for sync.
 
-If you imported into the wrong place, use **Settings → Import → Manage imported data** to clear an address book's contacts or delete an extra address book and everything inside it.
+If you imported into the wrong place, use **Settings → Import → Clear or delete lists** to clear an address book's contacts or delete an extra address book and everything inside it.
 
 ## Export
 

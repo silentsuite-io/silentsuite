@@ -122,14 +122,15 @@ class WebCalendarChoiceContractTest {
     fun allHostsUseTheSameThemedChoiceDialog() {
         val ui = File("src/main/java/io/silentsuite/sync/ui")
         val prompts = ui.resolve("webapp/WebCalendarPrompts.kt").readText()
-        assertEquals(1, Regex("""\bMaterialAlertDialogBuilder\(""").findAll(prompts).count())
         assertTrue(prompts.substringAfter("fun endUse(").substringBefore("fun kept(").contains("choiceDialog("))
         assertTrue(prompts.substringAfter("fun kept(").substringBefore("private fun choiceDialog(").contains("choiceDialog("))
         val choice = prompts.substringAfter("private fun choiceDialog(").substringBefore("private fun confirmRecovery(")
-        assertTrue(choice.contains("dialogBuilder(activity)"))
+        assertTrue(choice.contains("appDialog(activity)"))
         assertTrue(choice.contains("DialogWebCalendarActionsBinding.inflate"))
-        assertTrue(choice.contains("ContextThemeWrapper(activity, theme)"))
-        assertTrue(choice.contains("applyStyle(R.style.AppTheme_Material3, true)"))
+        // Every native question starts in appDialog, which keeps its background and its text in one palette.
+        val builders = Regex("""\b(MaterialAlertDialogBuilder|AlertDialog\.Builder)\(""")
+        assertEquals(listOf("AppDialogs.kt"), File("src/main/java/io/silentsuite/sync").walk()
+            .filter { it.extension == "kt" && builders.containsMatchIn(it.readText()) }.map { it.name }.toList())
 
         for (host in listOf("setup/PostLoginSetupActivity.kt", "webapp/WebCalendarNotice.kt")) {
             assertTrue("$host must use the shared end-use choice", ui.resolve(host).readText().contains("WebCalendarPrompts.endUse("))
