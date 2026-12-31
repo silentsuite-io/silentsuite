@@ -287,7 +287,7 @@ def test_fifth_child_runs_while_four_provider_steps_are_blocked(shared, monkeypa
     supervisor.multiprocessing.parent_process = lambda: SimpleNamespace(is_alive=alive)
     supervisor.time.sleep = waits.append
     monkeypatch.setattr(worker, "cleanup", lambda _: None)
-    monkeypatch.setattr(worker, "claim", lambda _: object())
+    monkeypatch.setattr(worker, "claim", lambda _, *, start_before: object())
     monkeypatch.setattr(worker, "process", step)
     monkeypatch.setattr(access, "verify", lambda pk: calls.append(pk) or True)
     with ThreadPoolExecutor(max_workers=5) as pool:

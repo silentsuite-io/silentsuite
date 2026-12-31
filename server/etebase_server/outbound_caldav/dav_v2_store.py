@@ -103,7 +103,7 @@ def snapshot(grant_id):
             _, grant = service.read_source_and_grant(grant_id, version=2)
             scope = service.resolve_scope(grant)
             fresh = service.fresh(grant, service.grant_tokens(grant)[1], now)
-            result = dict(mode=grant.mode, accessLevel=grant.access_level, fresh=fresh, zone=grant.zone)
+            result = dict(ownerId=grant.owner_id, mode=grant.mode, accessLevel=grant.access_level, fresh=fresh, zone=grant.zone)
             if grant.mode == "scheduler":
                 return dict(
                     result,

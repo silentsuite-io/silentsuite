@@ -103,7 +103,7 @@ class Store:
                 return {"status": 404}
             intent_id = str(len(self.calls))
             self.pending[intent_id] = (args, deadline)
-            if len(self.pending) == 8:
+            if len(self.pending) == 4:
                 self.staged.set()
             return {"status": 102, "intentId": intent_id}
 
@@ -626,14 +626,14 @@ def test_wait_limit_expiry_and_other_requests(wire, monkeypatch):
         return write(client, "PUT", base + f"{number}.ics", body=ical(f"fixture-{number}"), account=account)
 
     with client, ThreadPoolExecutor(max_workers=8) as pool:
-        waiting = [pool.submit(offer, number) for number in range(8)]
+        waiting = [pool.submit(offer, number) for number in range(4)]
         try:
             assert store.staged.wait(timeout=4)
             assert all(not future.done() for future in waiting)
             assert client.get("/native-read").json() == {"ok": True}
             overflow = offer(9)
             assert overflow.status_code == 503 and "retry-after" in overflow.headers
-            assert len(store.calls) == 8
+            assert len(store.calls) == 4
         finally:
             store.release.set()
         assert all(future.result(timeout=5).status_code == 201 for future in waiting)
@@ -674,3 +674,41 @@ def test_scheduler_never_uses_stored_calendar_names(wire, access):
     if access == "read_write":
         expected[BOOKINGS] = "Bookings"
     assert {href: property_values(row)[D + "displayname"].text for href, row in result.items()} == expected
+
+
+def test_exclusions_share_the_recurrence_budget():
+    from .dav_ical import UnsupportedTimeFilter, matches_time
+
+    event = ical(extra="EXDATE:20261209T100000Z,20261210T100000Z")
+    with pytest.raises(UnsupportedTimeFilter):
+        matches_time(event, "UTC", None, None, [1])
+
+
+def test_wait_capacity_is_shared_between_owners():
+    slots = dav.WriteSlots()
+    assert slots.acquire(1, "a") and slots.acquire(1, "a")
+    assert not slots.acquire(1, "a")
+    assert slots.acquire(1, "b") and not slots.acquire(1, "c")
+    assert slots.acquire(2, "d") and slots.acquire(2, "d") and slots.acquire(2, "e")
+    assert slots.acquire(3, "f") and slots.acquire(3, "f")
+    assert not slots.acquire(4, "g")
+    slots.release(1, "a")
+    assert slots.acquire(4, "g")
+
+
+def test_fixed_transitions_are_reused_across_years(monkeypatch):
+    from datetime import timedelta
+
+    from . import dav_ical
+
+    calls = []
+
+    def transitions(component, year):
+        calls.append(year)
+        return [(datetime(2020, 1, 1), (timedelta(0), timedelta(hours=1)))]
+
+    monkeypatch.setattr(dav_ical, "_zone_transitions", transitions)
+    zone = dav_ical.Component("VTIMEZONE", children=[dav_ical.Component("STANDARD")])
+    for year in (2025, 2026):
+        assert dav_ical._embedded_utc(zone, datetime(year, 1, 1, 12)) == datetime(year, 1, 1, 11, tzinfo=UTC)
+    assert len(calls) == 1

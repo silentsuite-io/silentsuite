@@ -51,10 +51,12 @@ class Claim:
     discovery_id: UUID | None
     epoch: int | None
     revision: int | None
+    # Reserve 20 seconds for the last exchange and five to persist its outcome.
+    start_before: float
 
 
 @transaction.atomic
-def claim(generation=None):
+def claim(generation=None, *, start_before=None):
     if not config.enabled():
         return None
     generation = access.lock_generation(generation)
@@ -80,7 +82,8 @@ def claim(generation=None):
     job.lease_until = Now() + LEASE
     job.save(update_fields=["lease_id", "lease_until"])
     return Claim(job.pk, job.lease_id, generation, row.owner_id, job.source_id, job.discovery_id,
-                 job.source.epoch if job.source else None, job.source.revision if job.source else None)
+                 job.source.epoch if job.source else None, job.source.revision if job.source else None,
+                 start_before if start_before is not None else time.monotonic() + 25)
 
 
 def _lease(ticket):
@@ -120,6 +123,8 @@ def _require_access(owner):
 
 def guard(ticket):
     """Called again after DNS/TLS, immediately before sending credentials or a mutation."""
+    if time.monotonic() >= ticket.start_before:
+        raise provider.ProviderError("transient")
     _check(config.enabled() and _gate(ticket).exists())
     owner = _owner(ticket).first()
     _check(_subject(ticket).exists() and _lease(ticket).exists())

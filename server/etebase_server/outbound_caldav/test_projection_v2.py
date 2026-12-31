@@ -6,7 +6,7 @@ import pytest
 from etebase_server.fastapi.test_list_limits import _add_collection
 from etebase_server.hosted_caldav import test_control
 
-from . import dav_v2, service
+from . import dav_ical, dav_v2, service
 from .test_dav_v2 import grant_for, owner as owner
 from .test_persistence import EVENT_NAME, ics, native_write
 
@@ -46,3 +46,15 @@ def test_connected_busy_is_masked_and_excludes_cancelled_and_transparent(owner):
     blocked = dav_v2.merged_busy(grant, now)
     assert len(blocked) == 1
     assert blocked[0]["end"] == service.utc_string(grant.coverage_end)
+
+
+def test_connected_exclusions_use_the_projection_budget():
+    start = datetime(2099, 1, 1, tzinfo=timezone.utc)
+    end = datetime(2099, 1, 4, tzinfo=timezone.utc)
+    event = ics("20990101T120000Z", "20990101T130000Z").replace(
+        "END:VEVENT", "EXDATE:20990101T120000Z,20990102T120000Z\r\nEND:VEVENT"
+    )
+    budget = [1]
+    with pytest.raises(dav_ical.UnsupportedTimeFilter):
+        list(dav_v2._windows(event, timezone.utc, start, end, budget))
+    assert budget[0] < 0

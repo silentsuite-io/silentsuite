@@ -41,7 +41,7 @@ def _run(deadline, maintenance, renew, generation):
                 if not gate.update(heartbeat=Now()):
                     return
                 next_tick = time.monotonic() + 30
-            ticket = worker.claim(generation)
+            ticket = worker.claim(generation, start_before=deadline.value - 25)
             if ticket is None:
                 time.sleep(1)
             else:
