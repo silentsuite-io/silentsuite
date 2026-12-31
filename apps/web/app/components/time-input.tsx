@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { formatEventTimeInput, parseEventTimeInput } from '@/app/lib/date'
 
 /**
@@ -24,7 +24,7 @@ export function TimeInput({
   className?: string
   'aria-label': string
 }) {
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const [text, setText] = useState(() => formatEventTimeInput(value ?? '', timeFormat))
   // The field's own reports coming back as `value` never reformat the text being typed.
   const reported = useRef(value)

@@ -513,6 +513,40 @@ describe('email-link seven-day no-card continuation', () => {
     fireEvent.click(next)
   }
 
+  it.each([
+    ['de', 'Wähle, wie du zahlen möchtest', 'Mit Karte zahlen (über Stripe)', /36,00\s€ jetzt für ein Jahr\. ?Verlängert sich für 36,00\s€ pro Jahr, bis du kündigst/, /36,00\s€ für ein Jahr, jetzt zu zahlen\. Keine automatische Verlängerung/, /14-Tage-Geld-zurück-Garantie/, 'Kartenzahlung erneut versuchen'],
+    ['it', 'Scegli come pagare', 'Paga con carta (tramite Stripe)', /36,00\s€ ora per un anno\. ?Si rinnova a 36,00\s€ all’anno finché non disdici/, /36,00\s€ per un anno, da pagare ora\. Nessun rinnovo automatico/, /rimborso di 14 giorni/, 'Riprova il pagamento con carta'],
+    ['ru', 'Выберите способ оплаты', 'Оплата картой (через Stripe)', /36,00\s€ сейчас за один год\. ?Продлевается за 36,00\s€ в год, пока вы не отмените подписку/, /36,00\s€ за один год, оплата сейчас\. Без автоматического продления/, /возврата денег в течение 14 дней/, 'Повторить оплату картой'],
+  ] as const)('shows the payment methods and their terms in %s', async (locale, heading, card, cardTerms, cryptoTerms, guarantee, retry) => {
+    await reachChoice()
+    const api = vi.mocked(fetch).getMockImplementation()!
+    cleanup()
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email: 'new@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(api))
+    authState.startAnnualSignupPayment.mockRejectedValueOnce(new Error('sample'))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    const { container } = render(<SignupPage />, { locale })
+    await waitFor(() => expect(container.querySelector('#paid-signup-password')).not.toBeNull())
+    fireEvent.change(container.querySelector('#paid-signup-password')!, { target: { value: 'ValidPass1' } })
+    fireEvent.click(screen.getByRole('checkbox'))
+    const next = container.querySelector<HTMLButtonElement>('form button[type="submit"]')!
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    const premium = () => container.querySelector<HTMLButtonElement>('section[aria-labelledby="signup-plan-premium"] button')
+    await waitFor(() => expect(premium()).toBeEnabled())
+    fireEvent.click(premium()!)
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+    const cardButton = screen.getByText(card).closest('button')!
+    expect(cardButton).toHaveTextContent(cardTerms)
+    expect(screen.getByText(cryptoTerms)).toBeVisible()
+    expect(screen.getByText(guarantee)).toBeVisible()
+    expect(document.body).not.toHaveTextContent(/renews|now for one year|money-back/i)
+    fireEvent.click(cardButton)
+    expect(await screen.findByRole('button', { name: retry })).toBeVisible()
+  })
+
   function activations() {
     return vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/activate'))
   }

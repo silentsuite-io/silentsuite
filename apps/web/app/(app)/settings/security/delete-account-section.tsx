@@ -58,6 +58,7 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
   const router = useRouter()
   const t = useTranslations('CloudBackup')
   const erasure = useTranslations('Erasure')
+  const d = useTranslations('DeleteAccount')
   const { logout } = useAuthStore()
   const [dialogOpen, setDialogOpen] = useState(false)
   const [confirmText, setConfirmText] = useState('')
@@ -85,7 +86,7 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
     // and still classified the same way.
     const owner = ownerRef.current
     if (!owner || !isAccountOwner(owner) || classifyAccountMode(owner.user) !== mode) {
-      setError('Your account changed. Close this dialog and try again.')
+      setError(d('changed'))
       return
     }
 
@@ -144,7 +145,7 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
 
       if (!res.ok) {
         const body = await res.json().catch(() => null)
-        throw new Error(body?.detail ?? 'Failed to delete account')
+        throw new Error(body?.detail ?? d('failed'))
       }
 
       // The DELETE already went out with the session it was sent under; never
@@ -158,7 +159,7 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
       // Clear local auth state
       await signOutAndLeave()
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Something went wrong'
+      const message = err instanceof Error ? err.message : d('wrong')
       setError(backupsOff ? `${t('backupsOff')} ${message}` : message)
       setDeleting(false)
     }
@@ -167,11 +168,9 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
   return (
     <>
       <section className="rounded-lg border border-red-500/30 bg-red-500/5 p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-red-400">Danger Zone</h2>
+        <h2 className="text-sm font-semibold text-red-400">{d('title')}</h2>
         <p className="text-xs text-[rgb(var(--muted))]">
-          {isLocal
-            ? "Self-hosted accounts can't be deleted from here. Signing out removes this device's session and locally cached data, including changes not yet synced. Your account and data on your server are not deleted."
-            : 'This permanently deletes your SilentSuite account and cancels any active subscription. Your encrypted calendar, contacts, tasks and notes are stored separately and are not erased by this step. Connected calendars and external shares also stay, a backup cloud may stay connected, and shares may keep working, so disconnect and revoke them first. Email info@silentsuite.io if you want them erased too.'}
+          {d(isLocal ? 'local' : 'hosted')}
         </p>
         <Button
           variant="destructive"
@@ -181,7 +180,7 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
             setDialogOpen(true)
           }}
         >
-          {isLocal ? 'Sign out of this device' : 'Delete my account'}
+          {isLocal ? d('signOutDevice') : d('delete')}
         </Button>
       </section>
 
@@ -189,16 +188,16 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-sm rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-6 shadow-xl space-y-4">
             <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">
-              {isLocal ? 'Confirm sign out' : 'Confirm Account Deletion'}
+              {isLocal ? d('confirmSignOut') : d('confirmDelete')}
             </h3>
             <p className="text-xs text-[rgb(var(--muted))]">
-              Type <span className="font-mono font-semibold text-red-400">{confirmToken}</span> to confirm.
+              {d.rich('type', { token: confirmToken, b: (text) => <span className="font-mono font-semibold text-red-400">{text}</span> })}
             </p>
 
             <Input
               value={confirmText}
               onChange={(e) => setConfirmText(e.target.value)}
-              placeholder={`Type ${confirmToken}`}
+              placeholder={d('placeholder', { token: confirmToken })}
               autoFocus
             />
 
@@ -215,7 +214,7 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
                   setError(null)
                 }}
               >
-                Cancel
+                {d('cancel')}
               </Button>
               <Button
                 variant="destructive"
@@ -224,8 +223,8 @@ function ExistingAccountAction({ mode }: { mode: 'hosted' | 'local' }) {
                 onClick={handleDelete}
               >
                 {isLocal
-                  ? (deleting ? 'Signing out...' : 'Sign out')
-                  : (deleting ? 'Deleting...' : 'Confirm Delete')}
+                  ? (deleting ? d('signingOut') : d('signOut'))
+                  : (deleting ? d('deleting') : d('confirm'))}
               </Button>
             </div>
           </div>

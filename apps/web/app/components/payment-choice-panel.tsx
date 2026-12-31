@@ -1,5 +1,6 @@
 'use client'
 
+import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -11,6 +12,7 @@ import { Button } from '@silentsuite/ui'
 import { BILLING_API_URL } from '@/app/lib/config'
 import {
   AccountTermsUnavailableError,
+  BillingResponseError,
   activateAuthenticatedAnnualCheckout,
   classifyAnnualOfferLoadFailure,
   fetchAuthenticatedAccountOffer,
@@ -28,50 +30,36 @@ import {
   type ReferralBenefit,
 } from '@/app/lib/billing-v2'
 import {
-  annualOfferAnnualLabel,
-  annualOfferMonthlyLabel,
-  annualOfferPlanLabel,
-  annualOfferRenewalCopy,
-  compactAnnualPaymentCopy,
-  referralBenefitCopy,
-  formatDisclosureAmount,
   isAnnualOfferProviderAvailable,
+  useAnnualOfferText,
 } from '@/app/lib/annual-offer-presentation'
 import {
-  BITCOIN_CANCELLATION_WARNING,
-  PAYMENT_FLOW_CANCELLATION_MESSAGES,
   cancelPaymentFlow,
-  rateLimitedCancellationCopy,
   type PaymentFlowCancellationProvider,
 } from '@/app/lib/payment-flow-cancellation'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
 import BitcoinPaymentPanel, { type BitcoinPaymentSession } from './bitcoin-payment-panel'
 
 const CRYPTO_CHECKOUT_ENABLED = process.env.NEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED === 'true'
 const BTCPAY_CHECKOUT_ORIGIN = process.env.NEXT_PUBLIC_BTCPAY_CHECKOUT_ORIGIN ?? 'https://btcpay.silentsuite.io'
 
-const StripePaymentForm = dynamic(() => import('./stripe-payment-form'), {
-  loading: () => (
+function LoadingForm() {
+  const t = useTranslations('SignupPayment')
+  return (
     <div className="flex flex-col items-center justify-center py-8">
       <div className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
-      <p className="mt-3 text-sm text-[rgb(var(--muted))]">Loading payment form...</p>
+      <p className="mt-3 text-sm text-[rgb(var(--muted))]">{t('loadingForm')}</p>
     </div>
-  ),
-  ssr: false,
-})
+  )
+}
+
+const StripePaymentForm = dynamic(() => import('./stripe-payment-form'), { loading: LoadingForm, ssr: false })
 
 type PaymentOption = {
   id: string
   provider: 'stripe' | 'btcpay'
   enabled: boolean
 }
-
-const OFFER_REFUSED_MESSAGE = 'Payment options are not available for this account state.'
-const OFFER_LOAD_FAILED_MESSAGE = 'The current annual offer could not be loaded. Retry to review current terms before continuing.'
-const OFFER_AUTHENTICATION_MESSAGE = 'Billing could not confirm your sign-in. Sign in again to review payment options.'
-// The signed account terms could not be shown before the choice, so no
-// payment may start until a retry returns them.
-const TERMS_UNAVAILABLE_MESSAGE = 'Payment options are temporarily unavailable.'
-const CURRENT_FLOW_UNVERIFIED_MESSAGE = 'Could not verify whether a payment is already in progress. Retry before starting another payment.'
 
 // After a cancellation, creation and every dismissal wait for one joint
 // verdict over the current flow and a valid signed offer; `pending` blocks too.
@@ -121,13 +109,15 @@ const OPTION_ON = 'border-[rgb(var(--primary-text))] ring-1 ring-inset ring-[rgb
 
 /** The amount comes only from the signed terms of the selected or started payment. */
 function OrderSummary({ disclosure, label, children }: { disclosure: AnnualDisclosure | null | undefined; label: string; children?: ReactNode }) {
+  const t = useTranslations('PaymentPanel')
+  const { formatDisclosureAmount } = useAnnualOfferText()
   return (
-    <section aria-label="Summary" className="space-y-3 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-4">
-      <h3 className="font-semibold text-[rgb(var(--foreground))]">Summary</h3>
+    <section aria-label={t('summary')} className="space-y-3 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-4">
+      <h3 className="font-semibold text-[rgb(var(--foreground))]">{t('summary')}</h3>
       <p className="text-sm text-[rgb(var(--foreground))]">{label}</p>
       {disclosure && (
         <p className="flex items-baseline justify-between gap-3 border-t border-[rgb(var(--border))] pt-3 text-lg font-semibold text-[rgb(var(--foreground))]">
-          <span>Due today</span>
+          <span>{t('dueToday')}</span>
           <span>{formatDisclosureAmount(disclosure)}</span>
         </p>
       )}
@@ -137,12 +127,13 @@ function OrderSummary({ disclosure, label, children }: { disclosure: AnnualDiscl
 }
 
 function StripeTrustNote() {
+  const t = useTranslations('PaymentPanel')
   return (
     <div className="space-y-1.5 text-center text-xs text-[rgb(var(--muted))]">
-      <p className="font-medium text-[rgb(var(--foreground))]">Powered by Stripe</p>
+      <p className="font-medium text-[rgb(var(--foreground))]">{t('powered')}</p>
       <div className="flex items-center justify-center gap-1.5">
         <Lock className="h-3 w-3 text-emerald-500" />
-        <span>Secured by Stripe. We never see your card details.</span>
+        <span>{t('secured')}</span>
       </div>
     </div>
   )
@@ -221,10 +212,10 @@ function cancellationProviderOf(flowKind: string | null | undefined): PaymentFlo
  * current server offer does not expose the other provider, the label stops at
  * the cancellation instead of promising a method the user cannot then choose.
  */
-function cancellationActionLabel(provider: PaymentFlowCancellationProvider, otherProviderAvailable: boolean): string {
-  if (provider === 'btcpay') return otherProviderAvailable ? 'Cancel cryptocurrency payment and choose card' : 'Cancel cryptocurrency payment'
-  if (provider === 'stripe') return otherProviderAvailable ? 'Cancel card payment and choose cryptocurrency' : 'Cancel card payment'
-  return 'Cancel payment'
+function cancellationActionKey(provider: PaymentFlowCancellationProvider, otherProviderAvailable: boolean) {
+  if (provider === 'btcpay') return otherProviderAvailable ? 'cancelCryptoCard' : 'cancelCrypto'
+  if (provider === 'stripe') return otherProviderAvailable ? 'cancelCardCrypto' : 'cancelCard'
+  return 'cancelPayment'
 }
 
 function BitcoinCancellationAcknowledgement({
@@ -236,9 +227,10 @@ function BitcoinCancellationAcknowledgement({
   disabled: boolean
   onChange: (checked: boolean) => void
 }) {
+  const t = useTranslations('PaymentPanel')
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-left">
-      <p className="text-xs text-amber-700 dark:text-amber-200">{BITCOIN_CANCELLATION_WARNING}</p>
+      <p className="text-xs text-amber-700 dark:text-amber-200">{t('warning')}</p>
       <label className="flex items-start gap-2 text-xs text-[rgb(var(--foreground))]">
         <input
           type="checkbox"
@@ -247,7 +239,7 @@ function BitcoinCancellationAcknowledgement({
           onChange={(event) => onChange(event.target.checked)}
           className="mt-0.5 h-4 w-4 shrink-0"
         />
-        <span>I have not sent cryptocurrency for this payment.</span>
+        <span>{t('notSent')}</span>
       </label>
     </div>
   )
@@ -259,21 +251,35 @@ function BitcoinCancellationAcknowledgement({
 const cancelWaits = new Map<string, { until: number; message: string }>()
 const cancelWaitKey = (accountId: string | null, waitId: string) => `${accountId ?? ''}:${waitId}`
 
-function safeBtcpayUrl(rawUrl: string): string {
-  const checkoutUrl = resolveBtcpayUrl(rawUrl)
-  if (!checkoutUrl) throw new Error('Cryptocurrency checkout returned an unexpected payment URL.')
-  return checkoutUrl
-}
+/** A failure this panel found itself; its message is already in the reader's language. */
+class PanelError extends Error {}
 
 export default function PaymentChoicePanel({
   onSuccess,
   onCancel,
   onDismissibilityChange,
   onBusyChange,
-  title = 'Continue with silentsuite.io',
+  title,
   successPoll,
   benefits,
 }: PaymentChoicePanelProps) {
+  const t = useTranslations('PaymentPanel')
+  const locale = useLocale()
+  const errorText = useAccountErrorText()
+  const {
+    annualOfferAnnualLabel, annualOfferMonthlyLabel, annualOfferPlanLabel, annualOfferRenewalCopy,
+    compactAnnualPaymentCopy, formatDisclosureAmount, referralBenefitCopy,
+  } = useAnnualOfferText()
+  const heading = title === undefined ? t('continueWith') : title
+  const failureText = (error: unknown, fallback: string) => error instanceof PaymentSessionRecoveryError
+    ? t(error.signInRequired ? 'recoverySignIn' : 'recoveryRetry')
+    : error instanceof PanelError || (error instanceof Error && locale === 'en') ? error.message
+      : error instanceof BillingResponseError ? errorText(error, fallback) : fallback
+  const safeBtcpayUrl = (rawUrl: string): string => {
+    const checkoutUrl = resolveBtcpayUrl(rawUrl)
+    if (!checkoutUrl) throw new PanelError(t('badUrl'))
+    return checkoutUrl
+  }
   const accountId = useAuthStore(state => state.user?.id ?? null)
   const owner = useRef({ accountId, epoch: getAccountEpoch() })
   const live = useRef(true)
@@ -438,7 +444,7 @@ export default function PaymentChoicePanel({
       const offer = await fetchAuthenticatedAccountOffer({ fetcher: paymentFetch, billingApiUrl: BILLING_API_URL })
       if (!current()) return
       if (!applyAccountOffer(offer)) return
-      setError('The annual terms changed. Review the updated offer and choose a payment method again.')
+      setError(t('changed'))
     } catch (error) {
       if (!current()) return
       // Do not leave expired terms actionable if the fresh server authority is
@@ -450,9 +456,9 @@ export default function PaymentChoicePanel({
       setOfferRefreshFailed(transient)
       setInitialOfferFailed(false)
       setOfferAuthFailed(authFailed)
-      setError(authFailed ? OFFER_AUTHENTICATION_MESSAGE
-        : transient ? 'The annual terms changed, but the current offer could not be loaded. Retry to review current terms before continuing.'
-        : OFFER_REFUSED_MESSAGE)
+      setError(authFailed ? t('signInFailed')
+        : transient ? t('changedFailed')
+        : t('refused'))
     } finally {
       if (current()) setOptionsLoaded(true)
     }
@@ -460,10 +466,10 @@ export default function PaymentChoicePanel({
 
   // One message for the description and the action slot, so neither can
   // report a refused account while the other reports sign-in or a retry.
-  const offerUnavailableMessage = offerAuthFailed ? OFFER_AUTHENTICATION_MESSAGE
-    : termsUnavailable ? TERMS_UNAVAILABLE_MESSAGE
-    : initialOfferFailed || offerRefreshFailed ? OFFER_LOAD_FAILED_MESSAGE
-    : OFFER_REFUSED_MESSAGE
+  const offerUnavailableMessage = offerAuthFailed ? t('signInFailed')
+    : termsUnavailable ? t('unavailable')
+    : initialOfferFailed || offerRefreshFailed ? t('offerFailed')
+    : t('refused')
   const stripeOption = useMemo(() => options.find(option => option.id === 'stripe_pay_now' && option.enabled), [options])
   const btcpayAnnualOption = useMemo(() => options.find(option => option.id === 'btcpay_annual' && option.enabled), [options])
   const currentFlowCheckoutUrl = useMemo(() => resolveBtcpayUrl(currentFlow?.checkoutUrl), [currentFlow?.checkoutUrl])
@@ -482,7 +488,7 @@ export default function PaymentChoicePanel({
     : cancellationProvider === 'stripe'
       ? btcpayAvailable
       : false
-  const cancellationLabel = cancellationActionLabel(cancellationProvider, otherProviderAvailable)
+  const cancellationLabel = t(cancellationActionKey(cancellationProvider, otherProviderAvailable))
   const bitcoinAcknowledgementRequired = cancellationProvider === 'btcpay' || bitcoinAcknowledgementProven
   const cancellationBlocked = bitcoinAcknowledgementRequired && !bitcoinCancelAcknowledged
   // A 429 refusal holds the displayed authority's cancel controls until the
@@ -548,7 +554,7 @@ export default function PaymentChoicePanel({
       setCurrentFlowLoaded(true)
     } else {
       setCurrentFlowLoadFailed(true)
-      setError(CURRENT_FLOW_UNVERIFIED_MESSAGE)
+      setError(t('unverified'))
     }
   }
 
@@ -622,7 +628,7 @@ export default function PaymentChoicePanel({
     // even if a control were somehow actioned while blocked.
     if (provider === 'btcpay' && !bitcoinCancelAcknowledged) {
       setBitcoinAcknowledgementProven(true)
-      setError(PAYMENT_FLOW_CANCELLATION_MESSAGES['bitcoin-acknowledgement-required'])
+      setError(t('bitcoin-acknowledgement-required'))
       return false
     }
     if (cancelRateLimited) return false
@@ -644,17 +650,17 @@ export default function PaymentChoicePanel({
         if (result.failure === 'rate-limited') {
           // A zero wait is immediately retryable: no wait copy and no block.
           if (result.retryAfterMs <= 0) {
-            setError(PAYMENT_FLOW_CANCELLATION_MESSAGES.unavailable)
+            setError(t('cancelUnavailable'))
             return false
           }
-          const message = rateLimitedCancellationCopy(Math.max(1, Math.ceil(result.retryAfterMs / 60_000)))
+          const message = t('cancelWait', { minutes: Math.max(1, Math.ceil(result.retryAfterMs / 60_000)) })
           const until = Date.now() + result.retryAfterMs
           if (cancelWaitId) cancelWaits.set(cancelWaitKey(owner.current.accountId, cancelWaitId), { until, message })
           setCancelBlockedUntil({ waitId: cancelWaitId, until, message })
           setError(message)
           return false
         }
-        setError(result.message)
+        setError(t(result.failure === 'unavailable' ? 'cancelUnavailable' : result.failure))
         return false
       }
       if (cancelWaitId) cancelWaits.delete(cancelWaitKey(owner.current.accountId, cancelWaitId))
@@ -718,7 +724,7 @@ export default function PaymentChoicePanel({
     try {
       const available = provider === 'stripe' ? stripeAvailable : btcpayAvailable
       if (!annualOffer || !available) {
-        throw new Error(provider === 'stripe' ? 'Card checkout is not available for this server-owned annual offer.' : 'Cryptocurrency checkout is not available for this server-owned annual offer.')
+        throw new PanelError(t(provider === 'stripe' ? 'cardUnavailable' : 'cryptoUnavailable'))
       }
       const terms = accountDisclosures?.[provider]
       if (!terms) {
@@ -743,7 +749,7 @@ export default function PaymentChoicePanel({
       })
       if (!accountCurrent()) return
       setPaymentReferral(referralBenefitCopy(activation))
-      if (data.kind !== provider) throw new Error('Billing returned the wrong payment provider.')
+      if (data.kind !== provider) throw new PanelError(t('wrongProvider'))
       if (data.kind === 'stripe') {
         setClientSecret(data.clientSecret)
         setPaymentAuthorityId(data.authorityId)
@@ -752,7 +758,7 @@ export default function PaymentChoicePanel({
         return
       }
       const checkoutUrl = safeBtcpayUrl(data.checkoutUrl)
-      if (!data.invoiceId || !data.invoiceLookupToken) throw new Error('Cryptocurrency checkout did not return a complete payment session.')
+      if (!data.invoiceId || !data.invoiceLookupToken) throw new PanelError(t('incomplete'))
       setBitcoinSession({ invoiceId: data.invoiceId, lookupToken: data.invoiceLookupToken, checkoutUrl })
       setPaymentAuthorityId(data.authorityId)
       setPaymentPlan(annualOffer.offer)
@@ -767,7 +773,7 @@ export default function PaymentChoicePanel({
         await renewAnnualOfferAndRequireConsent()
         return
       }
-      setError(err instanceof Error ? err.message : provider === 'stripe' ? 'Something went wrong' : 'Unable to start cryptocurrency checkout.')
+      setError(failureText(err, t(provider === 'stripe' ? 'wrong' : 'cryptoFailed')))
       // A failed start may still have claimed an authority. Re-read it so the
       // same authority is resumable or cancellable, never silently replaced.
       await loadCurrentFlow()
@@ -787,7 +793,7 @@ export default function PaymentChoicePanel({
     try {
       const resumed = await resumeAuthenticatedAnnualPayment({ fetcher: paymentFetch, billingApiUrl: BILLING_API_URL, authorityId: flow.authorityId })
       if (!accountCurrent()) return
-      if (resumed.kind !== (flow.flowKind === 'btcpay_annual' ? 'btcpay' : 'stripe')) throw new Error('Billing returned the wrong payment provider.')
+      if (resumed.kind !== (flow.flowKind === 'btcpay_annual' ? 'btcpay' : 'stripe')) throw new PanelError(t('wrongProvider'))
       if (resumed.kind === 'stripe') {
         setClientSecret(resumed.clientSecret)
         setPaymentAuthorityId(resumed.authorityId)
@@ -796,7 +802,7 @@ export default function PaymentChoicePanel({
         setPaymentDisclosure(resumed.disclosure)
         return
       }
-      if (!CRYPTO_CHECKOUT_ENABLED) throw new Error('Cryptocurrency checkout is not available.')
+      if (!CRYPTO_CHECKOUT_ENABLED) throw new PanelError(t('cryptoOff'))
       const checkoutUrl = safeBtcpayUrl(resumed.checkoutUrl)
       setBitcoinSession({ invoiceId: resumed.invoiceId, lookupToken: resumed.invoiceLookupToken, checkoutUrl })
       setPaymentAuthorityId(resumed.authorityId)
@@ -805,7 +811,7 @@ export default function PaymentChoicePanel({
       setPaymentDisclosure(resumed.disclosure)
     } catch (err) {
       if (!accountCurrent()) return
-      setError(err instanceof Error ? err.message : 'Unable to resume the current payment.')
+      setError(failureText(err, t('resumeFailed')))
     } finally {
       if (accountCurrent()) setLoading(null)
     }
@@ -814,21 +820,21 @@ export default function PaymentChoicePanel({
   const startStripe = () => { void startPayment('stripe') }
   const startBtcpay = () => { void startPayment('btcpay') }
 
-  const signIn = <Link href="/login?reason=billing&returnTo=%2Fsettings%2Fsubscription">Sign in again</Link>
-  if (!accountCurrent()) return <div>Payment account changed. Reopen subscription settings.{accountId === null && signIn}</div>
-  if (sessionRecovery?.signInRequired) return <div><p>{sessionRecovery.message}</p>{signIn}</div>
+  const signIn = <Link href="/login?reason=billing&returnTo=%2Fsettings%2Fsubscription">{t('signIn')}</Link>
+  if (!accountCurrent()) return <div>{t('accountChanged')}{accountId === null && signIn}</div>
+  if (sessionRecovery?.signInRequired) return <div><p>{t('recoverySignIn')}</p>{signIn}</div>
   // After a cancellation every individual retry repeats the joint verification.
   const retryCurrentFlow = () => { void (blocking ? runPostCancelVerification() : loadCurrentFlow()) }
-  const retrySession = sessionRecovery && <Button onClick={() => { void (blocking ? runPostCancelVerification() : loadOptions()) }} disabled={loading !== null}>Retry current annual offer</Button>
+  const retrySession = sessionRecovery && <Button onClick={() => { void (blocking ? runPostCancelVerification() : loadOptions()) }} disabled={loading !== null}>{t('retryOffer')}</Button>
 
   if (bitcoinSession && paymentDisclosure && CRYPTO_CHECKOUT_ENABLED) {
     return (
       <div className={NARROW}><BitcoinPaymentPanel
         session={bitcoinSession}
-        title={`Pay ${formatDisclosureAmount(paymentDisclosure)}/year annual with Bitcoin, Lightning and Monero`}
-        description={`Scan the QR code or copy the payment details to pay ${formatDisclosureAmount(paymentDisclosure)} for ${paymentPlan ? annualOfferPlanLabel(paymentPlan) : 'this annual payment'}. ${compactAnnualPaymentCopy(paymentDisclosure)}${paymentReferral ? ` ${paymentReferral}` : ''}`}
-        settledMessage="Payment settled. Refreshing your subscription..."
-        backLabel={loading === 'cancel-flow' ? 'Cancelling payment flow...' : cancellationLabel}
+        title={t('cryptoTitle', { amount: formatDisclosureAmount(paymentDisclosure) })}
+        description={`${t('cryptoText', { amount: formatDisclosureAmount(paymentDisclosure), plan: paymentPlan?.customerClass ?? 'none' })} ${compactAnnualPaymentCopy(paymentDisclosure)}${paymentReferral ? ` ${paymentReferral}` : ''}`}
+        settledMessage={t('settled')}
+        backLabel={loading === 'cancel-flow' ? t('cancelling') : cancellationLabel}
         backDisabled={cancellationDisabled}
         backHint={(
           <div className="space-y-3">
@@ -865,7 +871,7 @@ export default function PaymentChoicePanel({
             disabled={cancellationDisabled}
             className="inline-flex min-h-11 items-center text-sm font-medium text-[rgb(var(--muted))] underline underline-offset-4 transition-colors hover:text-[rgb(var(--foreground))] disabled:opacity-50"
           >
-            {loading === 'cancel-flow' ? 'Cancelling payment flow...' : cancellationLabel}
+            {loading === 'cancel-flow' ? t('cancelling') : cancellationLabel}
           </button>
           <StripePaymentForm
             clientSecret={clientSecret}
@@ -874,7 +880,7 @@ export default function PaymentChoicePanel({
               await onSuccess()
               if (accountCurrent()) await successPoll?.()
             }}
-            submitLabel={`Pay ${formatDisclosureAmount(paymentDisclosure)}`}
+            submitLabel={t('pay', { amount: formatDisclosureAmount(paymentDisclosure) })}
             mode="payment"
             returnPath="/settings/subscription"
             onProcessingChange={setCardProcessing}
@@ -887,7 +893,7 @@ export default function PaymentChoicePanel({
           <StripeTrustNote />
         </div>
         <div className="max-md:order-first">
-          <OrderSummary disclosure={paymentDisclosure} label={paymentPlan ? 'Premium, 1 year' : 'Annual payment'}>
+          <OrderSummary disclosure={paymentDisclosure} label={t(paymentPlan ? 'premiumYear' : 'annualPayment')}>
             <p className="text-xs text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(paymentDisclosure)} {paymentReferral}</p>
           </OrderSummary>
         </div>
@@ -915,15 +921,13 @@ export default function PaymentChoicePanel({
     const statusOnly = unidentified || heldOutcome || unprovenBitcoin || (!currentFlow.cancellable && recoverBitcoin)
     return (
       <div className={`space-y-5 ${NARROW}`}>
-        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">Payment already in progress</h2>
+        <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{t('inProgress')}</h2>
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-left">
           <h3 className="font-medium text-[rgb(var(--foreground))]">
-            {isBitcoin ? 'Cryptocurrency invoice in progress' : isStripe ? 'Card payment in progress' : unidentified ? 'Payment method unavailable' : 'Payment in progress'}
+            {t(isBitcoin ? 'cryptoInProgress' : isStripe ? 'cardInProgress' : unidentified ? 'methodUnavailable' : 'paymentInProgress')}
           </h3>
           <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-            {unidentified
-              ? 'We could not identify this payment, so you cannot continue it or start another one here. Check its status again or contact support.'
-              : 'To prevent double payments, only one payment flow can be active at a time. Continue the current payment or cancel it before choosing another method.'}
+            {t(unidentified ? 'unidentified' : 'oneAtATime')}
           </p>
           {!unidentified && currentFlow.disclosure && (
             <p className="mt-2 text-sm text-[rgb(var(--muted))]">{compactAnnualPaymentCopy(currentFlow.disclosure)} {referralBenefitCopy(currentFlow)}</p>
@@ -936,16 +940,16 @@ export default function PaymentChoicePanel({
         )}
         {statusOnly ? (
           <Button onClick={retryCurrentFlow} disabled={loading !== null} className="w-full">
-            Check payment status
+            {t('checkStatus')}
           </Button>
         ) : currentFlow.authorityId && currentFlow.disclosure && (recoverStripe || recoverBitcoin) && (
           <Button onClick={() => { void resumeCurrentFlow() }} disabled={loading !== null} className="w-full">
-            {loading === 'resume' ? 'Resuming payment...' : recoverStripe ? 'Resume card payment' : 'Resume cryptocurrency payment'}
+            {loading === 'resume' ? t('resuming') : recoverStripe ? t('resumeCard') : t('resumeCrypto')}
           </Button>
         )}
         {statusOnly && !heldOutcome && currentFlow.authorityId && currentFlow.disclosure && (recoverStripe || recoverBitcoin) && (
           <Button onClick={() => { void resumeCurrentFlow() }} disabled={loading !== null} className="w-full">
-            {loading === 'resume' ? 'Recovering payment...' : 'Recover existing payment'}
+            {loading === 'resume' ? t('recovering') : t('recover')}
           </Button>
         )}
         {retrySession}
@@ -958,14 +962,12 @@ export default function PaymentChoicePanel({
         )}
         {(!unidentified || currentFlow.cancellable) && (
           <Button onClick={() => { void cancelCurrentFlow() }} disabled={cancellationDisabled || !currentFlow.cancellable} variant="outline" className="h-auto min-h-9 w-full whitespace-normal text-center">
-            {loading === 'cancel-flow' ? 'Cancelling payment flow...' : cancellationLabel}
+            {loading === 'cancel-flow' ? t('cancelling') : cancellationLabel}
           </Button>
         )}
         {!unidentified && !currentFlow.cancellable && (
           <p className="text-xs text-[rgb(var(--muted))]">
-            {currentFlow.status === 'provider_confirmed'
-              ? 'This payment is already being confirmed. Please wait for the provider update or contact support.'
-              : 'This payment is incomplete and its recovery is currently blocked. Retry this same payment later, and contact support if it keeps failing.'}
+            {t(currentFlow.status === 'provider_confirmed' ? 'confirming' : 'blocked')}
           </p>
         )}
       </div>
@@ -995,20 +997,20 @@ export default function PaymentChoicePanel({
           variant="outline"
           className="w-full"
         >
-          {currentFlowLoadFailed ? 'Retry payment status' : 'Checking current payment...'}
+          {currentFlowLoadFailed ? t('retryStatus') : t('checking')}
         </Button>
       ) : !optionsLoaded ? (
         <Button disabled className="w-full">
-          Loading payment options...
+          {t('loadingOptions')}
         </Button>
       ) : choosable && annualOffer ? (
         provider === 'stripe' ? (
-          <Button onClick={startStripe} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={`Continue to card payment for ${annualOfferPlanLabel(annualOffer.offer)}, ${annualOfferRenewalCopy(annualOffer.offer)}`}>
-            {loading === 'stripe' ? 'Setting up...' : 'Continue to card payment'}
+          <Button onClick={startStripe} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={t('cardLabel', { plan: annualOfferPlanLabel(annualOffer.offer), terms: annualOfferRenewalCopy(annualOffer.offer) })}>
+            {loading === 'stripe' ? t('settingUp') : t('toCard')}
           </Button>
         ) : (
-          <Button onClick={startBtcpay} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={`Continue to crypto payment for ${annualOfferPlanLabel(annualOffer.offer)}, ${annualOfferAnnualLabel(annualOffer.offer)}`}>
-            {loading === 'btcpay' ? 'Opening cryptocurrency checkout...' : 'Continue to crypto payment'}
+          <Button onClick={startBtcpay} disabled={loading !== null} className="w-full h-auto min-h-11 whitespace-normal" aria-label={t('cryptoLabel', { plan: annualOfferPlanLabel(annualOffer.offer), terms: annualOfferAnnualLabel(annualOffer.offer) })}>
+            {loading === 'btcpay' ? t('opening') : t('toCrypto')}
           </Button>
         )
       ) : termsUnavailable ? null : (
@@ -1022,10 +1024,10 @@ export default function PaymentChoicePanel({
 
   return (
     <div className={`space-y-5 ${annualOffer ? '' : NARROW}`}>
-      {title && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{title}</h2>}
+      {heading && <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{heading}</h2>}
       {!annualOffer && (
         <p role="status" className="text-sm text-[rgb(var(--muted))]">
-          {!optionsLoaded ? 'Loading payment options...' : offerUnavailableMessage}
+          {!optionsLoaded ? t('loadingOptions') : offerUnavailableMessage}
         </p>
       )}
 
@@ -1045,18 +1047,18 @@ export default function PaymentChoicePanel({
           variant="outline"
           className="w-full"
         >
-          Retry current annual offer
+          {t('retryOffer')}
         </Button>
       )}
 
       {annualOffer ? (
         <div className={CHECKOUT_GRID}>
           <div className="space-y-5">
-            <section aria-label="Plan" className="space-y-2" data-plan-id={annualOffer.offer.planId}>
-              <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">Plan</h3>
+            <section aria-label={t('planHeading')} className="space-y-2" data-plan-id={annualOffer.offer.planId}>
+              <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('planHeading')}</h3>
               <div className={`${OPTION} ${OPTION_ON} justify-between`}>
                 <span>
-                  <span className="block font-semibold">12 months</span>
+                  <span className="block font-semibold">{t('months')}</span>
                   <span className="block text-xs text-[rgb(var(--muted))]">{annualOfferMonthlyLabel(annualOffer.offer)}</span>
                 </span>
                 <span className="font-semibold">{annualOfferAnnualLabel(annualOffer.offer)}</span>
@@ -1064,10 +1066,10 @@ export default function PaymentChoicePanel({
             </section>
             {choosable && (
               <fieldset className="space-y-2" disabled={loading !== null}>
-                <legend className="mb-2 text-sm font-semibold text-[rgb(var(--foreground))]">Pay with</legend>
+                <legend className="mb-2 text-sm font-semibold text-[rgb(var(--foreground))]">{t('payWith')}</legend>
                 {([
-                  ['stripe', 'Card', CreditCard, cardChoosable],
-                  ['btcpay', 'Bitcoin, Lightning or Monero', Bitcoin, cryptoChoosable],
+                  ['stripe', t('card'), CreditCard, cardChoosable],
+                  ['btcpay', t('crypto'), Bitcoin, cryptoChoosable],
                 ] as const).map(([id, label, Icon, shown]) => shown && (
                   <label key={id} className={`${OPTION} cursor-pointer focus-within:ring-2 focus-within:ring-emerald-500 ${provider === id ? OPTION_ON : 'border-[rgb(var(--border))]'}`}>
                     <input type="radio" name="payment-method" checked={provider === id} onChange={() => setChosenProvider(id)} className="h-4 w-4 shrink-0 accent-emerald-600" />
@@ -1078,7 +1080,7 @@ export default function PaymentChoicePanel({
               </fieldset>
             )}
           </div>
-          <OrderSummary disclosure={terms} label="Premium, 1 year">
+          <OrderSummary disclosure={terms} label={t('premiumYear')}>
             {actions}
             {benefits}
           </OrderSummary>
@@ -1102,12 +1104,12 @@ export default function PaymentChoicePanel({
             className="w-full"
           >
             {loading === 'cancel-flow'
-              ? 'Cancelling payment flow...'
+              ? t('cancelling')
               : !currentFlowLoaded && !currentFlowLoadFailed
-                ? 'Checking current payment...'
+                ? t('checking')
                 : implicitDismissible
-                  ? 'Cancel'
-                  : 'Cancel any payment in progress and close'}
+                  ? t('cancel')
+                  : t('cancelClose')}
           </Button>
         </>
       )}

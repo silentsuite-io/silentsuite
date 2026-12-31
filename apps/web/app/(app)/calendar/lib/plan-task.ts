@@ -10,6 +10,7 @@ import { CalendarSaveError, useCalendarStore } from '@/app/stores/use-calendar-s
 import { shownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { isValidPlanningDuration, PLANNING_DURATION_DEFAULT, type PlanningDisposition } from '@/app/stores/use-experimental-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { shownTimeFormat } from '@/app/hooks/use-time-format'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useTaskStore, type TaskSyncOutcome } from '@/app/stores/use-task-store'
 
@@ -244,7 +245,7 @@ export async function planTask(
     const end = new Date(start.getTime() + minutes * 60_000)
     const timezone = resolveUserTimezone(usePreferencesStore.getState().defaultTimezone)
     const slot: PlacedSlot = {
-      start, end, timeFormat: usePreferencesStore.getState().timeFormat, timeZone: timezone,
+      start, end, timeFormat: shownTimeFormat(usePreferencesStore.getState(), document.documentElement.lang || 'en'), timeZone: timezone,
       calendar: plannableCalendars().find((c) => c.id === calendarId)?.name ?? '',
     }
     let created

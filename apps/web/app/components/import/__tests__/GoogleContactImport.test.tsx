@@ -91,7 +91,7 @@ describe('Google contact import: interrupt, retry, re-import', () => {
     expect(first[0]!.categories).toEqual(['Family'])
     expect(first.map((p) => importSourceKeyOf(p.unknownProperties))).toEqual(readGoogle().map((c) => c.sourceKey))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import 1 contacts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 contact' }))
     await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(1))
     expect(payloads(1).map((p) => importSourceKeyOf(p.unknownProperties))).toEqual([readGoogle()[1]!.sourceKey])
     expect(useContactStore.getState().contacts).toHaveLength(2)
@@ -118,7 +118,7 @@ describe('Google contact import: interrupt, retry, re-import', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Import 2 contacts' }))
     expect(await screen.findByText(/weren't confirmed as saved/)).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import 1 contacts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 contact' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('1 already imported contact was skipped.')).toBeInTheDocument()
     expect(upload).toHaveBeenCalledTimes(1)
@@ -188,7 +188,7 @@ describe('Google contact load started before a file selection', () => {
     expect(await screen.findByText('Fresh file')).toBeInTheDocument()
     act(() => provider.pending!.load())
     expect(screen.getByText('Fresh file')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Import 1 contacts' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import 1 contact' })).toBeInTheDocument()
     expect(screen.queryByText('Ann')).toBeNull()
   })
 
@@ -199,7 +199,7 @@ describe('Google contact load started before a file selection', () => {
     expect(await screen.findByText('Fresh file')).toBeInTheDocument()
     act(() => provider.pending!.fail('Google import failed.'))
     expect(screen.queryByText('Google import failed.')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Import 1 contacts' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import 1 contact' })).toBeInTheDocument()
   })
 })
 

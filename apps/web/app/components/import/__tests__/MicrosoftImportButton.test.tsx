@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 const config = vi.hoisted(() => ({ MICROSOFT_IMPORT_CLIENT_ID: '' }))
 vi.mock('@/app/lib/config', () => config)
@@ -31,12 +32,12 @@ describe('Import from Microsoft button (#48)', () => {
 
   it('is hidden when no Microsoft client ID is configured', () => {
     config.MICROSOFT_IMPORT_CLIENT_ID = ''
-    const { container } = render(<MicrosoftImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} />)
+    const { container } = renderWithIntl(<MicrosoftImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} />)
     expect(container).toBeEmptyDOMElement()
   })
 
   it('says work accounts may need admin approval, no access is kept, and where the permission is removed', () => {
-    render(<MicrosoftImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} />)
+    renderWithIntl(<MicrosoftImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} />)
     expect(screen.getByText(/may need your organization's administrator to approve SilentSuite first/)).toBeInTheDocument()
     expect(screen.getByText(/SilentSuite keeps no access to your Microsoft account/)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'app permissions' })).toHaveAttribute('href', 'https://account.live.com/consent/Manage')
@@ -48,7 +49,7 @@ describe('Import from Microsoft button (#48)', () => {
     const onLoaded = vi.fn()
     const result = [{ uid: '', fn: 'Ann', sourceKey: 'microsoft/a/contacts/1' }]
     importer.loadMicrosoftContacts.mockResolvedValue(result)
-    render(<MicrosoftImportButton kind="contacts" onLoaded={onLoaded} onError={vi.fn()} />)
+    renderWithIntl(<MicrosoftImportButton kind="contacts" onLoaded={onLoaded} onError={vi.fn()} />)
     expect(importer.evaluated).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' }))
     expect(window.open).toHaveBeenCalledWith('about:blank', 'silentsuite-microsoft-import-contacts', 'popup,width=520,height=680')
@@ -58,7 +59,7 @@ describe('Import from Microsoft button (#48)', () => {
   })
 
   it('calendar and contacts runs use different popup windows', () => {
-    render(<><MicrosoftImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} /><MicrosoftImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} /></>)
+    renderWithIntl(<><MicrosoftImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} /><MicrosoftImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} /></>)
     importer.loadMicrosoftCalendars.mockReturnValue(new Promise(() => undefined))
     importer.loadMicrosoftContacts.mockReturnValue(new Promise(() => undefined))
     for (const button of screen.getAllByRole('button', { name: 'Import from Microsoft' })) fireEvent.click(button)
@@ -68,7 +69,7 @@ describe('Import from Microsoft button (#48)', () => {
 
   it('cancel and leaving the page end the run and drop the token', async () => {
     importer.loadMicrosoftCalendars.mockReturnValue(new Promise(() => undefined))
-    const view = render(<MicrosoftImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} />)
+    const view = renderWithIntl(<MicrosoftImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' }))
     await waitFor(() => expect(importer.loadMicrosoftCalendars).toHaveBeenCalled())
     const signal = importer.loadMicrosoftCalendars.mock.calls[0]![0].signal as AbortSignal
@@ -85,7 +86,7 @@ describe('Import from Microsoft button (#48)', () => {
     const admin = Object.assign(new Error('Your organization needs an administrator to approve SilentSuite before you can import from this account.'), { name: 'MicrosoftAuthError' })
     importer.loadMicrosoftCalendars.mockRejectedValueOnce(admin).mockRejectedValueOnce(new Error('eyJ0eXAi.secret in a library message'))
     const onError = vi.fn()
-    render(<MicrosoftImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
+    renderWithIntl(<MicrosoftImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' })) })
     await waitFor(() => expect(onError).toHaveBeenCalledWith(admin.message))
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' })) })

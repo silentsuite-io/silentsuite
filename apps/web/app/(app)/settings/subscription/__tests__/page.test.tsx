@@ -38,6 +38,7 @@ vi.mock('@/app/lib/secure-storage', async (original) => ({
 vi.mock('@/app/lib/etebase-auth', () => ({ issueBillingLinkProof: vi.fn(async () => 'link-proof') }))
 vi.mock('@/app/lib/date', () => ({
   formatDate: (date: Date) => date.toISOString().slice(0, 10),
+  formatLocale: () => undefined,
 }))
 
 const baseSubscription = {

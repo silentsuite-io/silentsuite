@@ -96,6 +96,26 @@ describe('ToastContainer', () => {
     }
   })
 
+  const STORE_TOASTS: Array<[english: string, de: string]> = [
+    ['This task changed. Sync and try again.', 'Diese Aufgabe hat sich geändert. Synchronisiere und versuch es erneut.'],
+    ['Failed to save event for offline sync. Please try again.', 'Der Termin konnte nicht für die Offline-Synchronisierung gespeichert werden. Versuch es erneut.'],
+    ['Failed to delete contact for offline sync. Please try again.', 'Der Kontakt konnte nicht für die Offline-Synchronisierung gelöscht werden. Versuch es erneut.'],
+    ['Failed to move task. Please try again.', 'Die Aufgabe konnte nicht verschoben werden. Versuch es erneut.'],
+    ['Not deleted: this contact changed on another device.', 'Nicht gelöscht: Dieser Kontakt wurde auf einem anderen Gerät geändert.'],
+    ['Failed to update address book. Please try again.', 'Das Adressbuch konnte nicht geändert werden. Versuch es erneut.'],
+    ['Imported 3 of 1200 events. Please try again to import the rest.', '3 von 1200 Terminen importiert. Versuch es erneut, um den Rest zu importieren.'],
+    ['Failed to import preferences. Please try again.', 'Einstellungen konnten nicht importiert werden. Versuch es erneut.'],
+    ['No task was created: this task list is no longer available to this account.', 'Es wurde keine Aufgabe erstellt: Diese Aufgabenliste ist für dieses Konto nicht mehr verfügbar.'],
+    ['Couldn\'t delete "Pick up "Anna"" because it changed after you deleted it. It\'s been restored.', '„Pick up "Anna"“ konnte nicht gelöscht werden, weil sich der Eintrag nach dem Löschen geändert hat. Er wurde wiederhergestellt.'],
+    ['Free includes one task list. Upgrade to Premium to add another. See your plan in Settings.', 'Free enthält eine Aufgabenliste. Für weitere brauchst du Premium. Deinen Tarif siehst du in den Einstellungen.'],
+    ['Some items could not be read. The list may be incomplete.', 'Einige Einträge konnten nicht gelesen werden. Die Liste ist vielleicht unvollständig.'],
+  ]
+
+  it.each([['en', 0], ['de', 1]] as const)('shows the other store messages in %s', (locale, column) => {
+    renderToasts(locale)
+    for (const row of STORE_TOASTS) expect(shownFor(row[0]).textContent).toBe(row[column])
+  })
+
   it('keeps English collection messages identical to the store text', () => {
     renderToasts('en')
     const messages = [

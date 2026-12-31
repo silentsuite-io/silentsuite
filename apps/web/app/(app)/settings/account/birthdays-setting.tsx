@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { useEffect, useState } from 'react'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -15,14 +16,16 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 
 /** The account's Birthdays calendar setting. The switch always shows what the server says. */
 export function BirthdaysSetting() {
+  const t = useTranslations('SettingsTexts')
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
   // A new account starts from a fresh check; nothing from the previous one carries over.
   const free = useAuthStore(s => s.hostedPlan === 'free')
-  if (free) return <PremiumPrompt>The birthday calendar is available on Premium.</PremiumPrompt>
+  if (free) return <PremiumPrompt>{t('birthdaysPremium')}</PremiumPrompt>
   return <BirthdaysSwitch key={fingerprint ?? 'no-account'} fingerprint={fingerprint} />
 }
 
 function BirthdaysSwitch({ fingerprint }: { fingerprint: string | null }) {
+  const t = useTranslations('SettingsTexts')
   const canWrite = useAuthStore((state) => state.canWrite())
   const isOnline = useSyncStore((state) => state.isOnline)
   const [state, setState] = useState<BirthdayCalendarState>('unknown')
@@ -88,7 +91,7 @@ function BirthdaysSwitch({ fingerprint }: { fingerprint: string | null }) {
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between gap-4">
-        <label htmlFor="birthdays-calendar" className="text-sm font-medium text-[rgb(var(--foreground))]">Birthdays calendar</label>
+        <label htmlFor="birthdays-calendar" className="text-sm font-medium text-[rgb(var(--foreground))]">{t('birthdays')}</label>
         <input
           id="birthdays-calendar"
           type="checkbox"
@@ -99,7 +102,7 @@ function BirthdaysSwitch({ fingerprint }: { fingerprint: string | null }) {
           className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
         />
       </div>
-      {error && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">Couldn&rsquo;t change the Birthdays calendar. Try again.</p>}
+      {error && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{t('birthdaysFailed')}</p>}
     </div>
   )
 }

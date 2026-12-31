@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { screen } from '@testing-library/react'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 
-// "Manage imported data" offers Delete only on collections this user
+// "Clear or delete lists" offers Delete only on collections this user
 // administers: deleting a shared one would remove it for its owner and every
 // member. Etebase access: 0 read-only, 1 admin, 2 read/write.
 
@@ -45,7 +45,15 @@ import ImportPage from '../page'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 
-describe('Manage imported data', () => {
+describe('Clear or delete lists', () => {
+  it.each([
+    ['en', 'Clear or delete lists'], ['de', 'Listen leeren oder löschen'],
+    ['it', 'Svuota o elimina elenchi'], ['ru', 'Очистить или удалить списки'],
+  ] as const)('is named after what it does in %s', (locale, name) => {
+    render(<ImportPage />, { locale })
+    expect(screen.getByRole('heading', { name })).toBeInTheDocument()
+  })
+
   it('offers Delete only on collections this user administers', () => {
     render(<ImportPage />)
 

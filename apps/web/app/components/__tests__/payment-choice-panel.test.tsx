@@ -1,7 +1,8 @@
 import { checkoutIntentToken as signedCheckoutIntent } from '@/src/__tests__/fixtures/annual-authority'
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import PaymentChoicePanel from '../payment-choice-panel'
 
 vi.mock('next/dynamic', () => ({

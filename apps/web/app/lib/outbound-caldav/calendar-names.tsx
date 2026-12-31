@@ -1,3 +1,5 @@
+import { useTranslations } from 'next-intl'
+
 export type CalendarNames = { calendarNames?: (string | null)[] }
 
 // DAV display names must survive XML and fit the server's Unicode character limit.
@@ -7,12 +9,14 @@ export function calendarName(value: string | null | undefined) {
 }
 
 export function CalendarColorNotice() {
-  return <p className="text-sm">The server and recipient can read your SilentSuite calendar colors and any later color changes.</p>
+  const t = useTranslations('ExternalSharing')
+  return <p className="text-sm">{t('colors')}</p>
 }
 
 export function CalendarNameNotice({ names }: { names: (string | null)[] }) {
+  const t = useTranslations('ExternalSharing')
   return <div className="text-sm">
-    <p>The server and recipient can read these calendar names. Later renames won’t update this share.</p>
-    <ul>{names.map((name, i) => <li key={i} className="whitespace-pre-wrap break-words"><bdi>{name ?? 'Shared calendar'}</bdi></li>)}</ul>
+    <p>{t('names')}</p>
+    <ul>{names.map((name, i) => <li key={i} className="whitespace-pre-wrap break-words"><bdi>{name ?? t('sharedCalendar')}</bdi></li>)}</ul>
   </div>
 }

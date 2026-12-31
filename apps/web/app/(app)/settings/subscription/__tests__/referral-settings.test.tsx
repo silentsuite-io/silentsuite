@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { ReferralSettings } from '../referral-settings'
 import { writeReferralExperiment } from '@/app/lib/hosted-referrals'
@@ -21,7 +22,7 @@ it('stays hidden and does not ask Billing until the Experimental switch is on', 
   writeReferralExperiment(false)
   const fetcher = vi.fn().mockResolvedValue(Response.json(summary))
   vi.stubGlobal('fetch', fetcher)
-  const { container } = render(<ReferralSettings account="alice" epoch={1} />)
+  const { container } = renderWithIntl(<ReferralSettings account="alice" epoch={1} />)
   await act(async () => {})
   expect(container).toBeEmptyDOMElement()
   expect(fetcher).not.toHaveBeenCalled()
@@ -30,7 +31,7 @@ it('stays hidden and does not ask Billing until the Experimental switch is on', 
 it('hides an open card and asks Billing for nothing more once another tab turns the switch off', async () => {
   const fetcher = vi.fn().mockResolvedValue(Response.json(summary))
   vi.stubGlobal('fetch', fetcher)
-  const { container } = render(<ReferralSettings account="alice" epoch={1} />)
+  const { container } = renderWithIntl(<ReferralSettings account="alice" epoch={1} />)
   const button = await screen.findByRole('button', { name: 'Get invitation code' })
   writeReferralExperiment(false)
   fireEvent.click(button)
@@ -45,7 +46,7 @@ it('does not replay a rejected request after the switch is turned off during sig
   state.refreshSession = () => new Promise(resolve => { refreshed = resolve })
   const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 401 }))
   vi.stubGlobal('fetch', fetcher)
-  render(<ReferralSettings account="alice" epoch={1} />)
+  renderWithIntl(<ReferralSettings account="alice" epoch={1} />)
   await waitFor(() => expect(refreshed).toBeDefined())
   writeReferralExperiment(false)
   await act(async () => refreshed(true))
@@ -58,7 +59,7 @@ it('creates only on request, retries the request, and copies a fragment link or 
   vi.stubGlobal('fetch', fetcher)
   const writeText = vi.fn().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
-  render(<ReferralSettings account="alice" epoch={1} />)
+  renderWithIntl(<ReferralSettings account="alice" epoch={1} />)
   expect(await screen.findByText('2 pending · 1 earned')).toBeVisible()
   expect(screen.getByText(/30 days of Premium for each one, 30 days after they pay/)).toBeVisible()
   expect(screen.queryByText(/rolling year/)).not.toBeInTheDocument()
@@ -78,7 +79,7 @@ it('discards a late code after the account changes', async () => {
   let reply!: (response: Response) => void
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(summary))
     .mockImplementationOnce(() => new Promise(resolve => { reply = resolve })))
-  render(<ReferralSettings account="alice" epoch={1} />)
+  renderWithIntl(<ReferralSettings account="alice" epoch={1} />)
   fireEvent.click(await screen.findByRole('button', { name: 'Get invitation code' }))
   state.user = { id: 'bob' }
   state.epoch += 1
@@ -88,14 +89,14 @@ it('discards a late code after the account changes', async () => {
 
 it('keeps the previous settings experience on older Billing', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })))
-  const page = render(<ReferralSettings account="alice" epoch={1} />)
+  const page = renderWithIntl(<ReferralSettings account="alice" epoch={1} />)
   await act(async () => {})
   expect(page.container).toBeEmptyDOMElement()
 })
 
 it('still reads older Billing that reports a yearly cap', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ...summary, cap: 6 })))
-  render(<ReferralSettings account="alice" epoch={1} />)
+  renderWithIntl(<ReferralSettings account="alice" epoch={1} />)
   expect(await screen.findByRole('button', { name: 'Get invitation code' })).toBeVisible()
   expect(screen.queryByText(/6 times/)).not.toBeInTheDocument()
 })

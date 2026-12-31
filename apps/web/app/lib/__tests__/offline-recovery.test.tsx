@@ -7,6 +7,8 @@ vi.mock('react', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react')>()),
   useEffect: (effect: () => void | (() => void), deps?: unknown[]) => { effects.push({ effect, deps }) },
 }))
+// The page is called as a plain function here, so there is no provider to read texts from.
+vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 
 import OfflinePage from '../../offline/page'
 

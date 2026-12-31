@@ -57,13 +57,6 @@ const ALL_COLLECTIONS = 'all'
 type StoreDomain = 'calendar' | 'tasks' | 'contacts'
 type ExportDomain = StoreDomain | 'notes'
 const STORE_DOMAINS: readonly StoreDomain[] = ['calendar', 'tasks', 'contacts']
-const DOMAIN_LABELS: Record<ExportDomain, string> = {
-  calendar: 'Calendar',
-  tasks: 'Tasks',
-  contacts: 'Contacts',
-  notes: 'Notes',
-}
-
 /**
  * Current load state, read at click time. 'loaded' means this session's last
  * full enumeration of the domain succeeded. For calendar, tasks and contacts
@@ -93,14 +86,6 @@ function archiveDomainsNow(): readonly ExportDomain[] {
   return hasNotebooksNow() ? [...STORE_DOMAINS, 'notes'] : STORE_DOMAINS
 }
 
-/** Refuse an export whose domains have not finished loading, without writing a file. */
-function refuseUnloaded(domains: readonly ExportDomain[]) {
-  const names = domains.map((domain) => DOMAIN_LABELS[domain]).join(', ')
-  showWarningToast(
-    `${names} ${domains.length === 1 ? "hasn't" : "haven't"} finished loading, so nothing was exported. Sync again, then export.`,
-  )
-}
-
 function downloadFile(content: string | Blob | Uint8Array, filename: string, mimeType: string) {
   const blob =
     content instanceof Blob
@@ -112,22 +97,6 @@ function downloadFile(content: string | Blob | Uint8Array, filename: string, mim
   a.download = filename
   a.click()
   URL.revokeObjectURL(url)
-}
-
-function reportSkipped(label: string, skipped: number) {
-  if (skipped > 0) {
-    showWarningToast(
-      skipped === 1
-        ? `1 ${label} was skipped because it couldn't be serialized.`
-        : `${skipped} ${label}s were skipped because they couldn't be serialized.`,
-      { stay: true },
-    )
-  }
-}
-
-function reportError(label: string, err: unknown) {
-  console.error(`[export] ${label} failed`, getSafeErrorDetails(err))
-  showErrorToast(`${label} failed. Please try again.`)
 }
 
 /** Reduce an arbitrary collection name to a filename-safe slug.
@@ -164,6 +133,22 @@ function buildExportFilename(
 export default function ExportPage() {
   const t = useTranslations('SettingsExport')
   const tNotes = useTranslations('Notes')
+  const p = useTranslations('SettingsExportPage')
+
+  /** Refuse an export whose domains have not finished loading, without writing a file. */
+  function refuseUnloaded(domains: readonly ExportDomain[]) {
+    const names = domains.map((domain) => p('domain', { domain })).join(', ')
+    showWarningToast(p('notLoaded', { names, count: domains.length }))
+  }
+
+  function reportSkipped(kind: 'event' | 'task' | 'contact' | 'item', count: number) {
+    if (count > 0) showWarningToast(p('skipped', { kind, count }), { stay: true })
+  }
+
+  function reportError(what: 'calendar' | 'tasks' | 'contacts' | 'zip', err: unknown) {
+    console.error(`[export] ${what} failed`, getSafeErrorDetails(err))
+    showErrorToast(p('failed', { what }))
+  }
   const tasks = useTaskStore((s) => s.tasks)
   const contacts = useContactStore((s) => s.contacts)
   // What the user sees is what exports: nothing from a hidden Birthdays calendar, and only
@@ -272,7 +257,7 @@ export default function ExportPage() {
       downloadFile(ics, filename, 'text/calendar')
       reportSkipped('event', skipped)
     } catch (err) {
-      reportError('Calendar export', err)
+      reportError('calendar', err)
     }
   }
 
@@ -285,7 +270,7 @@ export default function ExportPage() {
       downloadFile(ics, filename, 'text/calendar')
       reportSkipped('task', skipped)
     } catch (err) {
-      reportError('Tasks export', err)
+      reportError('tasks', err)
     }
   }
 
@@ -298,7 +283,7 @@ export default function ExportPage() {
       downloadFile(vcf, filename, 'text/vcard')
       reportSkipped('contact', skipped)
     } catch (err) {
-      reportError('Contacts export', err)
+      reportError('contacts', err)
     }
   }
 
@@ -308,8 +293,7 @@ export default function ExportPage() {
 
   /**
    * Notes are listed from the server again, so an export with notes can fail
-   * for want of a connection. The Notes button's own failure text is
-   * translated; the all-data ZIP keeps the page's existing English text.
+   * for want of a connection.
    */
   function reportNotesFailure(label: 'Notes export' | 'ZIP build', err: unknown) {
     if (isOfflineError(err)) {
@@ -317,7 +301,7 @@ export default function ExportPage() {
       showErrorToast(t('notesNeedConnection'))
       return
     }
-    if (label === 'ZIP build') return reportError(label, err)
+    if (label === 'ZIP build') return reportError('zip', err)
     console.error(`[export] ${label} failed`, getSafeErrorDetails(err))
     showErrorToast(t('notesExportFailed'))
   }
@@ -407,9 +391,7 @@ export default function ExportPage() {
     setExportProgress(0)
 
     if (totalItems > LARGE_EXPORT_THRESHOLD) {
-      showWarningToast(
-        `Preparing export of ${totalItems.toLocaleString()} items. This may take a minute…`,
-      )
+      showWarningToast(p('large', { count: totalItems }))
     }
 
     try {
@@ -457,7 +439,7 @@ export default function ExportPage() {
     } catch (err) {
       if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) return
       if (includeNotes) reportNotesFailure('ZIP build', err)
-      else reportError('ZIP build', err)
+      else reportError('zip', err)
     } finally {
       setIsExportingAll(false)
       setExportProgress(0)
@@ -469,9 +451,9 @@ export default function ExportPage() {
 
   return (
     <div className="space-y-6">
-      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">Export Data</h2>
+      <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{p('title')}</h2>
       <p className="text-sm text-[rgb(var(--muted))]">
-        Download your data in standard formats (ICS, VCF, Markdown). Your data is always yours.
+        {p('intro')}
       </p>
 
       {unloadedDomains.length > 0 && (
@@ -479,8 +461,8 @@ export default function ExportPage() {
           {unloadedDomains.map((domain) => (
             <p key={domain}>
               {(domainStatus[domain] === 'unknown' && initializing) || awaitingStore(domain)
-                ? `${DOMAIN_LABELS[domain]} is still loading, so it can't be exported yet.`
-                : `${DOMAIN_LABELS[domain]} didn't finish loading on this device, so it can't be exported. Sync again, then export.`}
+                ? p('loading', { name: p('domain', { domain }) })
+                : p('incomplete', { name: p('domain', { domain }) })}
             </p>
           ))}
         </div>
@@ -493,16 +475,16 @@ export default function ExportPage() {
             htmlFor="export-calendar-select"
             className="text-sm font-medium text-[rgb(var(--foreground))]"
           >
-            Calendar
+            {p('calendar')}
           </label>
           <select
             id="export-calendar-select"
-            aria-label="Calendar collection"
+            aria-label={p('calendarSelect')}
             value={selectedCalendarId}
             onChange={(e) => setSelectedCalendarId(e.target.value)}
             className="w-full max-w-xs rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-1 focus:ring-emerald-500"
           >
-            <option value={ALL_COLLECTIONS}>All calendars</option>
+            <option value={ALL_COLLECTIONS}>{p('allCalendars')}</option>
             {calendars.map((calendar) => (
               <option key={calendar.id} value={calendar.id}>
                 {calendar.name}
@@ -515,7 +497,7 @@ export default function ExportPage() {
             onClick={exportCalendar}
           >
             <Download className="mr-2 h-4 w-4" />
-            Export Calendar ({filteredEvents.length} {filteredEvents.length === 1 ? 'event' : 'events'})
+            {p('exportCalendar', { count: filteredEvents.length })}
           </Button>
         </div>
 
@@ -525,16 +507,16 @@ export default function ExportPage() {
             htmlFor="export-tasks-select"
             className="text-sm font-medium text-[rgb(var(--foreground))]"
           >
-            Task list
+            {p('taskList')}
           </label>
           <select
             id="export-tasks-select"
-            aria-label="Task list collection"
+            aria-label={p('taskSelect')}
             value={selectedTaskListId}
             onChange={(e) => setSelectedTaskListId(e.target.value)}
             className="w-full max-w-xs rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-1 focus:ring-emerald-500"
           >
-            <option value={ALL_COLLECTIONS}>All task lists</option>
+            <option value={ALL_COLLECTIONS}>{p('allLists')}</option>
             {taskLists.map((list) => (
               <option key={list.id} value={list.id}>
                 {list.name}
@@ -547,7 +529,7 @@ export default function ExportPage() {
             onClick={exportTasks}
           >
             <Download className="mr-2 h-4 w-4" />
-            Export Tasks ({filteredTasks.length} {filteredTasks.length === 1 ? 'task' : 'tasks'})
+            {p('exportTasks', { count: filteredTasks.length })}
           </Button>
         </div>
 
@@ -557,16 +539,16 @@ export default function ExportPage() {
             htmlFor="export-contacts-select"
             className="text-sm font-medium text-[rgb(var(--foreground))]"
           >
-            Address book
+            {p('addressBook')}
           </label>
           <select
             id="export-contacts-select"
-            aria-label="Address book collection"
+            aria-label={p('bookSelect')}
             value={selectedContactListId}
             onChange={(e) => setSelectedContactListId(e.target.value)}
             className="w-full max-w-xs rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 py-1.5 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-1 focus:ring-emerald-500"
           >
-            <option value={ALL_COLLECTIONS}>All address books</option>
+            <option value={ALL_COLLECTIONS}>{p('allBooks')}</option>
             {contactLists.map((list) => (
               <option key={list.id} value={list.id}>
                 {list.name}
@@ -579,7 +561,7 @@ export default function ExportPage() {
             onClick={exportContacts}
           >
             <Download className="mr-2 h-4 w-4" />
-            Export Contacts ({filteredContacts.length} {filteredContacts.length === 1 ? 'contact' : 'contacts'})
+            {p('exportContacts', { count: filteredContacts.length })}
           </Button>
         </div>
 
@@ -649,19 +631,19 @@ export default function ExportPage() {
             {isExportingAll ? (
               <>
                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Preparing… {exportProgress}%
+                {p('preparing', { percent: exportProgress })}
               </>
             ) : (
               <>
                 <Download className="mr-2 h-4 w-4" />
-                Export All Data (.zip)
+                {p('exportAll')}
               </>
             )}
           </Button>
           <p className="text-xs text-[rgb(var(--muted))]">
             {hasNotebooks
               ? t('allDataWithNotes')
-              : 'Includes every calendar, task list, and address book in a single archive.'}
+              : p('allData')}
           </p>
         </div>
       </div>

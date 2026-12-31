@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -10,6 +11,7 @@ import { BILLING_API_URL } from '@/app/lib/config'
 type VerifyState = 'loading' | 'success' | 'expired' | 'invalid' | 'error'
 
 export default function VerifyEmailPage() {
+  const t = useTranslations('VerifyEmailPage')
   const searchParams = useSearchParams()
   const token = searchParams.get('token')
   const fromRedirect = searchParams.get('verified')
@@ -48,10 +50,10 @@ export default function VerifyEmailPage() {
           </div>
           <div className="space-y-2">
             <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
-              Verifying your email
+              {t('loadingTitle')}
             </h2>
             <p className="text-sm text-[rgb(var(--muted))]">
-              Please wait while we confirm your email address.
+              {t('loadingText')}
             </p>
           </div>
         </>
@@ -66,14 +68,14 @@ export default function VerifyEmailPage() {
           </div>
           <div className="space-y-2">
             <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
-              Email verified
+              {t('successTitle')}
             </h2>
             <p className="text-sm text-[rgb(var(--muted))]">
-              Your email address has been confirmed. You can now use all features of SilentSuite.
+              {t('successText')}
             </p>
           </div>
           <Link href="/login">
-            <Button className="w-full">Continue to login</Button>
+            <Button className="w-full">{t('continueLogin')}</Button>
           </Link>
         </>
       )}
@@ -87,14 +89,14 @@ export default function VerifyEmailPage() {
           </div>
           <div className="space-y-2">
             <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
-              Link expired
+              {t('expiredTitle')}
             </h2>
             <p className="text-sm text-[rgb(var(--muted))]">
-              This verification link has expired. Log in to your account and request a new one from your settings.
+              {t('expiredText')}
             </p>
           </div>
           <Link href="/login">
-            <Button className="w-full">Go to login</Button>
+            <Button className="w-full">{t('login')}</Button>
           </Link>
         </>
       )}
@@ -108,14 +110,14 @@ export default function VerifyEmailPage() {
           </div>
           <div className="space-y-2">
             <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
-              Invalid link
+              {t('invalidTitle')}
             </h2>
             <p className="text-sm text-[rgb(var(--muted))]">
-              This verification link is not valid. Please check your email for the correct link, or log in and request a new one.
+              {t('invalidText')}
             </p>
           </div>
           <Link href="/login">
-            <Button className="w-full">Go to login</Button>
+            <Button className="w-full">{t('login')}</Button>
           </Link>
         </>
       )}
@@ -129,14 +131,14 @@ export default function VerifyEmailPage() {
           </div>
           <div className="space-y-2">
             <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
-              Something went wrong
+              {t('errorTitle')}
             </h2>
             <p className="text-sm text-[rgb(var(--muted))]">
-              We could not verify your email at this time. Please try again later or contact support.
+              {t('errorText')}
             </p>
           </div>
           <Link href="/login">
-            <Button className="w-full">Go to login</Button>
+            <Button className="w-full">{t('login')}</Button>
           </Link>
         </>
       )}

@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import BitcoinPaymentPanel from '../bitcoin-payment-panel'
 
@@ -57,7 +58,7 @@ describe('BitcoinPaymentPanel completion (review fix 2: SIGNUP-02)', () => {
     }))
     const onComplete = vi.fn()
 
-    render(<Parent onComplete={onComplete} />)
+    renderWithIntl(<Parent onComplete={onComplete} />)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(screen.getByTestId('completing')).toHaveTextContent('true')
 

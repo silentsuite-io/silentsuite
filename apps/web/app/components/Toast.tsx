@@ -74,6 +74,7 @@ const ITEMS = '(events|tasks|contacts|notes)'
 const KINDS: Record<string, string> = {
   calendar: 'calendar', 'task list': 'tasks', 'address book': 'contacts', notebook: 'notes',
   events: 'calendar', tasks: 'tasks', contacts: 'contacts', notes: 'notes',
+  event: 'calendar', task: 'tasks', contact: 'contacts', note: 'notes', preferences: 'preferences',
 }
 const STORE_MESSAGE_PATTERNS: [RegExp, string, string[]][] = [
   [new RegExp(`^Failed to create ${COLLECTION}\\. Please try again\\.$`), 'collectionCreateFailed', ['kind']],
@@ -85,23 +86,73 @@ const STORE_MESSAGE_PATTERNS: [RegExp, string, string[]][] = [
   [new RegExp(`^Move not confirmed: the (?:event|task|contact|note) may be in both ${COLLECTION}s\\. Check after the next sync\\.$`), 'itemMoveUnconfirmed', ['kind']],
 ]
 
-function translateStoreMessage(message: string, t: (key: string, values?: Record<string, string | number>) => string): string {
+// The same matching for messages worded in StoreToasts.
+const MORE_MESSAGE_KEYS: Record<string, string> = {
+  'Failed to save task. Sync and try again.': 'taskSyncFirst',
+  'This task changed. Sync and try again.': 'taskChanged',
+  'Failed to restore session. Please try signing in again.': 'sessionFailed',
+  'Nothing was deleted. Changes are still waiting to upload.': 'nothingDeleted',
+  'Some items could not be read. The list may be incomplete.': 'unreadable',
+  'Failed to load sharing invitations. Please try again.': 'invitesFailed',
+  'Failed to load sent sharing invitations. Please try again.': 'sentFailed',
+  'Failed to cancel sharing invitation. Please try again.': 'cancelInviteFailed',
+  'Failed to accept sharing invitation. Please try again.': 'acceptFailed',
+  'Failed to reject sharing invitation. Please try again.': 'rejectFailed',
+  'Could not fetch the security fingerprint for that account. Please verify the username and try again.': 'fingerprintFailed',
+  'Failed to create sharing invitation. Invite again to fetch and compare a fresh fingerprint.': 'inviteFailed',
+  'Failed to load collection members. Please try again.': 'membersFailed',
+  'Failed to remove collection member. Please try again.': 'removeMemberFailed',
+  'Failed to leave shared collection. Please try again.': 'leaveFailed',
+  'Failed to update collection member access. Please try again.': 'accessFailed',
+  'Failed to save preferences. Please try again.': 'savePreferences',
+  'Choose this collection to edit it on Free. See your plan in Settings.': 'freeChoose',
+  'Free includes one incoming share. Upgrade to Premium to accept more. See your plan in Settings.': 'freeShares',
+  'Inviting others requires Premium. See your plan in Settings.': 'freeInvite',
+  'Free includes up to 10 notes. Upgrade to Premium to add more. See your plan in Settings.': 'freeNotes',
+  'Free includes up to 10 notes. Choose fewer notes or upgrade to Premium. See your plan in Settings.': 'freeFewer',
+  'The server refused this session, and this device could not store unsaved note text. You are still signed in: copy that text before you log out.': 'noteTextNotStored',
+  'The server refused this session, and this device could not keep unsynced changes for your next sign-in, so you are still signed in. Logging out deletes them.': 'changesNotKept',
+}
+const ITEM = '(event|task|contact|note|preferences)'
+const MORE_MESSAGE_PATTERNS: [RegExp, string, string[]][] = [
+  [new RegExp(`^Failed to save ${ITEM} for offline sync\\. Please try again\\.$`), 'saveOffline', ['kind']],
+  [new RegExp(`^Failed to delete ${ITEM} for offline sync\\. Please try again\\.$`), 'deleteOffline', ['kind']],
+  [new RegExp(`^Failed to move ${ITEM}\\. Please try again\\.$`), 'move', ['kind']],
+  [new RegExp(`^Not deleted: this ${ITEM} changed on another device\\.$`), 'deleteChanged', ['kind']],
+  [new RegExp(`^Failed to update ${COLLECTION}\\. Please try again\\.$`), 'update', ['kind']],
+  [new RegExp(`^Free includes one ${COLLECTION}\\. Upgrade to Premium to add another\\. See your plan in Settings\\.$`), 'freeCollections', ['kind']],
+  [/^Imported (\d+) of (\d+) (events|tasks|contacts|notes|preferences)\. Please try again to import the rest\.$/, 'importPartly', ['done', 'total', 'kind']],
+  [/^Failed to import (events|tasks|contacts|notes|preferences)\. Please try again\.$/, 'importFailed', ['kind']],
+  [new RegExp(`^No ${ITEM} was created: this ${COLLECTION} is no longer available to this account\\.$`), 'notCreated', ['kind']],
+  [/^Couldn't delete "([^]*)" because it changed after you deleted it\. It's been restored\.$/, 'restored', ['title']],
+]
+
+type Translate = (key: string, values?: Record<string, string | number>) => string
+
+function translateStoreMessage(message: string, t: Translate, more: Translate): string {
+  return matchMessage(message, STORE_MESSAGE_KEYS, STORE_MESSAGE_PATTERNS, t)
+    ?? matchMessage(message, MORE_MESSAGE_KEYS, MORE_MESSAGE_PATTERNS, more) ?? message
+}
+
+function matchMessage(message: string, keys: Record<string, string>, patterns: [RegExp, string, string[]][], t: Translate): string | null {
   // Own keys only: a message such as "constructor" must not hit Object.prototype.
-  if (Object.hasOwn(STORE_MESSAGE_KEYS, message)) return t(STORE_MESSAGE_KEYS[message])
-  for (const [pattern, key, names] of STORE_MESSAGE_PATTERNS) {
+  if (Object.hasOwn(keys, message)) return t(keys[message])
+  for (const [pattern, key, names] of patterns) {
     const match = pattern.exec(message)
     if (!match) continue
     const values: Record<string, string | number> = {}
     names.forEach((name, i) => {
-      values[name] = name === 'kind' ? KINDS[match[i + 1]] : Number(match[i + 1])
+      const text = match[i + 1]
+      values[name] = name === 'kind' ? KINDS[text] : name === 'title' ? text : Number(text)
     })
     return t(key, values)
   }
-  return message
+  return null
 }
 
 function ToastItem({ toast }: { toast: ToastMessage }) {
   const t = useTranslations('SharedToasts')
+  const more = useTranslations('StoreToasts')
   const removeToast = useToastStore((s) => s.removeToast)
   const [fadeOut, setFadeOut] = useState(false)
 
@@ -130,7 +181,7 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
       aria-live={toast.variant === 'error' ? 'assertive' : 'polite'}
     >
       <Icon className={`h-4 w-4 shrink-0 ${iconStyles[toast.variant]}`} />
-      <span className="flex-1">{translateStoreMessage(toast.message, t)}</span>
+      <span className="flex-1">{translateStoreMessage(toast.message, t, more)}</span>
       <button
         onClick={dismiss}
         // The ::before box makes the press area 24px without making the button or the toast larger.

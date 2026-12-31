@@ -21,7 +21,7 @@ const PLAN_ACTION_LABELS: Record<EndedHistory, string> = {
   unpaid: 'subscribe',
 }
 
-// The banner's wording of ENDED_TITLES in account-notice.ts, which the subscription page still uses.
+// The subscription page words the same three endings in SubscriptionPage.ended.
 const ENDED_TITLE_KEYS: Record<EndedHistory, string> = {
   trial: 'endedTrial',
   subscription: 'endedSubscription',

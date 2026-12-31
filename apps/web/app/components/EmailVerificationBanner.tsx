@@ -4,6 +4,8 @@ import { useState, useEffect, useRef, type FormEvent } from 'react'
 import { MailWarning, Loader2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useAccountErrorText } from '@/app/lib/account-error-texts'
+import { BillingResponseError } from '@/app/lib/billing-v2'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { normalizeEmailForComparison, signupEmailSchema } from '@/app/lib/email-recovery'
@@ -15,6 +17,7 @@ const REFRESH_THROTTLE_MS = 5_000
 
 export function EmailVerificationBanner() {
   const t = useTranslations('SharedEmail')
+  const errorText = useAccountErrorText()
   const user = useAuthStore((s) => s.user)
   const refreshSession = useAuthStore((s) => s.refreshSession)
   const [resending, setResending] = useState(false)
@@ -107,7 +110,7 @@ export function EmailVerificationBanner() {
         if (res.status === 429) {
           throw new Error(t('tooManyRequests'))
         }
-        throw new Error(errData?.detail ?? t('changeFailed'))
+        throw new BillingResponseError(errData?.detail ?? t('changeFailed'), res.status, errData?.type ?? null)
       }
       const data = await res.json().catch(() => null)
       const updatedEmail = normalizeEmailForComparison(data?.email ?? normalizedEmail)
@@ -121,7 +124,7 @@ export function EmailVerificationBanner() {
       )
       await refreshSession()
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('changeFailed'))
+      setError(errorText(err, t('changeFailed')))
     } finally {
       setChangingEmail(false)
     }

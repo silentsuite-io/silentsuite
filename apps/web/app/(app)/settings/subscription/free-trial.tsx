@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@silentsuite/ui'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
@@ -8,6 +9,7 @@ import { BILLING_API_URL } from '@/app/lib/config'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
 export function FreeTrialButton({ onStarted }: { onStarted: () => void }) {
+  const t = useTranslations('SubscriptionPage')
   const [{ account, epoch }] = useState(() => ({
     account: useAuthStore.getState().user?.id, epoch: getAccountEpoch(),
   }))
@@ -48,12 +50,12 @@ export function FreeTrialButton({ onStarted }: { onStarted: () => void }) {
     <div className="space-y-2">
       <Button type="button" className="min-h-11 w-full sm:w-auto" onClick={start}
         disabled={state !== 'idle' && state !== 'error'}>
-        {state === 'starting' ? 'Starting trial…' : state === 'started' ? 'Trial started' : 'Try Premium for 7 days'}
+        {state === 'starting' ? t('startingTrial') : state === 'started' ? t('trialStarted') : t('tryPremium')}
       </Button>
       <p role="status" className="text-sm text-[rgb(var(--muted))]">
-        {state === 'unavailable' ? 'This trial is unavailable. Refresh to check your subscription.'
-          : state === 'error' ? 'Couldn’t confirm your trial. Check your subscription or try again.'
-            : 'No card needed. You’ll return to Free unless you subscribe.'}
+        {state === 'unavailable' ? t('trialUnavailable')
+          : state === 'error' ? t('trialUnconfirmed')
+            : t('trialHint')}
       </p>
     </div>
   )

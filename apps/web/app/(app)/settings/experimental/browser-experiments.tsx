@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { OfflineCopySetting } from './offline-copy-setting'
@@ -17,6 +18,7 @@ export function BrowserExperiments() {
 }
 
 function LiveCalendarSetting() {
+  const t = useTranslations('SettingsTexts')
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const hydrated = useExperimentalStore((state) => state.hydrated)
   const enabled = useExperimentalStore((state) => !!fingerprint && state.liveCalendarAccounts.includes(fingerprint))
@@ -26,7 +28,7 @@ function LiveCalendarSetting() {
   return (
     <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
       <div className="flex items-center justify-between gap-4">
-        <label htmlFor="live-calendar" className="font-medium text-[rgb(var(--foreground))]">Live calendar updates</label>
+        <label htmlFor="live-calendar" className="font-medium text-[rgb(var(--foreground))]">{t('liveTitle')}</label>
         <input
           id="live-calendar"
           type="checkbox"
@@ -47,14 +49,12 @@ function LiveCalendarSetting() {
         />
       </div>
       <p id="live-calendar-description" className="text-sm text-[rgb(var(--muted))]">
-        Check for changes sooner on your default calendar while this tab is visible.
-        This works with standard SilentSuite calendars you can edit. The setting applies only to this account in this browser.
-        Regular sync continues even if live updates are unavailable.
+        {t('live')}
       </p>
       {enabled && <p role="status" className="text-sm text-[rgb(var(--muted))]">
-        {connected ? "Connected for live updates." : unsupported ? "This server has no live updates." : "Using regular sync until live updates connect."}
+        {connected ? t('liveOn') : unsupported ? t('liveNone') : t('liveWaiting')}
       </p>}
-      {failed && <p role="alert">Could not save this setting. Check that browser storage is available and try again.</p>}
+      {failed && <p role="alert">{t('saveFailed')}</p>}
     </div>
   )
 }

@@ -255,6 +255,7 @@ export { isKnownTimeZone, resolveTimeZone, decodeTimeZone, zoneOffsetMs } from '
 export { parseICalDurationSeconds } from './utils/ical-duration.js';
 
 // Recurrence expansion
+export { nextTaskOccurrence } from './models/task-recurrence.js';
 export { untilDateBefore, untilTimeBefore, occurrenceWallClock } from './utils/recurrence.js';
 export type { RecurrenceOptions } from './utils/recurrence.js';
 export {

@@ -7,13 +7,14 @@ import { LanguageSetting } from '../account/language-setting'
 import { deviceTimezone, timezoneOptions } from '@/app/lib/tz'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 
 export default function RegionPage() {
   const t = useTranslations('SettingsRegion')
   const nav = useTranslations('SettingsNavigation')
   const [preferencesSyncStatus, setPreferencesSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'failed'>('idle')
 
-  const timeFormat = usePreferencesStore((s) => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const defaultTimezone = usePreferencesStore((s) => s.defaultTimezone)
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const setDateFormat = usePreferencesStore((s) => s.setDateFormat)
