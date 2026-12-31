@@ -658,7 +658,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         for (pushed in confirmed) {
             pushed.delete?.invoke()
             pushed.upload?.let { uploads.record(pushed.item.uid, pushed.item.etag, it) }
-            conditional.retire(pushed.item.uid)
+            if (pushed.item.uid !in uploads.deferred) conditional.retire(pushed.item.uid)
             uploaded.record {
                 pushed.item to UploadedChange(pushed.item.uid,
                     if (pushed.item.isDeleted) null else pushed.upload?.content, pushed.base)
@@ -753,7 +753,7 @@ constructor(protected val context: Context, protected val account: Account, prot
     protected open fun prepareLocal() {
         localDeleted = processLocallyDeleted()
         localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size + blocked.size + conditional.held.size)
-            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked || it in conditional.held } == true }
+            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked || (!discardsLocalChanges() && conditional.waiting(it)) } == true }
         // This is done after fetching the local dirty so all the ones we are using will be prepared
         prepareDirty()
     }
@@ -765,7 +765,7 @@ constructor(protected val context: Context, protected val account: Account, prot
      */
     @Throws(CalendarStorageException::class, ContactsStorageException::class)
     private fun processLocallyDeleted(): List<T> {
-        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked || it in conditional.held } == true }
+        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked || (!discardsLocalChanges() && conditional.waiting(it)) } == true }
         val ret = ArrayList<T>(localList.size)
 
         val readOnly = discardsLocalChanges()

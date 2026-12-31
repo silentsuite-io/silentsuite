@@ -324,7 +324,9 @@ abstract class AndroidTask(
         return resultUri
     }
 
-    fun update(task: Task, guards: List<CpoBuilder> = emptyList()): Uri {
+    fun update(task: Task): Uri = update(task, emptyList())
+
+    fun update(task: Task, guards: List<CpoBuilder>): Uri {
         this.task = task
         val existingId = requireNotNull(id)
 

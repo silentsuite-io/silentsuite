@@ -596,7 +596,9 @@ abstract class AndroidEvent(
      * @throws CalendarStorageException when the calendar provider doesn't return a result row
      * @throws RemoteException on calendar provider errors
      */
-    fun update(event: Event, guards: List<CpoBuilder> = emptyList()): Uri {
+    fun update(event: Event): Uri = update(event, emptyList())
+
+    fun update(event: Event, guards: List<CpoBuilder>): Uri {
         this.event = event
         val existingId = requireNotNull(id)
 

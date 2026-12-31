@@ -598,6 +598,9 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 syncResult.stats.numUpdates++
 
             } else {
+                // Replacing a type takes two provider writes. A concurrent edit between
+                // them cannot safely be discarded on a writable address book.
+                if (!discardsLocalChanges()) throw PendingConflict()
                 // Insert the replacement before deleting the old type so an oversized row leaves it intact.
                 val replacement = processContact(item, newData, null)
                 local.delete()

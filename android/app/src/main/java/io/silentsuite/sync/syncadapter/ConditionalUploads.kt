@@ -86,6 +86,21 @@ internal class ConditionalUploads(
         if (!path.delete() && path.exists()) throw IOException("Cannot retire confirmed upload")
     }
 
+    // Check outstanding attempts before either engine selects its next batch. A
+    // persistent conflict must not prevent unrelated rows from reaching the server.
+    fun waiting(uid: String?): Boolean {
+        if (uid == null) return false
+        if (uid in held) return true
+        if (!file(uid).exists()) return false
+        return try {
+            load(uid)
+            false
+        } catch (_: PendingConflict) {
+            held += uid
+            true
+        }
+    }
+
     /** Null is reserved for an existing pending create, never an unknown filename. */
     fun load(uid: String): CachedItem? {
         val row = lookup(uid) ?: throw PendingConflict()
@@ -95,7 +110,7 @@ internal class ConditionalUploads(
         val cached = synchronized(cache) { cache.itemGet(items, collection, uid) }
         val reserved = revision == null && synchronized(cache) { cache.pendingCreateLoad(collection, uid) != null }
         if (previous == null && reserved && cached == null) return null
-        val current = if (previous == null && revision != null && cached?.item?.etag == revision) cached else {
+        val current = if (previous == null && revision != null && cached != null && cached.item.etag == revision) cached else {
             val remote = try {
                 items.fetch(uid)
             } catch (_: NotFoundException) {

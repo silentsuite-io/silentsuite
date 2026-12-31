@@ -160,9 +160,9 @@ internal object RustSync {
                         (local as? LocalCalendar)?.processDirtyExceptions()
                         contacts?.settleLocalGroups()
                     }
-                    13 -> offer(local.findDeleted().filterNot { it.fileName in sync.writes.held })
+                    13 -> offer(local.findDeleted().filterNot { !sync.discardsChanges && sync.writes.waiting(it.fileName) })
                     14 -> offer(local.findDirty(argument.toInt() + sync.writes.held.size).filterNot {
-                        it.fileName in sync.writes.held ||
+                        !sync.discardsChanges && sync.writes.waiting(it.fileName) ||
                         contacts?.waitsForServer(it as LocalAddress) == true
                     })
                     15 -> (if (sync.discardsChanges)
@@ -197,7 +197,7 @@ internal object RustSync {
                             // Rust keeps the claim for the whole run, so do not keep its content too.
                             val uid = stored.item.uid
                             claimed += UploadSnapshot("", it.isPending) { etag ->
-                                uid !in sync.writes.held && it.acknowledge(etag).also { sync.writes.retire(uid) }
+                                uid !in sync.writes.held && it.acknowledge(etag).also { accepted -> if (accepted) sync.writes.retire(uid) }
                             }
                             answer = claimed.size.toLong()
                         }

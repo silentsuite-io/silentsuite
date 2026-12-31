@@ -223,9 +223,11 @@ class RustSyncRuntimeTest {
             side.rename("New", "Phone")
             side.insert("Independent")
             side.onServer("New") { setContent(timed("Other device")) }
-            repeat(2) {
+            repeat(2) { attempt ->
+                if (attempt == 1) side.rename("Independent", "Independent again")
                 val held = side.upload(mirrored = false)
-                assertEquals(listOf("Independent", "Other device", "Updated series", null, null), held.titles)
+                val sibling = if (attempt == 0) "Independent" else "Independent again"
+                assertEquals(listOf(sibling, "Other device", "Updated series", null, null), held.titles)
                 assertTrue(held.rows.any { it.title == "Keep on phone" })
                 assertTrue("phone edit survives", held.rows.any { it.title == "Phone" })
                 assertEquals(SyncManager.ProviderOutcome.FAILURE, held.outcome)
@@ -611,6 +613,19 @@ class RustSyncRuntimeTest {
 
     /** In a listing from the start, Rust learns with each page which events have changes on the phone. These come after that. */
     @Test fun editsAfterThePageWasReadAreKept() {
+        val race = ownCalendars(timed("Original"))
+        upload(race.first, race.second)
+        for (side in race.toList()) {
+            side.onServer("Original") { setContent(timed("Changed elsewhere")) }
+            val result = fixture.atLog("Updating local event resource", 1, {
+                side.rename("Original", "Changed during apply")
+            }) { side.upload(mirrored = false) }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, result.outcome)
+            assertEquals("Changed during apply", result.rows.single().title)
+            assertEquals(listOf("Changed elsewhere"), result.titles)
+            assertFalse(result.upToDate)
+        }
+
         val (kotlin, rust) = ownCalendars(timed("First"), timed("Edited"), timed("Edited and gone"))
         upload(kotlin, rust)
         for (side in listOf(kotlin, rust)) {
