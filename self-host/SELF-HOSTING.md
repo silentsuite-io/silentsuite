@@ -583,13 +583,14 @@ generated override (proxy network, web app) are supported. A custom Compose file
 PostgreSQL image, and a server key stored outside `/data` are refused before
 sync is interrupted.
 
-**If you changed Compose locally**, plan for downtime. The updater stops with
-`docker-compose.yml differs from the verified installed release` if you edited the base file. It also checks the installer’s override byte for byte.
+**If you changed Compose locally**, plan for downtime. An upgrade checks the base file against the verified installed release and the override against the installer’s output.
 
-1. Make a verified backup and save your local edits separately. If you use Traefik labels, move the route to Traefik first and check that it can reach the server.
-2. Restore `docker-compose.yml` from the **currently installed** release. If you need a clean copy, use the staging command below with the installed tag in a fresh directory. Restore the original override from your installation backup if you changed it. Keep the installer’s web app and proxy settings intact.
-3. Run `docker compose up -d` from your installation directory. Check that the standard stack works before upgrading. If it cannot run without your edits, stop here and resolve that dependency first.
-4. Follow the upgrade steps below with the **target** release. Reapply only the changes still needed to the new files, run `docker compose up -d` and check access. Any new edits to Compose will need the same preparation next time.
+1. Back up the stack and save your edits. Move any Traefik labels to the [file provider](#traefik-in-docker) and test the route.
+2. Restore `docker-compose.yml` from the **installed** release. For a clean copy, stage the installed tag in a fresh directory as shown below. Restore the installer’s original override from backup. If you added your own `docker-compose.override.yml` instead, move it out of the installation directory.
+3. In the installation directory, run `docker compose up -d --force-recreate` so both containers record the same files. Check that the stack works before upgrading.
+4. After upgrading, reapply only necessary edits to the new files, run `docker compose up -d` and check access.
+
+**Proxy on SilentSuite’s private network?** Only the server and PostgreSQL may use it during an upgrade. Run `docker network disconnect NETWORK_NAME PROXY_CONTAINER_NAME` just before upgrading and `docker network connect NETWORK_NAME PROXY_CONTAINER_NAME` afterwards. If the proxy IP changed, update `TRUSTED_PROXY_IPS` in `.env` and run `docker compose up -d --force-recreate server`.
 
 If your installed updater already supports `upgrade`, choose a newer published
 release and run this from your installation directory. Replace `vX.Y.Z` with
