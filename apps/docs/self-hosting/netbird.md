@@ -52,6 +52,8 @@ Only programs on the same machine can reach that address. Traffic arriving throu
 - **Path A**, and **path B with the proxy on a different machine**: you need this step.
 - **Path B with the proxy on the same machine as SilentSuite**: skip it and keep the loopback mapping. A proxy installed on the host uses that mapping. A proxy running in a Docker container joins SilentSuite's Docker network instead (see [B1](#b1-private-proxy-on-the-silentsuite-machine-peers-only)).
 
+A custom port mapping blocks `./update.sh upgrade`. Path B1 with a host-installed proxy avoids this edit.
+
 To publish the server on the machine's NetBird address:
 
 1. Find this machine's NetBird IP (shown by `netbird status`; by default it's in the `100.64.0.0/10` range).
@@ -88,7 +90,7 @@ Things to watch:
   With filtering in place, `curl` should time out or be refused. Any HTTP response, even a `301`, means the port is reachable without NetBird.
 - **Startup order.** Docker can only bind to the NetBird IP once NetBird has brought its interface up. If the server container fails to start after a reboot, check `docker compose ps`. Once `netbird status` shows the machine connected, start it again with `docker compose up -d server`.
 - **Remove `docker-gateway` from `TRUSTED_PROXY_IPS`** once the port is published on the NetBird IP, unless a proxy on this machine still needs it. Normally tunnel peers keep their own addresses, but on some Docker setups (rootless Docker, or Docker without its iptables rules) every published-port connection arrives from the gateway, and trusting it would then trust every peer. If you keep it, run the pre-trust log check in common step 3 from another peer first and confirm that peer's own address shows up.
-- **Future upgrades.** If you replace `docker-compose.yml` with a newer copy, make this edit again.
+- **Future upgrades.** Plan for a break in access over NetBird. Make a verified backup, save your port mapping separately and restore the original `docker-compose.yml` from the currently installed release. Run `docker compose up -d` and check the server locally. Follow the normal upgrade steps, then apply the NetBird mapping to the new file, run `docker compose up -d server` and test access from a peer. Keep your firewall rules in place throughout.
 
 ### 3. Tell SilentSuite which proxy to trust
 
@@ -170,7 +172,7 @@ Here NetBird is just the private network. Your usual Caddy, nginx or Traefik ter
 - **SilentSuite port:** keep the default loopback mapping (skip common step 2).
 - **Upstream:** this depends on how the proxy runs.
   - **Installed on the host** (or a container using Docker's host networking): forward to `127.0.0.1:3735`, exactly as in the examples.
-  - **In a Docker container on a normal bridge network**, such as Nginx Proxy Manager or Traefik in Compose: `127.0.0.1` inside the container is the container itself, so that upstream gives a `502`. Connect the proxy container to SilentSuite's Docker network and use `silentsuite-server:3735`, as described under "Nginx Proxy Manager or other Docker-based proxies" in the [Quick Start](./quick-start.md). Leave the server's port mapping on loopback; the proxy doesn't need it.
+  - **In a Docker container on a normal bridge network**, such as Nginx Proxy Manager or Traefik in Compose: `127.0.0.1` inside the container is the container itself, so that upstream gives a `502`. Connect the proxy container to SilentSuite's Docker network and use `silentsuite-server:3735`, as described under "Nginx Proxy Manager or other Docker-based proxies" in the [Quick Start](./quick-start.md). Leave the server's port mapping on loopback; the proxy doesn't need it. [Disconnect the proxy before upgrading](./updating.md#upgrading-to-a-new-version).
 - **Trust:**
   - **Host-installed proxy:** the installer's `127.0.0.1,docker-gateway` covers it. If the HTTPS check still redirects, see the Docker gateway note in common step 3.
   - **Proxy container:** the container's exact IP on SilentSuite's network. With the network name from the Quick Start command, this prints it:

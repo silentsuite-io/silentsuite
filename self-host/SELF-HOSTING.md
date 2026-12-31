@@ -32,7 +32,9 @@ You provide your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) to
 | Service | Image | Role |
 |---------|-------|------|
 | **SilentSuite Server** | The repository in `server-image.json`, pinned to the immutable OCI index digest of the release you installed | Sync server (Etebase protocol). All data is E2E encrypted. |
-| **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Database for encrypted sync data and user accounts. Existing installations keep the digest in their installed Compose file. |
+| **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Stores user accounts, encrypted keys, item metadata and revision history. Existing installations keep the digest in their installed Compose file. |
+
+Back up both volumes together. A complete restore requires the PostgreSQL database and the encrypted item files in `/data/media` on the server data volume. Keep `/data/secret.txt` too. The server uses it for sign-in and rate limiting.
 
 ## Prerequisites
 
@@ -451,18 +453,28 @@ URL, add `,docker-gateway` to that line and run
 knows the entry; an older image ignores it and keeps trusting only the other
 addresses.
 
-### Traefik (Docker labels)
+### Traefik in Docker
+
+When the installer asks for the proxy network name, enter the name of the existing Docker network that Traefik uses. The installer connects the server to it. Keep the loopback port mapping and the generated override unchanged so you can use `update.sh`.
+
+Enable Traefik's file provider and save this route in the dynamic configuration directory it watches. Replace the hostname and use the certificate resolver you configured in Traefik.
 
 ```yaml
-# Add these labels to the server service in docker-compose.yml
-labels:
-  - "traefik.enable=true"
-  - "traefik.http.routers.silentsuite.rule=Host(`sync.example.com`)"
-  - "traefik.http.routers.silentsuite.tls.certresolver=letsencrypt"
-  - "traefik.http.services.silentsuite.loadbalancer.server.port=3735"
+http:
+  routers:
+    silentsuite:
+      rule: "Host(`sync.example.com`)"
+      service: silentsuite
+      tls:
+        certResolver: letsencrypt
+  services:
+    silentsuite:
+      loadBalancer:
+        servers:
+          - url: "http://silentsuite-server:3735"
 ```
 
-> If Traefik runs in Docker, replace the `ports:` mapping with `expose: ["3735"]` and ensure Traefik shares the `silentsuite` Docker network. Also set `TRUSTED_PROXY_IPS` in `.env` to the Traefik container's exact IP so only that proxy can set `X-Forwarded-*` headers.
+Add the exact IP of the Traefik container on that network to `TRUSTED_PROXY_IPS` in `.env`. Run `docker compose up -d --force-recreate server` and check that your HTTPS address responds. If you already added labels to the server, follow [Upgrading to a new version](#upgrading-to-a-new-version) to restore the original files.
 
 ### Cloudflare Tunnel
 
@@ -477,7 +489,7 @@ Use the domain you gave the installer; it must be on your Cloudflare account. `c
 
 ### NetBird
 
-NetBird can either publish the server through its own reverse proxy, or act as the private network for one of the proxies above. Three things matter. If the proxy connects over the tunnel (NetBird's proxy, or your proxy on another machine), the default `127.0.0.1` port mapping can't be reached. Replace it with the host's NetBird IP, never all interfaces. The proxy must pass the original `Host` header. And `TRUSTED_PROXY_IPS` must contain the exact address the proxy connects from. The full guide, including Cloud versus self-hosted NetBird and troubleshooting, is at [docs.silentsuite.io/self-hosting/netbird](https://docs.silentsuite.io/self-hosting/netbird).
+NetBird can either publish the server through its own reverse proxy, or act as the private network for one of the proxies above. Three things matter. If the proxy connects over the tunnel (NetBird's proxy, or your proxy on another machine), the default `127.0.0.1` port mapping can't be reached. Replace it with the host's NetBird IP, never all interfaces. This edit requires [extra steps before upgrading](#upgrading-to-a-new-version). The proxy must pass the original `Host` header. And `TRUSTED_PROXY_IPS` must contain the exact address the proxy connects from. The full guide, including Cloud versus self-hosted NetBird and troubleshooting, is at [docs.silentsuite.io/self-hosting/netbird](https://docs.silentsuite.io/self-hosting/netbird).
 
 ### Recommended Security Headers
 
@@ -570,6 +582,15 @@ Docker Compose v2, `jq`, and `flock`. The two named volumes and the installer’
 generated override (proxy network, web app) are supported. A custom Compose file, a changed
 PostgreSQL image, and a server key stored outside `/data` are refused before
 sync is interrupted.
+
+**If you changed Compose locally**, plan for downtime. An upgrade checks the base file against the verified installed release and the override against the installer’s output.
+
+1. Back up the stack and save your edits. Move any Traefik labels to the [file provider](#traefik-in-docker) and test the route.
+2. Restore `docker-compose.yml` from the **installed** release. For a clean copy, stage the installed tag in a fresh directory as shown below. Restore the installer’s original override from backup. If you added your own `docker-compose.override.yml` instead, move it out of the installation directory.
+3. In the installation directory, run `docker compose up -d --force-recreate` so both containers record the same files. Check that the stack works before upgrading.
+4. After upgrading, reapply only necessary edits to the new files, run `docker compose up -d` and check access.
+
+**Proxy on SilentSuite’s private network?** Only the server and PostgreSQL may use it during an upgrade. Run `docker network disconnect NETWORK_NAME PROXY_CONTAINER_NAME` just before upgrading and `docker network connect NETWORK_NAME PROXY_CONTAINER_NAME` afterwards. If the proxy IP changed, update `TRUSTED_PROXY_IPS` in `.env` and run `docker compose up -d --force-recreate server`.
 
 If your installed updater already supports `upgrade`, choose a newer published
 release and run this from your installation directory. Replace `vX.Y.Z` with

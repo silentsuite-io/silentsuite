@@ -29,7 +29,7 @@ The updater supports standard Compose installations from `v0.5.21-beta.2`,
 Docker Compose v2, `jq`, and `flock`. The two named volumes and the installer’s
 generated override (proxy network, web app) are supported. A custom Compose file, a changed
 PostgreSQL image, and a server key stored outside `/data` are refused before
-sync is interrupted.
+sync is interrupted. [Prepare local Compose changes and proxy connections](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/SELF-HOSTING.md#upgrading-to-a-new-version) before upgrading.
 
 If your installed updater already supports `upgrade`, choose a newer published
 release and run this from your installation directory. Replace `vX.Y.Z` with
@@ -114,4 +114,4 @@ All services should report `healthy`.
 
 ## Data Safety
 
-Restarting with `./update.sh` preserves your data: Docker named volumes (`pgdata`, `server_data`) are not affected by container recreation. It is still good practice to [back up](./backup-and-restore.md) before maintenance. Losing the server data volume means losing the server secret key, and encrypted data becomes unrecoverable without it.
+Restarting with `./update.sh` preserves both volumes. [Back up](./backup-and-restore.md) both before maintenance. `pgdata` holds the database. `server_data` holds encrypted item files in `/data/media` and the server secret used for sign-in.

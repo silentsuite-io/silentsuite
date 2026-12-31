@@ -6,10 +6,14 @@ Protect your self-hosted SilentSuite data with regular, verified backups.
 
 | Item | Why |
 |---|---|
-| **PostgreSQL database** | All encrypted sync data and user accounts |
-| **Server data volume** | Media files and, when `secret_file` is under `/data` (the default), the server secret key. **If you lose the secret key, existing encrypted data becomes unrecoverable.** |
+| **PostgreSQL database** | User accounts, encrypted keys, item metadata and revision history |
+| **Server data volume** | The encrypted contents of events, contacts, tasks and notes in `/data/media`, plus the server secret at `/data/secret.txt` by default |
 | **`.env` and `etebase-server.ini`** | Every password and configuration value the stack runs with |
 | **`docker-compose.yml`** (and your override, if you have one) | The stack definition your data was produced by |
+
+**Restore both volumes from the same backup.** With only the database, users can sign in but cannot load the missing item files.
+
+Keep the server secret with your backup. If you set `secret_file` outside `/data`, save it separately. The server uses this secret for sign-in and rate limiting. Losing it does not prevent clients from decrypting their items.
 
 ---
 
