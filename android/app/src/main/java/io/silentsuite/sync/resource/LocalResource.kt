@@ -31,6 +31,9 @@ interface LocalResource<in TData: Any> {
 
     fun delete(): Int
 
+    /** Remove only the tombstone that was sent. An undo during the upload must survive. */
+    fun deleteConfirmed()
+
     fun prepareForUpload(fileName: String, uid: String)
 
     /** Claim the current live row and read its payload for this specific item. */

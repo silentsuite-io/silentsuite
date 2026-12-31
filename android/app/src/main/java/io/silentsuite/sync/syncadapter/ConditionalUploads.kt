@@ -114,6 +114,12 @@ internal class ConditionalUploads(
         return current
     }
 
+    val held = mutableSetOf<String>()
+
+    fun requireResolved() {
+        if (held.isNotEmpty()) throw PendingConflict()
+    }
+
     fun send(chunk: List<Item>) {
         for (item in chunk) {
             val uid = item.uid
@@ -130,7 +136,17 @@ internal class ConditionalUploads(
         try {
             items.transaction(chunk.toTypedArray())
         } catch (_: ConflictException) {
-            throw PendingConflict()
+            // The whole transaction rolled back. Retry each sibling once against its
+            // original base. A second conflict must never acknowledge that row.
+            if (chunk.size == 1) held += chunk.single().uid
+            else for (item in chunk) {
+                SystemSyncPolicy.checkRun()
+                try {
+                    items.transaction(arrayOf(item))
+                } catch (_: ConflictException) {
+                    held += item.uid
+                }
+            }
         }
     }
 }

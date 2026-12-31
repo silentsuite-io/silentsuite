@@ -111,6 +111,17 @@ class LocalTask : AndroidTask, LocalResource<Task> {
      * Puts a live copy in the place of this deleted row. OpenTasks and Tasks.org refuse any change of _DELETED.
      * A local change that wasn't uploaded stays marked, so a read-only list still gets the server's task back.
      */
+    override fun deleteConfirmed() {
+        val row = requireNotNull(id).toString()
+        val revision = eTag
+        val base = if (revision == null) "${COLUMN_ETAG} IS NULL" else "${COLUMN_ETAG}=?"
+        val where = "${Tasks._ID}=? AND ${Tasks._SYNC_ID}=? AND ${Tasks._DELETED}!=0 AND ${Tasks.LIST_ID}=? AND $base"
+        val identity = arrayOf(row, requireNotNull(fileName), taskList.id.toString())
+        val args = if (revision == null) identity else identity + revision
+        if (taskList.provider.client.delete(taskList.tasksSyncUri(), where, args) != 1)
+            throw java.io.IOException("The deleted row changed during upload")
+    }
+
     override fun resetDeleted() {
         requireNotNull(task)
         saveAsDirty = pending

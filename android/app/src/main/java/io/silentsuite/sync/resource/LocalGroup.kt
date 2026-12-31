@@ -264,6 +264,17 @@ class LocalGroup : AndroidGroup, LocalAddress {
         this.fileName = fileName
     }
 
+    override fun deleteConfirmed() {
+        val row = requireNotNull(id).toString()
+        val revision = eTag
+        val base = if (revision == null) "${AndroidGroup.COLUMN_ETAG} IS NULL" else "${AndroidGroup.COLUMN_ETAG}=?"
+        val where = "${Groups._ID}=? AND ${AndroidGroup.COLUMN_FILENAME}=? AND ${Groups.DELETED}!=0 AND $base"
+        val identity = arrayOf(row, requireNotNull(fileName))
+        val args = if (revision == null) identity else identity + revision
+        if (addressBook.requireProvider().delete((addressBook as LocalAddressBook).groupsSyncUri(), where, args) != 1)
+            throw java.io.IOException("The deleted row changed during upload")
+    }
+
     override fun resetDeleted() {
         val values = ContentValues(1)
         values.put(Groups.DELETED, 0)

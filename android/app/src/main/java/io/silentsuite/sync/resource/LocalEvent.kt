@@ -256,6 +256,21 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
         this.fileName = fileName
     }
 
+    override fun deleteConfirmed() {
+        val row = requireNotNull(id).toString()
+        val revision = eTag
+        val base = if (revision == null) "${COLUMN_ETAG} IS NULL" else "${COLUMN_ETAG}=?"
+        val where = "${Events._ID}=? AND ${Events._SYNC_ID}=? AND ${Events.DELETED}!=0 AND ${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID} IS NULL AND $base"
+        val identity = arrayOf(row, requireNotNull(fileName), calendar.id.toString())
+        val args = if (revision == null) identity else identity + revision
+        val uri = eventsSyncURI()
+        calendar.provider.applyBatch(arrayListOf(
+            ContentProviderOperation.newDelete(uri).withSelection(where, args).withExpectedCount(1).build(),
+            ContentProviderOperation.newDelete(uri).withSelection(
+                "${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID}=?", arrayOf(calendar.id.toString(), row)).build()
+        ))
+    }
+
     override fun resetDeleted() {
         val values = ContentValues(1)
         values.put(CalendarContract.Events.DELETED, 0)

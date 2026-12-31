@@ -95,6 +95,17 @@ class LocalContact : AndroidContact, LocalAddress {
         addressBook.provider?.update(rawContactSyncURI(), values, null, null)
     }
 
+    override fun deleteConfirmed() {
+        val row = requireNotNull(id).toString()
+        val revision = eTag
+        val base = if (revision == null) "${AndroidContact.COLUMN_ETAG} IS NULL" else "${AndroidContact.COLUMN_ETAG}=?"
+        val where = "${RawContacts._ID}=? AND ${AndroidContact.COLUMN_FILENAME}=? AND ${RawContacts.DELETED}!=0 AND $base"
+        val identity = arrayOf(row, requireNotNull(fileName))
+        val args = if (revision == null) identity else identity + revision
+        if (addressBook.requireProvider().delete(addressBook.rawContactsSyncUri(), where, args) != 1)
+            throw java.io.IOException("The deleted row changed during upload")
+    }
+
     override fun resetDeleted() {
         val values = ContentValues(1)
         values.put(ContactsContract.RawContacts.DELETED, 0)

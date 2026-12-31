@@ -160,8 +160,9 @@ internal object RustSync {
                         (local as? LocalCalendar)?.processDirtyExceptions()
                         contacts?.settleLocalGroups()
                     }
-                    13 -> offer(local.findDeleted())
-                    14 -> offer(local.findDirty(argument.toInt()).filterNot {
+                    13 -> offer(local.findDeleted().filterNot { it.fileName in sync.writes.held })
+                    14 -> offer(local.findDirty(argument.toInt() + sync.writes.held.size).filterNot {
+                        it.fileName in sync.writes.held ||
                         contacts?.waitsForServer(it as LocalAddress) == true
                     })
                     15 -> (if (sync.discardsChanges)
@@ -171,8 +172,10 @@ internal object RustSync {
                             it.content))
                     }
                     16 -> row(argument).let {
-                        it.delete()
-                        it.fileName?.let(sync.writes::retire)
+                        if (it.fileName !in sync.writes.held) {
+                            if (sync.discardsChanges) it.delete() else it.deleteConfirmed()
+                            it.fileName?.let(sync.writes::retire)
+                        }
                     }
 
                     17 -> (sync.manager as? CalendarSyncManager)?.inviteAttendees(row(argument) as? LocalEvent ?: broken("an invitation without an event"))
@@ -194,7 +197,7 @@ internal object RustSync {
                             // Rust keeps the claim for the whole run, so do not keep its content too.
                             val uid = stored.item.uid
                             claimed += UploadSnapshot("", it.isPending) { etag ->
-                                it.acknowledge(etag).also { sync.writes.retire(uid) }
+                                uid !in sync.writes.held && it.acknowledge(etag).also { sync.writes.retire(uid) }
                             }
                             answer = claimed.size.toLong()
                         }
@@ -211,6 +214,7 @@ internal object RustSync {
                         sync.writes.send(batch.map { it.item })
                         for (stored in batch) {
                             describe(stored.item)
+                            if (stored.item.uid in sync.writes.held) continue
                             report.record {
                                 stored.item to UploadedChange(stored.item.uid,
                                     if (stored.item.isDeleted) null else stored.content, stored.base)
@@ -218,11 +222,14 @@ internal object RustSync {
                         }
                         batch.clear()
                     }
-                    26 -> sync.persistUpload(item(argument).item)
-                    27 -> synchronized(sync.cache) { sync.cache.pendingCreateRemove(sync.collection, name(argument)) }
+                    26 -> item(argument).item.let { if (it.uid !in sync.writes.held) sync.persistUpload(it) }
+                    27 -> if (name(argument) !in sync.writes.held) synchronized(sync.cache) { sync.cache.pendingCreateRemove(sync.collection, name(argument)) }
                     28 -> if (claim(first).acknowledge(name(second))) answer = 1
                     29 -> if (claim(argument).isPending()) answer = 1
-                    30 -> report.complete().takeIf { it.isNotEmpty() }?.let(sync.manager::afterUpload)
+                    30 -> {
+                        report.complete().takeIf { it.isNotEmpty() }?.let(sync.manager::afterUpload)
+                        sync.writes.requireResolved()
+                    }
 
                     31 -> if (row(argument).uuid != null) answer = 1
                     32 -> row(argument).resetDeleted()

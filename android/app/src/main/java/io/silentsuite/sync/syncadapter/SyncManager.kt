@@ -263,6 +263,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 pushItems(chunkPushItems)
             } while (chunkPushItems.size == MAX_PUSH)
             uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
+            conditional.requireResolved()
 
             val paging = PagedListingGuard("item", stoken, PagedListingGuard.MAX_ITEM_PAGES)
             do {
@@ -619,12 +620,13 @@ constructor(protected val context: Context, protected val account: Account, prot
             return
         SystemSyncPolicy.checkRun()
         conditional.send(chunk.map { it.item })
+        val confirmed = chunk.filterNot { it.item.uid in conditional.held }
         // Finish bookkeeping for the batch already admitted, including confirmed deletions.
         // Pausing waits for this adapter's lease before returning success.
 
         synchronized(etebaseLocalCache) {
             val colUid = cachedCollection.col.uid
-            for (pushed in chunk) {
+            for (pushed in confirmed) {
                 val item = pushed.item
                 cacheUpload(item)
                 // The confirmed revision is cached, so the pending create can be retired.
@@ -632,7 +634,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             }
         }
 
-        for (pushed in chunk) {
+        for (pushed in confirmed) {
             pushed.delete?.invoke()
             pushed.upload?.let { uploads.record(pushed.item.uid, pushed.item.etag, it) }
             conditional.retire(pushed.item.uid)
@@ -698,7 +700,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 item.setContent(local.content)
                 item.delete()
             }
-            result += PushItem(item, upload = null, base = base, delete = { local.delete() })
+            result += PushItem(item, upload = null, base = base, delete = { local.deleteConfirmed() })
 
             if (result.size == MAX_PUSH)
                 return result
@@ -729,8 +731,8 @@ constructor(protected val context: Context, protected val account: Account, prot
     @Throws(CalendarStorageException::class, ContactsStorageException::class, FileNotFoundException::class)
     protected open fun prepareLocal() {
         localDeleted = processLocallyDeleted()
-        localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size + blocked.size)
-            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked } == true }
+        localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size + blocked.size + conditional.held.size)
+            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked || it in conditional.held } == true }
         // This is done after fetching the local dirty so all the ones we are using will be prepared
         prepareDirty()
     }
@@ -742,7 +744,7 @@ constructor(protected val context: Context, protected val account: Account, prot
      */
     @Throws(CalendarStorageException::class, ContactsStorageException::class)
     private fun processLocallyDeleted(): List<T> {
-        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked } == true }
+        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked || it in conditional.held } == true }
         val ret = ArrayList<T>(localList.size)
 
         val readOnly = discardsLocalChanges()
