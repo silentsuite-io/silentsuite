@@ -271,7 +271,7 @@ class RustTaskSyncRuntimeTest {
         private val cache = EtebaseLocalCache.getInstance(context, account.name)
         val failed get() = synchronized(cache) { cache.failedItems(remote.uid) }
         private val list: LocalTaskList
-        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
+        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/transaction/"))
         val listingPath = Regex(Regex.escape("collection/${remote.uid}/item/"))
         var lastResult = SyncResult()
             private set

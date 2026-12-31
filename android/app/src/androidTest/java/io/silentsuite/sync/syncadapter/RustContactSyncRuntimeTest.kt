@@ -575,7 +575,7 @@ class RustContactSyncRuntimeTest {
         private val settings = AccountSettings(context, account)
         private val cache = EtebaseLocalCache.getInstance(context, account.name)
         private val book: LocalAddressBook
-        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
+        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/transaction/"))
         val listingPath = Regex(Regex.escape("collection/${remote.uid}/item/"))
         var lastMs = 0L
             private set

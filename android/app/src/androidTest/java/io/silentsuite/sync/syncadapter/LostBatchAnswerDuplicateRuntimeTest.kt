@@ -858,7 +858,7 @@ class LostBatchAnswerDuplicateRuntimeTest {
 
     private data class Row(val id: Long, val syncId: String?, val title: String?, val dirty: Long)
 
-    private fun batchOf(calendarUid: String) = Regex(Regex.escape("collection/$calendarUid/item/batch/"))
+    private fun batchOf(calendarUid: String) = Regex(Regex.escape("collection/$calendarUid/item/transaction/"))
 
     private fun syncedEmptyCalendar(generation: String): Triple<Account, Collection, LocalCalendar> {
         val colMgr = server.collectionManager

@@ -301,6 +301,11 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         }
     }
 
+    internal fun uploadAttempt(colUid: String, itemUid: String, generation: String?): File {
+        require(isUid(colUid) && isUid(itemUid))
+        return File(File(pendingCreatesDir, colUid), sha256Hex(generation.orEmpty()) + ".$itemUid.attempt")
+    }
+
     private fun pendingCreateFile(colUid: String, itemUid: String): File? =
         if (isUid(colUid) && isUid(itemUid)) File(File(pendingCreatesDir, colUid), itemUid) else null
 

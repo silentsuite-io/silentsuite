@@ -164,11 +164,16 @@ internal object RustSync {
                     14 -> offer(local.findDirty(argument.toInt()).filterNot {
                         contacts?.waitsForServer(it as LocalAddress) == true
                     })
-                    15 -> synchronized(sync.cache) { sync.cache.itemGet(sync.items, sync.collection, name(argument)) }?.let {
+                    15 -> (if (sync.discardsChanges)
+                        synchronized(sync.cache) { sync.cache.itemGet(sync.items, sync.collection, name(argument)) }
+                    else sync.writes.load(name(argument)))?.let {
                         answer = store(Stored(it.item, if (it.item.isDeleted) UploadBase.None else UploadBase.Content(it.content),
                             it.content))
                     }
-                    16 -> row(argument).delete()
+                    16 -> row(argument).let {
+                        it.delete()
+                        it.fileName?.let(sync.writes::retire)
+                    }
 
                     17 -> (sync.manager as? CalendarSyncManager)?.inviteAttendees(row(argument) as? LocalEvent ?: broken("an invitation without an event"))
                     18 -> synchronized(sync.cache) { sync.cache.pendingCreateLoad(sync.collection, name(argument)) }?.let {
@@ -183,21 +188,27 @@ internal object RustSync {
                     }
                     21 -> item(second).item.let { row(first).prepareForUpload(it.uid, checkNotNull(it.meta.name)) }
                     22 -> item(second).let { stored ->
+                        if (stored.item.isDeleted) throw PendingConflict()
                         row(first).captureUpload(stored.item.uid)?.let {
                             stored.fill(it.content)
                             // Rust keeps the claim for the whole run, so do not keep its content too.
-                            claimed += UploadSnapshot("", it.isPending, it.acknowledge)
+                            val uid = stored.item.uid
+                            claimed += UploadSnapshot("", it.isPending) { etag ->
+                                it.acknowledge(etag).also { sync.writes.retire(uid) }
+                            }
                             answer = claimed.size.toLong()
                         }
                     }
                     23 -> item(second).let {
-                        it.fill(row(first).content)
-                        it.item.delete()
+                        if (!it.item.isDeleted) {
+                            it.fill(row(first).content)
+                            it.item.delete()
+                        }
                         sync.stats.numDeletes++
                     }
                     24 -> batch += item(argument)
                     25 -> {
-                        sync.items.batch(batch.map { it.item }.toTypedArray())
+                        sync.writes.send(batch.map { it.item })
                         for (stored in batch) {
                             describe(stored.item)
                             report.record {

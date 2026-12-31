@@ -86,7 +86,7 @@ class RustSyncProcessBoundaryRuntimeTest {
                 val reached = CountDownLatch(1)
                 val hold = if (!case.uploading) null else
                     // The server has the upload. The phone never sees the answer.
-                    fixture.fake.hold("POST", Regex(Regex.escape("collection/${remote.uid}/item/batch/")), answerFirst = true)
+                    fixture.fake.hold("POST", Regex(Regex.escape("collection/${remote.uid}/item/transaction/")), answerFirst = true)
                 if (hold == null) Logger.log.addHandler(RustSyncFixture.LogStep("Adding local event resource", 3) {
                     reached.countDown()
                     CountDownLatch(1).await()

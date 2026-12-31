@@ -647,7 +647,7 @@ class SiblingRoutesRuntimeTest {
         fun holdItemList(): FakeEtebaseServer.Hold = fake.hold("GET", nativeItemList)
 
         fun holdUpload(): FakeEtebaseServer.Hold =
-            fake.hold("POST", Regex(Regex.escape("collection/$colUid/item/batch/")), answerFirst = true)
+            fake.hold("POST", Regex(Regex.escape("collection/$colUid/item/transaction/")), answerFirst = true)
 
         fun itemListRequests() = fake.requests.filter {
             it.startsWith("GET ") && nativeItemList.matches(it.removePrefix("GET ").substringBefore('?'))

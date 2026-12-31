@@ -150,6 +150,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         private set
 
     private var localDeleted: List<T> = emptyList()
+    private lateinit var conditional: ConditionalUploads
     private var uploads = UploadRun()
     private val replayUploads = HashMap<String, String>()
     private lateinit var uploaded: CalendarUploadReport<Pair<Item, UploadedChange>>
@@ -193,6 +194,9 @@ constructor(protected val context: Context, protected val account: Account, prot
     enum class ProviderOutcome { SUCCESS, SKIPPED, FAILURE, CANCELLED }
 
     fun performSync(): ProviderOutcome {
+        conditional = ConditionalUploads(etebaseLocalCache, itemMgr, cachedCollection.col.uid, accountCreationId) {
+            localCollection!!.findByFilename(it)
+        }
         uploads = UploadRun()
         replayUploads.clear()
         uploaded = CalendarUploadReport(serviceType)
@@ -330,6 +334,10 @@ constructor(protected val context: Context, protected val account: Account, prot
             notificationManager.setAccount(account, accountCreationId)
             notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
             return ProviderOutcome.FAILURE
+        } catch (_: PendingConflict) {
+            syncResult.stats.numIoExceptions++
+            syncResult.delayUntil = Constants.DEFAULT_RETRY_DELAY
+            return ProviderOutcome.FAILURE
         } catch (e: IOException) {
             Logger.log.log(Level.WARNING, "I/O exception during sync, trying again later", e)
             syncResult.stats.numIoExceptions++
@@ -404,6 +412,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     /** What [performSync]'s loops read and write, for [RustSync]. It keeps no state of its own. */
     internal inner class RemoteSync(val sharedToken: String?, val rebuild: Boolean) {
+        val writes get() = conditional
         val manager get() = this@SyncManager
         val local get() = localCollection!!
         val items get() = itemMgr
@@ -609,7 +618,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         if (chunk.isEmpty())
             return
         SystemSyncPolicy.checkRun()
-        itemMgr.batch(chunk.map { it.item }.toTypedArray())
+        conditional.send(chunk.map { it.item })
         // Finish bookkeeping for the batch already admitted, including confirmed deletions.
         // Pausing waits for this adapter's lease before returning success.
 
@@ -626,6 +635,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         for (pushed in chunk) {
             pushed.delete?.invoke()
             pushed.upload?.let { uploads.record(pushed.item.uid, pushed.item.etag, it) }
+            conditional.retire(pushed.item.uid)
             uploaded.record {
                 pushed.item to UploadedChange(pushed.item.uid,
                     if (pushed.item.isDeleted) null else pushed.upload?.content, pushed.base)
@@ -642,21 +652,22 @@ constructor(protected val context: Context, protected val account: Account, prot
     /** The item to upload for [local], and what that upload replaces on the server. */
     private fun prepareLocalItem(colUid: String, local: T): Pair<Item, UploadBase> {
         val fileName = local.fileName
-        val cacheItem = if (fileName != null) etebaseLocalCache.itemGet(itemMgr, colUid, fileName) else null
-        // A new item whose upload was never confirmed: the server may have it or not. Uploading the
-        // same item again (a batch does not check revisions) updates it or creates it, never a second one.
-        val pending = if (cacheItem == null && fileName != null) etebaseLocalCache.pendingCreateLoad(colUid, fileName) else null
+        val cacheItem = fileName?.let(conditional::load)
+        val pending = if (cacheItem == null && fileName != null) synchronized(etebaseLocalCache) {
+            etebaseLocalCache.pendingCreateLoad(colUid, fileName)
+        } else null
         val item: Item
         val base: UploadBase
         if (cacheItem != null) {
             item = cacheItem.item
             base = if (item.isDeleted) UploadBase.None else UploadBase.Content(cacheItem.content)
-            itemUpdateMtime(item)
+            if (!item.isDeleted) itemUpdateMtime(item)
         } else if (pending != null) {
             item = itemMgr.cacheLoad(pending)
             base = UploadBase.Unknown
             itemUpdateMtime(item)
         } else {
+            if (fileName != null) throw PendingConflict()
             base = UploadBase.None
             val uid = local.uuid ?: UUID.randomUUID().toString()
             item = reserveCreate(uid)
@@ -680,33 +691,34 @@ constructor(protected val context: Context, protected val account: Account, prot
         val result = ArrayList<PushItem>(MAX_PUSH)
         val colUid = cachedCollection.col.uid
 
-        synchronized(etebaseLocalCache) {
-            for (local in localDeleted) {
-                SystemSyncPolicy.checkRun()
-                val (item, base) = prepareLocalItem(colUid, local)
+        for (local in localDeleted) {
+            SystemSyncPolicy.checkRun()
+            val (item, base) = prepareLocalItem(colUid, local)
+            if (!item.isDeleted) {
                 item.setContent(local.content)
                 item.delete()
-                result += PushItem(item, upload = null, base = base, delete = { local.delete() })
-
-                if (result.size == MAX_PUSH)
-                    return result
             }
+            result += PushItem(item, upload = null, base = base, delete = { local.delete() })
 
-            for (local in localDirty) {
-                SystemSyncPolicy.checkRun()
-                val (item, base) = prepareLocalItem(colUid, local)
-                val upload = try {
-                    local.captureUpload(item.uid)
-                } catch (e: Exception) {
-                    Logger.log.warning("Failed preparing local ${resourceType(local)} resource")
-                    throw e
-                } ?: continue
-                item.setContent(upload.content)
-                result += PushItem(item, upload, base)
+            if (result.size == MAX_PUSH)
+                return result
+        }
 
-                if (result.size == MAX_PUSH)
-                    return result
-            }
+        for (local in localDirty) {
+            SystemSyncPolicy.checkRun()
+            val (item, base) = prepareLocalItem(colUid, local)
+            if (item.isDeleted) throw PendingConflict()
+            val upload = try {
+                local.captureUpload(item.uid)
+            } catch (e: Exception) {
+                Logger.log.warning("Failed preparing local ${resourceType(local)} resource")
+                throw e
+            } ?: continue
+            item.setContent(upload.content)
+            result += PushItem(item, upload, base)
+
+            if (result.size == MAX_PUSH)
+                return result
         }
 
         return result

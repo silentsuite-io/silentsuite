@@ -707,7 +707,7 @@ class RustSyncRuntimeTest {
             calendar = checkNotNull(LocalCalendar.findByName(account, provider, LocalCalendar.Factory, remote.uid))
         }
 
-        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/batch/"))
+        val batchPath = Regex(Regex.escape("collection/${remote.uid}/item/transaction/"))
         val listingPath = Regex(Regex.escape("collection/${remote.uid}/item/"))
 
         /** Syncs a side that has its server calendar to itself. [mirrored]: a success leaves the phone with what the server has. */
