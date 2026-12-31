@@ -1,6 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { createElement } from 'react'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getAdmittedDesktopSession, useAuthStore } from '../use-auth-store'
 import { markDesktopAdmission, readDesktopAdmission } from '@/app/lib/desktop-auth'
@@ -943,7 +944,7 @@ describe('useAuthStore', () => {
       const originalToken = pending.paymentSessionToken
       const onReleased = vi.fn()
       const { PaymentBackModal } = await import('../../(auth)/signup/components/payment-back-modal')
-      render(createElement(PaymentBackModal, { provider, onReleased, onStay: vi.fn() }))
+      renderWithIntl(createElement(PaymentBackModal, { provider, onReleased, onStay: vi.fn() }))
       vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ contractVersion: 2, state: 'closed', flow: null })))
       expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Cancel and go back' }))

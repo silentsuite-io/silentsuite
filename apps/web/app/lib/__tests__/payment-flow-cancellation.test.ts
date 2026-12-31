@@ -1,10 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BillingResponseError, cancelAnonymousPaymentSessionRecovery } from '../billing-v2'
-import {
-  BITCOIN_CANCELLATION_WARNING,
-  PAYMENT_FLOW_CANCELLATION_MESSAGES,
-  cancelPaymentFlow,
-} from '../payment-flow-cancellation'
+import messages from '@/messages/en.json'
+import { cancelPaymentFlow } from '../payment-flow-cancellation'
 
 const BILLING = 'https://billing.example.test'
 const CANCEL_URL = `${BILLING}/subscription/payment-flows/cancel`
@@ -65,7 +62,6 @@ describe('cancelPaymentFlow request shape', () => {
     expect(result).toEqual({
       cancelled: false,
       failure: 'bitcoin-acknowledgement-required',
-      message: PAYMENT_FLOW_CANCELLATION_MESSAGES['bitcoin-acknowledgement-required'],
     })
   })
 
@@ -132,7 +128,7 @@ describe('cancelPaymentFlow request shape', () => {
     ['a missing cancelled flag', () => ok({ reason: 'no_active_flow' })],
   ] as const)('does not treat no_active_flow with %s as resolved', async (_label, make) => {
     expect(await cancelPaymentFlow({ fetcher: fetcherReturning(make()), billingApiUrl: BILLING, provider: 'stripe', confirmNoBitcoinSent: false }))
-      .toEqual({ cancelled: false, failure: 'unavailable', message: PAYMENT_FLOW_CANCELLATION_MESSAGES.unavailable })
+      .toEqual({ cancelled: false, failure: 'unavailable' })
   })
 })
 
@@ -175,13 +171,10 @@ describe('cancelPaymentFlow rate limiting', () => {
       expect(result).toEqual({
         cancelled: false,
         failure: 'rate-limited',
-        message: PAYMENT_FLOW_CANCELLATION_MESSAGES['rate-limited'],
         retryAfterMs: 120_000,
       })
       expect(JSON.stringify(result)).not.toMatch(/Rate limit exceeded|retry in|Too Many Requests|secret-id/)
     }
-    expect(PAYMENT_FLOW_CANCELLATION_MESSAGES['rate-limited']).toEqual(expect.any(String))
-    expect(PAYMENT_FLOW_CANCELLATION_MESSAGES['rate-limited']).not.toMatch(/Rate limit exceeded|retry in 1 minute/)
   })
 
   it.each(HEADERS)('derives the wait from %s', async (_label, header, retryAfterMs) => {
@@ -214,7 +207,7 @@ describe('cancelPaymentFlow rate limiting', () => {
 
   it('keeps a lost response as the generic fallback rather than a rate limit', async () => {
     expect(await cancelPaymentFlow({ fetcher: vi.fn(async () => { throw new TypeError('network lost') }), billingApiUrl: BILLING, provider: 'stripe', confirmNoBitcoinSent: false }))
-      .toEqual({ cancelled: false, failure: 'unavailable', message: PAYMENT_FLOW_CANCELLATION_MESSAGES.unavailable })
+      .toEqual({ cancelled: false, failure: 'unavailable' })
   })
 })
 
@@ -236,14 +229,14 @@ describe('cancelPaymentFlow failure mapping', () => {
       confirmNoBitcoinSent: true,
     })
 
-    expect(result).toEqual({ cancelled: false, failure, message: PAYMENT_FLOW_CANCELLATION_MESSAGES[failure] })
+    expect(result).toEqual({ cancelled: false, failure })
     expect(JSON.stringify(result)).not.toContain('secret')
     expect(JSON.stringify(result)).not.toContain('cus_')
   })
 
   // The recognized 409 can surface after a stale cancellable display. Its fixed
   // copy must not assert ongoing reconciliation or promise later cancellation;
-  // asserted literally, never against the exported constant itself.
+  // asserted literally.
   it('maps the recognized 409 refusal to truthful fixed copy', async () => {
     const fetcher = fetcherReturning(problem(409, 'https://api.silentsuite.io/errors/payment_reconciliation_required', SENSITIVE))
 
@@ -252,8 +245,8 @@ describe('cancelPaymentFlow failure mapping', () => {
     expect(result).toEqual({
       cancelled: false,
       failure: 'payment-reconciliation-required',
-      message: 'This payment could not be cancelled. Contact support if cancellation remains blocked.',
     })
+    expect(messages.PaymentPanel['payment-reconciliation-required']).toBe('This payment could not be cancelled. Contact support if cancellation remains blocked.')
     expect(JSON.stringify(result)).not.toContain('secret')
     expect(requestOf(fetcher).init.body).toBe('{"confirmNoBitcoinSent":true}')
   })
@@ -269,7 +262,8 @@ describe('cancelPaymentFlow failure mapping', () => {
 
     const result = await cancelPaymentFlow({ fetcher, billingApiUrl: BILLING, provider: 'stripe', confirmNoBitcoinSent: false })
 
-    expect(result).toEqual({ cancelled: false, failure, message })
+    expect(result).toEqual({ cancelled: false, failure })
+    expect(messages.PaymentPanel[failure]).toBe(message)
     expect(JSON.stringify(result)).not.toContain('secret')
   })
 
@@ -279,7 +273,7 @@ describe('cancelPaymentFlow failure mapping', () => {
     const fetcher = fetcherReturning(problem(status, `https://api.silentsuite.io/errors/${slug}`, SENSITIVE))
 
     expect(await cancelPaymentFlow({ fetcher, billingApiUrl: BILLING, provider: 'stripe', confirmNoBitcoinSent: false }))
-      .toEqual({ cancelled: false, failure: 'unavailable', message: PAYMENT_FLOW_CANCELLATION_MESSAGES.unavailable })
+      .toEqual({ cancelled: false, failure: 'unavailable' })
   })
 
   it('accepts bare problem slugs as well as absolute problem type URLs', async () => {
@@ -289,7 +283,6 @@ describe('cancelPaymentFlow failure mapping', () => {
       .toEqual({
         cancelled: false,
         failure: 'payment-reconciliation-required',
-        message: PAYMENT_FLOW_CANCELLATION_MESSAGES['payment-reconciliation-required'],
       })
   })
 
@@ -308,7 +301,6 @@ describe('cancelPaymentFlow failure mapping', () => {
     expect(result).toEqual({
       cancelled: false,
       failure: 'unavailable',
-      message: PAYMENT_FLOW_CANCELLATION_MESSAGES.unavailable,
     })
   })
 
@@ -328,12 +320,11 @@ describe('cancelPaymentFlow failure mapping', () => {
     expect(result).toEqual({
       cancelled: false,
       failure: 'unavailable',
-      message: PAYMENT_FLOW_CANCELLATION_MESSAGES.unavailable,
     })
   })
 
   it('exposes the exact neutral bitcoin cancellation warning', () => {
-    expect(BITCOIN_CANCELLATION_WARNING).toBe(
+    expect(messages.PaymentPanel.warning).toBe(
       'Only cancel if you have not sent cryptocurrency for this payment. After cancelling, do not pay the previous QR code or address. '
       + 'A payment sent afterward cannot be credited automatically; contact support for manual review.',
     )

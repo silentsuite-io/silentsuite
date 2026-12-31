@@ -79,12 +79,6 @@ export function trialDaysLeft(trialEndsAtMs: number, nowMs: number): number {
 /** What ended, for wording only; access is never decided from it. */
 export type EndedHistory = 'trial' | 'subscription' | 'unpaid'
 
-export const ENDED_TITLES: Record<EndedHistory, string> = {
-  trial: 'Your free trial ended.',
-  subscription: 'Your subscription ended.',
-  unpaid: "You haven't finished paying.",
-}
-
 /** The offer to move to the Free plan, and whether the account's trial still runs. */
 export type FreeOffer = 'running' | 'ended'
 

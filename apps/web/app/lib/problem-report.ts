@@ -354,6 +354,13 @@ export function buildProblemReport(input: ReportInput): BuildResult {
   return { ok: true, payload, body }
 }
 
+/** The code the relay put on an accepted report, or an empty string. */
+export async function relayReference(response: Response): Promise<string> {
+  const answer: unknown = await response.json().catch(() => null)
+  const reference = (answer as { reference?: unknown } | null)?.reference
+  return typeof reference === 'string' && /^[2-9A-Z]{3}-[2-9A-Z]{3}$/.test(reference) ? reference : ''
+}
+
 /** Plain-text report for Copy and the email body. */
 export function formatReportText(payload: ProblemReportPayload): string {
   const lines = [

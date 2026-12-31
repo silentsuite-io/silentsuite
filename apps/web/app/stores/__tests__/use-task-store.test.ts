@@ -314,7 +314,7 @@ describe('useTaskStore', () => {
   const temporalLines = (content: string) => content.split('\r\n').filter((line) => line.startsWith('DTSTART') || line.startsWith('DUE'))
 
   /** A task another client wrote with zoned DTSTART and DUE, hydrated the way sync does. */
-  function hydrateZonedTask() {
+  function hydrateZonedTask(dates = [startLine, dueLine]) {
     const synced = deserializeTask([
       'BEGIN:VCALENDAR',
       'VERSION:2.0',
@@ -322,8 +322,7 @@ describe('useTaskStore', () => {
       'BEGIN:VTODO',
       'UID:synced-zoned-task',
       'SUMMARY:Zoned task',
-      startLine,
-      dueLine,
+      ...dates,
       'STATUS:NEEDS-ACTION',
       'END:VTODO',
       'END:VCALENDAR',
@@ -337,6 +336,27 @@ describe('useTaskStore', () => {
     useTaskStore.setState({ tasks: [{ ...synced, id: 'synced-item', listId: 'tasks-1' }] })
     return { updateItem, savedContent: (call: number) => updateItem.mock.calls[call]![2] }
   }
+
+  it('advances one occurrence and undo restores the date, count and progress', async () => {
+    const { savedContent } = hydrateZonedTask(['DUE;VALUE=DATE:20261229', 'RRULE:FREQ=WEEKLY;COUNT=2', 'PERCENT-COMPLETE:35'])
+    const onUndo = vi.fn()
+    await useTaskStore.getState().toggleComplete('synced-item', { onUndo })
+    expect(savedContent(0)).toContain('DUE;VALUE=DATE:20270105')
+    expect(savedContent(0)).toContain('STATUS:NEEDS-ACTION')
+    expect(savedContent(0)).toContain('COUNT=1')
+    await onUndo.mock.calls[0]![0]()
+    expect(savedContent(1)).toContain('DUE;VALUE=DATE:20261229')
+    expect(savedContent(1)).toContain('COUNT=2')
+    expect(savedContent(1)).toContain('PERCENT-COMPLETE:35')
+  })
+
+  it('requires explicit consent before closing a series with additional dates', async () => {
+    const { updateItem, savedContent } = hydrateZonedTask(['DUE;VALUE=DATE:20261229', 'RDATE;VALUE=DATE:20270105'])
+    await useTaskStore.getState().toggleComplete('synced-item')
+    expect(updateItem).not.toHaveBeenCalled()
+    await useTaskStore.getState().toggleComplete('synced-item', { confirmEnd: () => true })
+    expect(savedContent(0)).toContain('STATUS:COMPLETED')
+  })
 
   it('an explicit due date pick replaces the zoned DUE with the picked local day and keeps DTSTART (#66)', async () => {
     const { savedContent } = hydrateZonedTask()
