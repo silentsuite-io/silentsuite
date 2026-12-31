@@ -1,7 +1,7 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -10,8 +10,9 @@ import { Button, Input } from '@silentsuite/ui'
 import { isMfaLoginCancelled } from '@/app/lib/mfa'
 
 type SignupTranslator = ReturnType<typeof useTranslations<'SignupSteps'>>
+type PaymentTranslator = ReturnType<typeof useTranslations<'SignupPayment'>>
 
-const accountSchema = (t: SignupTranslator) => z
+const accountSchema = (t: SignupTranslator, p: PaymentTranslator) => z
   .object({
     password: z
       .string()
@@ -22,7 +23,7 @@ const accountSchema = (t: SignupTranslator) => z
     confirmPassword: z.string(),
   })
   .refine((data) => data.password === data.confirmPassword, {
-    message: 'Passwords do not match',
+    message: p('passwordMismatch'),
     path: ['confirmPassword'],
   })
 
@@ -99,7 +100,8 @@ export function StepCreatePaidAccount({
   planNext?: boolean
 }) {
   const t = useTranslations('SignupSteps')
-  const paidAccountSchema = useMemo(() => accountSchema(t), [t])
+  const p = useTranslations('SignupPayment')
+  const paidAccountSchema = useMemo(() => accountSchema(t, p), [t, p])
   const passwordOnly = continuation === 'verified-no-card' || accountReady
   const [acknowledged, setAcknowledged] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(initialError ?? null)
@@ -120,32 +122,30 @@ export function StepCreatePaidAccount({
   })
   const password = watch('password', '')
 
+  const emailText = { b: (chunks: ReactNode) => <span className="font-medium text-[rgb(var(--foreground))]">{chunks}</span>, email }
+
   function submitLabel() {
     if (continuation === 'verified-no-card') {
       if (isSubmitting) return t('loading')
       if (planNext) return t('continue')
       if (free) return t('create')
-      return premiumUpfront ? 'Continue to payment methods' : 'Continue to trial options'
+      return p(premiumUpfront ? 'toMethods' : 'toTrials')
     }
-    if (accountReady) return isSubmitting ? 'Signing in...' : 'Sign in and continue'
-    return isSubmitting ? 'Creating account...' : 'Create account and continue'
+    if (accountReady) return p(isSubmitting ? 'signingIn' : 'signInContinue')
+    return p(isSubmitting ? 'creating' : 'createContinue')
   }
 
   return (
     <div className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300 motion-reduce:animate-none">
       <div className="space-y-2 text-center">
         <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">
-          {continuation === 'verified-no-card' ? t('choosePassword') : accountReady ? 'Enter your password' : 'Create your account'}
+          {continuation === 'verified-no-card' ? t('choosePassword') : p(accountReady ? 'enterPassword' : 'createAccount')}
         </h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {continuation === 'verified-no-card'
             ? free !== false || premiumUpfront ? t('verified', { email })
-              : <>Your email is verified. Choose a password, then select a trial or payment option for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span>.</>
-            : accountReady
-            ? <>Your account is already created. Enter the password you chose for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span> to continue.</>
-            : continuation === 'payment-return'
-            ? <>Choose the password for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span>. Billing must confirm the original payment before access is activated.</>
-            : <>Payment is confirmed. Choose the password for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span>.</>}
+              : p.rich('verifiedChoose', emailText)
+            : p.rich(accountReady ? 'alreadyCreated' : continuation === 'payment-return' ? 'returnChoose' : 'confirmedChoose', emailText)}
         </p>
       </div>
 
@@ -165,7 +165,7 @@ export function StepCreatePaidAccount({
         }
       })} className="space-y-4">
         {!free && <div className="space-y-2 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-sm">
-          <p className="text-[rgb(var(--muted))]">Account email</p>
+          <p className="text-[rgb(var(--muted))]">{p('accountEmail')}</p>
           <p className="font-medium text-[rgb(var(--foreground))]">{email}</p>
         </div>}
 
@@ -195,7 +195,7 @@ export function StepCreatePaidAccount({
             </button>
           </div>
           <p id="paid-signup-password-hint" className="text-xs text-[rgb(var(--muted))]">
-            {free ? t('store') : <>We can&apos;t reset this password. If you lose it, your data can&apos;t be recovered. Store it in a password manager.</>}
+            {free ? t('store') : p('passwordHint')}
           </p>
           {errors.password && <p id="paid-signup-password-error" role="alert" className="text-xs text-red-400">{errors.password.message}</p>}
           <PasswordStrength password={password} t={t} />
@@ -203,7 +203,7 @@ export function StepCreatePaidAccount({
 
         {!passwordOnly && <div className="space-y-2">
           <label htmlFor="paid-signup-confirm-password" className="block text-sm font-medium text-[rgb(var(--foreground))]/80">
-            Confirm password
+            {p('confirmPassword')}
           </label>
           <Input
             id="paid-signup-confirm-password"

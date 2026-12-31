@@ -3,8 +3,9 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js'
 import { loadStripe } from '@stripe/stripe-js/pure'
-import type { Stripe, Appearance } from '@stripe/stripe-js'
+import type { Stripe, Appearance, StripeElementLocale } from '@stripe/stripe-js'
 import { useTheme } from 'next-themes'
+import { useLocale, useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { paymentReturnUrl } from '@/app/lib/signup-return'
@@ -53,6 +54,7 @@ interface PaymentFormProps {
 }
 
 function PaymentFormInner({ onSuccess, onError, submitLabel, mode, selectedInterval, returnPath, onProcessingChange }: Omit<PaymentFormProps, 'clientSecret'>) {
+  const t = useTranslations('SignupPayment')
   const stripe = useStripe()
   const elements = useElements()
   const [loading, setLoading] = useState(false)
@@ -63,12 +65,12 @@ function PaymentFormInner({ onSuccess, onError, submitLabel, mode, selectedInter
   useEffect(() => {
     if (ready) return
     const timer = window.setTimeout(() => {
-      const msg = 'Payment form is taking longer than expected. Please refresh and try again.'
+      const msg = t('formSlow')
       setError(msg)
       onError?.(msg)
     }, 15_000)
     return () => window.clearTimeout(timer)
-  }, [onError, ready])
+  }, [onError, ready, t])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -105,7 +107,7 @@ function PaymentFormInner({ onSuccess, onError, submitLabel, mode, selectedInter
         result = await stripe.confirmPayment({ elements, confirmParams, redirect: 'if_required' })
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Payment failed'
+      const msg = err instanceof Error ? err.message : t('paymentFailed')
       setError(msg)
       onError?.(msg)
       setLoading(false)
@@ -113,7 +115,7 @@ function PaymentFormInner({ onSuccess, onError, submitLabel, mode, selectedInter
     }
 
     if (result.error) {
-      const msg = result.error.message ?? 'Payment failed'
+      const msg = result.error.message ?? t('paymentFailed')
       setError(msg)
       onError?.(msg)
       setLoading(false)
@@ -131,7 +133,7 @@ function PaymentFormInner({ onSuccess, onError, submitLabel, mode, selectedInter
       {!ready && !error && (
         <div className="flex flex-col items-center justify-center py-6">
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
-          <p className="mt-2 text-xs text-slate-500">Loading payment form...</p>
+          <p className="mt-2 text-xs text-slate-500">{t('loadingForm')}</p>
         </div>
       )}
       <div className={ready ? '' : 'min-h-[180px] opacity-0 pointer-events-none'}>
@@ -151,7 +153,7 @@ function PaymentFormInner({ onSuccess, onError, submitLabel, mode, selectedInter
       {error && <p className="text-sm text-red-400">{error}</p>}
       {ready && (
         <Button type="submit" disabled={!stripe || loading} className="w-full">
-          {loading ? 'Processing...' : (submitLabel ?? 'Confirm payment')}
+          {loading ? t('processing') : (submitLabel ?? t('confirmPayment'))}
         </Button>
       )}
     </form>
@@ -159,8 +161,10 @@ function PaymentFormInner({ onSuccess, onError, submitLabel, mode, selectedInter
 }
 
 export default function StripePaymentForm(props: PaymentFormProps) {
+  const t = useTranslations('SignupPayment')
+  const locale = useLocale() as StripeElementLocale
   const [stripeInstance, setStripeInstance] = useState<Stripe | null>(null)
-  const [stripeError, setStripeError] = useState<string | null>(null)
+  const [stripeError, setStripeError] = useState<'notConfigured' | 'loadFailed' | null>(null)
   const [loading, setLoading] = useState(true)
   const { resolvedTheme } = useTheme()
   const [themeReady, setThemeReady] = useState(false)
@@ -182,28 +186,29 @@ export default function StripePaymentForm(props: PaymentFormProps) {
 
   useEffect(() => {
     if (!STRIPE_KEY) {
-      setStripeError('Payment system not configured. Please contact support.')
+      setStripeError('notConfigured')
       setLoading(false)
       return
     }
-    loadStripe(STRIPE_KEY).then((s) => {
+    // Stripe's own fields and error messages follow the app language, not the browser's.
+    loadStripe(STRIPE_KEY, { locale }).then((s) => {
       if (s) {
         setStripeInstance(s)
       } else {
-        setStripeError('Failed to load payment system. Please refresh and try again.')
+        setStripeError('loadFailed')
       }
       setLoading(false)
     }).catch(() => {
-      setStripeError('Failed to load payment system. Please refresh and try again.')
+      setStripeError('loadFailed')
       setLoading(false)
     })
-  }, [])
+  }, [locale])
 
   if (loading) {
     return (
       <div className="flex flex-col items-center justify-center py-8">
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
-        <p className="mt-3 text-sm text-slate-400">Connecting to payment system...</p>
+        <p className="mt-3 text-sm text-slate-400">{t('connecting')}</p>
       </div>
     )
   }
@@ -211,8 +216,8 @@ export default function StripePaymentForm(props: PaymentFormProps) {
   if (stripeError) {
     return (
       <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-4 text-center">
-        <p className="text-sm text-red-400">{stripeError}</p>
-        <p className="mt-1 text-xs text-slate-500">Error code: STRIPE_INIT</p>
+        <p className="text-sm text-red-400">{t(stripeError)}</p>
+        <p className="mt-1 text-xs text-slate-500">{t('errorCode', { code: 'STRIPE_INIT' })}</p>
       </div>
     )
   }
@@ -220,7 +225,7 @@ export default function StripePaymentForm(props: PaymentFormProps) {
   if (!stripeInstance) {
     return (
       <div className="rounded-lg border border-red-500/20 bg-red-500/5 p-4 text-center">
-        <p className="text-sm text-red-400">Payment system unavailable. Please refresh the page.</p>
+        <p className="text-sm text-red-400">{t('systemUnavailable')}</p>
       </div>
     )
   }
@@ -230,7 +235,7 @@ export default function StripePaymentForm(props: PaymentFormProps) {
     return (
       <div className="flex flex-col items-center justify-center py-8">
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-emerald-500 border-t-transparent" />
-        <p className="mt-3 text-sm text-slate-400">Preparing payment form...</p>
+        <p className="mt-3 text-sm text-slate-400">{t('preparingForm')}</p>
       </div>
     )
   }
