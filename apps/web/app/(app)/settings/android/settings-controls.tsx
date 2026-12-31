@@ -272,7 +272,15 @@ export function AndroidSettingsControls({ topic, plan }: {
       return next
     }
     try {
-      if (reread.current && (command.operation === 'readTransfers' || command.operation === 'exportData')) await reread.current
+      const pending = reread.current
+      if (pending && (command.operation === 'readTransfers' || command.operation === 'exportData')) {
+        // Android never answers a read that ends while the app is in the background, so the wait is short.
+        await Promise.race([pending, new Promise(resolve => setTimeout(resolve, 1000))])
+        if (reread.current === pending) {
+          reread.current = null
+          setRereading(false)
+        }
+      }
       if (command.operation === 'reviewWebAppData') {
         const page = await client.request(command)
         if (stillCurrent()) setWebData({ ...page, offset: command.args.offset })
@@ -406,19 +414,21 @@ export function AndroidSettingsControls({ topic, plan }: {
     ? transfers.offset : undefined
   useEffect(() => {
     const client = clientRef.current
-    if (!client || busy || rereading || incomplete === undefined || syncChanges === readSyncChanges.current) return
+    if (!client || busy || changing.current || rereading || incomplete === undefined || syncChanges === readSyncChanges.current) return
     // Android refuses a second read while one is open. A change during this one is read when it ends.
     const previous = readSyncChanges.current
     readSyncChanges.current = syncChanges
     const request = readSequence.current
     setRereading(true)
-    reread.current = client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
+    const pending: Promise<void> = client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
       if (clientRef.current === client && request === readSequence.current) setTransfers({ ...page, offset: incomplete })
       else readSyncChanges.current = previous
     }, () => {}).then(() => {
+      if (reread.current !== pending) return
       reread.current = null
       setRereading(false)
     })
+    reread.current = pending
   }, [busy, incomplete, rereading, syncChanges])
 
   // Android draws its own screens, so one choice sets both. The app's part works without Android.

@@ -640,6 +640,26 @@ describe('Android Settings', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
+  it('reads the list again after leaving the app during a reread, which Android never answers', async () => {
+    const state = installSlowTransfers()
+    await answer(state)
+    await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')
+    syncChanged()
+    await waitFor(() => expect(state.open).toHaveLength(1))
+    state.open.length = 0
+    fireEvent(window, new Event('focus'))
+    await waitFor(() => expect(state.reads).toBe(3), { timeout: 5000 })
+    await answer(state)
+    expect(await screen.findByText('ZIP unavailable. Missing Android sync for Tasks.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled()
+    // The abandoned read must not hold back the next change either.
+    state.ready.push('tasks')
+    syncChanged()
+    await answer(state)
+    expect(await screen.findByRole('button', { name: /ZIP/ })).toBeVisible()
+    expect(state).toMatchObject({ refused: 0, open: [] })
+  })
+
   it('withholds partial ZIPs and limits read-only collections to export', async () => {
     const bridge = installTransfers(['calendar'])
     expect(await screen.findByText('ZIP unavailable. Missing Android sync for Contacts, Tasks.')).toBeVisible()
