@@ -1,5 +1,7 @@
 'use client'
 
+import type { ReactNode } from 'react'
+import { useTranslations } from 'next-intl'
 import { useGuidePicker } from './GuidePicker'
 import { MICROSOFT_IMPORT_CLIENT_ID } from '@/app/lib/config'
 import ProviderImportButton, { type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
@@ -13,6 +15,12 @@ const LINK = 'text-emerald-500 hover:text-emerald-400'
 /** "Import from Microsoft": hidden unless the build has a Microsoft client ID (see ProviderImportButton). */
 export default function MicrosoftImportButton(props: Exclude<ProviderImportButtonProps, { kind: 'tasks' }>) {
   const picker = useGuidePicker()
+  const f = useTranslations('ImportForms')
+  const errors = useTranslations('ImportErrors')
+  const links = {
+    personal: (text: ReactNode) => <a href={MICROSOFT_PERSONAL_CONSENT_URL} target="_blank" rel="noopener noreferrer" className={LINK}>{text}</a>,
+    work: (text: ReactNode) => <a href={MICROSOFT_WORK_APPS_URL} target="_blank" rel="noopener noreferrer" className={LINK}>{text}</a>,
+  }
   const provider: ProviderDescriptor = {
     label: 'Microsoft',
     clientId: MICROSOFT_IMPORT_CLIENT_ID ?? '',
@@ -25,20 +33,8 @@ export default function MicrosoftImportButton(props: Exclude<ProviderImportButto
       return { loadCalendars: importer.loadMicrosoftCalendars, loadContacts: importer.loadMicrosoftContacts, cancel: importer.cancelMicrosoftImport }
     },
     knownErrors: ['MicrosoftAuthError', 'GraphApiError', 'MicrosoftImportError'],
-    failedMessage: 'The Microsoft import failed. Please try again.',
-    notice: picker ? picker.rich('microsoft', {
-      personal: text => <a href={MICROSOFT_PERSONAL_CONSENT_URL} target="_blank" rel="noopener noreferrer" className={LINK}>{text}</a>,
-      work: text => <a href={MICROSOFT_WORK_APPS_URL} target="_blank" rel="noopener noreferrer" className={LINK}>{text}</a>,
-    }) : (
-      <>
-        For Outlook.com and Microsoft 365. A work or school account may need your organization&apos;s administrator to approve SilentSuite first.
-        After the import, SilentSuite keeps no access to your Microsoft account. Microsoft still lists the permission until you remove it under{' '}
-        <a href={MICROSOFT_PERSONAL_CONSENT_URL} target="_blank" rel="noopener noreferrer" className={LINK}>app permissions</a>
-        {' '}(personal accounts) or{' '}
-        <a href={MICROSOFT_WORK_APPS_URL} target="_blank" rel="noopener noreferrer" className={LINK}>My Apps</a>
-        {' '}(work or school).
-      </>
-    ),
+    failedMessage: errors('microsoftFailed'),
+    notice: picker ? picker.rich('microsoft', links) : f.rich('microsoftAccess', links),
   }
   return <ProviderImportButton {...props} provider={provider} />
 }

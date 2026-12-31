@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ExternalLink } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
@@ -47,22 +48,24 @@ type BitcoinPaymentPanelProps = {
 
 export default function BitcoinPaymentPanel({
   session,
-  title = 'Bitcoin, Lightning and Monero',
-  description = 'Scan the QR code or copy the payment details. Access unlocks after BTCPay settlement confirms.',
-  settledMessage = 'Payment settled. Your access is active.',
+  title,
+  description,
+  settledMessage,
   onBack,
   onInvoiceInactive,
   onPaymentComplete,
   onCompletingChange,
-  externalCheckoutLabel = 'Open in BTCPay instead',
-  backLabel = 'Back to payment options',
+  externalCheckoutLabel,
+  backLabel,
   backDisabled = false,
   backHint,
 }: BitcoinPaymentPanelProps) {
+  const t = useTranslations('PaymentPanel')
+  const p = useTranslations('SignupPayment')
   const [paymentMethods, setPaymentMethods] = useState<CryptoPaymentMethod[]>([])
   const [selectedMethodId, setSelectedMethodId] = useState<string | null>(null)
   const [status, setStatus] = useState<'loading' | 'pending' | 'settled' | 'expired' | 'error'>('loading')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<'detailsFailed' | 'copyFailed' | null>(null)
   const [copied, setCopied] = useState(false)
   // A confirmed settlement completes exactly once. The callbacks live in refs, so a parent that
   // re-renders with new ones (it does when completion is reported) neither restarts polling nor
@@ -84,20 +87,20 @@ export default function BitcoinPaymentPanel({
           credentials: 'include',
           headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Invoice-Lookup-Token': session.lookupToken },
         })
-        if (!res.ok) throw new Error('Could not load cryptocurrency payment details.')
+        if (!res.ok) throw new Error('No payment details')
         const data = await res.json()
         if (cancelled) return
         const methods = Array.isArray(data.paymentMethods) ? data.paymentMethods as CryptoPaymentMethod[] : []
         if (!methods.some((method) => method.qrValue || method.paymentLink || method.address)) {
-          throw new Error('Could not load cryptocurrency payment details.')
+          throw new Error('No payment details')
         }
         methods.sort((a, b) => methodOrder(a.id) - methodOrder(b.id))
         setPaymentMethods(methods)
         setSelectedMethodId(methods[0]?.id ?? null)
         setStatus('pending')
-      } catch (err) {
+      } catch {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Could not load cryptocurrency payment details.')
+          setError('detailsFailed')
           setStatus('error')
         }
       }
@@ -117,7 +120,7 @@ export default function BitcoinPaymentPanel({
           credentials: 'include',
           headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Invoice-Lookup-Token': session.lookupToken },
         })
-        if (!res.ok) throw new Error('Could not check cryptocurrency payment status.')
+        if (!res.ok) throw new Error('No payment status')
         const data = await res.json()
         if (cancelled) return
         if (data.status === 'settled') {
@@ -157,7 +160,7 @@ export default function BitcoinPaymentPanel({
       setCopied(true)
       window.setTimeout(() => setCopied(false), 2500)
     } catch {
-      setError('Could not copy payment details. Please copy them manually.')
+      setError('copyFailed')
     }
   }
 
@@ -174,7 +177,7 @@ export default function BitcoinPaymentPanel({
       className="inline-flex items-center gap-1.5 text-sm font-medium text-[rgb(var(--muted))] transition-colors hover:text-[rgb(var(--foreground))] disabled:opacity-50"
     >
       <ArrowLeft className="h-4 w-4" />
-      {backLabel}
+      {backLabel ?? t('back')}
     </button>
   )
 
@@ -183,23 +186,23 @@ export default function BitcoinPaymentPanel({
       <div>{backButton}</div>
 
       <div className="space-y-2 text-center">
-        <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">{title}</h2>
-        <p className="text-sm text-[rgb(var(--muted))]">{description}</p>
+        <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">{title ?? p('crypto')}</h2>
+        <p className="text-sm text-[rgb(var(--muted))]">{description ?? t('scan')}</p>
       </div>
 
       {status === 'settled' ? (
         <div className="rounded-lg border border-success-500/30 bg-success-500/10 p-4 text-center text-sm text-success-700 dark:text-success-300">
-          {settledMessage}
+          {settledMessage ?? t('settledActive')}
         </div>
       ) : status === 'expired' ? (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-700 dark:text-amber-200">
-          This cryptocurrency invoice is no longer payable. Go back and start a new cryptocurrency invoice.
+          {t('unpayable')}
         </div>
       ) : status === 'error' ? (
         <div className="space-y-3 rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-400">
-          <p>{error ?? 'Could not load cryptocurrency payment details.'}</p>
+          <p>{p(error ?? 'detailsFailed')}</p>
           <a href={session.checkoutUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-red-500/30 bg-transparent px-4 py-2 text-sm font-medium text-red-700 shadow-sm transition-colors hover:bg-red-500/10 dark:text-red-200">
-            {externalCheckoutLabel}<ExternalLink className="h-3.5 w-3.5" />
+            {externalCheckoutLabel ?? p('openBtcpay')}<ExternalLink className="h-3.5 w-3.5" />
           </a>
         </div>
       ) : selectedMethod && qrValue ? (
@@ -229,23 +232,26 @@ export default function BitcoinPaymentPanel({
           <div className="space-y-2 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-left">
             {selectedMethod.amountDue && (
               <p className="text-sm text-[rgb(var(--foreground))]">
-                Amount due: <span className="font-medium">{selectedMethod.amountDue} {selectedMethod.cryptoCode ?? (selectedMethod.id === 'XMR-CHAIN' ? 'XMR' : ['BTC', 'BTC-CHAIN', 'BTC-LN'].includes(selectedMethod.id) ? 'BTC' : '')}</span>
+                {p.rich('amountDue', {
+                  amount: `${selectedMethod.amountDue} ${selectedMethod.cryptoCode ?? (selectedMethod.id === 'XMR-CHAIN' ? 'XMR' : ['BTC', 'BTC-CHAIN', 'BTC-LN'].includes(selectedMethod.id) ? 'BTC' : '')}`,
+                  b: (chunks) => <span className="font-medium">{chunks}</span>,
+                })}
               </p>
             )}
             <p className="break-all text-xs text-[rgb(var(--muted))]">{selectedMethod.address ?? qrValue}</p>
             <button type="button" onClick={handleCopyPaymentDetails} className="text-xs font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300">
-              {copied ? 'Copied to clipboard' : 'Copy payment details'}
+              {copied ? p('copied') : p('copy')}
             </button>
           </div>
 
           <a href={session.checkoutUrl} target="_blank" rel="noreferrer" className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-md border border-navy-300 bg-transparent px-4 py-2 text-sm font-medium shadow-sm transition-colors hover:bg-[rgb(var(--muted))]/20">
-            {externalCheckoutLabel}<ExternalLink className="h-3.5 w-3.5" />
+            {externalCheckoutLabel ?? p('openBtcpay')}<ExternalLink className="h-3.5 w-3.5" />
           </a>
         </div>
       ) : (
         <div className="flex flex-col items-center justify-center py-8">
           <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
-          <p className="mt-3 text-sm text-[rgb(var(--muted))]">Loading cryptocurrency payment details...</p>
+          <p className="mt-3 text-sm text-[rgb(var(--muted))]">{p('detailsLoading')}</p>
         </div>
       )}
 

@@ -1,5 +1,6 @@
 'use client'
 
+import { useTranslations } from 'next-intl'
 import { useGuidePicker } from './GuidePicker'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useCallback, useRef, useState } from 'react'
@@ -15,6 +16,8 @@ interface FileDropZoneProps {
 
 export default function FileDropZone({ accept, onFiles, multiple = true, disabled = false }: FileDropZoneProps) {
   const picker = useGuidePicker()
+  const text = useTranslations('GuidePicker')
+  const f = useTranslations('ImportForms')
   const [isDragOver, setIsDragOver] = useState(false)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
@@ -76,10 +79,10 @@ export default function FileDropZone({ accept, onFiles, multiple = true, disable
         />
         <div className="text-center">
           <p className="text-sm font-medium text-[rgb(var(--foreground))]">
-            {picker?.('choose') ?? (isIOSStore ? 'Choose files' : 'Drop files here or click to browse')}
+            {picker || isIOSStore ? text('choose') : f('drop')}
           </p>
           <p className="mt-1 text-xs text-[rgb(var(--muted))]">
-            {!picker && 'Accepted: '}{acceptExtensions}
+            {picker ? acceptExtensions : f('accepted', { types: acceptExtensions })}
           </p>
         </div>
       </button>

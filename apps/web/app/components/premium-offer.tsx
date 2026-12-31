@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { Check, ChevronDown, ChevronRight, Crown, X } from 'lucide-react'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { partnerBonusCopy, wholeEuros } from '@/app/lib/annual-offer-presentation'
+import { wholeEuros } from '@/app/lib/annual-offer-presentation'
 import { fetchAuthenticatedAccountOffer } from '@/app/lib/billing-v2'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { isAndroidOwnServer } from '@/app/lib/android-server-transport'
@@ -40,6 +40,8 @@ export function PremiumBenefits({ benefits = BENEFITS }: {
 /** Price from this account's own offer, so nothing is shown that Billing did not quote. */
 function PremiumPrice({ showBonus = false }: { showBonus?: boolean }) {
   const t = useTranslations('Premium')
+  const panel = useTranslations('PaymentPanel')
+  const locale = useLocale()
   const [quote, setQuote] = useState<{ price: string; partner?: string } | null>(null)
   useEffect(() => {
     let live = true
@@ -47,13 +49,13 @@ function PremiumPrice({ showBonus = false }: { showBonus?: boolean }) {
       fetcher: (input, init) => fetch(input, { ...init, credentials: 'include' }),
       billingApiUrl: BILLING_API_URL,
     }).then(({ offer: { offer, partnerBonus } }) => {
-      if (live) setQuote({ price: wholeEuros(offer.monthlyEquivalentMinor, offer.currency), partner: partnerBonus?.partner })
+      if (live) setQuote({ price: wholeEuros(offer.monthlyEquivalentMinor, offer.currency, locale), partner: partnerBonus?.partner })
     }, () => { /* No price here; the checkout shows it. */ })
     return () => { live = false }
-  }, [])
+  }, [locale])
   return <>
     <p className="mt-1 min-h-5 text-sm text-[rgb(var(--primary-text))]">{quote && t('price', { price: quote.price })}</p>
-    {showBonus && quote?.partner && <p className="mt-3 break-words rounded-lg bg-emerald-500/15 p-3 text-sm font-semibold text-[rgb(var(--primary-text))]">{partnerBonusCopy(quote.partner)}</p>}
+    {showBonus && quote?.partner && <p className="mt-3 break-words rounded-lg bg-emerald-500/15 p-3 text-sm font-semibold text-[rgb(var(--primary-text))]">{panel('partner', { partner: quote.partner })}</p>}
   </>
 }
 

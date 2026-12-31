@@ -3,7 +3,7 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { useTranslations } from 'next-intl'
 
-// Standalone import controls also render outside an intl provider.
+// Null outside the guide: Settings > Import keeps its own, longer wording (ImportForms).
 const PickerContext = createContext<ReturnType<typeof useTranslations<'GuidePicker'>> | null>(null)
 
 export function GuidePicker({ children }: { children: ReactNode }) {

@@ -12,10 +12,6 @@ export interface TrialCountdown {
   trialEndsAt: string
 }
 
-export function formatDaysLeft(days: number): string {
-  return `${days} day${days === 1 ? '' : 's'} left`
-}
-
 /**
  * Client-clock countdown for a running seven-day no-card trial. It only holds timers: at the
  * next day boundary it re-renders, and at the end instant it hides itself and claims the

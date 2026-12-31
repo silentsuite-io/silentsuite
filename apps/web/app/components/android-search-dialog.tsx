@@ -7,6 +7,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { X } from 'lucide-react'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { useTimeFormat } from '@/app/hooks/use-time-format'
 import { useUserTimezone } from '@/app/hooks/use-user-timezone'
 import { usePublicHolidays } from '@/app/lib/use-public-holidays'
 import { formatSearchResultDate, matchingHolidays, toSearchResults } from '@/app/(app)/calendar/lib/search-results'
@@ -45,7 +46,7 @@ function useMatches(scope: Scope, available: Available, text: string) {
   const locale = useLocale()
   const zone = useUserTimezone()
   const dateFormat = usePreferencesStore(s => s.dateFormat)
-  const timeFormat = usePreferencesStore(s => s.timeFormat)
+  const timeFormat = useTimeFormat()
   const query = foldForSearch(text.trim())
   if (!query) return []
   const include = (page: SearchPage) => available[page] && (scope === 'all' || scope === page)

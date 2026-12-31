@@ -3,7 +3,9 @@ import { readNote } from '../../lib/outbound-caldav/notes'
 
 const MAX_BYTES = 512 * 1024
 export type MarkdownFile = { file: File; path: string; title: string; modified: number; offset: number }
-export type Exclusion = { path: string; reason: string }
+/** Keys of the ImportNotes texts. */
+export type ExclusionReason = 'hidden' | 'notMarkdown' | 'over' | 'unreadable' | 'exists' | 'ambiguous' | 'changedUpload' | 'fileChanged' | 'unsaved'
+export type Exclusion = { path: string; reason: ExclusionReason }
 
 async function text(file: File) {
   const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer())
@@ -33,9 +35,9 @@ export async function scanMarkdown(files: File[], restore: boolean, current: () 
     if (!current()) throw new Error('Selection changed')
     const parts = (file.webkitRelativePath || file.name).split('/')
     const path = parts.slice(parts.length > 1 ? 1 : 0).join('/')
-    const reason = path.split('/').some(p => p.startsWith('.')) ? 'Hidden'
-      : !/\.md$/i.test(path) ? 'Not Markdown'
-      : file.size > MAX_BYTES ? 'Over 512 KiB' : null
+    const reason = path.split('/').some(p => p.startsWith('.')) ? 'hidden'
+      : !/\.md$/i.test(path) ? 'notMarkdown'
+      : file.size > MAX_BYTES ? 'over' : null
     if (reason) {
       excluded.push({ path, reason })
       continue
@@ -49,7 +51,7 @@ export async function scanMarkdown(files: File[], restore: boolean, current: () 
         modified: saved?.mtime ?? (Number.isFinite(file.lastModified) ? file.lastModified : Date.now()),
         offset: saved?.offset ?? 0 })
     } catch {
-      excluded.push({ path, reason: 'Unreadable or invalid UTF-8' })
+      excluded.push({ path, reason: 'unreadable' })
     }
   }
   return { rows, excluded, headers }
