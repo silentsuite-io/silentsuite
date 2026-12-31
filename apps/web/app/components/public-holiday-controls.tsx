@@ -222,6 +222,7 @@ export function PublicHolidayControls({ idPrefix, describedBy }: {
   }
 
   const selectClassName = 'min-h-12 w-full min-w-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500'
+  const countryButtonClassName = 'min-h-12 w-full min-w-0 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500'
   const labelClassName = 'block text-sm font-semibold leading-5 text-[rgb(var(--foreground))]'
 
   return (
@@ -242,7 +243,7 @@ export function PublicHolidayControls({ idPrefix, describedBy }: {
             title={selected.name}
             onClick={() => (open && !closing ? closeList(false) : openList())}
             onKeyDown={onButtonKeyDown}
-            className={`${selectClassName} flex w-full items-center gap-1.5 sm:gap-2.5 text-start transition-[border-color,box-shadow,transform] duration-150 motion-reduce:transition-none active:scale-[.995] max-w-none`}
+            className={`${countryButtonClassName} flex w-full items-center gap-1.5 sm:gap-2.5 text-start transition-[border-color,box-shadow,transform] duration-150 motion-reduce:transition-none active:scale-[.995] max-w-none`}
           >
             <span key={selected.code || 'none'} className="holiday-country-value flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2.5">
               {selected.code ? (
