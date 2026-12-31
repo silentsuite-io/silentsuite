@@ -1290,7 +1290,7 @@ class SiblingRoutesRuntimeTest {
         f.addPhone(x, "5550152")
         val uploads = f.itemUploadRequests().size
         val lists = f.itemListRequests().size
-        f.syncOk(native, c, "run 1")
+        c.expect(SyncManager.ProviderOutcome.FAILURE, f.sync(native), "run 1: the divergent deletion is unresolved")
         c.expect(uploads, f.itemUploadRequests().size, "held rows are not uploaded in the recovery run")
         c.check(f.itemListRequests().size > lists) { "a held row makes the run list items" }
         c.expect(original, f.serverContent("held-h"), "the original item is untouched in run 1")
@@ -1302,20 +1302,16 @@ class SiblingRoutesRuntimeTest {
         c.check("held-x" in f.liveUids(native) && f.dirty(x) && f.phones(x).contains("5550152")) {
             "a held row whose item was deleted on the server keeps its local edit"
         }
-        f.syncOk(native, c, "run 2")
+        c.expect(SyncManager.ProviderOutcome.FAILURE, f.sync(native), "run 2: the divergent deletion is unresolved")
         val final = f.serverContent("held-h")
         c.check(final.contains("5550151")) { "the held edit reaches the original item" }
         c.expect(listOf("Family"), serverCategories(final), "the held row uploads its recovered labels")
         c.expect(heldItem, f.rawString(h, ContactsContract.RawContacts.SOURCE_ID), "the held row stays bound to its original item")
         c.check(!f.dirty(h) && f.certifiedLike(h, ref)) { "the held row is clean and certified after run 2" }
         val itemsAfter = f.liveServerItems()
-        val added = itemsAfter.toMutableList().also { list -> itemsBefore.forEach { list.remove(it) } }
-        val releasedFile = f.rawString(x, ContactsContract.RawContacts.SOURCE_ID)
-        c.check(added.size <= 1 && added.all { releasedFile != null && it.startsWith("$releasedFile ") }) {
-            "at most one new item, and only for the row released after its server deletion: $added"
-        }
-        c.expect(1, itemsAfter.count { it.endsWith(" held-h") }, "exactly one server item carries the held contact")
-        c.check(!f.dirty(x) && f.certifiedLike(x, ref)) { "the released row's edit uploads and certifies it" }
+        c.expect(itemsBefore, itemsAfter, "no deleted item is revived or duplicated")
+        c.check(f.serverDeleted("held-x")) { "the server deletion remains intact" }
+        c.check(f.dirty(x) && f.phones(x).contains("5550152")) { "the conflicting edit stays pending" }
     }
 
     /**
@@ -1741,16 +1737,15 @@ class SiblingRoutesRuntimeTest {
         hold.awaitArrival()
         f.addPhone(f.rawId(native, "e"), "5550107")
         hold.release()
-        assertEquals(success, f.join(run))
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, f.join(run))
         assertTrue("a native edit made during the listing outlives the server's deletion",
             f.liveUids(native).contains("e"))
         assertTrue(f.phones(f.rawId(native, "e")).contains("5550107"))
         assertTrue(f.dirty(f.rawId(native, "e")))
-        // Local wins: the next run uploads the edited row again.
-        assertEquals(success, f.sync(native))
-        assertTrue(f.liveUids(native).contains("e"))
-        assertFalse(f.serverDeleted("e"))
-        assertTrue(f.serverContent("e").contains("5550107"))
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, f.sync(native))
+        assertTrue(f.phones(f.rawId(native, "e")).contains("5550107"))
+        assertTrue(f.serverDeleted("e"))
+        assertTrue(f.slot(native)?.isNotEmpty() != true)
     }
 
     @Test
@@ -1834,22 +1829,15 @@ class SiblingRoutesRuntimeTest {
             hold.awaitArrival()
             f.retitleGroup(f.groupId(native, "h"), "Local title")
             hold.release()
-            assertEquals(success, f.join(run))
-            assertEquals("a group edited during the listing keeps the server's members",
-                setOf("a", "b"), f.members(native, f.groupId(native, "h")))
-            assertEquals("Local title", f.groupTitle(f.groupId(native, "h")))
-            assertTrue(f.groupDirty(f.groupId(native, "h")))
-            // Next run: the cursor equals the cached collection token, so the fetch is skipped.
-            f.fake.requests.clear()
-            assertEquals(success, f.sync(native))
-            assertTrue(f.serverContent("h").contains("urn:uuid:b"))
-            assertTrue(f.serverContent("h").contains("Local title"))
-            assertEquals(setOf("a", "b"), f.members(native, f.groupId(native, "h")))
-            f.recache()
-            f.fake.requests.clear()
-            assertEquals(success, f.sync(native))
-            assertEquals(setOf("a", "b"), f.members(native, f.groupId(native, "h")))
-            assertEquals("Local title", f.groupTitle(f.groupId(native, "h")))
+            repeat(2) { attempt ->
+                val outcome = if (attempt == 0) f.join(run) else f.sync(native)
+                assertEquals(SyncManager.ProviderOutcome.FAILURE, outcome)
+                assertEquals(setOf("a"), f.members(native, f.groupId(native, "h")))
+                assertEquals("Local title", f.groupTitle(f.groupId(native, "h")))
+                assertTrue(f.groupDirty(f.groupId(native, "h")))
+                assertTrue(f.serverContent("h").contains("urn:uuid:b"))
+                assertFalse(f.serverContent("h").contains("Local title"))
+            }
         }
     }
 
@@ -2015,22 +2003,16 @@ class SiblingRoutesRuntimeTest {
             f.recache()
             f.clearSlot(native)
             f.fake.requests.clear()  // boundary: only the replay's requests count
-            assertEquals(success, f.sync(native))
-            assertTrue("a replay never uploads a server-known group before its server members are merged",
-                f.serverContent("h").contains("urn:uuid:b"))
-            assertEquals(setOf("a", "b"), f.members(native, f.groupId(native, "h")))
-            assertTrue(f.groupDirty(f.groupId(native, "h")))
-            assertTrue(f.slot(native)?.isNotEmpty() == true)
-            // The next run uploads the merged list.
-            f.fake.requests.clear()
-            assertEquals(success, f.sync(native))
-            assertTrue(f.serverContent("h").contains("urn:uuid:a"))
-            assertTrue(f.serverContent("h").contains("urn:uuid:b"))
-            assertFalse(f.groupDirty(f.groupId(native, "h")))
-            f.recache()
-            f.fake.requests.clear()
-            assertEquals(success, f.sync(native))
-            assertEquals(setOf("a", "b"), f.members(native, f.groupId(native, "h")))
+            repeat(2) {
+                assertEquals(SyncManager.ProviderOutcome.FAILURE, f.sync(native))
+                assertTrue(f.itemUploadRequests().isEmpty())
+                assertTrue(f.serverContent("h").contains("urn:uuid:a"))
+                assertTrue(f.serverContent("h").contains("urn:uuid:b"))
+                assertEquals(setOf("a"), f.members(native, h))
+                assertTrue(f.groupDirty(h))
+                assertEquals(null, f.groupFileNameAndETag(h).second)
+                assertTrue(f.slot(native)?.isNotEmpty() != true)
+            }
         }
         contactAndGroupEditsMadeDuringUploadStayQueued()
         calendarEditMadeDuringUploadStaysQueued()
@@ -2324,12 +2306,14 @@ class SiblingRoutesRuntimeTest {
         hold.awaitArrival()
         f.addPhone(f.rawId(native, "f"), "5550104")
         hold.release()
-        assertEquals(success, f.join(run))
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, f.join(run))
         assertTrue("a native edit made during the listing is kept",
             f.phones(f.rawId(native, "f")).contains("5550104"))
         assertTrue(f.dirty(f.rawId(native, "f")))
-        assertEquals(success, f.sync(native))
-        assertTrue(f.serverContent("f").contains("5550104"))
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, f.sync(native))
+        assertTrue(f.phones(f.rawId(native, "f")).contains("5550104"))
+        assertTrue(f.serverContent("f").contains("Person f renamed elsewhere"))
+        assertFalse(f.serverContent("f").contains("5550104"))
         // #934 addition, in its own book after the original assertions above.
         runCategoryScenarios(
             "S3 dirty cache-miss hold, listing and release" to { c: CategoryChecks -> cacheMissHoldsThenRecovers(f, c) },
