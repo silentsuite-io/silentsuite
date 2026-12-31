@@ -128,6 +128,8 @@ export function AndroidSettingsControls({ topic, plan }: {
   const [transfers, setTransfers] = useState<(AndroidSettingsResult<'readTransfers'> & { offset: number }) | null>(null)
   const [syncChanges, setSyncChanges] = useState(0)
   const readSyncChanges = useRef(0)
+  const [rereading, setRereading] = useState(false)
+  const reread = useRef<Promise<void> | null>(null)
   const notes = useTranslations('AndroidNotes')
   const tNotifications = useTranslations('Notifications')
   const hapticChoice = usePreferencesStore(s => s.hapticFeedback)
@@ -270,6 +272,7 @@ export function AndroidSettingsControls({ topic, plan }: {
       return next
     }
     try {
+      if (reread.current && (command.operation === 'readTransfers' || command.operation === 'exportData')) await reread.current
       if (command.operation === 'reviewWebAppData') {
         const page = await client.request(command)
         if (stillCurrent()) setWebData({ ...page, offset: command.args.offset })
@@ -403,16 +406,20 @@ export function AndroidSettingsControls({ topic, plan }: {
     ? transfers.offset : undefined
   useEffect(() => {
     const client = clientRef.current
-    if (!client || busy || incomplete === undefined || syncChanges === readSyncChanges.current) return
-    let current = true
+    if (!client || busy || rereading || incomplete === undefined || syncChanges === readSyncChanges.current) return
+    // Android refuses a second read while one is open. A change during this one is read when it ends.
+    const previous = readSyncChanges.current
+    readSyncChanges.current = syncChanges
     const request = readSequence.current
-    void client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
-      if (!current || clientRef.current !== client || request !== readSequence.current) return
-      readSyncChanges.current = syncChanges
-      setTransfers({ ...page, offset: incomplete })
-    }, () => {})
-    return () => { current = false }
-  }, [busy, incomplete, syncChanges])
+    setRereading(true)
+    reread.current = client.request({ operation: 'readTransfers', args: { offset: incomplete } }).then(page => {
+      if (clientRef.current === client && request === readSequence.current) setTransfers({ ...page, offset: incomplete })
+      else readSyncChanges.current = previous
+    }, () => {}).then(() => {
+      reread.current = null
+      setRereading(false)
+    })
+  }, [busy, incomplete, rereading, syncChanges])
 
   // Android draws its own screens, so one choice sets both. The app's part works without Android.
   const chooseTheme = (mode: typeof themeModes[number]) => {
