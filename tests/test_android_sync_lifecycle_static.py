@@ -149,7 +149,7 @@ def test_address_book_child_without_a_current_owner_is_repaired_or_reported_by_t
     assert update.index("recordCurrentOwner()") < update.index("renameAccount(")
     assert parent.index("updateLocalAddressBooks(contactsProvider") < parent.index("LocalAddressBook.find(context, null, account)")
     # A child that would still refuse the run is reported before it could be dispatched.
-    dispatch = parent.split("for ((addressBookAccount, childIdentity) in childTargets) {", 1)[1]
+    dispatch = parent.split("for ((index, target) in childTargets.entries.withIndex()) {", 1)[1]
     assert dispatch.index("failRefusedContactsChild(") < dispatch.index("ContentResolver.requestSync(")
 
 
@@ -235,7 +235,7 @@ def test_compile_and_contacts_evidence_failures_do_not_block_real_children():
     assert "return@synchronized" not in child_writer
     assert "return@synchronized" not in lifecycle_finisher
     dispatch = address_books.split("val childAccounts", 1)[1]
-    before_children, _ = dispatch.split("for ((addressBookAccount, childIdentity) in childTargets)", 1)
+    before_children, _ = dispatch.split("for ((index, target) in childTargets.entries.withIndex())", 1)
     assert "return Completion.DISPATCHED" not in before_children
     assert "syncResult.stats.numIoExceptions++" in before_children
     assert "if (attemptId == null || mainIdentity == null || childTargets.size != childAccounts.size)" in before_children
@@ -269,7 +269,7 @@ def test_failed_contacts_admission_is_repaired_before_real_children_complete():
     assert "attemptId = attemptId" in attachment
     assert "contacts = ContactsGeneration(expected)" in attachment
     assert "signalPersistenceRetry(syncResult)" in address_books
-    assert "for ((addressBookAccount, childIdentity) in childTargets)" in address_books
+    assert "for ((index, target) in childTargets.entries.withIndex())" in address_books
 
 
 def test_status_rows_use_the_exact_approved_copy():
