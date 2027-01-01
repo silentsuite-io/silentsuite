@@ -163,12 +163,36 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     view.unmount()
   })
 
+  it('delivers only the second weekly END reminder after a clock change for a task without a start', async () => {
+    vi.setSystemTime(new Date('2027-03-29T07:40:00Z'))
+    state.events = []
+    state.tasks = [deserializeTask(['BEGIN:VTODO', 'UID:weekly', 'SUMMARY:Weekly call',
+      'DUE;TZID=Europe/Berlin:20270322T100000', 'RRULE:FREQ=WEEKLY;COUNT=3',
+      'EXDATE;TZID=Europe/Berlin:20270405T100000',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT15M', 'END:VALARM', 'END:VTODO'].join('\r\n'))]
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    expect(scheduleMessages().at(-1)!.map(alarm => alarm.triggerAt)).toEqual([ms('2027-03-29T07:55:00Z')])
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60 * 1000) })
+    await flushAsync()
+    expect(showNotification).toHaveBeenCalledTimes(1)
+    expect(showNotification).toHaveBeenCalledWith('Weekly call', expect.objectContaining({
+      body: new Date('2027-03-29T08:00:00Z').toLocaleString([], {
+        weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit',
+      }),
+    }))
+    view.unmount()
+  })
+
   it('names the day of an all-day event instead of the hours until midnight', async () => {
     vi.setSystemTime(new Date(2026, 2, 9, 12))
     state.events = [deserializeCalendarEvent(['BEGIN:VEVENT', 'UID:D', 'SUMMARY:Birthday', 'DTSTART;VALUE=DATE:20260310', 'DTEND;VALUE=DATE:20260311',
       'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT6H', 'END:VALARM', 'END:VEVENT'].join('\r\n'))]
     let view!: ReturnType<typeof render>
     await act(async () => { view = render(<NotificationProvider>{null}</NotificationProvider>) })
+    expect(scheduleMessages().at(-1)!.map(alarm => alarm.triggerAt)).toEqual([new Date(2026, 2, 9, 18).getTime()])
     await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000) })
     await flushAsync()
     expect(showNotification).toHaveBeenCalledWith('Birthday', expect.objectContaining({
