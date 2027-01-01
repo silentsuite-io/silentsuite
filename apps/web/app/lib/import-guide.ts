@@ -2,16 +2,18 @@ import { useSyncExternalStore } from 'react'
 
 // Only a confirmed signup can arm the first visit. Never infer it from a blank
 // calendar, a new browser, an upgrade or a missing local preference.
-let signup: { user: string; epoch: number } | undefined
+let signup: { user: string; epoch: number; desktop: boolean } | undefined
 
 export function markNewSignup(user: string, epoch: number) {
-  signup = { user, epoch }
+  signup = { user, epoch, desktop: window.location.hash === '#desktop' }
 }
 
-export function claimNewSignup(user: string, epoch: number) {
+export function claimNewSignup(user: string, epoch: number, onDesktop?: () => void) {
   const pending = signup
   signup = undefined
-  return pending?.user === user && pending.epoch === epoch
+  if (pending?.user !== user || pending.epoch !== epoch) return false
+  if (pending.desktop) onDesktop?.()
+  return true
 }
 
 export type GuideStatus = 'pending' | 'closed'

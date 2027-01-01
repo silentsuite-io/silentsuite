@@ -258,7 +258,7 @@ try {
         await captureExternal(current.app)
         await current.page.getByText('Finish in browser', { exact: true }).click()
         await waitFor(async () => (await externalOpens(current.app)).length === 1, 'Browser launch was absent')
-        assert.deepEqual(await externalOpens(current.app), ['https://app.silentsuite.io/signup/'])
+        assert.deepEqual(await externalOpens(current.app), ['https://app.silentsuite.io/signup/#desktop'])
       }
       fixtures.setBilling('active')
       // The sync server permits one proof per principal per second.

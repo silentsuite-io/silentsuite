@@ -7,6 +7,7 @@ import { ArrowLeft, CalendarDays, CalendarPlus, Check, ChevronRight, FileUp, Mon
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { recordImport } from '@/app/lib/onboarding-import'
 import { NewCollectionForm } from './NewCollectionForm'
@@ -56,17 +57,17 @@ function PhoneSetup() {
   </>
 }
 
-export default function FirstCalendar({ close }: { close: () => void }) {
+export default function FirstCalendar({ close, fromDesktop = false }: { close: () => void; fromDesktop?: boolean }) {
   const t = useTranslations('FirstCalendar')
   const guide = useTranslations('ImportGuide')
   const list = useTranslations('CalendarViewsCalendarList')
   const [epoch] = useState(getAccountEpoch)
-  const [mobile] = useState(() => /Android|iPhone|iPad|iPod/.test(navigator.userAgent)
+  const [sourcesFirst] = useState(() => fromDesktop || isDesktopBundle || /Android|iPhone|iPad|iPod/.test(navigator.userAgent)
     || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
-  const [step, setStep] = useState<Step>(mobile ? 'sources' : 'device')
+  const [step, setStep] = useState<Step>(sourcesFirst ? 'sources' : 'device')
   const [editing, setEditing] = useState(false)
   const createCollection = useEtebaseStore(s => s.createCollection)
-  const back = step === 'device' || step === 'ready' || (mobile && step === 'sources') ? null
+  const back = step === 'device' || step === 'ready' || (sourcesFirst && step === 'sources') ? null
     : step === 'phone' || step === 'sources' ? 'device' : 'sources'
   const source = sources.find(name => name === step)
   const title = source ? source === 'other' || source === 'ics' ? t(source) : guide(source)

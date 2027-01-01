@@ -27,12 +27,29 @@ beforeEach(() => {
 it('opens the guide on the first web workspace after confirmed signup', async () => {
   useAuthStore.getState().completeSignup(true)
   renderWithIntl(<CalendarPage />)
-  expect(await screen.findByText('Bring your data')).toBeVisible()
-  fireEvent.click(screen.getByText('Not now'))
+  expect(await screen.findByText('On this computer', {}, { timeout: 5000 })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Close guide' }))
   expect(screen.getByText('Calendar workspace')).toBeVisible()
 })
 it('leaves signup with an app return link to the app', () => {
   useAuthStore.getState().completeSignup(false)
+  renderWithIntl(<CalendarPage />)
+  expect(screen.getByText('Calendar workspace')).toBeVisible()
+})
+
+it('starts with sources after desktop signup, even after navigation clears the hint', async () => {
+  history.replaceState(null, '', '/signup/#desktop')
+  useAuthStore.getState().completeSignup(true)
+  history.replaceState(null, '', '/calendar/')
+  renderWithIntl(<CalendarPage />)
+  expect(await screen.findByText('Start a new calendar')).toBeVisible()
+  expect(screen.queryByText('On your Android phone')).toBeNull()
+})
+
+it('does not treat a desktop hint as signup proof', () => {
+  history.replaceState(null, '', '/signup/#desktop')
+  useAuthStore.getState().completeSignup(false)
+  history.replaceState(null, '', '/calendar/')
   renderWithIntl(<CalendarPage />)
   expect(screen.getByText('Calendar workspace')).toBeVisible()
 })

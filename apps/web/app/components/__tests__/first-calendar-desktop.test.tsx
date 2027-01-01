@@ -1,0 +1,56 @@
+import { fireEvent, screen } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { markNewSignup, readGuide } from '@/app/lib/import-guide'
+import { ImportGuideEntry } from '../import-guide-entry'
+
+vi.mock('@/app/lib/desktop-bundle', () => ({ isDesktopBundle: true }))
+const state = {
+  user: { id: 'alice' }, hostedPlan: 'free', canWrite: () => true,
+  accountFingerprint: 'vault', isInitialized: true, createCollection: vi.fn(),
+  domainLoadState: { calendar: 'loaded', tasks: 'loaded', notes: 'loaded', contacts: 'loaded' },
+  itemTypeMap: new Map<string, string>(),
+}
+vi.mock('@/app/stores/use-auth-store', () => ({
+  useAuthStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }),
+}))
+vi.mock('@/app/stores/use-etebase-store', () => ({ useEtebaseStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }) }))
+vi.mock('@/app/stores/use-calendar-store', () => ({ useCalendarStore: vi.fn() }))
+vi.mock('@/app/stores/use-calendar-list-store', () => ({ useCalendarListStore: vi.fn() }))
+vi.mock('../import/CalendarImport', () => ({ default: ({ onImportComplete }: { onImportComplete: (n: number) => void }) =>
+  <button onClick={() => onImportComplete(1)}>Complete file import</button> }))
+vi.mock('@/app/(app)/calendar/components/EventDialog', () => ({ EventDialog: () => <div>New event editor</div> }))
+
+const page = <ImportGuideEntry>Workspace</ImportGuideEntry>
+beforeEach(() => localStorage.clear())
+
+it('skips the device question, including when returning from Google, and closes once', async () => {
+  markNewSignup('alice', getAccountEpoch())
+  renderWithIntl(page)
+  fireEvent.click(await screen.findByText('Google'))
+  expect(screen.getByText(/This copies your events once/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual([
+    '', 'Google', 'Apple', 'Outlook', 'Other app', 'File (.ics)', 'Start a new calendar',
+  ])
+  fireEvent.click(screen.getByRole('button', { name: 'Close guide' }))
+  expect(readGuide('vault')).toBe('closed')
+  expect(screen.getByText('Workspace')).toBeVisible()
+})
+
+it('offers the in-app event editor after a file import', async () => {
+  markNewSignup('alice', getAccountEpoch())
+  renderWithIntl(page)
+  fireEvent.click(await screen.findByText('File (.ics)'))
+  fireEvent.click(screen.getByText('Complete file import'))
+  fireEvent.click(screen.getByText('Add an event'))
+  expect(await screen.findByText('New event editor')).toBeVisible()
+})
+
+it('never offers setup on an ordinary desktop login or another account’s signup', () => {
+  markNewSignup('bob', getAccountEpoch())
+  renderWithIntl(page)
+  expect(screen.getByText('Workspace')).toBeVisible()
+  expect(readGuide('vault')).toBeNull()
+})

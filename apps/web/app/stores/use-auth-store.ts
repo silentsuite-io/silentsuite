@@ -3440,7 +3440,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // A restore whose reset failed before this signup can have left the names held: its choices are saved from here on.
     releaseOwnedPreferences(pending.provisionedUser.id)
     // A self-hosted signup can finish by logging in to an existing account after a conflict.
-    if (openWorkspace && !pending.recoveredExistingAccount && !isAndroidBundle && !isIOSStore && !isDesktopBundle) markNewSignup(pending.provisionedUser.id, getAccountEpoch())
+    if (openWorkspace && !pending.recoveredExistingAccount && !isAndroidBundle && !isIOSStore) markNewSignup(pending.provisionedUser.id, getAccountEpoch())
     set({
       user: {
         id: pending.provisionedUser.id,

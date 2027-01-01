@@ -18,7 +18,7 @@ type Props = { manual?: boolean; children: ReactNode }
 
 export function ImportGuideEntry(props: Props) {
   const owner = useEtebaseStore(s => s.accountFingerprint)
-  if (!owner || isAndroidBundle || isDesktopBundle || isIOSStore) return props.children
+  if (!owner || isAndroidBundle || isIOSStore || (isDesktopBundle && props.manual)) return props.children
   return <Entry key={owner} owner={owner} {...props} />
 }
 
@@ -30,6 +30,7 @@ function Entry({ owner, manual, children }: Props & { owner: string }) {
     && s.domainLoadState.contacts === 'loaded' && s.domainLoadState.tasks === 'loaded'
     && s.domainLoadState.notes === 'loaded')
   const items = useEtebaseStore(s => s.itemTypeMap)
+  const [fromDesktop, setFromDesktop] = useState(false)
   const [step, setStep] = useState<GuideStep | null>(null)
 
   useEffect(() => {
@@ -47,7 +48,7 @@ function Entry({ owner, manual, children }: Props & { owner: string }) {
       setStep(target)
     }
     if (!manual) {
-      if (loaded && isCurrentAccountEpoch(getAccountEpoch()) && claimNewSignup(user, getAccountEpoch()) && !readGuide(owner)
+      if (loaded && isCurrentAccountEpoch(getAccountEpoch()) && claimNewSignup(user, getAccountEpoch(), () => setFromDesktop(true)) && !readGuide(owner)
         && !Array.from(items.values()).some(type => type !== 'preferences')) open('source')
       return
     }
@@ -68,7 +69,7 @@ function Entry({ owner, manual, children }: Props & { owner: string }) {
   if (step) return (
     <div className="h-full min-h-0 overflow-y-auto p-3 md:p-6">
       <Suspense fallback={<p role="status">{t('title')}</p>}>
-        {!manual ? <FirstCalendar close={() => { saveGuide(owner, 'closed'); setStep(null) }} /> :
+        {!manual ? <FirstCalendar fromDesktop={fromDesktop} close={() => { saveGuide(owner, 'closed'); setStep(null) }} /> :
         <Guide key={step} initial={step} onExit={status => { saveGuide(owner, status); setStep(null) }} />}
       </Suspense>
     </div>
