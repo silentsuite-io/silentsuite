@@ -7,6 +7,25 @@ import SwiftUI
 final class ListChoices {
     let firstNotebook = FirstNotebook()
     let planning = TaskPlanning()
+    private(set) var holidays = HolidayOptions()
+    private(set) var holidayRows: [CivilDate: [Occurrence]] = [:]
+    private(set) var holidaysReady = false
+
+    func displayHolidays(in language: AppLanguage) {
+        holidayRows = [:]
+        guard !holidays.country.isEmpty else { return }
+        for item in publicHolidays(language: language.rawValue, country: holidays.country, region: holidays.region) {
+            if case .allDay(let first, _) = item.span { holidayRows[first, default: []].append(item) }
+        }
+    }
+
+    func chooseHolidays(_ next: HolidayOptions, model: AppModel, language: AppLanguage) {
+        guard holidaysReady, model.listChoices === self, !model.isLocked, !model.hasEnded else { return }
+        holidays = next
+        displayHolidays(in: language)
+        save(model, name: "calendar.holidays", value: next.value)
+    }
+
     private static let keys: [WindowArea: String] = [
         .calendar: "event", .tasks: "task", .contacts: "contact", .notes: "note"
     ]
@@ -45,6 +64,15 @@ final class ListChoices {
                 guard model.listChoices === self, model.account == owner else { return }
             }
             let colors = try? await readLabelColors(model)
+            guard model.listChoices === self, model.account == owner, !model.isLocked, !model.hasEnded else { return }
+            do {
+                let stored = try await model.client.deviceValue(name: "calendar.holidays")
+                guard model.listChoices === self, model.account == owner, !model.isLocked, !model.hasEnded else { return }
+                holidays = HolidayOptions(stored ?? "")
+                let language = model.settings.string(forKey: "appLanguage") ?? "en"
+                displayHolidays(in: AppLanguage(rawValue: language) ?? .en)
+                holidaysReady = true
+            } catch { holidaysReady = false }
             guard model.listChoices === self, model.account == owner, !model.isLocked, !model.hasEnded else { return }
             labelColors = colors
             defaults = storedDefaults
@@ -161,4 +189,20 @@ final class ListChoices {
             }
         }
     }
+}
+
+struct HolidayOptions {
+    var country = ""
+    var region = ""
+    var highlight = false
+
+    init(_ stored: String = "") {
+        let parts = stored.components(separatedBy: "|")
+        guard parts.count == 3 else { return }
+        country = parts[0]
+        region = parts[1]
+        highlight = parts[2] == "1"
+    }
+
+    var value: String { [country, region, highlight ? "1" : "0"].joined(separator: "|") }
 }

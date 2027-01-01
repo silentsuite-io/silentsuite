@@ -2,6 +2,41 @@
 import XCTest
 
 final class SettingsPageTests: AppTestCase {
+    func testPublicHolidaysAreLocalAndReadOnly() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment["SILENTSUITE_DEMO_NOW"] = "2026-12-24T10:05"
+        app.launchArguments = ["--demo"]
+        app.launch()
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30))
+        XCTAssertFalse(event("Christmas Day", in: app).exists)
+        openExperimental(app)
+        let country = app.popUpButtons["holiday-country"]
+        XCTAssertTrue(country.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+        let highlight = app.checkBoxes["holiday-highlight"]
+        XCTAssertEqual(highlight.value as? Int, 0)
+        pick("Germany", from: "holiday-country", in: app)
+        XCTAssertTrue(text("Choose a state or region to show holidays.", in: app).waitForExistence(timeout: 5))
+        pick("Berlin", from: "holiday-region", in: app)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        let christmas = event("Christmas Day", in: app)
+        XCTAssertTrue(christmas.waitForExistence(timeout: 5))
+        XCTAssertFalse(christmas.isEnabled)
+        screenshot(app, "calendar-holidays")
+        app.buttons["Month"].click()
+        XCTAssertTrue(app.descendants(matching: .any)["month-today"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(christmas.exists)
+        openExperimental(app)
+        XCTAssertTrue(highlight.waitForExistence(timeout: 5))
+        highlight.click()
+        XCTAssertEqual(highlight.value as? Int, 1)
+        pick("None", from: "holiday-country", in: app)
+        XCTAssertFalse(app.popUpButtons["holiday-region"].exists)
+        app.typeKey("1", modifierFlags: [.command, .option])
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(christmas.exists)
+    }
+
     func testAdminUsesOwnServerAndDoesNotOpenAutomatically() {
         let app = launchDemo()
         app.buttons["Admin"].click()

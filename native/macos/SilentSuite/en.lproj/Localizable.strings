@@ -548,3 +548,12 @@
 "proposal.discardWarning" = "Discard this proposal and keep the provider’s version?";
 "proposal.applyWarning" = "Queue this change for the provider?";
 "proposal.deleteWarning" = "Queue deletion of this event with the provider?";
+
+/* Public holidays */
+"Public holidays" = "Public holidays";
+"None" = "None";
+"State or region" = "State or region";
+"Choose a region" = "Choose a region";
+"Full days · No local holidays · This device only" = "Full days · No local holidays · This device only";
+"Choose a state or region to show holidays." = "Choose a state or region to show holidays.";
+"Highlight public holidays" = "Highlight public holidays";

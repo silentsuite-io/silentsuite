@@ -150,6 +150,7 @@ struct SettingsDetail: View {
                         .panel(Look.surface, radius: 8)
                     }
                 }
+                HolidaySettings(model: model, language: state.language)
                 if model.planningSession != nil {
                     PlanningSettings(model: model, state: state, plan: model.listChoices.planning, experimental: true)
                 }
@@ -501,5 +502,56 @@ private struct ReportPreview: View {
                 }
             }
         }
+    }
+}
+
+private struct HolidaySettings: View {
+    let model: AppModel
+    let language: AppLanguage
+
+    private var selection: Binding<HolidayOptions> {
+        Binding(get: { model.listChoices.holidays }, set: { value in
+            var next = value
+            if next.country != model.listChoices.holidays.country { next.region = "" }
+            model.listChoices.chooseHolidays(next, model: model, language: language)
+        })
+    }
+
+    var body: some View {
+        let options = model.listChoices.holidays
+        let countries = holidayPlaces(language: language.rawValue, country: nil)
+        let regions = holidayPlaces(language: language.rawValue, country: options.country)
+        let years = model.listChoices.holidayRows.keys.map(\.year)
+        VStack(alignment: .leading, spacing: 12) {
+            Picker(selection: selection.country) {
+                Text(language.text("None")).tag("")
+                ForEach(countries.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, id: \.code) {
+                    Text(verbatim: $0.name).tag($0.code)
+                }
+            } label: { Text(language.text("Public holidays")) }
+            .accessibilityIdentifier("holiday-country")
+            if !regions.isEmpty {
+                Picker(selection: selection.region) {
+                    Text(language.text("Choose a region")).tag("")
+                    ForEach(regions, id: \.code) { Text(verbatim: $0.name).tag($0.code) }
+                } label: { Text(language.text("State or region")) }
+                .accessibilityIdentifier("holiday-region")
+            }
+            if !regions.isEmpty && years.isEmpty {
+                Text(language.text("Choose a state or region to show holidays.")).line(.sm)
+            } else {
+                let range = years.min().map { String($0) + "–" + String(years.max() ?? $0) + " · " } ?? ""
+                Text(verbatim: range + String(localized: language.text("Full days · No local holidays · This device only")))
+                    .line(.sm).foregroundStyle(Look.muted)
+            }
+            Toggle(isOn: selection.highlight) {
+                Text(language.text("Highlight public holidays")).line(.base, .medium)
+            }
+            .toggleStyle(WebCheckbox(box: 20, trailing: true))
+            .accessibilityIdentifier("holiday-highlight")
+        }
+        .disabled(!model.listChoices.holidaysReady || model.isLocked || model.hasEnded)
+        .padding(17)
+        .panel(Look.surface, radius: 8)
     }
 }

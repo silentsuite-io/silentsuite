@@ -548,3 +548,12 @@
 "proposal.discardWarning" = "Scartare questa proposta e mantenere la versione del provider?";
 "proposal.applyWarning" = "Mettere in coda questa modifica per il provider?";
 "proposal.deleteWarning" = "Mettere in coda l’eliminazione di questo evento per il provider?";
+
+/* Public holidays */
+"Public holidays" = "Giorni festivi";
+"None" = "Nessuno";
+"State or region" = "Stato o regione";
+"Choose a region" = "Scegli una regione";
+"Full days · No local holidays · This device only" = "Giorni interi · Escluse le feste locali · Solo su questo dispositivo";
+"Choose a state or region to show holidays." = "Scegli uno Stato o una regione per mostrare le festività.";
+"Highlight public holidays" = "Evidenzia le festività";

@@ -10,7 +10,8 @@ struct DayEvent: Identifiable {
 
     var id: String { occurrence.id }
     var title: String { occurrence.title.isEmpty ? String(localized: "Untitled") : occurrence.title }
-    var color: Color { calendar.map { Color(hex: $0.color) } ?? .secondary }
+    var holidayColor: Color? = nil
+    var color: Color { holidayColor ?? calendar.map { Color(hex: $0.color) } ?? .secondary }
 
     var isAllDay: Bool {
         if case .allDay = occurrence.span { true } else { false }
@@ -46,7 +47,12 @@ struct ColorDot: View {
 extension AppModel {
     func events(on day: Date, hiding hidden: Set<String>) -> [DayEvent] {
         let day = CivilDate(day)
-        return (occurrences[day] ?? []).filter { !hidden.contains($0.calendarId) }.map { occurrence in
+        // View-only dates never enter the event editor, search index or export.
+        let holidays = (listChoices.holidayRows[day] ?? []).map {
+            DayEvent(occurrence: $0, calendar: nil, day: day, display: display,
+                     holidayColor: listChoices.holidays.highlight ? Color(0x0d9488) : Color(0x64748b))
+        }
+        return holidays + (occurrences[day] ?? []).filter { !hidden.contains($0.calendarId) }.map { occurrence in
             DayEvent(occurrence: occurrence, calendar: calendars.first { $0.id == occurrence.calendarId }, day: day, display: display)
         }
     }
@@ -176,6 +182,7 @@ struct EventBars: View {
                     .padding(.trailing, month ? (compact ? 6 : 8) : 4)
                     .frame(width: max(1, length), height: month ? chipHeight : 20, alignment: .leading)
                 }
+                .disabled(event.holidayColor != nil)
                 .buttonStyle(GridEventStyle(event: event, kind: month ? .month : left ? .continuation : .allDay))
                 .overlay(alignment: .leading) {
                     if left { tip.rotationEffect(.degrees(180)).offset(x: -10) }

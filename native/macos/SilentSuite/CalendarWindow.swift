@@ -121,6 +121,7 @@ struct CalendarWindow: View {
         }
         .onChange(of: state.area) { pickingDate = false }
         .onChange(of: state.mode) { pickingDate = false }
+        .onChange(of: state.language) { model.listChoices.displayHolidays(in: state.language) }
         .onChange(of: state.editor != nil) { pickingDate = false }
         .layered(layers)
         .disabled(state.firstImport != nil)

@@ -27,6 +27,17 @@ final class PictureTests: AppTestCase {
             Thread.sleep(forTimeInterval: 0.6)
             screenshot(app, "\(name)-\(theme)-\(width)")
         }
+        func takeHolidays(width: Int) {
+            let country = app.popUpButtons["holiday-country"]
+            XCTAssertTrue(country.wait(for: \.isEnabled, toEqual: true, timeout: 10))
+            pick("Germany", from: "holiday-country", in: app)
+            pick("Berlin", from: "holiday-region", in: app)
+            let highlight = app.checkBoxes["holiday-highlight"]
+            XCTAssertEqual(highlight.value as? Int, 0)
+            XCTAssertTrue(window.frame.contains(highlight.frame))
+            take("settings-holidays", width: width)
+            pick("None", from: "holiday-country", in: app)
+        }
         func takeBirthdays(width: Int) {
             let toggle = app.checkBoxes["birthdays-calendar"]
             XCTAssertTrue(app.staticTexts["birthdays-unknown"].waitForExistence(timeout: 5))
@@ -692,6 +703,7 @@ final class PictureTests: AppTestCase {
                 XCTAssertEqual(second.minY - first.minY, 125, accuracy: 2)
             }
             if name == "sharing" { takeSharing(width: 1280) } else { take("settings-" + name) }
+            if name == "experimental" { takeHolidays(width: 1280) }
             if name == "report" {
                 let preview = app.buttons["report-preview"]
                 let details = app.staticTexts["report-details"]
@@ -979,6 +991,7 @@ final class PictureTests: AppTestCase {
             default: XCTAssertTrue(app.buttons["accent-emerald"].waitForExistence(timeout: 5))
             }
             if name != "sharing" { take("settings-" + name, width: 768) }
+            if name == "experimental" { takeHolidays(width: 768) }
             XCTAssertEqual(back.frame.midY - (window.frame.maxY - 800), 86, accuracy: 3)
             back.click()
         }

@@ -19,6 +19,7 @@ struct AgendaView: View {
             List(selection: $selection) {
                 ForEach(cards) { event in
                     AgendaCard(model: model, event: event)
+                        .disabled(event.holidayColor != nil)
                         .tag(event.id)
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
@@ -31,7 +32,9 @@ struct AgendaView: View {
             .scrollContentBackground(.hidden)
             .accessibilityLabel("Agenda")
             .contextMenu(forSelectionType: String.self) { rows in
-                Button("Open") { open(rows.first) }
+                if let id = rows.first, !id.hasPrefix("holiday:") {
+                    Button("Open") { open(id) }
+                }
             } primaryAction: { rows in
                 open(rows.first)
             }
@@ -55,7 +58,7 @@ struct AgendaView: View {
     }
 
     private func open(_ id: String?) {
-        if let id { state.editor = .existing(occurrenceID: id) }
+        if let id, !id.hasPrefix("holiday:") { state.editor = .existing(occurrenceID: id) }
     }
 }
 
