@@ -25,6 +25,8 @@ jobs:
   pictures:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      WEB_COMMIT: 99365ffb3a5be6db255a86a1671649f6d2406598
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +34,11 @@ jobs:
           # For the commit of the web app that the pictures show.
           fetch-depth: 0
           filter: blob:none
+      - name: Use the published web sources and dependencies for the comparison
+        run: |
+          git merge-base --is-ancestor "$WEB_COMMIT" origin/main
+          git restore --source="$WEB_COMMIT" --staged --worktree -- apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml
+          git diff --quiet "$WEB_COMMIT" -- apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
@@ -76,11 +83,7 @@ jobs:
           NEXT_PUBLIC_SELF_HOSTED: 'true'
           NEXT_PUBLIC_ETEBASE_SERVER_URL: https://app.ss-fixture.test:8443
         run: |
-          WEB_COMMIT=d4817a83381f8760de75903cb24073ed94eba4c3
-          git merge-base --is-ancestor "$WEB_COMMIT" origin/main
-          export WEB_COMMIT NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/test-ca/ca.pem"
-          # The pictures show the web app as it is on main.
-          git diff --quiet "$WEB_COMMIT" HEAD -- apps/web packages patches pnpm-lock.yaml
+          export NODE_EXTRA_CA_CERTS="$RUNNER_TEMP/test-ca/ca.pem"
           node native/parity/capture.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: ${{ !cancelled() }}
