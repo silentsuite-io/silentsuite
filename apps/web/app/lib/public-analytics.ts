@@ -34,15 +34,16 @@ export type PaymentMethod = 'stripe' | 'btcpay' | 'unknown'
 export type CheckoutOutcome = 'returned' | 'cancelled' | 'failed' | 'pending'
 // Fixed hosted signup milestones, in funnel order. Values name a step only; they
 // never carry an email, an identifier, an error or a form value. A finished signup
-// sends `completed` and, when it is Free or Premium paid upfront, the matching value.
-// Both only say what the browser finished; neither confirms a payment.
-export const SIGNUP_STEPS = ['verification_requested', 'email_verified', 'plan_shown', 'account_created', 'completed', 'completed_free', 'completed_premium'] as const
+// sends `signed_in` and, for Free or prepaid Premium, the matching plan step.
+// The retired `completed` series also counted unsuccessful sign-in attempts.
+// These steps describe browser sign-in. They do not confirm payment.
+export const SIGNUP_STEPS = ['verification_requested', 'email_verified', 'plan_shown', 'account_created', 'signed_in', 'signed_in_free', 'signed_in_premium'] as const
 export type SignupStep = typeof SIGNUP_STEPS[number]
 // A paid signup can finish on the page the payment provider returns to (card
 // after a 3DS redirect, every Bitcoin payment), so its last milestones may
 // be recorded there too. Every other milestone happens only on /signup.
 export const SIGNUP_PAYMENT_RETURN_PATHS = ['/signup/success', '/signup/pending-payment'] as const
-export const SIGNUP_PAYMENT_RETURN_STEPS = ['account_created', 'completed', 'completed_premium'] as const satisfies readonly SignupStep[]
+export const SIGNUP_PAYMENT_RETURN_STEPS = ['account_created', 'signed_in', 'signed_in_premium'] as const satisfies readonly SignupStep[]
 export type SignupStepPath = '/signup' | typeof SIGNUP_PAYMENT_RETURN_PATHS[number]
 type PlanSelectedPayload = {
   domain: 'app.silentsuite.io'
@@ -228,7 +229,7 @@ export function buildSignupStepPayload(step: SignupStep, path: SignupStepPath = 
 export function completedPlanStep(pending: { provisionedUser?: { planId: string | null }; provisionedSubscriptionStatus?: string } | null | undefined): SignupStep | null {
   const planId = pending?.provisionedUser?.planId
   const status = pending?.provisionedSubscriptionStatus
-  if (planId === 'free' && status === 'none') return 'completed_free'
-  if ((planId === 'early_annual' || planId === 'standard_annual') && status === 'active') return 'completed_premium'
+  if (planId === 'free' && status === 'none') return 'signed_in_free'
+  if ((planId === 'early_annual' || planId === 'standard_annual') && status === 'active') return 'signed_in_premium'
   return null
 }

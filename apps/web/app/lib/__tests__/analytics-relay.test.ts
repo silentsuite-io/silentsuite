@@ -118,7 +118,7 @@ describe('app analytics relay', () => {
     ['Checkout Returned in page by Bitcoin', buildInPageCheckoutReturnedPayload('btcpay')],
     ['Subscription Management Entry', buildSubscriptionManagementEntryPayload()],
     ...SIGNUP_STEPS.map((step) => [`Signup Step ${step}`, buildSignupStepPayload(step)] as const),
-    ...(['/signup/success', '/signup/pending-payment'] as const).flatMap((path) => (['account_created', 'completed', 'completed_premium'] as const)
+    ...(['/signup/success', '/signup/pending-payment'] as const).flatMap((path) => (['account_created', 'signed_in', 'signed_in_premium'] as const)
       .map((step) => [`Signup Step ${step} on ${path}`, buildSignupStepPayload(step, path)] as const)),
   ])('forwards the canonical %s payload with only the allowlisted headers', async (_label, payload) => {
     hostedEnv()
@@ -153,17 +153,18 @@ describe('app analytics relay', () => {
 
   it.each([
     ['unknown event', { domain: 'app.silentsuite.io', name: 'Signup CTA Click', url: 'https://app.silentsuite.io/signup' }],
-    ['unknown step', { ...buildSignupStepPayload('completed'), props: { step: 'password_entered' } }],
-    ['extra prop', { ...buildSignupStepPayload('completed'), props: { step: 'completed', email: 'a@example.com' } }],
-    ['extra top-level key', { ...buildSignupStepPayload('completed'), interactive: true }],
-    ['wrong domain', { ...buildSignupStepPayload('completed'), domain: 'silentsuite.io' }],
-    ['wrong url', { ...buildSignupStepPayload('completed'), url: 'https://app.silentsuite.io/calendar' }],
+    ['retired completion step', { ...buildSignupStepPayload('signed_in'), props: { step: 'completed' } }],
+    ['unknown step', { ...buildSignupStepPayload('signed_in'), props: { step: 'password_entered' } }],
+    ['extra prop', { ...buildSignupStepPayload('signed_in'), props: { step: 'signed_in', email: 'a@example.com' } }],
+    ['extra top-level key', { ...buildSignupStepPayload('signed_in'), interactive: true }],
+    ['wrong domain', { ...buildSignupStepPayload('signed_in'), domain: 'silentsuite.io' }],
+    ['wrong url', { ...buildSignupStepPayload('signed_in'), url: 'https://app.silentsuite.io/calendar' }],
     ['early step on a payment return page', buildSignupStepPayload('plan_shown', '/signup/success')],
-    ['Free completion on a payment return page', buildSignupStepPayload('completed_free', '/signup/success')],
-    ['step on the cancel page', { ...buildSignupStepPayload('completed'), url: 'https://app.silentsuite.io/signup/cancel' }],
-    ['url with query', { ...buildSignupStepPayload('completed'), url: 'https://app.silentsuite.io/signup?email=a@example.com' }],
+    ['Free completion on a payment return page', buildSignupStepPayload('signed_in_free', '/signup/success')],
+    ['step on the cancel page', { ...buildSignupStepPayload('signed_in'), url: 'https://app.silentsuite.io/signup/cancel' }],
+    ['url with query', { ...buildSignupStepPayload('signed_in'), url: 'https://app.silentsuite.io/signup?email=a@example.com' }],
     ['forged campaign', { ...buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), url: 'https://app.silentsuite.io/signup?utm_source=selfhst&token=x' }],
-    ['pageview props', { ...buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), props: { step: 'completed' } }],
+    ['pageview props', { ...buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), props: { step: 'signed_in' } }],
     ['pageview on private route', { domain: 'app.silentsuite.io', name: 'pageview', url: 'https://app.silentsuite.io/calendar' }],
     ['raw referrer', { ...buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), referrer: 'https://github.com/org/repo?token=x' }],
     ['tampered amount', { ...buildPlanSelectedPayload(earlyOffer), props: { ...buildPlanSelectedPayload(earlyOffer).props, annual_amount_minor: 1 } }],
@@ -171,7 +172,7 @@ describe('app analytics relay', () => {
     ['in-page return with another outcome', { ...buildInPageCheckoutReturnedPayload('stripe'), props: { outcome: 'failed', payment_method: 'stripe' } }],
     ['mismatched return route', { ...buildCheckoutReturnedPayload('returned', 'stripe'), url: 'https://app.silentsuite.io/signup/cancel' }],
     ['string amount', { ...buildPlanSelectedPayload(earlyOffer), props: { ...buildPlanSelectedPayload(earlyOffer).props, annual_amount_minor: '3600' } }],
-    ['array', [buildSignupStepPayload('completed')]],
+    ['array', [buildSignupStepPayload('signed_in')]],
     ['null', null],
     ['invalid JSON', '{"name":'],
   ])('drops %s without an upstream call', async (_label, body) => {
@@ -195,7 +196,7 @@ describe('app analytics relay', () => {
   ])('stays inert for %s', async (_label, headers) => {
     hostedEnv()
     const fetcher = upstream()
-    const response = await relayAnalyticsEvent(relayRequest(buildSignupStepPayload('completed'), headers), fetcher)
+    const response = await relayAnalyticsEvent(relayRequest(buildSignupStepPayload('signed_in'), headers), fetcher)
     expect(response.status).toBe(204)
     expect(fetcher).not.toHaveBeenCalled()
   })
@@ -203,10 +204,10 @@ describe('app analytics relay', () => {
   it('requires an Origin header', async () => {
     hostedEnv()
     const fetcher = upstream()
-    const request = relayRequest(buildSignupStepPayload('completed'))
+    const request = relayRequest(buildSignupStepPayload('signed_in'))
     const headers = new Headers(request.headers)
     headers.delete('origin')
-    const response = await relayAnalyticsEvent(new Request(request.url, { method: 'POST', headers, body: JSON.stringify(buildSignupStepPayload('completed')) }), fetcher)
+    const response = await relayAnalyticsEvent(new Request(request.url, { method: 'POST', headers, body: JSON.stringify(buildSignupStepPayload('signed_in')) }), fetcher)
     expect(response.status).toBe(204)
     expect(fetcher).not.toHaveBeenCalled()
   })
@@ -214,10 +215,10 @@ describe('app analytics relay', () => {
   it('admits a request without Sec-Fetch-Site and a text/plain beacon body', async () => {
     hostedEnv()
     const fetcher = upstream()
-    const request = relayRequest(buildSignupStepPayload('completed'), { 'content-type': 'text/plain;charset=UTF-8' })
+    const request = relayRequest(buildSignupStepPayload('signed_in'), { 'content-type': 'text/plain;charset=UTF-8' })
     const headers = new Headers(request.headers)
     headers.delete('sec-fetch-site')
-    const response = await relayAnalyticsEvent(new Request(request.url, { method: 'POST', headers, body: JSON.stringify(buildSignupStepPayload('completed')) }), fetcher)
+    const response = await relayAnalyticsEvent(new Request(request.url, { method: 'POST', headers, body: JSON.stringify(buildSignupStepPayload('signed_in')) }), fetcher)
     expect(response.status).toBe(202)
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
@@ -225,7 +226,7 @@ describe('app analytics relay', () => {
   it('accepts whitespace inside the cap', async () => {
     hostedEnv()
     const fetcher = upstream()
-    const response = await relayAnalyticsEvent(relayRequest(`${JSON.stringify(buildSignupStepPayload('completed'))}${' '.repeat(1900)}`), fetcher)
+    const response = await relayAnalyticsEvent(relayRequest(`${JSON.stringify(buildSignupStepPayload('signed_in'))}${' '.repeat(1900)}`), fetcher)
     expect(response.status).toBe(202)
   })
 
@@ -233,7 +234,7 @@ describe('app analytics relay', () => {
     hostedEnv()
     const fetcher = upstream()
     // Valid, allowlisted JSON padded with whitespace: only the byte cap can reject it.
-    const padded = `${JSON.stringify(buildSignupStepPayload('completed'))}${' '.repeat(2100)}`
+    const padded = `${JSON.stringify(buildSignupStepPayload('signed_in'))}${' '.repeat(2100)}`
     const encoder = new TextEncoder()
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
@@ -251,7 +252,7 @@ describe('app analytics relay', () => {
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
     vi.stubEnv('NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED', commercial)
     const fetcher = upstream()
-    for (const payload of [buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), buildSignupPageviewPayload('https://app.silentsuite.io/signup?utm_source=mastodon&utm_campaign=c07', ''), buildSignupStepPayload('completed'), buildSignupStepPayload('completed_premium')]) {
+    for (const payload of [buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), buildSignupPageviewPayload('https://app.silentsuite.io/signup?utm_source=mastodon&utm_campaign=c07', ''), buildSignupStepPayload('signed_in'), buildSignupStepPayload('signed_in_premium')]) {
       expect((await relayAnalyticsEvent(relayRequest(payload), fetcher)).status).toBe(204)
     }
     expect(fetcher).not.toHaveBeenCalled()
@@ -262,7 +263,7 @@ describe('app analytics relay', () => {
     if (commercial === undefined) vi.stubEnv('NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED', undefined)
     const fetcher = upstream()
     expect((await relayAnalyticsEvent(relayRequest(buildSignupPageviewPayload('https://app.silentsuite.io/signup', '')), fetcher)).status).toBe(202)
-    expect((await relayAnalyticsEvent(relayRequest(buildSignupStepPayload('completed')), fetcher)).status).toBe(204)
+    expect((await relayAnalyticsEvent(relayRequest(buildSignupStepPayload('signed_in')), fetcher)).status).toBe(204)
     expect((await relayAnalyticsEvent(relayRequest(buildPlanSelectedPayload(earlyOffer)), fetcher)).status).toBe(204)
     expect(fetcher).toHaveBeenCalledTimes(1)
   })
@@ -270,7 +271,7 @@ describe('app analytics relay', () => {
   it('returns 204 silently when the upstream fails or times out', async () => {
     hostedEnv()
     const fetcher = vi.fn(async () => { throw new DOMException('timed out', 'TimeoutError') })
-    const response = await relayAnalyticsEvent(relayRequest(buildSignupStepPayload('completed')), fetcher)
+    const response = await relayAnalyticsEvent(relayRequest(buildSignupStepPayload('signed_in')), fetcher)
     expect(response.status).toBe(204)
     expect(await response.text()).toBe('')
   })
@@ -278,7 +279,7 @@ describe('app analytics relay', () => {
   it('omits the IP header when no trustworthy client address exists', async () => {
     hostedEnv()
     const fetcher = upstream()
-    await relayAnalyticsEvent(relayRequest(buildSignupStepPayload('completed'), { 'x-real-ip': 'not-an-ip' }), fetcher)
+    await relayAnalyticsEvent(relayRequest(buildSignupStepPayload('signed_in'), { 'x-real-ip': 'not-an-ip' }), fetcher)
     expect(new Headers(fetcher.mock.calls[0][1]?.headers).has('x-plausible-ip')).toBe(false)
   })
 })

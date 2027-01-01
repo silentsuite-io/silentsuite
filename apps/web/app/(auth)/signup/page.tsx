@@ -3030,11 +3030,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   }, [createAndFinalizePaidAccount])
 
   const handleVaultComplete = useCallback(() => {
-    if (!usingSelfHostedServer) {
-      recordSignupStep('completed')
-      recordSignupStep(completedPlanStep(useAuthStore.getState().pendingSignup))
-    }
-    // Finalize authentication — only NOW does the user become authenticated.
+    // Successful sign-in clears pendingSignup. Keep the plan for the final steps.
+    const pending = useAuthStore.getState().pendingSignup
     try {
       completeSignup(!returnTo)
     } catch (error) {
@@ -3042,6 +3039,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setProvisionError(r('signInFailed'))
       setStep('plan')
       return
+    }
+    if (!usingSelfHostedServer && pending?.provisionedUser) {
+      recordSignupStep('signed_in')
+      recordSignupStep(completedPlanStep(pending))
     }
     navigation.clear()
     if (returnTo) {

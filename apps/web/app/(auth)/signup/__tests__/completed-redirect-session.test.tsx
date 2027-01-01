@@ -33,6 +33,7 @@ function saveReceipt(completed = true, serverUrl?: string, planId = 'historical-
 }
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.recordStep.mockReset()
   sessionStorage.clear(); localStorage.clear()
   useAuthStore.setState({ pendingSignup: null, user: null, isAuthenticated: false, isLoading: false, error: null, subscriptionStatus: null })
   mocks.session = 'restored-encrypted-session'
@@ -58,9 +59,9 @@ describe('completed historical redirect session recovery', () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(true)
     expect(mocks.push).toHaveBeenCalledWith('/')
     // A card signup that returns here after 3DS finishes the funnel on this page.
-    expect(mocks.recordStep.mock.calls.map(([step]) => step)).toEqual(expect.arrayContaining(['account_created', 'completed']))
+    expect(mocks.recordStep.mock.calls.map(([step]) => step)).toEqual(expect.arrayContaining(['account_created', 'signed_in']))
     // Only a known Premium plan adds a plan value.
-    expect(mocks.recordStep.mock.calls.map(([step]) => step).filter(Boolean).at(-1)).toBe('completed')
+    expect(mocks.recordStep.mock.calls.map(([step]) => step).filter(Boolean).at(-1)).toBe('signed_in')
     expect(vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/auth/token-exchange', '/auth/session'])
     expect(mocks.proof).toHaveBeenCalledWith('restored-encrypted-session', undefined)
     expect(mocks.signup).not.toHaveBeenCalled()
@@ -129,8 +130,13 @@ describe('completed historical redirect session recovery', () => {
   it('records a Premium signup that finishes after a card redirect', async () => {
     saveReceipt(true, undefined, 'early_annual')
     render(<SignupSuccessPage />)
+    const authenticated: boolean[] = []
+    mocks.recordStep.mockImplementation((step) => {
+      if (step?.startsWith('signed_in')) authenticated.push(useAuthStore.getState().isAuthenticated)
+    })
     fireEvent.click(await screen.findByText('Complete vault'))
-    expect(mocks.recordStep.mock.calls.map(([step]) => step).filter((step) => step?.startsWith('completed'))).toEqual(['completed', 'completed_premium'])
+    expect(authenticated).toEqual([true, true])
+    expect(mocks.recordStep.mock.calls.map(([step]) => step).filter(step => /^(completed|signed_in)/.test(step))).toEqual(['signed_in', 'signed_in_premium'])
   })
   it('keeps uncompleted 3DS on account creation without session replay', async () => {
     saveReceipt(false)

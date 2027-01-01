@@ -569,7 +569,7 @@ describe('PendingPaymentPage anonymous payment-session recovery', () => {
     })
   })
 
-  it('records the last signup steps when a Bitcoin signup finishes on this page', async () => {
+  it.each([true, false])('records the last signup steps only with a provisioned Bitcoin signup (receipt present: %s)', async hasReceipt => {
     configureFullNavigationStore()
     persistRedirectState()
     authState.finalizePaidSignup.mockImplementation(async () => {
@@ -583,9 +583,16 @@ describe('PendingPaymentPage anonymous payment-session recovery', () => {
     await screen.findByTestId('step-create-vault')
     // The step is recorded in an effect, which can run after the screen is already in the document.
     await waitFor(() => expect(recordSignupStep).toHaveBeenCalledWith('account_created'))
-    expect(recordSignupStep).not.toHaveBeenCalledWith('completed')
+    expect(recordSignupStep).not.toHaveBeenCalledWith('signed_in')
+    if (!hasReceipt) authState.pendingSignup = null
     fireEvent.click(screen.getByTestId('step-create-vault'))
-    expect(recordSignupStep.mock.calls.slice(-2)).toEqual([['completed'], ['completed_premium']])
+    if (!hasReceipt) {
+      expect(authState.completeSignup).toHaveBeenCalledTimes(1)
+      expect(recordSignupStep.mock.calls.filter(([step]) => /^(completed|signed_in)/.test(step))).toEqual([])
+      return
+    }
+    expect(authState.completeSignup.mock.invocationCallOrder[0]).toBeLessThan(recordSignupStep.mock.invocationCallOrder.at(-2)!)
+    expect(recordSignupStep.mock.calls.slice(-2)).toEqual([['signed_in'], ['signed_in_premium']])
     expect(authState.completeSignup).toHaveBeenCalledTimes(1)
     expect(authState.completeSignup).toHaveBeenCalledWith(true)
     expect(push).toHaveBeenCalledWith('/')
