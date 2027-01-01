@@ -19,6 +19,7 @@ struct ContactsView: View {
     @State private var selection: String?
     @State private var favorites = false
     @State private var hovered: String?
+    @State private var wide = false
     @FocusState private var listFocused: Bool
 
     var body: some View {
@@ -30,12 +31,31 @@ struct ContactsView: View {
         }
         let selected = visible.first { $0.id == selection }
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 0) {
-                filter("All", false)
-                filter("Favorites", true)
+            HStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    filter("All", false)
+                    filter("Favorites", true)
+                }
+                .padding(4)
+                .background(Look.surface, in: .rect(cornerRadius: 8))
+                if !model.contactsFailed, !model.addressBooks.isEmpty {
+                    let total = model.contactCounts.values.reduce(0, +)
+                    Text(state.language.text(total == 1 ? "1 contact" : "\(total) contacts"))
+                        .line(.sm).monospacedDigit().foregroundStyle(Look.muted)
+                }
+                Spacer(minLength: 0)
+                Button { state.createNew(model) } label: {
+                    HStack(spacing: 6) {
+                        Icon(.plus, 16)
+                        if wide { Text("New Contact") }
+                    }
+                }
+                .buttonStyle(WebButton(kind: .main, calendar: true))
+                .disabled(!state.canCreateNew(model))
+                .accessibilityLabel("New Contact")
+                .help("New Contact")
             }
-            .padding(4)
-            .background(Look.surface, in: .rect(cornerRadius: 8))
+            .onGeometryChange(for: Bool.self, of: { $0.size.width >= 768 }) { wide = $0 }
             if searchFailed && !search.text.isEmpty {
                 HStack {
                     Text("Could Not Load Your Data").paragraph(.sm)
@@ -60,16 +80,14 @@ struct ContactsView: View {
                 GeometryReader { space in
                     // Use the available content, so expanding the sidebar can switch to one pane.
                     let split = space.size.width >= 640
-                    let width: CGFloat = favorites ? 250 : 296
+                    let width: CGFloat = 312
                     // One Tab loop for the list and the card. A split view traps focus after the last link.
                     HStack(spacing: 0) {
                         if split || selected == nil {
                             list(shown)
-                                .padding(.trailing, split ? 16 : 0)
-                                .frame(width: split ? width - 1 : nil)
+                                .frame(width: split ? width : nil)
                                 .focusSection()
                         }
-                        if split { Look.border.frame(width: 1) }
                         if let contact = selected {
                             ContactCard(model: model, state: state, contact: contact, language: state.language, compact: !split,
                                         changing: state.changing.contains(contact.id),
@@ -80,12 +98,12 @@ struct ContactsView: View {
                                         edit: { open(contact) }, toggleFavorite: { toggleFavorite(contact) })
                                 .id(contact.id)
                                 // The card's ScrollView already reserves space for a non-overlay scroller.
-                                .padding(.leading, split ? 24 : 0)
+                                .padding(.leading, split ? 32 : 0)
                                 .focusSection()
                         } else if split {
                             EmptyPage(.users, state.language.text("Select a contact"),
                                       state.language.text("Choose a contact from the list to view their details."))
-                                .padding(.leading, 16)
+                                .padding(.leading, 32)
                         }
                     }
                     .frame(width: space.size.width, height: space.size.height)
@@ -155,6 +173,7 @@ struct ContactsView: View {
                 .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
         }
         .listStyle(.plain)
+        .contentMargins(.horizontal, 0, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .focused($listFocused)
         .accessibilityLabel("Contacts")

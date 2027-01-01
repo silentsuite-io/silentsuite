@@ -109,10 +109,12 @@ final class PictureTests: AppTestCase {
             take("contacts-detail", width: width)
             let card = app.staticTexts["card"].frame
             let star = app.buttons["Remove Ada Lovelace from favorites"].frame
-            let top = app.buttons["New Contact"].frame.minY - 64
-            XCTAssertEqual(card.midX - window.frame.minX, width == 768 ? 567 : 915, accuracy: 6)
-            XCTAssertEqual(card.midY - top, 364, accuracy: 6)
-            XCTAssertEqual(star.midX - window.frame.minX, width == 768 ? 316 : 500, accuracy: 12)
+            let top = window.frame.maxY - 800
+            XCTAssertEqual(app.textFields["search"].frame.midY - top, 83, accuracy: 3)
+            XCTAssertEqual(app.buttons["New Contact"].frame.midY - top, 140, accuracy: 3)
+            XCTAssertEqual(card.midX - window.frame.minX, width == 768 ? 579 : 927, accuracy: 6)
+            XCTAssertEqual(card.midY - top, 320, accuracy: 6)
+            XCTAssertEqual(star.midX - window.frame.minX, width == 768 ? 349 : 533, accuracy: 12)
             XCTAssertTrue(window.frame.contains(star))
             XCTAssertTrue(window.frame.contains(email.frame))
             XCTAssertTrue(app.buttons["Edit"].firstMatch.isHittable)

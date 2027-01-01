@@ -301,19 +301,13 @@ private struct PageTools: View {
                             if model.canCreate { addButton(new) }
                         }
                     }
-                } else {
+                } else if state.area != .contacts {
                     HStack(spacing: 8) {
                         Text(state.language.text(state.area.title))
                             .line(.lg, .semibold)
                             .foregroundStyle(Look.foreground)
                             .accessibilityAddTraits(.isHeader)
                             .accessibilityIdentifier("page-title")
-                        if state.area == .contacts, !model.isLocked, !model.contactsFailed, !model.addressBooks.isEmpty {
-                            let total = model.contactCounts.values.reduce(0, +)
-                            Text(state.language.text(total == 1 ? "1 contact" : "\(total) contacts"))
-                                .line(.sm).monospacedDigit().foregroundStyle(Look.muted)
-                                .padding(.leading, 4)
-                        }
                         Spacer(minLength: 0)
                         addButton(new)
                     }
