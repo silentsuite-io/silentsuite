@@ -570,6 +570,12 @@ pub struct TaskDetails {
     pub draft: TaskDraft,
 }
 
+#[derive(uniffi::Record)]
+pub struct AvatarStyle {
+    pub initials: String,
+    pub background: String,
+}
+
 /// One line of the contact list.
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ContactEntry {
@@ -579,6 +585,8 @@ pub struct ContactEntry {
     pub revision: String,
     pub book_id: String,
     pub name: String,
+    pub given: String,
+    pub family: String,
     pub company: String,
     /// The first one, or empty. So is `phone`.
     pub email: String,

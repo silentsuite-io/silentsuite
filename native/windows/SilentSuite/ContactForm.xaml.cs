@@ -67,7 +67,7 @@ public sealed partial class ContactForm : EditorForm
         FavoriteBox.IsEnabled = CanWrite;
         CollectionField.Fill("Address book", books, draft.BookId, isNew: opened is null);
         // Group cards can have only a display name. Keep it visible when editing those cards.
-        NameText.Text = Picture.DisplayName = draft.ShownName;
+        ShowName(draft, draft.ShownName);
         Identity.Visibility = VisibleIf(NeedsDisplayName(draft));
         AutomationProperties.SetName(DetailsButton, DetailsLabel.Text);
 
@@ -373,6 +373,14 @@ public sealed partial class ContactForm : EditorForm
     private static bool NeedsDisplayName(ContactDraft draft) => !IsBlank(draft.ShownName) &&
         IsBlank(draft.Given) && IsBlank(draft.Family) && IsBlank(draft.Company);
 
+    private void ShowName(ContactDraft draft, string name)
+    {
+        var avatar = SilentsuiteCoreMethods.ContactAvatarStyle(name, draft.Given, draft.Family);
+        NameText.Text = Picture.DisplayName = name;
+        Picture.Initials = IsBlank(name) ? "" : avatar.Initials;
+        Picture.Background = Collection.BrushFor(avatar.Background);
+    }
+
     private void SetPreview(bool preview)
     {
         DetailsPanel.Children.Clear();
@@ -380,7 +388,7 @@ public sealed partial class ContactForm : EditorForm
         var name = draft.ShownName;
         if (IsBlank(name)) name = $"{draft.Given.Trim()} {draft.Family.Trim()}".Trim();
         if (IsBlank(name)) name = draft.Company.Trim();
-        NameText.Text = Picture.DisplayName = name;
+        ShowName(draft, name);
         Identity.Visibility = VisibleIf(preview || NeedsDisplayName(draft));
         NameText.Visibility = VisibleIf(!IsBlank(name));
         JobText.Text = string.Join(" at ", new[] { draft.JobTitle, draft.Company }.Where(value => !IsBlank(value)));

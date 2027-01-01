@@ -13,6 +13,15 @@ using NoteDocument = SilentSuite.NoteDocument;
 var today = new CivilDate(2026, 12, 24);
 var failed = 0;
 
+await Check("contact initials follow given and family names", async () =>
+{
+    using var core = CoreClient.Fake(today);
+    var grace = (await core.Contacts("Grace")).Single();
+    var avatar = SilentsuiteCoreMethods.ContactAvatarStyle(grace.Name, grace.Given, grace.Family);
+    Equal("GH", avatar.Initials);
+    Equal("#B45309", avatar.Background);
+});
+
 await Check("preferences affect calendar dates and task groups and can be sent", async () =>
 {
     using var core = CoreClient.Fake(today);

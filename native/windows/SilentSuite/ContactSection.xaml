@@ -85,7 +85,7 @@
                       Height="36"
                       AutomationProperties.AccessibilityView="Raw"
                       Background="{x:Bind Avatar}" Foreground="White" DisplayName="{x:Bind Name}"
-                      IsGroup="{x:Bind IsGroup}"
+                      Initials="{x:Bind Initials}"
                       Tag="{x:Bind}" />
                   <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="{x:Bind Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" />

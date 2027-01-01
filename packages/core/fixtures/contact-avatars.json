@@ -1,0 +1,14 @@
+[
+  {"displayName":"Dr. Grace Hopper","given":"Grace","family":"Hopper","initials":"GH","css":"bg-amber-700","color":"#B45309"},
+  {"displayName":"山田 太郎","given":"太郎","family":"山田","initials":"太山","css":"bg-cyan-700","color":"#0E7490"},
+  {"displayName":"Beispiel Sanitär GmbH","given":"","family":"","initials":"BG","css":"bg-purple-700","color":"#7E22CE"},
+  {"displayName":"Choir","given":"","family":"","initials":"C","css":"bg-pink-700","color":"#BE185D"},
+  {"displayName":"Front Desk","given":"Front","family":"Desk","initials":"FD","css":"bg-[#047857]","color":"#047857"},
+  {"displayName":"Zoë Müller","given":"Zoë","family":"Müller","initials":"ZM","css":"bg-purple-700","color":"#7E22CE"},
+  {"displayName":"  One   Last ","given":"One","family":"","initials":"O","css":"bg-[#047857]","color":"#047857"},
+  {"displayName":"Friend of Ada","given":"","family":"Lovelace","initials":"L","css":"bg-blue-700","color":"#1D4ED8"},
+  {"displayName":"Hello ⭐ World","given":"","family":"","initials":"HW","css":"bg-amber-700","color":"#B45309"},
+  {"displayName":"","given":"","family":"","initials":"?","css":"bg-[#047857]","color":"#047857"},
+  {"displayName":"Old Card","given":"","family":"","initials":"OC","css":"bg-blue-700","color":"#1D4ED8"},
+  {"displayName":"Alex","given":"","family":"","initials":"A","css":"bg-rose-700","color":"#BE123C"}
+]

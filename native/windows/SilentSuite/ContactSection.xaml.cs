@@ -345,26 +345,30 @@ public sealed partial class ContactSection : Section
 
 internal sealed partial record ContactLine(
     string Id, string Revision, string Name, string Detail, bool IsFavorite, bool HasPhoto, bool IsGroup, bool CanWrite,
-    bool Waiting) : ILine
+    bool Waiting, string Initials, string Background) : ILine
 {
     public bool Selected { get; init; }
-    private static readonly string[] avatarColors = ["#0F766E", "#1D4ED8", "#7E22CE", "#BE185D", "#B45309", "#0E7490"];
-    public Microsoft.UI.Xaml.Media.SolidColorBrush Avatar =>
-        Collection.BrushFor(avatarColors[Name.Aggregate(0, (index, c) => (index * 31 + c) % avatarColors.Length)]);
+    public Microsoft.UI.Xaml.Media.SolidColorBrush Avatar => Collection.BrushFor(Background);
     public bool HasDetail => Detail.Length > 0;
     public string Star => IsFavorite ? "" : "";
     public string FavoriteName => IsFavorite ? $"Remove {Name} from favorites" : $"Add {Name} to favorites";
 
-    public static ContactLine For(ContactEntry contact) => new(
-        contact.Id,
-        contact.Revision,
-        string.IsNullOrWhiteSpace(contact.Name) ? "Unnamed contact" : contact.Name,
-        contact.Email.Length > 0 ? contact.Email : contact.Phone,
-        contact.Favorite,
-        contact.HasPhoto,
-        contact.IsGroup,
-        contact.CanWrite,
-        contact.Waiting);
+    public static ContactLine For(ContactEntry contact)
+    {
+        var avatar = SilentsuiteCoreMethods.ContactAvatarStyle(contact.Name, contact.Given, contact.Family);
+        return new(
+            contact.Id,
+            contact.Revision,
+            string.IsNullOrWhiteSpace(contact.Name) ? "Unnamed contact" : contact.Name,
+            contact.Email.Length > 0 ? contact.Email : contact.Phone,
+            contact.Favorite,
+            contact.HasPhoto,
+            contact.IsGroup,
+            contact.CanWrite,
+            contact.Waiting,
+            avatar.Initials,
+            avatar.Background);
+    }
 
     public override string ToString() => string.Join(", ", new[]
     {
