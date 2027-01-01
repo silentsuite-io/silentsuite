@@ -372,10 +372,10 @@ export const signedIn = [
       await addContactField(page, 'website', 'Website', 'https://example.org/choir', 'work')
     }, after: page => removeContactFields(page, ['Website', 'Group member']) },
   { name: 'contacts-new', path: '/contacts', what: 'New contact', whole: true,
-    open: page => button(main(page), 'New Contact').click() },
+    open: page => button(main(page), 'New contact').click() },
   { name: 'contacts-new-open', path: '/contacts', what: 'New contact with a row of each kind', whole: true,
     open: async page => {
-      await button(main(page), 'New Contact').click()
+      await button(main(page), 'New contact').click()
       for (const row of ['+ Add phone', '+ Add email', '+ Add address']) await button(dialog(page), row).click()
     } },
   { name: 'contacts-delete', path: '/contacts', what: 'Delete a contact?',
@@ -411,9 +411,9 @@ export const signedIn = [
       await books.getByRole('button', { name: /^Personal Notes/ }).click({ modifiers: ['Control'] })
       for (const name of [/^Work/, /^Personal Notes/]) await books.getByRole('button', { name, pressed: true }).waitFor()
       if (collapsed) await button(page, 'Collapse sidebar').click()
-      await button(main(page), 'Show all notebooks').waitFor()
+      await button(main(page), 'Clear notebook filter').waitFor()
     },
-    after: page => button(main(page), 'Show all notebooks').click() },
+    after: page => button(main(page), 'Clear notebook filter').click() },
   { name: 'notes-actions', path: '/notes', what: 'Menu of a note',
     open: async page => { await openNote(page, 'Planning'); await button(main(page), 'Note actions').click() } },
   { name: 'notes-link', path: '/notes', what: 'Link contacts to a note',
@@ -425,6 +425,8 @@ export const signedIn = [
   { name: 'notes-move', path: '/notes', what: 'Choose another notebook before moving Planning',
     open: async page => {
       await openNote(page, 'Planning')
+      await button(main(page), 'Note actions').click()
+      await page.getByRole('menuitem', { name: /^Move\b/ }).click()
       const picker = main(page).getByRole('combobox', { name: 'Notebook', exact: true })
       await picker.selectOption({ label: 'Personal Notes' })
       await button(main(page), 'Move').waitFor()
