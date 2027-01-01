@@ -135,3 +135,13 @@ it('rejects unknown rules, malformed links and invalid amounts', async () => {
     expect(await fetchAffiliate(async () => Response.json({ ...member, ...change }))).toBeNull()
   }
 })
+
+it('shows existing rewards without a link or enrollment controls after membership lapses', async () => {
+  writeReferralExperiment(true)
+  fetcher.mockResolvedValueOnce(Response.json({ ...member, code: null }))
+  renderWithIntl(page)
+  expect(await screen.findByText('€10.80')).toBeVisible()
+  expect(screen.queryByLabelText('Your link')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Get my link' })).toBeNull()
+  expect(screen.queryByRole('radio')).toBeNull()
+})
