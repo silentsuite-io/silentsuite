@@ -976,7 +976,7 @@
     "publicHolidaysChoose": "Choose a region",
     "calendarViewButtons": "Show view buttons on Calendar",
     "calendarViewButtonsDescription": "On phones, buttons replace the view menu. On computers, Week and Month stay unchanged.",
-    "highlightHolidays": "Highlight public holidays",
+    "highlightHolidays": "Highlight holidays in Agenda on phones",
     "publicHolidaysRegionNeeded": "Choose a state or region to show holidays."
   },
   "Notifications": {

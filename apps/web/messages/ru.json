@@ -976,7 +976,7 @@
     "publicHolidaysChoose": "Выберите регион",
     "calendarViewButtons": "Показывать кнопки вида в календаре",
     "calendarViewButtonsDescription": "На телефоне кнопки заменяют меню выбора вида. На компьютере остаются «Неделя» и «Месяц».",
-    "highlightHolidays": "Выделять праздники",
+    "highlightHolidays": "Выделять праздники в расписании на телефоне",
     "publicHolidaysRegionNeeded": "Выберите штат или регион, чтобы показать праздники."
   },
   "Notifications": {

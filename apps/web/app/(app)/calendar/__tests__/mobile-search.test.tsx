@@ -169,9 +169,7 @@ function event(overrides: Partial<CalendarEvent> & { id: string; title: string; 
 }
 
 function desktopResultsRoot() {
-  const root = document.querySelector('.hidden.md\\:block')
-  expect(root, 'desktop search results container').toBeTruthy()
-  return root as HTMLElement
+  return screen.getByRole('search')
 }
 
 describe('Calendar search', () => {
@@ -203,7 +201,8 @@ describe('Calendar search', () => {
     ]
     renderWithIntl(<CalendarPage />)
 
-    fireEvent.change(screen.getByLabelText('Search events'), { target: { value: 'standup' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Search events' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search events' }), { target: { value: 'standup' } })
     const result = within(desktopResultsRoot()).getByRole('button', { name: /^Standup\b/ })
     expect(within(desktopResultsRoot()).queryByRole('button', { name: /Hidden standup/ })).not.toBeInTheDocument()
 
@@ -218,14 +217,14 @@ describe('Calendar search', () => {
     calendarMock.state.events = [standup]
     renderWithIntl(<CalendarPage />)
 
+    fireEvent.click(screen.getByRole('button', { name: 'Search events' }))
+    const desktopInput = screen.getByRole('textbox', { name: 'Search events' })
     fireEvent.click(screen.getByRole('button', { name: 'Open standup occurrence' }))
     expect(screen.getByRole('dialog', { name: 'Edit event' })).toBeInTheDocument()
 
     // Leave the occurrence context in place. Closing would already clear it, so this
     // uses the result click that exists today and must clear the occurrence itself.
-    const desktopInput = screen.getAllByLabelText('Search events').find((field) => field.closest('.hidden.md\\:block'))
-    expect(desktopInput).toBeTruthy()
-    fireEvent.change(desktopInput!, { target: { value: 'standup' } })
+    fireEvent.change(desktopInput, { target: { value: 'standup' } })
     fireEvent.click(within(desktopResultsRoot()).getByRole('button', { name: /^Standup\b/ }))
 
     expect(screen.queryByRole('dialog', { name: 'Edit recurring event' })).not.toBeInTheDocument()
