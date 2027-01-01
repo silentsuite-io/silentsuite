@@ -1,5 +1,6 @@
 'use client'
 
+import { ToolbarSearch, useToolbarSearch } from '@/app/components/ToolbarSearch'
 import { CreateButton } from '@/app/components/CreateButton'
 import { PrivateLinks } from '@/app/components/PrivateLinks'
 
@@ -493,7 +494,7 @@ function TaskQuickAdd() {
   )
 
   return (
-    <div>
+    <div className="min-w-0 flex-1">
       <form onSubmit={handleSubmit} className="flex items-start gap-2 max-md:flex-wrap">
         <input
           ref={inputRef}
@@ -504,7 +505,7 @@ function TaskQuickAdd() {
           aria-label={t('addTask')}
           disabled={!canWrite}
           readOnly={pending}
-          className={`flex-1 max-md:min-w-0 max-md:min-h-[44px] rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-transparent ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
+          className={`min-w-0 flex-1 max-md:min-h-[44px] rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-transparent ${!canWrite ? 'opacity-50 cursor-not-allowed' : ''}`}
           title={!canWrite ? readOnlyTitle : undefined}
         />
         <QuickDueControl
@@ -1633,6 +1634,7 @@ export default function TasksPage() {
   const phone = usePhoneLayout()
   const createTitle = listsLoading ? undefined : !canWriteAccount ? tp('subscriptionRequired') : !hasWritableList ? tp('listReadOnly') : undefined
   const [taskQuery, setTaskQuery] = useState('')
+  const search = useToolbarSearch(taskQuery, setTaskQuery)
   useEffect(() => { if (phone) setTaskQuery('') }, [phone])
 
   // Visible lists first, then local search, then the existing sort.
@@ -1667,6 +1669,7 @@ export default function TasksPage() {
   const cancelledExpanded = usePreferencesStore((s) => s.tasksCancelledExpanded)
   const setSectionExpanded = usePreferencesStore((s) => s.setTaskSectionExpanded)
   const isEmpty = tasks.length === 0 && !isLoading
+  const canSearch = !phone && !isAndroidBundle && !isLoading && !isEmpty
   const loadFailed = isEmpty && !tasksLoaded
 
   return (
@@ -1679,18 +1682,9 @@ export default function TasksPage() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex items-center justify-end gap-2 empty:hidden">
-        {!phone && !isAndroidBundle && !isLoading && !isEmpty && (
-          <input
-            type="search"
-            value={taskQuery}
-            onChange={(e) => setTaskQuery(e.target.value)}
-            aria-label={taskText('search')}
-            placeholder={taskText('search')}
-            className="min-w-0 flex-1 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500"
-          />
-        )}
+      <div className={`relative flex items-center justify-end gap-2 ${canSearch && search.open ? 'invisible' : ''}`}>
+        <TaskQuickAdd />
+        {canSearch && <ToolbarSearch search={search} label={taskText('search')} />}
         {phone ? (
           <MobileAddButton
             label={taskText('newTask')}
@@ -1717,9 +1711,6 @@ export default function TasksPage() {
           }}>{tp('undoTick')}</button>
         </div>
       )}
-
-      {/* Quick add */}
-      <TaskQuickAdd />
 
       {/* Content */}
       {isLoading ? (
