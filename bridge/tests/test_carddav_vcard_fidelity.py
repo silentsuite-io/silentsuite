@@ -151,6 +151,10 @@ def _intact(line):
 
 # Lines that must arrive exactly as stored.
 VERBATIM = [
+    pytest.param("ANNIVERSARY;VALUE=text:20160305", id="anniversary-text"),
+    pytest.param("ANNIVERSARY:--0305", id="partial-anniversary"),
+    pytest.param("ANNIVERSARY:20160231", id="invalid-anniversary"),
+    pytest.param("ANNIVERSARY:20160305T120000Z", id="anniversary-time"),
     pytest.param("NOTE:Plain\\, escaped\\; text", id="control-escaped-note"),
     pytest.param("ORG:One\\, Two\\; Three;Unit", id="control-escaped-org"),
     pytest.param("ORG:;Unit;", id="empty-org-components"),
@@ -167,6 +171,7 @@ VERBATIM = [
 
 # (stored line, line a client must receive)
 CONVERTED = [
+    pytest.param("ANNIVERSARY:20160305", "ANNIVERSARY:2016-03-05", id="full-anniversary"),
     pytest.param("NOTE:one, two", "NOTE:one\\, two", id="comma-note"),
     pytest.param("FN:Person, Synthetic", "FN:Person\\, Synthetic", id="comma-fn"),
     pytest.param("UID:urn:example:a,b", "UID:urn:example:a\\,b", id="comma-uid"),
