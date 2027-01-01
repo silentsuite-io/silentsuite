@@ -44,6 +44,20 @@ beforeEach(() => {
 })
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); window.location.hash = '' })
 
+it('sends only the edited description after another device renames the open collection', async () => {
+  const updateCollectionMeta = vi.fn(async () => true)
+  useEtebaseStore.setState({ updateCollectionMeta })
+  open('#contacts/b1')
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Description' }), { target: { value: 'New' } })
+  act(() => useEtebaseStore.setState(state => ({
+    collections: { ...state.collections, contacts: [collection('b1', 'Renamed')] as never },
+  })))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull())
+  expect(updateCollectionMeta).toHaveBeenCalledWith('contacts', 'b1', { description: 'New' })
+})
+
 it('edits, shares, imports into and deletes the exact collection', async () => {
   const updateCollectionMeta = vi.fn(async () => true)
   const deleteCollection = vi.fn(async () => true)
@@ -55,7 +69,7 @@ it('edits, shares, imports into and deletes the exact collection', async () => {
   fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: ' Family ' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull())
-  expect(updateCollectionMeta).toHaveBeenCalledWith('contacts', 'b1', { name: 'Family', description: 'About', color: '#112233' })
+  expect(updateCollectionMeta).toHaveBeenCalledWith('contacts', 'b1', { name: 'Family' })
   fireEvent.click(screen.getByRole('button', { name: 'Import' }))
   expect(router.push).toHaveBeenCalledWith('/settings/android/#transfers')
   expect(takeImportTarget()).toEqual({ type: 'contacts', uid: 'b1', name: 'Friends' })

@@ -5229,7 +5229,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (paused(collectionUid)) return false
     const accountEpoch = getAccountEpoch()
     const notesAccess = captureAndroidNotesAccess(type)
-    const { account, collections, accountFingerprint } = get()
+    const { account, collections } = get()
     const collection = resolveCollection(collections, type, collectionUid)
     if (!account || !collection) {
       logger.warn(`[etebase-store] Cannot update ${type} collection ${collectionUid}: missing account or collection`)
@@ -5240,17 +5240,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
       assertAndroidNotesAccess(notesAccess)
-      const currentMeta = collection?.getMeta?.() ?? {}
-      const updatedMeta: CollectionMetaUpdates = {}
-      if (updates.name !== undefined) updatedMeta.name = updates.name
-      else if (currentMeta.name !== undefined) updatedMeta.name = currentMeta.name
-      if (updates.description !== undefined) updatedMeta.description = updates.description
-      else if (currentMeta.description !== undefined) updatedMeta.description = currentMeta.description
-      if (updates.color !== undefined) updatedMeta.color = updates.color
-      else if (currentMeta.color !== undefined) updatedMeta.color = currentMeta.color
-      updatedMeta.mtime = Date.now()
-      const updatedCollection = await core.updateCollectionMeta(account, collection, updatedMeta,
-        ...(isAndroidBundle && type === 'notes' ? [() => assertAndroidNotesAccess(notesAccess)] as const : []))
+      const updatedCollection = await core.updateCollectionMeta(account, collection, { ...updates, mtime: Date.now() }, () => {
+        assertCurrentAccountEpoch(accountEpoch)
+        assertAndroidNotesAccess(notesAccess)
+      })
       assertCurrentAccountEpoch(accountEpoch)
       const newCollections = {
         ...get().collections,

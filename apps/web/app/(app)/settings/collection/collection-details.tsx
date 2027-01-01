@@ -123,6 +123,7 @@ function EditForm({ type, uid, initial, onClose }: { type: EntryType; uid: strin
   const chrome = useTranslations('SharedChrome')
   const android = useTranslations('AndroidSettings')
   const updateCollectionMeta = useEtebaseStore(state => state.updateCollectionMeta)
+  const [opened] = useState(initial)
   const [name, setName] = useState(initial.name)
   const [description, setDescription] = useState(initial.description)
   const [color, setColor] = useState(initial.color ?? PRESET_COLORS[0]!)
@@ -131,8 +132,15 @@ function EditForm({ type, uid, initial, onClose }: { type: EntryType; uid: strin
     <form className="space-y-3 px-4 py-3" onSubmit={async event => {
       event.preventDefault()
       if (saving || !name.trim()) return
+      // The collection can refresh while the form is open.
+      const changes = {
+        ...(name.trim() !== opened.name.trim() ? { name: name.trim() } : {}),
+        ...(description.trim() !== opened.description.trim() ? { description: description.trim() } : {}),
+        ...(color !== (opened.color ?? PRESET_COLORS[0]) ? { color } : {}),
+      }
+      if (!Object.keys(changes).length) return onClose()
       setSaving(true)
-      const saved = await updateCollectionMeta(type, uid, { name: name.trim(), description: description.trim(), color })
+      const saved = await updateCollectionMeta(type, uid, changes)
       setSaving(false)
       if (saved) onClose()
     }}>

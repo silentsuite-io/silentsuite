@@ -274,6 +274,38 @@ describe('collection integrity', () => {
     return new Etebase.Collection(encrypted.getCryptoManager(account), encrypted);
   }
 
+  it.each([false, true])('keeps a second device’s calendar rename when changing color (offline cache: %s)', async (offline) => {
+    let saved = await typed('etebase.vevent');
+    saved.setMeta({ name: 'Work', color: '#111111', custom: 'Keep' });
+    saved.encryptedCollection.__markSaved();
+    const remote = server(() => [], () => received(saved.encryptedCollection.serialize()));
+    const manager = remote.getCollectionManager();
+    const cache = manager.cacheSave(saved);
+    const store = async (next: Etebase.Collection) => {
+      next.encryptedCollection.__markSaved();
+      saved = next;
+    };
+    // Batch accepts a stale base. The transaction endpoint checks the last saved revision.
+    vi.spyOn(manager, 'upload').mockImplementation(store);
+    vi.spyOn(manager, 'transaction').mockImplementation(async (next) => {
+      if (next.encryptedCollection.lastEtag !== saved.etag) throw new Etebase.ConflictError('stale');
+      await store(next);
+    });
+    const phone = manager.cacheLoad(cache);
+    await updateCollectionMeta(remote, manager.cacheLoad(cache), { name: 'Family' });
+    if (offline) {
+      // More edits arrive while the phone retains its original cached revision.
+      await updateCollectionMeta(remote, saved, { description: 'Updated while away' });
+    }
+    const before = vi.spyOn(manager, 'fetch');
+    const updated = await updateCollectionMeta(remote, offline ? manager.cacheLoad(cache) : phone, { color: '#117733' });
+    expect(saved.getMeta()).toMatchObject({
+      name: 'Family', color: '#117733', custom: 'Keep', ...(offline ? { description: 'Updated while away' } : {}),
+    });
+    expect(updated.getMeta()).toEqual(saved.getMeta());
+    expect(before).toHaveBeenCalledTimes(1);
+  });
+
   it('groups a complete mixed listing after later replacements and removals', async () => {
     const types = ['etebase.vevent', 'etebase.vtodo'];
     const entries = await Promise.all(Array.from({ length: 50 }, (_, i) => typed(types[i % 2])));
@@ -368,32 +400,22 @@ describe('collection integrity', () => {
 });
 
 describe('updateCollectionMeta', () => {
-  it('preserves existing metadata fields when updating only color', async () => {
-    const collection = {
-      uid: 'calendar-1',
-      getMeta: vi.fn().mockReturnValue({
-        name: 'Work',
-        description: 'Existing description',
-        color: '#111111',
-      }),
-      setMeta: vi.fn().mockResolvedValue(undefined),
+  it.each(['conflict', 'deleted', 'offline'])('leaves cached metadata untouched after %s', async (failure) => {
+    const original = { uid: 'cal', getMeta: () => ({ name: 'Old' }), setMeta: vi.fn() };
+    const fresh = { ...original, isDeleted: failure === 'deleted', setMeta: vi.fn() };
+    const manager = {
+      cacheSave: () => new Uint8Array(),
+      cacheLoad: () => ({ ...original, setMeta: vi.fn() }),
+      fetch: vi.fn().mockResolvedValue(fresh),
+      transaction: vi.fn().mockRejectedValue(failure === 'offline' ? new Error('offline') : new Etebase.ConflictError('stale')),
     };
-    const collectionManager = {
-      upload: vi.fn().mockResolvedValue(undefined),
-    };
-    const account = {
-      getCollectionManager: vi.fn().mockReturnValue(collectionManager),
-    };
-
-    const result = await updateCollectionMeta(account as any, collection as any, { color: '#ff0000' });
-
-    expect(collection.setMeta).toHaveBeenCalledWith({
-      name: 'Work',
-      description: 'Existing description',
-      color: '#ff0000',
-    });
-    expect(collectionManager.upload).toHaveBeenCalledWith(collection);
-    expect(result).toBe(collection);
+    const check = vi.fn();
+    const account = { getCollectionManager: () => manager } as unknown as Etebase.Account;
+    await expect(updateCollectionMeta(account, original as any, { color: '#ff0000' }, check)).rejects.toThrow();
+    expect(original.setMeta).not.toHaveBeenCalled();
+    expect(manager.fetch).toHaveBeenCalledTimes(failure === 'offline' ? 0 : 1);
+    expect(manager.transaction).toHaveBeenCalledTimes(failure === 'conflict' ? 2 : 1);
+    expect(check).toHaveBeenCalledTimes(manager.transaction.mock.calls.length);
   });
 });
 

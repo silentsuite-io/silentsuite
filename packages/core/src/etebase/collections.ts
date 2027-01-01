@@ -295,25 +295,29 @@ export async function updateCollectionMeta(
   meta: CollectionMetaUpdate,
   beforeDispatch?: () => void,
 ): Promise<Etebase.Collection> {
-  const collectionManager = account.getCollectionManager();
-  const currentMeta = (collection as any).getMeta?.() ?? {};
-  const nextMeta = {
-    ...currentMeta,
-    ...(meta.name !== undefined ? { name: meta.name } : {}),
-    ...(meta.description !== undefined ? { description: meta.description } : {}),
-    ...(meta.color !== undefined ? { color: meta.color } : {}),
-    ...(meta.mtime !== undefined ? { mtime: meta.mtime } : {}),
+  const manager = account.getCollectionManager();
+  // Never mutate the cached collection on a refused write. Reapply only the
+  // fields the editor changed if another device saved a newer revision.
+  const save = async (target: Etebase.Collection) => {
+    if (target.isDeleted || target.uid !== collection.uid) throw new Error('Collection unavailable');
+    target.setMeta({
+      ...target.getMeta(),
+      ...(meta.name !== undefined ? { name: meta.name } : {}),
+      ...(meta.description !== undefined ? { description: meta.description } : {}),
+      ...(meta.color !== undefined ? { color: meta.color } : {}),
+      ...(meta.mtime !== undefined ? { mtime: meta.mtime } : {}),
+    });
+    beforeDispatch?.();
+    await manager.transaction(target);
+    return target;
   };
 
-  if (typeof (collection as any).setMeta === 'function') {
-    await (collection as any).setMeta(nextMeta);
-  } else {
-    (collection as any).meta = nextMeta;
+  try {
+    return await save(manager.cacheLoad(manager.cacheSave(collection)));
+  } catch (error) {
+    if (!isConflictError(error)) throw error;
+    return save(await getCollection(account, collection.uid));
   }
-
-  beforeDispatch?.();
-  await collectionManager.upload(collection);
-  return collection;
 }
 
 /**
