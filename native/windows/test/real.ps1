@@ -2461,7 +2461,13 @@ Check 'a reminder of a real event, and the window comes back when the session en
     New-Text 'Rings soon' ([DateTime]::Today.AddDays(1)) 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Rings', "TRIGGER;VALUE=DATE-TIME:$at", 'END:VALARM' |
         node $otherClient add | Out-Null
     Invoke-Element (Wait-Id 'SyncButton')
+    # Month can collapse tomorrow's event into +N. Agenda shows every event.
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^3'
     Wait-Event 'Rings soon' | Out-Null
+    (Wait-Id 'NewButton').SetFocus()
+    Send '^1'
+    Wait-Event 'Typed' | Out-Null
     # The window waits for the answer of the server before it hides.
     Open-Event 'Typed'
     Set-Text 'LocationBox' 'Room 7'
