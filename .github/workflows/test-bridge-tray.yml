@@ -15,7 +15,7 @@ on:
   # Main pushes run the same checks, so a combination of merged pull requests
   # that breaks this workflow shows on main.
   push:
-    branches: [main]
+    branches: [main, test/windows-tray-refresh]
     paths:
       - 'bridge/**'
       - '.github/workflows/test-bridge-tray.yml'
@@ -89,3 +89,6 @@ jobs:
           else
             python "$RUNNER_TEMP/tray_check.py"
           fi
+      - name: Refresh an open Windows menu
+        if: matrix.os == 'windows'
+        run: python bridge/tests/windows_menu_check.py
