@@ -50,7 +50,10 @@ internal static class Dates
     public static DateTime ToDateTime(this CivilDateTime time) =>
         time.Date.ToDate().ToDateTime(new TimeOnly(time.Hour, time.Minute, time.Second));
 
-    // Changing the date drops imported seconds. They must not shift an all-day end across midnight.
+    // Like the Linux editor, only change the fields the picker shows.
+    public static CivilDateTime PickedTime(DateOnly day, TimeSpan clock, int second) =>
+        new(day.ToCivil(), clock.Hours, clock.Minutes, second);
+
     public static TimeSpan StartDelta(DateTime previous, DateTime current, bool allDay) =>
         allDay ? current.Date - previous.Date : current - previous;
 
@@ -64,7 +67,8 @@ internal static class Dates
             return restoreMidnight ? end.AddDays(-1) : end;
         }
 
-        if (!restoreMidnight) return end;
+        // A zero-length midnight event may have gained another inclusive day.
+        if (!restoreMidnight && !(end > start && end.TimeOfDay == TimeSpan.Zero)) return end;
         restoreMidnight = false;
         return end.Date == DateTime.MaxValue.Date ? end : end.Date.AddDays(1);
     }

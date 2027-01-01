@@ -55,7 +55,7 @@ internal sealed class MomentField
             if ((date.Date, time.SelectedTime) == shown) return original;
             var day = date.Date is { } picked ? FromPicker(picked) : original.Date.ToDate();
             var clock = time.SelectedTime ?? TimeSpan.Zero;
-            return new CivilDateTime(day.ToCivil(), clock.Hours, clock.Minutes, 0);
+            return Dates.PickedTime(day, clock, original.Second);
         }
     }
 
