@@ -645,7 +645,26 @@ class RustContactSyncRuntimeTest {
     }
 
     /** Times whole first downloads. `-e listingEvents 500` sets the size. See [RustSyncFixture.timedOrder]. */
+    private fun aLargeGroupSurvivesTheFirstDownloadAndNextSync() {
+        val members = Array(230) { "Contact $it" }
+        val book = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)
+        fixture.add(book, *members.map { card(it) }.toTypedArray(), group("Team", *members))
+        for (rust in listOf(false, true)) {
+            val side = Side(rust, book)
+            repeat(2) {
+                val result = side.sync()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+                assertTrue(result.sent.isEmpty())
+                val team = result.rows.single { name(it.text) == "Team" }
+                assertFalse(team.pending)
+                assertEquals(members.map { "MEMBER:$it" }.sorted(),
+                    team.text.lines().filter { it.startsWith("MEMBER:") })
+            }
+        }
+    }
+
     @Test fun aLargeAddressBookMatchesAndReportsItsTimes() {
+        aLargeGroupSurvivesTheFirstDownloadAndNextSync()
         aGuardedReplacementCannotYieldHalfway()
         val count = InstrumentationRegistry.getArguments().getString("listingEvents")?.toInt() ?: 60
         val remote = fixture.newCollection(Constants.ETEBASE_TYPE_ADDRESS_BOOK)

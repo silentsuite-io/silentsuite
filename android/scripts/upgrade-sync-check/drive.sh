@@ -9,7 +9,7 @@
 # 10.0.2.2 before any sign-in. Phases:
 #   previous  install the previous release, sign in, sync: it must store the 3 seeded contacts
 #   upgrade   add contact 4 server-side; adb install -r the candidate; sync must store it
-#   fresh     uninstall; install the candidate; its first sync must store all 4 contacts
+#   fresh     uninstall; install the candidate; its first sync must store all 5 contacts
 # A phase passes only when the app's crash buffer stays empty and the address book holds the
 # expected contacts. Exits non-zero if any phase fails or is not exercised.
 set -uo pipefail
@@ -293,12 +293,29 @@ stage_edits() {
   grep -Eq 'dirty=1, sync2=[^,]+,' "$OUT/before-1.txt" && ! grep -q 'sync2=NULL' "$OUT/before-1.txt" &&
     grep -q 'dirty=0, .*sync3=silentsuite.upload.v1.' "$OUT/before-2.txt" &&
     grep -q 'dirty=1, sync2=NULL' "$OUT/before-3.txt" || return 1
-  log "previous: staged edit with damaged cache, interrupted upload and unknown revision"
+  # Earlier importers used the logical UID as the source ID until the first upload.
+  local book
+  book="$(adb shell "content query --uri $raw/$id --projection account_name" | tr -d '\r' | sed -n 's/^Row: 0 account_name=//p')"
+  [[ -n "$book" && "$book" != *"'"* ]] || return 1
+  adb shell "content insert --uri '$raw?caller_is_syncadapter=true' --bind account_name:s:'$book' \
+    --bind account_type:s:$AB_TYPE --bind sourceid:s:repro-contact-5 --bind sync1:s:repro-contact-5 --bind dirty:i:1" || return 1
+  id="$(raw_id 5)"
+  [[ "$id" =~ ^[0-9]+$ ]] || return 1
+  adb shell "content insert --uri content://com.android.contacts/data --bind raw_contact_id:l:$id \
+    --bind mimetype:s:vnd.android.cursor.item/name --bind data2:s:Imported" || return 1
+  adb shell "content insert --uri content://com.android.contacts/data --bind raw_contact_id:l:$id \
+    --bind mimetype:s:vnd.android.cursor.item/note --bind data1:s:Pending5" || return 1
+  note_present 5 || return 1
+  log "previous: staged damaged cache, interrupted upload, unknown revision and pending import"
 }
 
 verify_edits() {
   local phase="$1" id n
   for n in 1 2; do note_present "$n" || { log "$phase: missing edit $n"; return 1; }; done
+  note_present 5 || { log "$phase: missing import"; return 1; }
+  id="$(raw_id 5)"
+  adb shell "content query --uri content://com.android.contacts/raw_contacts/$id --projection dirty:sync2" |
+    grep -Eq 'dirty=0, sync2=[^ ]+' || { log "$phase: import still pending"; return 1; }
   if [ "$phase" = upgrade ]; then
     note_present 3 || return 1
     id="$(raw_id 3)"
@@ -308,10 +325,10 @@ verify_edits() {
   else
     # Fresh installation reads the same server with no provider data left.
     id="$(raw_id 3)"
-    [[ "$id" =~ ^[0-9]+$ ]] && [ "$(contact_count)" = 4 ] || return 1
+    [[ "$id" =~ ^[0-9]+$ ]] && [ "$(contact_count)" = 5 ] || return 1
     adb shell "content query --uri content://com.android.contacts/data --projection data1 --where \"raw_contact_id=$id AND mimetype='vnd.android.cursor.item/note'\"" |
       grep -q "No result found" || return 1
-    log "fresh: exactly the two proven edits reached the server"
+    log "fresh: only the import and two proven edits reached the server"
   fi
 }
 
@@ -328,14 +345,14 @@ upgrade_phase() {
   phase_start upgrade
   install_apk -r "$APK_CANDIDATE" || { not_exercised upgrade "in-place install failed"; return 1; }
   launch; sleep 6; tap_sync upgrade; sleep 10; tap_sync upgrade-2
-  watch_phase upgrade 240 4 && verify_edits upgrade
+  watch_phase upgrade 240 5 && verify_edits upgrade
 }
 
 fresh_phase() {
   phase_start fresh
   adb uninstall "$PKG" >/dev/null 2>&1
   install_apk "" "$APK_CANDIDATE" || { not_exercised fresh "install failed"; return 1; }
-  sign_in_and_sync fresh 4 && verify_edits fresh
+  sign_in_and_sync fresh 5 && verify_edits fresh
 }
 
 # The self-test sources this file for its functions only.
