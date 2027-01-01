@@ -1,5 +1,5 @@
 import { recurrenceSlots } from './recurrence.js';
-import { decodeTimeZone, encodeTimeZone, isKnownTimeZone, resolveTimeZone, wallTimeToInstant } from './zoned-time.js';
+import { decodeTimeZone, encodeTimeZone, isKnownTimeZone, resolveTimeZone, wallTimeToInstant, zoneOffsetMs } from './zoned-time.js';
 import { utf8Size } from './utf8.js';
 /**
  * Lightweight iCalendar (RFC 5545) parser/generator.
@@ -1133,7 +1133,7 @@ function ambiguousCopies(units: string[][][]): boolean {
  */
 export function parseVCalendar(ical: string, options?: { keepMissingUid?: boolean }): VEvent[] {
   const events: VEvent[] = [];
-  const vtimezones = splitCalendarItem(ical)?.vtimezones ?? [];
+  const definitions = importZoneDefinitions(splitCalendarItem(ical)?.vtimezones ?? []);
   for (const blocks of componentsByUid(ical, 'VEVENT')) {
     const starts = blocks.flatMap((block, index) => topLevelProperty(block, 'RECURRENCE-ID') ? [] : [index]);
     const only = blocks[starts[0]!];
@@ -1162,10 +1162,9 @@ export function parseVCalendar(ical: string, options?: { keepMissingUid?: boolea
           for (const line of block) mapTimeZoneParameters(line, zone => zone);
         }
         const event = parseVEvent(main.join('\r\n'));
-        if (vtimezones.length) event.vtimezones = vtimezones;
         if (overrides.length) event.overrides = overrides;
         const sourceUid = topLevelProperty(main, 'UID')?.value;
-        const normalized = normalizeImportTimeZones(event);
+        const normalized = normalizeImportTimeZones(event, definitions);
         // Normalization drops a RECURRENCE-ID incompatible with DTSTART. Such a
         // standalone date must never claim the master UID, even on repeat import.
         if (starts.length === 0 && itemKey(normalized) === normalized.uid) {
@@ -1214,20 +1213,50 @@ export function mapTimeZoneParameters(line: string, map: (zone: string) => strin
   }).join(';') + line.slice(colon);
 }
 
+/**
+ * Whether `text` should replace `existing` as the definition of the recognised `zone`: it has summer
+ * and standard time and `existing` does not, which puts events of half the year an hour off for
+ * readers that trust the file over the name. Not for a zone without summer time today, such as
+ * Europe/Moscow: there the definition with summer time is the outdated one.
+ */
+export function isFullerDefinition(text: string, existing: string, zone: string): boolean {
+  const hasBoth = (definition: string) => /^BEGIN:STANDARD$/im.test(definition) && /^BEGIN:DAYLIGHT$/im.test(definition);
+  if (!hasBoth(text) || hasBoth(existing)) return false;
+  const year = new Date().getUTCFullYear();
+  return zoneOffsetMs(zone, Date.UTC(year, 0, 1)) !== zoneOffsetMs(zone, Date.UTC(year, 6, 1));
+}
+
+// Index the file once. Repeated definitions otherwise travel with every imported event.
+// Keep the first for custom zones: there is no known rule to rank competing definitions.
+function importZoneDefinitions(blocks: string[][]) {
+  const definitions = new Map<string, string[]>();
+  for (const block of blocks) {
+    if (!isRetainableComponent(block, TODO_FORBIDDEN_COMPONENTS, 'VTIMEZONE')) continue;
+    const id = topLevelProperty(block, 'TZID')?.value;
+    if (!id) continue;
+    const existing = definitions.get(id);
+    if (existing) {
+      const zone = resolveTimeZone(id);
+      if (!zone || !isFullerDefinition(block.join('\r\n'), existing.join('\r\n'), zone)) continue;
+    }
+    definitions.set(id, block);
+  }
+  return definitions;
+}
+
 /** File admission only. Ordinary saves retain existing zone labels, even unknown ones. */
-export function normalizeImportTimeZones(event: VEvent): VEvent {
+export function normalizeImportTimeZones(event: VEvent, definitions = importZoneDefinitions(event.vtimezones ?? [])): VEvent {
   if (event.importError) return event;
-  const definitions = (event.vtimezones ?? []).filter(block => generateRetainedComponent(block, 'VTIMEZONE') !== null);
-  const names = new Set(definitions.map(block => topLevelProperty(block, 'TZID')?.value));
-  const used = new Set<string>();
+  const used = new Map<string, string[]>();
   const rewrite = (line: string) => mapTimeZoneParameters(line, zone => {
     let target = zone;
-    if (!names.has(zone) && !isKnownTimeZone(zone)) {
+    if (!definitions.has(zone) && !isKnownTimeZone(zone)) {
       const resolved = resolveTimeZone(zone);
       if (!resolved) throw new Error('Time zone has no definition');
       target = resolved;
     }
-    used.add(target);
+    const definition = definitions.get(target);
+    if (definition) used.set(target, definition);
     return target;
   });
   const normalized = parseVEvent(unfoldLines(generateVEvent(event)).split('\r\n').map(rewrite).join('\r\n'));
@@ -1235,6 +1264,6 @@ export function normalizeImportTimeZones(event: VEvent): VEvent {
   return {
     ...normalized,
     ...(overrides?.length ? { overrides } : {}),
-    ...(definitions.length ? { vtimezones: definitions.filter(block => used.has(topLevelProperty(block, 'TZID')?.value ?? '')) } : {}),
+    ...(definitions.size ? { vtimezones: [...used.values()] } : {}),
   };
 }
