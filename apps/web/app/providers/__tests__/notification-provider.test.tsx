@@ -14,11 +14,12 @@ const state = vi.hoisted(() => ({
   events: [] as CalendarEvent[],
   tasks: [] as Task[],
   notificationSound: false,
+  locale: 'en',
   notificationSnoozeMinutes: 5 as 5 | 10 | 60,
 }))
 
 vi.mock('next-intl', () => ({
-  useLocale: () => 'en',
+  useLocale: () => state.locale,
   useTranslations: () => (key: string) => ({
     snooze5Minutes: 'Snooze 5 min', snooze10Minutes: 'Snooze 10 min', snooze1Hour: 'Snooze 1 hour', dismiss: 'Dismiss',
   } as Record<string, string>)[key] ?? key,
@@ -104,6 +105,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     })
     state.events = [deserializeCalendarEvent(SERIES_ICS)]
     state.notificationSound = false
+    state.locale = 'en'
     state.notificationSnoozeMinutes = 5
     vi.useFakeTimers()
   })
@@ -175,6 +177,22 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     view.unmount()
   })
 
+  it('refreshes worker reminders when only language or sound changes', async () => {
+    vi.setSystemTime(new Date('2026-03-09T12:00:00Z'))
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    const id = scheduleMessages().at(-1)![0]!.id
+    state.locale = 'it'
+    view.rerender(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    expect(scheduleMessages().at(-1)![0]).toMatchObject({ id, locale: 'it', silent: true })
+    state.notificationSound = true
+    view.rerender(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    expect(scheduleMessages().at(-1)![0]).not.toHaveProperty('silent', true)
+    view.unmount()
+  })
+
   it('case A (clock 2026-03-09T12:00Z): one alarm for 03-09 18:00Z, 03-16 excluded, 03-23 outside the window', async () => {
     vi.setSystemTime(new Date('2026-03-09T12:00:00.000Z'))
     let view: ReturnType<typeof render> | undefined
@@ -186,7 +204,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     expect(messages.length).toBeGreaterThan(0) // setup boundary: the real post happened
     const alarms = messages[messages.length - 1]!
 
-    expect(alarms).toEqual([{ id: expect.stringMatching(/^[0-9a-f-]{36}$/), triggerAt: ms('2026-03-09T17:45:00.000Z'), locale: 'en', snoozeMinutes: 5 }])
+    expect(alarms).toEqual([{ id: expect.stringMatching(/^[0-9a-f-]{36}$/), triggerAt: ms('2026-03-09T17:45:00.000Z'), locale: 'en', snoozeMinutes: 5, silent: true }])
     const id = alarms[0]!.id
 
     // Page timer: fires once at 17:45Z (5 h 45 min after the clock).
@@ -473,6 +491,31 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     visible()
     await flushAsync()
     expect(checks()).toHaveLength(1)
+    view.unmount()
+  })
+
+  it('restores a five-minute snooze when the worker first takes control after reload', async () => {
+    vi.setSystemTime(new Date('2026-03-09T12:00:00Z'))
+    const sw = Object.assign(new EventTarget(), {
+      controller: null as { postMessage: typeof postMessage } | null,
+      ready: Promise.resolve({ showNotification }),
+    })
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: sw })
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    expect(postMessage).not.toHaveBeenCalled()
+    sw.controller = { postMessage }
+    sw.dispatchEvent(new Event('controllerchange'))
+    await flushAsync()
+    expect(postMessage).toHaveBeenCalledWith({ type: 'SYNC_SNOOZES' })
+    const alarmId = '11111111-1111-4111-8111-111111111111'
+    sw.dispatchEvent(new MessageEvent('message', { data: {
+      type: 'ALARM_SNOOZED', alarmId, snoozeUntil: Date.now() + 300000,
+    } }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(299999) })
+    expect(postMessage).not.toHaveBeenCalledWith({ type: 'CHECK_ALARMS' })
+    await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+    expect(postMessage).toHaveBeenCalledWith({ type: 'CHECK_ALARMS' })
     view.unmount()
   })
 

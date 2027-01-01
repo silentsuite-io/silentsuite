@@ -28,6 +28,21 @@ function worker(scope = new EventTarget(), timer: (callback: () => void, delay: 
   }
 }
 
+it.each(['en', 'ru'])('delivers a muted %s reminder without vibration', async locale => {
+  const showNotification = vi.fn()
+  const scope = Object.assign(new EventTarget(), {
+    registration: { getNotifications: async () => [], showNotification },
+  })
+  const { message } = worker(scope)
+  await message({ type: 'SCHEDULE_ALARMS_V2', alarms: [{ ...alarm, locale, silent: true }] })
+  await message({ type: 'CHECK_ALARMS' })
+  expect(showNotification).toHaveBeenCalledOnce()
+  const options = showNotification.mock.calls[0]![1]
+  expect(options.silent).toBe(true)
+  expect(options.vibrate).toBeUndefined()
+  expect(options.actions[0].title).toBe(locale === 'ru' ? 'Отложить на 5 мин' : 'Snooze 5 min')
+})
+
 it('keeps delivery across schedule refreshes for the same trigger only', async () => {
   const { message, read } = worker()
   const schedule = { type: 'SCHEDULE_ALARMS_V2', alarms: [alarm] }
