@@ -1426,7 +1426,8 @@ Check 'the other client reads calendar, task and restored Markdown imports' {
     $note = Join-Path $env:SS_FIXTURE_WORK 'short.md'
     [IO.File]::WriteAllText($eventFile, (New-Text 'From file' ([DateTime]::Today.AddDays(40))))
     # Cross the 20-item boundary so only the first step can carry the decision.
-    $lines = @('TYPE,CONTENT') + @(1..21 | ForEach-Object { "task,From CSV $_" })
+    $lines = @('TYPE,CONTENT,DATE,DURATION,DEADLINE', 'task,From CSV 1,every monday,45,2026-12-24') +
+        @(2..21 | ForEach-Object { "task,From CSV $_,,None," })
     [IO.File]::WriteAllLines($tasks, [string[]]$lines)
     [IO.File]::WriteAllText($note, "---`ntitle: `"Restored`"`n---`nMarkdown example")
     Open-Preferences 'Experimental'
@@ -1448,6 +1449,8 @@ Check 'the other client reads calendar, task and restored Markdown imports' {
     } 70 | Out-Null
     Assert (-not (Find-Id 'ContinueImport')) 'no approval for an oversized selection'
     Review-File 'Task' $tasks 0
+    Assert ((Wait-Id 'ImportIncomplete').Current.Name -eq '1 task will lose a repeat, date, duration or deadline during import.') 'count affected tasks once before confirmation'
+    Save-Screenshot 'real-import-schedule'
     # Hold the first reply until Stop is requested. Only the current batch can finish.
     try {
         Set-Content $lose 'hold'
@@ -1470,6 +1473,7 @@ Check 'the other client reads calendar, task and restored Markdown imports' {
     Invoke-Element (Wait-Id 'ImportGuide')
     Invoke-Element (Wait-Id 'GuideFile')
     Review-File 'Event' $eventFile 0
+    Assert (-not (Find-Id 'ImportIncomplete')) 'no stale task warning in the next review'
     Assert (-not (Wait-Id 'GuideLater').Current.IsEnabled -and -not (Wait-Id 'GuideNext').Current.IsEnabled) 'guide locked during review'
     Invoke-Element (Wait-Id 'CancelImport')
     Wait-For 'guide stays on calendar after cancellation' {

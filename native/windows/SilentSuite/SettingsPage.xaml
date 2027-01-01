@@ -499,6 +499,8 @@
                 <TextBlock x:Name="ImportStatus" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                 <StackPanel x:Name="ImportReview" Style="{StaticResource Card}" Visibility="Collapsed">
                   <ListView x:Name="ImportTitles" MaxHeight="112" SelectionMode="None" AutomationProperties.Name="Items to import" />
+                  <TextBlock x:Name="ImportIncomplete" TextWrapping="Wrap" FontWeight="SemiBold"
+                      AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
                   <TextBlock Text="What should happen to the matches?" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level3" />
                   <RadioButton x:Name="ImportSkip" GroupName="Duplicates" Content="Skip" AutomationProperties.Name="Skip"
                       AutomationProperties.HelpText="Keep the existing items and import only new ones." />

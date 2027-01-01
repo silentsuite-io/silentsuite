@@ -373,6 +373,17 @@ public sealed partial class SettingsPage
             _ => $"Import to {destination} · {items} · {matches} · {preview.Ambiguous} ambiguous · {preview.Skipped} skipped",
         });
         ImportTitles.ItemsSource = preview.Titles;
+        var count = preview.Incomplete;
+        ImportIncomplete.Text = (page.AppLanguage, count) switch
+        {
+            ("de", 1) => "Bei 1 Aufgabe gehen beim Import Wiederholung, Datum, Dauer oder Frist verloren.",
+            ("de", _) => $"Bei {count} Aufgaben gehen beim Import Wiederholung, Datum, Dauer oder Frist verloren.",
+            ("it", 1) => "1 attività perderà una ripetizione, una data, una durata o una scadenza durante l’importazione.",
+            ("it", _) => $"{count} attività perderanno una ripetizione, una data, una durata o una scadenza durante l’importazione.",
+            (_, 1) => "1 task will lose a repeat, date, duration or deadline during import.",
+            _ => $"{count} tasks will lose a repeat, date, duration or deadline during import.",
+        };
+        ImportIncomplete.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ImportSkip.IsChecked = true;
         ImportReview.Visibility = ContinueImport.Visibility = Visibility.Visible;
         ContinueImport.IsEnabled = page.ImportRestriction(welcome: Welcome) is null;

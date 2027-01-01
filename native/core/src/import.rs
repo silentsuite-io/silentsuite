@@ -18,6 +18,7 @@ pub(crate) struct Entry {
     pub(crate) content: String,
     pub(crate) modified_ms: Option<i64>,
     csv_hash: Option<String>,
+    incomplete: bool,
 }
 
 impl Entry {
@@ -180,16 +181,19 @@ impl Plan {
             }
         }
         let mut titles = Vec::new();
+        let mut incomplete = 0;
         for entry in &self.selection.entries {
             if let Some(target) = self.index.get(&entry.key) {
                 matches += 1;
                 ambiguous += u32::from(target.is_none());
             }
+            incomplete += u32::from(entry.incomplete);
             titles.push(entry.title.clone());
         }
         ImportPreview {
             id: self.id.clone(),
             titles,
+            incomplete,
             skipped: self.selection.skipped,
             matches,
             ambiguous,

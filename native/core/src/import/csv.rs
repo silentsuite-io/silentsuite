@@ -80,8 +80,10 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
         "PRIORITY",
         "DATE",
         "TIMEZONE",
+        "DURATION",
+        "DEADLINE",
     ];
-    let mut indices = [None; 6];
+    let mut indices = [None; 8];
     for (index, name) in header.iter().enumerate() {
         if let Some(column) = columns.iter().position(|&key| key == name.as_str()) {
             if indices[column].replace(index).is_some() {
@@ -111,7 +113,7 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
             skipped += 1;
             continue;
         };
-        let [title, kind, notes, priority, date, zone] =
+        let [title, kind, notes, priority, date, zone, duration, deadline] =
             indices.map(|index| index.map_or("", |i| row[i].as_str()));
         if ["section", "meta", "note"]
             .iter()
@@ -138,7 +140,7 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
             }
         }
         let done = kind.trim().eq_ignore_ascii_case("completed");
-        let Some(item) = task(
+        let Some(mut item) = task(
             title,
             done,
             description.as_deref(),
@@ -149,6 +151,9 @@ pub(super) fn tasks(bytes: &[u8]) -> (Vec<Entry>, u32) {
             skipped += 1;
             continue;
         };
+        // Empty durations can be exported as "None". Only numeric values count.
+        let has_digit = |s: &str| s.bytes().any(|b| b.is_ascii_digit());
+        item.incomplete |= has_digit(duration) || has_digit(deadline);
         output += item.content.len() + item.title.len();
         entries.push(item);
         // Stop as soon as the selection will reject this file. A short row
@@ -234,6 +239,7 @@ fn task(
     }
     Some(Entry {
         csv_hash: Some(hash),
+        incomplete: !date.is_empty() && !looks_dated,
         key: String::new(),
         title: summary,
         content: Document::new(todo).write(),
@@ -322,6 +328,29 @@ mod tests {
     use crate::import::calendar::{calendar_key, copy_calendar};
     use crate::task::Task;
     use crate::{TaskPriority, TaskProgress};
+
+    #[test]
+    fn report_lost_schedule_details_only_for_tasks_in_the_preview() {
+        let csv = concat!(
+            "TYPE,CONTENT,DATE,DURATION,DEADLINE\n",
+            "task,Water plants,every monday,45,2026-12-24\n",
+            "task,Walk,jeden Montag,,\n",
+            "task,Read,2026-12-05 14:30,45,\n",
+            "task,Book,2026-12-05,,2026-12-24\n",
+            "task,Plain,,None,\n",
+            "task,Meeting,Oct 15 2026,,\n",
+            "note,Comment,,45,\n",
+            "task,Invalid,2026-02-30,45,\n",
+        );
+        let (items, skipped) = tasks(csv.as_bytes());
+        assert_eq!(skipped, 1);
+        assert_eq!(items.len(), 6);
+        for (i, item) in items.iter().enumerate() {
+            assert_eq!(item.incomplete, i < 4, "{}", item.title);
+        }
+        let (plain, _) = tasks(b"CONTENT\nWater plants");
+        assert_eq!(items[0].csv_hash, plain[0].csv_hash);
+    }
 
     #[test]
     fn repeat_import_matches_web_with_absent_and_empty_description() {
