@@ -70,8 +70,44 @@ class SystemTimeZoneRuntimeTest {
     private fun instant(wall: String, zone: ZoneId = vancouver): Long =
         LocalDateTime.parse(wall, wallFormat).atZone(zone).toInstant().toEpochMilli()
 
+    private fun repeatedZoneRead() {
+        val current = Thread.currentThread()
+        val samples = mutableListOf<String>()
+        val times = mutableListOf<String>()
+        val sampler = kotlin.concurrent.thread {
+            try {
+                while (true) {
+                    Thread.sleep(12)
+                    samples.add(current.stackTrace.filter { it.className.contains("ical4") }.take(8).joinToString(" > ") { it.className.substringAfterLast('.') + "." + it.methodName + ":" + it.lineNumber })
+                }
+            } catch (_: InterruptedException) {}
+        }
+        try {
+            for (id in listOf("America/New_York", "Europe/Berlin", "Europe/Paris", "Europe/London", "Europe/Berlin")) {
+                val zone = listOf("BEGIN:VTIMEZONE", "TZID:$id",
+                    "BEGIN:DAYLIGHT", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200", "DTSTART:19700308T020000",
+                    "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU", "END:DAYLIGHT",
+                    "BEGIN:STANDARD", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0100", "DTSTART:19701101T020000",
+                    "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU", "END:STANDARD", "END:VTIMEZONE")
+                val ics = (listOf("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:test") + zone +
+                    listOf("BEGIN:VEVENT", "UID:1", "DTSTAMP:20260101T000000Z", "DTSTART;TZID=$id:20260720T100000",
+                        "DTEND;TZID=$id:20260720T110000", "END:VEVENT", "END:VCALENDAR", "")).joinToString("\r\n")
+                val start = System.nanoTime()
+                repeat(3) { Event.eventsFromReader(StringReader(ics)).single() }
+                times.add(id + "=" + (System.nanoTime() - start) / 1000000)
+            }
+        } finally {
+            sampler.interrupt()
+            sampler.join()
+        }
+        val hotspots = samples.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(12)
+        println("Three reads (ms) $times $hotspots")
+        assertTrue("Three reads (ms) $times $hotspots", times.last().substringAfter('=').toLong() < 500)
+    }
+
     @Test
     fun patchedIcal4jClassesAreLoaded() {
+        repeatedZoneRead()
         assertEquals("system-zone-rules-1",
             net.fortuna.ical4j.model.TimeZone::class.java.getField("SILENTSUITE_PATCH").get(null))
     }
