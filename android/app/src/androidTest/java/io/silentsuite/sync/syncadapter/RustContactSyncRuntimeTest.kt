@@ -137,7 +137,47 @@ class RustContactSyncRuntimeTest {
         assertTrue(second.sync().sent.isEmpty())
     }
 
+    private fun restoredMembersSurvivePendingGroupRenames() {
+        for (deleted in listOf(false, true)) {
+            val sides = pair(card("Ada"), card("Grace"), group("Team", "Ada", "Grace"), group("Other", "Ada", "Grace"))
+            for (side in sides.toList()) {
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+                if (deleted) side.remove("Ada") else side.edit("Ada") { note = "Phone" }
+                side.renameGroup("Team", "Phone team")
+                side.changeOnServer("Ada") { card("Ada", "NOTE:Remote") }
+                side.changeOnServer("Team") { it.replace("FN:Team", "FN:Remote team") }
+                assertEquals(SyncManager.ProviderOutcome.FAILURE, side.sync().outcome)
+
+                // This rename has no conflict of its own. Never send a partial member list.
+                side.renameGroup("Other", "Just renamed")
+                fixture.add(side.remote, card("Later"))
+                val restored = side.sync()
+                assertTrue(restored.rows.any { "NOTE:Remote" in it.text })
+                assertTrue(restored.rows.any { name(it.text) == "Later" })
+                assertTrue("MEMBER:Ada" in restored.members(if ("Other" in restored.names) "Other" else "Just renamed"))
+                side.sync() // Resolve the group once staged members have been merged.
+                val sent = side.sync()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, sent.outcome)
+                val result = side.sync()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+                assertTrue(result.sent.isEmpty())
+                val expected = listOf("Ada", "Grace", "Just renamed", "Later",
+                    "Phone team (conflict copy)", "Remote team")
+                assertEquals(if (deleted) expected else (expected + "Ada (conflict copy)").sorted(), result.names)
+                assertEquals(result.names, result.rows.map { name(it.text) }.sorted())
+                if (!deleted) assertTrue("NOTE:Phone" in result.card("Ada (conflict copy)"))
+                for (group in listOf("Remote team", "Phone team (conflict copy)", "Just renamed")) {
+                    val members = result.members(group)
+                    assertTrue(group, "MEMBER:Ada" in members && "MEMBER:Grace" in members)
+                    assertEquals(group, members, result.rows.single { name(it.text) == group }.text.lines()
+                        .filter { it.startsWith("MEMBER:") })
+                }
+            }
+        }
+    }
+
     @Test fun contactsLabelsAndGroupsTravelBothWaysTheSame() {
+        restoredMembersSurvivePendingGroupRenames()
         aRestoredContactRejoinsUnchangedGroups()
         twoBooksConvergeAfterConcurrentChanges()
         fake.itemPageSize = 3

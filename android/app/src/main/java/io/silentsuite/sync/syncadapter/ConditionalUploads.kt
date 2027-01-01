@@ -120,16 +120,20 @@ internal class ConditionalUploads(
 
     // An unknown base must not abort construction of an entire chunk. Preflight
     // mismatches here, but still re-read the row at preparation and dispatch.
-    fun waiting(row: LocalResource<*>, reserve: ((LocalResource<*>, String, String?) -> Boolean)? = null): Boolean {
+    fun waiting(row: LocalResource<*>, deleted: Boolean,
+                recoverUnsent: (LocalResource<*>, String, String?, Boolean) -> Boolean): Boolean {
         val uid = row.fileName ?: return false
         if (uid in held) return true
         if (uid in prepared) return false
         val revision = row.providerRevision()
         val cached = synchronized(cache) { cache.itemEtag(items, collection, uid) }
         if (revision != null && cached == revision) return false
-        if (cached == null && reserve != null && synchronized(cache) {
+        if (cached == null && synchronized(cache) {
                 cache.pendingCreateLoad(collection, uid) == null && uid !in cache.uploadAttempts(collection, generation)
-            } && reserve(row, uid, revision)) return false
+            } && recoverUnsent(row, uid, revision, deleted)) {
+            // A live row now has a reservation. A confirmed local deletion is already gone.
+            return deleted
+        }
         return try {
             if (revision == null && synchronized(cache) { cache.pendingCreateLoad(collection, uid) } == null)
                 throw PendingConflict()

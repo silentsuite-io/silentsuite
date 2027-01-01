@@ -29,7 +29,8 @@ class LocalTask : AndroidTask, LocalResource<Task> {
     }
 
     private var saveAsDirty = false // When true, the resource will be saved as dirty
-    private var deleted = false
+    internal var deleted = false
+        private set
     private var pending = false // Whether the row had a change to upload when it was read
 
     override var fileName: String? = null

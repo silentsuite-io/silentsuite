@@ -200,7 +200,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         // A filename, not an eTag, marks them: an upload whose dirty flag could not be cleared afterwards
         // leaves the filename without an eTag. A filename assigned before a failed upload only defers
         // that group's creation to the next ordinary run.
-        is LocalGroup -> keepsLocalEditsOfThisRun && (local.fileName != null || local.hasStagedMembers())
+        is LocalGroup -> (keepsLocalEditsOfThisRun && local.fileName != null) || local.hasStagedMembers()
         // Until its labels have a safe basis.
         is LocalContact -> local.id?.let { it in heldIds } == true
         else -> false

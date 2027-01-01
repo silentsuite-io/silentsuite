@@ -125,6 +125,18 @@ class TasksSyncManager(
         return cached.item.etag
     }
 
+    override fun prepareFailedDeletion(item: Item) {
+        val local = localCollection!!.findByFilename(item.uid) ?: return
+        if (local.eTag == null || local.id?.let { localTaskList().hasPendingChange(it) } != true) return
+        if (!item.verify()) return
+        SystemSyncPolicy.checkRun()
+        if (local.deleted) local.deleteConfirmed()
+        else {
+            val logical = java.util.UUID.randomUUID().toString()
+            local.detachForConflict(item.uid, logical, reserveCreate(logical).uid)
+        }
+    }
+
     override fun hasLocalChange(item: Item): Boolean =
         localCollection!!.findByFilename(item.uid)?.id?.let { localTaskList().hasPendingChange(it) } == true
 

@@ -437,6 +437,7 @@ constructor(protected val context: Context, protected val account: Account, prot
     internal inner class RemoteSync(val sharedToken: String?, val rebuild: Boolean) {
         val writes get() = conditional
         fun dirty(limit: Int) = eligibleDirty(limit, emptySet())
+        fun deleted() = eligibleDeleted()
         val manager get() = this@SyncManager
         val local get() = localCollection!!
         val items get() = itemMgr
@@ -552,6 +553,10 @@ constructor(protected val context: Context, protected val account: Account, prot
                     if (!conflictDestinationCurrent()) throw PendingConflict()
                     processItem(item)
                 }
+            } catch (_: at.bitfire.ical4android.ProviderRowTooLargeException) {
+                // Keep the detached plan for a smaller revision without stopping later pages.
+            } catch (_: at.bitfire.vcard4android.ProviderRowTooLargeException) {
+                // The same provider limit applies to contacts.
             } catch (_: InvalidRemoteItem) {
                 // A broken original cannot replace a readable phone edit.
             } catch (_: PendingConflict) {
@@ -813,13 +818,13 @@ constructor(protected val context: Context, protected val account: Account, prot
         return result
     }
 
-    private fun reserveNewIdentity(row: LocalResource<*>, file: String, revision: String?): Boolean {
+    private fun recoverUnsent(row: LocalResource<*>, file: String, revision: String?, deleted: Boolean): Boolean {
         // Older importers put the logical UID in the filename until the first upload.
         // LocalGroup.uuid prefers the filename, so read the actual vCard UID here.
         if (revision == null) {
             val logical = if (row is LocalGroup) row.contact?.uid else row.uuid
             if (logical != file) return false
-            row.prepareForUpload(reserveCreate(file).uid, file)
+            if (deleted) row.deleteConfirmed() else row.prepareForUpload(reserveCreate(file).uid, file)
             return true
         }
         // A missing file alone is ambiguous. A matching source revision in another
@@ -832,6 +837,10 @@ constructor(protected val context: Context, protected val account: Account, prot
             }
         }
         if (!moved) return false
+        if (deleted) {
+            row.deleteConfirmed()
+            return true
+        }
         row.detachForRepair(file, row.uuid ?: UUID.randomUUID().toString(), requireLive = true, moved = true) {
             reserveCreate(it).uid
         }
@@ -847,7 +856,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             val rows = localCollection!!.findDirty(limit + before)
             val eligible = rows.filterNot { row ->
                 row.fileName?.let { it in blocked || it in deferred ||
-                    (!discardsLocalChanges() && conditional.waiting(row, ::reserveNewIdentity)) } == true
+                    (!discardsLocalChanges() && conditional.waiting(row, false, ::recoverUnsent)) } == true
             }
             if (conditional.held.size == before || rows.size < limit + before) return eligible
         }
@@ -862,13 +871,17 @@ constructor(protected val context: Context, protected val account: Account, prot
     }
 
 
+    private fun eligibleDeleted() = localCollection!!.findDeleted().filterNot { row ->
+        row.fileName in blocked || (!discardsLocalChanges() && conditional.waiting(row, true, ::recoverUnsent))
+    }
+
     /**
      * Delete unpublished locally deleted, and return the rest.
      * Checks Thread.interrupted() before each request to allow quick sync cancellation.
      */
     @Throws(CalendarStorageException::class, ContactsStorageException::class)
     private fun processLocallyDeleted(): List<T> {
-        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked || (!discardsLocalChanges() && conditional.waiting(local)) } == true }
+        val localList = eligibleDeleted()
         val ret = ArrayList<T>(localList.size)
 
         val readOnly = discardsLocalChanges()

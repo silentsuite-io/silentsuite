@@ -276,20 +276,21 @@ class LocalGroup : AndroidGroup, LocalAddress {
         this.fileName = fileName
     }
 
-    private fun cleanSelection() = revisionSelection(
+    private fun liveSelection(requireClean: Boolean = true) = revisionSelection(
         AndroidGroup.COLUMN_ETAG, eTag,
-        "${Groups._ID}=? AND ${AndroidGroup.COLUMN_FILENAME}=? AND ${Groups.DELETED}=0 AND ${Groups.DIRTY}=0",
+        "${Groups._ID}=? AND ${AndroidGroup.COLUMN_FILENAME}=? AND ${Groups.DELETED}=0" +
+            (if (requireClean) " AND ${Groups.DIRTY}=0" else ""),
         arrayOf(requireNotNull(id).toString(), requireNotNull(fileName))
     )
 
     internal fun deleteClean() {
-        val (where, args) = cleanSelection()
+        val (where, args) = liveSelection()
         if (addressBook.requireProvider().delete(addressBook.groupsSyncUri(), where, args) != 1)
             throw java.io.IOException("The row changed during download")
     }
 
     internal fun updateClean(data: Contact, revision: String) {
-        val (where, args) = cleanSelection()
+        val (where, args) = liveSelection()
         eTag = revision
         contact = data
         val values = contentValues()
@@ -386,7 +387,8 @@ class LocalGroup : AndroidGroup, LocalAddress {
         }
         at.bitfire.vcard4android.checkProviderRow(values)
         if (fromCache) {
-            val (where, args) = cleanSelection()
+            // Only stage the membership baseline. A pending rename must survive restoration.
+            val (where, args) = liveSelection(requireClean = false)
             if (addressBook.requireProvider().update(addressBook.groupsSyncUri(), values,
                     "$where AND $COLUMN_PENDING_MEMBERS IS NULL", args) != 1)
                 throw java.io.IOException("The group changed during contact restoration")

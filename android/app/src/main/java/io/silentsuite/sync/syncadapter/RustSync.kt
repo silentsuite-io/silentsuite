@@ -160,7 +160,7 @@ internal object RustSync {
                         (local as? LocalCalendar)?.processDirtyExceptions()
                         contacts?.settleLocalGroups()
                     }
-                    13 -> offer(local.findDeleted().filterNot { !sync.discardsChanges && it.fileName !in sync.failed && sync.writes.waiting(it) })
+                    13 -> offer(sync.deleted())
                     14 -> offer(sync.dirty(argument.toInt()).filterNot {
                         contacts?.waitsForServer(it as LocalAddress) == true
                     })
