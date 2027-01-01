@@ -99,7 +99,6 @@ const STUBBED_MODULES = [
   'app/(app)/settings/account/birthdays-setting',
   'app/(app)/settings/account/change-login-email',
   'app/(app)/settings/account/language-setting',
-  'app/(app)/settings/experimental/appearance-setting',
   'app/(app)/settings/experimental/browser-experiments',
   'app/(app)/settings/security/delete-account-section',
   'app/components/import/NoteImport',
@@ -138,6 +137,9 @@ test('the Android webpack resolver replaces browser-only component imports', asy
   const resolver = compiler.resolverFactory.get('normal', { fileSystem: compiler.inputFileSystem })
   const resolveImport = promisify(resolver.resolve.bind(resolver))
   const stub = join(webDir, 'android-bundle', 'hidden-settings.tsx')
+
+  const appearance = 'app/(app)/settings/experimental/appearance-setting'
+  assert.equal(await resolveImport({}, webDir, '@/' + appearance, {}), join(webDir, appearance + '.tsx'))
 
   for (const modulePath of STUBBED_MODULES) {
     const importer = join(webDir, dirname(modulePath))

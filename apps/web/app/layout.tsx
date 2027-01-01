@@ -7,6 +7,7 @@ import { AndroidLocaleProvider } from '@/app/providers/android-locale-provider'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { getLocale, getMessages } from 'next-intl/server'
 import { RootAuth } from '@/app/providers/root-auth'
+import { ANDROID_APPEARANCE_INIT_SCRIPT } from '@/app/lib/android-accent'
 import { APPEARANCE_INIT_SCRIPT } from '@/app/lib/appearance'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import './globals.css'
@@ -60,7 +61,7 @@ export default async function RootLayout({
       </head>
       <body className="font-sans">
         {/* Stored appearance (Settings > Appearance) before the first paint. */}
-        {!isAndroidBundle && <script dangerouslySetInnerHTML={{ __html: APPEARANCE_INIT_SCRIPT }} />}
+        <script dangerouslySetInnerHTML={{ __html: isAndroidBundle ? ANDROID_APPEARANCE_INIT_SCRIPT : APPEARANCE_INIT_SCRIPT }} />
         <NextIntlClientProvider messages={messages}>
           <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
             <RootAuth>{children}</RootAuth>

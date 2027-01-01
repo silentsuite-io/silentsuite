@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { applyPhonePalette } from '@/app/lib/android-accent'
 import { ACCENT_PRESETS } from '@/app/lib/appearance'
 import {
   OPTED_IN_STATES,
@@ -55,8 +56,22 @@ describe('presets', () => {
   })
 })
 
-describe.each(OPTED_IN_STATES.map((state) => [describeState(state), state] as const))('%s', (_label, state) => {
-  const tokens = resolveTokens(state)
+const cases = OPTED_IN_STATES.map(state => ({ label: describeState(state), state, inline: {} }))
+for (const colour of ['ffffff', 'fff9da', '808080', '000000', 'ff0000', '00ff00', '0000ff']) {
+  applyPhonePalette(colour.repeat(11))
+  const style = document.documentElement.style
+  const inline = Object.fromEntries(Array.from(style, key => [key.slice(2), style.getPropertyValue(key)]))
+  document.documentElement.removeAttribute('style')
+  for (const dark of [false, true]) {
+    for (const increaseContrast of [false, true]) {
+      const state = { dark, increaseContrast, accent: 'phone' as const }
+      cases.push({ label: describeState(state) + ' ' + colour, state, inline })
+    }
+  }
+}
+
+describe.each(cases)('$label', ({ state, inline }) => {
+  const tokens = resolveTokens(state, inline)
   const rgb = (name: string) => tokenRgb(tokens, name)
   const pages = { background: rgb('background'), surface: rgb('surface') }
 

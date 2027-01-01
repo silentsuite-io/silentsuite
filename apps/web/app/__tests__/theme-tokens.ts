@@ -11,7 +11,7 @@ export type Rgb = [number, number, number]
 export interface ThemeState {
   dark: boolean
   /** Stored preset; undefined (or 'emerald') leaves data-accent off. */
-  accent?: AccentPreset
+  accent?: AccentPreset | 'phone'
   increaseContrast?: boolean
 }
 
@@ -54,7 +54,7 @@ function match(selector: string, state: ThemeState): number {
 }
 
 /** Every custom property on <html> for this state, with var() references resolved to "R G B". */
-export function resolveTokens(state: ThemeState): Record<string, string> {
+export function resolveTokens(state: ThemeState, inline: Record<string, string> = {}): Record<string, string> {
   const applied: { specificity: number; order: number; declarations: Record<string, string> }[] = []
   for (const block of rootBlocks) {
     const specificity = Math.max(...block.selectors.map((selector) => match(selector, state)))
@@ -63,6 +63,7 @@ export function resolveTokens(state: ThemeState): Record<string, string> {
   applied.sort((a, b) => a.specificity - b.specificity || a.order - b.order)
   const raw: Record<string, string> = {}
   for (const { declarations } of applied) Object.assign(raw, declarations)
+  Object.assign(raw, inline)
   const resolve = (name: string, depth = 0): string => {
     const value = raw[name]
     if (value === undefined) throw new Error(`--${name} is not defined for ${JSON.stringify(state)}`)

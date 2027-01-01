@@ -11,7 +11,7 @@ export const CONTRAST_STORAGE_KEY = 'silentsuite-experimental-contrast-v1'
 const CONTRAST_MORE = 'more'
 
 export interface Appearance {
-  accent: AccentPreset
+  accent: AccentPreset | 'phone'
   increaseContrast: boolean
 }
 
@@ -22,11 +22,11 @@ export function isAccentPreset(value: unknown): value is AccentPreset {
 }
 
 /** The stored choices, or the original look for anything missing, unknown or unreadable. */
-export function readAppearance(storage: Pick<Storage, 'getItem'> | undefined = safeLocalStorage()): Appearance {
+export function readAppearance(storage: Pick<Storage, 'getItem'> | undefined = safeLocalStorage(), phoneAvailable = false): Appearance {
   try {
     const accent = storage?.getItem(ACCENT_STORAGE_KEY)
     return {
-      accent: isAccentPreset(accent) ? accent : DEFAULT_ACCENT,
+      accent: isAccentPreset(accent) || (phoneAvailable && accent === 'phone') ? accent : DEFAULT_ACCENT,
       increaseContrast: storage?.getItem(CONTRAST_STORAGE_KEY) === CONTRAST_MORE,
     }
   } catch {

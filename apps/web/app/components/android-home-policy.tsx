@@ -2,6 +2,7 @@
 
 import { useTranslations } from 'next-intl'
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { applyPhonePalette } from '@/app/lib/android-accent'
 import { acceptGuideOffer } from '@/app/lib/android-guide-offer'
 import { usePathname, useRouter } from 'next/navigation'
 import { AndroidOfflineAccount } from './protected-route'
@@ -117,6 +118,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
           router.push('/settings/android/#transfers')
         }
         if (!currentRead()) return
+        if (presentation.phonePalette) applyPhonePalette(presentation.phonePalette)
         if (offline && (!offline.current() || presentation.offlineBinding !== offline.binding)) {
           publishAndroidOfflineBinding(undefined, readFingerprint)
           publishAndroidCalendars()

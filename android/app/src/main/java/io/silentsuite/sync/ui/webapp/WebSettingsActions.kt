@@ -392,6 +392,7 @@ internal class WebSettingsActions(
                             JSONObject().apply {
                                 state.types.keys.forEach { put(it.name.lowercase(), state.visible(it)) }
                                 put("notesEditor", notesEditor(row))
+                                WebSettingsProtocol.phonePalette(activity)?.let { put("phonePalette", it) }
                                 if (unsyncedNotes) put("unsyncedNotes", true)
                                 if (binding != null) put("offlineBinding", binding)
                                 if (activity.hasDestination) put("destination", true)

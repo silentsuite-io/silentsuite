@@ -264,6 +264,8 @@ class WebAppActivity : BaseActivity() {
         if (upgrading) webView?.postDelayed(upgradeTimeout, 10_000L)
         if (!pageShown) webView?.postDelayed(startTimeout, startTimeoutForTesting ?: START_TIMEOUT_MS)
         serverTransport?.resume()
+        // A wallpaper change can update the palette without recreating the activity.
+        languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
         settingsChannel?.resume()
         homeStatus?.refresh()
     }

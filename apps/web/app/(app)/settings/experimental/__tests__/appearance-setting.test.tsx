@@ -7,10 +7,10 @@ import { AppearanceSetting } from '../appearance-setting'
 
 const root = document.documentElement
 
-function renderSetting() {
+function renderSetting(android = false) {
   return render(
     <NextIntlClientProvider locale="en" messages={getMessagesForLocale('en')}>
-      <AppearanceSetting />
+      <AppearanceSetting android={android} />
     </NextIntlClientProvider>,
   )
 }
@@ -18,11 +18,28 @@ function renderSetting() {
 afterEach(() => {
   vi.restoreAllMocks()
   localStorage.clear()
+  root.style.removeProperty('--phone-accent-600')
   root.removeAttribute('data-accent')
   root.removeAttribute('data-contrast')
 })
 
 describe('AppearanceSetting', () => {
+  it('keeps six colours on Android without a system palette', () => {
+    renderSetting(true)
+    expect(screen.getAllByRole('radio')).toHaveLength(6)
+  })
+
+  it('keeps the phone choice when contrast changes and lets a preset replace it', () => {
+    root.style.setProperty('--phone-accent-600', '60 80 110')
+    renderSetting(true)
+    fireEvent.click(screen.getByRole('radio', { name: 'Like my phone' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Increase contrast' }))
+    expect(root.dataset.accent).toBe('phone')
+    expect(localStorage.getItem(ACCENT_STORAGE_KEY)).toBe('phone')
+    fireEvent.click(screen.getByRole('radio', { name: 'Blue' }))
+    expect(root.dataset.accent).toBe('blue')
+  })
+
   it('starts on the original look with an independent contrast switch and six accents', () => {
     renderSetting()
     const contrast = screen.getByRole('switch', { name: 'Increase contrast' })

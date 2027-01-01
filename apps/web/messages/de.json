@@ -1335,7 +1335,8 @@
         "blue": "Blau",
         "violet": "Violett",
         "pink": "Pink",
-        "graphite": "Graphit"
+        "graphite": "Graphit",
+        "phone": "Wie auf meinem Handy"
       },
       "saveError": "Die Einstellung konnte nicht gespeichert werden. Prüfe, ob der Browserspeicher verfügbar ist, und versuche es erneut."
     }

@@ -1491,6 +1491,14 @@ class WebAppActivityRuntimeTest {
                 fun pressDialog(button: Int) = onView(withText(button)).inRoot(isDialog()).perform(click())
 
                 val presentation = settingsCommand(scenario, "readPresentation").getJSONObject("result")
+                if (Build.VERSION.SDK_INT >= 31) {
+                    val palette = presentation.getString("phonePalette")
+                    assertTrue(palette.matches(Regex("[0-9a-f]{66}")))
+                    assertEquals(context.getColor(android.R.color.system_accent1_10) and 0xffffff, palette.take(6).toInt(16))
+                    assertTrue(onMain { WebBundleResponses.languageMarker(context) }.contains("<!--android-accent:$palette-->"))
+                } else {
+                    assertFalse(presentation.has("phonePalette"))
+                }
                 assertFalse(presentation.has("offlineBinding"))
                 assertFalse(presentation.has("connectedCalendarsEnabled"))
                 snapshot(scenario, useHome = false)
