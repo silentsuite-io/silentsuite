@@ -91,7 +91,23 @@ class RustSyncRuntimeTest {
         }
     }
 
+    private fun deletingAnOldImportBeforeUploadOnlyRemovesTheLocalRow() {
+        for (side in ownCalendars().toList()) {
+            val text = timed("Imported")
+            val event = Event.eventsFromReader(StringReader(text)).single()
+            LocalEvent(side.calendar, event, event.uid, null).add()
+            side.remove("Imported")
+            assertEquals(1, side.calendar.findDeleted().size)
+            repeat(2) {
+                val result = side.upload()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+                assertTrue(result.sent.isEmpty() && result.server.isEmpty() && result.rows.isEmpty())
+            }
+        }
+    }
+
     @Test fun pagesEditsAndDeletionsGiveTheSameCalendar() {
+        deletingAnOldImportBeforeUploadOnlyRemovesTheLocalRow()
         fake.itemPageSize = 3
         val added = add(timed("Timed"), allDay("All day"), weekly("Weekly"), *Array(5) { timed("Event $it") })
         val (kotlin, rust) = pair()
@@ -113,7 +129,25 @@ class RustSyncRuntimeTest {
         assertEquals("nothing new changes nothing", second, both(kotlin, rust))
     }
 
+    private fun anOversizedConflictRestoreDoesNotStopLaterEvents() {
+        for (side in ownCalendars(timed("Original")).toList()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.upload().outcome)
+            side.rename("Original", "Phone")
+            side.onServer("Original") { setContent(timed("Large", "DESCRIPTION:" + "x".repeat(480000))) }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.upload(false).outcome)
+            fixture.add(side.remote, timed("Later"))
+            val held = side.upload(false)
+            assertTrue(held.rows.any { it.title == "Later" })
+            side.onServer("Large") { setContent(timed("Fixed")) }
+            val repaired = side.upload()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+            assertEquals(listOf("Fixed", "Later", "Phone (conflict copy)"), repaired.titles)
+            assertTrue(side.upload().sent.isEmpty())
+        }
+    }
+
     @Test fun anUnreadableItemIsRetriedTheSameWayUntilItsFixArrives() {
+        anOversizedConflictRestoreDoesNotStopLaterEvents()
         val (good, bad) = add(timed("Good"), "not a calendar")
         val (kotlin, rust) = pair()
 
@@ -282,7 +316,28 @@ class RustSyncRuntimeTest {
         }
     }
 
+    private fun deletingAMoveBeforeUploadLeavesTheSourceAlone() {
+        for (side in ownCalendars().toList()) {
+            val source = fixture.newCollection(Constants.ETEBASE_TYPE_CALENDAR)
+            val text = timed("Moved")
+            val item = fixture.add(source, text).single()
+            fixture.refreshCollections(side.account, AccountSettings(context, side.account))
+            val cache = EtebaseLocalCache.getInstance(context, side.account.name)
+            synchronized(cache) { cache.itemSet(fixture.items(source), source.uid, item) }
+            LocalEvent(side.calendar, Event.eventsFromReader(StringReader(text)).single(), item.uid, item.etag).add()
+            side.remove("Moved")
+            assertEquals(1, side.calendar.findDeleted().size)
+            repeat(2) {
+                val result = side.upload()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+                assertTrue(result.sent.isEmpty() && result.server.isEmpty() && result.rows.isEmpty())
+                assertEquals(item.etag, fixture.items(source).fetch(item.uid).etag)
+            }
+        }
+    }
+
     @Test fun newChangedAndDeletedEventsReachTheServerTheSameWay() {
+        deletingAMoveBeforeUploadLeavesTheSourceAlone()
         aMoveInPlaceGetsANewIdentityInTheTargetCalendar()
         twoCalendarsConvergeAfterConcurrentChanges()
         val (kotlin, rust) = ownCalendars(timed("Moved"), timed("Removed"), weekly("Weekly"))

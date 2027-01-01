@@ -137,7 +137,40 @@ class RustContactSyncRuntimeTest {
         assertTrue(second.sync().sent.isEmpty())
     }
 
+    private fun restoredMembersSurvivePendingGroupRenames() {
+        for (side in pair(card("Ada"), card("Grace"), group("Team", "Ada", "Grace"),
+            group("Other", "Ada", "Grace")).toList()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+            side.edit("Ada") { note = "Phone" }
+            side.remove("Grace")
+            side.renameGroup("Team", "Phone team")
+            side.changeOnServer("Ada") { card("Ada", "NOTE:Remote") }
+            side.changeOnServer("Grace") { card("Grace", "NOTE:Remote") }
+            side.changeOnServer("Team") { it.replace("FN:Team", "FN:Remote team") }
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, side.sync().outcome)
+
+            // This rename has no conflict of its own. It must not upload a partial member list.
+            side.renameGroup("Other", "Just renamed")
+            side.insert("Later")
+            repeat(3) { side.sync() } // Restore contacts, settle staged members, send the group copy.
+            val result = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, result.outcome)
+            assertTrue(result.sent.isEmpty())
+            assertEquals(listOf("Ada", "Ada (conflict copy)", "Grace", "Just renamed", "Later",
+                "Phone team (conflict copy)", "Remote team"), result.names)
+            assertEquals(result.names, result.rows.map { name(it.text) }.sorted())
+            assertTrue("NOTE:Phone" in result.card("Ada (conflict copy)"))
+            for (group in listOf("Remote team", "Phone team (conflict copy)", "Just renamed")) {
+                val members = result.members(group)
+                assertTrue(group, "MEMBER:Ada" in members && "MEMBER:Grace" in members)
+                assertEquals(group, members, result.rows.single { name(it.text) == group }.text.lines()
+                    .filter { it.startsWith("MEMBER:") })
+            }
+        }
+    }
+
     @Test fun contactsLabelsAndGroupsTravelBothWaysTheSame() {
+        restoredMembersSurvivePendingGroupRenames()
         aRestoredContactRejoinsUnchangedGroups()
         twoBooksConvergeAfterConcurrentChanges()
         fake.itemPageSize = 3

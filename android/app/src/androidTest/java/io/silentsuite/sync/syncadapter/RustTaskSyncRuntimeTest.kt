@@ -135,7 +135,28 @@ class RustTaskSyncRuntimeTest {
         assertEquals("nothing is sent or applied again", sent.copy(sent = emptyList()), both(kotlin, rust))
     }
 
+    private fun aDeletedUnreadableTaskKeepsOnlyTheLiveEdit() {
+        for (side in pair(todo("Edit"), todo("Remove")).toList()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+            val manager = fixture.items(side.remote)
+            val ids = fake.itemUids(side.remote.uid)
+            manager.batch(ids.map { manager.fetch(it).apply { setContent("invalid") } }.toTypedArray())
+            assertEquals(2, side.sync().failed)
+            side.edit("Edit") { summary = "Phone" }
+            side.remove("Remove")
+            manager.batch(ids.map { manager.fetch(it).apply { delete() } }.toTypedArray())
+            val repaired = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+            assertEquals(0, repaired.failed)
+            val sent = side.sync()
+            assertEquals(listOf("Phone (conflict copy)"), sent.titles)
+            assertEquals(sent.titles, sent.rows.map { title(it.text) })
+            assertTrue(side.sync().sent.isEmpty())
+        }
+    }
+
     @Test fun anUnreadableTaskDoesNotStopLaterPagesAndIsRetriedAfterRepair() {
+        aDeletedUnreadableTaskKeepsOnlyTheLiveEdit()
         fake.itemPageSize = 1
         val (kotlin, rust) = pair("unreadable", todo("Later"))
         val partial = both(kotlin, rust)
