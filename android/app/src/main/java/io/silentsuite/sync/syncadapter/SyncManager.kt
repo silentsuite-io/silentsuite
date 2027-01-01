@@ -369,8 +369,8 @@ constructor(protected val context: Context, protected val account: Account, prot
             syncResult.deferRetry()
             return ProviderOutcome.FAILURE
         } catch (e: ConnectionException) {
+            // Android backs off repeated connection failures and can retry on reconnect.
             syncResult.stats.numIoExceptions++
-            syncResult.deferRetry()
             return ProviderOutcome.FAILURE
         } catch (_: StaleSyncRunException) {
             return ProviderOutcome.CANCELLED

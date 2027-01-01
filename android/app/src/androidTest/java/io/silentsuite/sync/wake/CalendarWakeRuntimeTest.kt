@@ -194,9 +194,8 @@ class CalendarWakeRuntimeTest {
         assertFalse(begin(account, extras))
     }
 
-    @Test fun androidMergesWakesAndRunsExactlyOneMoreSyncForThoseDuringARun() = withAccount { account ->
-        activeRecord(account)
-        CalendarWakeRuns(context, account).use { runs ->
+    @Test fun androidMergesWakesAndRunsExactlyOneMoreSyncForThoseDuringARun() = withAccount(waitForServer = true) { account ->
+        withServer(account) { runs ->
             val finish = CountDownLatch(1)
             runs.hold = finish
             repeat(3) { assertTrue(CalendarWakeRequest.submit(context, account, generation)) }
@@ -216,12 +215,29 @@ class CalendarWakeRuntimeTest {
             // Longer than the 10 seconds by which Android defers a sync that meets a running one.
             SystemClock.sleep(15_000)
             assertEquals("no more syncs than needed", 2, runs.wakes.size)
+            automaticRetryAfterConnectionLoss(account, runs)
         }
     }
 
-    @Test fun aWakeSyncFollowsWifiOnlyAndStartsNoNotesRun() = withAccount { account ->
-        activeRecord(account)
-        CalendarWakeRuns(context, account).use { runs ->
+    private fun automaticRetryAfterConnectionLoss(account: Account, runs: CalendarWakeRuns) {
+        runs.offline = true
+        assertTrue(CalendarWakeRequest.submit(context, account, generation))
+        val failed = runs.awaitStarted("the offline wake", { runs.wakes }, 3)
+        runs.awaitEnded("the offline wake", failed)
+        assertEquals("CONNECTION", failed.outcome)
+
+        // Restore only the transport. Android must retry the original request within
+        // the fixture's 90 seconds, without another push, tap or backoff override.
+        runs.offline = false
+        val retry = runs.awaitStarted("Android's automatic connection retry", { runs.wakes }, 4)
+        runs.awaitEnded("the automatic retry", retry)
+        assertTrue(runs.reachedServer(retry))
+        // The stand-in server has no calendars.
+        assertEquals("SKIPPED", retry.outcome)
+    }
+
+    @Test fun aWakeSyncFollowsWifiOnlyAndStartsNoNotesRun() = withAccount(waitForServer = true) { account ->
+        withServer(account) { runs ->
             fun wake(count: Int): CalendarWakeRuns.Run {
                 assertTrue(CalendarWakeRequest.submit(context, account, generation))
                 return runs.awaitStarted("wake $count", { runs.wakes }, count).also { runs.awaitEnded("wake $count", it) }
@@ -365,14 +381,32 @@ class CalendarWakeRuntimeTest {
     private fun withFixture(account: Account, block: (CalendarWakeFixture) -> Unit) =
         CalendarWakeFixture(context, account, generation).use(block)
 
-    private fun withAccount(block: (Account) -> Unit) {
+    private fun withServer(account: Account, block: (CalendarWakeRuns) -> Unit) {
+        CalendarWakeRuns(context, account).use { runs ->
+            // AutoSync can start as soon as the account is added. A connection error
+            // against the placeholder host would put the wake itself in backoff.
+            runs.dropOwedSyncs()
+            completeSetup(account)
+            activeRecord(account)
+            block(runs)
+        }
+    }
+
+    private fun completeSetup(account: Account) {
+        check(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
+        assertTrue(CalendarWake.allows(context, account, generation))
+    }
+
+    private fun withAccount(waitForServer: Boolean = false, block: (Account) -> Unit) {
         val account = Account("calendar-wake-${System.nanoTime()}@example.invalid", App.accountType)
         val previousMaster = ContentResolver.getMasterSyncAutomatically()
         try {
-            check(manager.addAccountExplicitly(account, null, null))
+            val initial = Bundle().apply {
+                putString(AccountSettings.KEY_POST_LOGIN_SETUP_STATE, PostLoginSetupState.ACCOUNT_CREATED.name)
+            }
+            check(manager.addAccountExplicitly(account, null, initial))
             AccountSettings.setUserData(manager, account, URI("https://sync.example.invalid"), account.name)
             check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, generation))
-            check(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
             ContentResolver.setIsSyncable(account, authority, 1)
             ContentResolver.setIsSyncable(account, App.addressBooksAuthority, 1)
             automatic(account, true)
@@ -381,7 +415,7 @@ class CalendarWakeRuntimeTest {
                 ContentResolver.addPeriodicSync(account, authority, Bundle(), 3600)
                 ContentResolver.getPeriodicSyncs(account, authority).any { it.period == 3600L }
             }
-            assertTrue(CalendarWake.allows(context, account, generation))
+            if (!waitForServer) completeSetup(account)
             block(account)
         } finally {
             SystemSyncPolicy.end()

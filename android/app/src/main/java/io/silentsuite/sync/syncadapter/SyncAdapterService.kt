@@ -311,8 +311,8 @@ abstract class SyncAdapterService : Service() {
                     persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
                     return SyncExit.STOPPED
                 }
+                // Android backs off repeated connection failures and can retry on reconnect.
                 syncResult.stats.numIoExceptions++
-                syncResult.deferRetry()
                 persistStatus(syncResult) { recordFailure(account, extras, SyncStatusStore.FailureCategory.NETWORK) }
                 SyncExit.CONNECTION
             } catch (e: Exception) {
