@@ -31,7 +31,9 @@ def open_menu():
 
 
 def dismiss():
-    win32.PostMessage(icon._menu_hwnd, 0x001F, 0, 0)  # WM_CANCELMODE
+    assert menu_open()
+    ctypes.windll.user32.keybd_event(0x1B, 0, 0, 0)  # Escape
+    ctypes.windll.user32.keybd_event(0x1B, 0, 2, 0)
     wait(lambda: not menu_open())
 
 
@@ -46,14 +48,18 @@ try:
     open_menu()
     first = icon._menu_handle
     accounts.append("sample@example.test")
-    wait(lambda: icon._menu_handle is not first and icon.title.endswith("Connected"))
-    print("Menu open after status refresh:", menu_open(), flush=True)
+    wait(lambda: app._state == "connected")
+    time.sleep(2)
+    print("Menu open during refresh:", menu_open(), "new menu ready:", icon._menu_handle is not first, flush=True)
     if menu_open():
         dismiss()
+    wait(lambda: icon._menu_handle is not first and icon.title.endswith("Connected"))
     open_menu()
     dismiss()
     print("Refreshed menu reopened and dismissed", flush=True)
 finally:
+    if menu_open():
+        dismiss()
     app._stopped.set()
     icon.stop()
     thread.join(10)
