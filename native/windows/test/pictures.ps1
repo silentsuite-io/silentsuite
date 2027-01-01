@@ -319,6 +319,20 @@ function Take-CalendarNames {
     Wait-For 'calendar menu regains focus' { (Find-Name 'Open Work actions' $types::Button).Current.HasKeyboardFocus } | Out-Null
 }
 
+function Take-Holidays {
+    Wait-For 'holiday preference' { (Find-Id 'HolidayCountry').Current.IsEnabled } | Out-Null
+    (Wait-Id 'HolidayCountry').SetFocus()
+    Select-Item 'HolidayCountry' 'Germany'
+    Wait-For 'holiday region' { (Find-Id 'HolidayRegion').Current.IsEnabled } | Out-Null
+    Select-Item 'HolidayRegion' 'Berlin'
+    Wait-For 'holiday region loaded' { (Find-Id 'HolidayInfo').Current.Name -like '2026*2028*' } | Out-Null
+    (Wait-Id 'HolidayHighlight').SetFocus()
+    Assert (-not (Test-On 'HolidayHighlight')) 'no initial holiday highlight'
+    Take 'settings-holidays'
+    Select-Item 'HolidayCountry' 'None'
+    Wait-For 'country reset' { -not (Find-Id 'HolidayRegion') } | Out-Null
+}
+
 function Take-WeekAndPicker {
     Wait-For 'Planning has room for both times and compact events stay short' {
         $planning = Get-Events 'Planning' | Select-Object -First 1
@@ -1202,6 +1216,7 @@ foreach ($theme in 'light', 'dark') {
             if ($route[0] -eq 'Import') { Wait-Import }
             if ($route[0] -eq 'Experimental') { Wait-OfflineCopy $false }
             Take "settings-$($route[1])"
+            if ($route[0] -eq 'Experimental') { Take-Holidays }
             if ($route[0] -eq 'Reportaproblem') { Take-ReportDetails }
             if ($route[0] -eq 'Import') {
                 Take-ImportGuide
@@ -1331,6 +1346,7 @@ foreach ($theme in 'light', 'dark') {
         Show-SettingsSection 'Experimental'
         Wait-OfflineCopy $false
         Take 'settings-experimental'
+        Take-Holidays
         Take-Sharing
         Take-Security
         Show-SettingsSection 'Reportaproblem'

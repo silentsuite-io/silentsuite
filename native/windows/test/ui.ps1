@@ -224,6 +224,38 @@ Check 'week navigation and opening a week from the month' {
     Wait-Event 'Stand-up' | Out-Null
 }
 
+$priorDate = $env:SILENTSUITE_DEMO_NOW
+try {
+    $env:SILENTSUITE_DEMO_NOW = '2026-12-24T10:05:00'
+    Check 'public holidays require a region, start without highlighting and never open an editor' {
+        Assert (-not (Get-Events 'Christmas Day')) 'no holiday calendar by default'
+        Open-Preferences 'Experimental'
+        Wait-For 'holiday settings loaded' { (Find-Id 'HolidayCountry').Current.IsEnabled } | Out-Null
+        Assert (-not (Test-On 'HolidayHighlight')) 'highlight starts off'
+        Select-Item 'HolidayCountry' 'Germany'
+        Wait-Name 'Choose a state or region to show holidays.' | Out-Null
+        Select-Item 'HolidayRegion' 'Berlin'
+        Wait-For 'regional dates' { (Find-Id 'HolidayInfo').Current.Name -like '2026*2028*' } | Out-Null
+        Choose-Page 'Calendar'
+        $holiday = Wait-Event 'Christmas Day'
+        Assert (-not $holiday.Current.IsEnabled) 'holidays are display only'
+        Save-Screenshot 'calendar-holidays'
+        (Wait-Id 'NewButton').SetFocus()
+        Send '^1'
+        Wait-Name 'Show week of Friday, December 25, 2026' | Out-Null
+        Wait-Event 'Christmas Day' | Out-Null
+        Open-Preferences 'Experimental'
+        Switch-To 'HolidayHighlight' $true
+        Wait-For 'highlight saved' { (Find-Id 'HolidayCountry').Current.IsEnabled } | Out-Null
+        Select-Item 'HolidayCountry' 'None'
+        Wait-For 'region reset' { -not (Find-Id 'HolidayRegion') } | Out-Null
+        Choose-Page 'Calendar'
+        Wait-Event 'Stand-up' | Out-Null
+        Assert (-not (Get-Events 'Christmas Day')) 'clearing country removes holidays'
+    }
+}
+finally { $env:SILENTSUITE_DEMO_NOW = $priorDate }
+
 Check 'searching across dates, opening the result and hiding a calendar' {
     (Wait-Id 'TodayButton').SetFocus()
     Send '^f'

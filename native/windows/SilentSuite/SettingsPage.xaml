@@ -356,6 +356,12 @@
                   Text="Save an encrypted copy on this device. Anyone who can open the app can read it. Offline data may be out of date. Signing out removes the copy. With this off, you need a connection to load your data when you reopen the app. Queued changes stay on this device until they sync." />
               <TextBlock x:Name="CopyMessage" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
             </StackPanel>
+            <StackPanel Style="{StaticResource Card}" Background="{ThemeResource surface}" Spacing="8">
+              <ComboBox x:Name="HolidayCountry" HorizontalAlignment="Stretch" SelectionChanged="OnHolidayPlace" />
+              <ComboBox x:Name="HolidayRegion" HorizontalAlignment="Stretch" SelectionChanged="OnHolidayPlace" />
+              <TextBlock x:Name="HolidayInfo" TextWrapping="Wrap" Foreground="{ThemeResource muted}" AutomationProperties.LiveSetting="Polite" />
+              <CheckBox x:Name="HolidayHighlight" Click="OnHolidayHighlight" />
+            </StackPanel>
             <StackPanel x:Name="PlanningCard" Style="{StaticResource Card}" Background="{ThemeResource surface}" Spacing="8">
               <CheckBox x:Name="PlanningEnabled" Content="Planning view" FontSize="16" FontWeight="SemiBold"
                   IsEnabled="False" Checked="OnPlanningChoice" Unchecked="OnPlanningChoice" />

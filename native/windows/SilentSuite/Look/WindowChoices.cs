@@ -71,6 +71,13 @@ internal sealed class WindowChoices
         return text switch
         {
             "Wait for notebook setup to finish before logging out." => german ? "Warte mit dem Abmelden, bis dein Notizbuch eingerichtet ist." : "Prima di uscire, attendi che la configurazione del blocco appunti sia completata.",
+            "Public holidays" => german ? "Feiertage" : "Giorni festivi",
+            "None" => german ? "Keine" : "Nessuno",
+            "State or region" => german ? "Bundesland oder Region" : "Stato o regione",
+            "Choose a region" => german ? "Region wählen" : "Scegli una regione",
+            "Choose a state or region to show holidays." => german ? "Wähle ein Bundesland oder eine Region, um Feiertage anzuzeigen." : "Scegli uno Stato o una regione per mostrare le festività.",
+            "Highlight public holidays" => german ? "Feiertage hervorheben" : "Evidenzia le festività",
+            "Full days · No local holidays · This device only" => german ? "Ganztägig · Ohne Ortsfeiertage · Nur auf diesem Gerät" : "Giorni interi · Escluse le feste locali · Solo su questo dispositivo",
             "Your plan" => german ? "Dein Tarif" : "Il tuo piano",
             "Storage" => german ? "Speicher" : "Spazio",
             "Shared with you" => german ? "Mit dir geteilt" : "Condivisi con te",

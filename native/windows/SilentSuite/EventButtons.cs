@@ -9,16 +9,28 @@ namespace SilentSuite;
 
 // Makes the button that stands for an event in every view.
 internal sealed class EventButtons(
-    IReadOnlyDictionary<string, Collection> shown, Action<Occurrence> open, object? focused, Style eventStyle)
+    IReadOnlyDictionary<string, Collection> shown, Action<Occurrence> open, object? focused, Style eventStyle,
+    HolidayOptions? options, string language, string holidayName)
 {
+    // These display rows have no backing store, editor, reminders or sidebar entry.
+    private readonly ILookup<CivilDate, Occurrence> holidays = (options?.Days(language) ?? [])
+        .ToLookup(item => ((EventSpan.AllDay)item.Span).FirstDay);
+    private readonly Collection holidayCalendar = new(
+        new ItemList("public-holidays", holidayName, options?.Highlight == true ? "#0d9488" : "#64748b", false), true, true);
+
+    private static bool IsHoliday(Occurrence item) => item.CalendarId == "public-holidays" && item.Revision.Length == 0;
+
     public bool CanCreate => shown.Values.Any(calendar => calendar.CanWrite);
 
-    public Collection CalendarOf(Occurrence item) => shown[item.CalendarId];
+    public Collection CalendarOf(Occurrence item) => IsHoliday(item) ? holidayCalendar : shown[item.CalendarId];
 
-    public void Open(Occurrence item) => open(item);
+    public void Open(Occurrence item)
+    {
+        if (!IsHoliday(item)) open(item);
+    }
 
     public Occurrence[] On(DayEvents day) =>
-        [.. day.Occurrences.Where(o => shown.ContainsKey(o.CalendarId))];
+        [.. holidays[day.Date], .. day.Occurrences.Where(o => shown.ContainsKey(o.CalendarId))];
 
     public static string TitleOf(Occurrence item) =>
         string.IsNullOrWhiteSpace(item.Title) ? "(No title)" : item.Title;
@@ -37,7 +49,7 @@ internal sealed class EventButtons(
 
     public Button Block(Occurrence item, CivilDate day, FrameworkElement content, double height)
     {
-        var calendar = shown[item.CalendarId];
+        var calendar = CalendarOf(item);
         var button = Create(item, day, content);
         button.Style = eventStyle;
         button.Height = height;
@@ -77,6 +89,12 @@ internal sealed class EventButtons(
         var name = $"{TitleOf(item)}, {TimesOn(item, day)}, {calendar.Name}{(item.Waiting ? ", not confirmed" : "")}";
         AutomationProperties.SetName(button, name);
         ToolTipService.SetToolTip(button, item.Location.Length == 0 ? name : $"{name} · {item.Location}");
+        if (IsHoliday(item))
+        {
+            button.IsTabStop = false;
+            button.IsEnabled = false;
+            return button;
+        }
         button.Click += (_, _) => open(item);
         // A refresh replaces the buttons. Keep a keyboard user where they were.
         if (key.Equals(focused)) button.Loaded += (_, _) => button.Focus(FocusState.Programmatic);

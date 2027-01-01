@@ -361,6 +361,7 @@ public sealed partial class SettingsPage : UserControl
     {
         ShowOfflineCopy();
         ShowPlanning();
+        ShowHolidays();
         ShowBirthdayAccess();
         var settings = Dates.Settings;
         var enabled = !busy && signedIn && !page.IsLocked && settings is not null;

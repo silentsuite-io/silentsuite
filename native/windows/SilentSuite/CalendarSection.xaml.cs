@@ -580,7 +580,7 @@ public sealed partial class CalendarSection : Section
         var focused = XamlRoot is null ? null : (FocusManager.GetFocusedElement(XamlRoot) as Button)?.Tag;
         var buttons = new EventButtons(
             Collections.Where(c => c.IsShown).ToDictionary(c => c.Id), OpenEvent, focused ?? lastOpened,
-            (Style)Resources["EventButton"]);
+            (Style)Resources["EventButton"], Page.Holidays, Page.AppLanguage, Page.Translate("Public holidays"));
         if (!Page.IsEditing) lastOpened = null;
 
         var first = FirstOfMonth(shownDay);

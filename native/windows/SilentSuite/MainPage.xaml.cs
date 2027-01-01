@@ -73,6 +73,7 @@ public sealed partial class MainPage : UserControl
         {
             ReadSettings();
             ReadPlanning();
+            ReadHolidays();
             RefreshAccountNotice();
             CheckWelcome();
             RefreshNoteLinks();
@@ -242,6 +243,7 @@ public sealed partial class MainPage : UserControl
         LoadLabelColors();
         CopyStatus = null;
         ReadPlanning();
+        ReadHolidays();
         LoadSync();
         if (place == Place.Admin && wasSignedIn != (session is SessionState.SignedIn)) Show(place);
         ((NoteSection)sections[Place.Notes]).ShowAccess();
@@ -400,6 +402,7 @@ public sealed partial class MainPage : UserControl
             copyState = status.CopyState;
             if (IsLocked) ClearNoteLinks();
             ReadPlanning();
+            ReadHolidays();
             LoadLabelColors();
             if (SectionArea.Content is SettingsPage settings) settings.ShowDetails();
             ShowAccount();
