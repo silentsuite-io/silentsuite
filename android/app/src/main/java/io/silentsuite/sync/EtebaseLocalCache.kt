@@ -263,6 +263,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
     }
 
     fun itemGet(itemMgr: ItemManager, colUid: String, itemUid: String): CachedItem? {
+        if (!isUid(itemUid)) return null
         // Need the try because the inner call doesn't return null on missing, but an error
         val ret = try {
             fsCache.itemGet(itemMgr, colUid, itemUid)
@@ -279,6 +280,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
     }
 
     fun itemUnset(itemMgr: ItemManager, colUid: String, itemUid: String) {
+        if (!isUid(itemUid)) return
         fsCache.itemUnset(itemMgr, colUid, itemUid)
     }
 

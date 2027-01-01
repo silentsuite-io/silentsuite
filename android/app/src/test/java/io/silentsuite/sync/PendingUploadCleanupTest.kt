@@ -12,6 +12,16 @@ import java.io.IOException
 class PendingUploadCleanupTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun legacyItemNamesAreIgnoredBeforeCallingTheFileCache() {
+        val source = File("src/main/java/io/silentsuite/sync/EtebaseLocalCache.kt").readText()
+        for (method in listOf("itemEtag", "itemGet", "itemUnset")) {
+            val firstStatement = source.substringAfter("fun $method(").substringAfter('{')
+                .lineSequence().map { it.trim() }.first { it.isNotEmpty() && !it.startsWith("//") }
+            val result = if (method == "itemUnset") "return" else "return null"
+            assertEquals(method, "if (!isUid(itemUid)) $result", firstStatement)
+        }
+    }
+
     @Test fun cacheNamesMustBeSingleDirectoryNames() {
         val files = tmp.newFolder()
         val privateFiles = tmp.newFolder()
