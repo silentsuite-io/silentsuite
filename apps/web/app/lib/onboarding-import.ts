@@ -9,7 +9,8 @@ export const importsChanged = 'silentsuite-imports-changed'
 export function completedImports(owner: string | null | undefined): string[] {
   if (!owner) return []
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? '[]')
+    // Older versions kept only the last importer's progress. Honour it for that owner alone.
+    const saved = JSON.parse(localStorage.getItem(key + ':' + owner) ?? localStorage.getItem(key) ?? '[]')
     if (saved?.owner === owner && Array.isArray(saved.completed)) return saved.completed
   } catch {}
   return []
@@ -21,7 +22,7 @@ export function recordImport(epoch: number, domain: 'calendar' | 'tasks' | 'cont
   const completed = new Set(completedImports(owner))
   completed.add('import-' + domain)
   try {
-    localStorage.setItem(key, JSON.stringify({ owner, completed: [...completed] }))
+    localStorage.setItem(key + ':' + owner, JSON.stringify({ owner, completed: [...completed] }))
     window.dispatchEvent(new Event(importsChanged))
   } catch {}
 }

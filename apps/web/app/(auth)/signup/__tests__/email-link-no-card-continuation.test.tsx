@@ -1647,6 +1647,40 @@ describe('email-link seven-day no-card continuation', () => {
     return chooseFreeTrial()
   }
 
+  it.each([true, false])('discloses immediate prepayment and retries the same crypto checkout (upfront %s)', async upfront => {
+    if (upfront) {
+      fireEvent.click(await reachChoice())
+      await screen.findByRole('heading', { name: 'Choose how to pay' })
+      expect(screen.queryByRole('radio')).toBeNull()
+      expect(screen.getByText(/14-day money-back guarantee from your first payment/i)).toBeVisible()
+    } else {
+      await reachPlanScreen()
+      fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
+    }
+    const crypto = await screen.findByRole('button', { name: /with bitcoin, lightning and monero.*paid now/i })
+    expect(crypto).toHaveTextContent('€36.00 for one year, paid now. No automatic renewal.')
+    if (!upfront) expect(crypto).toHaveTextContent(/no free trial.*30-day/i)
+    expect(activations()).toHaveLength(0)
+    const api = vi.mocked(fetch).getMockImplementation()!
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith('/activate')) return api(input, init)
+      return Response.json({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: '2099-01-01T00:00:00Z',
+        disclosure: { ...noCardDisclosure, kind: 'prepaid', firstChargeAmountMinor: 3600, prepaid: true, trialEndsAt: null,
+          refundWindowDays: upfront ? 14 : 30, periodEndRule: 'confirmation_plus_1_utc_calendar_year', entitlementEndsAt: null } })
+    }))
+    authState.startAnnualSignupPayment.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(crypto)
+    fireEvent.click(await screen.findByRole('button', { name: /^retry cryptocurrency payment$/i }))
+    await waitFor(() => expect(authState.startAnnualSignupPayment).toHaveBeenCalledTimes(2))
+    expect(activations()).toHaveLength(1)
+    const body = JSON.parse(String(activations()[0]![1]?.body))
+    expect(body).toMatchObject({ provider: 'btcpay', trialPath: 'immediate', behavior: 'prepaid_bitcoin' })
+    expect(body.premiumUpfront).toBe(upfront ? true : undefined)
+    for (const args of authState.startAnnualSignupPayment.mock.calls) {
+      expect(args).toEqual([signedCheckoutIntent, 'btcpay', expect.any(String), 'annual'])
+    }
+  })
+
   it('records a card checkout that finishes on the signup page once', async () => {
     await reachPlanScreen()
     authState.startAnnualSignupPayment.mockResolvedValue({ clientSecret: 'seti_fixture' })

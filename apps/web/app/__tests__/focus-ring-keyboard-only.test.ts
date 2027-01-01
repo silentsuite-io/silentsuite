@@ -40,10 +40,28 @@ function openingTags(source: string, tagPattern: RegExp): { text: string; offset
 
 // Names of strings that carry a `focus:ring` class, such as `const focusRing = '... focus:ring-2 ...'`.
 function ringConstants(source: string): string[] {
-  return [...source.matchAll(/(?:const|let)\s+(\w+)\s*=\s*[`'"][^\n]*(?<![\w-])focus:ring/g)].map((match) => match[1])
+  const names = new Set<string>()
+  for (const [, name, value] of source.matchAll(/(?:const|let)\s+(\w+)\s*=\s*([`'"][^\n]*)/g)) {
+    if (/(?<![\w-])focus:ring/.test(value) || [...value.matchAll(/\$\{(\w+)\}/g)].some(match => names.has(match[1]))) {
+      names.add(name)
+    }
+  }
+  return [...names]
 }
 
 describe('keyboard-only focus rings on buttons and links', () => {
+  it.each(['login', 'signup'])('keeps %s checkbox rings keyboard-only', page => {
+    const source = readFileSync(join(APP_DIR, '(auth)', page, 'page.tsx'), 'utf8')
+    const checkboxes = openingTags(source, /<input\s/g).filter(tag => tag.text.includes('type="checkbox"'))
+    expect(checkboxes.length).toBeGreaterThan(0)
+    for (const tag of checkboxes) expect(tag.text).not.toMatch(/(?<![\w-])focus:ring/)
+  })
+
+  it('recognises a ring composed into another class string', () => {
+    const source = "const ring = 'focus:ring-2'\nconst field = `rounded ${ring}`"
+    expect(ringConstants(source)).toEqual(['ring', 'field'])
+  })
+
   it('never rings a button or link on plain focus', () => {
     const found: string[] = []
     for (const file of sourceFiles(APP_DIR)) {
