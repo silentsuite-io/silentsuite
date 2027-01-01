@@ -13,8 +13,6 @@ struct FreePlanChoices: View {
 
     @FocusState private var focused: Control?
     @State private var restoreFocus: Control?
-    @State private var popup = Popup()
-    private final class Popup { weak var button: NSPopUpButton? }
     @Namespace private var choices
     @Environment(\.resetFocus) private var resetFocus
 
@@ -85,8 +83,7 @@ struct FreePlanChoices: View {
         .task(id: readyID) {
             // The window is disabled during a write. Wait for the refreshed controls
             // and follow the same note even if sync has reordered the list.
-            guard !Task.isCancelled, let target = restoreFocus, let snapshot = account.choices, snapshot.id == readyID else { return }
-            // The menu can restore the old binding when it closes, even though
+            guard !Task.isCancelled, let target = restoreFocus, case .note(let id) = target, let snapshot = account.choices, snapshot.id == readyID else { return }
             // AppKit resigned the disabled control. Request a fresh transition.
             if focused == target { focused = nil }
             await KeyUse.afterViewUpdate()
@@ -94,23 +91,12 @@ struct FreePlanChoices: View {
             guard snapshot.id == readyID else { return }
             defer {
                 if !Task.isCancelled, restoreFocus == target {
-                    popup.button = nil
                     restoreFocus = nil
                 }
             }
-            switch target {
-            case .list(let id):
-                guard groups(snapshot.lists.lists).contains(where: {
-                    $0.id == id && canSelect(in: $0, snapshot)
-                }), let button = popup.button, button.isEnabled,
-                      let window = button.window, window.isKeyWindow else { return }
-                window.makeFirstResponder(button)
-                return
-            case .note(let id):
-                guard snapshot.access.allowsNotes, !account.readFailed, let rows = snapshot.notes?.notes, rows.count > 10,
-                      let row = rows.first(where: { $0.id == id }),
-                      row.selected || rows.count(where: \.selected) < 10 else { return }
-            }
+            guard snapshot.access.allowsNotes, !account.readFailed, let rows = snapshot.notes?.notes, rows.count > 10,
+                  let row = rows.first(where: { $0.id == id }),
+                  row.selected || rows.count(where: \.selected) < 10 else { return }
             resetFocus(in: choices)
             await KeyUse.afterViewUpdate()
             guard !Task.isCancelled, snapshot.id == readyID, restoreFocus == target else { return }
@@ -199,9 +185,10 @@ struct FreePlanChoices: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: group.title).line(.sm)
             FreeListPopup(ids: group.rows.map(\.id), labels: labels, placeholder: placeholder, selected: selected,
-                          enabled: group.rows.map { snapshot.access.allowsList($0.id) }) { id, sender in
+                          enabled: group.rows.map { snapshot.access.allowsList($0.id) },
+                          restore: restoreFocus == .list(group.id) && readyID == snapshot.id,
+                          restored: { focused = .list(group.id); restoreFocus = nil }) { id in
                 guard group.rows.contains(where: { $0.id == id && !$0.selected }) else { return }
-                popup.button = sender
                 choose(.list(id), from: snapshot, control: .list(group.id))
             }
             .focused($focused, equals: .list(group.id))
@@ -259,21 +246,24 @@ struct FreePlanChoices: View {
 }
 
 // SwiftUI's menu picker can move focus to the first checkbox after a write.
-// Keep the actual popup so AppKit can return to it when it is enabled again.
+// Let AppKit return focus to the current popup when it is enabled again.
 private struct FreeListPopup: NSViewRepresentable {
     let ids: [String]
     let labels: [String]
     let placeholder: String
     let selected: Int?
     let enabled: [Bool]
-    let choose: @MainActor (String, NSPopUpButton) -> Void
+    let restore: Bool
+    let restored: @MainActor () -> Void
+    let choose: @MainActor (String) -> Void
 
     @MainActor final class Coordinator: NSObject {
-        var action: (@MainActor (String, NSPopUpButton) -> Void)?
+        var restoring = false
+        var action: (@MainActor (String) -> Void)?
 
         @objc func changed(_ sender: NSPopUpButton) {
             guard sender.isEnabled, let id = sender.selectedItem?.representedObject as? String else { return }
-            action?(id, sender)
+            action?(id)
         }
     }
 
@@ -303,7 +293,24 @@ private struct FreeListPopup: NSViewRepresentable {
             button.item(at: index + 1)?.representedObject = ids[index]
             button.item(at: index + 1)?.isEnabled = enabled[index]
         }
-        button.selectItem(at: selected.map { $0 + 1 } ?? 0)
+        let index = selected.map { $0 + 1 } ?? 0
+        if button.indexOfSelectedItem != index { button.selectItem(at: index) }
         button.isEnabled = context.environment.isEnabled
+        // Restore the mounted control only once AppKit has enabled it.
+        // SwiftUI can replace the original menu sender during a refresh.
+        let coordinator = context.coordinator
+        guard restore && button.isEnabled else {
+            coordinator.restoring = false
+            return
+        }
+        guard !coordinator.restoring else { return }
+        coordinator.restoring = true
+        DispatchQueue.main.async { [weak button] in
+            defer { coordinator.restoring = false }
+            guard coordinator.restoring, let button, button.isEnabled,
+                  let window = button.window, window.isKeyWindow,
+                  window.makeFirstResponder(button) else { return }
+            restored()
+        }
     }
 }

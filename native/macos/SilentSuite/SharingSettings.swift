@@ -79,13 +79,14 @@ struct SharingSettings: View {
     fileprivate final class SheetPresentation {
         var invite: Presentation?
         var review: Review?
+        var refresh = 0
     }
 
     @State private var sheets = SheetPresentation()
-    @State private var refresh = 0
     @State private var displayed: Request?
     @State private var receivedFor: Request?
     @State private var inbox: SharingRead<ReceivedInvitation> = .loading
+    @State private var scheduled: InventoryRead?
     @State private var inventoryTask: Task<Void, Never>?
     @State private var checkedGeneration: Int?
     @State private var rows: [SharingRow] = []
@@ -99,7 +100,7 @@ struct SharingSettings: View {
         guard state.area == .settings, state.settingsTopic == .sharing, !state.isSigningInAgain,
               !model.isLocked, !model.preferences.signingOut, let session = model.session,
               case .signedIn(_, _, _, let access, _) = session, access != .unconfirmed else { return nil }
-        return Request(session: session, owner: ObjectIdentifier(model.preferences), refresh: refresh)
+        return Request(session: session, owner: ObjectIdentifier(model.preferences), refresh: sheets.refresh)
     }
 
     private var canReview: Bool {
@@ -157,11 +158,18 @@ struct SharingSettings: View {
         // before releasing it, including when the server's acknowledgement was lost.
         state.sendingInvitation = true
         Task {
-            defer { state.sendingInvitation = false }
+            defer {
+                state.sendingInvitation = false
+                if model.preferences === owner, request == key {
+                    sheets.refresh += 1
+                    // Start the read here as well as observing view changes. The
+                    // sheet may dismiss while the window publishes list changes.
+                    schedule(InventoryRead(request: request, generation: model.listGeneration))
+                }
+            }
             guard model.preferences === owner else { return }
             guard request == key, allowed(change, on: row) else {
                 owner.invitationResults = [change.result(.refused, for: row.name)]
-                refresh += 1
                 return
             }
             let status: ListStatus
@@ -182,7 +190,6 @@ struct SharingSettings: View {
             }
             guard model.preferences === owner else { return }
             owner.invitationResults = [change.result(status, for: row.name)]
-            refresh += 1
         }
     }
 
@@ -212,6 +219,22 @@ struct SharingSettings: View {
         }
         guard !targets.isEmpty else { return }
         sheets.invite = Presentation(key: key, targets: targets, single: selected != nil)
+    }
+
+    private func schedule(_ next: InventoryRead?) {
+        guard scheduled != next else { return }
+        scheduled = next
+        inventoryTask?.cancel()
+        inventoryTask = nil
+        guard let next else { return }
+        inventoryTask = Task {
+            await load(next)
+            // Notifications may arrive in the same frame as the refresh.
+            if !Task.isCancelled, !state.sendingInvitation, next.request == request,
+               next.generation != model.listGeneration {
+                schedule(InventoryRead(request: request, generation: model.listGeneration))
+            }
+        }
     }
 
     private func load(_ read: InventoryRead) async {
@@ -340,7 +363,7 @@ struct SharingSettings: View {
                                             role: { role($0) },
                                             kindName: { language.string(label($0, plural: false)) },
                                             current: { request == key && receivedFor == key && canReview },
-                                            reload: { if request == key { refresh += 1 } })
+                                            reload: { if request == key { sheets.refresh += 1 } })
                             .id(key.refresh)
                     }
                 } else if inboxRequest != nil {
@@ -351,7 +374,7 @@ struct SharingSettings: View {
                     HStack {
                         heading("sharing.shared")
                         Spacer()
-                        Button { refresh += 1 } label: {
+                        Button { sheets.refresh += 1 } label: {
                             HStack(spacing: 6) {
                                 Icon(.refreshCw, 14)
                                 Text(language.text("sharing.refresh"))
@@ -417,18 +440,8 @@ struct SharingSettings: View {
                 }, canConfirm: allowed(item.change, on: item.row))
             }
         }
-        // A confirmation sheet can disappear in the same update as the new
-        // inventory key. Keep the read alive across that presentation change.
-        .onChange(of: read, initial: true) { _, next in
-            inventoryTask?.cancel()
-            inventoryTask = nil
-            guard let next else { return }
-            inventoryTask = Task { await load(next) }
-        }
-        .onDisappear {
-            inventoryTask?.cancel()
-            inventoryTask = nil
-        }
+        .onChange(of: read, initial: true) { _, next in schedule(next) }
+        .onDisappear { schedule(nil) }
         .task(id: inboxRequest) { await readInbox(inboxRequest) }
         .sheet(item: $presentation.invite) { item in
             InviteSheet(model: model, state: state, session: item.key.session,
@@ -438,7 +451,7 @@ struct SharingSettings: View {
                         finish: { reload in
                             guard sheets.invite?.id == item.id else { return }
                             sheets.invite = nil
-                            if reload { refresh += 1 }
+                            if reload { sheets.refresh += 1 }
                         })
         }
     }
