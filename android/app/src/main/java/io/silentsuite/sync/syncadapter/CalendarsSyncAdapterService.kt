@@ -71,7 +71,6 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
             // Checked after reading the generation, so a replaced row never gets this run's calendars.
             if (creationId != null && SystemSyncPolicy.runWanted())
                 CalendarWake.afterCalendarSync(context, account, creationId, calendarNames)
-            Logger.log.info("Calendar sync complete")
             return when (providerOutcome) {
                 DirectProviderAggregate.FAILURE -> Completion.FAILURE
                 DirectProviderAggregate.SUCCESS -> Completion.SUCCESS

@@ -84,7 +84,6 @@ class TasksSyncAdapterService: SyncAdapterService() {
                     return if (providerOutcome == DirectProviderAggregate.FAILURE) Completion.FAILURE else Completion.SKIPPED
             }
 
-            Logger.log.info("Task sync complete")
             return when (providerOutcome) {
                 DirectProviderAggregate.FAILURE -> Completion.FAILURE
                 DirectProviderAggregate.SUCCESS -> Completion.SUCCESS

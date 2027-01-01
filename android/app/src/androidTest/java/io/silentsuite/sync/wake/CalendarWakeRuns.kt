@@ -62,9 +62,8 @@ internal class CalendarWakeRuns(private val context: Context, private val accoun
     }
 
     override fun publish(record: LogRecord) {
-        if (record.message != "${CalendarContract.AUTHORITY} sync has been initiated.") return
-        val keys = record.parameters.orEmpty().flatMap { if (it is Array<*>) it.toList() else listOf(it) }
-        val wake = EXTRA_CALENDAR_WAKE in keys
+        if (!record.message.startsWith("Sync start CALENDAR ")) return
+        val wake = record.message == "Sync start CALENDAR wake"
         all += Run(wake, Thread.currentThread())
         if (wake) hold?.await(120, TimeUnit.SECONDS)
     }

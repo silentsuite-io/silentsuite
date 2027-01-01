@@ -1400,6 +1400,7 @@ class NotesSyncBoundaryRuntimeTest {
             // Every answer says "not done" and gives back the cursor it was asked with.
             fake.stallItemList(calendarUid, FakeEtebaseServer.Stall.SAME_CURSOR)
             val stalled = SyncResult()
+            val startedSeconds = System.currentTimeMillis() / 1000
             assertEquals(SyncManager.ProviderOutcome.FAILURE, sync(stalled))
             assertEquals("one request from scratch and one with the repeated cursor, then no more: ${itemRequests(calendarUid)}",
                 2, itemRequests(calendarUid).size)
@@ -1407,7 +1408,7 @@ class NotesSyncBoundaryRuntimeTest {
             // answer, and with no error notification.
             assertEquals(1L, stalled.stats.numIoExceptions)
             assertEquals(0L, stalled.stats.numParseExceptions)
-            assertEquals(Constants.DEFAULT_RETRY_DELAY, stalled.delayUntil)
+            assertTrue(stalled.delayUntil >= startedSeconds + Constants.DEFAULT_RETRY_DELAY)
             assertEquals("the page that arrived was applied and its cursor saved", "i0", notebookCursor(account, calendarUid))
 
             fake.stallItemList(calendarUid, null)

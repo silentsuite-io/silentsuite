@@ -19,6 +19,9 @@ import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.resource.LocalAddressBook
 import java.util.*
 
+// Only the position within this dispatch, never an account or a persistent identifier.
+internal const val EXTRA_BOOK_POSITION = "io.silentsuite.sync.BOOK_POSITION"
+
 private const val EXTRA_CONTACTS_PARENT_INCOMPLETE = "io.silentsuite.sync.CONTACTS_PARENT_INCOMPLETE"
 
 /**
@@ -49,16 +52,16 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
         override val outcomeService = SyncStatusStore.Service.CONTACTS
 
         override fun onPerformSyncDo(account: Account, extras: Bundle, authority: String, provider: ContentProviderClient, syncResult: SyncResult): Completion {
+            val settings = AccountSettings(context, account)
+            if (!extras.containsKey(ContentResolver.SYNC_EXTRAS_MANUAL) && !checkSyncConditions(settings))
+                return Completion.SKIPPED
+
             val contactsProvider = context.contentResolver.acquireContentProviderClient(ContactsContract.AUTHORITY)
             if (contactsProvider == null) {
                 Logger.log.severe("Couldn't access contacts provider")
                 syncResult.databaseError = true
                 return Completion.FAILURE
             }
-
-            val settings = AccountSettings(context, account)
-            if (!extras.containsKey(ContentResolver.SYNC_EXTRAS_MANUAL) && !checkSyncConditions(settings))
-                return Completion.SKIPPED
 
             val synced = try {
                 RefreshCollections(
@@ -90,7 +93,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                 // The I/O count only asks Android to retry; the flag keeps this out of the connection category.
                 extras.putBoolean(EXTRA_CONTACTS_PARENT_INCOMPLETE, true)
                 syncResult.stats.numIoExceptions++
-                syncResult.delayUntil = maxOf(syncResult.delayUntil, Constants.DEFAULT_RETRY_DELAY)
+                syncResult.deferRetry()
                 return Completion.FAILURE
             } else {
                 when (attachContactsChildrenAtAdapterBoundary(statusStore,
@@ -100,13 +103,15 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                     SyncStatusStore.ContactsStart.StorageFailure -> signalPersistenceRetry(syncResult)
                 }
             }
-            for ((addressBookAccount, childIdentity) in childTargets) {
+            for ((index, target) in childTargets.entries.withIndex()) {
+                val (addressBookAccount, childIdentity) = target
                 val refused = failRefusedContactsChild(statusStore, ContactsChildTarget(mainIdentity, attemptId, childIdentity),
                     AccountManager.get(context).getUserData(addressBookAccount, LocalAddressBook.USER_DATA_MAIN_ACCOUNT_IDENTITY))
                 if (refused == SyncStatusStore.MutationResult.STORAGE_FAILURE) signalPersistenceRetry(syncResult)
                 if (refused != null) continue
                 Logger.log.info("Running sync for address book")
                 val syncExtras = Bundle(extras)
+                syncExtras.putInt(EXTRA_BOOK_POSITION, index + 1)
                 syncExtras.putBoolean(ContentResolver.SYNC_EXTRAS_IGNORE_SETTINGS, true)
                 syncExtras.putBoolean(ContentResolver.SYNC_EXTRAS_IGNORE_BACKOFF, true)
                 syncExtras.putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)     // run immediately (don't queue)
@@ -118,7 +123,6 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                 if (!dispatched) return Completion.SKIPPED
             }
 
-            Logger.log.info("Address book sync complete")
             return Completion.DISPATCHED
         }
 

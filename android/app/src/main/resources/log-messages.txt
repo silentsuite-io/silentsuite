@@ -291,9 +291,14 @@ Skipping sync for a replaced account generation
 Skipping sync for a replaced address-book generation
 Stopping a replay whose address book generation changed before its pending memberships were merged
 Sync blocked: subscription status is '{c}'
+Sync declined {c} {c}
+Sync end {c} {c} {n}ms
 Sync phase: {c}
 Sync postponed: an earlier sync of the same data is still running
+Sync registered period seconds unknown
+Sync registered period seconds {n}
 Sync skipped: subscription inactive
+Sync start {c} {c}
 Sync stopped by Android before it finished
 Sync stopped: its account or integration is no longer current
 Synchronizing address book
