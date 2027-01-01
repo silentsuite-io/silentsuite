@@ -250,6 +250,11 @@ Check 'a save whose answer was lost settles by itself' {
     Wait-Event 'Lost answer' | Out-Null
     Assert (-not (Find-Id 'UnconfirmedButton')) 'no note'
     Assert (@(Get-Stored 'SUMMARY:Lost answer').Count -eq 1) 'one event'
+    # Leave room for Kept in the month view even when today has a series occurrence.
+    $lost = @(Get-Stored "SUMMARY:Lost answer")
+    node $otherClient delete $lost[0].uid | Out-Null
+    Invoke-Element (Wait-Id "SyncButton")
+    Wait-For "the temporary event to go" { -not (Get-Events "Lost answer") } | Out-Null
 }
 
 $other = "friend-$env:SS_FIXTURE_USER"
