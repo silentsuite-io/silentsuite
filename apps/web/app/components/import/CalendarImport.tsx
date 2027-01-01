@@ -32,7 +32,7 @@ import { isSelfHosted } from '@/app/lib/self-hosted'
 import { shownCalendars, useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import type { ImportIncompleteError } from '@/app/lib/import-outcome'
-import { importOutcome, startImportReport } from '@/app/lib/import-report'
+import { type ImportFacts, importOutcome, startImportReport } from '@/app/lib/import-report'
 
 function isImportIncomplete(err: unknown): err is ImportIncompleteError {
   return err instanceof Error && err.name === 'ImportIncompleteError'
@@ -42,7 +42,8 @@ function isImportIncomplete(err: unknown): err is ImportIncompleteError {
  * Only acknowledged events count as imported; an unconfirmed one may still exist remotely.
  * A calendar whose creation failed may also exist remotely, so it is never called absent.
  */
-function incompleteImportMessage(f: Forms, saved: number, unsaved: number, uncertain: boolean, unconfirmedCalendar: string | null): string {
+function incompleteImportMessage(f: Forms, saved: number, unsaved: number, uncertain: boolean, unconfirmedCalendar: string | null, refusal?: ImportFacts['calendarRefusal']): string {
+  if (refusal && refusal !== 'uncertain') return f(refusal === 'plan' ? 'eventsPlanLimit' : 'eventsRefused', { saved, unsaved, total: saved + unsaved })
   const message = f(uncertain ? 'eventsUncertain' : saved === 0 ? 'eventsNone' : 'eventsPartial', { saved, unsaved, total: saved + unsaved })
   return unconfirmedCalendar ? `${message} ${f('calendarUnconfirmed', { name: unconfirmedCalendar })}` : message
 }
@@ -499,7 +500,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
         setSources(remaining)
         failSave(genericFailure
           ? f('eventsFailed')
-          : incompleteImportMessage(f, saved, unsaved, uncertain, unconfirmedCalendar))
+          : incompleteImportMessage(f, saved, unsaved, uncertain, unconfirmedCalendar, report.facts.calendarRefusal))
         return
       }
 
@@ -519,7 +520,7 @@ function ImportForm({ source, onImportComplete, heading, guided, owner, fixedId,
           .map((group) => ({ ...group, events: group.events.filter(() => unsavedPositions.has(position++)) }))
           .filter((group) => group.events.length > 0)
         setSources(remaining)
-        failSave(incompleteImportMessage(f, updated + err.saved, err.unsaved.length, err.uncertain, null))
+        failSave(incompleteImportMessage(f, updated + err.saved, err.unsaved.length, err.uncertain, null, report.facts.calendarRefusal))
       }
     } catch {
       failSave(f('eventsFailed'))

@@ -132,6 +132,50 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     useBirthdayMarkerStore.setState({ snapshot: null })
   })
 
+  it.each([
+    ['This action exceeds your hosted plan.', /Check your plan limits/],
+    ['Write access required.', /Check that you can edit this calendar/],
+  ] as const)('handles a refused calendar batch without replaying accepted events (%s)', async (message, advice) => {
+    let refused = true
+    const account = installCalendarAccount({
+      existing: [{ uid: 'cal-work', name: 'Work' }],
+      onBatch: attempt => {
+        if (refused && attempt > 15) throw Object.assign(new Error(message), { name: 'PermissionDeniedError' })
+      },
+    })
+    const titles = Array.from({ length: 400 }, (_, i) => `Event ${i}`)
+    await dropFiles([ics('Work', titles)])
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 400 events' }))
+    const result = await screen.findByText(/Imported 300 of 400 events/, {}, { timeout: 6000 })
+    expect(result).toHaveTextContent(/100/)
+    expect(result).toHaveTextContent(advice)
+    expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    expect(account.batchCalls).toHaveLength(16)
+    expect(reportRows()).toEqual([['calendar', 'uncertain', false, 'PermissionDeniedError']])
+    expect(useCalendarStore.getState().events).toHaveLength(300)
+    refused = false
+    fireEvent.click(screen.getByRole('button', { name: 'Import 100 events' }))
+    await screen.findByText('100 events imported', {}, { timeout: 3000 })
+    expect(account.batchCalls.slice(16).flatMap(call => call.summaries)).toEqual(titles.slice(300))
+    expect(account.stored.get('cal-work')).toHaveLength(400)
+  }, 12000)
+
+  it('keeps the uncertainty warning when a lost response precedes a refusal of the same batch', async () => {
+    const account = installCalendarAccount({
+      existing: [{ uid: 'cal-work', name: 'Work' }],
+      onBatch: attempt => {
+        if (attempt === 1) throw Object.assign(new Error('Gateway timeout'), { status: 504 })
+        throw Object.assign(new Error('Write access required.'), { name: 'PermissionDeniedError' })
+      },
+    })
+    await dropFiles([ics('Work', ['Event'])])
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 1 event' }))
+    const result = await screen.findByText(/Imported 0 of 1 events/, {}, { timeout: 4000 })
+    expect(result).toHaveTextContent(caveat)
+    expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    expect(account.batchCalls).toHaveLength(2)
+  })
+
   function setupFree(editableCollections = ['home']) {
     useAuthStore.setState({ hostedPlan: 'free', user: { id: 'owner', email: 'owner@example.test', planId: 'free', isAdmin: false, onboardedAt: null } })
     useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {

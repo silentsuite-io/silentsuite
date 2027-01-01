@@ -2988,6 +2988,8 @@
     "eventsFailed": "An error occurred while importing events. Please try again.",
     "contactsFailed": "An error occurred while importing contacts. Please try again.",
     "tasksFailed": "An error occurred while importing tasks. Please try again.",
+    "eventsPlanLimit": "Imported {saved} of {total} events. The server refused a batch. Check your plan limits before retrying the remaining {unsaved}.",
+    "eventsRefused": "Imported {saved} of {total} events. The server refused a batch. Check that you can edit this calendar before retrying the remaining {unsaved}.",
     "eventsUncertain": "Imported {saved} of {total} events. The other {unsaved} weren't confirmed as saved and are listed below. If the connection dropped, some may already be saved, so check your calendars before importing them again.",
     "eventsNone": "None of the {total} events were saved. They're listed below so you can import them again.",
     "eventsPartial": "Imported {saved} of {total} events. The other {unsaved} weren't saved and are listed below so you can import them again.",

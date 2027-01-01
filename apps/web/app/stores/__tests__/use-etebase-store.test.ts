@@ -1719,7 +1719,7 @@ describe('useEtebaseStore.createItemsBatch', () => {
       expect(await run(async () => { if (++calls === 1) throw serverError(503) })).toEqual({ retried: true, error: undefined })
       expect(await run(async () => { throw serverError(503) })).toEqual({ retried: true, error: 'ServerError' })
       expect(await run(async () => { throw Object.assign(new Error('denied'), { name: 'PermissionDeniedError' }) }))
-        .toEqual({ retried: true, error: 'PermissionDeniedError' })
+        .toEqual({ retried: false, error: 'PermissionDeniedError' })
     })
 
     it('keeps the failure of work queued offline, for the cause only', async () => {

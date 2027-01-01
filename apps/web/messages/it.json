@@ -2988,6 +2988,8 @@
     "eventsFailed": "Si è verificato un errore durante l’importazione degli eventi. Riprova.",
     "contactsFailed": "Si è verificato un errore durante l’importazione dei contatti. Riprova.",
     "tasksFailed": "Si è verificato un errore durante l’importazione delle attività. Riprova.",
+    "eventsPlanLimit": "Importati {saved} eventi su {total}. Il server ha rifiutato un gruppo di eventi. Controlla i limiti del tuo piano prima di riprovare a importare i restanti {unsaved}.",
+    "eventsRefused": "Importati {saved} eventi su {total}. Il server ha rifiutato un gruppo di eventi. Verifica di poter modificare questo calendario prima di riprovare a importare i restanti {unsaved}.",
     "eventsUncertain": "Importati {saved} eventi su {total}. Per gli altri {unsaved} manca la conferma del salvataggio: li trovi qui sotto. Se la connessione è caduta, alcuni potrebbero già essere salvati, quindi controlla i calendari prima di importarli di nuovo.",
     "eventsNone": "Nessuno dei {total} eventi è stato salvato. Li trovi qui sotto per importarli di nuovo.",
     "eventsPartial": "Importati {saved} eventi su {total}. Gli altri {unsaved} non sono stati salvati e li trovi qui sotto per importarli di nuovo.",

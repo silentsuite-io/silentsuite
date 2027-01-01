@@ -7149,6 +7149,16 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             break
           } catch (err) {
             if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
+            // The calendar form keeps the unconfirmed rows. Repeating a refused
+            // batch immediately won't change access or the account's allowance.
+            if (type === 'calendar' && report && err instanceof Error && err.name === 'PermissionDeniedError') {
+              // The SDK drops the hosted_limit code. Other 403s need neutral advice.
+              // An earlier attempt at this batch may already have committed.
+              report.calendarRefusal = attempt > 0 ? 'uncertain'
+                : err.message === 'This action exceeds your hosted plan.' ? 'plan' : 'denied'
+              permanentFailure = err
+              break
+            }
             // Offline errors are not retried on a known-down network. Before any
             // acknowledgement the outer catch queues everything; after one, the
             // acknowledged prefix is settled below and only the rest is queued.
@@ -7202,7 +7212,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         onCommitted?.(contents[i]!.tempId, items[i])
       }
 
-      if (permanentFailure) {
+      if (permanentFailure && !report?.calendarRefusal) {
         const succeeded = lastSuccessfulItemIndex + 1
         const total = items.length
         const noun = type === 'calendar' ? 'events' : type === 'tasks' ? 'tasks' : type === 'contacts' ? 'contacts' : 'preferences'

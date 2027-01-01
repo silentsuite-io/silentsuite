@@ -2988,6 +2988,8 @@
     "eventsFailed": "Beim Importieren der Termine ist ein Fehler aufgetreten. Versuche es noch einmal.",
     "contactsFailed": "Beim Importieren der Kontakte ist ein Fehler aufgetreten. Versuche es noch einmal.",
     "tasksFailed": "Beim Importieren der Aufgaben ist ein Fehler aufgetreten. Versuche es noch einmal.",
+    "eventsPlanLimit": "{saved} von {total} Terminen importiert. Der Server hat einen Teil des Imports abgelehnt. Prüfe die Grenzen deines Tarifs, bevor du die übrigen {unsaved} erneut importierst.",
+    "eventsRefused": "{saved} von {total} Terminen importiert. Der Server hat einen Teil des Imports abgelehnt. Prüfe, ob du diesen Kalender bearbeiten kannst, bevor du die übrigen {unsaved} erneut importierst.",
     "eventsUncertain": "{saved} von {total} Terminen importiert. Für die übrigen {unsaved} fehlt die Bestätigung, sie stehen unten. Falls die Verbindung abgebrochen ist, sind manche vielleicht schon gespeichert. Prüfe deine Kalender, bevor du sie noch einmal importierst.",
     "eventsNone": "Keiner der {total} Termine wurde gespeichert. Sie stehen unten, damit du sie noch einmal importieren kannst.",
     "eventsPartial": "{saved} von {total} Terminen importiert. Die übrigen {unsaved} wurden nicht gespeichert und stehen unten, damit du sie noch einmal importieren kannst.",
