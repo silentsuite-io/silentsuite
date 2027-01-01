@@ -39,6 +39,8 @@ impl FakeAccount {
                 revision: item.revision.to_string(),
                 book_id: draft.book_id.clone(),
                 name: draft.shown_name.clone(),
+                given: draft.given.clone(),
+                family: draft.family.clone(),
                 company: draft.company.clone(),
                 email: first(&draft.emails).unwrap_or_default(),
                 phone: first(&draft.phones).unwrap_or_default(),

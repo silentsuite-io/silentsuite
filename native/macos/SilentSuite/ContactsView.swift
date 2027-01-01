@@ -262,7 +262,8 @@ struct StoredAvatar: View {
     @State private var photo: Data?
 
     var body: some View {
-        ContactAvatar(name: contact.name, photo: photo, size: size, isGroup: contact.isGroup, stored: true)
+        ContactAvatar(name: contact.name, given: contact.given, family: contact.family,
+                      photo: photo, size: size, isGroup: contact.isGroup, stored: true)
             .task(id: contact) {
                 let loaded = contact.hasPhoto ? try? await client.contactPhoto(contactId: contact.id) : nil
                 guard !Task.isCancelled else { return }
@@ -273,6 +274,8 @@ struct StoredAvatar: View {
 
 struct ContactAvatar: View {
     let name: String
+    let given: String
+    let family: String
     let photo: Data?
     let size: CGFloat
     var isGroup = false
@@ -283,11 +286,12 @@ struct ContactAvatar: View {
             if let photo, let image = NSImage(data: photo) {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
-                Circle().fill(stored ? color : Look.surface).overlay {
-                    if (!stored && isGroup) || initials.isEmpty {
+                let style = contactAvatarStyle(name: name, given: given, family: family)
+                Circle().fill(stored ? Color(hex: style.background) : Look.surface).overlay {
+                    if !stored && (isGroup || name.trimmingCharacters(in: .whitespaces).isEmpty) {
                         Image(systemName: isGroup ? "person.2.fill" : "person.fill")
                     } else {
-                        Text(initials)
+                        Text(verbatim: style.initials)
                     }
                 }
                 .font(stored ? Inter.font(size == 36 ? 14 : 24, .semibold) : .system(size: size * 0.4))
@@ -297,21 +301,5 @@ struct ContactAvatar: View {
         .frame(width: size, height: size)
         .clipShape(.circle)
         .accessibilityHidden(true)
-    }
-
-    // Match the web avatar palette and JavaScript's signed 32-bit left shift.
-    private var color: Color {
-        let colors: [UInt32] = [0x047857, 0x1d4ed8, 0x7e22ce, 0xbe185d,
-                                0xb45309, 0x0e7490, 0xbe123c, 0x4338ca]
-        let hash = name.utf16.reduce(0) { hash, unit in
-            Int(unit) + Int(Int32(truncatingIfNeeded: hash) << 5) - hash
-        }
-        return Color(colors[abs(hash) % colors.count])
-    }
-
-    private var initials: String {
-        let words = name.split(separator: " ")
-        let ends = words.count > 1 ? [words[0], words[words.count - 1]] : words
-        return ends.compactMap { $0.first.map(String.init) }.joined().uppercased()
     }
 }

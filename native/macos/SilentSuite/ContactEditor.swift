@@ -132,8 +132,9 @@ struct ContactEditor: View {
 
     private func photoFields(_ form: ContactForm) -> some View {
         VStack(spacing: 6) {
-            ContactAvatar(name: form.given + " " + form.family, photo: shownPhoto, size: 64,
-                          isGroup: form.isGroup, stored: details != nil)
+            let name = form.shownName.isEmpty ? form.given + " " + form.family : form.shownName
+            ContactAvatar(name: name, given: form.given, family: form.family,
+                          photo: shownPhoto, size: 64, isGroup: form.isGroup, stored: details != nil)
             if form.isGroup, form.given.isEmpty, form.family.isEmpty, !form.shownName.isEmpty {
                 Text(form.shownName).lineLimit(1)
             }
