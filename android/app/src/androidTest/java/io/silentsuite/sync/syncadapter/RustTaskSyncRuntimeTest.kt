@@ -286,6 +286,25 @@ class RustTaskSyncRuntimeTest {
         }
         assertEquals(before, both(kotlin, rust))
         assertTrue(before.rows.none { it.pending })
+        for (side in listOf(kotlin, rust)) {
+            val items = fixture.items(side.remote)
+            val uid = fake.itemUids(side.remote.uid).single {
+                title(String(items.fetch(it).content, Charsets.UTF_8)) == "Kept"
+            }
+            fake.setAccessLevel(side.remote.uid, 1L)
+            items.batch(arrayOf(items.fetch(uid).apply { setContent("unreadable") }))
+            fake.setAccessLevel(side.remote.uid, 0L)
+            assertEquals(1, side.sync().failed)
+            side.edit("Kept") { summary = "Phone" }
+            fake.setAccessLevel(side.remote.uid, 1L)
+            items.batch(arrayOf(items.fetch(uid).apply { setContent(todo("Owner")) }))
+            fake.setAccessLevel(side.remote.uid, 0L)
+            val repaired = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+            assertEquals(listOf("Also kept", "Owner"), repaired.rows.map { title(it.text) }.sorted())
+            assertTrue(repaired.sent.isEmpty())
+            assertTrue(repaired.rows.none { it.pending })
+        }
     }
 
     /** Times whole first downloads. `-e listingEvents 500` sets the size. */

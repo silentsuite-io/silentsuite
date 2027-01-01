@@ -646,6 +646,36 @@ class RustSyncRuntimeTest {
         assertTrue(upload(sides.first, sides.second).sent.isEmpty())
     }
 
+    /** The owner can repair or remove a broken item while this phone can only read it. */
+    private fun readOnlyRepair(side: Side, first: String, second: String, replacement: String, title: String, birthdays: Boolean = false) {
+        val manager = fixture.items(side.remote)
+        val ids = rows(side.calendar).associate { it.title to it.syncId }
+        val live = checkNotNull(ids[first])
+        val gone = checkNotNull(ids[second])
+        fun ownerWrite(change: () -> Unit) {
+            if (!birthdays) fake.setAccessLevel(side.remote.uid, 1L)
+            change()
+            if (!birthdays) fake.setAccessLevel(side.remote.uid, 0L)
+        }
+        ownerWrite {
+            manager.batch(arrayOf(live, gone).map { manager.fetch(it).apply { setContent("not a calendar") } }.toTypedArray())
+        }
+        val broken = side.upload(false)
+        assertEquals(2, broken.failed)
+        side.rename(first, "Phone edit")
+        side.remove(second)
+        ownerWrite {
+            manager.batch(arrayOf(manager.fetch(live).apply { setContent(replacement) }, manager.fetch(gone).apply { delete() }))
+        }
+        val repaired = side.upload(false)
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+        assertEquals(0, repaired.failed)
+        assertTrue(repaired.sent.isEmpty())
+        assertEquals(listOf(title), repaired.rows.map { it.title })
+        assertTrue(repaired.rows.none { it.dirty != 0L || it.deleted != 0 })
+        assertTrue(side.upload(false).sent.isEmpty())
+    }
+
     @Test fun theBirthdaysCalendarShowsOnlyBirthdaysAndUndoesChangesOnThePhone() {
         fun birthday(name: String) = BirthdayCalendar.eventIcs(BirthdayCalendar.BirthdayEvent(
             BirthdayCalendar.eventUid("book", name), name, 3, 14))
@@ -677,6 +707,8 @@ class RustSyncRuntimeTest {
         assertEquals("nothing is ever sent", emptyList<Int>(), restored.sent)
         assertEquals(listOf("🎂 Ada", "🎂 Grace"), restored.rows.map { it.title }.sortedBy { it })
         assertTrue(restored.rows.all { it.dirty == 0L && it.deleted == 0 })
+        for (side in sides.toList()) readOnlyRepair(side, "🎂 Ada", "🎂 Grace",
+            birthday("Ada").replace("🎂 Ada", "🎂 Ada Marie"), "🎂 Ada Marie", birthdays = true)
     }
 
     /** The first side always syncs with Kotlin. The other two switch after every sync, one the other way round. */
@@ -965,6 +997,7 @@ class RustSyncRuntimeTest {
         assertEquals(before, restored)
         assertEquals(setOf("Kept", "Also kept"), restored.rows.map { it.title }.toSet())
         assertTrue(restored.rows.all { it.dirty == 0L && it.deleted == 0 })
+        for (side in listOf(kotlin, rust)) readOnlyRepair(side, "Kept", "Also kept", timed("Owner"), "Owner")
     }
 
     /**

@@ -130,6 +130,7 @@ class RustContactSyncRuntimeTest {
     }
 
     @Test fun contactsLabelsAndGroupsTravelBothWaysTheSame() {
+        aRestoredContactRejoinsUnchangedGroups()
         twoBooksConvergeAfterConcurrentChanges()
         fake.itemPageSize = 3
         val (kotlin, rust) = pair(card("Ada", "CATEGORIES:Home,Work", "TEL;TYPE=cell:+15550100"), card("Grace"),
@@ -555,6 +556,32 @@ class RustContactSyncRuntimeTest {
         }
     }
 
+    private fun aRestoredContactRejoinsUnchangedGroups() {
+        for (side in pair(card("Ada"), card("Grace"), group("Team", "Ada", "Grace"), group("Other", "Ada")).toList()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+            val manager = fixture.items(side.remote)
+            // Keep a live snapshot, as an editor that was offline during deletion would.
+            val original = fake.itemUids(side.remote.uid).map { manager.fetch(it) }.single {
+                name(String(it.content, Charsets.UTF_8)) == "Ada"
+            }
+            side.removeOnServer("Ada")
+            val removed = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, removed.outcome)
+            assertFalse(removed.rows.any { name(it.text) == "Ada" })
+            manager.batch(arrayOf(original.apply { setContent(card("Ada", "NOTE:Back")) }))
+            val restored = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, restored.outcome)
+            assertTrue(restored.rows.any { "NOTE:Back" in it.text })
+            for (group in listOf("Team", "Other")) {
+                val members = restored.rows.single { name(it.text) == group }.text.lines().filter { it.startsWith("MEMBER:") }
+                assertTrue("MEMBER:Ada" in restored.members(group))
+                assertEquals(group, restored.members(group), members)
+            }
+            assertTrue(restored.sent.isEmpty())
+            assertTrue(side.sync().sent.isEmpty())
+        }
+    }
+
     @Test fun aReadOnlyAddressBookGetsTheServersContactsBack() {
         val (kotlin, rust) = pair(card("Changed", "CATEGORIES:Home"), card("Removed"), group("Team", "Changed"))
         val before = both(kotlin, rust)
@@ -573,6 +600,21 @@ class RustContactSyncRuntimeTest {
         fun contacts(result: Result) = result.rows.filterNot { "KIND:group" in it.text }
         assertEquals(contacts(before), contacts(after))
         assertTrue(after.rows.none { it.pending || it.deleted })
+        for (side in listOf(kotlin, rust)) {
+            fake.setAccessLevel(side.remote.uid, 1L)
+            side.changeOnServer("Changed") { "not a vCard" }
+            fake.setAccessLevel(side.remote.uid, 0L)
+            assertEquals(1, side.sync().failed)
+            side.edit("Changed") { note = "Local" }
+            fake.setAccessLevel(side.remote.uid, 1L)
+            side.changeOnServer(null) { card("Changed", "NOTE:Owner") }
+            fake.setAccessLevel(side.remote.uid, 0L)
+            val repaired = side.sync()
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
+            assertTrue(repaired.sent.isEmpty())
+            assertTrue(repaired.rows.any { "NOTE:Owner" in it.text })
+            assertTrue(repaired.rows.none { it.pending || it.deleted })
+        }
     }
 
     @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
