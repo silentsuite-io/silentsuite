@@ -31,6 +31,7 @@ class CollectionEntity(db.BaseModel):
     deleted = pw.BooleanField(null=False, default=False)
     stoken = pw.CharField(null=True, default=None)
     local_stoken = pw.CharField(null=True, default=None)
+    refused_state = pw.CharField(null=True)
     dav_revision = pw.IntegerField(null=False, default=0)
     dav_href = pw.CharField(null=True, default=None)
 
