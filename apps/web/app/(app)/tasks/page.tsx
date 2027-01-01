@@ -390,6 +390,8 @@ function QuickDueControl({
       <button
         ref={buttonRef}
         type="button"
+        // Safari blurs the empty title before the click without focusing the button.
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => setOpen((o) => !o)}
         disabled={disabled || readOnly}
         aria-label={label}
@@ -495,7 +497,10 @@ function TaskQuickAdd() {
 
   return (
     <div className="min-w-0 flex-1">
-      <form onSubmit={handleSubmit} className="flex items-start gap-2 max-md:flex-wrap">
+      <form
+        onSubmit={handleSubmit}
+        className={`flex items-start gap-2 max-md:flex-wrap ${!title && dueDate === '' && !typingDue ? 'md:[&:not(:focus-within)>:not(input)]:hidden' : ''}`}
+      >
         <input
           ref={inputRef}
           type="text"
