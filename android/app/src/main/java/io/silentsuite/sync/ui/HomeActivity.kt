@@ -123,7 +123,10 @@ class HomeActivity : BaseActivity() {
 
     private fun reviewSignOut(row: ExactAccountIdentity) {
         // Also for kept web data and for accounts without any. A native screen knows neither the page's count nor its token.
-        if (!DeviceSignOut.start(this, row)) Toast.makeText(this, R.string.account_sign_out_failed, Toast.LENGTH_LONG).show()
+        if (DeviceSignOut.start(this, row)) return
+        if (WebCalendar.get().records() == null) {
+            startActivity(WebRecoveryActivity.newIntent(this, row, WebHome.RecoveryReason.START_FAILED))
+        } else Toast.makeText(this, R.string.account_sign_out_failed, Toast.LENGTH_LONG).show()
     }
 
     companion object {

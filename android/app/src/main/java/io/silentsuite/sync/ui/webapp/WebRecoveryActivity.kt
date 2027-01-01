@@ -210,7 +210,8 @@ class WebRecoveryActivity : BaseActivity() {
         // The profile ledger is available even when Android cannot create a WebView.
         val target = DeviceSignOut.target(row)
         if (target == null) {
-            Toast.makeText(this, R.string.account_sign_out_failed, Toast.LENGTH_LONG).show()
+            val message = if (WebCalendar.get().records() == null) R.string.web_calendar_unreadable else R.string.account_sign_out_failed
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             return
         }
         DeviceSignOut.dropReview(row)
@@ -347,23 +348,29 @@ class WebRecoveryActivity : BaseActivity() {
         return false
     }
 
-    private fun revalidate() {
+    internal fun revalidate(records: List<WebCalendarProfile>? = WebCalendar.get().records()) {
         if (!canRetry()) return
         // A device check that passes keeps the reason a running web view reported.
         WebHome.deviceFailure(this, row)?.let { reason = it }
         val signingIn = reason == WebHome.RecoveryReason.SIGN_IN
         // An own server whose address the web app refuses. Sync and every other action here still work.
         val refused = !WebHome.serverSupported(this, row)
-        val choosing = reason == WebHome.RecoveryReason.CHOICE && !refused
+        val unreadable = records == null
+        val choosing = reason == WebHome.RecoveryReason.CHOICE && !refused && !unreadable
         findViewById<TextView>(R.id.web_recovery_message).text =
-            if (overPage) row.name else getString(if (choosing) R.string.web_home_enter_title else R.string.web_recovery_failed)
+            when {
+                unreadable -> getString(R.string.web_calendar_data_title)
+                overPage -> row.name
+                choosing -> getString(R.string.web_home_enter_title)
+                else -> getString(R.string.web_recovery_failed)
+            }
         findViewById<TextView>(R.id.web_recovery_account).apply {
             text = row.name
-            visibility = if (overPage) View.GONE else View.VISIBLE
+            visibility = if (overPage && !unreadable) View.GONE else View.VISIBLE
         }
         findViewById<TextView>(R.id.web_recovery_retained).apply {
             setText(if (choosing) R.string.web_home_enter_kept else R.string.web_recovery_retained)
-            visibility = if (overPage || (!choosing && WebCalendar.get().ownProfile(row) == null)) View.GONE else View.VISIBLE
+            visibility = if (overPage || (!choosing && records?.any { it.owner == row && it.live } != true)) View.GONE else View.VISIBLE
         }
         findViewById<View>(R.id.web_recovery_data).visibility = if (WebHome.keptOffer(row) == null) View.GONE else View.VISIBLE
         findViewById<View>(R.id.web_recovery_certificate).visibility =
@@ -379,11 +386,12 @@ class WebRecoveryActivity : BaseActivity() {
         // Android stopped the page, or never started it. The WebView itself passed the device check.
         val stopped = reason == WebHome.RecoveryReason.START_FAILED || reason == WebHome.RecoveryReason.RENDERER_CRASHED
         findViewById<TextView>(R.id.web_recovery_detail).apply {
-            visibility = if (webView || stopped) View.VISIBLE else View.GONE
-            if (webView) setText(R.string.web_calendar_unsupported_webview)
+            visibility = if (unreadable || webView || stopped) View.VISIBLE else View.GONE
+            if (unreadable) setText(R.string.web_calendar_unreadable)
+            else if (webView) setText(R.string.web_calendar_unsupported_webview)
             else if (stopped) setText(R.string.web_recovery_restart)
         }
-        findViewById<View>(R.id.web_recovery_update).visibility = if (webView || stopped) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.web_recovery_update).visibility = if (webView || (stopped && !unreadable)) View.VISIBLE else View.GONE
         // This phone may never show the app's pages. Its browser can, for an account on our own server.
         findViewById<View>(R.id.web_recovery_browser).visibility =
             if ((webView || reason == WebHome.RecoveryReason.WEB_SIGN_IN_UNSUPPORTED) &&

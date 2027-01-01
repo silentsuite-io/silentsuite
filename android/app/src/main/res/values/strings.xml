@@ -491,6 +491,7 @@
     <string name="web_recovery_sync_more">Sync more to Android</string>
     <string name="web_recovery_unsent">Unsent changes are kept on this device.</string>
     <string name="web_calendar_needs_hosted_account">These screens require a hosted SilentSuite account.</string>
+    <string name="web_calendar_unreadable">SilentSuite can’t read the list of web profiles. Your account is still on this device. Try signing out again. If that fails, contact support@silentsuite.io.</string>
     <string name="web_calendar_offer_changed">This choice is out of date. Open Settings to see the current options.</string>
     <string name="web_calendar_data_title">Web app data on this device</string>
     <string name="web_calendar_choice_body">Calendar, Tasks and Contacts may have unsynced changes on this device. Open them to sync first, or delete their local data.</string>
