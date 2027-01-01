@@ -1085,9 +1085,10 @@ internal class WebSettingsActions(
             states.put(type.name.lowercase(), JSONObject().put("mode", state.mode.wireName())
                 .put("availability", when {
                     !sync.readable -> "unavailable"
+                    // A pending enable can wait indefinitely for the permission shown here.
+                    state.mode.allowsAndroid && state.providerAvailable && !state.permissionGranted -> "permissionRequired"
                     state.waiting -> "waiting"
                     !state.mode.allowsAndroid || !state.providerAvailable -> "unavailable"
-                    !state.permissionGranted -> "permissionRequired"
                     !state.manual -> "waiting"
                     else -> "ready"
                 })

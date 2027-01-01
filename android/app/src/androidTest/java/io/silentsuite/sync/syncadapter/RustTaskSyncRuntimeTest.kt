@@ -298,20 +298,21 @@ class RustTaskSyncRuntimeTest {
         assertTrue(before.rows.none { it.pending })
         for (side in listOf(kotlin, rust)) {
             val items = fixture.items(side.remote)
-            val uid = fake.itemUids(side.remote.uid).single {
-                title(String(items.fetch(it).content, Charsets.UTF_8)) == "Kept"
-            }
+            val ids = fake.itemUids(side.remote.uid).associateBy { title(String(items.fetch(it).content, Charsets.UTF_8)) }
             fake.setAccessLevel(side.remote.uid, 1L)
-            items.batch(arrayOf(items.fetch(uid).apply { setContent("unreadable") }))
+            items.batch(ids.values.map { items.fetch(it).apply { setContent("unreadable") } }.toTypedArray())
             fake.setAccessLevel(side.remote.uid, 0L)
-            assertEquals(1, side.sync().failed)
+            assertEquals(2, side.sync().failed)
             side.edit("Kept") { summary = "Phone" }
+            side.remove("Also kept")
             fake.setAccessLevel(side.remote.uid, 1L)
-            items.batch(arrayOf(items.fetch(uid).apply { setContent(todo("Owner")) }))
+            items.batch(arrayOf(items.fetch(ids.getValue("Kept")).apply { setContent(todo("Owner")) },
+                items.fetch(ids.getValue("Also kept")).apply { setContent(todo("Restored")) }))
             fake.setAccessLevel(side.remote.uid, 0L)
             val repaired = side.sync()
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, repaired.outcome)
-            assertEquals(listOf("Also kept", "Owner"), repaired.rows.map { title(it.text) }.sorted())
+            assertEquals(listOf("Owner", "Restored"), repaired.rows.map { title(it.text) }.sorted())
+            assertTrue(repaired.rows.none { it.deleted })
             assertTrue(repaired.sent.isEmpty())
             assertTrue(repaired.rows.none { it.pending })
         }
