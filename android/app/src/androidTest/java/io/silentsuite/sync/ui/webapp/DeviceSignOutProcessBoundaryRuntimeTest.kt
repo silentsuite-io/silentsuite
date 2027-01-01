@@ -278,9 +278,20 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         removeRowsQuietly()
     }
 
+    private fun seedStatus() {
+        assertTrue(SyncStatusStore(context).recordSuccess(Account(name, App.accountType), SyncStatusStore.Service.CALENDAR))
+    }
+
+    private fun hasStatus(generation: String): Boolean {
+        val store = SyncStatusStore(context)
+        return store.status(store.identity(Account(name, App.accountType), generation),
+            SyncStatusStore.Service.CALENDAR).lastSuccessAt != null
+    }
+
     @Test fun killAfterRemovalBeforeProfileWipe() {
         removeRowsQuietly()
         assertTrue(DeviceSignOut.writeMarker(context, addRowWithProfile("g1")))
+        seedStatus()
         val main = Account(name, App.accountType)
         assertTrue(manager.addAccountExplicitly(addressBook, null, LocalAddressBook.initialUserData(main,
             SyncStatusStore(context).identity(main), "https://example.invalid/device-signout-boundary")))
@@ -293,16 +304,19 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         waitUntil("the contacts of the signed-out account to go") {
             addressBook !in manager.getAccountsByType(addressBook.type)
         }
+        assertFalse("old sync status survived removal", hasStatus("g1"))
         if (realProfile("g1")) waitUntil("the g1 profile to be deleted") { profileDeparted("g1") }
         // Set up the next step: the marker of an old generation while a same-name row of another one, with its
         // own real profile, exists.
         addRowWithProfile("g2")
+        seedStatus()
         assertTrue(DeviceSignOut.writeMarker(context, seeded("g1")))
     }
 
     @Test fun sameNameReplacementAfterKillIsNeverTouched() {
         waitUntil("the old generation's marker to go") { DeviceSignOut.readMarker(context) == null }
         assertTrue(rowPresent("g2"))
+        assertTrue(hasStatus("g2"))
         if (realProfile("g2")) main {
             // The replacement's profile is not deleted (a cold start without the bundle may only keep it) and its
             // WebView storage stays.

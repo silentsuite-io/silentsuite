@@ -509,6 +509,19 @@ class DeviceSignOutRuntimeTest {
         val native = signOut(nativeOnly, emptySet(), profile = DeviceSignOut.NO_PROFILE) as CurrentAccountSignOutState.Complete
         assertFalse(native.sessionsUnverified)
         assertFalse(present(nativeOnly))
+
+        // Another observer collected the outcome. Missing confirmation is not proof of logout.
+        val lost = mainRow("lost", session = "lost-session")
+        val removal = io.silentsuite.sync.ui.AndroidCurrentAccountSignOut(context, Account(lost.name, lost.type), lost.creationId)
+        try {
+            val result = java.util.concurrent.CompletableFuture<Boolean>()
+            removal.removeMain(lost) { result.complete(it) }
+            assertTrue(result.get(10, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(DepartingSession.Outcome.ENDED, DepartingSession.awaitOutcome(lost))
+            assertEquals(DepartingSession.Outcome.UNVERIFIED, removal.departingOutcome(lost))
+        } finally {
+            removal.close()
+        }
         assertNull(DeviceSignOut.readMarker(context))
     }
 

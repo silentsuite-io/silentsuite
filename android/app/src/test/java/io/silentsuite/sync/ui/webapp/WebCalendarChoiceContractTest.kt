@@ -9,6 +9,15 @@ import org.junit.Test
 import org.w3c.dom.Element
 
 class WebCalendarChoiceContractTest {
+    @Test fun unreadableProfilesExplainTheRefusalInSetupSignOutAndSystemSettings() {
+        val ui = File("src/main/java/io/silentsuite/sync/ui")
+        for (host in listOf("webapp/WebCalendarPrompts.kt", "webapp/WebCalendarNotice.kt",
+            "webapp/WebRecoveryActivity.kt", "HomeActivity.kt")) {
+            assertTrue(host, ui.resolve(host).readText().contains("web_calendar_unreadable"))
+        }
+        assertTrue(ui.resolve("webapp/WebCalendarRemoval.kt").readText().contains("unreadable"))
+    }
+
     @Test
     fun systemCommandsRequireTheMatchingTypeRoute() {
         val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp")
