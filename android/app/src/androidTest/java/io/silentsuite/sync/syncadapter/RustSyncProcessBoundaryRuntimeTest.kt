@@ -151,6 +151,12 @@ class RustSyncProcessBoundaryRuntimeTest {
                 assertEquals(1L, retry.added)
                 assertEquals(SyncManager.ProviderOutcome.SUCCESS, importing.sync(rust = true))
                 val expected = listOf("Imported first", "Imported second")
+                assertEquals(expected, importing.rows().map { it.title }.sorted())
+                assertTrue(importing.rows().none { it.waits })
+                // An upload can skip listing. Its own revision advances the cursor on the next sync.
+                val sent = fixture.fake.uploadSizes.size
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, importing.sync(rust = true))
+                assertEquals(sent, fixture.fake.uploadSizes.size)
                 assertEquals(expected to expected, importing.result())
                 val results = Case.entries.associateWith { case ->
                     val side = Side(fixture, provider, accounts.getValue(case), state.getString("${case.name}.calendar", null)!!)

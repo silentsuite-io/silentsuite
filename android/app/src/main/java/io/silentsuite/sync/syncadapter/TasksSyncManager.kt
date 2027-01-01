@@ -139,11 +139,12 @@ class TasksSyncManager(
 
         if (keepStoredRevision(item, local?.eTag) { local?.id?.let { localTaskList().hasPendingChange(it) } == true })
             return
-        if (replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
+        val restoring = retrying(item) && discardsLocalChanges()
+        if (!restoring && replayLocalChange(item, local) == ReplayLocalChange.SKIP_APPLY) {
             Logger.log.info("Keeping a local change made during this listing for the next upload")
             return
         }
-        if (replayKeepsStoredRevision(replaying, populated, item.isDeleted, local?.eTag, item.etag)) {
+        if (!restoring && replayKeepsStoredRevision(replaying, populated, item.isDeleted, local?.eTag, item.etag)) {
             // Once the list is populated, a listing from the start only fills in what it missed.
             return
         }

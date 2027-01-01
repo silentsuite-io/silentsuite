@@ -436,6 +436,22 @@ class RustTaskSyncRuntimeTest {
             assertEquals(listOf("Child", "Independent", "Parent"), list.findAll().mapNotNull { it.task?.summary }.sorted())
             assertEquals(2L, result.failed)
             assertEquals(1L, result.added)
+
+            // Re-read the same two source tasks for a successful retry, with the child first.
+            val retry = Task.tasksFromReader(todo("Copy child", "RELATED-TO:$parentUid").reader())
+                .single().apply { uid = childUid }
+            val pair = listOf(retry, parent)
+            val success = ImportResult()
+            importBatch(pair, success, { requireNotNull(it.uid) }, list::importMatches,
+                choose = { DuplicateChoice.COPY }, stillCurrent = { true }, progress = { _, _ -> },
+                prepare = { it.remapTaskLinks(pair) }) { task, target, _ ->
+                task.uid = target
+                LocalTask(list, task, target, null).addAsDirty()
+            }
+            assertEquals(2L, success.added)
+            val saved = checkNotNull(find("Copy parent").uuid)
+            assertTrue(saved != parentUid)
+            assertEquals(saved, checkNotNull(find("Copy child").task).relatedTo.single().value)
         }
 
         fun seedStoredRevision() {

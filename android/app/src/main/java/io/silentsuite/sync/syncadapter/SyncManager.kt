@@ -659,8 +659,11 @@ constructor(protected val context: Context, protected val account: Account, prot
     // Both listing engines skip a failed calendar tombstone while its original
     // still has a pending edit. Preserve that edit before the skip decision.
     private fun pendingAfterDeletionRepair(item: Item): Boolean {
-        if (item.isDeleted && retrying(item) && !discardsLocalChanges() && item.uid !in conditional.held)
-            prepareFailedDeletion(item)
+        if (item.isDeleted && retrying(item)) {
+            // A read-only edit has no upload base to protect. Apply the owner's deletion.
+            if (discardsLocalChanges() && item.verify()) return false
+            if (!discardsLocalChanges() && item.uid !in conditional.held) prepareFailedDeletion(item)
+        }
         return hasLocalChange(item)
     }
 
