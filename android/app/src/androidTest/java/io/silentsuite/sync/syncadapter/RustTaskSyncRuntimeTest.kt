@@ -17,6 +17,11 @@ import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.resource.LocalTask
 import io.silentsuite.sync.resource.LocalTaskList
+import io.silentsuite.sync.ui.importlocal.DuplicateChoice
+import io.silentsuite.sync.ui.importlocal.ImportResult
+import io.silentsuite.sync.ui.importlocal.importBatch
+import io.silentsuite.sync.ui.importlocal.importMatches
+import kotlinx.coroutines.runBlocking
 import net.fortuna.ical4j.model.property.Status
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.dmfs.tasks.contract.TaskContract
@@ -96,6 +101,10 @@ class RustTaskSyncRuntimeTest {
     }
 
     @Test fun tasksTravelBothWaysTheSame() {
+        for ((index, side) in pair(todo("Parent"), todo("Child")).toList().withIndex()) {
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, side.sync().outcome)
+            side.rejectCopiedParent(childFirst = index == 0)
+        }
         twoListsConvergeAfterConcurrentChanges()
         fake.itemPageSize = 3
         val (kotlin, rust) = pair(todo("Changed"), todo("Done"), todo("Removed"), todo("Removed elsewhere"),
@@ -392,6 +401,32 @@ class RustTaskSyncRuntimeTest {
         fun edit(title: String, change: Task.() -> Unit) {
             val row = find(title)
             row.updateAsDirty(checkNotNull(row.task).apply(change))
+        }
+
+        fun rejectCopiedParent(childFirst: Boolean) = runBlocking {
+            val parentUid = checkNotNull(find("Parent").uuid)
+            val childUid = checkNotNull(find("Child").uuid)
+            val parent = Task().apply { uid = parentUid; summary = "Copy parent" }
+            val child = Task.tasksFromReader(todo("Copy child", "RELATED-TO;RELTYPE=PARENT:$parentUid").reader())
+                .single().apply { uid = childUid }
+            val other = Task().apply { uid = "independent"; summary = "Independent" }
+            val tasks = if (childFirst) listOf(child, other, parent) else listOf(parent, child, other)
+            val result = ImportResult()
+            var rejected = false
+            importBatch(tasks, result, { requireNotNull(it.uid) }, list::importMatches,
+                choose = { DuplicateChoice.COPY }, stillCurrent = { true }, progress = { _, _ -> },
+                prepare = { it.remapTaskLinks(tasks) }) { task, target, _ ->
+                if (task === parent) {
+                    rejected = true
+                    throw java.io.IOException("Test provider rejected the parent")
+                }
+                task.uid = target
+                LocalTask(list, task, target, null).addAsDirty()
+            }
+            assertTrue(rejected)
+            assertEquals(listOf("Child", "Independent", "Parent"), list.findAll().mapNotNull { it.task?.summary }.sorted())
+            assertEquals(2L, result.failed)
+            assertEquals(1L, result.added)
         }
 
         fun seedStoredRevision() {

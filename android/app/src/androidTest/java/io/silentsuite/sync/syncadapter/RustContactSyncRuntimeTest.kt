@@ -30,6 +30,14 @@ import io.silentsuite.sync.resource.LocalAddress
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalContact
 import io.silentsuite.sync.resource.LocalGroup
+import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
+import io.silentsuite.sync.ui.importlocal.DuplicateChoice
+import io.silentsuite.sync.ui.importlocal.GuideFileAccess
+import io.silentsuite.sync.ui.importlocal.GuideImport
+import io.silentsuite.sync.ui.importlocal.ImportResult
+import io.silentsuite.sync.ui.importlocal.importFileEntries
+import io.silentsuite.sync.ui.importlocal.importGeneration
+import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -618,6 +626,9 @@ class RustContactSyncRuntimeTest {
     }
 
     @Test fun moreChangesThanOneBatchHoldsAreAllSent() {
+        val existing = pair(card("Ada"), card("Grace"), group("Team", "Grace")).first
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, existing.sync().outcome)
+        existing.checkImportedMemberships()
         val (kotlin, rust) = pair()
         both(kotlin, rust)
         val names = (10..42).map { "Contact $it" }
@@ -812,6 +823,34 @@ class RustContactSyncRuntimeTest {
                 put(Groups.ACCOUNT_TYPE, book.androidAccount.type)
                 put(Groups.TITLE, title)
             }))
+        }
+
+        fun checkImportedMemberships() = runBlocking {
+            val generation = checkNotNull(AccountManager.get(context).getUserData(account, AccountSettings.KEY_CREATION_ID))
+            val identity = CollectionLifecycleIdentity.existing(account, generation, remote.uid, Constants.ETEBASE_TYPE_ADDRESS_BOOK)
+            val target = GuideImport.Target(remote.uid, "Personal", checkNotNull(book.importGeneration(context)), false)
+            suspend fun importCards(text: String, choice: DuplicateChoice) = text.byteInputStream().reader().use {
+                importFileEntries(context, identity, null, it, ImportResult(), { choice }, { _, _ -> },
+                    guide = GuideFileAccess(target, { true }, { true }))
+            }
+            val grace = id("Grace")
+            val originalGroup = groupId("Team")
+            val missing = group("Team", "Ada", "Missing")
+            for (choice in listOf(DuplicateChoice.UPDATE, DuplicateChoice.COPY)) {
+                val refused = importCards(missing, choice)
+                assertEquals(1L, refused.failed)
+                assertFalse(refused.changed)
+                assertEquals(listOf(grace), book.findGroupById(originalGroup).getMembers())
+            }
+            val incomplete = importCards(group("New", "Ada", "Missing"), DuplicateChoice.SKIP)
+            assertEquals(1L, incomplete.failed)
+            assertFalse(incomplete.changed)
+            val copied = importCards(group("Team", "Ada") + card("Ada", "NOTE:New member"), DuplicateChoice.COPY)
+            assertEquals(2L, copied.added)
+            val member = book.findAllContacts().single { it.contact?.note == "New member" }
+            val copy = book.findAll().filterIsInstance<LocalGroup>().single { it.id != originalGroup }
+            assertEquals(listOf(checkNotNull(member.id)), copy.getMembers())
+            assertEquals(listOf(grace), book.findGroupById(originalGroup).getMembers())
         }
 
         fun checkPendingRepair(title: String) {
